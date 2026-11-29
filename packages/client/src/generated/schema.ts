@@ -40699,7 +40699,7 @@ export interface operations {
                 /** @description The resource the token is for (RFC 8707), such as the MCP endpoint's URL. */
                 resource?: string;
                 /** @description Use `login` to ask for a new sign-in, `consent` to ask for approval, or `none` to ask for no page. Separate values with spaces. Combining `none` with another value returns `invalid_request`. */
-                prompt?: "login" | "none" | "consent";
+                prompt?: string;
                 /**
                  * @description How many seconds ago the person may have signed in. If they signed in longer ago, Marfa asks them to sign in again before it answers, as `401 insufficient_user_authentication` asks; `0` always asks.
                  * @example 300
@@ -40830,7 +40830,7 @@ export interface operations {
                      */
                     client_id: string;
                     /** @description Space-separated scopes to ask for. A request that names none is refused with `invalid_scope`. */
-                    scope?: string;
+                    scope: string;
                     /**
                      * @description Seconds since the owner last signed in that the approval accepts. An older browser session is asked to sign in again before it approves. `0` asks for a sign-in after this request.
                      * @example 0

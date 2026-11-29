@@ -69218,12 +69218,7 @@
             "required": false,
             "description": "Use `login` to ask for a new sign-in, `consent` to ask for approval, or `none` to ask for no page. Separate values with spaces. Combining `none` with another value returns `invalid_request`.",
             "schema": {
-              "type": "string",
-              "enum": [
-                "login",
-                "none",
-                "consent"
-              ]
+              "type": "string"
             }
           },
           {
@@ -69451,7 +69446,8 @@
                   }
                 },
                 "required": [
-                  "client_id"
+                  "client_id",
+                  "scope"
                 ]
               }
             }
