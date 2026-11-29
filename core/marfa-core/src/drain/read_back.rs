@@ -17,12 +17,7 @@ use crate::wire::WireEdge;
 use crate::{Core, Result};
 use crate::{reach, store};
 
-/// A read rather than a wait for catch-up: a refused write produces no
-/// event. The verdict and debt survive a failed read; the refused overlay
-/// is removed only after a fresh response passes the local context guard.
-/// A contract mismatch, redirect, sign-out, refused renewal or full store ends
-/// the pass.
-/// Other unavailable reads return their reason and end the pass too.
+/// A refused write produces no event to replace its optimistic overlay.
 pub(super) fn reconcile(
     core: &Core,
     stop: &AtomicBool,
@@ -177,13 +172,9 @@ pub(super) fn read_owed_backs(
     Ok(None)
 }
 
-/// A failure of a read made before the queue is sent that no later read gets
-/// past: the copy, the credential or the server it speaks to has changed.
-/// A renewal that failed for the network or the server is not one: it reads as
-/// unavailable, as it does for a write. Any other failure stays with the read
-/// it met.
 pub(super) fn ends_the_pass(error: &CoreError) -> bool {
     if let CoreError::RenewalFailed(_) = error {
+        // Network or server failure can leave the sign-in standing.
         return !error.is_environmental();
     }
     matches!(

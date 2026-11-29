@@ -64,9 +64,7 @@ pub(super) fn send_queue(
             Err(error) => return Err(error),
         }
     }
-    // Confirmed once, and only where the pass talks to the server, since a
-    // restart is when another instance appears. A server that cannot confirm
-    // it cannot take writes.
+    // An address can name another instance after a restart.
     let mut confirmed = false;
     let mut confirm = |report: &mut DrainReport| -> Result<bool> {
         if confirmed {
@@ -844,7 +842,6 @@ pub(super) fn send_queue(
             }
         };
         if settled.again {
-            // The server answered the test, so the suspect is sent again.
             if role == Role::Test
                 && let Some(stuck) = suspect.as_mut()
             {

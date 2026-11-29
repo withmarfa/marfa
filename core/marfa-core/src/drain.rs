@@ -74,10 +74,7 @@ pub(crate) fn drain_keeping(
 ) -> std::result::Result<DrainReport, Cut> {
     let op = telemetry::operation!("drain", answered, held, undelivered, unsent, unmade);
     let result = drain_checked(core, stop);
-    // A renewal whose callback found the connection held waits in memory;
-    // written down here, it outlives a process that exits after the pass.
-    // Lost, the writes and uploads recorded as sent under the replaced bearer
-    // stay so recorded, and an upload goes again.
+    // A lost renewal record can make the next drain resend an upload.
     if let Ok(conn) = core.conn() {
         let _ = core.write_down_renewals(&conn);
     }
@@ -170,19 +167,14 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
     // Held back for a pass that did not run, they still wait.
     report.undelivered += std::mem::take(&mut pass.deferred);
     let result = match sent {
-        // The instance changed under a request that settled nothing, a lookup
-        // among them, so the copy is expired here.
+        // A failed lookup can report an instance change without expiring the copy.
         Err(CoreError::CopyExpired { reason, server }) if reason == INSTANCE_CHANGED => {
             expire_for_another_instance(core, generation)
                 .and(Err(CoreError::CopyExpired { reason, server }))
         }
         result => result,
     };
-    // However the pass ended, a copy whose reach moved under it is expired
-    // once, here. The pass's own error is told if there is one. Otherwise the
-    // expiry is told only when the report has nothing a caller must act on (a
-    // wait, an unavailable server, a stopped credential, an undelivered
-    // write); the next call is refused `copy_expired` either way.
+    // Expiry must persist even when the caller needs the pass's own outcome first.
     let ended = match (result, pass.expire(core)) {
         (Err(error), _) | (Ok(()), Err(error)) => Some(error),
         (Ok(()), Ok(Some(expired))) if report.has_nothing_left() => Some(expired),

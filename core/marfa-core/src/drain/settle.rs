@@ -1064,10 +1064,7 @@ pub(super) fn found_answer(
     (answer, shape)
 }
 
-/// Settles a create refused onto a row the server already holds (a
-/// natural-key receipt), whatever the read authority is now. The write is
-/// refused at once; moving its work onto the server's row waits for a read
-/// that lands.
+/// A natural-key receipt proves the create was refused, regardless of read access.
 pub(super) fn land(
     core: &Core,
     stop: &AtomicBool,
