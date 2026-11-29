@@ -632,7 +632,7 @@ pub(crate) fn read_writes(
                 .parse::<BlockedReason>()
                 .map_err(|_| {
                     CoreError::Store(format!(
-                        "queued write {} is blocked for a reason outside the six a caller can name: {:?}",
+                        "queued write {} is blocked for a reason outside those a caller can name: {:?}",
                         raw.id, raw.reason
                     ))
                 })?;
