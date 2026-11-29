@@ -1217,33 +1217,14 @@ fn a_server_nobody_configured_sends_nothing_and_the_same_server_configured_sends
     assert!(before.is_empty(), "the first server sent {before:?}");
 }
 
-const RELEASE_ADDRESS: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
-
-// Test builds suppress the public release check unless a fault sets a feed.
+// Test builds suppress the public release check unless a fault sets a feed; the address a
+// release build asks is held by `latest_address` in `app/updates/feed.rs`.
 #[tokio::test]
-async fn a_server_nobody_configured_checks_for_a_release_at_one_address_only() {
+async fn a_server_nobody_configured_has_the_release_check_on() {
     let (instance, guard) = Instance::start_as(false, &[]).await;
     assert!(
         marfa_server::app::updates::checking(&instance.app),
         "the release check is on until its owner turns it off"
     );
     guard.stop(REPORT_BUDGET);
-
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/updates/check.rs"),
-    )
-    .unwrap();
-    let addresses: Vec<&str> = source
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//") && line.contains("https://"))
-        .collect();
-    assert_eq!(addresses.len(), 1, "{addresses:?}");
-    assert!(
-        addresses[0].contains(&format!("\"{RELEASE_ADDRESS}\"")),
-        "{addresses:?}"
-    );
-    assert!(
-        source.contains("ReleaseFeed::Public => LATEST.to_string()"),
-        "the default asks that address"
-    );
 }

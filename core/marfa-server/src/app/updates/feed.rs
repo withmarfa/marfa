@@ -19,6 +19,26 @@ use super::release::DOWNLOADS;
 use crate::app::faults::{Faults, ReleaseFeed};
 use crate::app::outbound::{self, Asker, Pinned, Reach};
 
+/// GitHub's address for the latest release.
+pub const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
+
+/// Where the release check asks, or `None` when its feed is nowhere.
+pub fn latest_address(feed: ReleaseFeed) -> Option<String> {
+    match feed {
+        ReleaseFeed::Public => Some(LATEST.to_string()),
+        ReleaseFeed::At(address) => Some(address),
+        ReleaseFeed::Nowhere => None,
+    }
+}
+
+// A release build, which has no hooks, must ask GitHub; this fails its compilation otherwise.
+#[cfg(not(feature = "test-hooks"))]
+const _: () = {
+    let feed = Faults.release_feed();
+    assert!(matches!(feed, ReleaseFeed::Public));
+    std::mem::forget(feed);
+};
+
 /// The hosts a request may start at, and those a redirect may lead to.
 pub struct Hosts {
     first: &'static [&'static str],
@@ -285,6 +305,15 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn the_public_release_check_asks_one_address() {
+        assert_eq!(
+            latest_address(ReleaseFeed::Public).as_deref(),
+            Some("https://api.github.com/repos/withmarfa/marfa/releases/latest")
+        );
+        assert_eq!(latest_address(ReleaseFeed::Nowhere), None);
+    }
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
