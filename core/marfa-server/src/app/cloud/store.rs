@@ -41,7 +41,7 @@ pub enum Move {
     Keep,
     /// A caller who could move it confirmed the move when the link started.
     Authorized,
-    /// The move waits for a caller who can make it.
+    /// The move waits for a person to confirm it, because the start did not or its fifteen minutes passed.
     Waiting,
     Done,
 }
@@ -75,8 +75,7 @@ pub struct Link {
     pub approval_url: String,
     pub expires_at: Stamp,
     pub interval_ms: i64,
-    /// The port of the 127.0.0.1 listener the tunnel connector reaches; none on a link made
-    /// before the port was kept, which cannot be served.
+    /// The port of the 127.0.0.1 listener the tunnel connector reaches, where one is stored.
     pub origin_port: Option<u16>,
     pub started_at: Stamp,
     pub poll_secret: Option<String>,
@@ -315,7 +314,6 @@ pub fn unlinks(tx: &Transaction<'_>) -> Result<Vec<Unlink>> {
         .collect()
 }
 
-/// Whether Marfa Cloud has not been told of some unlink.
 pub fn any_untold(tx: &Transaction<'_>) -> Result<bool> {
     Ok(
         tx.query_row("SELECT EXISTS (SELECT 1 FROM cloud_unlinks)", [], |row| {

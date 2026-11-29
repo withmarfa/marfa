@@ -70,7 +70,6 @@ impl Tunnel {
             .map(|open| open.port)
     }
 
-    /// Opens the listener at `port`, taking `fresh` where it is bound there, and says whether it is open.
     pub fn open(&self, app: &App, port: u16, fresh: Option<TcpListener>) -> bool {
         let Some(serve) = self.serve.get() else {
             return false;
@@ -146,7 +145,6 @@ fn close(open: Open) {
     });
 }
 
-/// Serves the tunnel listener with `serve`, for as long as the app lives.
 pub fn install(
     app: &Arc<App>,
     serve: impl Fn(Arc<App>, TcpListener, Stop) -> Serving + Send + Sync + 'static,
