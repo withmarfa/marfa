@@ -1,4 +1,4 @@
-//! `POST /restore`: reads and checks the body as it arrives, then one write records everything or nothing.
+//! The restore places file bytes before committing the archive to the database.
 
 pub mod intake;
 mod untar;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use flate2::read::MultiGzDecoder;
 use marfa_rules::schema::Obj;
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -32,7 +33,7 @@ use crate::app::{
 use crate::app::{provenance, restore_running};
 use crate::db::Write;
 use crate::settings::registry;
-use intake::{Intake, LineFile, Received};
+use intake::{Intake, LineFile, Received, Registrations, bits};
 
 /// What an archive never holds, each with the kind a client reads and what the owner does.
 pub const NOT_RESTORED: [(&str, &str); 9] = [
@@ -250,10 +251,6 @@ impl Counted {
     }
 }
 
-fn bits(id: &str) -> Option<u128> {
-    uuid::Uuid::parse_str(id).ok().map(|held| held.as_u128())
-}
-
 /// Lines of a spooled line file, in order.
 fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     let file = scratch
@@ -286,23 +283,11 @@ fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     }))
 }
 
-/// Judges an archive's types and edge types on `before` and refuses in the order a restore does:
-/// a definition that cannot register, a conflict, a vendor another holds, then guidance the
-/// caller may not set.
-fn judge_types(
-    tx: &rusqlite::Connection,
+fn plan_registered(
     before: &Catalog,
     types: &[types::write::Archived],
     edge_types: &[Obj],
-    archived_plugins: &[plugins::Archived],
-    caller: &Caller,
-    at: &str,
 ) -> Result<(types::write::Restoring, edge_types::Restoring)> {
-    let definitions: Vec<Obj> = types
-        .iter()
-        .filter_map(|held| held.definition.as_object().cloned())
-        .collect();
-    plugins::judge_restored(before, &definitions, archived_plugins)?;
     let types_plan = types::write::plan_restored(before, types)?;
     let edges_plan = edge_types::plan_restored(before, edge_types)?;
     let conflicts: Vec<String> = types_plan
@@ -314,9 +299,42 @@ fn judge_types(
     if !conflicts.is_empty() {
         return Err(conflicting(conflicts));
     }
+    Ok((types_plan, edges_plan))
+}
+
+/// Shares the registration checks before file placement and inside the restore write.
+fn judge(
+    tx: &Transaction<'_>,
+    app: &App,
+    caller: &Caller,
+    registrations: &Registrations,
+    at: &str,
+) -> Result<(Arc<Catalog>, types::write::Restoring, edge_types::Restoring)> {
+    caller.require_settings_restore(&stored::restoring(
+        tx,
+        app,
+        &registrations.settings,
+        &registrations.secrets,
+        registrations.enforcement.as_ref(),
+    )?)?;
+    let (connected, named) = connector_settings::restoring(
+        tx,
+        &registrations.connector_settings,
+        &registrations.plugins,
+    )?;
+    caller.require_connector_restore(&connected, &named, &registrations.mapped())?;
+    let before = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
+    let definitions: Vec<Obj> = registrations
+        .types
+        .iter()
+        .filter_map(|held| held.definition.as_object().cloned())
+        .collect();
+    plugins::judge_restored(&before, &definitions, &registrations.plugins)?;
+    let (types_plan, edges_plan) =
+        plan_registered(&before, &registrations.types, &registrations.edge_types)?;
     caller.require_restored_vendors(tx, types_plan.ids())?;
     types_plan.require_guidance(caller, at)?;
-    Ok((types_plan, edges_plan))
+    Ok((before, types_plan, edges_plan))
 }
 
 impl App {
@@ -344,8 +362,7 @@ impl App {
         })
     }
 
-    /// Writes nothing unless it commits whole. With `whole`, a file the archive names that the
-    /// instance held when the archive was written must be found, or nothing is restored.
+    /// A whole restore requires every file the archive records as held.
     pub async fn restore(
         self: &Arc<App>,
         caller: &Caller,
@@ -382,57 +399,16 @@ impl App {
                 unknown_kinds,
                 ..
             } = received;
-            let judged = (
-                app.clone(),
-                caller.clone(),
-                registrations.settings.clone(),
-                registrations.secrets.clone(),
-                registrations.enforcement.clone(),
-                registrations.types.clone(),
-                registrations.edge_types.clone(),
-                registrations.plugins.clone(),
-                registrations.connector_settings.clone(),
-                registrations.mapped(),
-            );
+            let registrations = Arc::new(registrations);
+            let judging = (app.clone(), caller.clone(), registrations.clone());
             app.faults.hold(HOLD_RESTORE_SETTINGS, None).await;
             let judged_at = started_at.clone();
             // On the writer, so every write admitted before the hold has landed.
             app.db
                 .write(Write::own().unsynced(), move |tx| {
-                    let (
-                        app,
-                        caller,
-                        settings,
-                        secrets,
-                        enforcement,
-                        types,
-                        edge_types,
-                        archived_plugins,
-                        archived_settings,
-                        mapped,
-                    ) = judged;
+                    let (app, caller, registrations) = judging;
                     let caller = caller.current(tx, &app.clock.stamp())?;
-                    caller.require_settings_restore(&stored::restoring(
-                        tx,
-                        &app,
-                        &settings,
-                        &secrets,
-                        enforcement.as_ref(),
-                    )?)?;
-                    let (connected, named) =
-                        connector_settings::restoring(tx, &archived_settings, &archived_plugins)?;
-                    caller.require_connector_restore(&connected, &named, &mapped)?;
-                    let before = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
-                    judge_types(
-                        tx,
-                        &before,
-                        &types,
-                        &edge_types,
-                        &archived_plugins,
-                        &caller,
-                        &judged_at,
-                    )
-                    .map(drop)
+                    judge(tx, &app, &caller, &registrations, &judged_at).map(drop)
                 })
                 .await?;
             let placed = app.place_restored(carried, absent).await?;
@@ -459,33 +435,8 @@ impl App {
                         .require_step_up(Permission::BackupsManage, &started_at)?;
                     unit.fanning(false, |unit| {
                         let tx = unit.tx();
-                        unit.caller.require_settings_restore(&stored::restoring(
-                            tx,
-                            &settings,
-                            &registrations.settings,
-                            &registrations.secrets,
-                            registrations.enforcement.as_ref(),
-                        )?)?;
-                        let (connected, named) = connector_settings::restoring(
-                            tx,
-                            &registrations.connector_settings,
-                            &registrations.plugins,
-                        )?;
-                        unit.caller.require_connector_restore(
-                            &connected,
-                            &named,
-                            &registrations.mapped(),
-                        )?;
-                        let before = catalog::current(&cache, tx, Snapshot::Pending)?;
-                        let (types_plan, edges_plan) = judge_types(
-                            tx,
-                            &before,
-                            &registrations.types,
-                            &registrations.edge_types,
-                            &registrations.plugins,
-                            &unit.caller,
-                            &started_at,
-                        )?;
+                        let (before, types_plan, edges_plan) =
+                            judge(tx, &settings, &unit.caller, &registrations, &started_at)?;
                         let (types_registered, types_skipped) =
                             (types_plan.registered(), types_plan.skipped);
                         let (edge_types_registered, edge_types_skipped) =

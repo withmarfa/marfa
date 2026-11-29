@@ -1,7 +1,4 @@
-//! Backups: an archive without files, put in parts. Each part is one line file of the archive,
-//! named by its hash under `backup-parts/<instance id>/`, and the backup is a manifest under
-//! `backups/<instance id>/` naming its parts, in the object store under its prefix or in the
-//! backup folder. A part the last backup stored is not stored again.
+//! Backup manifests name hash-addressed archive parts. File bytes live in the store.
 
 pub mod adopt;
 mod found;
@@ -52,9 +49,9 @@ const LIST_DEADLINE: Duration = Duration::from_secs(30);
 const MANIFEST_READS: usize = 8;
 const REPLICATION: &str = "blob-replicate";
 
-/// One backup at a time, whether the schedule or the owner asked for it.
 #[derive(Debug, Default)]
 pub struct Backups {
+    /// Serializes backup writes, folder adoption, and restore reads of backup parts.
     running: Mutex<()>,
     /// Set while a restore holds `running` to read a backup.
     restoring: AtomicBool,
@@ -197,14 +194,16 @@ fn files_waiting(tx: &Transaction<'_>, store: &str, name: &str) -> Result<Option
     let Some(seq) = seq else {
         return Ok(None);
     };
-    let waiting: i64 = tx
+    let named: Vec<String> = tx
         .prepare_cached(
-            "SELECT count(*) FROM backup_files f WHERE f.store_id = ?1 AND f.first_seq <= ?2 \
-             AND (f.last_seq IS NULL OR f.last_seq >= ?2) AND NOT EXISTS (SELECT 1 FROM \
-             blob_copies c WHERE c.hash = f.hash AND c.store_id = ?1)",
+            "SELECT hash FROM backup_files WHERE store_id = ?1 AND first_seq <= ?2 \
+             AND (last_seq IS NULL OR last_seq >= ?2)",
         )?
-        .query_row(params![store, seq], |row| row.get(0))?;
-    Ok(Some(waiting.max(0) as u64))
+        .query_map(params![store, seq], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let total = named.len();
+    let held = super::blobs::held_in(tx, store, named)?.len();
+    Ok(Some((total - held) as u64))
 }
 
 /// Marks backup `name` refused, so no listing confirms it and the next run deletes its manifest.
@@ -229,7 +228,7 @@ fn forget_refused(tx: &Transaction<'_>, store: &str, name: &str) -> Result<()> {
     drop_uncovered(tx, store)
 }
 
-/// The files the newest backup of `store` named; only one backup run at a time changes them.
+/// The caller holds `running` so the open files cannot change between planning and recording.
 fn open_files(tx: &Transaction<'_>, store: &str) -> Result<HashSet<String>> {
     Ok(tx
         .prepare_cached("SELECT hash FROM backup_files WHERE store_id = ?1 AND last_seq IS NULL")?
@@ -755,7 +754,6 @@ impl Destination {
         }
     }
 
-    /// Deletes `name` from this instance's folder of `area`.
     async fn delete(&self, area: Area, own: &str, name: &str) -> std::io::Result<()> {
         match self {
             Destination::Bucket(bucket) => {
@@ -881,7 +879,6 @@ fn running(restoring: bool) -> Refusal {
     Refusal::new(Code::HousekeepingJobRunning, message)
 }
 
-/// Whether the settings enable scheduled backups.
 pub fn scheduled(app: &App) -> bool {
     let settings = app.settings.live();
     Wanted::of(&settings) != Wanted::Disk && settings.get(BACKUP_INTERVAL_SECONDS) > 0
@@ -919,7 +916,7 @@ enum Outcome {
         waiting: u64,
     },
     Unchanged,
-    /// Another backup, or a restore when `restoring`, holds the lock.
+    /// Another backup, an adopt, or a restore reading a backup (`restoring`) holds `running`.
     Running {
         restoring: bool,
     },
@@ -982,7 +979,6 @@ impl Outcome {
     }
 }
 
-/// The `backup` housekeeping job.
 pub async fn job(app: Arc<App>, _run: Run) -> Result<Report> {
     let outcome = back_up(&app, false, None).await?;
     Ok(Report::done(outcome.report()))
@@ -1572,7 +1568,6 @@ fn parts_missing(name: &str, missing: Vec<String>) -> Refusal {
     .with_detail("missing_parts", missing)
 }
 
-/// The parts of each entry in turn.
 fn runs(parts: &[Part]) -> Vec<&[Part]> {
     parts.chunk_by(|a, b| a.entry == b.entry).collect()
 }
@@ -1753,14 +1748,13 @@ async fn refuse_if_gone(app: &App, store: String, name: String, asker: Caller) {
     }
 }
 
-/// Runs one backup: skipped when nothing has changed since one written at this archive version, unless `forced`.
 async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<Outcome> {
     let destination = app.destination().await?;
     let Ok(_running) = app.backups.running.try_lock() else {
         let restoring = app.backups.restoring.load(Ordering::Acquire);
         return Ok(Outcome::Running { restoring });
     };
-    // A backup records itself as the server's work, which queues behind a restore.
+    // The backup's record would wait behind the restore's write hold.
     if forced && let Some(refusal) = app.db.writes_held() {
         return Err(refusal);
     }
@@ -2124,14 +2118,7 @@ async fn reusable(
     reuse
 }
 
-/// Deletes each part in this instance's folder of parts that no backup names. It reads first the
-/// manifest of every backup the folder lists, the database records or the server found, and
-/// deletes nothing if one does not read, a store does not answer, or a manifest whose write failed
-/// may still land. A found backup the folder no longer lists keeps its parts until the server
-/// forgets it. Once every manifest reads, it checks each part a backup names as `Stock::whole`
-/// does, so a part changed since it was stored or hashed shows in health. Folder parts whose hash
-/// is due are hashed by `Stock::rehash_due` whether or not this reads every manifest, but for a
-/// part this finds no backup names. Answers how many parts it deleted.
+/// A manifest that failed to write can still land, so its absence blocks pruning.
 async fn prune(
     app: &Arc<App>,
     destination: &Destination,

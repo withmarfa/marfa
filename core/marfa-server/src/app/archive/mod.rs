@@ -419,8 +419,7 @@ impl App {
         Ok((body, created))
     }
 
-    /// Reads a row-only backup from one snapshot; nothing is stored until its lost files are known.
-    /// A run of tables whose mark is a key of `reuse` takes that part without reading its rows.
+    /// File names and rows come from the same snapshot, including reused row parts.
     pub async fn backup_archive(
         self: &Arc<App>,
         backup_store: &str,
