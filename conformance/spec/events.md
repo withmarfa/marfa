@@ -1408,6 +1408,14 @@ If the key that registered a subscription is revoked, or no longer holds `webhoo
 
 **Tests:** `compliance/webhook-lookup-slots.test.ts › sends no delivery whose key is revoked or loses webhooks.manage while its receiver's name is looked up, and sends one whose key stands`, `compliance/webhook-lookup-slots.test.ts › sends nothing of a delivery whose key is revoked or loses webhooks.manage once its connection is ready, cancels it, and sends one whose key stands`.
 
+### `events/webhook-key-unread`
+
+If the stored record of the key that registered a subscription does not read when the server reaches a pending delivery of the subscription, then the server MUST settle the delivery as `failed` with `The credential the subscription belongs to could not be read, so the event was not sent.` as its `error`, without sending it or counting an attempt.
+
+**Reason:** a delivery left `pending` for a key that cannot be judged would be reached again and again, and would hold back every later delivery of its subscription, which are sent one at a time. `failed` leaves the delivery's payload for a redelivery once the key reads.
+
+**Tests:** `compliance/webhook-owner-standing.test.ts › settles each pending delivery as failed when the stored record of its key does not read, and delivers again once the key reads`.
+
 ### `events/webhook-expired-silent`
 
 When the key that registered a subscription passes its `expires_at`, the server MUST deliver nothing more to it, its pending deliveries included.
@@ -1706,9 +1714,9 @@ While an attempt for a deleted subscription is in flight, the server MUST NOT ho
 
 ### `events/attempt-answer-bound`
 
-If a receiver that has accepted the connection has not answered an attempt 10 seconds after the server started it, then the server MUST end the attempt as not answered in time.
+If a receiver that has accepted the connection has not answered an attempt 10 seconds after the server began to connect to it, then the server MUST end the attempt as not answered in time.
 
-**Reason:** the bound runs from the start of the attempt, so a receiver that accepts the connection and then says nothing holds a subscription's turn for 10 seconds at most. The bound covers connecting, the check of the key's standing once connected (`events/webhook-checked-once-connected`) and the answer, so a check that outlasts it ends the attempt with nothing sent. The record of the attempt is `events/record-error-timeout`.
+**Reason:** the bound runs from the start of the connection, after the lookup of the receiver's name, which has its own bound (`events/lookup-limit-starts-at-slot`). A receiver that accepts the connection and then says nothing holds a subscription's turn for 10 seconds at most. The bound covers connecting, the check of the key's standing once connected (`events/webhook-checked-once-connected`) and the answer, so a check that outlasts it ends the attempt with nothing sent. The record of the attempt is `events/record-error-timeout`.
 
 **Tests:** `compliance/webhook-attempts.test.ts › ends an attempt the receiver has not answered 10 seconds after it started, and takes one answered within it`, `compliance/webhook-lookup-slots.test.ts › ends an attempt as not answered in time when the check of its key outlasts the 10 second bound, sends nothing, and delivers when the same wait is short`.
 

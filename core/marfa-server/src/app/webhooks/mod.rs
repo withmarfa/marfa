@@ -33,6 +33,24 @@ pub use roster::{Handed, tell as tell_from_memory};
 pub use sender::{Webhooks, start};
 pub use store::{Subscription, UNREAD_DELIVERIES};
 
+/// A started app on a database of its own, for the tests of this area.
+#[cfg(test)]
+async fn started() -> (tempfile::TempDir, Arc<App>) {
+    use crate::settings::{Environment, Settings};
+    let dir = tempfile::TempDir::new().unwrap();
+    let database = dir.path().join("marfa.db");
+    let blobs = dir.path().join("blobs");
+    let socket = dir.path().join("s.sock");
+    let pairs = [
+        ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
+        ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
+        ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
+        ("MARFA_TEST_HOOKS", "true"),
+    ];
+    let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
+    (dir, App::start(settings).await.unwrap())
+}
+
 const CANCEL_URL: &str = "The subscription was pointed at another URL.";
 const CANCEL_TURNED_OFF: &str = "The subscription was turned off.";
 const CANCEL_UNSELECTED: &str =
@@ -40,6 +58,8 @@ const CANCEL_UNSELECTED: &str =
 const CANCEL_UNREAD: &str = "The credential the subscription belongs to may not read this event.";
 const CANCEL_CREDENTIAL: &str = "The credential the subscription belongs to no longer stands or no longer holds webhooks.manage.";
 const CANCEL_UNREADABLE: &str = "The event could not be read, so it was not sent.";
+const CREDENTIAL_UNREAD: &str =
+    "The credential the subscription belongs to could not be read, so the event was not sent.";
 const CANCEL_BACKLOG: &str =
     "Adding this delivery would exceed the subscription's pending delivery or payload byte limit.";
 
@@ -82,7 +102,6 @@ pub fn naming_type(tx: &Transaction<'_>, type_id: &str) -> Result<Vec<Naming>> {
         .collect())
 }
 
-/// The subscriptions one of `makers` holds whose type filter is exactly one of `types`.
 pub fn held_naming(
     tx: &Transaction<'_>,
     makers: &[Maker],
@@ -144,7 +163,6 @@ pub fn forget_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<()> {
 
 pub const FAILING_MS: i64 = DAY_MS;
 
-/// Returns active subscriptions whose first consecutive failure is at least a day old.
 pub fn failing(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<(String, Stamp)>> {
     let mut found = Vec::new();
     for (id, since) in store::failing(tx)? {

@@ -12,7 +12,6 @@ pub(super) struct Pool {
     /// The most slots one maker may hold at once.
     share: Option<usize>,
     line: Mutex<Line>,
-    /// Counts the slots given back.
     released: watch::Sender<u64>,
 }
 
@@ -118,7 +117,6 @@ impl Pool {
         })
     }
 
-    /// Whether the maker holds fewer slots than its share.
     pub(super) fn has_room(&self, maker: &str) -> bool {
         self.lock().has_room(maker, self.share)
     }

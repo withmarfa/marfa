@@ -22,7 +22,7 @@ use crate::db::Write;
 use crate::log;
 use crate::telemetry::{Fault, Finished};
 
-/// Sockets the sender may hold open at once; each subscription still takes one turn at a time.
+/// Attempts in flight at once; each subscription still takes one turn at a time.
 const AT_ONCE: usize = 64;
 /// Attempts in flight at once for the subscriptions of one maker.
 const MAKER_SHARE: usize = 8;
@@ -185,7 +185,7 @@ impl Sender {
                     return;
                 }
             }
-            // The pass sees every commit counted so far, and its own commit wakes nothing.
+            // The pass sees every commit counted so far, and its own commit, once written, wakes nothing.
             let before = *self.commits.borrow_and_update();
             let app = self.app.clone();
             // Only a pass that may queue a delivery is synced: a sent delivery keeps its ids.
@@ -228,7 +228,7 @@ impl Sender {
                     .map(Some)
                 })
                 .await;
-            if *self.commits.borrow() == before.wrapping_add(1) {
+            if own_commit(before, *self.commits.borrow(), passed.is_ok()) {
                 self.commits.borrow_and_update();
             }
             let Some(passed) = passed.transpose() else {
@@ -330,6 +330,7 @@ impl Sender {
         };
         match outcome {
             Ok(send::Ended::Settled) => self.deferred.settle(&delivery),
+            Ok(send::Ended::Changed) => {}
             Ok(send::Ended::Deferred) => {
                 // The count is read before the room is checked, so a slot given back between them is seen.
                 let counted = *self.released.borrow();
@@ -387,11 +388,15 @@ impl Sender {
     }
 }
 
+/// Whether the count of commits moved by exactly the pass's own write, which woke nothing to answer.
+fn own_commit(before: u64, now: u64, wrote: bool) -> bool {
+    wrote && now == before.wrapping_add(1)
+}
+
 async fn stopped(raised: &mut watch::Receiver<bool>) {
     let _ = raised.wait_for(|raised| *raised).await;
 }
 
-/// Answers when the count of slots given back is no longer `seen`.
 async fn given_back(released: &mut watch::Receiver<u64>, seen: u64) {
     if released.wait_for(|count| *count != seen).await.is_err() {
         std::future::pending::<()>().await;
@@ -427,4 +432,42 @@ fn report(app: &Arc<App>, gap: Gap) {
             timestamp: &timestamp,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::super::deferred::LIMIT;
+    use super::super::started;
+    use super::*;
+
+    #[test]
+    fn a_commit_is_the_senders_own_only_when_its_write_succeeded() {
+        assert!(own_commit(4, 5, true));
+        assert!(!own_commit(4, 5, false));
+        assert!(!own_commit(4, 4, true));
+        assert!(!own_commit(4, 6, true));
+        assert!(own_commit(u64::MAX, 0, true));
+    }
+
+    #[tokio::test]
+    async fn a_delivery_that_changed_after_connecting_starts_no_wait_for_a_slot() {
+        let (_dir, app) = started().await;
+        let mut sender = Sender::new(app);
+        let handle = sender.flying.spawn(async { Ok(send::Ended::Changed) });
+        sender.busy.insert(
+            handle.id(),
+            Attempt {
+                id: "d1".into(),
+                maker: "key:maker".into(),
+            },
+        );
+        let joined = sender.flying.join_next_with_id().await.unwrap();
+        sender.landed(joined);
+        let later = Instant::now() + LIMIT * 2;
+        assert!(!sender.deferred.spent("d1", later));
+        assert!(!sender.deferred.any_waiting());
+        assert_eq!(sender.deferred.next_limit(), None);
+    }
 }

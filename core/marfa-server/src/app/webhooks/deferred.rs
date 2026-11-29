@@ -1,4 +1,4 @@
-//! Deliveries left due because their maker's share of lookups is full, and for how long.
+//! Deliveries left due for want of a lookup slot, and since when.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ pub struct Deferred {
 }
 
 impl Deferred {
-    /// A delivery found its maker's share full. It waits unless the share has room again.
+    /// A delivery was left due for want of a lookup slot. It waits unless its maker's share has room again.
     pub fn defer(&mut self, id: &str, maker: &str, now: Instant, waiting: bool) {
         let entry = self.entries.entry(id.to_string()).or_insert_with(|| Entry {
             maker: maker.to_string(),
@@ -31,7 +31,6 @@ impl Deferred {
         entry.waiting = waiting;
     }
 
-    /// The delivery's attempt ended some other way.
     pub fn settle(&mut self, id: &str) {
         self.entries.remove(id);
     }
@@ -73,7 +72,6 @@ impl Deferred {
         self.waiting().next().is_some()
     }
 
-    /// The first moment a waiting delivery reaches its limit.
     pub fn next_limit(&self) -> Option<Instant> {
         self.entries
             .values()

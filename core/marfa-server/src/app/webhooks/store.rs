@@ -145,7 +145,6 @@ pub fn turns(tx: &Transaction<'_>, maker: &Maker) -> Result<i64> {
         .unwrap_or(0))
 }
 
-/// How many subscriptions `maker` holds now.
 pub fn count(tx: &Transaction<'_>, maker: &Maker) -> Result<i64> {
     let (column, id) = match maker {
         Maker::Key(id) => ("key_id", id),
@@ -385,7 +384,6 @@ pub fn pending_of(tx: &Transaction<'_>, webhook_id: &str) -> Result<Vec<Delivery
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Newest first, from before `before` when a page has been read.
 pub fn page(
     tx: &Transaction<'_>,
     webhook_id: &str,
@@ -409,7 +407,6 @@ pub struct Due {
     pub maker: String,
 }
 
-/// The deliveries that have fallen due as of `?1`, each with its subscription's maker.
 fn due_rows() -> String {
     format!(
         "SELECT d.seq, d.id, d.webhook_id, d.due_at, m.maker FROM webhook_deliveries d \
@@ -466,7 +463,6 @@ pub fn due(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// When the next delivery not yet due falls due, leaving out the subscriptions being attempted.
 pub fn next_due(tx: &Transaction<'_>, now_ms: i64, busy: &[String]) -> Result<Option<i64>> {
     let busy =
         serde_json::to_string(busy).map_err(|_| Refusal::internal("a list did not print"))?;
@@ -480,543 +476,29 @@ pub fn next_due(tx: &Transaction<'_>, now_ms: i64, busy: &[String]) -> Result<Op
     Ok(next.map(Stamp::ms))
 }
 
-#[test]
-fn due_takes_one_turn_per_subscription_and_shares_attempts_between_makers() {
-    let mut db = baseline();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(&format!(
-        "{} {}",
-        webhooks(&[
-            ("a", "k1", ""),
-            ("b", "k1", ""),
-            ("c", "k1", ""),
-            ("d", "", "g1")
-        ]),
-        deliveries(&[
-            (1, "a", "pending", 0),
-            (2, "a", "pending", 0),
-            (3, "b", "pending", 0),
-            (4, "c", "pending", 5),
-            (5, "d", "pending", 1),
-        ])
-    ))
-    .unwrap();
-    let seqs = |found: Vec<Due>| {
-        found
-            .into_iter()
-            .map(|due| seq_of(&due.id))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        seqs(due(&tx, 1, &[], &[], 8, 10, 10).unwrap()),
-        vec![1, 3, 5]
-    );
-    assert_eq!(seqs(due(&tx, 1, &[], &[], 8, 1, 10).unwrap()), vec![1]);
-    assert_eq!(
-        seqs(due(&tx, 1, &ids(&[1]), &[], 8, 10, 10).unwrap()),
-        vec![3, 5]
-    );
-    assert_eq!(seqs(due(&tx, 1, &[], &[], 1, 10, 10).unwrap()), vec![1, 5]);
-    let held = ["key:k1".to_string()];
-    assert_eq!(seqs(due(&tx, 1, &[], &held, 1, 10, 10).unwrap()), vec![5]);
-    assert_eq!(
-        seqs(due(&tx, 1, &[], &held, 2, 10, 10).unwrap()),
-        vec![1, 5]
-    );
-    assert_eq!(
-        seqs(due(&tx, 0, &[], &[], 1, 10, 10).unwrap()),
-        vec![1, 3],
-        "a maker no other maker waits behind may pass its share"
-    );
-    assert_eq!(
-        seqs(due(&tx, 1, &ids(&[1, 3]), &held, 1, 10, 10).unwrap()),
-        vec![5],
-        "the busy subscriptions of another maker keep the share"
-    );
-    assert_eq!(next_due(&tx, 1, &ids(&[1, 3])).unwrap(), Some(5));
-    assert_eq!(
-        next_due(&tx, 1, &ids(&[1, 3, 4])).unwrap(),
-        None,
-        "a delivery already due waits for an attempt to end, and a busy subscription for its own"
-    );
-}
-
-#[test]
-fn due_lets_a_maker_nobody_waits_behind_pass_its_share_within_the_room_beyond_it() {
-    let held = ["key:k1".to_string(), "key:k1".to_string()];
-    let ask = |rows: &[(i64, &str, &str, i64)], beyond_share: usize| {
-        let mut db = baseline();
-        let tx = db.transaction().unwrap();
-        tx.execute_batch(&format!(
-            "{} {}",
-            webhooks(&[
-                ("a", "k1", ""),
-                ("b", "k1", ""),
-                ("c", "", "g1"),
-                ("d", "k2", ""),
-                ("e", "k1", ""),
-            ]),
-            deliveries(rows)
-        ))
-        .unwrap();
-        let started: Vec<i64> = due(&tx, 10, &[], &held, 2, 10, beyond_share)
-            .unwrap()
-            .into_iter()
-            .map(|due| seq_of(&due.id))
-            .collect();
-        let next = next_due(&tx, 10, &ids(&started)).unwrap();
-        (started, next)
-    };
-    let alone: &[(i64, &str, &str, i64)] = &[
-        (1, "a", "pending", 0),
-        (2, "b", "pending", 0),
-        (3, "e", "pending", 0),
-        (4, "d", "pending", 50),
-    ];
-    assert_eq!(
-        ask(alone, 10),
-        (vec![1, 2, 3], Some(50)),
-        "one maker passes its share, and its later delivery keeps a timer"
-    );
-    assert_eq!(
-        ask(alone, 2),
-        (vec![1, 2], Some(50)),
-        "a maker alone starts past its share only within the room beyond it"
-    );
-    assert_eq!(
-        ask(alone, 0),
-        (vec![], Some(50)),
-        "a maker alone starts nothing past its share when there is no room beyond it"
-    );
-    assert_eq!(
-        ask(
-            &[
-                (1, "a", "pending", 0),
-                (2, "b", "pending", 0),
-                (3, "c", "pending", 0),
-                (4, "a", "pending", 50),
-            ],
-            10,
-        ),
-        (vec![3], Some(50)),
-        "another maker with a delivery due keeps a full maker to its share"
-    );
-    assert_eq!(
-        ask(
-            &[
-                (1, "a", "pending", 0),
-                (2, "b", "pending", 0),
-                (3, "c", "pending", 50),
-                (4, "d", "pending", 0),
-                (5, "d", "pending", 0),
-            ],
-            10,
-        ),
-        (vec![4], Some(50)),
-        "of three makers, the one within its share passes and the full one waits"
-    );
-    assert_eq!(
-        ask(
-            &[
-                (1, "a", "pending", 0),
-                (2, "b", "succeeded", 0),
-                (3, "c", "pending", 50),
-            ],
-            10,
-        ),
-        (vec![1], Some(50)),
-        "a settled delivery is not one due"
-    );
-}
-
-#[test]
-fn a_due_time_that_does_not_read_is_refused() {
-    let mut db = baseline();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
-    tx.execute_batch(&deliveries(&[(1, "a", "pending", 0)]))
-        .unwrap();
-    tx.execute("UPDATE webhook_deliveries SET due_at = 'soon'", [])
-        .unwrap();
-    assert!(next_due(&tx, 0, &[]).is_err());
-}
-
-#[cfg(test)]
-const KEY: &str = "INSERT INTO api_keys (id, hash, label, source, permissions, \
-     type_permissions, edge_permissions, extension_permissions, metadata_permissions, \
-     profile_permissions, created_at) VALUES ('k1', 'k1', 'k1', 'k1', '[]', '{}', '{}', '{}', \
-     '{}', '{}', '2026-01-01T00:00:00.000Z');";
-
-#[test]
-fn the_backlog_counts_follow_every_change_to_a_delivery() {
-    let mut db = baseline();
-    db.pragma_update(None, "foreign_keys", true).unwrap();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(KEY).unwrap();
-    tx.execute_batch(&webhooks(&[("a", "k1", ""), ("b", "k1", "")]))
-        .unwrap();
-    let at = "2026-01-01T00:00:00.000Z";
-    let rows = |hook: &str| -> (i64, i64) {
-        tx.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(octet_length(payload)), 0) FROM webhook_deliveries \
-             WHERE webhook_id = ?1 AND status = 'pending'",
-            [hook],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap()
-    };
-    let agrees = |step: &str| {
-        for hook in ["a", "b"] {
-            assert_eq!(backlog(&tx, hook).unwrap(), rows(hook), "{step}, {hook}");
-        }
-    };
-    let put = |id: &str, hook: &str, event_id: i64, payload: &str, unsent: Option<&str>| {
-        queue(
-            &tx,
-            &Queued {
-                id,
-                unsent,
-                webhook_id: hook,
-                event_id,
-                event_type: "item.created",
-                type_id: "core.note",
-                source: "test",
-                payload,
-                due_at: 0,
-                at,
-            },
-        )
-        .unwrap()
-    };
-    assert!(put("d1", "a", 1, "{\"é\":1}", None));
-    assert!(put("d2", "a", 2, "{}", None));
-    assert!(put("d3", "a", 3, "[1,2,3]", None));
-    assert!(put("d4", "b", 1, "{\"b\":true}", None));
-    assert!(
-        !put("d5", "a", 1, "{\"again\":1}", None),
-        "a repeat is not queued"
-    );
-    assert!(put("d6", "a", 4, "{\"full\":1}", Some("full")));
-    agrees("queued");
-    assert_eq!(backlog(&tx, "a").unwrap(), (3, 8 + 2 + 7));
-    let outcome = |status, due_at| Recorded {
-        status,
-        status_code: None,
-        error: Some("HTTP 503"),
-        due_at,
-    };
-    record(&tx, "d1", &outcome(Status::Pending, 5), at).unwrap();
-    agrees("retried");
-    record(&tx, "d1", &outcome(Status::Succeeded, 5), at).unwrap();
-    agrees("succeeded");
-    record(&tx, "d2", &outcome(Status::Failed, 5), at).unwrap();
-    agrees("failed");
-    record(&tx, "d2", &outcome(Status::Failed, 5), at).unwrap();
-    agrees("a settled delivery takes no outcome");
-    redeliver(&tx, seq_by_id(&tx, "d2"), 6, at).unwrap();
-    agrees("redelivered");
-    cancel(&tx, "d3", "gone", at).unwrap();
-    agrees("canceled");
-    assert_eq!(expire(&tx, "2027-01-01T00:00:00.000Z", 100).unwrap(), 3);
-    agrees("expired");
-    assert_eq!(backlog(&tx, "a").unwrap(), (1, 2));
-    cancel_all(&tx, "a", "off", at).unwrap();
-    agrees("all canceled");
-    assert!(put("d7", "b", 2, "{}", None));
-    tx.execute("DELETE FROM webhooks WHERE id = 'a'", [])
-        .unwrap();
-    assert_eq!(backlog(&tx, "b").unwrap(), rows("b"), "another's delete");
-    tx.execute("DELETE FROM api_keys WHERE id = 'k1'", [])
-        .unwrap();
-    assert_eq!(rows("b"), (0, 0), "the deliveries went with their key");
-}
-
-/// A database at schema version 14, holding the key `k1`.
-#[cfg(test)]
-fn before_backlog() -> rusqlite::Connection {
-    use crate::db::migrate::MIGRATIONS;
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.pragma_update(None, "foreign_keys", false).unwrap();
-    for migration in MIGRATIONS.iter().filter(|migration| migration.version < 15) {
-        db.execute_batch(migration.sql).unwrap();
-    }
-    db.execute_batch(KEY).unwrap();
-    db
-}
-
-#[cfg(test)]
-fn upgraded(db: &mut rusqlite::Connection) {
-    crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14).unwrap();
-}
-
-/// Delivery rows `(webhook_id, status, cycle_attempt, updated_at)`, numbered from `first`.
-#[cfg(test)]
-fn attempted(db: &rusqlite::Connection, first: i64, rows: &[(&str, &str, i64, &str)]) {
-    for (seq, (hook, status, cycle, at)) in (first..).zip(rows.iter()) {
-        let payload = if *status == "pending" || *status == "failed" {
-            "'{}'"
-        } else {
-            "NULL"
-        };
-        db.execute(
-            &format!(
-                "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, event_type, type, \
-                 source, payload, status, attempt, cycle_attempt, due_at, created_at, updated_at) \
-                 VALUES (?1, 'd' || ?1, ?2, ?1, 'item.created', 'core.note', 'test', {payload}, \
-                 ?3, ?4, ?4, ?5, '2026-01-01T00:00:00.000Z', ?5)"
-            ),
-            params![seq, hook, status, cycle, at],
-        )
-        .unwrap();
-    }
-}
-
-#[test]
-fn an_upgrade_counts_the_backlog_each_subscription_already_holds() {
-    let mut db = before_backlog();
-    db.execute_batch(&webhooks(&[("a", "k1", ""), ("b", "k1", "")]))
-        .unwrap();
-    db.execute_batch(&deliveries(&[
-        (1, "a", "pending", 0),
-        (2, "a", "pending", 0),
-        (3, "a", "succeeded", 0),
-        (4, "b", "failed", 0),
-    ]))
-    .unwrap();
-    upgraded(&mut db);
-    let tx = db.transaction().unwrap();
-    assert_eq!(backlog(&tx, "a").unwrap(), (2, 4));
-    assert_eq!(backlog(&tx, "b").unwrap(), (0, 0));
-    assert_eq!(failing(&tx).unwrap(), vec![]);
-}
-
-#[test]
-fn an_upgrade_starts_no_failure_and_the_next_recorded_failure_does() {
-    let mut db = before_backlog();
-    db.execute_batch(&webhooks(&[("failing", "k1", ""), ("recovered", "k1", "")]))
-        .unwrap();
-    // Expiry by creation time can keep a newer failure and drop an older success.
-    attempted(
-        &db,
-        1,
-        &[
-            ("failing", "failed", 8, "2026-01-02T00:00:00.000Z"),
-            ("failing", "pending", 1, "2026-01-04T00:00:00.000Z"),
-            ("recovered", "failed", 8, "2026-01-03T00:00:00.000Z"),
-        ],
-    );
-    upgraded(&mut db);
-    let tx = db.transaction().unwrap();
-    assert_eq!(failing(&tx).unwrap(), vec![]);
-    let failed = Recorded {
-        status: Status::Pending,
-        status_code: Some(503),
-        error: Some("HTTP 503"),
-        due_at: 0,
-    };
-    record(&tx, "d2", &failed, "2026-01-06T00:00:00.000Z").unwrap();
-    assert_eq!(
-        failing(&tx).unwrap(),
-        vec![(
-            "failing".to_string(),
-            "2026-01-06T00:00:00.000Z".to_string()
-        )]
-    );
-}
-
-#[cfg(test)]
-fn seq_by_id(tx: &Transaction<'_>, id: &str) -> i64 {
-    tx.query_row(
-        "SELECT seq FROM webhook_deliveries WHERE id = ?1",
-        [id],
-        |row| row.get(0),
-    )
-    .unwrap()
-}
-
-#[test]
-fn a_subscription_fails_from_its_first_failed_attempt_until_one_succeeds_or_it_changes() {
-    let mut db = baseline();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
-    tx.execute_batch(&deliveries(&[
-        (1, "a", "pending", 0),
-        (2, "a", "pending", 0),
-    ]))
-    .unwrap();
-    let since = || failing(&tx).unwrap();
-    let outcome = |status| Recorded {
-        status,
-        status_code: None,
-        error: None,
-        due_at: 0,
-    };
-    record(
-        &tx,
-        "d1",
-        &outcome(Status::Pending),
-        "2026-01-02T00:00:00.000Z",
-    )
-    .unwrap();
-    record(
-        &tx,
-        "d1",
-        &outcome(Status::Failed),
-        "2026-01-03T00:00:00.000Z",
-    )
-    .unwrap();
-    assert_eq!(
-        since(),
-        vec![("a".to_string(), "2026-01-02T00:00:00.000Z".to_string())]
-    );
-    record(
-        &tx,
-        "d2",
-        &outcome(Status::Succeeded),
-        "2026-01-04T00:00:00.000Z",
-    )
-    .unwrap();
-    assert_eq!(since(), vec![]);
-    tx.execute(
-        "UPDATE webhook_deliveries SET status = 'pending' WHERE id = 'd1'",
-        [],
-    )
-    .unwrap();
-    record(
-        &tx,
-        "d1",
-        &outcome(Status::Pending),
-        "2026-01-05T00:00:00.000Z",
-    )
-    .unwrap();
-    let mut hook = by_id(&tx, "a", None).unwrap().unwrap();
-    hook.updated_at = "2026-01-06T00:00:00.000Z".to_string();
-    update(&tx, &hook).unwrap();
-    assert_eq!(
-        since().len(),
-        1,
-        "a change that keeps the url and active keeps it"
-    );
-    hook.active = false;
-    update(&tx, &hook).unwrap();
-    hook.active = true;
-    update(&tx, &hook).unwrap();
-    assert_eq!(since(), vec![], "turning it off and on starts afresh");
-}
-
-#[test]
-fn version_advances_only_with_what_an_owner_configures() {
-    let mut db = baseline();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
-    tx.execute_batch(&deliveries(&[(1, "a", "pending", 0)]))
-        .unwrap();
-    let held = |tx: &Transaction<'_>| by_id(tx, "a", None).unwrap().unwrap();
-    assert_eq!(held(&tx).version, 1);
-    let mut hook = held(&tx);
-    hook.updated_at = "2026-01-02T00:00:00.000Z".to_string();
-    update(&tx, &hook).unwrap();
-    let same = held(&tx);
-    assert_eq!(same.version, 1, "a change that changes nothing");
-    assert_eq!(same.updated_at, "2026-01-01T00:00:00.000Z");
-    record(
-        &tx,
-        "d1",
-        &Recorded {
-            status: Status::Failed,
-            status_code: None,
-            error: None,
-            due_at: 0,
-        },
-        "2026-01-03T00:00:00.000Z",
-    )
-    .unwrap();
-    assert_eq!(held(&tx).version, 1, "a delivery outcome");
-    hook.type_filter = Some("core.note".to_string());
-    update(&tx, &hook).unwrap();
-    assert_eq!(held(&tx).version, 2, "a type filter");
-    hook.active = false;
-    hook.events = vec!["item.created".to_string()];
-    update(&tx, &hook).unwrap();
-    let changed = held(&tx);
-    assert_eq!(changed.version, 3, "several fields advance it once");
-    assert_eq!(changed.updated_at, "2026-01-02T00:00:00.000Z");
-}
-
-/// An empty database made from the baseline, with no foreign keys so a test need not make each maker.
-#[cfg(test)]
-fn baseline() -> rusqlite::Connection {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.pragma_update(None, "foreign_keys", false).unwrap();
-    crate::db::migrate::make_all(&db).unwrap();
-    db
-}
-
-/// Subscriptions `(id, key_id, grant_id)` as SQL, an empty maker standing for none.
-#[cfg(test)]
-fn webhooks(rows: &[(&str, &str, &str)]) -> String {
-    let maker = |id: &str| {
-        if id.is_empty() {
-            "NULL".to_string()
-        } else {
-            format!("'{id}'")
-        }
-    };
-    let values = rows
-        .iter()
-        .map(|(id, key, grant)| {
-            format!(
-                "('{id}', 'https://hooks.example/{id}', '[]', NULL, 'secret', 1, {}, {}, 0, \
-                 '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-                maker(key),
-                maker(grant)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "INSERT INTO webhooks (id, url, events, type_filter, secret, \
-         active, key_id, grant_id, starts_after, created_at, updated_at) VALUES {values};"
-    )
-}
-
-/// Delivery rows `(seq, webhook_id, status, due_at in ms)` as an SQL insert, each time stamped.
-#[cfg(test)]
-fn deliveries(rows: &[(i64, &str, &str, i64)]) -> String {
-    let values = rows
-        .iter()
-        .map(|(seq, id, status, ms)| {
-            let due = Stamp::from_ms(*ms).unwrap().text();
-            format!(
-                "({seq}, 'd{seq}', '{id}', {seq}, 'item.created', 'core.note', 'test', '{{}}', \
-                 '{status}', '{due}', '{due}', '{due}')"
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, event_type, type, \
-         source, payload, status, due_at, created_at, updated_at) VALUES {values};"
-    )
-}
-
-#[cfg(test)]
-fn ids(seqs: &[i64]) -> Vec<String> {
-    seqs.iter().map(|seq| format!("d{seq}")).collect()
-}
-
-#[cfg(test)]
-fn seq_of(id: &str) -> i64 {
-    id.trim_start_matches('d').parse().unwrap()
-}
-
-/// Preserves earlier attempts and leaves settled deliveries unchanged.
 pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE webhook_deliveries SET status = 'canceled', error = ?2, updated_at = ?3, \
          payload = NULL WHERE id = ?1 AND status = 'pending'",
         params![id, error, at],
     )?;
+    Ok(())
+}
+
+/// Settles a pending delivery as failed without an attempt, so it keeps its payload for a redelivery.
+pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
+    let changed = tx.execute(
+        "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \
+         WHERE id = ?1 AND status = 'pending'",
+        params![id, error, at],
+    )?;
+    if changed == 1 {
+        tx.execute(
+            "UPDATE webhooks SET failing_since = COALESCE(failing_since, ?2) \
+             WHERE id = (SELECT webhook_id FROM webhook_deliveries WHERE id = ?1)",
+            params![id, at],
+        )?;
+    }
     Ok(())
 }
 
@@ -1079,7 +561,6 @@ pub const UNREAD_DELIVERIES: Unread<'static> = Unread {
     scope: "status <> 'pending'",
 };
 
-/// Settled deliveries created before `before`, oldest first.
 pub fn expire(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     let removed = tx.execute(
         &format!(
@@ -1090,4 +571,529 @@ pub fn expire(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
         params![before, limit],
     )?;
     Ok(removed as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn due_takes_one_turn_per_subscription_and_shares_attempts_between_makers() {
+        let mut db = baseline();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(&format!(
+            "{} {}",
+            webhooks(&[
+                ("a", "k1", ""),
+                ("b", "k1", ""),
+                ("c", "k1", ""),
+                ("d", "", "g1")
+            ]),
+            deliveries(&[
+                (1, "a", "pending", 0),
+                (2, "a", "pending", 0),
+                (3, "b", "pending", 0),
+                (4, "c", "pending", 5),
+                (5, "d", "pending", 1),
+            ])
+        ))
+        .unwrap();
+        let seqs = |found: Vec<Due>| {
+            found
+                .into_iter()
+                .map(|due| seq_of(&due.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            seqs(due(&tx, 1, &[], &[], 8, 10, 10).unwrap()),
+            vec![1, 3, 5]
+        );
+        assert_eq!(seqs(due(&tx, 1, &[], &[], 8, 1, 10).unwrap()), vec![1]);
+        assert_eq!(
+            seqs(due(&tx, 1, &ids(&[1]), &[], 8, 10, 10).unwrap()),
+            vec![3, 5]
+        );
+        assert_eq!(seqs(due(&tx, 1, &[], &[], 1, 10, 10).unwrap()), vec![1, 5]);
+        let held = ["key:k1".to_string()];
+        assert_eq!(seqs(due(&tx, 1, &[], &held, 1, 10, 10).unwrap()), vec![5]);
+        assert_eq!(
+            seqs(due(&tx, 1, &[], &held, 2, 10, 10).unwrap()),
+            vec![1, 5]
+        );
+        assert_eq!(
+            seqs(due(&tx, 0, &[], &[], 1, 10, 10).unwrap()),
+            vec![1, 3],
+            "a maker no other maker waits behind may pass its share"
+        );
+        assert_eq!(
+            seqs(due(&tx, 1, &ids(&[1, 3]), &held, 1, 10, 10).unwrap()),
+            vec![5],
+            "the busy subscriptions of another maker keep the share"
+        );
+        assert_eq!(next_due(&tx, 1, &ids(&[1, 3])).unwrap(), Some(5));
+        assert_eq!(
+            next_due(&tx, 1, &ids(&[1, 3, 4])).unwrap(),
+            None,
+            "a delivery already due waits for an attempt to end, and a busy subscription for its own"
+        );
+    }
+
+    #[test]
+    fn due_lets_a_maker_nobody_waits_behind_pass_its_share_within_the_room_beyond_it() {
+        let held = ["key:k1".to_string(), "key:k1".to_string()];
+        let ask = |rows: &[(i64, &str, &str, i64)], beyond_share: usize| {
+            let mut db = baseline();
+            let tx = db.transaction().unwrap();
+            tx.execute_batch(&format!(
+                "{} {}",
+                webhooks(&[
+                    ("a", "k1", ""),
+                    ("b", "k1", ""),
+                    ("c", "", "g1"),
+                    ("d", "k2", ""),
+                    ("e", "k1", ""),
+                ]),
+                deliveries(rows)
+            ))
+            .unwrap();
+            let started: Vec<i64> = due(&tx, 10, &[], &held, 2, 10, beyond_share)
+                .unwrap()
+                .into_iter()
+                .map(|due| seq_of(&due.id))
+                .collect();
+            let next = next_due(&tx, 10, &ids(&started)).unwrap();
+            (started, next)
+        };
+        let alone: &[(i64, &str, &str, i64)] = &[
+            (1, "a", "pending", 0),
+            (2, "b", "pending", 0),
+            (3, "e", "pending", 0),
+            (4, "d", "pending", 50),
+        ];
+        assert_eq!(
+            ask(alone, 10),
+            (vec![1, 2, 3], Some(50)),
+            "one maker passes its share, and its later delivery keeps a timer"
+        );
+        assert_eq!(
+            ask(alone, 2),
+            (vec![1, 2], Some(50)),
+            "a maker alone starts past its share only within the room beyond it"
+        );
+        assert_eq!(
+            ask(alone, 0),
+            (vec![], Some(50)),
+            "a maker alone starts nothing past its share when there is no room beyond it"
+        );
+        assert_eq!(
+            ask(
+                &[
+                    (1, "a", "pending", 0),
+                    (2, "b", "pending", 0),
+                    (3, "c", "pending", 0),
+                    (4, "a", "pending", 50),
+                ],
+                10,
+            ),
+            (vec![3], Some(50)),
+            "another maker with a delivery due keeps a full maker to its share"
+        );
+        assert_eq!(
+            ask(
+                &[
+                    (1, "a", "pending", 0),
+                    (2, "b", "pending", 0),
+                    (3, "c", "pending", 50),
+                    (4, "d", "pending", 0),
+                    (5, "d", "pending", 0),
+                ],
+                10,
+            ),
+            (vec![4], Some(50)),
+            "of three makers, the one within its share passes and the full one waits"
+        );
+        assert_eq!(
+            ask(
+                &[
+                    (1, "a", "pending", 0),
+                    (2, "b", "succeeded", 0),
+                    (3, "c", "pending", 50),
+                ],
+                10,
+            ),
+            (vec![1], Some(50)),
+            "a settled delivery is not one due"
+        );
+    }
+
+    #[test]
+    fn a_due_time_that_does_not_read_is_refused() {
+        let mut db = baseline();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
+        tx.execute_batch(&deliveries(&[(1, "a", "pending", 0)]))
+            .unwrap();
+        tx.execute("UPDATE webhook_deliveries SET due_at = 'soon'", [])
+            .unwrap();
+        assert!(next_due(&tx, 0, &[]).is_err());
+    }
+
+    const KEY: &str = "INSERT INTO api_keys (id, hash, label, source, permissions, \
+         type_permissions, edge_permissions, extension_permissions, metadata_permissions, \
+         profile_permissions, created_at) VALUES ('k1', 'k1', 'k1', 'k1', '[]', '{}', '{}', '{}', \
+         '{}', '{}', '2026-01-01T00:00:00.000Z');";
+
+    #[test]
+    fn the_backlog_counts_follow_every_change_to_a_delivery() {
+        let mut db = baseline();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(KEY).unwrap();
+        tx.execute_batch(&webhooks(&[("a", "k1", ""), ("b", "k1", "")]))
+            .unwrap();
+        let at = "2026-01-01T00:00:00.000Z";
+        let rows = |hook: &str| -> (i64, i64) {
+            tx.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(octet_length(payload)), 0) FROM webhook_deliveries \
+                 WHERE webhook_id = ?1 AND status = 'pending'",
+                [hook],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        let agrees = |step: &str| {
+            for hook in ["a", "b"] {
+                assert_eq!(backlog(&tx, hook).unwrap(), rows(hook), "{step}, {hook}");
+            }
+        };
+        let put = |id: &str, hook: &str, event_id: i64, payload: &str, unsent: Option<&str>| {
+            queue(
+                &tx,
+                &Queued {
+                    id,
+                    unsent,
+                    webhook_id: hook,
+                    event_id,
+                    event_type: "item.created",
+                    type_id: "core.note",
+                    source: "test",
+                    payload,
+                    due_at: 0,
+                    at,
+                },
+            )
+            .unwrap()
+        };
+        assert!(put("d1", "a", 1, "{\"é\":1}", None));
+        assert!(put("d2", "a", 2, "{}", None));
+        assert!(put("d3", "a", 3, "[1,2,3]", None));
+        assert!(put("d4", "b", 1, "{\"b\":true}", None));
+        assert!(
+            !put("d5", "a", 1, "{\"again\":1}", None),
+            "a repeat is not queued"
+        );
+        assert!(put("d6", "a", 4, "{\"full\":1}", Some("full")));
+        agrees("queued");
+        assert_eq!(backlog(&tx, "a").unwrap(), (3, 8 + 2 + 7));
+        let outcome = |status, due_at| Recorded {
+            status,
+            status_code: None,
+            error: Some("HTTP 503"),
+            due_at,
+        };
+        record(&tx, "d1", &outcome(Status::Pending, 5), at).unwrap();
+        agrees("retried");
+        record(&tx, "d1", &outcome(Status::Succeeded, 5), at).unwrap();
+        agrees("succeeded");
+        record(&tx, "d2", &outcome(Status::Failed, 5), at).unwrap();
+        agrees("failed");
+        record(&tx, "d2", &outcome(Status::Failed, 5), at).unwrap();
+        agrees("a settled delivery takes no outcome");
+        redeliver(&tx, seq_by_id(&tx, "d2"), 6, at).unwrap();
+        agrees("redelivered");
+        cancel(&tx, "d3", "gone", at).unwrap();
+        agrees("canceled");
+        assert_eq!(expire(&tx, "2027-01-01T00:00:00.000Z", 100).unwrap(), 3);
+        agrees("expired");
+        assert_eq!(backlog(&tx, "a").unwrap(), (1, 2));
+        cancel_all(&tx, "a", "off", at).unwrap();
+        agrees("all canceled");
+        assert!(put("d7", "b", 2, "{}", None));
+        tx.execute("DELETE FROM webhooks WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(backlog(&tx, "b").unwrap(), rows("b"), "another's delete");
+        tx.execute("DELETE FROM api_keys WHERE id = 'k1'", [])
+            .unwrap();
+        assert_eq!(rows("b"), (0, 0), "the deliveries went with their key");
+    }
+
+    /// A database at schema version 14, holding the key `k1`.
+    fn before_backlog() -> rusqlite::Connection {
+        use crate::db::migrate::MIGRATIONS;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        for migration in MIGRATIONS.iter().filter(|migration| migration.version < 15) {
+            db.execute_batch(migration.sql).unwrap();
+        }
+        db.execute_batch(KEY).unwrap();
+        db
+    }
+
+    fn upgraded(db: &mut rusqlite::Connection) {
+        crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14).unwrap();
+    }
+
+    /// Delivery rows `(webhook_id, status, cycle_attempt, updated_at)`, numbered from `first`.
+    fn attempted(db: &rusqlite::Connection, first: i64, rows: &[(&str, &str, i64, &str)]) {
+        for (seq, (hook, status, cycle, at)) in (first..).zip(rows.iter()) {
+            let payload = if *status == "pending" || *status == "failed" {
+                "'{}'"
+            } else {
+                "NULL"
+            };
+            db.execute(
+                &format!(
+                    "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, event_type, type, \
+                     source, payload, status, attempt, cycle_attempt, due_at, created_at, updated_at) \
+                     VALUES (?1, 'd' || ?1, ?2, ?1, 'item.created', 'core.note', 'test', {payload}, \
+                     ?3, ?4, ?4, ?5, '2026-01-01T00:00:00.000Z', ?5)"
+                ),
+                params![seq, hook, status, cycle, at],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn an_upgrade_counts_the_backlog_each_subscription_already_holds() {
+        let mut db = before_backlog();
+        db.execute_batch(&webhooks(&[("a", "k1", ""), ("b", "k1", "")]))
+            .unwrap();
+        db.execute_batch(&deliveries(&[
+            (1, "a", "pending", 0),
+            (2, "a", "pending", 0),
+            (3, "a", "succeeded", 0),
+            (4, "b", "failed", 0),
+        ]))
+        .unwrap();
+        upgraded(&mut db);
+        let tx = db.transaction().unwrap();
+        assert_eq!(backlog(&tx, "a").unwrap(), (2, 4));
+        assert_eq!(backlog(&tx, "b").unwrap(), (0, 0));
+        assert_eq!(failing(&tx).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn an_upgrade_starts_no_failure_and_the_next_recorded_failure_does() {
+        let mut db = before_backlog();
+        db.execute_batch(&webhooks(&[("failing", "k1", ""), ("recovered", "k1", "")]))
+            .unwrap();
+        // Expiry by creation time can keep a newer failure and drop an older success.
+        attempted(
+            &db,
+            1,
+            &[
+                ("failing", "failed", 8, "2026-01-02T00:00:00.000Z"),
+                ("failing", "pending", 1, "2026-01-04T00:00:00.000Z"),
+                ("recovered", "failed", 8, "2026-01-03T00:00:00.000Z"),
+            ],
+        );
+        upgraded(&mut db);
+        let tx = db.transaction().unwrap();
+        assert_eq!(failing(&tx).unwrap(), vec![]);
+        let failed = Recorded {
+            status: Status::Pending,
+            status_code: Some(503),
+            error: Some("HTTP 503"),
+            due_at: 0,
+        };
+        record(&tx, "d2", &failed, "2026-01-06T00:00:00.000Z").unwrap();
+        assert_eq!(
+            failing(&tx).unwrap(),
+            vec![(
+                "failing".to_string(),
+                "2026-01-06T00:00:00.000Z".to_string()
+            )]
+        );
+    }
+
+    fn seq_by_id(tx: &Transaction<'_>, id: &str) -> i64 {
+        tx.query_row(
+            "SELECT seq FROM webhook_deliveries WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_subscription_fails_from_its_first_failed_attempt_until_one_succeeds_or_it_changes() {
+        let mut db = baseline();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
+        tx.execute_batch(&deliveries(&[
+            (1, "a", "pending", 0),
+            (2, "a", "pending", 0),
+        ]))
+        .unwrap();
+        let since = || failing(&tx).unwrap();
+        let outcome = |status| Recorded {
+            status,
+            status_code: None,
+            error: None,
+            due_at: 0,
+        };
+        record(
+            &tx,
+            "d1",
+            &outcome(Status::Pending),
+            "2026-01-02T00:00:00.000Z",
+        )
+        .unwrap();
+        record(
+            &tx,
+            "d1",
+            &outcome(Status::Failed),
+            "2026-01-03T00:00:00.000Z",
+        )
+        .unwrap();
+        assert_eq!(
+            since(),
+            vec![("a".to_string(), "2026-01-02T00:00:00.000Z".to_string())]
+        );
+        record(
+            &tx,
+            "d2",
+            &outcome(Status::Succeeded),
+            "2026-01-04T00:00:00.000Z",
+        )
+        .unwrap();
+        assert_eq!(since(), vec![]);
+        tx.execute(
+            "UPDATE webhook_deliveries SET status = 'pending' WHERE id = 'd1'",
+            [],
+        )
+        .unwrap();
+        record(
+            &tx,
+            "d1",
+            &outcome(Status::Pending),
+            "2026-01-05T00:00:00.000Z",
+        )
+        .unwrap();
+        let mut hook = by_id(&tx, "a", None).unwrap().unwrap();
+        hook.updated_at = "2026-01-06T00:00:00.000Z".to_string();
+        update(&tx, &hook).unwrap();
+        assert_eq!(
+            since().len(),
+            1,
+            "a change that keeps the url and active keeps it"
+        );
+        hook.active = false;
+        update(&tx, &hook).unwrap();
+        hook.active = true;
+        update(&tx, &hook).unwrap();
+        assert_eq!(since(), vec![], "turning it off and on starts afresh");
+    }
+
+    #[test]
+    fn version_advances_only_with_what_an_owner_configures() {
+        let mut db = baseline();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(&webhooks(&[("a", "k1", "")])).unwrap();
+        tx.execute_batch(&deliveries(&[(1, "a", "pending", 0)]))
+            .unwrap();
+        let held = |tx: &Transaction<'_>| by_id(tx, "a", None).unwrap().unwrap();
+        assert_eq!(held(&tx).version, 1);
+        let mut hook = held(&tx);
+        hook.updated_at = "2026-01-02T00:00:00.000Z".to_string();
+        update(&tx, &hook).unwrap();
+        let same = held(&tx);
+        assert_eq!(same.version, 1, "a change that changes nothing");
+        assert_eq!(same.updated_at, "2026-01-01T00:00:00.000Z");
+        record(
+            &tx,
+            "d1",
+            &Recorded {
+                status: Status::Failed,
+                status_code: None,
+                error: None,
+                due_at: 0,
+            },
+            "2026-01-03T00:00:00.000Z",
+        )
+        .unwrap();
+        assert_eq!(held(&tx).version, 1, "a delivery outcome");
+        hook.type_filter = Some("core.note".to_string());
+        update(&tx, &hook).unwrap();
+        assert_eq!(held(&tx).version, 2, "a type filter");
+        hook.active = false;
+        hook.events = vec!["item.created".to_string()];
+        update(&tx, &hook).unwrap();
+        let changed = held(&tx);
+        assert_eq!(changed.version, 3, "several fields advance it once");
+        assert_eq!(changed.updated_at, "2026-01-02T00:00:00.000Z");
+    }
+
+    /// An empty database made from the baseline, with no foreign keys so a test need not make each maker.
+    fn baseline() -> rusqlite::Connection {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        db
+    }
+
+    /// Subscriptions `(id, key_id, grant_id)` as SQL, an empty maker standing for none.
+    fn webhooks(rows: &[(&str, &str, &str)]) -> String {
+        let maker = |id: &str| {
+            if id.is_empty() {
+                "NULL".to_string()
+            } else {
+                format!("'{id}'")
+            }
+        };
+        let values = rows
+            .iter()
+            .map(|(id, key, grant)| {
+                format!(
+                    "('{id}', 'https://hooks.example/{id}', '[]', NULL, 'secret', 1, {}, {}, 0, \
+                     '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+                    maker(key),
+                    maker(grant)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "INSERT INTO webhooks (id, url, events, type_filter, secret, \
+             active, key_id, grant_id, starts_after, created_at, updated_at) VALUES {values};"
+        )
+    }
+
+    /// Delivery rows `(seq, webhook_id, status, due_at in ms)` as an SQL insert, each time stamped.
+    fn deliveries(rows: &[(i64, &str, &str, i64)]) -> String {
+        let values = rows
+            .iter()
+            .map(|(seq, id, status, ms)| {
+                let due = Stamp::from_ms(*ms).unwrap().text();
+                format!(
+                    "({seq}, 'd{seq}', '{id}', {seq}, 'item.created', 'core.note', 'test', '{{}}', \
+                     '{status}', '{due}', '{due}', '{due}')"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, event_type, type, \
+             source, payload, status, due_at, created_at, updated_at) VALUES {values};"
+        )
+    }
+
+    fn ids(seqs: &[i64]) -> Vec<String> {
+        seqs.iter().map(|seq| format!("d{seq}")).collect()
+    }
+
+    fn seq_of(id: &str) -> i64 {
+        id.trim_start_matches('d').parse().unwrap()
+    }
 }

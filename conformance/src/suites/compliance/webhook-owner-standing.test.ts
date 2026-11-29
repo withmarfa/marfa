@@ -8,6 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { controlRequest } from "../../utils/control-request.js";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
@@ -129,6 +130,7 @@ async function local(path: string): Promise<number> {
 interface Row {
   id: string;
   status: string;
+  error?: string | null;
 }
 
 async function localDeliveries(
@@ -287,6 +289,73 @@ describe("a subscription whose credential stops standing", () => {
       expect(stored.rows.find((row) => row.id === pending.id)?.status).not.toBe(
         "succeeded",
       );
+    }
+  });
+
+  it("settles each pending delivery as failed when the stored record of its key does not read, and delivers again once the key reads", async () => {
+    const minted = await client(server!.workingKey).createKey({
+      label: "unread-owner",
+      source: "webhook-owner-standing-unread",
+      permissions: ["webhooks.manage"],
+      type_permissions: { "*": "read" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    const owner = client(minted.data.key);
+    const hook = await subscribe(owner, "unread-hook");
+    await subscribe(client(server!.workingKey), "unread-sentinel");
+    const storeExpiry = (expiresAt: string | null) =>
+      withInstanceDatabase(server!.sqlitePath, (db) =>
+        db
+          .prepare("UPDATE api_keys SET expires_at = ? WHERE id = ?")
+          .run(expiresAt, minted.data.id),
+      );
+
+    // Two deliveries wait on a retry, so the key's record is what each meets
+    // next. The witness: the receiver was reached for them while the key read.
+    failing.add("/hook/unread-hook");
+    try {
+      await note("unread-first");
+      await note("unread-second");
+      await waitFor("the first delivery's retry to be waiting", async () => {
+        const rows = await owner.listWebhookDeliveries(hook);
+        return rows.data.data.some(
+          (row) => row.status === "pending" && row.attempt >= 2,
+        )
+          ? true
+          : undefined;
+      });
+      const sentBefore = sentTo("unread-hook").length;
+      expect(sentBefore).toBeGreaterThan(0);
+
+      storeExpiry("0");
+      await clock.advance(10_000);
+      const settled = await waitFor("both deliveries to settle", async () => {
+        const stored = await localDeliveries(hook);
+        return stored.rows.length === 2 &&
+          stored.rows.every((row) => row.status !== "pending")
+          ? stored.rows
+          : undefined;
+      });
+      for (const row of settled) {
+        expect(row.status).toBe("failed");
+        expect(row.error).toBe(
+          "The credential the subscription belongs to could not be read, so the event was not sent.",
+        );
+      }
+      expect(
+        sentTo("unread-hook").length,
+        "a delivery was sent while its key did not read",
+      ).toBe(sentBefore);
+
+      storeExpiry(null);
+      failing.delete("/hook/unread-hook");
+      const after = await note("unread-after");
+      await receiver.waitFor(
+        (r) => r.path === "/hook/unread-hook" && r.body.includes(after),
+      );
+    } finally {
+      failing.delete("/hook/unread-hook");
+      storeExpiry(null);
     }
   });
 });

@@ -11,7 +11,10 @@ use url::Url;
 
 use super::schedule::UNFILTERED;
 use super::store::{self, Recorded, Status};
-use super::{CANCEL_CREDENTIAL, CANCEL_TURNED_OFF, CANCEL_UNREADABLE, CANCEL_UNSELECTED, selects};
+use super::{
+    CANCEL_CREDENTIAL, CANCEL_TURNED_OFF, CANCEL_UNREADABLE, CANCEL_UNSELECTED, CREDENTIAL_UNREAD,
+    selects,
+};
 use crate::app::App;
 use crate::app::access::standing_maker;
 use crate::app::catalog::{self, Catalog};
@@ -44,9 +47,16 @@ struct Ready {
     event_id: i64,
 }
 
+/// Why a pending delivery will not be sent, and how it is settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unsent {
+    Canceled(&'static str),
+    Failed(&'static str),
+}
+
 enum Prepared {
     Gone,
-    Cancel(&'static str),
+    Unsent(Unsent),
     Send(Box<Ready>),
 }
 
@@ -65,7 +75,7 @@ fn prepare(
         return Ok(Prepared::Gone);
     };
     if !subscription.active {
-        return Ok(Prepared::Cancel(CANCEL_TURNED_OFF));
+        return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_TURNED_OFF)));
     }
     if !selects(
         &subscription,
@@ -73,10 +83,15 @@ fn prepare(
         &delivery.event_type,
         &delivery.type_id,
     ) {
-        return Ok(Prepared::Cancel(CANCEL_UNSELECTED));
+        return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_UNSELECTED)));
     }
-    let Some(caller) = standing_maker(tx, &subscription.maker, at)? else {
-        return Ok(Prepared::Cancel(CANCEL_CREDENTIAL));
+    let caller = match standing_maker(tx, &subscription.maker, at) {
+        Ok(Some(caller)) => caller,
+        Ok(None) => return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_CREDENTIAL))),
+        Err(refused) if refused.unread => {
+            return Ok(Prepared::Unsent(Unsent::Failed(CREDENTIAL_UNREAD)));
+        }
+        Err(refused) => return Err(refused),
     };
     let head = Head {
         id: delivery.event_id,
@@ -94,12 +109,12 @@ fn prepare(
         own: false,
     };
     let Some(kind) = judge.wants(&head) else {
-        return Ok(Prepared::Cancel(super::CANCEL_UNREAD));
+        return Ok(Prepared::Unsent(Unsent::Canceled(super::CANCEL_UNREAD)));
     };
     let body = match judge.judged(&head, kind, &payload)? {
         Judged::Shown(body) => body,
-        Judged::Withheld => return Ok(Prepared::Cancel(super::CANCEL_UNREAD)),
-        Judged::Unreadable => return Ok(Prepared::Cancel(CANCEL_UNREADABLE)),
+        Judged::Withheld => return Ok(Prepared::Unsent(Unsent::Canceled(super::CANCEL_UNREAD))),
+        Judged::Unreadable => return Ok(Prepared::Unsent(Unsent::Canceled(CANCEL_UNREADABLE))),
     };
     Ok(Prepared::Send(Box::new(Ready {
         url: subscription.url,
@@ -223,8 +238,10 @@ async fn write(
 pub enum Ended {
     /// What the attempt met is recorded, or there was nothing to send.
     Settled,
-    /// The delivery stays due, without spending an attempt.
+    /// The delivery stays due, without spending an attempt, because its maker has no lookup slot.
     Deferred,
+    /// The delivery changed after its connection was ready, so nothing was sent and it is judged afresh.
+    Changed,
 }
 
 async fn prepared(app: &App, id: &str) -> Result<Prepared> {
@@ -242,9 +259,22 @@ async fn prepared(app: &App, id: &str) -> Result<Prepared> {
         .await
 }
 
-async fn cancel(app: &App, id: String, reason: &'static str) -> Result<Ended> {
+/// Settles a delivery unsent, judging it again in the write so a change since the read is seen.
+async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     let at = app.clock.stamp();
-    write(app, move |tx| store::cancel(tx, &id, reason, &at)).await?;
+    let cache = app.catalog_handle();
+    let marked = app.read_only_handle();
+    let links = app.item_links();
+    write(app, move |tx| {
+        let catalog = catalog::current(&cache, tx, catalog::Snapshot::Committed)?;
+        let read_only = read_only::current(&marked, tx, &at, catalog::Snapshot::Committed)?;
+        match prepare(tx, &catalog, &read_only, &links, &id, &at)? {
+            Prepared::Unsent(Unsent::Canceled(reason)) => store::cancel(tx, &id, reason, &at),
+            Prepared::Unsent(Unsent::Failed(reason)) => store::fail_unsent(tx, &id, reason, &at),
+            Prepared::Gone | Prepared::Send(_) => Ok(()),
+        }
+    })
+    .await?;
     Ok(Ended::Settled)
 }
 
@@ -252,12 +282,13 @@ async fn cancel(app: &App, id: String, reason: &'static str) -> Result<Ended> {
 pub async fn attempt(app: Arc<App>, id: String, maker: String, spent: bool) -> Result<Ended> {
     let ready = match prepared(&app, &id).await? {
         Prepared::Gone => return Ok(Ended::Settled),
-        Prepared::Cancel(reason) => return cancel(&app, id, reason).await,
+        Prepared::Unsent(_) => return settle_unsent(&app, id).await,
         Prepared::Send(ready) => ready,
     };
     let (ready, attempted) = match send(&app, &id, ready, &maker, spent).await? {
         Sending::Deferred => return Ok(Ended::Deferred),
-        Sending::Cancel(reason) => return cancel(&app, id, reason).await,
+        Sending::Changed => return Ok(Ended::Changed),
+        Sending::Unsent => return settle_unsent(&app, id).await,
         Sending::Gone => return Ok(Ended::Settled),
         Sending::Done(ready, attempted) => (ready, attempted),
     };
@@ -284,7 +315,8 @@ pub async fn attempt(app: Arc<App>, id: String, maker: String, spent: bool) -> R
 
 enum Sending {
     Deferred,
-    Cancel(&'static str),
+    Changed,
+    Unsent,
     Gone,
     Done(Box<Ready>, Attempted),
 }
@@ -328,15 +360,15 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
             Ok(Prepared::Send(now)) if *now == *as_signed => Ok(()),
             Ok(Prepared::Send(_)) => Err(Holds::Changed),
             Ok(Prepared::Gone) => Err(Holds::Gone),
-            Ok(Prepared::Cancel(reason)) => Err(Holds::Cancel(reason)),
+            Ok(Prepared::Unsent(_)) => Err(Holds::Unsent),
             Err(refusal) => Err(Holds::Failed(refusal)),
         }
     };
     match outbound::post(&url, &targets, outgoing, ATTEMPT_BOUND, check).await {
         Ok(outcome) => Ok(done(ready, outcome)),
         Err(Holds::Gone) => Ok(Sending::Gone),
-        Err(Holds::Cancel(reason)) => Ok(Sending::Cancel(reason)),
-        Err(Holds::Changed) => Ok(Sending::Deferred),
+        Err(Holds::Unsent) => Ok(Sending::Unsent),
+        Err(Holds::Changed) => Ok(Sending::Changed),
         Err(Holds::Failed(refusal)) => Err(refusal),
     }
 }
@@ -344,7 +376,7 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
 /// Why a delivery's request was not sent on a connection that was ready for it.
 enum Holds {
     Gone,
-    Cancel(&'static str),
+    Unsent,
     /// The subscription or the event reads differently than what was signed.
     Changed,
     Failed(Refusal),
@@ -356,6 +388,9 @@ fn done(ready: Box<Ready>, outcome: Outcome) -> Sending {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::params;
+
+    use super::super::started;
     use super::*;
 
     fn answered(status: u16, retry_after: Option<&str>) -> Attempted {
@@ -445,5 +480,114 @@ mod tests {
         mac.update(b"1700000000.{}");
         let expected = hex::encode(mac.finalize().into_bytes());
         assert_eq!(signed, format!("t=1700000000,v1={expected}"));
+    }
+
+    const STANDING: &str = "2099-01-01T00:00:00.000Z";
+
+    /// A key, a subscription and `d1` and `d2` of it, both pending and due.
+    async fn seeded(app: &App, expires_at: &'static str, active: bool) {
+        app.db
+            .write(Write::own(), move |tx| {
+                tx.execute(
+                    "INSERT INTO api_keys (id, hash, label, source, permissions, type_permissions, \
+                     edge_permissions, extension_permissions, metadata_permissions, \
+                     profile_permissions, created_at, expires_at) VALUES ('maker', 'maker', \
+                     'maker', 'maker', '[\"webhooks.manage\"]', '{\"*\":\"read\"}', '{}', '{}', \
+                     '{}', '{}', '2026-01-01T00:00:00.000Z', ?1)",
+                    [expires_at],
+                )?;
+                tx.execute(
+                    "INSERT INTO webhooks (id, url, events, secret, active, key_id, starts_after, \
+                     created_at, updated_at) VALUES ('hook', 'http://127.0.0.1:9/', \
+                     '[\"item.created\"]', 'secret', ?1, 'maker', 0, \
+                     '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+                    [active],
+                )?;
+                for seq in 1..=2 {
+                    tx.execute(
+                        "INSERT INTO webhook_deliveries (seq, id, webhook_id, event_id, \
+                         event_type, type, source, payload, status, due_at, created_at, \
+                         updated_at) VALUES (?1, 'd' || ?1, 'hook', ?1, 'item.created', \
+                         'core.note', 'test', '{\"item\":{\"type\":\"core.note\"}}', 'pending', \
+                         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', \
+                         '2026-01-01T00:00:00.000Z')",
+                        params![seq],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn stored(app: &App, id: &'static str) -> store::Delivery {
+        app.db
+            .read(move |tx| store::delivery(tx, "hook", id))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_delivery_whose_key_does_not_read_is_failed_and_the_next_one_comes_due() {
+        let (_dir, app) = started().await;
+        seeded(&app, "0", true).await;
+        let ended = attempt(app.clone(), "d1".into(), "key:maker".into(), false)
+            .await
+            .unwrap();
+        assert!(matches!(ended, Ended::Settled));
+        let first = stored(&app, "d1").await;
+        assert_eq!(first.status, Status::Failed);
+        assert_eq!(first.error.as_deref(), Some(CREDENTIAL_UNREAD));
+        assert_eq!(first.attempt, 0);
+        assert_eq!(stored(&app, "d2").await.status, Status::Pending);
+        let now_ms = app.clock.now_ms();
+        let due = app
+            .db
+            .read(move |tx| store::due(tx, now_ms, &[], &[], 8, 10, 56))
+            .await
+            .unwrap();
+        assert_eq!(
+            due.iter().map(|due| due.id.as_str()).collect::<Vec<_>>(),
+            ["d2"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancel_is_decided_again_in_its_write() {
+        let (_dir, app) = started().await;
+        seeded(&app, STANDING, true).await;
+        // A read found the subscription turned off; it was turned on before the write.
+        settle_unsent(&app, "d1".into()).await.unwrap();
+        assert_eq!(stored(&app, "d1").await.status, Status::Pending);
+        app.db
+            .write(Write::own(), |tx| {
+                tx.execute("UPDATE webhooks SET active = 0", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        settle_unsent(&app, "d1".into()).await.unwrap();
+        let canceled = stored(&app, "d1").await;
+        assert_eq!(canceled.status, Status::Canceled);
+        assert_eq!(canceled.error.as_deref(), Some(CANCEL_TURNED_OFF));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_leaves_a_delivery_that_settled_after_the_read() {
+        let (_dir, app) = started().await;
+        seeded(&app, STANDING, false).await;
+        app.db
+            .write(Write::own(), |tx| {
+                tx.execute(
+                    "UPDATE webhook_deliveries SET status = 'succeeded' WHERE id = 'd1'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        settle_unsent(&app, "d1".into()).await.unwrap();
+        assert_eq!(stored(&app, "d1").await.status, Status::Succeeded);
     }
 }
