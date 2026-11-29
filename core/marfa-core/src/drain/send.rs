@@ -842,10 +842,12 @@ pub(super) fn send_queue(
             }
         };
         if settled.again {
-            if role == Role::Test
-                && let Some(stuck) = suspect.as_mut()
-            {
-                stuck.phase = Phase::Resending;
+            if role == Role::Test {
+                // A split leaves the test write unsent, for the walk to reach.
+                tested.remove(&row.id);
+                if let Some(stuck) = suspect.as_mut() {
+                    stuck.phase = Phase::Resending;
+                }
             }
             for entry in std::mem::take(&mut settled.joined) {
                 answers.insert(entry.id.clone(), entry.verdict);

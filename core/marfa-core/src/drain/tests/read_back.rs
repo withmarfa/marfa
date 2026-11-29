@@ -545,6 +545,7 @@ fn a_credential_renewal_that_fails_during_a_refusals_read_back_reads_by_its_caus
                 store::owed_read_backs(&core.conn().unwrap()).unwrap().len(),
                 1
             );
+            assert!(store::drain_owed(&core.conn().unwrap()).unwrap());
         }
     }
 }

@@ -739,11 +739,27 @@ fn a_suspect_is_sent_again_when_the_batch_that_tested_it_is_split() {
         vec![crate::scripted::certified(crate::scripted::json(
             400,
             r#"{"error":{"code":"validation_failed","message":"scripted","details":{"operation":1}}}"#,
+        )),
+        crate::scripted::certified(crate::scripted::json(
+            200,
+            r#"{"batch":"019a5b1e-9c33-7e5f-8a6b-7c8d9e0f1a2b","last_activity_at":"2026-11-19T11:00:00.000Z","results":[{"id":"019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70","outcome":"created"}]}"#,
         ))],
     );
     core.drain().unwrap();
-    assert_eq!(server.seen(PATH).len(), 1, "a second test was sent");
-    assert_eq!(server.seen("/items").len(), 4, "the create was not resent");
+    let sent: Vec<String> = server
+        .paths()
+        .into_iter()
+        .skip_while(|path| path != PATH)
+        .collect();
+    assert_eq!(
+        sent,
+        [PATH, "/items", PATH],
+        "the test batch, the suspect, then the lead write alone"
+    );
+    let rows = server.seen(PATH);
+    assert_ne!(rows[0].idempotency_key, rows[1].idempotency_key);
+    let again: serde_json::Value = serde_json::from_slice(&rows[1].body).unwrap();
+    assert_eq!(again["operations"].as_array().map(Vec::len), Some(1));
     let blocked = queued(&core, &made.id);
     assert_eq!(
         (blocked.verdict, blocked.blocked_reason()),
