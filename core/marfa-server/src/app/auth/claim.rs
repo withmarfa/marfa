@@ -13,7 +13,7 @@ use super::limits::{self, spent};
 use super::owner::{self, Details, Owner};
 use super::{Note, Visit, note, password};
 use crate::app::access::Caller;
-use crate::app::clock::{Stamp, readable};
+use crate::app::clock::{Stamp, Unread, readable};
 use crate::app::config::{self, Adopted};
 use crate::app::keys::digest_of;
 use crate::app::refusal::{Code, Refusal, Result};
@@ -148,14 +148,27 @@ fn holds(
         }))
 }
 
-fn drop_expired(tx: &Transaction<'_>, now: Stamp) -> Result<()> {
-    tx.execute(
+pub const UNREAD: Unread<'static> = Unread {
+    table: "setup_proof",
+    time: "expires_at",
+    scope: "1",
+};
+
+/// Removes up to `limit` proofs that ended at or before `cutoff`; a negative `limit` removes all.
+pub fn remove_expired(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    let removed = tx.execute(
         &format!(
-            "DELETE FROM setup_proof WHERE {} AND expires_at <= ?1",
+            "DELETE FROM setup_proof WHERE digest IN ( \
+             SELECT digest FROM setup_proof WHERE {} AND expires_at <= ?1 LIMIT ?2)",
             readable("expires_at")
         ),
-        [now],
+        params![cutoff, limit],
     )?;
+    Ok(i64::try_from(removed).unwrap_or(i64::MAX))
+}
+
+fn drop_expired(tx: &Transaction<'_>, now: Stamp) -> Result<()> {
+    remove_expired(tx, now, -1)?;
     Ok(())
 }
 

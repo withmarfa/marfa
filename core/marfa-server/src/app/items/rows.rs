@@ -1,6 +1,8 @@
 //! Private to `items`, and the only place that writes the `items` table.
 
-use rusqlite::{OptionalExtension, Row, Statement, ToSql, Transaction, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Statement, ToSql, Transaction, params, params_from_iter,
+};
 use serde::Serialize;
 
 use super::{Item, Keys, Mark, Snapshot, Writer};
@@ -126,6 +128,37 @@ pub(super) fn by_seq(tx: &Transaction<'_>, seq: i64) -> Result<Option<Item>> {
 pub(super) fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Item>> {
     let mut statement = tx.prepare_cached(&format!("{ITEM} WHERE id = ?1"))?;
     Ok(statement.query_row([id], item_of).optional()?)
+}
+
+pub(super) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .query_row("SELECT version FROM items WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
+pub(super) fn properties_of(tx: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT json(properties) FROM items WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// The property's value when it is text; `None` for a missing item or any other kind of value.
+pub(super) fn text_property_of(tx: &Connection, id: &str, name: &str) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT CASE WHEN json_type(properties, '$.' || ?2) = 'text' \
+             THEN properties ->> ('$.' || ?2) END FROM items WHERE id = ?1",
+            [id, name],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 pub(super) fn count_outside_bin(tx: &Transaction<'_>, type_id: &str, source: &str) -> Result<i64> {

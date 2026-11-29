@@ -2,13 +2,14 @@
 //! so neither is ever seen without the other.
 
 use arc_swap::ArcSwap;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::scope::{ScopeSet, combined};
 use super::store::{self, Client, Consent};
 use crate::app::catalog::Catalog;
+use crate::app::items;
 use crate::app::items::write::{Change, Put, Update, apply_server_own};
 use crate::app::refusal::{Refusal, Result};
 use crate::app::unit::Unit;
@@ -17,7 +18,7 @@ use crate::app::webhooks;
 const TYPE: &str = "system.connection";
 pub(super) const CONSENT_SOURCE: &str = "marfa/oauth/consent";
 pub(super) const DEVICE_SOURCE: &str = "marfa/oauth/device";
-/// The grant has its own entry, and its item another by what was done to it.
+/// The write is named for the item it makes; the grant's own audit entry is `GRANT_CREATED`.
 pub(super) const GRANT_WRITE: &str = "item.create";
 pub(super) const GRANT_CREATED: &str = "auth.grant.created";
 
@@ -33,25 +34,16 @@ fn version_of(unit: &Unit<'_, '_>, id: &str) -> Result<Option<i64>> {
 }
 
 pub(super) fn item_version(tx: &Connection, id: &str) -> Result<Option<i64>> {
-    Ok(tx
-        .query_row("SELECT version FROM items WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
-        .optional()?)
+    items::version_of(tx, id)
 }
 
 fn shown(tx: &Connection, id: &str) -> Result<Option<Map<String, Value>>> {
-    let text: Option<String> = tx
-        .query_row(
-            "SELECT json(properties) FROM items WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    text.map(|text| {
-        serde_json::from_str(&text).map_err(|_| Refusal::internal("a grant's item did not read"))
-    })
-    .transpose()
+    items::properties_of(tx, id)?
+        .map(|text| {
+            serde_json::from_str(&text)
+                .map_err(|_| Refusal::internal("a grant's item did not read"))
+        })
+        .transpose()
 }
 
 pub(super) fn shown_scopes(tx: &Connection, id: &str) -> Result<Option<ScopeSet>> {
@@ -67,15 +59,7 @@ pub(super) fn shown_scopes(tx: &Connection, id: &str) -> Result<Option<ScopeSet>
 }
 
 pub(super) fn own_name(tx: &Connection, id: &str) -> Result<Option<String>> {
-    Ok(tx
-        .query_row(
-            "SELECT CASE WHEN json_type(properties, '$.name') = 'text' \
-             THEN properties ->> '$.name' END FROM items WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten())
+    items::text_property_of(tx, id, "name")
 }
 
 fn properties(pairs: Value) -> Map<String, Value> {

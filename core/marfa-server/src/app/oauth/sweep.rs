@@ -8,8 +8,9 @@ use serde_json::json;
 
 use super::{DEVICE_CODE_SECONDS, MS_PER_SECOND, grant};
 use crate::app::access::Caller;
-use crate::app::auth::{passkeys, session};
+use crate::app::auth::{claim, passkeys, session};
 use crate::app::clock::{Stamp, Unread, readable};
+use crate::app::connector_control;
 use crate::app::housekeeping::{Run, drain};
 use crate::app::mcp::confirm;
 use crate::app::refusal::Result;
@@ -42,6 +43,19 @@ fn withdrawn_consents() -> String {
         readable("withdrawn_at")
     )
 }
+
+const fn expires(table: &'static str) -> Unread<'static> {
+    Unread {
+        table,
+        time: "expires_at",
+        scope: "1",
+    }
+}
+
+const UNREAD_CODES: Unread<'static> = expires("oauth_codes");
+const UNREAD_DEVICE_CODES: Unread<'static> = expires("oauth_device_codes");
+const UNREAD_ACCESS_TOKENS: Unread<'static> = expires("oauth_access_tokens");
+const UNREAD_REFRESH_TOKENS: Unread<'static> = expires("oauth_refresh_tokens");
 
 const IDLE_UNREAD: [Unread<'static>; 1] = [Unread {
     table: "oauth_consents",
@@ -271,28 +285,49 @@ pub async fn purge_withdrawn_grants(app: &Arc<App>, run: &Run) -> Result<(i64, b
     Ok((taken, done))
 }
 
-async fn expired_in(
-    app: &Arc<App>,
-    table: &'static str,
-    key: &'static str,
-    kept_ms: i64,
-) -> Result<i64> {
+type Purge = fn(&Transaction<'_>, Stamp, i64) -> Result<i64>;
+
+async fn expired_in(app: &Arc<App>, purge: Purge, kept_ms: i64) -> Result<i64> {
     let Some(cutoff) = app.clock.judging().and_then(|now| now.earlier_by(kept_ms)) else {
         return Ok(0);
     };
     app.db
-        .write(Write::own(), move |tx| {
-            let count = tx.execute(
-                &format!(
-                    "DELETE FROM {table} WHERE {key} IN ( \
-                     SELECT {key} FROM {table} WHERE {} AND expires_at <= ?1 LIMIT ?2)",
-                    readable("expires_at")
-                ),
-                params![cutoff, BATCH],
-            )?;
-            Ok(i64::try_from(count).unwrap_or(i64::MAX))
-        })
+        .write(Write::own(), move |tx| purge(tx, cutoff, BATCH))
         .await
+}
+
+fn purge_codes(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    purge_table(tx, "oauth_codes", "digest", cutoff, limit)
+}
+
+fn purge_device_codes(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    purge_table(tx, "oauth_device_codes", "device_code", cutoff, limit)
+}
+
+fn purge_access_tokens(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    purge_table(tx, "oauth_access_tokens", "id", cutoff, limit)
+}
+
+fn purge_refresh_tokens(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    purge_table(tx, "oauth_refresh_tokens", "id", cutoff, limit)
+}
+
+fn purge_table(
+    tx: &Transaction<'_>,
+    table: &str,
+    key: &str,
+    cutoff: Stamp,
+    limit: i64,
+) -> Result<i64> {
+    let count = tx.execute(
+        &format!(
+            "DELETE FROM {table} WHERE {key} IN ( \
+             SELECT {key} FROM {table} WHERE {} AND expires_at <= ?1 LIMIT ?2)",
+            readable("expires_at")
+        ),
+        params![cutoff, limit],
+    )?;
+    Ok(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
 async fn expired_sessions(app: &Arc<App>) -> Result<i64> {
@@ -314,32 +349,32 @@ pub async fn sweep_expired(app: &Arc<App>, run: &Run) -> Result<(i64, bool)> {
         let unread = [session::UNREAD].into_iter().chain(SWEPT_IN_PASSING);
         report_kept(app, run, now, unread).await?;
     }
-    for (table, key, kept_ms) in [
-        ("oauth_codes", "digest", 0),
+    let stages: [(Purge, Unread<'static>, i64); 6] = [
+        (purge_codes, UNREAD_CODES, 0),
         // As long again, so a device polling after the code expired is told so.
         (
-            "oauth_device_codes",
-            "device_code",
+            purge_device_codes,
+            UNREAD_DEVICE_CODES,
             DEVICE_CODE_SECONDS * MS_PER_SECOND,
         ),
-        ("oauth_access_tokens", "id", 0),
-        ("oauth_refresh_tokens", "id", 0),
-        ("setup_proof", "digest", 0),
-        ("connector_previews", "id", 0),
-    ] {
+        (purge_access_tokens, UNREAD_ACCESS_TOKENS, 0),
+        (purge_refresh_tokens, UNREAD_REFRESH_TOKENS, 0),
+        (claim::remove_expired, claim::UNREAD, 0),
+        (
+            connector_control::remove_expired_previews,
+            connector_control::PREVIEWS_UNREAD,
+            0,
+        ),
+    ];
+    for (purge, unread, kept_ms) in stages {
         if !done {
             break;
         }
-        let (taken, finished) = drain(run, BATCH, || expired_in(app, table, key, kept_ms)).await?;
+        let (taken, finished) = drain(run, BATCH, || expired_in(app, purge, kept_ms)).await?;
         deleted += taken;
         done = finished;
         let before = app.clock.judging().and_then(|now| now.earlier_by(kept_ms));
         if let (true, Some(before)) = (done, before) {
-            let unread = Unread {
-                table,
-                time: "expires_at",
-                scope: "1",
-            };
             report_kept(app, run, Cutoff::At(before), [unread]).await?;
         }
     }

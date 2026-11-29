@@ -60,10 +60,6 @@ pub fn looks_like_refresh_token(text: &str) -> bool {
     text.strip_prefix(REFRESH_PREFIX).is_some_and(is_secret)
 }
 
-pub fn looks_like_code(text: &str) -> bool {
-    is_secret(text)
-}
-
 pub fn normalize_user_code(typed: &str) -> String {
     typed
         .chars()
@@ -82,16 +78,11 @@ mod tests {
     fn each_token_has_its_shape_and_no_other() {
         let access = new_access_token().expect("a token");
         let refresh = new_refresh_token().expect("a token");
-        let code = new_authorization_code().expect("a code");
-        let device = new_device_code().expect("a code");
         assert!(looks_like_access_token(&access));
         assert!(!looks_like_refresh_token(&access));
         assert!(looks_like_refresh_token(&refresh));
         assert!(!looks_like_access_token(&refresh));
         assert_eq!(access.len(), "marfa_at_".len() + 64);
-        assert!(looks_like_code(&code));
-        assert!(looks_like_code(&device));
-        assert!(!looks_like_code(&access));
     }
 
     #[test]
