@@ -33,7 +33,6 @@ const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 /// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
-const FIRST_RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub struct Webhooks {
@@ -101,9 +100,7 @@ struct Attempt {
 struct Sender {
     app: Arc<App>,
     stopping: watch::Receiver<bool>,
-    commits: Commits,
-    failures: u32,
-    retry_at: Option<Instant>,
+    commits: watch::Receiver<u64>,
     flying: JoinSet<Result<send::Ended>>,
     busy: HashMap<Id, Attempt>,
     held_back: HashMap<String, Instant>,
@@ -118,9 +115,7 @@ impl Sender {
     fn new(app: Arc<App>) -> Sender {
         Sender {
             stopping: app.webhooks.stopping.subscribe(),
-            commits: Commits::new(app.db.commits()),
-            failures: 0,
-            retry_at: None,
+            commits: app.db.commits(),
             app,
             flying: JoinSet::new(),
             busy: HashMap::new(),
@@ -139,7 +134,7 @@ impl Sender {
     async fn run(mut self) {
         let mut moves = self.app.clock.moves();
         while !self.stopping() {
-            self.commits.acknowledge_all();
+            self.commits.borrow_and_update();
             moves.borrow_and_update();
             tokio::select! {
                 biased;
@@ -157,7 +152,7 @@ impl Sender {
                 Some(joined) = self.flying.join_next_with_id(), if !self.flying.is_empty() => {
                     self.landed(joined);
                 }
-                changed = self.commits.changed(), if self.may_retry() => if changed.is_err() { break },
+                changed = self.commits.changed() => if changed.is_err() { break },
                 changed = moves.changed() => if changed.is_err() { break },
                 () = given_back(&mut self.released, self.seen_released), if self.deferred.any_waiting() => {
                     self.seen_released = *self.released.borrow();
@@ -183,7 +178,6 @@ impl Sender {
                 Ok(true) => {}
                 Ok(false) => {
                     self.reported = None;
-                    self.mended();
                     return;
                 }
                 Err(refused) => {
@@ -191,8 +185,8 @@ impl Sender {
                     return;
                 }
             }
-            // The pass sees every commit counted so far, and its own commit, once written, wakes nothing.
-            let before = self.commits.acknowledge_all();
+            // The pass sees every commit counted so far, and its own commit wakes nothing.
+            let before = *self.commits.borrow_and_update();
             let app = self.app.clone();
             // Only a pass that may queue a delivery is synced: a sent delivery keeps its ids.
             let write = if synced {
@@ -234,15 +228,13 @@ impl Sender {
                     .map(Some)
                 })
                 .await;
-            self.commits.acknowledge_own(before, passed.is_ok());
+            if *self.commits.borrow() == before.wrapping_add(1) {
+                self.commits.borrow_and_update();
+            }
             let Some(passed) = passed.transpose() else {
                 synced = true;
                 continue;
             };
-            match &passed {
-                Ok(_) => self.mended(),
-                Err(_) => self.failed(),
-            }
             match passed {
                 Ok(Pass::More) => {}
                 Ok(Pass::Caught) => {
@@ -262,21 +254,6 @@ impl Sender {
                 }
             }
         }
-    }
-
-    /// A failed commit still counts, so its wake waits out a backoff instead of repeating at once.
-    fn failed(&mut self) {
-        self.failures = self.failures.saturating_add(1);
-        self.retry_at = Some(Instant::now() + retry_wait(self.failures));
-    }
-
-    fn mended(&mut self) {
-        self.failures = 0;
-        self.retry_at = None;
-    }
-
-    fn may_retry(&self) -> bool {
-        self.retry_at.is_none_or(|at| at <= Instant::now())
     }
 
     /// Starts what has fallen due, and answers when the next delivery not under way falls due.
@@ -389,10 +366,7 @@ impl Sender {
             .deferred
             .next_limit()
             .map(|limit| limit.saturating_duration_since(Instant::now()));
-        let retry = self
-            .retry_at
-            .map(|at| at.saturating_duration_since(Instant::now()));
-        [held, due, limit, retry].into_iter().flatten().min()
+        [held, due, limit].into_iter().flatten().min()
     }
 
     /// Lets the attempts under way record what they met, unless the stop's wait runs out first.
@@ -412,52 +386,6 @@ impl Sender {
             }
         }
     }
-}
-
-struct Commits {
-    count: watch::Receiver<u64>,
-    acknowledged: u64,
-}
-
-impl Commits {
-    fn new(count: watch::Receiver<u64>) -> Commits {
-        let acknowledged = *count.borrow();
-        Commits {
-            count,
-            acknowledged,
-        }
-    }
-
-    /// Takes in every commit counted so far, for a pass that reads the log after them.
-    fn acknowledge_all(&mut self) -> u64 {
-        self.acknowledged = *self.count.borrow();
-        self.acknowledged
-    }
-
-    /// A write that failed, or a commit by another writer beside it, stays unacknowledged.
-    fn acknowledge_own(&mut self, before: u64, wrote: bool) {
-        let now = *self.count.borrow();
-        if own_commit(before, now, wrote) {
-            self.acknowledged = now;
-        }
-    }
-
-    async fn changed(&mut self) -> std::result::Result<(), watch::error::RecvError> {
-        let acknowledged = self.acknowledged;
-        self.count
-            .wait_for(|count| *count != acknowledged)
-            .await
-            .map(|_| ())
-    }
-}
-
-fn retry_wait(failures: u32) -> Duration {
-    let doublings = failures.saturating_sub(1).min(16);
-    FIRST_RETRY.saturating_mul(1 << doublings).min(HELD_BACK)
-}
-
-fn own_commit(before: u64, now: u64, wrote: bool) -> bool {
-    wrote && now == before.wrapping_add(1)
 }
 
 async fn stopped(raised: &mut watch::Receiver<bool>) {
@@ -508,68 +436,6 @@ mod tests {
     use super::super::deferred::LIMIT;
     use super::super::started;
     use super::*;
-
-    #[test]
-    fn a_commit_is_the_senders_own_only_when_its_write_succeeded() {
-        assert!(own_commit(4, 5, true));
-        assert!(!own_commit(4, 5, false));
-        assert!(!own_commit(4, 4, true));
-        assert!(!own_commit(4, 6, true));
-        assert!(own_commit(u64::MAX, 0, true));
-    }
-
-    #[test]
-    fn a_failing_scheduling_write_backs_off_up_to_the_hold() {
-        assert_eq!(retry_wait(1), FIRST_RETRY);
-        assert_eq!(retry_wait(2), FIRST_RETRY * 2);
-        assert_eq!(retry_wait(6), HELD_BACK);
-        assert_eq!(retry_wait(u32::MAX), HELD_BACK);
-    }
-
-    async fn wakes(commits: &mut Commits) -> bool {
-        tokio::time::timeout(Duration::from_millis(50), commits.changed())
-            .await
-            .is_ok()
-    }
-
-    #[tokio::test]
-    async fn a_commit_that_failed_still_wakes_the_sender() {
-        let counted = watch::Sender::new(0u64);
-        let mut commits = Commits::new(counted.subscribe());
-        let before = commits.acknowledge_all();
-        counted.send_modify(|count| *count += 1);
-        commits.acknowledge_own(before, false);
-        assert!(wakes(&mut commits).await);
-    }
-
-    #[tokio::test]
-    async fn a_commit_by_another_writer_during_the_senders_own_pass_still_wakes_it() {
-        let counted = watch::Sender::new(0u64);
-        let mut commits = Commits::new(counted.subscribe());
-        let before = commits.acknowledge_all();
-        counted.send_modify(|count| *count += 2);
-        commits.acknowledge_own(before, true);
-        assert!(wakes(&mut commits).await);
-        let before = commits.acknowledge_all();
-        counted.send_modify(|count| *count += 1);
-        commits.acknowledge_own(before, true);
-        assert!(
-            !wakes(&mut commits).await,
-            "the sender's own commit wakes nothing"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_sender_whose_scheduling_write_failed_waits_out_a_backoff_before_waking() {
-        let (_dir, app) = started().await;
-        let mut sender = Sender::new(app);
-        assert!(sender.may_retry());
-        sender.failed();
-        assert!(!sender.may_retry());
-        assert!(sender.rest(None).is_some_and(|rest| rest <= FIRST_RETRY));
-        sender.mended();
-        assert!(sender.may_retry());
-    }
 
     #[tokio::test]
     async fn a_delivery_that_changed_after_connecting_starts_no_wait_for_a_slot() {

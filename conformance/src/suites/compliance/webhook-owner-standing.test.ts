@@ -251,9 +251,15 @@ describe("a subscription whose credential stops standing", () => {
           sentTo("expiry-retrying").some((r) => r.body.includes(waiting)),
       );
     });
-    failing.delete("/hook/expiry-retrying");
-
-    await clock.advance(2 * HOUR_MS);
+    // Paused, the receiver can answer well before the key expires without the
+    // one-second retry landing first.
+    await clock.pause();
+    try {
+      failing.delete("/hook/expiry-retrying");
+      await clock.advance(2 * HOUR_MS);
+    } finally {
+      await clock.resume();
+    }
     expect(
       (await owner().getCurrentKey()).status,
       "the key had not passed its expiry",
@@ -315,8 +321,8 @@ describe("a subscription whose credential stops standing", () => {
     failing.add("/hook/unread-hook");
     await clock.pause();
     try {
-      const first = await note("unread-first");
-      const second = await note("unread-second");
+      await note("unread-first");
+      await note("unread-second");
       const waiting = await waitFor(
         "both first attempts to be recorded",
         async () => {
@@ -367,11 +373,13 @@ describe("a subscription whose credential stops standing", () => {
         },
       );
       expect(redelivered.status).toBe(202);
-      await receiver.waitFor(
-        (r) =>
-          r.path === "/hook/unread-hook" &&
-          (r.body.includes(first) || r.body.includes(second)) &&
-          sentTo("unread-hook").length > sentBefore,
+      const redeliveredId = settled[0]!.id;
+      await waitFor("the redelivery to reach the receiver", async () =>
+        sentTo("unread-hook")
+          .slice(sentBefore)
+          .some((r) => JSON.parse(r.body).delivery_id === redeliveredId)
+          ? true
+          : undefined,
       );
       const after = await note("unread-after");
       await receiver.waitFor(
