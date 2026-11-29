@@ -56,7 +56,6 @@ pub fn checksums_name(version: &str) -> String {
     format!("marfa-{version}-checksums.txt")
 }
 
-/// Where GitHub serves Marfa's releases from.
 pub const DOWNLOADS: &str = "https://github.com";
 
 /// The one address a release's file is fetched from, under `origin`.

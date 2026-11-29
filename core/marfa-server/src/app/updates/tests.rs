@@ -11,15 +11,16 @@ use std::sync::{Arc, Mutex};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::apply::{self, Job};
 use super::feed::Feed;
 use super::pending::{
-    self, CONNECTOR, Folder, MARFA, PROGRAMS, Pending, SERVER, next_marfa, previous_of,
+    self, CONNECTOR, Folder, MARFA, PROGRAMS, Pending, SERVER, Settled, next_marfa, previous_of,
 };
 use super::release::{Asset, archive_name};
-use super::{State, Updates};
+use super::{State, Updates, progress_of};
 use crate::app::faults::Faults;
 use crate::settings::DatabasePath;
 
@@ -992,4 +993,20 @@ async fn a_start_whose_commit_fails_puts_the_update_back_to_idle() {
         matches!(owner.updates.state(), State::Fetching { .. }),
         "a later start begins the update"
     );
+}
+
+#[tokio::test]
+async fn a_put_back_reads_as_restarting_and_names_the_release_it_goes_back_to() {
+    let updates = Updates::new(&DatabasePath::Memory);
+    updates.after_settle(Settled::Succeeded);
+    assert_eq!(updates.state(), State::Idle, "only a put-back restarts");
+
+    updates.after_settle(Settled::PutBack("0.0.74".into()));
+    assert_eq!(
+        progress_of(updates.state()),
+        json!({ "state": "restarting", "release": "0.0.74" })
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(1), updates.restart_wanted())
+        .await
+        .expect("the server is asked to end");
 }

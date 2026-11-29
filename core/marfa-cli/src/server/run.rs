@@ -1,13 +1,7 @@
 //! `marfa server run`: the server as a child of this process, which a service runs.
 //! A server that refused its database is not run again: a restart meets the same refusal.
 //!
-//! A self-update swaps in only the new `marfa-server`, so this process, of the release that ran
-//! before, tries the new server: it counts each start in the update's record before any program
-//! of the new release runs, ends a start that has not settled within [`TRIAL_LIMIT`] (not
-//! counting a database upgrade, which has [`UPGRADE_LIMIT`]), and puts the old server back when
-//! the new one does not stay up. The service definitions restart only a
-//! failed exit, so a start of the new release that ends unasked ends this process with
-//! [`RESTART`].
+//! During a self-update, the old release's supervisor stays in place until the new server settles.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read};
@@ -241,11 +235,9 @@ fn agree(server: &Path, theirs: &str, own: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Where the child's output goes.
 enum Sink {
     /// To this process's own, which a service manager keeps.
     Inherit,
-    /// To a file of bounded size.
     File(Arc<Mutex<RotatingLog>>),
 }
 
@@ -285,7 +277,6 @@ fn now() -> String {
     marfa_rules::time::written(ms)
 }
 
-/// How this start runs the server.
 enum Start {
     /// A start of the new release of an update that has not settled, counted in this record.
     Trial(Pending),

@@ -9,6 +9,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
 /**
@@ -161,13 +162,24 @@ it(
 
       // The witness: the same job asks once the fault names the stand-in.
       const [major, minor, patch] = read.data.release.split(".").map(Number);
-      reply = { status: 200, body: release(`${major}.${minor}.${patch + 1}`) };
       const { port } = feed.address() as AddressInfo;
       await fresh.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
+
+      // A first check that fails has no last release to keep, and still says why.
+      reply = { status: 500, body: "unavailable" };
+      const first = await own.runHousekeeping("release-check");
+      expect(first.data.outcome, JSON.stringify(first.data)).toBe("succeeded");
+      expect(asked).toBe(before + 1);
+      const unfound = await own.getUpdate();
+      expect(unfound.status, JSON.stringify(unfound.error)).toBe(200);
+      expect(unfound.data.latest).toBeNull();
+      expect(unfound.data.check_error?.message).toEqual(expect.any(String));
+
+      reply = { status: 200, body: release(`${major}.${minor}.${patch + 1}`) };
       expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
         "succeeded",
       );
-      expect(asked).toBe(before + 1);
+      expect(asked).toBe(before + 2);
     } finally {
       await fresh.stop();
     }
@@ -247,6 +259,111 @@ it("keeps the last release found when a check fails, says why, and ends the run 
   expect((await operator.getUpdate()).data.check_error).toBeNull();
 });
 
+it("keeps the last release found when the run of the check fails or runs past its time", async () => {
+  const found = await newer();
+  reply = { status: 200, body: release(found) };
+  await pointAtFeed();
+  await check();
+  const checkedAt = (await operator.getUpdate()).data.checked_at;
+  const keptAfter = async (how: string) => {
+    const read = await operator.getUpdate();
+    expect(read.status, how).toBe(200);
+    expect(read.data.latest?.release, how).toBe(found);
+    expect(read.data.checked_at, how).toBe(checkedAt);
+    expect(read.data.available, how).toBe(true);
+  };
+
+  const listed = async () =>
+    (await operator.listHousekeeping()).data.data.find(
+      (job) => job.name === "release-check",
+    );
+  const resultBefore = (await listed())?.last_result;
+  expect(resultBefore, "the witness: a result was kept").toMatchObject({
+    version: found,
+  });
+  await server.setFault("fail:housekeeping:release-check");
+  try {
+    const failed = await operator.runHousekeeping("release-check");
+    expect(failed.data.outcome, "the witness: the run failed").toBe("failed");
+    await keptAfter("a failed run");
+    const job = await listed();
+    expect(job?.last_outcome).toBe("failed");
+    expect(job?.last_error).toEqual(expect.any(String));
+    expect(job?.last_result).toEqual(resultBefore);
+  } finally {
+    await server.clearFault("fail:housekeeping:release-check");
+  }
+
+  await server.setFault("hold:housekeeping:release-check");
+  try {
+    await server.setFault("deadline:release-check=50");
+    const late = await operator.runHousekeeping("release-check");
+    expect(late.data.outcome, "the witness: the run was given up").toBe(
+      "failed",
+    );
+    await keptAfter("a run past its time");
+  } finally {
+    await server.clearFault("hold:housekeeping:release-check");
+    await server.clearFault("deadline:release-check");
+  }
+});
+
+it(
+  "refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release",
+  async () => {
+    // A server of its own, since the stored result is damaged by hand.
+    const fresh = await bootFreshServer("updates-unread", QUIET_SCHEDULE);
+    try {
+      const own = new MarfaClient({
+        baseUrl: fresh.apiUrl,
+        apiKey: fresh.managementKey,
+      });
+      const { port } = feed.address() as AddressInfo;
+      await fresh.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
+      const found = (await own.getUpdate()).data.release.split(".").map(Number);
+      const version = `${found[0]}.${found[1]}.${found[2] + 1}`;
+      for (const stored of [
+        { version: 7 },
+        { version },
+        { version, published_at: "2026-01-01T00:00:00Z" },
+      ]) {
+        reply = { status: 200, body: release(version) };
+        expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+          "succeeded",
+        );
+        withInstanceDatabase(fresh.sqlitePath, (db) => {
+          db.prepare(
+            "UPDATE housekeeping_jobs SET last_result = ? WHERE name = 'release-check'",
+          ).run(JSON.stringify(stored));
+        });
+        const how = JSON.stringify(stored);
+        const read = await own.getUpdate();
+        expect(read.status, how).toBe(500);
+        expect(read.error?.error.code, how).toBe("internal_error");
+        const started = await own.startUpdate();
+        expect(started.status, how).toBe(500);
+        expect(started.error?.error.code, how).toBe("internal_error");
+
+        reply = { status: 500, body: "unavailable" };
+        const failed = await own.runHousekeeping("release-check");
+        expect(failed.data.outcome, how).toBe("failed");
+        expect((await own.getUpdate()).status, how).toBe(500);
+      }
+
+      reply = { status: 200, body: release(version) };
+      expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+        "succeeded",
+      );
+      const read = await own.getUpdate();
+      expect(read.status, JSON.stringify(read.error)).toBe(200);
+      expect(read.data.latest?.release).toBe(version);
+    } finally {
+      await fresh.stop();
+    }
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
 it("refuses an update on a server that cannot update itself with the step to take on its host, and changes nothing", async () => {
   const version = await newer();
   reply = { status: 200, body: release(version) };
@@ -305,7 +422,8 @@ it("makes no request for a release while update_check_enabled is false, and list
   });
   expect(back.status, JSON.stringify(back.error)).toBe(200);
   await check();
-  expect(asked).toBe(before + 1);
+  // The job's own schedule may also have run once it came back.
+  expect(asked).toBeGreaterThanOrEqual(before + 1);
 });
 
 it("refuses a release that names its files anywhere but Marfa's release address, and asks nothing of that address", async () => {

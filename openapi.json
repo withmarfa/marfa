@@ -7055,7 +7055,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the last run reported, or `null` if it reported nothing."
+            "description": "What the last run reported, or `null` if it reported nothing. A `release-check` run that does not succeed leaves the previous value in place."
           }
         },
         "required": [
@@ -13435,7 +13435,7 @@
           },
           "available": {
             "type": "boolean",
-            "description": "`true` if `latest` is newer than `version`."
+            "description": "`true` if `latest` is newer than `release`, the release this server runs."
           },
           "method": {
             "type": "string",

@@ -14,19 +14,39 @@ When the `release-check` housekeeping job finds the newest release on GitHub, th
 
 ### `updates/check-keeps-last`
 
-If a check for a release fails, because the host does not answer, answers with a failing status, or gives an answer that is not a published release, then the server MUST keep the last release it found and report why the check failed.
+If a check for a release does not find one, because the host does not answer, answers with a failing status, or gives an answer that is not a published release, or because the run of `release-check` fails or runs past its time, then the server MUST keep the last release it found.
 
-**Reason:** a slow or absent GitHub, or a rate limit, must not take away what an owner has already been told.
+**Reason:** a slow or absent GitHub, a rate limit, or a run that does not end must not take away what an owner has already been told.
 
-**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`.
+**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`, `› keeps the last release found when the run of the check fails or runs past its time`.
+
+### `updates/check-reports-failure`
+
+If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, and the stored result of the last check reads or there is none, then the server MUST report why in `check_error` of `GET /update`.
+
+**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
 
 ### `updates/check-run-succeeds`
 
-If a check for a release fails, then the server MUST end the run of `release-check` as `succeeded`.
+If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, and the stored result of the last check reads or there is none, then the server MUST end the run of `release-check` as `succeeded`.
 
 **Reason:** a server with no route to GitHub is not at fault, so the failed check is not listed in attention. The reading of the update names it.
 
-**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`.
+**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
+
+### `updates/check-unread-fails`
+
+If the stored result of the last check does not read, and a check for a release fails, then the server MUST end the run of `release-check` as `failed`.
+
+**Reason:** a failed check keeps the last release found, and a result that does not read has none to keep.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
+
+### `updates/check-repairs-unread`
+
+If the stored result of the last check does not read, and a check finds a release, then the server MUST keep that release in place of the stored result.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
 
 ### `updates/check-off-silent`
 
@@ -72,15 +92,39 @@ When the server asks GitHub for a release or downloads a release's files, the se
 
 ### `updates/read`
 
-When a caller holding `instance.read` sends `GET /update`, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
+When a caller holding `instance.read` sends `GET /update`, and the stored result of the last check reads or there is none, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
 
 **Tests:** `compliance/updates.test.ts › reads the running release, the newest published release a check found and whether it is newer, to a caller holding instance.read`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
+
+### `updates/read-unread`
+
+When a caller allowed to read or start an update sends `GET /update` or `POST /update` with the check on, and the stored result of the last check does not read, the server MUST answer with `500 internal_error` and start no update.
+
+**Reason:** a result that does not read does not say that no release was found, so the server does not answer as if none were.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
 
 ### `updates/read-needs-instance-read`
 
 When a caller lacking `instance.read` sends `GET /update`, the server MUST answer `403 forbidden`.
 
 **Tests:** `compliance/updates.test.ts › refuses the read to a caller without instance.read and the start to one without instance.maintain`.
+
+### `updates/read-settling`
+
+While the server runs the release an update moved it to and no outcome has been kept for that update, the server MUST answer `GET /update` with `progress.state` as `settling` and `progress.release` as that release.
+
+**Reason:** the new release's programs are checked only once it has stayed up, and the owner sees that wait.
+
+**Tests:** waiting on #3666.
+
+### `updates/read-ended-not-settling`
+
+When an update has ended with its record kept, the server MUST NOT answer `GET /update` with `progress.state` as `settling` for that update.
+
+**Reason:** the owner reads how it ended in `last`, and nothing is left to wait for.
+
+**Tests:** waiting on #3666.
 
 ### `updates/available-newer`
 
@@ -415,5 +459,11 @@ If the new release has stayed up for 20 seconds, the old release cannot be put b
 If an update has already ended as `failed` with its record kept, then the server MUST NOT put the old server back when the new release has stayed up for 20 seconds.
 
 **Reason:** the update ended because the old release could not come back, and a put-back would leave a server that refuses the database.
+
+**Tests:** waiting on #3666.
+
+### `updates/settle-restart-names-old`
+
+When the server ends to start the old programs it has put back, the server MUST answer `GET /update` with `progress.state` as `restarting` and `progress.release` as the release it is going back to.
 
 **Tests:** waiting on #3666.

@@ -366,6 +366,7 @@ async fn record(app: &Arc<App>, job: &'static Job, ended: &Ended, again: bool) {
     let mut wait = RECORD_RETRY_FIRST;
     let mut unrecorded = false;
     let result = ended.result.as_ref().map(ToString::to_string);
+    let keep_result = job.keeps_result && ended.outcome != "succeeded";
     loop {
         let name = job.name;
         let started_at = ended.started_at.clone();
@@ -393,6 +394,7 @@ async fn record(app: &Arc<App>, job: &'static Job, ended: &Ended, again: bool) {
                         outcome,
                         error: error.as_deref(),
                         result: result.as_deref(),
+                        keep_result,
                     },
                 )
             })

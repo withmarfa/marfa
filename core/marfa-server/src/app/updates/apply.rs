@@ -219,10 +219,7 @@ fn prove(staging: &Path, job: &Job) -> Result<Option<u32>, String> {
     }
 }
 
-/// Puts in only the new `marfa-server`, keeping the old one beside it, and stages the new
-/// `marfa` as `.marfa.next`: the running release's `marfa server run` supervises the new server
-/// until it settles. Replaces the connector last, and a put-back leaves the new one. Undoes what
-/// it did when a step fails.
+/// The current `marfa server run` must survive the swap to supervise the new server.
 pub(super) fn swap(staging: &Path, job: &Job, schema: Option<u32>) -> Result<(), String> {
     let pending = Pending {
         from: job.from.clone(),
@@ -337,8 +334,7 @@ pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Blocks, and runs only while the update holds `Updates::begin`. On `Ok` the new programs are in
-/// place; on `Err` the running release is as it was.
+/// Blocks on file and network I/O.
 pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), String> {
     let _claim = claim(job)?;
     clear_staging(&job.programs)?;

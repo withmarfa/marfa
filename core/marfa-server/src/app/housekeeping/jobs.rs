@@ -29,7 +29,8 @@ pub(super) const JOBS: &[Job] = &[
         RELEASE_CHECK_DEADLINE,
         |app, run| Box::pin(updates::check(app, run)),
     )
-    .switched_by(updates::checking),
+    .switched_by(updates::checking)
+    .keeping_result(),
     Job::new("enrichment-sweep", 30_000, 30_000, HOUR, |app, run| {
         Box::pin(enrichment::sweep(app, run))
     })

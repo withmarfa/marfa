@@ -405,6 +405,11 @@ stays because that thing is what it checks.
   redirect URI to an app's stored registration while the server runs. Only a
   client's metadata document offers a new one, and the server fetches that
   only from a public address over `https`, which no fixture can serve.
+- `compliance/updates.test.ts`, "refuses to read or start an update while the
+  stored result of the check does not read, and reads again once a check finds
+  a release", damages the stored result of `release-check` on its own server.
+  A failed run preserves the stored result, and no operation or fault stores
+  a partial release.
 - `compliance/updates-swap.test.ts` boots a copy of the run's server from a
   folder of its own, beside a stand-in `marfa`, as a service install, and
   reads and changes that folder. No door makes a server that is a service
