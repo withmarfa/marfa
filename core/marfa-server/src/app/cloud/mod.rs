@@ -234,11 +234,7 @@ fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Announces the link if `write` changed how it reads or what it stores.
-///
-/// The stored state and sign-in move are compared too: time already makes an expired link
-/// read as failed and a lapsed move as waiting, so the write that stores either changes no
-/// reading.
+/// Time can reveal an expiry or lapse before the worker records it.
 fn changing<T>(
     unit: &Unit<'_, '_>,
     app: &App,
@@ -567,8 +563,7 @@ fn end_link(
     })
 }
 
-/// Ends the link in a task of the server's own, which a request cut as the tunnel listener closes
-/// does not end before Marfa Cloud is told.
+/// The tunnel can close before its request finishes.
 pub async fn unlink(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
     let (app, caller) = (app.clone(), caller.clone());
     tokio::spawn(async move { unlink_owned(&app, &caller, confirmed).await })

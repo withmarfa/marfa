@@ -58,7 +58,7 @@ impl Tunnel {
         *self.taken.lock().unwrap_or_else(PoisonError::into_inner) = port;
     }
 
-    /// Whether the listener could not be bound at `port` when it was last to open there.
+    /// Remembers the last bind failure even with no listener open.
     pub fn taken(&self, port: u16) -> bool {
         *self.taken.lock().unwrap_or_else(PoisonError::into_inner) == Some(port)
     }

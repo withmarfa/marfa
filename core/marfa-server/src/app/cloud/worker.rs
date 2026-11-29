@@ -332,7 +332,6 @@ fn plan_asking(plan: &mut Plan, asking: Asking) -> i64 {
     at_ms
 }
 
-/// Writes an answer whose write failed, once it is due or where `now` asks for it.
 async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking, now: bool) {
     let Some((answered, due)) = asking.unwritten.take() else {
         return;
@@ -366,7 +365,6 @@ enum Checked {
     Failed,
 }
 
-/// Asks Marfa Cloud whether a linked link still stands, and ends it here if it does not.
 async fn check(app: &Arc<App>, link: &Link, stranding: bool) -> Result<Checked> {
     let Some(credential) = open(link.link_credential.as_ref(), LINK_CREDENTIAL, app) else {
         return Ok(Checked::Failed);
@@ -392,8 +390,7 @@ enum Ending {
     Stranded(Code),
 }
 
-/// Ends a link Marfa Cloud ended, putting back the sign-in address its name replaced. With
-/// `stranding`, the put-back failed too often, so a put-back refused again ends the link without.
+/// After repeated put-back failures, the link can end with the sign-in address still on Cloud.
 pub(super) async fn end_by_service(app: &Arc<App>, link: &Link, stranding: bool) -> Result<()> {
     let reading = app.clone();
     let sign_in = app.db.read(move |tx| sign_in_in(&reading, tx)).await?;
@@ -619,7 +616,6 @@ fn approved_of(body: &Value) -> Option<Approved> {
     })
 }
 
-/// Writes to the link as the server, if it is still `link_id`; says whether it was.
 pub(super) async fn write_link(
     app: &Arc<App>,
     action: &'static str,
@@ -779,7 +775,6 @@ async fn carry_out_move(app: &Arc<App>, link: &Link) -> Result<()> {
     Ok(())
 }
 
-/// Takes the move as done where the sign-in address is already `address`; says whether it was.
 async fn found_moved(app: &Arc<App>, link_id: &str, address: &Address) -> Result<bool> {
     let reading = app.clone();
     let sign_in = app.db.read(move |tx| sign_in_in(&reading, tx)).await?;

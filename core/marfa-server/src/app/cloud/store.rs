@@ -41,7 +41,7 @@ pub enum Move {
     Keep,
     /// A caller who could move it confirmed the move when the link started.
     Authorized,
-    /// The move waits for a person to confirm it, because the start did not or its fifteen minutes passed.
+    /// The start lacked recent sign-in, or the move's approval window lapsed.
     Waiting,
     Done,
 }
@@ -75,7 +75,7 @@ pub struct Link {
     pub approval_url: String,
     pub expires_at: Stamp,
     pub interval_ms: i64,
-    /// The port of the 127.0.0.1 listener the tunnel connector reaches, where one is stored.
+    /// The port of the 127.0.0.1 listener the tunnel connector reaches.
     pub origin_port: Option<u16>,
     pub started_at: Stamp,
     pub poll_secret: Option<String>,

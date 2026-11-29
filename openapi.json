@@ -13796,7 +13796,7 @@
               "linked",
               "failed"
             ],
-            "description": "`not_linked`: no link, or Marfa Cloud ended it, as `ended` says. `linking`: waiting for approval on Marfa Cloud. `linked`: approved, with a name and address. `failed`: the link ended without linking, as `failure` says."
+            "description": "`not_linked`: no link, or Marfa Cloud ended it (see `ended`). `linking`: awaiting approval. `linked`: approved, with a name and address. `failed`: the link failed or its stored data is unreadable (see `failure`)."
           },
           "service_told": {
             "type": "boolean",
@@ -14041,7 +14041,7 @@
                   "unlinked",
                   "unreadable"
                 ],
-                "description": "`denied`: the approval was declined. `expired`: it wasn't approved in time. `refused`: Marfa Cloud refused it, as `message` says. `unlinked`: Marfa Cloud ended it. `unreadable`: a secret of the link no longer opens."
+                "description": "`denied`: approval was declined. `expired`: approval timed out. `refused`: Marfa Cloud refused it (see `message`). `unlinked`: Marfa Cloud ended it. `unreadable`: a secret can't be opened or a required name, address or reason is missing."
               },
               "message": {
                 "type": "string",

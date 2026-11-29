@@ -29,7 +29,7 @@ const PROGRAM: &str = "cloudflared";
 const TOKEN_FILE: &str = "tunnel-token";
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MOST_WAIT: Duration = Duration::from_secs(60);
-/// The longest wait the server keeps when Marfa Cloud asks for one before the next read of the tunnel token.
+/// Caps the wait requested by Marfa Cloud before the next token request.
 const MOST_TOKEN_WAIT: Duration = Duration::from_secs(60 * 60);
 /// How long a connector asked to end has to do so before it is killed.
 const GRACE: Duration = Duration::from_secs(2);
@@ -132,7 +132,6 @@ impl Connector {
         let _ = running.wait_for(|running| !*running).await;
     }
 
-    /// Takes the state, and says whether that changed what is shown.
     fn take(&self, condition: Condition, reason: Option<&'static str>, since: Stamp) -> bool {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         if shown.condition == condition && shown.reason == reason {
@@ -194,7 +193,6 @@ impl Watching {
         }
     }
 
-    /// Waits `wait`, and says whether the link is still wanted after it.
     async fn pause(&mut self, link_id: &str, wait: Duration) -> bool {
         tokio::select! {
             () = self.until_gone(link_id) => false,
@@ -240,7 +238,7 @@ enum Ended {
 
 async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
     let mut waits = Backoff::new();
-    // Whether the next pass asks Marfa Cloud for a token before it runs the connector.
+    // Honor Marfa Cloud's retry delay before restarting with a refused token.
     let mut asking = false;
     while !watching.gone(link_id) {
         let ended = match tunnel_token(app, link_id).await {
@@ -557,7 +555,7 @@ impl<'a> Output<'a> {
         }
     }
 
-    /// Logs the next line either stream gives, and says whether it refuses the token. Waits for ever once both end.
+    /// The caller must bound the wait because both streams can close.
     async fn next(&mut self) -> Option<bool> {
         let Output { stdout, stderr, .. } = self;
         let line = tokio::select! {
@@ -824,7 +822,6 @@ mod tests {
      {
         let named = PathBuf::from("/opt/connector/cloudflared");
         assert_eq!(locate(Some(&named)), Some(named));
-        // Beside the test program, though nothing is there, and never through PATH.
         let found = locate(None).unwrap();
         assert_eq!(found.file_name().unwrap(), PROGRAM);
         assert!(found.is_absolute());

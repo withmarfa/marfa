@@ -793,10 +793,11 @@ describe("while a link is linking", () => {
     async () => {
       const linkable = await boot("cloud-unreadable-value");
       await linkedKeeping(linkable);
-      withInstanceDatabase(linkable.server.sqlitePath, (db) => {
-        db.prepare("UPDATE cloud_link SET name = NULL").run();
+      await linkable.server.restart(() => {
+        withInstanceDatabase(linkable.server.sqlitePath, (db) => {
+          db.prepare("UPDATE cloud_link SET name = NULL").run();
+        });
       });
-      await linkable.server.restart();
       const read = await linkable.status();
       expect(read.state).toBe("failed");
       expect(read.failure.reason).toBe("unreadable");

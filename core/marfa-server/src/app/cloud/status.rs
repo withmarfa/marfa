@@ -170,7 +170,6 @@ impl Seen<'_> {
     }
 }
 
-/// Whether the link keeps what its state shows: a linked link its name and address, and a failed or ended one its reason.
 fn reads(link: &Link) -> bool {
     match link.state {
         State::Linked => link.name.is_some() && link.address.is_some(),
