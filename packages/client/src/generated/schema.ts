@@ -40698,7 +40698,7 @@ export interface operations {
                 state?: string;
                 /** @description The resource the token is for (RFC 8707), such as the MCP endpoint's URL. */
                 resource?: string;
-                /** @description `login` asks the person to sign in again; `none` returns `login_required` or `consent_required` instead of showing a page. Separate values with a space, except that `none` stands alone: a request that names `none` with another value is refused with `invalid_request`. */
+                /** @description Use `login` to ask for a new sign-in, `consent` to ask for approval, or `none` to ask for no page. Separate values with spaces. Combining `none` with another value returns `invalid_request`. */
                 prompt?: "login" | "none" | "consent";
                 /**
                  * @description How many seconds ago the person may have signed in. If they signed in longer ago, Marfa asks them to sign in again before it answers, as `401 insufficient_user_authentication` asks; `0` always asks.
@@ -40885,11 +40885,11 @@ export interface operations {
             };
             /**
              * @description An error in the shape RFC 8628 defines:
-             *     - `invalid_request`: `client_id` is missing, `max_age` is not a whole number of seconds, or a parameter is repeated.
-             *     - `invalid_client`: the `client_id` is not a URL and names no client.
-             *     - `invalid_scope`: no scope is named, or none of those named can be granted.
-             *     - `unauthorized_client`: the client isn't registered for the device grant.
-             *     - `temporarily_unavailable`: the client's metadata document cannot be read just now.
+             *     - `invalid_request`: missing `client_id`, invalid `max_age` or a repeated parameter.
+             *     - `invalid_client`: unknown client ID or invalid client metadata.
+             *     - `invalid_scope`: missing or disallowed scope.
+             *     - `unauthorized_client`: the app lacks the device grant.
+             *     - `temporarily_unavailable`: the client's metadata document can't be read right now.
              */
             400: {
                 headers: {
@@ -40911,7 +40911,7 @@ export interface operations {
             };
             /**
              * @description An error in the shape RFC 6749 defines:
-             *     - `invalid_client`: the request authenticates the client, which a public client doesn't.
+             *     - `invalid_client`: the request sends an `Authorization` header or a client credential field. Marfa's clients are public.
              */
             401: {
                 headers: {

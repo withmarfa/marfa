@@ -468,7 +468,6 @@ pub const PREVIEWS_UNREAD: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Removes up to `limit` previews that ended at or before `cutoff`.
 pub fn remove_expired_previews(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
     let removed = tx.execute(
         &format!(

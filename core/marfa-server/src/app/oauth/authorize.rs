@@ -33,8 +33,7 @@ pub const REQUEST_PATH: &str = "/oauth/authorize";
 const NO_DESTINATION: &str = "/auth/error?error=invalid_redirect";
 const NO_CLIENT: &str = "/auth/error?error=invalid_client";
 
-/// A link's own `return_to` is outside its signature, so `path` meets the check every other
-/// `return_to` does.
+/// A signed link carries `return_to` outside its signature.
 pub fn sign_in_then(app: &App, path: &str) -> String {
     let origin = app.addresses().sign_in().origin().to_string();
     through_sign_in(&kept(path, &origin))

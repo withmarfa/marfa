@@ -154,7 +154,7 @@ pub const UNREAD: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Removes up to `limit` proofs that ended at or before `cutoff`; a negative `limit` removes all.
+/// SQLite treats a negative `LIMIT` as unlimited.
 pub fn remove_expired(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
     let removed = tx.execute(
         &format!(

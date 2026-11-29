@@ -69216,7 +69216,7 @@
             "name": "prompt",
             "in": "query",
             "required": false,
-            "description": "`login` asks the person to sign in again; `none` returns `login_required` or `consent_required` instead of showing a page. Separate values with a space, except that `none` stands alone: a request that names `none` with another value is refused with `invalid_request`.",
+            "description": "Use `login` to ask for a new sign-in, `consent` to ask for approval, or `none` to ask for no page. Separate values with spaces. Combining `none` with another value returns `invalid_request`.",
             "schema": {
               "type": "string",
               "enum": [
@@ -69522,7 +69522,7 @@
             }
           },
           "400": {
-            "description": "An error in the shape RFC 8628 defines:\n- `invalid_request`: `client_id` is missing, `max_age` is not a whole number of seconds, or a parameter is repeated.\n- `invalid_client`: the `client_id` is not a URL and names no client.\n- `invalid_scope`: no scope is named, or none of those named can be granted.\n- `unauthorized_client`: the client isn't registered for the device grant.\n- `temporarily_unavailable`: the client's metadata document cannot be read just now.",
+            "description": "An error in the shape RFC 8628 defines:\n- `invalid_request`: missing `client_id`, invalid `max_age` or a repeated parameter.\n- `invalid_client`: unknown client ID or invalid client metadata.\n- `invalid_scope`: missing or disallowed scope.\n- `unauthorized_client`: the app lacks the device grant.\n- `temporarily_unavailable`: the client's metadata document can't be read right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69560,7 +69560,7 @@
             }
           },
           "401": {
-            "description": "An error in the shape RFC 6749 defines:\n- `invalid_client`: the request authenticates the client, which a public client doesn't.",
+            "description": "An error in the shape RFC 6749 defines:\n- `invalid_client`: the request sends an `Authorization` header or a client credential field. Marfa's clients are public.",
             "content": {
               "application/json": {
                 "schema": {

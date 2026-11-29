@@ -204,15 +204,11 @@ fn browser_session(owner: &Caller) -> Result<Session> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotOpen {
     Code(Lookup),
-    /// The browser session began before the code's `max_age` bound or the time the app's consent
-    /// asks for.
     SignInAgain,
     /// The browser's session ended while the request waited.
     SignedOut,
 }
 
-/// The pending code, if this session began after the later of the code's `max_age` bound and
-/// the time the app's consent asks for.
 fn pending_for(
     tx: &Connection,
     found: Option<DeviceCode>,
