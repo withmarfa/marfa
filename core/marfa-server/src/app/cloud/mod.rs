@@ -243,7 +243,12 @@ fn changing<T>(
     let before = (status_in(app, unit.tx())?, stored_moves(unit.tx())?);
     let done = write(unit)?;
     let after = status_in(app, unit.tx())?;
-    if before.0 != after || recorded_time(before.1, stored_moves(unit.tx())?) {
+    let moved = before
+        .0
+        .pointer("/sign_in_address/state")
+        .and_then(Value::as_str)
+        == Some("moved");
+    if before.0 != after || recorded_time(before.1, stored_moves(unit.tx())?, moved) {
         announce(unit, &after)?;
     }
     Ok(done)
@@ -253,12 +258,16 @@ fn stored_moves(tx: &Transaction<'_>) -> Result<Option<(State, Move)>> {
     Ok(store::read(tx)?.map(|link| (link.state, link.sign_in_move)))
 }
 
-fn recorded_time(before: Option<(State, Move)>, after: Option<(State, Move)>) -> bool {
+fn recorded_time(
+    before: Option<(State, Move)>,
+    after: Option<(State, Move)>,
+    moved_already: bool,
+) -> bool {
     let (Some((was, moved)), Some((now, moves))) = (before, after) else {
         return false;
     };
     (was == State::Linking && now == State::Failed)
-        || (moved == Move::Authorized && moves == Move::Waiting)
+        || (!moved_already && moved == Move::Authorized && moves == Move::Waiting)
 }
 
 pub async fn read(app: &Arc<App>) -> Result<Value> {
@@ -703,4 +712,27 @@ pub fn after_config(unit: &Unit<'_, '_>, app: &App, change: &SignInChange) -> Re
         announce(unit, &after)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lapse_is_announced_only_when_the_owner_did_not_already_read_it() {
+        let lapse = |moved_already| {
+            recorded_time(
+                Some((State::Linked, Move::Authorized)),
+                Some((State::Linked, Move::Waiting)),
+                moved_already,
+            )
+        };
+        assert!(lapse(false));
+        assert!(!lapse(true));
+        assert!(recorded_time(
+            Some((State::Linking, Move::Keep)),
+            Some((State::Failed, Move::Keep)),
+            true,
+        ));
+    }
 }

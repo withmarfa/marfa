@@ -225,7 +225,10 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                 return Some(now_ms);
             }
             if expiring {
-                if asking.unwritten.is_some() {
+                if matches!(
+                    asking.unwritten,
+                    Some((Answered::Approved(_) | Answered::Linked(_), _))
+                ) {
                     return Some(plan_asking(plan, asking));
                 }
                 let expiry = asking.expiry.unwrap_or(Due::now(now_ms));

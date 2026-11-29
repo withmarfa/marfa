@@ -771,6 +771,39 @@ describe("while a link is linking", () => {
   );
 
   it(
+    "lets a link expire while a slowed interval is still unwritten",
+    async () => {
+      const linkable = await boot("cloud-interval-kept-expiry", {
+        interval: 1,
+        lifetimeMs: 600_000,
+      });
+      await start(linkable, "key", { sign_in_address: "keep" });
+      await linkable.cloud.waitFor("/link/poll", 1);
+      await linkable.server.setFault("fail:commit=cloud.link_poll@always");
+      linkable.cloud.slowDown(5);
+      await waitFor("the write of the interval to fail", async () => {
+        const fault = (await linkable.server.faults()).find(
+          (each) => each.name === "fail:commit",
+        );
+        return (fault?.fired ?? 0) >= 1 ? true : undefined;
+      });
+      await linkable.server.advanceClock(1_300_000);
+      const failed = await linkable.until(
+        "the link to expire",
+        (s) => s.state === "failed",
+      );
+      expect(failed.failure.reason).toBe("expired");
+      // The status reads the expiry from the clock, so the stored write is the audit entry.
+      await waitFor("the expiry to be written", async () =>
+        (await audited(linkable, "cloud.link_failed")).length === 1
+          ? true
+          : undefined,
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "writes an approval that failed to write no more often than its wait once the link's time is past",
     async () => {
       const linkable = await boot("cloud-answer-kept-wakes", {
@@ -778,8 +811,10 @@ describe("while a link is linking", () => {
       });
       await start(linkable, "key", { sign_in_address: "keep" });
       await linkable.cloud.waitFor("/link/poll", 1);
+      await linkable.server.pauseClock(true);
       await linkable.server.setFault("fail:commit=cloud.link_poll@always");
       linkable.cloud.approve();
+      await linkable.server.advanceClock(60_000);
       const fired = async () =>
         (await linkable.server.faults()).find(
           (each) => each.name === "fail:commit",
@@ -792,11 +827,18 @@ describe("while a link is linking", () => {
         const count = await fired();
         return count >= 2 ? count : undefined;
       });
+      // The failed write at the jump waits 2 s. A wake before that is no write.
       for (let wake = 0; wake < 3; wake += 1) {
         await linkable.server.advanceClock(1);
       }
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await linkable.server.advanceClock(1_996);
       expect(await fired()).toBe(past);
+      await linkable.server.advanceClock(1);
+      await waitFor("the write at its wait", async () =>
+        (await fired()) > past ? true : undefined,
+      );
+      expect(await fired()).toBe(past + 1);
+      await linkable.server.pauseClock(false);
       await linkable.server.clearFault("fail:commit");
       await linkable.until(
         "the link to be linked",
@@ -2016,13 +2058,21 @@ describe("events and the audit log", () => {
             "the link to be linked",
             (s) => s.state === "linked",
           );
-          await linkable.server.advanceClock(16 * 60_000);
           await linkable.until(
-            "the move to wait for a person",
-            (s) => s.sign_in_address?.state === "waiting",
+            "the connector to fail",
+            (s) => s.connector?.state === "failed",
           );
+          await linkable.server.advanceClock(16 * 60_000);
+          const seen: any[] = [];
+          await waitFor("the lapse to be announced", async () => {
+            seen.push(...(await announced(linkable, held, signal)));
+            return seen.at(-1)?.sign_in_address?.state === "waiting"
+              ? true
+              : undefined;
+          });
+          // A later pass finds nothing to change.
           await linkable.server.advanceClock(60_000);
-          const seen = await announced(linkable, held, signal);
+          seen.push(...(await announced(linkable, held, signal)));
           // Each frame differs from the one before it: the connector's own changes are the frames between.
           expect(
             seen.map((link) => [
