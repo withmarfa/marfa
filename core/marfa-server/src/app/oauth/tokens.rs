@@ -78,6 +78,10 @@ mod tests {
     fn each_token_has_its_shape_and_no_other() {
         let access = new_access_token().expect("a token");
         let refresh = new_refresh_token().expect("a token");
+        let code = new_authorization_code().expect("a code");
+        let device = new_device_code().expect("a code");
+        assert!(is_secret(&code));
+        assert!(is_secret(&device));
         assert!(looks_like_access_token(&access));
         assert!(!looks_like_refresh_token(&access));
         assert!(looks_like_refresh_token(&refresh));

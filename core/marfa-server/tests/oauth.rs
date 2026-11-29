@@ -3006,7 +3006,7 @@ async fn registrations_from_one_address_stop_at_their_limit() {
 }
 
 #[tokio::test]
-async fn an_expired_device_code_answers_every_poll_for_ten_minutes_then_goes() {
+async fn an_expired_device_code_answers_its_poll_then_goes() {
     let instance = Instance::signed_in().await;
     let app = &instance.app;
     commit_unpublished(app, "unapproved_app_retention_hours", "0").await;
@@ -3018,20 +3018,17 @@ async fn an_expired_device_code_answers_every_poll_for_ten_minutes_then_goes() {
     app.clock.advance(11 * 60_000).unwrap();
     cleaned(app).await;
     assert_eq!(instance.count(codes).await, 2);
-    for _ in 0..2 {
-        let expired = instance.poll(&client, &device_code).await;
-        refused_as(&expired, "expired_token");
-        assert_eq!(instance.count(codes).await, 2);
-    }
+    let expired = instance.poll(&client, &device_code).await;
+    refused_as(&expired, "expired_token");
+    assert_eq!(instance.count(codes).await, 1);
+    refused_as(&instance.poll(&client, &device_code).await, "invalid_grant");
 
     app.clock.advance(8 * 60_000).unwrap();
     cleaned(app).await;
-    assert_eq!(instance.count(codes).await, 2);
-    refused_as(&instance.poll(&client, &device_code).await, "expired_token");
+    assert_eq!(instance.count(codes).await, 1);
     app.clock.advance(2 * 60_000).unwrap();
     cleaned(app).await;
     assert_eq!(instance.count(codes).await, 0);
-    refused_as(&instance.poll(&client, &device_code).await, "invalid_grant");
     refused_as(&instance.poll(&client, &left_alone).await, "invalid_grant");
 }
 
@@ -3074,7 +3071,7 @@ async fn a_repeated_parameter_is_refused_at_the_device_request_and_at_revoke() {
 async fn a_prompt_of_none_with_another_value_is_refused_to_the_app() {
     let instance = Instance::signed_in().await;
     let client = instance.register(NOTES).await;
-    for prompt in ["none login", "login none", "none consent"] {
+    for prompt in ["none login", "login none", "none consent", "none none"] {
         for cookie in [Some(instance.cookie.as_str()), None] {
             let reply = instance.asks_a_new_sign_in(&client, prompt, cookie).await;
             sent_to_the_app(&reply, "invalid_request");

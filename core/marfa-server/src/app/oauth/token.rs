@@ -439,6 +439,7 @@ async fn by_device_code(
             return Ok(Err(spent()));
         }
         if code.expires_at <= now {
+            store::remove_device_code(tx, &digest)?;
             return Ok(Err(Problem::new(
                 "expired_token",
                 "This device code has expired.",

@@ -330,6 +330,21 @@ describe("prompt=none", () => {
     expect(sent?.searchParams.get("state")).toBe("signed-in-fixture");
   });
 
+  it("refuses a repeated parameter at authorization as invalid_request", async () => {
+    const app = await registerApp(server, NOTES);
+    const query = authorizeQuery(app.clientId, NOTES, pkce());
+    // The witness: the same request without the repeat reaches the consent screen.
+    expect((await landing(query))?.pathname).toBe("/auth/consent");
+    for (const name of ["state", "scope", "redirect_uri"]) {
+      const repeated = new URLSearchParams(query);
+      repeated.append(name, query.get(name)!);
+      const response = await authorize(server, repeated, cookie);
+      expect(response.status, name).toBe(400);
+      const body = (await response.json()) as { error?: string };
+      expect(body.error, name).toBe("invalid_request");
+    }
+  });
+
   it("refuses prompt=none combined with another value at the redirect URI as invalid_request", async () => {
     const app = await registerApp(server, NOTES);
     await codeFor(server, origin, cookie, app, NOTES);
@@ -338,7 +353,12 @@ describe("prompt=none", () => {
       authorizeQuery(app.clientId, NOTES, pkce(), { prompt: "none" }),
     );
     expect(alone?.searchParams.get("code")).toBeTruthy();
-    for (const prompt of ["none login", "login none", "none consent"]) {
+    for (const prompt of [
+      "none login",
+      "login none",
+      "none consent",
+      "none none",
+    ]) {
       const sent = await landing(
         authorizeQuery(app.clientId, NOTES, pkce(), { prompt }),
       );

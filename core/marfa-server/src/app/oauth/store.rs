@@ -765,6 +765,14 @@ pub fn note_device_poll(tx: &Connection, digest: &str, now: Stamp) -> Result<()>
     Ok(())
 }
 
+pub fn remove_device_code(tx: &Connection, digest: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM oauth_device_codes WHERE device_code = ?1",
+        [digest],
+    )?;
+    Ok(())
+}
+
 pub fn spend_device_code(tx: &Connection, digest: &str) -> Result<()> {
     tx.execute(
         "UPDATE oauth_device_codes SET status = 'spent' WHERE device_code = ?1",

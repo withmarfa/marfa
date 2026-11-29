@@ -306,6 +306,63 @@ describe("the resource parameter", () => {
     }
   });
 
+  it("refuses a repeated parameter at the token and revocation doors as invalid_request", async () => {
+    const app = await registerApp(server, `${NOTES} offline_access`);
+    const first = await connect(
+      server,
+      origin,
+      cookie,
+      app,
+      `${NOTES} offline_access`,
+    );
+    const refreshToken = first.refresh_token!;
+    const doors = async (path: string, fields: [string, string][]) => {
+      const response = await fetch(`${server.apiUrl}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(fields),
+      });
+      return {
+        status: response.status,
+        body: (await response.json().catch(() => null)) as Record<
+          string,
+          unknown
+        > | null,
+      };
+    };
+    const refreshFields: [string, string][] = [
+      ["grant_type", "refresh_token"],
+      ["refresh_token", refreshToken],
+      ["client_id", app.clientId],
+    ];
+    const revokeFields: [string, string][] = [
+      ["token", refreshToken],
+      ["client_id", app.clientId],
+    ];
+    const refused = await doors("/oauth/token", [
+      ...refreshFields,
+      ["refresh_token", refreshToken],
+    ]);
+    expect(refused.status).toBe(400);
+    expect(refused.body?.error).toBe("invalid_request");
+    expect(refused.body?.access_token).toBeUndefined();
+    const revokeRefused = await doors("/oauth/revoke", [
+      ...revokeFields,
+      ["token", refreshToken],
+    ]);
+    expect(revokeRefused.status).toBe(400);
+    expect(revokeRefused.body?.error).toBe("invalid_request");
+    // The witness: the token was neither refreshed nor revoked by those, and
+    // each door answers the same request without the repeat.
+    const refreshed = await doors("/oauth/token", refreshFields);
+    expect(refreshed.status).toBe(200);
+    const revoked = await doors("/oauth/revoke", [
+      ["token", refreshed.body!.refresh_token as string],
+      ["client_id", app.clientId],
+    ]);
+    expect(revoked.status).toBe(200);
+  });
+
   it("is refused invalid_target when a token request names more than one", async () => {
     const app = await registerApp(server, NOTES);
     const { code, verifier } = await codeFor(
