@@ -7,8 +7,8 @@ mod store;
 pub mod tunnel;
 mod worker;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use rusqlite::Transaction;
@@ -51,6 +51,9 @@ pub struct Cloud {
     tunnel: tunnel::Tunnel,
     /// Orders the reads that tell the connector and the listeners what the link is.
     sync: Mutex<()>,
+    /// The link as the stream was last told it. Connector reports queue their writes, and each
+    /// reads the connector as it is by then, so two can read the same state.
+    told: std::sync::Mutex<Option<Value>>,
 }
 
 impl Cloud {
@@ -63,6 +66,7 @@ impl Cloud {
             connector: connector::Connector::new(started),
             tunnel: tunnel::Tunnel::default(),
             sync: Mutex::new(()),
+            told: std::sync::Mutex::new(None),
         }
     }
 
@@ -215,7 +219,11 @@ fn status_in(app: &App, tx: &Transaction<'_>) -> Result<Value> {
     Ok(seen_in(app, tx, link.as_ref(), &sign_in, store::any_untold(tx)?)?.to_json())
 }
 
-fn announce(unit: &Unit<'_, '_>, status: &Value) -> Result<()> {
+fn announce(unit: &Unit<'_, '_>, app: &App, status: &Value) -> Result<()> {
+    *app.cloud
+        .told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(status.clone());
     unit.announce(&Event {
         event_type: CHANGED,
         item_id: "",
@@ -228,8 +236,15 @@ fn announce(unit: &Unit<'_, '_>, status: &Value) -> Result<()> {
 /// Announces the link, when it is linked, since only then does it show its connector.
 fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     let status = status_in(app, unit.tx())?;
-    if status.get("state").and_then(Value::as_str) == Some("linked") {
-        announce(unit, &status)?;
+    let told = app
+        .cloud
+        .told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let repeats = told.as_ref() == Some(&status);
+    drop(told);
+    if !repeats && status.get("state").and_then(Value::as_str) == Some("linked") {
+        announce(unit, app, &status)?;
     }
     Ok(())
 }
@@ -249,7 +264,7 @@ fn changing<T>(
         .and_then(Value::as_str)
         == Some("moved");
     if before.0 != after || recorded_time(before.1, stored_moves(unit.tx())?, moved) {
-        announce(unit, &after)?;
+        announce(unit, app, &after)?;
     }
     Ok(done)
 }
@@ -498,7 +513,7 @@ pub async fn start(
                 Some(json!({ "sign_in_address": asked.word() })),
             )?;
             let status = status_in(&writing, tx)?;
-            announce(unit, &status)?;
+            announce(unit, &writing, &status)?;
             Ok(status)
         })
         .await?;
@@ -709,7 +724,7 @@ pub fn after_config(unit: &Unit<'_, '_>, app: &App, change: &SignInChange) -> Re
     }
     let after = seen_in(app, tx, Some(&link), &change.after, untold)?.to_json();
     if before != after {
-        announce(unit, &after)?;
+        announce(unit, app, &after)?;
     }
     Ok(())
 }
