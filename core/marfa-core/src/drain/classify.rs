@@ -64,9 +64,7 @@ pub(super) enum Phase {
     Resending,
 }
 
-/// A write that has met an environmental failure in three drains in a row, the
-/// first five minutes ago, and so is asked about: whether the server answers a
-/// write that does not depend on it, and then takes this one.
+/// An independent write tests whether the server can answer this pass.
 pub(super) struct Suspect {
     pub(super) id: String,
     pub(super) key: String,
@@ -502,8 +500,7 @@ pub(super) fn classify(answer: &std::result::Result<Answer, CoreError>) -> Class
         }
         (409, "ancestor_unavailable") => Classified::Block(BlockedReason::AncestorUnavailable),
         (409, "version_conflict") => Classified::Block(BlockedReason::ConflictUnresolved),
-        // The server has not finished answering this key, and nothing clears
-        // it on its own, so it counts.
+        // The request finishing or its lease expiring clears the key's claim.
         (409, "idempotency_key_in_flight") => Classified::Counted,
         // Not only 400, 403 and 404: a 405 or 410 read as retryable would
         // loop on a refusal that never changes.

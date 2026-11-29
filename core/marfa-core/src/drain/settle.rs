@@ -1064,8 +1064,7 @@ pub(super) fn found_answer(
     (answer, shape)
 }
 
-/// A natural-key receipt settles independently of the current read authority.
-/// Its identity reconciliation waits until a fresh conditional read can land.
+/// A natural-key receipt proves the create was refused, regardless of read access.
 pub(super) fn land(
     core: &Core,
     stop: &AtomicBool,
