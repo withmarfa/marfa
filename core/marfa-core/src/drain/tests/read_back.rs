@@ -507,3 +507,44 @@ fn a_bin_read_that_fails_keeps_the_row_and_the_read_owed() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_credential_renewal_that_fails_during_a_refusals_read_back_reads_by_its_cause() {
+    for (error, ends) in [
+        (CoreError::Network("fixture network down".into()), false),
+        (CoreError::StorageFull("fixture disk full".into()), false),
+        (
+            CoreError::SignedOut {
+                origin: "http://fixture".into(),
+            },
+            true,
+        ),
+        (CoreError::NoKeychain("fixture".into()), true),
+    ] {
+        let server = crate::scripted::Scripted::start();
+        server.on(
+            "/items/a",
+            vec![
+                crate::scripted::refusal(404, "item_not_found"),
+                crate::scripted::refusal(401, "unauthorized"),
+            ],
+        );
+        let (_dir, core) = deleting(&server, &["a"]);
+        let cause = error.clone();
+        core.renew_credential_with(Box::new(move |_| Err(cause.clone())));
+        if ends {
+            assert_eq!(
+                core.drain().unwrap_err(),
+                CoreError::RenewalFailed(Box::new(error))
+            );
+        } else {
+            let report = core.drain().unwrap();
+            assert!(report.unavailable.is_some(), "{report:?}");
+            assert_eq!(report.verdicts[0].verdict, Some(Verdict::Refused));
+            assert_eq!(
+                store::owed_read_backs(&core.conn().unwrap()).unwrap().len(),
+                1
+            );
+        }
+    }
+}

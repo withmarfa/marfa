@@ -20,7 +20,8 @@ use crate::{reach, store};
 /// A read rather than a wait for catch-up: a refused write produces no
 /// event. The verdict and debt survive a failed read; the refused overlay
 /// is removed only after a fresh response passes the local context guard.
-/// A contract mismatch, redirect, failed renewal or full store ends the pass.
+/// A contract mismatch, redirect, sign-out, refused renewal or full store ends
+/// the pass.
 /// Other unavailable reads return their reason and end the pass too.
 pub(super) fn reconcile(
     core: &Core,
@@ -52,15 +53,7 @@ pub(super) fn reconcile(
         tx.commit()?;
         Ok(())
     }) {
-        Err(
-            error @ (CoreError::Redirected { .. }
-            | CoreError::ContractMismatch { .. }
-            | CoreError::RenewalFailed(_)
-            | CoreError::StorageFull(_)
-            | CoreError::CopyExpired { .. }
-            | CoreError::StreamIncomplete { .. }
-            | CoreError::Canceled),
-        ) => Err(error),
+        Err(error) if ends_the_pass(&error) => Err(error),
         Err(error) => {
             let unread = unreadable(&error);
             if unread.is_some() {
@@ -186,13 +179,17 @@ pub(super) fn read_owed_backs(
 
 /// A failure of a read made before the queue is sent that no later read gets
 /// past: the copy, the credential or the server it speaks to has changed.
-/// Any other failure stays with the read it met.
+/// A renewal that failed for the network or the server is not one: it reads as
+/// unavailable, as it does for a write. Any other failure stays with the read
+/// it met.
 pub(super) fn ends_the_pass(error: &CoreError) -> bool {
+    if let CoreError::RenewalFailed(_) = error {
+        return !error.is_environmental();
+    }
     matches!(
         error,
         CoreError::Redirected { .. }
             | CoreError::ContractMismatch { .. }
-            | CoreError::RenewalFailed(_)
             | CoreError::SignedOut { .. }
             | CoreError::NoKeychain(_)
             | CoreError::StorageFull(_)
