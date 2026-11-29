@@ -124,7 +124,7 @@ If the key that sent `POST /housekeeping/{name}/run` is revoked before the serve
 
 When a run finishes, the server MUST list its start, finish, outcome, error and result as the job's `last_started_at`, `last_finished_at`, `last_outcome`, `last_error` and `last_result`, except that a run of `release-check` that does not end as `succeeded` leaves `last_result` as the run before it left it (`updates/check-keeps-last`).
 
-**Tests:** `compliance/housekeeping.test.ts › runs a housekeeping job on demand and the listing records the run`.
+**Tests:** `compliance/housekeeping.test.ts › runs a housekeeping job on demand and the listing records the run`, `compliance/updates.test.ts › keeps the last release found when the run of the check fails or runs past its time`.
 
 ### `housekeeping/running-since-cleared`
 

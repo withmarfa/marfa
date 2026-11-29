@@ -9,6 +9,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
 /**
@@ -266,6 +267,12 @@ it("keeps the last release found when the run of the check fails or runs past it
     const failed = await operator.runHousekeeping("release-check");
     expect(failed.data.outcome, "the witness: the run failed").toBe("failed");
     await keptAfter("a failed run");
+    const job = (await operator.listHousekeeping()).data.data.find(
+      (listed) => listed.name === "release-check",
+    );
+    expect(job?.last_outcome).toBe("failed");
+    expect(job?.last_error).not.toBeNull();
+    expect(job?.last_result).toMatchObject({ version: found });
   } finally {
     await server.clearFault("fail:housekeeping:release-check");
   }
@@ -283,6 +290,57 @@ it("keeps the last release found when the run of the check fails or runs past it
     await server.clearFault("deadline:release-check");
   }
 });
+
+it(
+  "refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release",
+  async () => {
+    // A server of its own, since the stored result is damaged by hand.
+    const fresh = await bootFreshServer("updates-unread", QUIET_SCHEDULE);
+    try {
+      const own = new MarfaClient({
+        baseUrl: fresh.apiUrl,
+        apiKey: fresh.managementKey,
+      });
+      const { port } = feed.address() as AddressInfo;
+      await fresh.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
+      const found = (await own.getUpdate()).data.release.split(".").map(Number);
+      const version = `${found[0]}.${found[1]}.${found[2] + 1}`;
+      for (const stored of [{ version: 7 }, { version }]) {
+        reply = { status: 200, body: release(version) };
+        expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+          "succeeded",
+        );
+        withInstanceDatabase(fresh.sqlitePath, (db) => {
+          db.prepare(
+            "UPDATE housekeeping_jobs SET last_result = ? WHERE name = 'release-check'",
+          ).run(JSON.stringify(stored));
+        });
+        const how = JSON.stringify(stored);
+        const read = await own.getUpdate();
+        expect(read.status, how).toBe(500);
+        expect(read.error?.error.code, how).toBe("internal_error");
+        const started = await own.startUpdate();
+        expect(started.status, how).toBe(500);
+
+        reply = { status: 500, body: "unavailable" };
+        const failed = await own.runHousekeeping("release-check");
+        expect(failed.data.outcome, how).toBe("failed");
+        expect((await own.getUpdate()).status, how).toBe(500);
+      }
+
+      reply = { status: 200, body: release(version) };
+      expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+        "succeeded",
+      );
+      const read = await own.getUpdate();
+      expect(read.status, JSON.stringify(read.error)).toBe(200);
+      expect(read.data.latest?.release).toBe(version);
+    } finally {
+      await fresh.stop();
+    }
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
 
 it("refuses an update on a server that cannot update itself with the step to take on its host, and changes nothing", async () => {
   const version = await newer();

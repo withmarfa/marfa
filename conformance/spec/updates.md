@@ -22,9 +22,31 @@ If a check for a release does not find one, because the host does not answer, an
 
 ### `updates/check-reports-failure`
 
-If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, then the server MUST report why in `check_error` of `GET /update`.
+If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, and the stored result of the last check reads, then the server MUST report why in `check_error` of `GET /update`.
 
 **Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`.
+
+### `updates/check-run-succeeds`
+
+If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, and the stored result of the last check reads, then the server MUST end the run of `release-check` as `succeeded`.
+
+**Reason:** a server with no route to GitHub is not at fault, so the failed check is not listed in attention. The reading of the update names it.
+
+**Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`.
+
+### `updates/check-unread-fails`
+
+If the stored result of the last check does not read, and a check for a release fails, then the server MUST end the run of `release-check` as `failed` and leave the stored result as it was.
+
+**Reason:** a failed check keeps the last release found, and a result that does not read has none to keep.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
+
+### `updates/check-repairs-unread`
+
+If the stored result of the last check does not read, and a check finds a release, then the server MUST keep that release in place of the stored result.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
 
 ### `updates/check-off-silent`
 
@@ -70,9 +92,17 @@ When the server asks GitHub for a release or downloads a release's files, the se
 
 ### `updates/read`
 
-When a caller holding `instance.read` sends `GET /update`, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
+When a caller holding `instance.read` sends `GET /update`, and the stored result of the last check reads or there is none, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
 
 **Tests:** `compliance/updates.test.ts › reads the running release, the newest published release a check found and whether it is newer, to a caller holding instance.read`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
+
+### `updates/read-unread`
+
+If the stored result of the last check does not read, then the server MUST answer `GET /update` and `POST /update` with `500 internal_error` and start no update.
+
+**Reason:** a result that does not read does not say that no release was found, so the server does not answer as if none were.
+
+**Tests:** `compliance/updates.test.ts › refuses to read or start an update while the stored result of the check does not read, and reads again once a check finds a release`.
 
 ### `updates/read-needs-instance-read`
 

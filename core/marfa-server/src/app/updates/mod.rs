@@ -110,6 +110,18 @@ impl Updates {
         }
     }
 
+    /// A put-back ends the server so that the old programs start, and says which release it goes
+    /// back to.
+    fn after_settle(&self, settled: Settled) {
+        if let Settled::PutBack(old) = settled {
+            tracing::warn!(
+                "The new release's programs were not all in place, and the server ends to start the old ones"
+            );
+            self.set(State::Restarting { version: old });
+            self.restart.notify_one();
+        }
+    }
+
     pub async fn restart_wanted(&self) {
         self.restart.notified().await;
     }
@@ -197,12 +209,8 @@ pub fn settle_when_up(app: &Arc<App>) {
             )
         })
         .await;
-        if let Ok(Settled::PutBack(old)) = settled {
-            tracing::warn!(
-                "The new release's programs were not all in place, and the server ends to start the old ones"
-            );
-            app.updates.set(State::Restarting { version: old });
-            app.updates.restart.notify_one();
+        if let Ok(settled) = settled {
+            app.updates.after_settle(settled);
         }
     });
 }
@@ -221,6 +229,14 @@ fn named(app: &App) -> Result<Version> {
 /// What a release must beat to be newer: the later of the named release and the build's.
 fn judged(app: &App) -> Result<Version> {
     Ok(named(app)?.max(Version::running()))
+}
+
+fn progress_of(state: State) -> Value {
+    match state {
+        State::Idle => json!({ "state": "idle", "release": null }),
+        State::Fetching { version, stage } => json!({ "state": stage, "release": version }),
+        State::Restarting { version } => json!({ "state": "restarting", "release": version }),
+    }
 }
 
 pub async fn status(app: &App) -> Result<Value> {
@@ -255,11 +271,7 @@ pub async fn status(app: &App) -> Result<Value> {
             None,
         ),
     };
-    let progress = match app.updates.state() {
-        State::Idle => json!({ "state": "idle", "release": null }),
-        State::Fetching { version, stage } => json!({ "state": stage, "release": version }),
-        State::Restarting { version } => json!({ "state": "restarting", "release": version }),
-    };
+    let progress = progress_of(app.updates.state());
     let record = app.updates.record.clone();
     let (settling, last) = tokio::task::spawn_blocking(move || {
         fn read<T>(name: &str, read: std::io::Result<Option<T>>) -> Option<T> {

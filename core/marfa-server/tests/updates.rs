@@ -477,31 +477,44 @@ async fn a_stored_check_result_that_does_not_read_is_refused_until_a_check_finds
     let instance = Instance::start().await;
     instance.point_at(&feed);
     instance.check().await;
-    instance
-        .app
-        .db
-        .write(DbWrite::own(), |tx| {
-            Ok(tx.execute(
-                "UPDATE housekeeping_jobs SET last_result = '{\"version\": 7}' WHERE name = 'release-check'",
-                [],
-            )?)
-        })
-        .await
-        .unwrap();
+    // A wrong type, and a release cut short: a stored release is whole or the result does not read.
+    for stored in [r#"{"version": 7}"#, r#"{"version": "0.0.75"}"#] {
+        feed.says(200, feed.release("0.0.75"));
+        instance.check().await;
+        instance
+            .app
+            .db
+            .write(DbWrite::own(), move |tx| {
+                Ok(tx.execute(
+                    "UPDATE housekeeping_jobs SET last_result = ?1 WHERE name = 'release-check'",
+                    [stored],
+                )?)
+            })
+            .await
+            .unwrap();
 
-    let (status, refused) = instance.local(Method::GET, "/update", Value::Null).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
-    let (status, refused) = instance.local(Method::POST, "/update", json!({})).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
+        let (status, refused) = instance.local(Method::GET, "/update", Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{stored}: {refused}"
+        );
+        let (status, refused) = instance.local(Method::POST, "/update", json!({})).await;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{stored}: {refused}"
+        );
 
-    feed.says(500, "boom".into());
-    assert_eq!(
-        instance.run_check().await["outcome"],
-        "failed",
-        "a failed check cannot keep what it cannot read"
-    );
-    let (status, _) = instance.local(Method::GET, "/update", Value::Null).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        feed.says(500, "boom".into());
+        assert_eq!(
+            instance.run_check().await["outcome"],
+            "failed",
+            "{stored}: a failed check cannot keep what it cannot read"
+        );
+        let (status, _) = instance.local(Method::GET, "/update", Value::Null).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{stored}");
+    }
 
     feed.says(200, feed.release("0.0.80"));
     instance.check().await;

@@ -56,6 +56,17 @@ impl Kept {
         }
     }
 
+    /// A stored release, and a stored failure, are each whole or absent.
+    fn is_whole(&self) -> bool {
+        let both = |a: bool, b: bool| a == b;
+        both(self.version.is_some(), self.published_at.is_some())
+            && both(self.archive_url.is_some(), self.archive_bytes.is_some())
+            && both(self.checksums_url.is_some(), self.checksums_bytes.is_some())
+            && both(self.failed_at.is_some(), self.error.is_some())
+            && (self.version.is_some()
+                || (self.archive_url.is_none() && self.checksums_url.is_none()))
+    }
+
     pub fn latest(&self) -> Option<Latest> {
         let asset = |url: &Option<String>, bytes: Option<u64>| {
             Some(Asset {
@@ -76,9 +87,12 @@ pub fn kept_in(tx: &rusqlite::Transaction<'_>) -> Result<Kept> {
     housekeeping::last_result(tx, JOB)?.map_or_else(
         || Ok(Kept::default()),
         |text| {
-            serde_json::from_str(&text).map_err(|_| {
-                Refusal::internal("the stored result of the release check does not read")
-            })
+            serde_json::from_str::<Kept>(&text)
+                .ok()
+                .filter(Kept::is_whole)
+                .ok_or_else(|| {
+                    Refusal::internal("the stored result of the release check does not read")
+                })
         },
     )
 }
