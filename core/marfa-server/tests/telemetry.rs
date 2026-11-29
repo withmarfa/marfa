@@ -1216,3 +1216,15 @@ fn a_server_nobody_configured_sends_nothing_and_the_same_server_configured_sends
         .collect();
     assert!(before.is_empty(), "the first server sent {before:?}");
 }
+
+// Test builds suppress the public release check unless a fault sets a feed; the address a
+// release build asks is held by `latest_address` in `app/updates/feed.rs`.
+#[tokio::test]
+async fn a_server_nobody_configured_has_the_release_check_on() {
+    let (instance, guard) = Instance::start_as(false, &[]).await;
+    assert!(
+        marfa_server::app::updates::checking(&instance.app),
+        "the release check is on until its owner turns it off"
+    );
+    guard.stop(REPORT_BUDGET);
+}

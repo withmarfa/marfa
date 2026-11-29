@@ -65,7 +65,7 @@ impl Faults {
         None
     }
 
-    pub fn release_feed(&self) -> ReleaseFeed {
+    pub const fn release_feed(&self) -> ReleaseFeed {
         ReleaseFeed::Public
     }
 

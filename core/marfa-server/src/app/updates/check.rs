@@ -8,17 +8,15 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use url::Url;
 
-use super::feed::{CHECK_HOSTS, Feed};
+use super::feed::{CHECK_HOSTS, Feed, latest_address};
 use super::release::{self, Asset, Latest};
 use crate::app::App;
-use crate::app::faults::ReleaseFeed;
 use crate::app::housekeeping::{self, Report, Run};
 use crate::app::refusal::Result;
 use crate::settings::registry::UPDATE_CHECK_ENABLED;
 
 pub const JOB: &str = "release-check";
 
-const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
 const ANSWER_BYTES: u64 = 1 << 20;
 const TIME: Duration = Duration::from_secs(15);
 
@@ -97,10 +95,8 @@ fn result(kept: &Kept) -> Value {
 /// Runs on a thread of its own, which a stop can leave behind.
 pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
     let before = kept(&app).await?;
-    let address = match app.faults.release_feed() {
-        ReleaseFeed::Public => LATEST.to_string(),
-        ReleaseFeed::At(address) => address,
-        ReleaseFeed::Nowhere => return Ok(Report::done(result(&before))),
+    let Some(address) = latest_address(app.faults.release_feed()) else {
+        return Ok(Report::done(result(&before)));
     };
     if !enabled(&app) {
         return Ok(Report::done(result(&before)));
