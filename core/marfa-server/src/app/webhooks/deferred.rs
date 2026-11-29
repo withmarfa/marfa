@@ -21,7 +21,7 @@ pub struct Deferred {
 }
 
 impl Deferred {
-    /// A delivery was left due for want of a lookup slot. It waits unless its maker's share has room again.
+    /// Retains the first deferral when a delivery is offered again.
     pub fn defer(&mut self, id: &str, maker: &str, now: Instant, waiting: bool) {
         let entry = self.entries.entry(id.to_string()).or_insert_with(|| Entry {
             maker: maker.to_string(),

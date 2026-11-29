@@ -33,7 +33,6 @@ pub use roster::{Handed, tell as tell_from_memory};
 pub use sender::{Webhooks, start};
 pub use store::{Subscription, UNREAD_DELIVERIES};
 
-/// A started app on a database of its own, for the tests of this area.
 #[cfg(test)]
 async fn started() -> (tempfile::TempDir, Arc<App>) {
     use crate::settings::{Environment, Settings};

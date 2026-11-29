@@ -388,7 +388,6 @@ impl Sender {
     }
 }
 
-/// Whether the count of commits moved by exactly the pass's own write, which woke nothing to answer.
 fn own_commit(before: u64, now: u64, wrote: bool) -> bool {
     wrote && now == before.wrapping_add(1)
 }

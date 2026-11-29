@@ -47,7 +47,6 @@ struct Ready {
     event_id: i64,
 }
 
-/// Why a pending delivery will not be sent, and how it is settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unsent {
     Canceled(&'static str),
@@ -238,9 +237,9 @@ async fn write(
 pub enum Ended {
     /// What the attempt met is recorded, or there was nothing to send.
     Settled,
-    /// The delivery stays due, without spending an attempt, because its maker has no lookup slot.
+    /// No lookup slot was available.
     Deferred,
-    /// The delivery changed after its connection was ready, so nothing was sent and it is judged afresh.
+    /// The connection was ready, but the signed request no longer matched.
     Changed,
 }
 
@@ -259,7 +258,7 @@ async fn prepared(app: &App, id: &str) -> Result<Prepared> {
         .await
 }
 
-/// Settles a delivery unsent, judging it again in the write so a change since the read is seen.
+/// The initial read can be stale by the time the writer takes its turn.
 async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     let at = app.clock.stamp();
     let cache = app.catalog_handle();

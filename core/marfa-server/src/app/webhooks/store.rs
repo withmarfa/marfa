@@ -485,7 +485,7 @@ pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<(
     Ok(())
 }
 
-/// Settles a pending delivery as failed without an attempt, so it keeps its payload for a redelivery.
+/// Redelivery still needs the stored payload.
 pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
     let changed = tx.execute(
         "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \
