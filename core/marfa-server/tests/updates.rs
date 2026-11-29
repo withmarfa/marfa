@@ -477,7 +477,11 @@ async fn a_stored_check_result_that_does_not_read_is_refused_until_a_check_finds
     let instance = Instance::start().await;
     instance.point_at(&feed);
     instance.check().await;
-    for stored in [r#"{"version": 7}"#, r#"{"version": "0.0.75"}"#] {
+    for stored in [
+        r#"{"version": 7}"#,
+        r#"{"version": "0.0.75"}"#,
+        r#"{"version": "0.0.75", "published_at": "2026-01-01T00:00:00Z"}"#,
+    ] {
         feed.says(200, feed.release("0.0.75"));
         instance.check().await;
         instance

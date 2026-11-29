@@ -59,6 +59,7 @@ impl Kept {
     fn is_whole(&self) -> bool {
         let both = |a: bool, b: bool| a == b;
         both(self.version.is_some(), self.published_at.is_some())
+            && both(self.version.is_some(), self.checked_at.is_some())
             && both(self.archive_url.is_some(), self.archive_bytes.is_some())
             && both(self.checksums_url.is_some(), self.checksums_bytes.is_some())
             && both(self.failed_at.is_some(), self.error.is_some())
