@@ -234,7 +234,7 @@ fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Time can reveal an expiry or lapse before the worker records it.
+/// Announces the link when the write changes what it shows, or records an expiry or a lapse that time already showed.
 fn changing<T>(
     unit: &Unit<'_, '_>,
     app: &App,
@@ -243,7 +243,7 @@ fn changing<T>(
     let before = (status_in(app, unit.tx())?, stored_moves(unit.tx())?);
     let done = write(unit)?;
     let after = status_in(app, unit.tx())?;
-    if before.0 != after || before.1 != stored_moves(unit.tx())? {
+    if before.0 != after || recorded_time(before.1, stored_moves(unit.tx())?) {
         announce(unit, &after)?;
     }
     Ok(done)
@@ -251,6 +251,15 @@ fn changing<T>(
 
 fn stored_moves(tx: &Transaction<'_>) -> Result<Option<(State, Move)>> {
     Ok(store::read(tx)?.map(|link| (link.state, link.sign_in_move)))
+}
+
+/// Whether the write recorded the expiry of a linking link or the lapse of an authorized move.
+fn recorded_time(before: Option<(State, Move)>, after: Option<(State, Move)>) -> bool {
+    let (Some((was, moved)), Some((now, moves))) = (before, after) else {
+        return false;
+    };
+    (was == State::Linking && now == State::Failed)
+        || (moved == Move::Authorized && moves == Move::Waiting)
 }
 
 pub async fn read(app: &Arc<App>) -> Result<Value> {
@@ -261,11 +270,23 @@ pub async fn read(app: &Arc<App>) -> Result<Value> {
 fn refuse_existing(app: &App, tx: &Transaction<'_>) -> Result<()> {
     let link = store::read(tx)?;
     let sign_in = sign_in_in(app, tx)?;
-    match seen(app, link.as_ref(), &sign_in, false).standing() {
+    let seen = seen(app, link.as_ref(), &sign_in, false);
+    match seen.standing() {
         Standing::Linking | Standing::Linked => Err(Refusal::new(
             Code::CloudLinkExists,
             "This instance is already linking or linked to Marfa Cloud. Unlink it first.",
         )),
+        // The credential may still work on Marfa Cloud, so only an unlink lets it go.
+        Standing::Failed
+            if link.as_ref().is_some_and(|link| {
+                matches!(link.state, State::Linking | State::Linked) && seen.unreadable(link)
+            }) =>
+        {
+            Err(Refusal::new(
+                Code::CloudLinkExists,
+                "The link to Marfa Cloud cannot be read, and is kept until you unlink it.",
+            ))
+        }
         Standing::NotLinked | Standing::Failed => Ok(()),
     }
 }

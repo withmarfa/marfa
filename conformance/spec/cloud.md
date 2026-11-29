@@ -56,9 +56,11 @@ When the server starts a link, the server MUST send Marfa Cloud the instance's `
 
 ### `cloud/start-exists`
 
-While a link is linking or linked, when a caller sends `POST /cloud/link`, the server MUST answer `409 cloud_link_exists` and send nothing to Marfa Cloud.
+While a link is linking or linked, or is reported as failed and unreadable having been linking or linked, when a caller sends `POST /cloud/link`, the server MUST answer `409 cloud_link_exists` and send nothing to Marfa Cloud.
 
-**Tests:** `compliance/cloud-link.test.ts › refuses a second start while a link is linking, and while it is linked`.
+**Reason:** an unreadable link can still hold a credential that works on Marfa Cloud, so only an unlink lets it go.
+
+**Tests:** `compliance/cloud-link.test.ts › refuses a second start while a link is linking, and while it is linked`, `compliance/cloud-link.test.ts › refuses a new link while a linked link is unreadable, and lets an unlink end it`.
 
 ### `cloud/start-no-listener`
 
@@ -178,7 +180,7 @@ When the server starts again while a link is linked, the server MUST answer the 
 
 ### `cloud/unreadable`
 
-If a secret the server keeps for a link no longer opens, or a link lacks a value its `state` shows, then the server MUST report `state` `failed` with `failure.reason` `unreadable`.
+If a secret the server keeps for a link no longer opens, or a linked link has no stored name or address, or a failed or ended link has no stored reason, then the server MUST report `state` `failed` with `failure.reason` `unreadable`.
 
 **Reason:** a stored value that does not read is reported, never quietly taken as none.
 

@@ -41,7 +41,7 @@ impl Seen<'_> {
         let Some(link) = self.link else {
             return Standing::NotLinked;
         };
-        if !self.opens || !reads(link) {
+        if self.unreadable(link) {
             return Standing::Failed;
         }
         match link.state {
@@ -53,8 +53,13 @@ impl Seen<'_> {
         }
     }
 
+    /// A secret that does not open, or a value the stored state shows that is missing.
+    pub fn unreadable(&self, link: &Link) -> bool {
+        !self.opens || !reads(link)
+    }
+
     fn failure(&self, link: &Link) -> Value {
-        if !self.opens || !reads(link) {
+        if self.unreadable(link) {
             return json!({ "reason": "unreadable" });
         }
         if link.state == State::Linking {

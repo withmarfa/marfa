@@ -564,6 +564,31 @@ describe("while a link is linking", () => {
   );
 
   it(
+    "reads the link again after writing an approval that failed to write, before it asks Marfa Cloud again",
+    async () => {
+      const linkable = await boot("cloud-approval-write-retried", {
+        interval: 5,
+      });
+      await start(linkable, "key", { sign_in_address: "keep" });
+      await linkable.cloud.waitFor("/link/poll", 1);
+      await linkable.server.setFault("fail:commit=cloud.link_poll");
+      linkable.cloud.approve();
+      await waitFor("the write of the approval to fail", async () => {
+        const fault = (await linkable.server.faults()).find(
+          (each) => each.name === "fail:commit",
+        );
+        return (fault?.fired ?? 0) >= 1 ? true : undefined;
+      });
+      await linkable.until(
+        "the link to be linked",
+        (s) => s.state === "linked",
+      );
+      expect(linkable.cloud.latest().tooSoon).toBe(0);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "polls again no sooner than the interval when Marfa Cloud refuses the credential just after approving",
     async () => {
       const linkable = await boot("cloud-fresh-refused", { interval: 2 });
@@ -746,6 +771,42 @@ describe("while a link is linking", () => {
   );
 
   it(
+    "writes an approval that failed to write no more often than its wait once the link's time is past",
+    async () => {
+      const linkable = await boot("cloud-answer-kept-wakes", {
+        lifetimeMs: 600_000,
+      });
+      await start(linkable, "key", { sign_in_address: "keep" });
+      await linkable.cloud.waitFor("/link/poll", 1);
+      await linkable.server.setFault("fail:commit=cloud.link_poll@always");
+      linkable.cloud.approve();
+      const fired = async () =>
+        (await linkable.server.faults()).find(
+          (each) => each.name === "fail:commit",
+        )?.fired ?? 0;
+      await waitFor("the write of the approval to fail", async () =>
+        (await fired()) >= 1 ? true : undefined,
+      );
+      await linkable.server.advanceClock(1_300_000);
+      const past = await waitFor("a write after the link's time", async () => {
+        const count = await fired();
+        return count >= 2 ? count : undefined;
+      });
+      for (let wake = 0; wake < 3; wake += 1) {
+        await linkable.server.advanceClock(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await fired()).toBe(past);
+      await linkable.server.clearFault("fail:commit");
+      await linkable.until(
+        "the link to be linked",
+        (s) => s.state === "linked",
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "keeps asking past a link's time while Marfa Cloud answers pending, and links on the late approval",
     async () => {
       const linkable = await boot("cloud-late", { lifetimeMs: 600_000 });
@@ -801,6 +862,33 @@ describe("while a link is linking", () => {
       const read = await linkable.status();
       expect(read.state).toBe("failed");
       expect(read.failure.reason).toBe("unreadable");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses a new link while a linked link is unreadable, and lets an unlink end it",
+    async () => {
+      const linkable = await boot("cloud-unreadable-kept");
+      await linkedKeeping(linkable);
+      await linkable.server.restart(() => {
+        withInstanceDatabase(linkable.server.sqlitePath, (db) => {
+          db.prepare("UPDATE cloud_link SET name = NULL").run();
+        });
+      });
+      expect((await linkable.status()).failure.reason).toBe("unreadable");
+      const starts = linkable.cloud.requests.length;
+      const refused = await linkable.call("key", "POST", "/cloud/link", {
+        sign_in_address: "keep",
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(refused.body.error.code).toBe("cloud_link_exists");
+      expect(linkable.cloud.requests).toHaveLength(starts);
+      const unlinked = await linkable.call("socket", "DELETE", "/cloud/link");
+      expect(unlinked.status, JSON.stringify(unlinked.body)).toBe(200);
+      expect((await linkable.status()).state).toBe("not_linked");
+      // The witness: once unlinked, a start is accepted.
+      await start(linkable, "key", { sign_in_address: "keep" });
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -1093,7 +1181,7 @@ describe("the sign-in address", () => {
 
   it(
     "takes a confirmed move as done where the sign-in address is already the Cloud address, and writes and records nothing for it",
-    async () => {
+    async ({ signal }) => {
       const { linkable } = await movedLink("cloud-move-already");
       // The witness: a move from another address is recorded.
       const moves = await audited(linkable, "cloud.sign_in_address_move");
@@ -1117,27 +1205,46 @@ describe("the sign-in address", () => {
       const recorded = (await audited(linkable, "cloud.sign_in_address_move"))
         .length;
       const configs = (await audited(linkable, "config.update")).length;
-      await start(linkable, "socket", {
-        sign_in_address: "move",
-        confirm_sign_in_address_change: true,
+      const reader = await mint(linkable, {
+        permissions: ["config.manage"],
+        type_permissions: { "core.note": "read" },
       });
-      linkable.cloud.approve({ address: linked.address });
-      const again = await linkable.until(
-        "the second link to be linked",
-        (s) => s.state === "linked",
+      await withStreamAtCursor(
+        linkable.server.apiUrl,
+        reader,
+        { signal },
+        async (held) => {
+          await start(linkable, "socket", {
+            sign_in_address: "move",
+            confirm_sign_in_address_change: true,
+          });
+          linkable.cloud.approve({ address: linked.address });
+          const again = await linkable.until(
+            "the second link to be linked",
+            (s) => s.state === "linked",
+          );
+          expect(again.sign_in_address.state).toBe("moved");
+          // Settled by a later step: the check of the linked link.
+          const checks = linkable.cloud.requests.filter(
+            (request) => request.method === "GET" && request.path === "/link",
+          ).length;
+          await linkable.server.advanceClock(16 * 60_000);
+          await linkable.cloud.waitFor("/link", checks + 1);
+          expect(
+            await audited(linkable, "cloud.sign_in_address_move"),
+          ).toHaveLength(recorded);
+          expect(await audited(linkable, "config.update")).toHaveLength(
+            configs,
+          );
+          expect(await signInAddress(linkable)).toBe(linked.address);
+          // The move was already done where it was found, so the link is announced once for it.
+          const seen = await announced(linkable, held, signal);
+          expect(seen.length).toBeGreaterThan(1);
+          seen
+            .slice(1)
+            .forEach((frame, n) => expect(frame).not.toEqual(seen[n]));
+        },
       );
-      expect(again.sign_in_address.state).toBe("moved");
-      // Settled by a later step: the check of the linked link.
-      const checks = linkable.cloud.requests.filter(
-        (request) => request.method === "GET" && request.path === "/link",
-      ).length;
-      await linkable.server.advanceClock(16 * 60_000);
-      await linkable.cloud.waitFor("/link", checks + 1);
-      expect(
-        await audited(linkable, "cloud.sign_in_address_move"),
-      ).toHaveLength(recorded);
-      expect(await audited(linkable, "config.update")).toHaveLength(configs);
-      expect(await signInAddress(linkable)).toBe(linked.address);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -1916,10 +2023,19 @@ describe("events and the audit log", () => {
           );
           await linkable.server.advanceClock(60_000);
           const seen = await announced(linkable, held, signal);
-          const states = seen
-            .map((link) => link.sign_in_address?.state as string)
-            .filter((state, n, all) => state !== all[n - 1]);
-          expect(states).toEqual(["pending", "waiting"]);
+          // Each frame differs from the one before it: the connector's own changes are the frames between.
+          expect(
+            seen.map((link) => [
+              link.state,
+              link.connector?.state,
+              link.sign_in_address?.state,
+            ]),
+          ).toEqual([
+            ["linking", undefined, "pending"],
+            ["linked", "stopped", "pending"],
+            ["linked", "failed", "pending"],
+            ["linked", "failed", "waiting"],
+          ]);
         },
       );
     },

@@ -91,6 +91,8 @@ struct Asking {
     poll_next: bool,
     /// An answer whose write failed, written again before Marfa Cloud is asked again.
     unwritten: Option<(Answered, Due)>,
+    /// When the expiry is next written, once a write of it has failed.
+    expiry: Option<Due>,
 }
 
 /// What Marfa Cloud answered about a linking link that the link must keep.
@@ -211,29 +213,37 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                     due: Due::after(link.started_at.ms().max(now_ms), link.interval_ms),
                     poll_next: false,
                     unwritten: None,
+                    expiry: None,
                 },
             };
             let expiring = status::expired(link, now_ms);
             let had_unwritten = asking.unwritten.is_some();
-            settle_unwritten(app, &link.link_id, &mut asking, expiring).await;
+            settle_unwritten(app, &link.link_id, &mut asking).await;
+            if had_unwritten && asking.unwritten.is_none() {
+                // The answer may say the link was approved, which the link read here does not.
+                plan.link = Some(asking);
+                return Some(now_ms);
+            }
             if expiring {
                 if asking.unwritten.is_some() {
                     return Some(plan_asking(plan, asking));
                 }
-                if had_unwritten {
-                    // The answer may say the link was approved, which the link read here does not.
+                let expiry = asking.expiry.unwrap_or(Due::now(now_ms));
+                if expiry.at_ms > now_ms {
                     plan.link = Some(asking);
-                    return Some(now_ms);
+                    return Some(expiry.at_ms);
                 }
                 if let Err(refusal) = fail(app, &link.link_id, "expired", None).await {
-                    asking.due = retried(asking.due, now_ms, "expire", &refusal);
-                    return Some(plan_asking(plan, asking));
+                    let again = retried(expiry, now_ms, "expire", &refusal);
+                    asking.expiry = Some(again);
+                    plan.link = Some(asking);
+                    return Some(again.at_ms);
                 }
                 return Some(now_ms);
             }
             if asking.unwritten.is_none() && asking.due.at_ms <= now_ms {
                 asking = ask(app, link, &asking).await;
-                settle_unwritten(app, &link.link_id, &mut asking, false).await;
+                settle_unwritten(app, &link.link_id, &mut asking).await;
             }
             let at_ms = asking
                 .unwritten
@@ -332,12 +342,12 @@ fn plan_asking(plan: &mut Plan, asking: Asking) -> i64 {
     at_ms
 }
 
-async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking, now: bool) {
+async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking) {
     let Some((answered, due)) = asking.unwritten.take() else {
         return;
     };
     let now_ms = app.clock.now_ms();
-    asking.unwritten = if due.at_ms > now_ms && !now {
+    asking.unwritten = if due.at_ms > now_ms {
         Some((answered, due))
     } else {
         match keep(app, link_id, answered.clone()).await {
@@ -491,6 +501,7 @@ async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
         due,
         poll_next,
         unwritten: answered.map(|answered| (answered, Due::now(app.clock.now_ms()))),
+        expiry: None,
     };
     let credential = open(link.link_credential.as_ref(), LINK_CREDENTIAL, app);
     if let Some(credential) = credential.filter(|_| !asking.poll_next) {

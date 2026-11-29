@@ -45570,7 +45570,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `cloud_link_exists`: a link is linking or linked.
+             * @description - `cloud_link_exists`: a link is linking or linked, or is unreadable and kept until it is unlinked.
              *     - `conflict`: the instance changed during the start. Send it again.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              *     - `no_public_listener`: this server runs with only its control socket.
