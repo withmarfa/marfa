@@ -29,7 +29,7 @@ const PROGRAM: &str = "cloudflared";
 const TOKEN_FILE: &str = "tunnel-token";
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MOST_WAIT: Duration = Duration::from_secs(60);
-/// The longest wait Marfa Cloud can ask of a read of the tunnel token.
+/// Caps the wait requested by Marfa Cloud before the next token request.
 const MOST_TOKEN_WAIT: Duration = Duration::from_secs(60 * 60);
 /// How long a connector asked to end has to do so before it is killed.
 const GRACE: Duration = Duration::from_secs(2);
@@ -132,7 +132,6 @@ impl Connector {
         let _ = running.wait_for(|running| !*running).await;
     }
 
-    /// Takes the state, and says whether that changed what is shown.
     fn take(&self, condition: Condition, reason: Option<&'static str>, since: Stamp) -> bool {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         if shown.condition == condition && shown.reason == reason {
@@ -183,7 +182,6 @@ impl Watching {
         }
     }
 
-    /// The next link the connector is to run for; none once the server stops.
     async fn next_link(&mut self) -> Option<String> {
         if *self.stopped.borrow() {
             return None;
@@ -195,7 +193,6 @@ impl Watching {
         }
     }
 
-    /// Waits `wait`, and says whether the link is still wanted after it.
     async fn pause(&mut self, link_id: &str, wait: Duration) -> bool {
         tokio::select! {
             () = self.until_gone(link_id) => false,
@@ -204,7 +201,6 @@ impl Watching {
     }
 }
 
-/// One wait after each failure in a row, twice the last, up to the most.
 struct Backoff(Duration);
 
 impl Backoff {
@@ -228,7 +224,7 @@ enum Ended {
     Unwanted,
     /// The connector could not be run.
     Missing,
-    /// The server has no tunnel token to give it.
+    /// The link has no tunnel token that opens, or the connector could not be given one.
     Token,
     /// Another program holds the port the tunnel listener is kept at.
     PortTaken,
@@ -240,10 +236,9 @@ enum Ended {
     Refused,
 }
 
-/// Runs the connector for `link_id` until the link is no longer wanted.
 async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
     let mut waits = Backoff::new();
-    // Marfa Cloud asked for a wait before the next request for the token, which the connector does not run in.
+    // Honor Marfa Cloud's retry delay before restarting with a refused token.
     let mut asking = false;
     while !watching.gone(link_id) {
         let ended = match tunnel_token(app, link_id).await {
@@ -302,7 +297,6 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
     report(app, Condition::Stopped, None).await;
 }
 
-/// Records the state, and tells the stream when it changed what a linked link shows.
 async fn report(app: &Arc<App>, condition: Condition, reason: Option<&'static str>) {
     if !app
         .cloud
@@ -332,16 +326,19 @@ async fn report(app: &Arc<App>, condition: Condition, reason: Option<&'static st
     }
 }
 
-/// The tunnel token of the link and its tunnel listener's port, if it is `link_id` and linked.
 async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<(Secret, u16), Ended> {
-    let link = app
-        .db
-        .read(store::read)
-        .await
-        .ok()
-        .flatten()
-        .filter(|link| link.link_id == link_id && link.state == State::Linked)
-        .ok_or(Ended::Token)?;
+    let link = match app.db.read(store::read).await {
+        Ok(link) => link,
+        Err(refusal) => {
+            tracing::warn!(
+                code = refusal.code.wire(),
+                "The link could not be read to start the tunnel connector, which is tried again"
+            );
+            return Err(Ended::Exited { connected: false });
+        }
+    }
+    .filter(|link| link.link_id == link_id && link.state == State::Linked)
+    .ok_or(Ended::Token)?;
     let port = link.origin_port.ok_or(Ended::OriginUnknown)?;
     let token = link
         .tunnel_token
@@ -357,7 +354,6 @@ enum Renewed {
     Same,
     /// Marfa Cloud does not know the link, which is ended here.
     Gone,
-    /// Marfa Cloud asks for this long before the next request for the token.
     Wait(Duration),
 }
 
@@ -370,7 +366,6 @@ enum Asked {
     Wait(Duration),
 }
 
-/// Reads the answer to a request for the tunnel token, made after the connector was refused `refused`.
 fn read_of(answer: &Answer, refused: &str) -> Asked {
     match answer.status {
         200 => match text_at(&answer.body, "tunnel_token").filter(|fresh| fresh != refused) {
@@ -388,15 +383,18 @@ fn read_of(answer: &Answer, refused: &str) -> Asked {
     }
 }
 
-/// Asks Marfa Cloud for the link's current tunnel token, after the connector was refused `refused`.
 async fn renew(app: &Arc<App>, link_id: &str, refused: &Secret) -> Renewed {
-    let Some(link) = app
-        .db
-        .read(store::read)
-        .await
-        .ok()
-        .flatten()
-        .filter(|link| link.link_id == link_id && link.state == State::Linked)
+    let link = match app.db.read(store::read).await {
+        Ok(link) => link,
+        Err(refusal) => {
+            tracing::warn!(
+                code = refusal.code.wire(),
+                "The link could not be read to ask Marfa Cloud for a new tunnel token"
+            );
+            return Renewed::Same;
+        }
+    };
+    let Some(link) = link.filter(|link| link.link_id == link_id && link.state == State::Linked)
     else {
         return Renewed::Same;
     };
@@ -431,7 +429,6 @@ async fn renew(app: &Arc<App>, link_id: &str, refused: &Secret) -> Renewed {
     }
 }
 
-/// Seals the new token in place of the old one.
 async fn keep(app: &Arc<App>, link_id: &str, fresh: String) -> Renewed {
     let Ok(sealed) = seal(app.settings.sealer(), TUNNEL_TOKEN, fresh) else {
         return Renewed::Same;
@@ -558,7 +555,7 @@ impl<'a> Output<'a> {
         }
     }
 
-    /// Logs the next line either stream gives, and says whether it refuses the token. Waits for ever once both end.
+    /// The caller must bound the wait because both streams can close.
     async fn next(&mut self) -> Option<bool> {
         let Output { stdout, stderr, .. } = self;
         let line = tokio::select! {
@@ -583,7 +580,6 @@ impl<'a> Output<'a> {
         self.refused
     }
 
-    /// Logs what the connector printed before it ended.
     async fn drain(&mut self) {
         let _ = tokio::time::timeout(DRAIN_FOR, async {
             while let Some(refused) = self.next_or_end().await {
@@ -703,8 +699,12 @@ fn locate(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured {
         return Some(path.to_path_buf());
     }
-    let executable = std::env::current_exe().and_then(fs::canonicalize).ok()?;
-    Some(executable.parent()?.join(PROGRAM))
+    beside(&std::env::current_exe().ok()?)
+}
+
+/// The connector in the folder of `executable` itself, after every link to it is followed.
+fn beside(executable: &Path) -> Option<PathBuf> {
+    Some(fs::canonicalize(executable).ok()?.parent()?.join(PROGRAM))
 }
 
 /// Where the token's file is: in a folder of its own beside the database, which only the server's account reaches.
@@ -729,7 +729,6 @@ fn write_token_file(database: &DatabasePath, token: &str) -> io::Result<PathBuf>
     })
 }
 
-/// Makes the token's file, and fills it with `fill`.
 fn write_token_with(
     database: &DatabasePath,
     token: &str,
@@ -823,7 +822,6 @@ mod tests {
      {
         let named = PathBuf::from("/opt/connector/cloudflared");
         assert_eq!(locate(Some(&named)), Some(named));
-        // Not through PATH: the test program's own folder holds no such file, and none is returned.
         let found = locate(None).unwrap();
         assert_eq!(found.file_name().unwrap(), PROGRAM);
         assert!(found.is_absolute());
@@ -838,11 +836,11 @@ mod tests {
             dir.path().join("bin").join("marfa"),
         )
         .unwrap();
-        let through = fs::canonicalize(dir.path().join("bin").join("marfa")).unwrap();
         assert_eq!(
-            through.parent().unwrap().join(PROGRAM),
-            fs::canonicalize(&real).unwrap().join(PROGRAM)
+            beside(&dir.path().join("bin").join("marfa")),
+            Some(fs::canonicalize(&real).unwrap().join(PROGRAM))
         );
+        assert_eq!(beside(&dir.path().join("bin").join("missing")), None);
     }
 
     #[test]

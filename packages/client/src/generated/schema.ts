@@ -9260,7 +9260,7 @@ export interface components {
         /** @description This instance's link to Marfa Cloud, which gives it a public name and address. */
         CloudLink: {
             /**
-             * @description `not_linked`: no link, or Marfa Cloud ended it, as `ended` says. `linking`: waiting for approval on Marfa Cloud. `linked`: approved, with a name and address. `failed`: the link ended without linking, as `failure` says.
+             * @description `not_linked`: no link, or Marfa Cloud ended it (see `ended`). `linking`: awaiting approval. `linked`: approved, with a name and address. `failed`: the link failed or its stored data is unreadable (see `failure`).
              * @enum {string}
              */
             state: "not_linked" | "linking" | "linked" | "failed";
@@ -9399,7 +9399,7 @@ export interface components {
             /** @description Why the link failed. Present while `state` is `failed`. */
             failure?: {
                 /**
-                 * @description `denied`: the approval was declined. `expired`: it wasn't approved in time. `refused`: Marfa Cloud refused it, as `message` says. `unlinked`: Marfa Cloud ended it. `unreadable`: a secret of the link no longer opens.
+                 * @description `denied`: approval was declined. `expired`: approval timed out. `refused`: Marfa Cloud refused it (see `message`). `unlinked`: Marfa Cloud ended it. `unreadable`: a secret can't be opened or a required name, address or reason is missing.
                  * @enum {string}
                  */
                 reason: "denied" | "expired" | "refused" | "unlinked" | "unreadable";
@@ -45572,11 +45572,11 @@ export interface operations {
                 };
             };
             /**
-             * @description - `cloud_link_exists`: a link is linking or linked.
+             * @description - `cloud_link_exists`: a link is linking, linked or unreadable.
              *     - `conflict`: the instance changed during the start. Send it again.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              *     - `no_public_listener`: this server runs with only its control socket.
-             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.
+             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists them.
              */
             409: {
                 headers: {

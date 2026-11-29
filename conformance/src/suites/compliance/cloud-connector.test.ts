@@ -624,6 +624,43 @@ describe("a refused tunnel token", () => {
   );
 
   it(
+    "keeps the link and runs the connector with the new token when the link cannot be read while the connector is refused",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await boot("connector-read-refused", {
+        MARFA_CLOUDFLARED: fake.path,
+      });
+      await linked.link();
+      const old = tokenOf(linked);
+      await linked.connector("connected");
+      const fresh = linked.cloud.rotateToken();
+      await linked.server.setFault("refuse:read");
+      fake.refuseNow([old]);
+      // The witnesses: the read to ask for a token and the read to start the connector both failed.
+      await waitFor("both reads of the link to fail", async () => {
+        const text = await serverOutput(linked.server.stateDir);
+        return text.includes("to ask Marfa Cloud for a new tunnel token") &&
+          text.includes("to start the tunnel connector")
+          ? true
+          : undefined;
+      });
+      expect(fake.starts()).toHaveLength(1);
+      expect(
+        linked.cloud.requests.filter((each) => each.path === "/link/token"),
+      ).toHaveLength(0);
+      await linked.server.clearFault("refuse:read");
+      // The kept token is still the refused one, so Marfa Cloud is asked, and the new one is run.
+      const starts = await fake.waitForStarts(3);
+      expect(starts[1]!.tokenFile!.text).toBe(old);
+      expect(starts[2]!.tokenFile!.text).toBe(fresh);
+      const again = await linked.connector("connected");
+      expect(again.state).toBe("linked");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "asks for the current tunnel token when the edge has no tunnel for the connector's token",
     async () => {
       const fake = fakeCloudflared();

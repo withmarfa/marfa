@@ -41,7 +41,7 @@ impl Seen<'_> {
         let Some(link) = self.link else {
             return Standing::NotLinked;
         };
-        if !self.opens {
+        if self.unreadable(link) {
             return Standing::Failed;
         }
         match link.state {
@@ -53,18 +53,20 @@ impl Seen<'_> {
         }
     }
 
+    /// A secret that does not open, or a value the stored state shows that is missing.
+    pub fn unreadable(&self, link: &Link) -> bool {
+        !self.opens || !reads(link)
+    }
+
     fn failure(&self, link: &Link) -> Value {
-        if !self.opens {
+        if self.unreadable(link) {
             return json!({ "reason": "unreadable" });
         }
         if link.state == State::Linking {
             return json!({ "reason": "expired" });
         }
         let mut failure = Map::new();
-        failure.insert(
-            "reason".into(),
-            link.failure_reason.clone().unwrap_or_default().into(),
-        );
+        failure.insert("reason".into(), link.failure_reason.clone().into());
         if let Some(message) = &link.failure_message {
             failure.insert("message".into(), message.clone().into());
         }
@@ -129,10 +131,7 @@ impl Seen<'_> {
             Standing::NotLinked => {
                 body.insert("state".into(), "not_linked".into());
                 let mut ended = Map::new();
-                ended.insert(
-                    "reason".into(),
-                    link.failure_reason.clone().unwrap_or_default().into(),
-                );
+                ended.insert("reason".into(), link.failure_reason.clone().into());
                 if let Some(ended_at) = link.ended_at {
                     ended.insert("ended_at".into(), ended_at.text().into());
                 }
@@ -156,11 +155,8 @@ impl Seen<'_> {
             }
             Standing::Linked => {
                 body.insert("state".into(), "linked".into());
-                body.insert("name".into(), link.name.clone().unwrap_or_default().into());
-                body.insert(
-                    "address".into(),
-                    link.address.clone().unwrap_or_default().into(),
-                );
+                body.insert("name".into(), link.name.clone().into());
+                body.insert("address".into(), link.address.clone().into());
                 if let Some(linked_at) = link.linked_at {
                     body.insert("linked_at".into(), linked_at.text().into());
                 }
@@ -176,6 +172,14 @@ impl Seen<'_> {
             }
         }
         Value::Object(body)
+    }
+}
+
+fn reads(link: &Link) -> bool {
+    match link.state {
+        State::Linked => link.name.is_some() && link.address.is_some(),
+        State::Failed | State::Ended => link.failure_reason.is_some(),
+        State::Linking => true,
     }
 }
 

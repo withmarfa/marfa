@@ -91,6 +91,8 @@ struct Asking {
     poll_next: bool,
     /// An answer whose write failed, written again before Marfa Cloud is asked again.
     unwritten: Option<(Answered, Due)>,
+    /// When the expiry is next written, once a write of it has failed.
+    expiry: Option<Due>,
 }
 
 /// What Marfa Cloud answered about a linking link that the link must keep.
@@ -194,7 +196,6 @@ fn wait_until(app: &App, at_ms: i64) -> Duration {
     Duration::from_millis(u64::try_from(at_ms - app.clock.now_ms()).unwrap_or(0))
 }
 
-/// Moves the link on where it is due, and says when it is next due.
 async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
     let now_ms = app.clock.now_ms();
     match link.state {
@@ -212,30 +213,40 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                     due: Due::after(link.started_at.ms().max(now_ms), link.interval_ms),
                     poll_next: false,
                     unwritten: None,
+                    expiry: None,
                 },
             };
-            if status::expired(link, now_ms) {
-                if let Err(refusal) = fail(app, &link.link_id, "expired", None).await {
-                    asking.due = retried(asking.due, now_ms, "expire", &refusal);
-                    let at_ms = asking.due.at_ms;
+            let expiring = status::expired(link, now_ms);
+            let had_unwritten = asking.unwritten.is_some();
+            settle_unwritten(app, &link.link_id, &mut asking).await;
+            if had_unwritten && asking.unwritten.is_none() {
+                // The answer may say the link was approved, which the link read here does not.
+                plan.link = Some(asking);
+                return Some(now_ms);
+            }
+            if expiring {
+                if matches!(
+                    asking.unwritten,
+                    Some((Answered::Approved(_) | Answered::Linked(_), _))
+                ) {
+                    return Some(plan_asking(plan, asking));
+                }
+                let expiry = asking.expiry.unwrap_or(Due::now(now_ms));
+                if expiry.at_ms > now_ms {
                     plan.link = Some(asking);
-                    return Some(at_ms);
+                    return Some(expiry.at_ms);
+                }
+                if let Err(refusal) = fail(app, &link.link_id, "expired", None).await {
+                    let again = retried(expiry, now_ms, "expire", &refusal);
+                    asking.expiry = Some(again);
+                    plan.link = Some(asking);
+                    return Some(again.at_ms);
                 }
                 return Some(now_ms);
             }
             if asking.unwritten.is_none() && asking.due.at_ms <= now_ms {
                 asking = ask(app, link, &asking).await;
-            }
-            if let Some((answered, due)) = asking.unwritten.take() {
-                let now_ms = app.clock.now_ms();
-                asking.unwritten = if due.at_ms > now_ms {
-                    Some((answered, due))
-                } else {
-                    match keep(app, &link.link_id, answered.clone()).await {
-                        Ok(_) => None,
-                        Err(refusal) => Some((answered, retried(due, now_ms, "keep", &refusal))),
-                    }
-                };
+                settle_unwritten(app, &link.link_id, &mut asking).await;
             }
             let at_ms = asking
                 .unwritten
@@ -325,6 +336,30 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
     }
 }
 
+fn plan_asking(plan: &mut Plan, asking: Asking) -> i64 {
+    let at_ms = asking
+        .unwritten
+        .as_ref()
+        .map_or(asking.due.at_ms, |(_, due)| due.at_ms);
+    plan.link = Some(asking);
+    at_ms
+}
+
+async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking) {
+    let Some((answered, due)) = asking.unwritten.take() else {
+        return;
+    };
+    let now_ms = app.clock.now_ms();
+    asking.unwritten = if due.at_ms > now_ms {
+        Some((answered, due))
+    } else {
+        match keep(app, link_id, answered.clone()).await {
+            Ok(_) => None,
+            Err(refusal) => Some((answered, retried(due, now_ms, "keep", &refusal))),
+        }
+    };
+}
+
 /// A refusal that says only that another write came first.
 fn transient(refusal: &Refusal) -> bool {
     matches!(refusal.code, Code::Conflict | Code::WriteContention)
@@ -343,7 +378,6 @@ enum Checked {
     Failed,
 }
 
-/// Asks Marfa Cloud whether a linked link still stands, and ends it here if it does not.
 async fn check(app: &Arc<App>, link: &Link, stranding: bool) -> Result<Checked> {
     let Some(credential) = open(link.link_credential.as_ref(), LINK_CREDENTIAL, app) else {
         return Ok(Checked::Failed);
@@ -369,8 +403,7 @@ enum Ending {
     Stranded(Code),
 }
 
-/// Ends a link Marfa Cloud ended, putting back the sign-in address its name replaced. With
-/// `stranding`, the put-back failed too often, so a put-back refused again ends the link without.
+/// After repeated put-back failures, the link can end with the sign-in address still on Cloud.
 pub(super) async fn end_by_service(app: &Arc<App>, link: &Link, stranding: bool) -> Result<()> {
     let reading = app.clone();
     let sign_in = app.db.read(move |tx| sign_in_in(&reading, tx)).await?;
@@ -433,7 +466,6 @@ pub(super) async fn end_by_service(app: &Arc<App>, link: &Link, stranding: bool)
     .await
 }
 
-/// Moves the sign-in address back from `cloud` in the write that ends the link.
 async fn put_back_and_end(
     app: &Arc<App>,
     link: &Link,
@@ -465,7 +497,6 @@ fn open(sealed: Option<&String>, setting: &str, app: &App) -> Option<Secret> {
     app.settings.sealer().open(setting, sealed?)
 }
 
-/// Asks Marfa Cloud about a link that is linking: confirms an approved one, or polls.
 async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
     let failed = |now_ms: i64| asking.due.failed(now_ms, link.interval_ms);
     let next = |due: Due, poll_next: bool, answered: Option<Answered>| Asking {
@@ -473,6 +504,7 @@ async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
         due,
         poll_next,
         unwritten: answered.map(|answered| (answered, Due::now(app.clock.now_ms()))),
+        expiry: None,
     };
     let credential = open(link.link_credential.as_ref(), LINK_CREDENTIAL, app);
     if let Some(credential) = credential.filter(|_| !asking.poll_next) {
@@ -523,7 +555,6 @@ async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
     }
 }
 
-/// Writes what Marfa Cloud answered to the link, if it is still `link_id`.
 async fn keep(app: &Arc<App>, link_id: &str, answered: Answered) -> Result<bool> {
     match answered {
         Answered::Interval(interval_ms) => set_interval(app, link_id, interval_ms).await,
@@ -599,7 +630,6 @@ fn approved_of(body: &Value) -> Option<Approved> {
     })
 }
 
-/// Writes to the link as the server, if it is still `link_id`; says whether it was.
 pub(super) async fn write_link(
     app: &Arc<App>,
     action: &'static str,
@@ -659,7 +689,6 @@ async fn keep_approved(app: &Arc<App>, link_id: &str, approved: Approved) -> Res
     .await
 }
 
-/// What Marfa Cloud answers about a link whose credential works.
 #[derive(Clone)]
 struct Linked {
     name: String,
@@ -677,7 +706,6 @@ fn linked_of(body: &Value) -> Option<Linked> {
     })
 }
 
-/// Takes the link as linked once its credential works.
 async fn link_up(app: &Arc<App>, link_id: &str, linked: Linked) -> Result<bool> {
     write_link(app, "cloud.linked", link_id, move |unit, link| {
         if link.state != State::Linking {
@@ -726,7 +754,6 @@ fn moves_still(link: &Link, link_id: &str, now_ms: i64) -> bool {
         && !status::move_lapsed(link, now_ms)
 }
 
-/// Moves the sign-in address to the link's address, as the start confirmed.
 async fn carry_out_move(app: &Arc<App>, link: &Link) -> Result<()> {
     let address = status::cloud_address(link)
         .ok_or_else(|| Refusal::internal("the Marfa Cloud address does not read"))?;
@@ -762,7 +789,6 @@ async fn carry_out_move(app: &Arc<App>, link: &Link) -> Result<()> {
     Ok(())
 }
 
-/// Takes the move as done where the sign-in address is already `address`; says whether it was.
 async fn found_moved(app: &Arc<App>, link_id: &str, address: &Address) -> Result<bool> {
     let reading = app.clone();
     let sign_in = app.db.read(move |tx| sign_in_in(&reading, tx)).await?;
@@ -791,7 +817,6 @@ async fn found_moved(app: &Arc<App>, link_id: &str, address: &Address) -> Result
     .await
 }
 
-/// Tells Marfa Cloud of an unlink where it is due, and says when it is next due.
 async fn tell_due(app: &Arc<App>, plan: &mut Plan, unlink: &Unlink) -> Option<i64> {
     let now_ms = app.clock.now_ms();
     let mut due = plan
@@ -799,8 +824,8 @@ async fn tell_due(app: &Arc<App>, plan: &mut Plan, unlink: &Unlink) -> Option<i6
         .get(&unlink.link_id)
         .copied()
         .unwrap_or_else(|| Due::now(now_ms));
-    // Past this, Marfa Cloud approves the link no more, so there is nothing left to tell.
     let watching = unlink.link_credential.is_none();
+    // A link never approved by then is approved no more, so there is nothing left to tell.
     if watching && now_ms >= status::ceiling_ms(unlink.expires_at) {
         return match forget(app, &unlink.link_id).await {
             Ok(()) => None,
@@ -890,7 +915,6 @@ async fn send_unlink(app: &App, credential: &Secret) -> Option<Answer> {
     .ok()
 }
 
-/// Asks Marfa Cloud to cancel a link waiting for approval; says whether none waits now.
 async fn cancelled(app: &App, link_id: &str, secret: &Secret) -> bool {
     let body = json!({ "link_id": link_id, "poll_secret": secret.expose() });
     client::send(app, Method::Post(body), "/link/cancel", None)
@@ -898,7 +922,6 @@ async fn cancelled(app: &App, link_id: &str, secret: &Secret) -> bool {
         .is_ok_and(|answer| matches!(answer.status, 200 | 404))
 }
 
-/// Tells Marfa Cloud of an unlink now; says whether it was told.
 pub async fn tell(app: &Arc<App>, unlink: &Unlink) -> bool {
     let Some(credential) = open(unlink.link_credential.as_ref(), LINK_CREDENTIAL, app) else {
         return false;
@@ -909,7 +932,6 @@ pub async fn tell(app: &Arc<App>, unlink: &Unlink) -> bool {
     told && forget(app, &unlink.link_id).await.is_ok()
 }
 
-/// Cancels a link that waits for approval now; says whether Marfa Cloud took it.
 pub async fn cancel(app: &Arc<App>, unlink: &Unlink) -> bool {
     let Some(secret) = open(unlink.poll_secret.as_ref(), POLL_SECRET, app) else {
         return false;

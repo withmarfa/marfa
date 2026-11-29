@@ -56,9 +56,11 @@ When the server starts a link, the server MUST send Marfa Cloud the instance's `
 
 ### `cloud/start-exists`
 
-While a link is linking or linked, when a caller sends `POST /cloud/link`, the server MUST answer `409 cloud_link_exists` and send nothing to Marfa Cloud.
+While a link is linking or linked, or is reported as failed and unreadable having been linking or linked, when a caller sends `POST /cloud/link`, the server MUST answer `409 cloud_link_exists` and send nothing to Marfa Cloud.
 
-**Tests:** `compliance/cloud-link.test.ts › refuses a second start while a link is linking, and while it is linked`.
+**Reason:** an unreadable link can still hold a credential that works on Marfa Cloud, so only an unlink lets it go.
+
+**Tests:** `compliance/cloud-link.test.ts › refuses a second start while a link is linking, and while it is linked`, `compliance/cloud-link.test.ts › refuses a new link while a linked link is unreadable, and lets an unlink end it`.
 
 ### `cloud/start-no-listener`
 
@@ -128,7 +130,7 @@ If the server fails to write what Marfa Cloud answered about a link that is link
 
 **Reason:** asking again to make up for a failed write of the server's own would ask Marfa Cloud sooner than its interval, and a later answer may no longer say why a link ended.
 
-**Tests:** `compliance/cloud-link.test.ts › keeps a poll's answer when the write after it fails, and polls again no sooner than the interval it gave`.
+**Tests:** `compliance/cloud-link.test.ts › keeps a poll's answer when the write after it fails, and polls again no sooner than the interval it gave`, `compliance/cloud-link.test.ts › writes an approval whose write failed before it lets the link expire`.
 
 ### `cloud/approved-linked`
 
@@ -162,7 +164,7 @@ While a link is linking and Marfa Cloud answers `pending`, the server MUST keep 
 
 If ten minutes past the `expires_at` of a link that is linking pass while Marfa Cloud has not approved it, then the server MUST set `state` `failed` with `failure.reason` `expired`, though Marfa Cloud cannot be reached.
 
-**Tests:** `compliance/cloud-link.test.ts › lets a link expire ten minutes past its time though Marfa Cloud cannot be reached`.
+**Tests:** `compliance/cloud-link.test.ts › lets a link expire ten minutes past its time though Marfa Cloud cannot be reached`, `compliance/cloud-link.test.ts › writes an approval whose write failed before it lets the link expire`.
 
 ### `cloud/restart-resumes`
 
@@ -178,11 +180,11 @@ When the server starts again while a link is linked, the server MUST answer the 
 
 ### `cloud/unreadable`
 
-If a secret the server keeps for a link no longer opens, then the server MUST report `state` `failed` with `failure.reason` `unreadable`.
+If a secret the server keeps for a link no longer opens, or a linked link has no stored name or address, or a failed or ended link has no stored reason, then the server MUST report `state` `failed` with `failure.reason` `unreadable`.
 
 **Reason:** a stored value that does not read is reported, never quietly taken as none.
 
-**Tests:** `compliance/cloud-link.test.ts › reports a link whose secrets no longer open as failed and unreadable`.
+**Tests:** `compliance/cloud-link.test.ts › reports a link whose secrets no longer open as failed and unreadable`, `compliance/cloud-link.test.ts › reports a linked link that lacks the name it shows as failed and unreadable`.
 
 ## The secrets of a link
 
@@ -792,7 +794,7 @@ When a link's `state`, its `sign_in_address.state` or its `connector.state` chan
 
 **Reason:** an app shows a link's progress from the stream rather than reading it again and again.
 
-**Tests:** `compliance/cloud-link.test.ts › announces each change of a link on the stream of a credential holding config.manage, and on no other`, `compliance/cloud-connector.test.ts › reports the connector as starting, connected and reconnecting as it says it is ready, and tells the stream`.
+**Tests:** `compliance/cloud-link.test.ts › announces each change of a link on the stream of a credential holding config.manage, and on no other`, `compliance/cloud-link.test.ts › announces a link's expiry once, and nothing on a pass that changes nothing`, `compliance/cloud-link.test.ts › announces the lapse of a sign-in move once`, `compliance/cloud-connector.test.ts › reports the connector as starting, connected and reconnecting as it says it is ready, and tells the stream`.
 
 ### `cloud/event-reader`
 

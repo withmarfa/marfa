@@ -7,8 +7,8 @@ mod store;
 pub mod tunnel;
 mod worker;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use rusqlite::Transaction;
@@ -51,6 +51,9 @@ pub struct Cloud {
     tunnel: tunnel::Tunnel,
     /// Orders the reads that tell the connector and the listeners what the link is.
     sync: Mutex<()>,
+    /// The link as the stream was last told it. Connector reports queue their writes, and each
+    /// reads the connector as it is by then, so two can read the same state.
+    told: std::sync::Mutex<Option<Value>>,
 }
 
 impl Cloud {
@@ -63,6 +66,7 @@ impl Cloud {
             connector: connector::Connector::new(started),
             tunnel: tunnel::Tunnel::default(),
             sync: Mutex::new(()),
+            told: std::sync::Mutex::new(None),
         }
     }
 
@@ -100,12 +104,10 @@ pub fn follow(app: &Arc<App>) {
     worker::start(app);
 }
 
-/// Tells the connector and the listeners what the link is now, which only a read of it says.
 async fn resync(app: &Arc<App>) -> Result<()> {
     resync_with(app, None).await
 }
 
-/// As `resync`, opening the tunnel listener on `fresh` where it is bound at the link's port.
 async fn resync_with(app: &Arc<App>, fresh: Option<tokio::net::TcpListener>) -> Result<()> {
     let _sync = app.cloud.sync.lock().await;
     let reading = app.clone();
@@ -190,7 +192,6 @@ fn seen<'a>(app: &'a App, link: Option<&'a Link>, sign_in: &'a Address, untold: 
     }
 }
 
-/// The link as `seen` reads it, with where an ended link's sign-in address would go back to.
 fn seen_in<'a>(
     app: &'a App,
     tx: &Transaction<'_>,
@@ -218,7 +219,11 @@ fn status_in(app: &App, tx: &Transaction<'_>) -> Result<Value> {
     Ok(seen_in(app, tx, link.as_ref(), &sign_in, store::any_untold(tx)?)?.to_json())
 }
 
-fn announce(unit: &Unit<'_, '_>, status: &Value) -> Result<()> {
+fn announce(unit: &Unit<'_, '_>, app: &App, status: &Value) -> Result<()> {
+    *app.cloud
+        .told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(status.clone());
     unit.announce(&Event {
         event_type: CHANGED,
         item_id: "",
@@ -231,25 +236,53 @@ fn announce(unit: &Unit<'_, '_>, status: &Value) -> Result<()> {
 /// Announces the link, when it is linked, since only then does it show its connector.
 fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     let status = status_in(app, unit.tx())?;
-    if status.get("state").and_then(Value::as_str) == Some("linked") {
-        announce(unit, &status)?;
+    let told = app
+        .cloud
+        .told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let repeats = told.as_ref() == Some(&status);
+    drop(told);
+    if !repeats && status.get("state").and_then(Value::as_str) == Some("linked") {
+        announce(unit, app, &status)?;
     }
     Ok(())
 }
 
-/// Announces the link if `write` changed how it reads.
+/// The clock can change what GET reports before the worker records it.
 fn changing<T>(
     unit: &Unit<'_, '_>,
     app: &App,
     write: impl FnOnce(&Unit<'_, '_>) -> Result<T>,
 ) -> Result<T> {
-    let before = status_in(app, unit.tx())?;
+    let before = (status_in(app, unit.tx())?, stored_moves(unit.tx())?);
     let done = write(unit)?;
     let after = status_in(app, unit.tx())?;
-    if before != after {
-        announce(unit, &after)?;
+    let moved = before
+        .0
+        .pointer("/sign_in_address/state")
+        .and_then(Value::as_str)
+        == Some("moved");
+    if before.0 != after || recorded_time(before.1, stored_moves(unit.tx())?, moved) {
+        announce(unit, app, &after)?;
     }
     Ok(done)
+}
+
+fn stored_moves(tx: &Transaction<'_>) -> Result<Option<(State, Move)>> {
+    Ok(store::read(tx)?.map(|link| (link.state, link.sign_in_move)))
+}
+
+fn recorded_time(
+    before: Option<(State, Move)>,
+    after: Option<(State, Move)>,
+    moved_already: bool,
+) -> bool {
+    let (Some((was, moved)), Some((now, moves))) = (before, after) else {
+        return false;
+    };
+    (was == State::Linking && now == State::Failed)
+        || (!moved_already && moved == Move::Authorized && moves == Move::Waiting)
 }
 
 pub async fn read(app: &Arc<App>) -> Result<Value> {
@@ -260,11 +293,23 @@ pub async fn read(app: &Arc<App>) -> Result<Value> {
 fn refuse_existing(app: &App, tx: &Transaction<'_>) -> Result<()> {
     let link = store::read(tx)?;
     let sign_in = sign_in_in(app, tx)?;
-    match seen(app, link.as_ref(), &sign_in, false).standing() {
+    let seen = seen(app, link.as_ref(), &sign_in, false);
+    match seen.standing() {
         Standing::Linking | Standing::Linked => Err(Refusal::new(
             Code::CloudLinkExists,
             "This instance is already linking or linked to Marfa Cloud. Unlink it first.",
         )),
+        // The credential may still work on Marfa Cloud, so only an unlink lets it go.
+        Standing::Failed
+            if link.as_ref().is_some_and(|link| {
+                matches!(link.state, State::Linking | State::Linked) && seen.unreadable(link)
+            }) =>
+        {
+            Err(Refusal::new(
+                Code::CloudLinkExists,
+                "The link to Marfa Cloud cannot be read, and is kept until you unlink it.",
+            ))
+        }
         Standing::NotLinked | Standing::Failed => Ok(()),
     }
 }
@@ -283,7 +328,6 @@ fn unconfirmed(consequences: &[Consequence]) -> Refusal {
     )
 }
 
-/// What the link will do with the sign-in address, decided for `caller` on the state `tx` reads.
 fn decide_move(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -317,7 +361,6 @@ fn unavailable(reason: &str) -> Refusal {
     .with_detail("reason", reason)
 }
 
-/// What Marfa Cloud answered to a start.
 struct Started {
     link_id: String,
     poll_secret: String,
@@ -470,7 +513,7 @@ pub async fn start(
                 Some(json!({ "sign_in_address": asked.word() })),
             )?;
             let status = status_in(&writing, tx)?;
-            announce(unit, &status)?;
+            announce(unit, &writing, &status)?;
             Ok(status)
         })
         .await?;
@@ -484,7 +527,6 @@ pub async fn start(
     Ok(answer)
 }
 
-/// The write that removes the link's address `cloud` and puts the sign-in address back.
 fn put_back(app: &App, link: &Link, cloud: Address, confirmed: bool) -> Result<Request> {
     let previous = link
         .previous_sign_in_address
@@ -507,7 +549,6 @@ fn own_sign_in(app: &App) -> Address {
         .sign_in()
 }
 
-/// Refuses an end whose put-back plan no longer fits `sign_in`, the address the write found.
 fn refuse_moved(link: &Link, sign_in: &Address, puts_back: bool) -> Result<()> {
     let on_link = status::cloud_address(link).is_some_and(|cloud| cloud == *sign_in);
     if on_link == puts_back {
@@ -566,8 +607,7 @@ fn end_link(
     })
 }
 
-/// Ends the link in a task of the server's own, which a request cut as the tunnel listener closes
-/// does not end before Marfa Cloud is told.
+/// The tunnel can close before its request finishes.
 pub async fn unlink(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
     let (app, caller) = (app.clone(), caller.clone());
     tokio::spawn(async move { unlink_owned(&app, &caller, confirmed).await })
@@ -619,7 +659,6 @@ async fn unlink_owned(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Resul
     Ok(answer)
 }
 
-/// Ends the link, deciding on the state the write finds whether to put the sign-in address back.
 async fn unlink_once(
     app: &Arc<App>,
     caller: &Caller,
@@ -660,7 +699,6 @@ async fn unlink_once(
     Ok(Some((link.state, queued)))
 }
 
-/// Keeps the link in step with a write that may have moved the sign-in address.
 pub fn after_config(unit: &Unit<'_, '_>, app: &App, change: &SignInChange) -> Result<()> {
     let tx = unit.tx();
     let Some(mut link) = store::read(tx)? else {
@@ -686,7 +724,30 @@ pub fn after_config(unit: &Unit<'_, '_>, app: &App, change: &SignInChange) -> Re
     }
     let after = seen_in(app, tx, Some(&link), &change.after, untold)?.to_json();
     if before != after {
-        announce(unit, &after)?;
+        announce(unit, app, &after)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lapse_is_announced_only_when_the_owner_did_not_already_read_it() {
+        let lapse = |moved_already| {
+            recorded_time(
+                Some((State::Linked, Move::Authorized)),
+                Some((State::Linked, Move::Waiting)),
+                moved_already,
+            )
+        };
+        assert!(lapse(false));
+        assert!(!lapse(true));
+        assert!(recorded_time(
+            Some((State::Linking, Move::Keep)),
+            Some((State::Failed, Move::Keep)),
+            true,
+        ));
+    }
 }
