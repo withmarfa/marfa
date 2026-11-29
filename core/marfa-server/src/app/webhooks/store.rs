@@ -485,7 +485,7 @@ pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<(
     Ok(())
 }
 
-/// Redelivery still needs the stored payload. No attempt was made, so the subscription is not failing.
+/// Redelivery needs the payload. An unsent failure starts no Attention timer.
 pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \

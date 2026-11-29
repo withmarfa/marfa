@@ -33,7 +33,6 @@ const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 /// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
-/// The wait after a first failed scheduling write; each further failure doubles it up to `HELD_BACK`.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
@@ -103,7 +102,6 @@ struct Sender {
     app: Arc<App>,
     stopping: watch::Receiver<bool>,
     commits: Commits,
-    /// Consecutive scheduling writes that failed.
     failures: u32,
     retry_at: Option<Instant>,
     flying: JoinSet<Result<send::Ended>>,
@@ -416,7 +414,6 @@ impl Sender {
     }
 }
 
-/// The writer's commit count, acknowledged only up to the commits the sender knows are its own.
 struct Commits {
     count: watch::Receiver<u64>,
     acknowledged: u64,

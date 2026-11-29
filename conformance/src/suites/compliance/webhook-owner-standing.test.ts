@@ -311,9 +311,7 @@ describe("a subscription whose credential stops standing", () => {
           .run(expiresAt, minted.data.id),
       );
 
-    // The clock stops before either note is queued, so no retry falls due
-    // until the key's record is corrupt. The witness: each delivery was sent
-    // once while the key read, and waits on its retry.
+    // Pausing keeps both retries waiting until the key's record is corrupt.
     failing.add("/hook/unread-hook");
     await clock.pause();
     try {
