@@ -1217,11 +1217,9 @@ fn a_server_nobody_configured_sends_nothing_and_the_same_server_configured_sends
     assert!(before.is_empty(), "the first server sent {before:?}");
 }
 
-/// The one address a server nobody configured asks, which the root `AGENTS.md` names.
 const RELEASE_ADDRESS: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
 
-/// A test build carries hooks, whose release check asks nobody until a fault names an address,
-/// so the default's address is read from the source that holds it.
+// Test builds suppress the public release check unless a fault sets a feed.
 #[tokio::test]
 async fn a_server_nobody_configured_checks_for_a_release_at_one_address_only() {
     let (instance, guard) = Instance::start_as(false, &[]).await;
