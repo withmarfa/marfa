@@ -117,6 +117,11 @@ stays because that thing is what it checks.
   newer build wrote, one whose tables, columns or indexes differ from the
   server's, and one a crash left holding some of its tables and no rows. Each is
   a state no door reaches, made in the file before the server starts.
+- `compliance/webhook-owner-standing.test.ts`, "settles each pending delivery as
+  failed when the stored record of its key does not read, and delivers again
+  once the key reads", writes a stored `expires_at` that is not a time into the
+  key's row while a delivery waits on a retry, and puts it back. Minting a key
+  and updating one each refuse such a value, and no fault stores one.
 - `compliance/upgrade-from-release.test.ts` loads `fixtures/database-v0.0.90.sql`,
   a text dump of the database the published v0.0.90 release wrote at schema
   version 3, into a file before each start, and alters that file (a type origin

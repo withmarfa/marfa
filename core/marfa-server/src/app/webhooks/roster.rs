@@ -252,26 +252,9 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use tempfile::TempDir;
-
+    use super::super::started;
     use super::*;
     use crate::app::access::Maker;
-    use crate::settings::{Environment, Settings};
-
-    async fn started() -> (TempDir, Arc<App>) {
-        let dir = TempDir::new().unwrap();
-        let database = dir.path().join("marfa.db");
-        let blobs = dir.path().join("blobs");
-        let socket = dir.path().join("s.sock");
-        let pairs = [
-            ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
-            ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
-            ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
-            ("MARFA_TEST_HOOKS", "true"),
-        ];
-        let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
-        (dir, App::start(settings).await.unwrap())
-    }
 
     /// Counts how often a told entry was handed to a send, and how often it was dropped unsent.
     #[derive(Clone, Default)]
