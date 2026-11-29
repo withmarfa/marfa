@@ -485,20 +485,13 @@ pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<(
     Ok(())
 }
 
-/// Redelivery still needs the stored payload.
+/// Redelivery still needs the stored payload. No attempt was made, so the subscription is not failing.
 pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
-    let changed = tx.execute(
+    tx.execute(
         "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \
          WHERE id = ?1 AND status = 'pending'",
         params![id, error, at],
     )?;
-    if changed == 1 {
-        tx.execute(
-            "UPDATE webhooks SET failing_since = COALESCE(failing_since, ?2) \
-             WHERE id = (SELECT webhook_id FROM webhook_deliveries WHERE id = ?1)",
-            params![id, at],
-        )?;
-    }
     Ok(())
 }
 
@@ -636,6 +629,29 @@ mod tests {
             None,
             "a delivery already due waits for an attempt to end, and a busy subscription for its own"
         );
+    }
+
+    #[test]
+    fn a_delivery_failed_unsent_leaves_failing_since_unset() {
+        let mut db = baseline();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(&format!(
+            "{} {}",
+            webhooks(&[("a", "k1", "")]),
+            deliveries(&[(1, "a", "pending", 0)])
+        ))
+        .unwrap();
+        fail_unsent(&tx, "d1", "unreadable", "2026-01-02T00:00:00.000Z").unwrap();
+        let (status, since): (String, Option<String>) = tx
+            .query_row(
+                "SELECT d.status, w.failing_since FROM webhook_deliveries d \
+                 JOIN webhooks w ON w.id = d.webhook_id WHERE d.id = 'd1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(since, None);
     }
 
     #[test]

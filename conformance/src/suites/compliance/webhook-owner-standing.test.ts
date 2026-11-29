@@ -9,7 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
-import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
+import { HOUR_MS, MINUTE_MS, movedClock } from "../../utils/moved-clock.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
@@ -131,6 +131,7 @@ interface Row {
   id: string;
   status: string;
   error?: string | null;
+  attempt?: number;
 }
 
 async function localDeliveries(
@@ -310,25 +311,32 @@ describe("a subscription whose credential stops standing", () => {
           .run(expiresAt, minted.data.id),
       );
 
-    // Two deliveries wait on a retry, so the key's record is what each meets
-    // next. The witness: the receiver was reached for them while the key read.
+    // The clock stops before either note is queued, so no retry falls due
+    // until the key's record is corrupt. The witness: each delivery was sent
+    // once while the key read, and waits on its retry.
     failing.add("/hook/unread-hook");
+    await clock.pause();
     try {
-      await note("unread-first");
-      await note("unread-second");
-      await waitFor("the first delivery's retry to be waiting", async () => {
-        const rows = await owner.listWebhookDeliveries(hook);
-        return rows.data.data.some(
-          (row) => row.status === "pending" && row.attempt >= 2,
-        )
-          ? true
-          : undefined;
-      });
+      const first = await note("unread-first");
+      const second = await note("unread-second");
+      const waiting = await waitFor(
+        "both first attempts to be recorded",
+        async () => {
+          const rows = (await owner.listWebhookDeliveries(hook)).data.data;
+          return rows.length === 2 &&
+            rows.every((row) => row.status === "pending" && row.attempt === 1)
+            ? rows
+            : undefined;
+        },
+      );
+      const attemptsBefore = new Map(
+        waiting.map((row) => [row.id, row.attempt]),
+      );
       const sentBefore = sentTo("unread-hook").length;
-      expect(sentBefore).toBeGreaterThan(0);
+      expect(sentBefore).toBe(2);
 
       storeExpiry("0");
-      await clock.advance(10_000);
+      await clock.advance(10 * MINUTE_MS);
       const settled = await waitFor("both deliveries to settle", async () => {
         const stored = await localDeliveries(hook);
         return stored.rows.length === 2 &&
@@ -341,6 +349,10 @@ describe("a subscription whose credential stops standing", () => {
         expect(row.error).toBe(
           "The credential the subscription belongs to could not be read, so the event was not sent.",
         );
+        expect(
+          row.attempt,
+          `delivery ${row.id} was attempted while its key did not read`,
+        ).toBe(attemptsBefore.get(row.id));
       }
       expect(
         sentTo("unread-hook").length,
@@ -349,6 +361,20 @@ describe("a subscription whose credential stops standing", () => {
 
       storeExpiry(null);
       failing.delete("/hook/unread-hook");
+      const redelivered = await fetch(
+        `${server!.apiUrl}/webhooks/${hook}/deliveries/${settled[0]!.id}/redeliver`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${minted.data.key}` },
+        },
+      );
+      expect(redelivered.status).toBe(202);
+      await receiver.waitFor(
+        (r) =>
+          r.path === "/hook/unread-hook" &&
+          (r.body.includes(first) || r.body.includes(second)) &&
+          sentTo("unread-hook").length > sentBefore,
+      );
       const after = await note("unread-after");
       await receiver.waitFor(
         (r) => r.path === "/hook/unread-hook" && r.body.includes(after),
@@ -356,6 +382,7 @@ describe("a subscription whose credential stops standing", () => {
     } finally {
       failing.delete("/hook/unread-hook");
       storeExpiry(null);
+      await clock.resume();
     }
   });
 });
