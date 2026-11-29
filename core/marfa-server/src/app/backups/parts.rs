@@ -1,6 +1,4 @@
-//! A backup in parts: a manifest named for the backup, and the parts it names, each named by the
-//! SHA-256 of its bytes, so a part one backup shares with the last is stored once. Each line file
-//! of the archive is one part, but `rows.ndjson.gz`, which is split by table into one or more.
+//! Backups split `rows.ndjson.gz` at table boundaries and reuse parts by SHA-256.
 
 use std::io::{self, Write};
 use std::ops::Range;

@@ -1,4 +1,4 @@
-//! Reads a restore's body as it arrives, keeping in memory only the ids cross-row checks need.
+//! Spools archive rows while keeping their cross-row indexes in memory.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;

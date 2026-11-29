@@ -1,5 +1,4 @@
-//! A restore, from `POST /restore` or a backup: the body is read and checked as it arrives, its
-//! files are placed, then one write records everything or nothing.
+//! The restore places file bytes before committing the archive to the database.
 
 pub mod intake;
 mod untar;
@@ -284,7 +283,6 @@ fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     }))
 }
 
-/// Plans the archive's types and edge types on `before`, refusing any that conflict with it.
 fn plan_registered(
     before: &Catalog,
     types: &[types::write::Archived],
@@ -304,8 +302,7 @@ fn plan_registered(
     Ok((types_plan, edges_plan))
 }
 
-/// Judges what the archive registers on the state `tx` holds. A restore calls it before it
-/// places any file and again inside its write, so the two cannot judge differently.
+/// Shares the registration checks before file placement and inside the restore write.
 fn judge(
     tx: &Transaction<'_>,
     app: &App,
@@ -365,8 +362,7 @@ impl App {
         })
     }
 
-    /// Writes nothing unless it commits whole. With `whole`, a file the archive names that the
-    /// instance held when the archive was written must be found, or nothing is restored.
+    /// A whole restore requires every file the archive records as held.
     pub async fn restore(
         self: &Arc<App>,
         caller: &Caller,

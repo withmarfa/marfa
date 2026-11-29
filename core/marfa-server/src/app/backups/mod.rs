@@ -1,7 +1,4 @@
-//! Backups: an archive without files, put in parts (see `parts`), each named by its hash under
-//! `backup-parts/<instance id>/`. The backup is a manifest under `backups/<instance id>/` naming
-//! its parts, in the object store under its prefix or in the backup folder. A part the last backup
-//! stored is not stored again.
+//! Backup manifests name hash-addressed archive parts. File bytes live in the store.
 
 pub mod adopt;
 mod found;
@@ -52,10 +49,9 @@ const LIST_DEADLINE: Duration = Duration::from_secs(30);
 const MANIFEST_READS: usize = 8;
 const REPLICATION: &str = "blob-replicate";
 
-/// A backup, an adopt of the backup folder and a restore reading a backup each hold `running`,
-/// so only one runs at a time.
 #[derive(Debug, Default)]
 pub struct Backups {
+    /// Serializes backup writes, folder adoption, and restore reads of backup parts.
     running: Mutex<()>,
     /// Set while a restore holds `running` to read a backup.
     restoring: AtomicBool,
@@ -232,8 +228,7 @@ fn forget_refused(tx: &Transaction<'_>, store: &str, name: &str) -> Result<()> {
     drop_uncovered(tx, store)
 }
 
-/// The files the newest backup of `store` named; its caller holds `running`, so no other run
-/// changes them.
+/// The caller holds `running` so the open files cannot change between planning and recording.
 fn open_files(tx: &Transaction<'_>, store: &str) -> Result<HashSet<String>> {
     Ok(tx
         .prepare_cached("SELECT hash FROM backup_files WHERE store_id = ?1 AND last_seq IS NULL")?
@@ -1753,16 +1748,13 @@ async fn refuse_if_gone(app: &App, store: String, name: String, asker: Caller) {
     }
 }
 
-/// Runs one backup. Unless `forced`, it is skipped when the last run did not fail and the newest
-/// backup recorded holds every change, written at this archive version.
 async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<Outcome> {
     let destination = app.destination().await?;
     let Ok(_running) = app.backups.running.try_lock() else {
         let restoring = app.backups.restoring.load(Ordering::Acquire);
         return Ok(Outcome::Running { restoring });
     };
-    // Its record is a server write, which waits while a restore holds writes: refuse an asked-for
-    // backup rather than leave it waiting.
+    // The backup's record would wait behind the restore's write hold.
     if forced && let Some(refusal) = app.db.writes_held() {
         return Err(refusal);
     }
@@ -2126,10 +2118,7 @@ async fn reusable(
     reuse
 }
 
-/// Deletes each part in this instance's folder of parts that no backup names, and answers how
-/// many. It deletes nothing when a manifest it knows of (listed, recorded or found) does not read,
-/// a store does not answer, or a manifest whose write failed may still land. Each part a backup
-/// names is checked as `Stock::whole` does, so a changed part shows in health.
+/// A manifest that failed to write can still land, so its absence blocks pruning.
 async fn prune(
     app: &Arc<App>,
     destination: &Destination,
