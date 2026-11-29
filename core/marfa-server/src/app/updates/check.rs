@@ -72,8 +72,6 @@ impl Kept {
     }
 }
 
-/// What the last run kept: nothing before a first run has stored a result, and a refusal when the
-/// stored result does not read.
 pub fn kept_in(tx: &rusqlite::Transaction<'_>) -> Result<Kept> {
     housekeeping::last_result(tx, JOB)?.map_or_else(
         || Ok(Kept::default()),
@@ -97,9 +95,8 @@ fn ask(feed: &Feed, address: &str) -> std::result::Result<Latest, String> {
     release::read_latest(&body, release::platform(), &feed.downloads()).map_err(str::to_string)
 }
 
-/// A stored result that does not read stays as it is, so only a check that finds a release
-/// replaces it.
 pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
+    // A fresh release can repair an unreadable result.
     let before = kept(&app).await;
     let unchanged = |kept: Kept| Report::done(json!(kept));
     let address = match app.faults.release_feed() {

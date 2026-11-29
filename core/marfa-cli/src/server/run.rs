@@ -1,8 +1,7 @@
 //! `marfa server run`: the server as a child of this process, which a service runs.
 //! A server that refused its database is not run again: a restart meets the same refusal.
 //!
-//! During a self-update this process, of the release that ran before, supervises the new server
-//! and puts the old one back when it does not stay up; the contract's `updates/` statements say how.
+//! During a self-update, the old release's supervisor stays in place until the new server settles.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read};

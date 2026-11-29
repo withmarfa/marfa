@@ -379,8 +379,7 @@ where
     }
 }
 
-/// Marked by the start's write once it has begun the update, so that a failure of the write after
-/// that undoes the begin.
+/// If the write fails after marking this, the update must return to idle.
 struct Begun(Arc<AtomicBool>);
 
 impl Begun {

@@ -6155,7 +6155,7 @@ export interface components {
             last_outcome: components["schemas"]["HousekeepingOutcome"] | null;
             /** @description The error the last run hit, or `null` if it had none. */
             last_error: string | null;
-            /** @description What the last run reported, or `null` if it reported nothing. */
+            /** @description What the last run reported, or `null` if it reported nothing. A `release-check` run that does not succeed leaves the previous value in place. */
             last_result: components["schemas"]["HousekeepingReport"] | null;
         };
         /**

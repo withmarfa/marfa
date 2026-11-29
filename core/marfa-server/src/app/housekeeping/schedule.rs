@@ -280,7 +280,6 @@ pub struct Finish<'a> {
     pub outcome: &'a str,
     pub error: Option<&'a str>,
     pub result: Option<&'a str>,
-    /// Leave `last_result` as it is, whatever `result` says.
     pub keep_result: bool,
 }
 

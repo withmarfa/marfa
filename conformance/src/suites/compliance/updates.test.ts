@@ -262,18 +262,26 @@ it("keeps the last release found when the run of the check fails or runs past it
   };
 
   await server.setFault("fail:housekeeping:release-check");
-  const failed = await operator.runHousekeeping("release-check");
-  expect(failed.data.outcome, "the witness: the run failed").toBe("failed");
-  await keptAfter("a failed run");
-  await server.clearFault("fail:housekeeping:release-check");
+  try {
+    const failed = await operator.runHousekeeping("release-check");
+    expect(failed.data.outcome, "the witness: the run failed").toBe("failed");
+    await keptAfter("a failed run");
+  } finally {
+    await server.clearFault("fail:housekeeping:release-check");
+  }
 
   await server.setFault("hold:housekeeping:release-check");
-  await server.setFault("deadline:release-check=50");
-  const late = await operator.runHousekeeping("release-check");
-  expect(late.data.outcome, "the witness: the run was given up").toBe("failed");
-  await keptAfter("a run past its time");
-  await server.clearFault("hold:housekeeping:release-check");
-  await server.clearFault("deadline:release-check");
+  try {
+    await server.setFault("deadline:release-check=50");
+    const late = await operator.runHousekeeping("release-check");
+    expect(late.data.outcome, "the witness: the run was given up").toBe(
+      "failed",
+    );
+    await keptAfter("a run past its time");
+  } finally {
+    await server.clearFault("hold:housekeeping:release-check");
+    await server.clearFault("deadline:release-check");
+  }
 });
 
 it("refuses an update on a server that cannot update itself with the step to take on its host, and changes nothing", async () => {

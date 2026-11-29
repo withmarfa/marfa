@@ -79,7 +79,6 @@ pub struct Job {
     wakes_on_files: bool,
     /// Whether the job runs with no record while writes fail; only for one that reads only.
     unclaimed: bool,
-    /// Whether a run that does not succeed leaves the result of the run before it.
     keeps_result: bool,
     run: Body,
 }
@@ -525,7 +524,6 @@ pub fn last_run(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<Las
         }))
 }
 
-/// The result `name`'s last run stored, as text.
 pub fn last_result(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<String>> {
     Ok(schedule::rows(tx)?
         .into_iter()
