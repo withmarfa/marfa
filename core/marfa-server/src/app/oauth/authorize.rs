@@ -10,7 +10,7 @@ use super::metadata_document;
 use super::offer::{self, Decision, Offer, Post, Request};
 use super::pkce;
 use super::redirect::{Destination, is_registered};
-use super::reprompt;
+use super::reprompt::{self, Prompt};
 use super::resource::{self, at_authorize};
 use super::scope::{Registries, ScopeSet, first_uncovered, narrow, needs_recent_sign_in};
 use super::signed_link::{self, Refused, Verified, has_repeat};
@@ -33,7 +33,7 @@ pub const REQUEST_PATH: &str = "/oauth/authorize";
 const NO_DESTINATION: &str = "/auth/error?error=invalid_redirect";
 const NO_CLIENT: &str = "/auth/error?error=invalid_client";
 
-/// `path` is read by the rule every `return_to` is, since a link's own is outside its signature.
+/// A signed link carries `return_to` outside its signature.
 pub fn sign_in_then(app: &App, path: &str) -> String {
     let origin = app.addresses().sign_in().origin().to_string();
     through_sign_in(&kept(path, &origin))
@@ -51,7 +51,7 @@ struct Asked {
     scope: ScopeSet,
     challenge: String,
     resources: Vec<String>,
-    prompt: Option<String>,
+    prompt: Prompt,
     issuer: String,
 }
 
@@ -145,7 +145,7 @@ pub async fn begin(
         Err(unresolved)
             if unresolved.limited
                 && session.is_none()
-                && !reprompt::asks_none(only(&pairs, "prompt")) =>
+                && !Prompt::parse(only(&pairs, "prompt")).asks_none() =>
         {
             return Ok(Ok(sign_in_then(app, &format!("{REQUEST_PATH}?{query}"))));
         }
@@ -179,7 +179,7 @@ pub async fn begin(
             .unwrap_or_default()
             .to_string(),
         resources: Vec::new(),
-        prompt: only(&pairs, "prompt").map(str::to_string),
+        prompt: Prompt::parse(only(&pairs, "prompt")),
         issuer: issuer(app),
     };
     let refusal = match resources {
@@ -197,26 +197,26 @@ pub async fn begin(
     }
     let too_old = reprompt::signed_in_too_long_ago(app, only(&pairs, "max_age"), session)
         || reprompt::began_before_asked(app, &client.id, session).await?;
-    if too_old && reprompt::asks_none(asked.prompt.as_deref()) {
+    if too_old && asked.prompt.asks_none() {
         let standing = stands_for(app, owner.as_ref(), &asked).await?;
         return Ok(Ok(asked.refused(
             standing,
             &Problem::new("login_required", "The person must sign in again."),
         )));
     }
-    if too_old || reprompt::asks_login(asked.prompt.as_deref()) {
+    if too_old || asked.prompt.asks_login() {
         if !reprompt::signed_in_since(app, query, session) {
             if !grantable(app, &client, &asked) {
                 let standing = stands_for(app, owner.as_ref(), &asked).await?;
                 return Ok(Ok(asked.refused(standing, &nothing_grantable())));
             }
             let params = asked.link_params(&asked.scope);
-            let prompt = reprompt::with_login(asked.prompt.as_deref());
+            let prompt = asked.prompt.with_login();
             let signed = reprompt::signed_request(app, params, &prompt, session)?;
             let back = format!("{REQUEST_PATH}?{signed}");
             return Ok(Ok(sign_in_for(app, &signed, &back)));
         }
-        asked.prompt = reprompt::without_login(asked.prompt.as_deref());
+        asked.prompt = asked.prompt.without_login();
     }
     let Some(owner) = owner else {
         return signed_out(app, &client, &asked, query).map(Ok);
@@ -226,7 +226,7 @@ pub async fn begin(
 
 /// With nobody signed in there is no consent to read, so a refusal stays here.
 fn signed_out(app: &App, client: &Client, asked: &Asked, query: &str) -> Result<String> {
-    if asked.prompt.as_deref() == Some("none") {
+    if asked.prompt.asks_none() {
         return Ok(asked.refused(
             false,
             &Problem::new("login_required", "Nobody is signed in."),
@@ -305,6 +305,12 @@ fn refused_shape(asked: &Asked, client: &Client, pairs: &[(String, String)]) -> 
             "A PKCE S256 challenge is required.",
         ));
     }
+    if asked.prompt.none_with_another() {
+        return Some(Problem::new(
+            "invalid_request",
+            "The prompt none is not combined with another value.",
+        ));
+    }
     only(pairs, "max_age")
         .filter(|age| reprompt::max_age(age).is_none())
         .map(|_| Problem::new("invalid_request", "max_age is a whole number of seconds."))
@@ -348,16 +354,14 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
         clients::catch_up(unit, &client, &judged.widened, "authorize")?;
         let covering =
             consent.filter(|consent| first_uncovered(&consent.scopes, &judged.kept).is_none());
-        let prompt = asked.prompt.as_deref();
-        match (covering, prompt) {
-            (None, Some("none")) => Ok(asked.refused(
+        let prompt = &asked.prompt;
+        match (covering, prompt.asks_none()) {
+            (None, true) => Ok(asked.refused(
                 stands,
                 &Problem::new("consent_required", "This app needs a person's consent."),
             )),
-            (Some(_), prompt)
-                if prompt != Some("consent") && signed_in_before_asked(unit, &client.id)? =>
-            {
-                if reprompt::asks_none(prompt) {
+            (Some(_), _) if !prompt.asks_consent() && signed_in_before_asked(unit, &client.id)? => {
+                if prompt.asks_none() {
                     return Ok(asked.refused(
                         stands,
                         &Problem::new("login_required", "The person must sign in again."),
@@ -366,7 +370,7 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
                 let signed = reprompt::signed_request(
                     &shared,
                     asked.link_params(&asked.scope),
-                    &reprompt::with_login(prompt),
+                    &prompt.with_login(),
                     unit.caller.session(),
                 )?;
                 Ok(sign_in_for(
@@ -375,7 +379,7 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
                     &format!("{REQUEST_PATH}?{signed}"),
                 ))
             }
-            (Some(consent), prompt) if prompt != Some("consent") => {
+            (Some(consent), _) if !prompt.asks_consent() => {
                 unit.audit_also(
                     "auth.grant.reused",
                     "oauth_grant",

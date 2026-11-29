@@ -75,6 +75,10 @@ pub(super) fn credential_refused(form: &Form) -> Option<Problem> {
     })
 }
 
+pub(super) fn repeat_refused(form: &Form) -> Option<Problem> {
+    has_repeat(&form.pairs).then(|| Problem::new("invalid_request", "A parameter is repeated."))
+}
+
 pub(super) async fn checked_client(app: &App, form: &Form) -> Result<Answered<Client>> {
     let Some(id) = form.get("client_id").map(str::to_string) else {
         return Ok(Err(Problem::new("invalid_request", "Name a client_id.")));
@@ -138,11 +142,8 @@ pub async fn exchange(
             )));
         }
     };
-    if has_repeat(&form.pairs) {
-        return Ok(Err(Problem::new(
-            "invalid_request",
-            "A parameter is repeated.",
-        )));
+    if let Some(problem) = repeat_refused(&form) {
+        return Ok(Err(problem));
     }
     if !client.registration.names_grant(grant) {
         return Ok(Err(Problem::new(
@@ -164,7 +165,7 @@ struct Issue<'i> {
     chain_id: &'i str,
     authenticated_at: Stamp,
     scopes: &'i ScopeSet,
-    /// A narrower access token leaves it whole.
+    /// The scopes a refresh token keeps when the access token is issued for fewer.
     keeps: &'i ScopeSet,
     audience: Option<&'i str>,
     refresh: bool,

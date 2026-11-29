@@ -13,7 +13,7 @@ pub mod offer;
 pub mod pkce;
 pub mod redirect;
 pub mod register;
-mod reprompt;
+pub mod reprompt;
 pub mod resource;
 pub mod revoke;
 pub mod scope;

@@ -108,12 +108,10 @@ pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Calle
     }))
 }
 
-/// What the app's standing grant reaches, before its own vendors; none while it has none.
 pub fn standing_reach(tx: &Connection, client_id: &str) -> Result<Option<Grants>> {
     Ok(store::standing_consent_of_client(tx, client_id)?.map(|consent| to_grants(&consent.scopes)))
 }
 
-/// The OAuth client a grant was made to, and its name while the client is kept.
 pub fn grant_client(tx: &Connection, grant_id: &str) -> Result<Option<(String, Option<String>)>> {
     let Some(consent) = store::consent_by_grant(tx, grant_id)? else {
         return Ok(None);

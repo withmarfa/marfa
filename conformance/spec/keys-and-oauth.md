@@ -1982,6 +1982,14 @@ Where the redirect URI is a web address off the loopback, if an authorization re
 
 **Tests:** `compliance/oauth-authorize.test.ts › sends a refusal from nobody signed in to the error page for a web app the person approved, and to its redirect URI once they are signed in`.
 
+### `keys-and-oauth/prompt-none-alone`
+
+Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if an authorization request that no other invalid field refuses first names `prompt` as more than one word, split on ASCII whitespace, one of them `none`, even when every word is `none`, then the server MUST send the browser to the redirect URI with `error=invalid_request`, the request's `state` and no code.
+
+**Reason:** OpenID Connect Core section 3.1.2.1 forbids combining `none` with another value. The server checks for this combination after resolving the client, validating the redirect URI, and checking the resource, response type, grant type, and PKCE challenge.
+
+**Tests:** `compliance/oauth-authorize.test.ts › refuses prompt=none combined with another value at the redirect URI as invalid_request`.
+
 ### `keys-and-oauth/prompt-none-consent`
 
 Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if a signed-in person's authorization request naming `prompt=none` names a scope no standing consent covers, then the server MUST send the browser to the redirect URI with `error=consent_required` and the request's `state`.
@@ -3404,15 +3412,25 @@ Where a device code names a scope other than `offline_access` that the app's sta
 
 ### `keys-and-oauth/device-expired`
 
-When a client polls with a device code that expired less than ten minutes before, the server MUST answer `400 expired_token`.
+When a client polls with a device code that the server still holds, that is not spent, that expired less than ten minutes before and that no earlier poll found expired, the server MUST answer `400 expired_token` and end the code, so that the next poll of it is answered `400 invalid_grant`.
 
-**Tests:** `compliance/device-grant.test.ts › answers expired_token to a poll of a code past its expiry`.
+**Reason:** A spent code is answered `400 invalid_grant` first, whether or not it has expired. The first poll after expiry is the one answer a device needs. Ending the code there means a server clock that later moves backwards cannot make an approved code that expired exchangeable again, which a code kept until cleanup would allow.
+
+**Tests:** `compliance/device-grant.test.ts › answers expired_token to the first poll of a code past its expiry and invalid_grant to the next`.
+
+### `keys-and-oauth/repeated-parameter`
+
+When a request to `/oauth/authorize`, `/oauth/device-authorization`, `/oauth/token` or `/oauth/revoke` repeats a parameter other than `resource`, the server MUST answer `400 invalid_request` before acting on the request, unless an earlier check of the request already refuses it.
+
+**Reason:** OAuth reports repeated parameters as `invalid_request` (RFC 6749 section 5.2 and RFC 7009 section 2.2.1). RFC 8707 section 2 permits multiple `resource` parameters on authorization and token requests, and `keys-and-oauth/resource-one-value` sets Marfa's limit at the token endpoint.
+
+**Tests:** `compliance/device-grant.test.ts › refuses a repeated parameter at the device request as invalid_request`, `compliance/oauth-tokens.test.ts › refuses a repeated parameter at the token and revocation doors as invalid_request`, `compliance/oauth-authorize.test.ts › refuses a repeated parameter at authorization as invalid_request`.
 
 ### `keys-and-oauth/device-code-removed`
 
 When the `credential-cleanup` job runs, the server MUST remove each device code that expired ten minutes or more before.
 
-**Reason:** A device code request takes no credential. `keys-and-oauth/device-code-unentered-bound` holds how many codes nobody has entered are kept at once, and this rule how long any code is kept: until the first run of the job that reaches it ten minutes or more after it expired.
+**Reason:** A device code request takes no credential. `keys-and-oauth/device-code-unentered-bound` limits how many unentered codes the server keeps, and this rule removes codes still in storage ten minutes after expiry.
 
 **Tests:** `compliance/credential-cleanup.test.ts › removes a device code ten minutes after it expires, and not before`.
 

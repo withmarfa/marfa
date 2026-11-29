@@ -116,6 +116,40 @@ describe("a device code", () => {
     await expectMatchesSchema("POST", "/oauth/device-authorization", 200, body);
   });
 
+  it("refuses a repeated parameter at the device request as invalid_request", async () => {
+    const registered = await fetch(`${server!.apiUrl}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "conformance",
+        application_type: "native",
+        grant_types: ["urn:ietf:params:oauth:grant-type:device_code"],
+        response_types: [],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    const { client_id } = (await registered.json()) as { client_id: string };
+    const send = (extra: [string, string][]) =>
+      fetch(`${server!.apiUrl}/oauth/device-authorization`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams([
+          ["client_id", client_id],
+          ["scope", "core.note:read"],
+          ...extra,
+        ]),
+      });
+    // The witness: the same request without the repeat is issued a code.
+    expect((await send([])).status).toBe(200);
+    for (const repeated of ["client_id", "scope"]) {
+      const refused = await send([[repeated, "core.note:read"]]);
+      expect(refused.status, repeated).toBe(400);
+      const body = (await refused.json()) as Record<string, unknown>;
+      expect(body.error, repeated).toBe("invalid_request");
+      expect(body.device_code).toBeUndefined();
+    }
+  });
+
   it("is refused 400 invalid_scope when no scopes are named", async () => {
     expect((await ask("core.note:read")).status).toBe(200);
     for (const scope of [undefined, "", "   "]) {
@@ -256,7 +290,7 @@ describe("a device code", () => {
     expect((await flow.poll()).body.error).toBe("authorization_pending");
   });
 
-  it("answers expired_token to a poll of a code past its expiry", async () => {
+  it("answers expired_token to the first poll of a code past its expiry and invalid_grant to the next", async () => {
     const flow = await startDeviceFlow(server!, ["core.note:read"]);
     // The witness: the code is answered on its state before it ages.
     expect((await flow.poll()).body.error).toBe("authorization_pending");
@@ -267,6 +301,10 @@ describe("a device code", () => {
     expect(expired.status).toBe(400);
     expect(expired.body.error).toBe("expired_token");
     expect(expired.body.access_token).toBeUndefined();
+    await waitOut(flow.interval);
+    const ended = await flow.poll();
+    expect(ended.status).toBe(400);
+    expect(ended.body.error).toBe("invalid_grant");
   });
 });
 

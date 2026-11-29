@@ -69216,14 +69216,9 @@
             "name": "prompt",
             "in": "query",
             "required": false,
-            "description": "`login` asks the person to sign in again; `none` returns `login_required` or `consent_required` instead of showing a page.",
+            "description": "Use `login` to ask for a new sign-in, `consent` to ask for approval, or `none` to ask for no page. Separate values with spaces. Combining `none` with another value returns `invalid_request`.",
             "schema": {
-              "type": "string",
-              "enum": [
-                "login",
-                "none",
-                "consent"
-              ]
+              "type": "string"
             }
           },
           {
@@ -69441,7 +69436,7 @@
                   },
                   "scope": {
                     "type": "string",
-                    "description": "Space-separated scopes to ask for. Defaults to the scopes the app registered for."
+                    "description": "Space-separated scopes to ask for. A request that names none is refused with `invalid_scope`."
                   },
                   "max_age": {
                     "type": "string",
@@ -69451,7 +69446,8 @@
                   }
                 },
                 "required": [
-                  "client_id"
+                  "client_id",
+                  "scope"
                 ]
               }
             }
@@ -69522,7 +69518,7 @@
             }
           },
           "400": {
-            "description": "An error in the shape RFC 8628 defines:\n- `invalid_request`: `client_id` is missing.\n- `invalid_scope`: no scope asked for can be granted.\n- `unauthorized_client`: the client isn't registered for the device grant.",
+            "description": "An error in the shape RFC 8628 defines:\n- `invalid_request`: missing `client_id`, invalid `max_age` or a repeated parameter.\n- `invalid_client`: unknown client ID or invalid client metadata.\n- `invalid_scope`: missing or disallowed scope.\n- `unauthorized_client`: the app lacks the device grant.\n- `temporarily_unavailable`: the client's metadata document can't be read right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69532,8 +69528,10 @@
                       "type": "string",
                       "enum": [
                         "invalid_request",
+                        "invalid_client",
                         "invalid_scope",
-                        "unauthorized_client"
+                        "unauthorized_client",
+                        "temporarily_unavailable"
                       ],
                       "description": "The OAuth error code."
                     },
@@ -69558,7 +69556,7 @@
             }
           },
           "401": {
-            "description": "An error in the shape RFC 6749 defines:\n- `invalid_client`: the `client_id` names no client, or the request authenticates the client, which a public client doesn't.",
+            "description": "An error in the shape RFC 6749 defines:\n- `invalid_client`: the request sends an `Authorization` header or a client credential field. Marfa's clients are public.",
             "content": {
               "application/json": {
                 "schema": {
@@ -70095,7 +70093,7 @@
             }
           },
           "400": {
-            "description": "An error in the shape RFC 7009 defines:\n- `invalid_request`: `token` or `client_id` is missing.",
+            "description": "An error in the shape RFC 7009 defines:\n- `invalid_request`: `token` or `client_id` is missing, or a parameter is repeated.",
             "content": {
               "application/json": {
                 "schema": {

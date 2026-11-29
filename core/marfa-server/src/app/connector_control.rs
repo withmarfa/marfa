@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::App;
 use super::access::{Caller, Level, Permission};
 use super::catalog::{self, Snapshot};
-use super::clock::Stamp;
+use super::clock::{Stamp, Unread, readable};
 use super::connector_hosts::{self, Record};
 use super::connectors;
 use super::items;
@@ -460,6 +460,24 @@ pub async fn request_preview(
         preview.to_json()
     })
     .await
+}
+
+pub const PREVIEWS_UNREAD: Unread<'static> = Unread {
+    table: "connector_previews",
+    time: "expires_at",
+    scope: "1",
+};
+
+pub fn remove_expired_previews(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) -> Result<i64> {
+    let removed = tx.execute(
+        &format!(
+            "DELETE FROM connector_previews WHERE id IN ( \
+             SELECT id FROM connector_previews WHERE {} AND expires_at <= ?1 LIMIT ?2)",
+            readable("expires_at")
+        ),
+        params![cutoff, limit],
+    )?;
+    Ok(i64::try_from(removed).unwrap_or(i64::MAX))
 }
 
 /// Removes the plugin's oldest answered preview when it holds `PREVIEW_CAP`, or refuses when all

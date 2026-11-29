@@ -11,7 +11,7 @@ use super::offer::{self, Decision, Offer, Post, Request};
 use super::reprompt;
 use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, narrow, needs_recent_sign_in};
 use super::store::{self, DeviceCode, DeviceStatus};
-use super::token::{Form, credential_refused};
+use super::token::{Form, credential_refused, repeat_refused};
 use super::tokens::{new_device_code, new_user_code, normalize_user_code};
 use super::{Answered, DEVICE_CODE_SECONDS, DEVICE_INTERVAL_SECONDS, MS_PER_SECOND, Problem};
 use crate::app::App;
@@ -42,7 +42,7 @@ pub async fn request(app: &Arc<App>, form: &Form, visit: &Visit) -> Result<Answe
         device_code_lanes(visit.address),
         "Too many device codes requested. Try again later.",
     )?;
-    if let Some(problem) = credential_refused(form) {
+    if let Some(problem) = credential_refused(form).or_else(|| repeat_refused(form)) {
         return Ok(Err(problem));
     }
     let Some(client_id) = form.get("client_id") else {
@@ -204,13 +204,11 @@ fn browser_session(owner: &Caller) -> Result<Session> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotOpen {
     Code(Lookup),
-    /// The code's `max_age` asks for a browser session begun since.
     SignInAgain,
     /// The browser's session ended while the request waited.
     SignedOut,
 }
 
-/// The pending code, if this session began recently enough for `max_age` and `prompt=login`.
 fn pending_for(
     tx: &Connection,
     found: Option<DeviceCode>,
@@ -236,7 +234,6 @@ fn checked_here(found: Option<DeviceCode>, session: &Session) -> Option<DeviceCo
     found.filter(|code| code.checked_by.as_deref() == Some(session.id.as_str()))
 }
 
-/// Whether the check page may ask this session to compare the code.
 pub async fn to_check(
     app: &Arc<App>,
     typed: &str,
@@ -254,7 +251,6 @@ pub async fn to_check(
         .await
 }
 
-/// Records that this browser session saw the code match the device's.
 pub async fn check(
     app: &Arc<App>,
     typed: &str,

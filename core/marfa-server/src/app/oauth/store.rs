@@ -1,4 +1,4 @@
-//! Rows only: a caller reads a row and judges it inside the write that acts on the judgment.
+//! The OAuth tables' SQL. A caller reads a row and judges it inside the write that acts on it.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -25,6 +25,14 @@ fn json_list(text: &str) -> rusqlite::Result<Vec<String>> {
                 Box::new(error),
             )
         })
+}
+
+fn unreadable(column: &str, word: &str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        format!("{column} {word:?} is not one this server writes").into(),
+    )
 }
 
 fn scopes_at(row: &Row<'_>, column: &str) -> rusqlite::Result<ScopeSet> {
@@ -75,11 +83,8 @@ fn client_of(row: &Row<'_>) -> rusqlite::Result<Client> {
     Ok(Client {
         id: row.get("client_id")?,
         registration: Registration {
-            application_type: if kind == AppKind::Native.word() {
-                AppKind::Native
-            } else {
-                AppKind::Web
-            },
+            application_type: AppKind::from_word(&kind)
+                .ok_or_else(|| unreadable("application_type", &kind))?,
             grant_types: grants
                 .iter()
                 .filter_map(|word| GrantType::from_word(word))
@@ -276,7 +281,6 @@ pub fn ask_login_after(
     Ok(())
 }
 
-/// The time a browser session must have begun at or after to authorize the app, if any.
 pub fn login_after(tx: &Connection, client_id: &str, owner_id: &str) -> Result<Option<Stamp>> {
     Ok(consent(tx, client_id, owner_id)?.and_then(|consent| consent.login_after))
 }
@@ -291,7 +295,6 @@ pub fn consent(tx: &Connection, client_id: &str, owner_id: &str) -> Result<Optio
         .optional()?)
 }
 
-/// The one owner's standing consent to the app, if any.
 pub fn standing_consent_of_client(tx: &Connection, client_id: &str) -> Result<Option<Consent>> {
     Ok(tx
         .query_row(
@@ -312,7 +315,6 @@ pub fn consent_by_grant(tx: &Connection, grant_id: &str) -> Result<Option<Consen
         .optional()?)
 }
 
-/// The apps whose standing grant names `type_id` outright in a scope, by client ID.
 pub fn clients_naming_type(tx: &Connection, type_id: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT * FROM oauth_consents WHERE withdrawn_at IS NULL ORDER BY created_at, client_id",
@@ -354,7 +356,6 @@ pub fn standing_consents(tx: &Connection, owner_id: &str) -> Result<Vec<Consent>
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Nothing while the consent is withdrawn.
 pub fn held_scopes(tx: &Connection, client_id: &str, owner_id: &str) -> Result<ScopeSet> {
     Ok(consent(tx, client_id, owner_id)?
         .filter(Consent::stands)
@@ -610,13 +611,15 @@ impl DeviceStatus {
         }
     }
 
-    fn from_word(word: &str) -> DeviceStatus {
-        match word {
-            "approved" => DeviceStatus::Approved,
-            "denied" => DeviceStatus::Denied,
-            "spent" => DeviceStatus::Spent,
-            _ => DeviceStatus::Pending,
-        }
+    fn from_word(word: &str) -> Option<DeviceStatus> {
+        [
+            DeviceStatus::Pending,
+            DeviceStatus::Approved,
+            DeviceStatus::Denied,
+            DeviceStatus::Spent,
+        ]
+        .into_iter()
+        .find(|status| status.word() == word)
     }
 }
 
@@ -646,7 +649,10 @@ fn device_code_of(row: &Row<'_>) -> rusqlite::Result<DeviceCode> {
         client_id: row.get("client_id")?,
         scopes: scopes_at(row, "scopes")?,
         destinations: row.get("destinations")?,
-        status: DeviceStatus::from_word(&row.get::<_, String>("status")?),
+        status: {
+            let word: String = row.get("status")?;
+            DeviceStatus::from_word(&word).ok_or_else(|| unreadable("status", &word))?
+        },
         owner_id: row.get("owner_id")?,
         authenticated_at: row.get("authenticated_at")?,
         signed_in_after: row.get("signed_in_after")?,
@@ -687,7 +693,6 @@ pub fn insert_device_code(tx: &Connection, code: &DeviceCode) -> Result<()> {
 /// Requesting a code takes no credential, so this bounds the whole instance.
 pub const MOST_UNENTERED_DEVICE_CODES: i64 = 1_000;
 
-/// The session that confirmed the code matches the device's, replacing any other.
 pub fn note_device_code_checked(
     tx: &Connection,
     digest: &str,
@@ -701,7 +706,6 @@ pub fn note_device_code_checked(
     Ok(())
 }
 
-/// Moves the codes one session confirmed to the session replacing it in the same browser.
 pub fn carry_device_checks(tx: &Connection, from: &str, to: &str) -> Result<()> {
     tx.execute(
         "UPDATE oauth_device_codes SET checked_by = ?2 WHERE checked_by = ?1",
@@ -969,7 +973,7 @@ pub fn end_outstanding_codes(tx: &Connection, client_id: &str, owner_id: &str) -
     Ok(())
 }
 
-/// Includes a device code still waiting for an answer, which names nobody yet.
+/// A pending device code names no owner, so every one of the client's goes.
 pub fn end_grant_credentials(
     tx: &Connection,
     client_id: &str,
@@ -992,7 +996,6 @@ pub fn end_grant_credentials(
     end_outstanding_codes(tx, client_id, owner_id)
 }
 
-/// Ends every app's sign-in, of every grant, and keeps the grants themselves.
 pub fn end_every_sign_in(tx: &Connection, now: Stamp) -> Result<()> {
     tx.execute("DELETE FROM oauth_access_tokens", [])?;
     tx.execute(

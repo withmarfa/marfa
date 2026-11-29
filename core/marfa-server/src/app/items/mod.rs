@@ -19,7 +19,7 @@ pub mod write;
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::conflict::ItemFields;
 use marfa_rules::{display, names};
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -42,6 +42,19 @@ pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
 };
 pub(crate) use write::settle_late_part;
+
+pub(crate) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {
+    rows::version_of(tx, id)
+}
+
+/// The item's properties as JSON text.
+pub(crate) fn properties_of(tx: &Connection, id: &str) -> Result<Option<String>> {
+    rows::properties_of(tx, id)
+}
+
+pub(crate) fn text_property_of(tx: &Connection, id: &str, name: &str) -> Result<Option<String>> {
+    rows::text_property_of(tx, id, name)
+}
 
 const UNTITLED: &str = "Untitled";
 

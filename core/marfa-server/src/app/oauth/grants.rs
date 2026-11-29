@@ -238,7 +238,6 @@ pub struct Ending {
     pub remove_data: bool,
 }
 
-/// Answers how many of the app's keys it ended.
 pub(crate) fn withdraw(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -270,7 +269,6 @@ pub(crate) fn withdraw(
     Ok(ended)
 }
 
-/// `DELETE /grants/{id}` in the caller's transaction; answers how many keys it ended.
 pub(crate) fn revoke_in(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -297,7 +295,6 @@ pub async fn revoke(app: &Arc<App>, caller: &Caller, id: String, ending: Ending)
     Ok(())
 }
 
-/// The grant's `system.connection` item version, which every change to the grant moves.
 pub(crate) fn item_version(tx: &Connection, consent: &Consent) -> Result<Option<i64>> {
     grant::item_version(tx, &consent.grant_id)
 }
@@ -306,7 +303,6 @@ pub(crate) fn destinations(tx: &Connection, consent: &Consent) -> Result<Vec<Str
     store::approved_destinations(tx, &consent.client_id, &consent.owner_id)
 }
 
-/// The app's token chains that can still be used, which ending the grant ends.
 pub(crate) fn token_chains(tx: &Connection, consent: &Consent) -> Result<usize> {
     let tokens = store::usable_tokens(tx, &consent.client_id, &consent.owner_id)?;
     let chains: std::collections::BTreeSet<&str> =
