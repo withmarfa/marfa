@@ -477,7 +477,6 @@ async fn a_stored_check_result_that_does_not_read_is_refused_until_a_check_finds
     let instance = Instance::start().await;
     instance.point_at(&feed);
     instance.check().await;
-    // A wrong type, and a release cut short: a stored release is whole or the result does not read.
     for stored in [r#"{"version": 7}"#, r#"{"version": "0.0.75"}"#] {
         feed.says(200, feed.release("0.0.75"));
         instance.check().await;

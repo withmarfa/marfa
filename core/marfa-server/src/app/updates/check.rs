@@ -56,7 +56,6 @@ impl Kept {
         }
     }
 
-    /// A stored release, and a stored failure, are each whole or absent.
     fn is_whole(&self) -> bool {
         let both = |a: bool, b: bool| a == b;
         both(self.version.is_some(), self.published_at.is_some())

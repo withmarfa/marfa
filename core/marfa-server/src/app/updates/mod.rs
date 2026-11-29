@@ -110,8 +110,6 @@ impl Updates {
         }
     }
 
-    /// A put-back ends the server so that the old programs start, and says which release it goes
-    /// back to.
     fn after_settle(&self, settled: Settled) {
         if let Settled::PutBack(old) = settled {
             tracing::warn!(
