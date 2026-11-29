@@ -234,7 +234,7 @@ fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Announces the link when the write changes what it shows, or records an expiry or a lapse that time already showed.
+/// The clock can change what GET reports before the worker records it.
 fn changing<T>(
     unit: &Unit<'_, '_>,
     app: &App,
@@ -253,7 +253,6 @@ fn stored_moves(tx: &Transaction<'_>) -> Result<Option<(State, Move)>> {
     Ok(store::read(tx)?.map(|link| (link.state, link.sign_in_move)))
 }
 
-/// Whether the write recorded the expiry of a linking link or the lapse of an authorized move.
 fn recorded_time(before: Option<(State, Move)>, after: Option<(State, Move)>) -> bool {
     let (Some((was, moved)), Some((now, moves))) = (before, after) else {
         return false;

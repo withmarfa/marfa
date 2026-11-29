@@ -160,8 +160,9 @@ stays because that thing is what it checks.
   link ends. `PUT /config` refuses the first, and no door or fault stores the
   second.
   "reports a linked link that lacks the name it shows as failed and
-  unreadable" clears the stored link's name while the server is stopped,
-  because every approval stores one.
+  unreadable" and "refuses a new link while a linked link is unreadable, and
+  lets an unlink end it" clear the stored link's name while the server is
+  stopped, because every approval stores one.
 - `compliance/cloud-connector.test.ts` reads the file the tunnel token is in,
   because the contract is about what the connector's output, arguments,
   environment and files hold, reads the log through the adapter, and copies the server's program
