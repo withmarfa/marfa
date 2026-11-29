@@ -87,6 +87,7 @@ mod tests {
         assert!(looks_like_refresh_token(&refresh));
         assert!(!looks_like_access_token(&refresh));
         assert_eq!(access.len(), "marfa_at_".len() + 64);
+        assert!(!is_secret(&access));
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub(super) fn asks_none(prompt: Option<&str>) -> bool {
     prompt.is_some_and(|prompt| prompt.split(' ').any(|word| word == NONE))
 }
 
-/// OpenID Connect Core section 3.1.2.1: `none` stands alone, even against itself.
+/// OpenID Connect Core section 3.1.2.1 forbids combining `none` with other values.
 pub(super) fn none_with_another(prompt: Option<&str>) -> bool {
     prompt.is_some_and(|prompt| {
         let words: Vec<&str> = prompt.split(' ').filter(|word| !word.is_empty()).collect();
