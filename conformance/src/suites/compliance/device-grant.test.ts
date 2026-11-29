@@ -256,17 +256,20 @@ describe("a device code", () => {
     expect((await flow.poll()).body.error).toBe("authorization_pending");
   });
 
-  it("answers expired_token to a poll of a code past its expiry", async () => {
+  it("answers expired_token to every poll of a code past its expiry", async () => {
     const flow = await startDeviceFlow(server!, ["core.note:read"]);
     // The witness: the code is answered on its state before it ages.
     expect((await flow.poll()).body.error).toBe("authorization_pending");
     // Past the ten minutes the code lives.
     await server!.advanceClock(11 * 60_000);
     await waitOut(flow.interval);
-    const expired = await flow.poll();
-    expect(expired.status).toBe(400);
-    expect(expired.body.error).toBe("expired_token");
-    expect(expired.body.access_token).toBeUndefined();
+    for (let poll = 0; poll < 2; poll += 1) {
+      const expired = await flow.poll();
+      expect(expired.status).toBe(400);
+      expect(expired.body.error).toBe("expired_token");
+      expect(expired.body.access_token).toBeUndefined();
+      await waitOut(flow.interval);
+    }
   });
 });
 

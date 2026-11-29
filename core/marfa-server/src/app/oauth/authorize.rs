@@ -33,7 +33,8 @@ pub const REQUEST_PATH: &str = "/oauth/authorize";
 const NO_DESTINATION: &str = "/auth/error?error=invalid_redirect";
 const NO_CLIENT: &str = "/auth/error?error=invalid_client";
 
-/// `path` is read by the rule every `return_to` is, since a link's own is outside its signature.
+/// A link's own `return_to` is outside its signature, so `path` meets the check every other
+/// `return_to` does.
 pub fn sign_in_then(app: &App, path: &str) -> String {
     let origin = app.addresses().sign_in().origin().to_string();
     through_sign_in(&kept(path, &origin))
@@ -303,6 +304,12 @@ fn refused_shape(asked: &Asked, client: &Client, pairs: &[(String, String)]) -> 
         return Some(Problem::new(
             "invalid_request",
             "A PKCE S256 challenge is required.",
+        ));
+    }
+    if reprompt::none_with_another(only(pairs, "prompt")) {
+        return Some(Problem::new(
+            "invalid_request",
+            "The prompt none is not combined with another value.",
         ));
     }
     only(pairs, "max_age")

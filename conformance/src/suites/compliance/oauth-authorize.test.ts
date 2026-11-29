@@ -330,6 +330,25 @@ describe("prompt=none", () => {
     expect(sent?.searchParams.get("state")).toBe("signed-in-fixture");
   });
 
+  it("refuses prompt=none combined with another value at the redirect URI as invalid_request", async () => {
+    const app = await registerApp(server, NOTES);
+    await codeFor(server, origin, cookie, app, NOTES);
+    // The witness: with a standing consent, prompt=none alone is answered with a code.
+    const alone = await landing(
+      authorizeQuery(app.clientId, NOTES, pkce(), { prompt: "none" }),
+    );
+    expect(alone?.searchParams.get("code")).toBeTruthy();
+    for (const prompt of ["none login", "login none", "none consent"]) {
+      const sent = await landing(
+        authorizeQuery(app.clientId, NOTES, pkce(), { prompt }),
+      );
+      expect(sent?.href.startsWith(CALLBACK), String(sent)).toBe(true);
+      expect(sent?.searchParams.get("error"), prompt).toBe("invalid_request");
+      expect(sent?.searchParams.get("code"), prompt).toBeNull();
+      expect(sent?.searchParams.get("state")).toBe("signed-in-fixture");
+    }
+  });
+
   it("answers a request a standing consent covers with a code", async () => {
     const app = await registerApp(server, NOTES);
     await codeFor(server, origin, cookie, app, NOTES);

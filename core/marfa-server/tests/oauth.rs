@@ -3006,7 +3006,7 @@ async fn registrations_from_one_address_stop_at_their_limit() {
 }
 
 #[tokio::test]
-async fn an_expired_device_code_answers_its_poll_then_goes() {
+async fn an_expired_device_code_answers_every_poll_for_ten_minutes_then_goes() {
     let instance = Instance::signed_in().await;
     let app = &instance.app;
     commit_unpublished(app, "unapproved_app_retention_hours", "0").await;
@@ -3018,18 +3018,106 @@ async fn an_expired_device_code_answers_its_poll_then_goes() {
     app.clock.advance(11 * 60_000).unwrap();
     cleaned(app).await;
     assert_eq!(instance.count(codes).await, 2);
-    let expired = instance.poll(&client, &device_code).await;
-    refused_as(&expired, "expired_token");
-    assert_eq!(instance.count(codes).await, 1);
-    refused_as(&instance.poll(&client, &device_code).await, "invalid_grant");
+    for _ in 0..2 {
+        let expired = instance.poll(&client, &device_code).await;
+        refused_as(&expired, "expired_token");
+        assert_eq!(instance.count(codes).await, 2);
+    }
 
     app.clock.advance(8 * 60_000).unwrap();
     cleaned(app).await;
-    assert_eq!(instance.count(codes).await, 1);
+    assert_eq!(instance.count(codes).await, 2);
+    refused_as(&instance.poll(&client, &device_code).await, "expired_token");
     app.clock.advance(2 * 60_000).unwrap();
     cleaned(app).await;
     assert_eq!(instance.count(codes).await, 0);
+    refused_as(&instance.poll(&client, &device_code).await, "invalid_grant");
     refused_as(&instance.poll(&client, &left_alone).await, "invalid_grant");
+}
+
+#[tokio::test]
+async fn a_repeated_parameter_is_refused_at_the_device_request_and_at_revoke() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register_device(OFFLINE_NOTES).await;
+    let twice = [
+        ("client_id", client.as_str()),
+        ("client_id", client.as_str()),
+        ("scope", NOTES),
+    ];
+    let reply = instance
+        .send(post_form("/oauth/device-authorization", None, &twice))
+        .await;
+    refused_as(&reply, "invalid_request");
+    let codes = "SELECT count(*) FROM oauth_device_codes";
+    assert_eq!(instance.count(codes).await, 0);
+    instance.device_requested(&client, NOTES).await;
+    assert_eq!(instance.count(codes).await, 1);
+
+    let holder = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&holder, OFFLINE_NOTES).await;
+    let refresh = text_at(&issued, "refresh_token");
+    let fields = [
+        ("client_id", holder.as_str()),
+        ("token", refresh),
+        ("token", refresh),
+    ];
+    let reply = instance
+        .send(post_form("/oauth/revoke", None, &fields))
+        .await;
+    refused_as(&reply, "invalid_request");
+    assert_eq!(instance.count(WITHDRAWN).await, 0);
+    instance.revoke(&holder, refresh).await;
+    assert_eq!(instance.count(WITHDRAWN).await, 1);
+}
+
+#[tokio::test]
+async fn a_prompt_of_none_with_another_value_is_refused_to_the_app() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(NOTES).await;
+    for prompt in ["none login", "login none", "none consent"] {
+        for cookie in [Some(instance.cookie.as_str()), None] {
+            let reply = instance.asks_a_new_sign_in(&client, prompt, cookie).await;
+            sent_to_the_app(&reply, "invalid_request");
+        }
+    }
+    let reply = instance.asks_a_new_sign_in(&client, "none", None).await;
+    sent_to_the_app(&reply, "login_required");
+    let reply = instance
+        .asks_a_new_sign_in(&client, "none", Some(&instance.cookie))
+        .await;
+    sent_to_the_app(&reply, "consent_required");
+}
+
+#[tokio::test]
+async fn a_stored_device_status_or_application_type_that_does_not_read_is_refused() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register_device(NOTES).await;
+    let device_code = instance.device_requested(&client, NOTES).await;
+    let witness = instance.poll(&client, &device_code).await;
+    refused_as(&witness, "authorization_pending");
+    instance.app.clock.advance(60_000).unwrap();
+
+    instance.stage("PRAGMA ignore_check_constraints = ON").await;
+    instance
+        .stage("UPDATE oauth_device_codes SET status = 'odd'")
+        .await;
+    let polled = instance.poll(&client, &device_code).await;
+    assert!(polled.status.is_server_error(), "{}", polled.text);
+
+    instance
+        .stage("UPDATE oauth_clients SET application_type = 'odd'")
+        .await;
+    instance
+        .stage("PRAGMA ignore_check_constraints = OFF")
+        .await;
+    let asked = instance
+        .send(post_form(
+            "/oauth/device-authorization",
+            None,
+            &[("client_id", client.as_str()), ("scope", NOTES)],
+        ))
+        .await;
+    assert!(asked.status.is_server_error(), "{}", asked.text);
 }
 
 #[tokio::test]

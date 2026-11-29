@@ -4,7 +4,6 @@ use std::net::IpAddr;
 
 use url::{Host, Url};
 
-/// A registration's `application_type`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppKind {
     Web,
@@ -17,6 +16,12 @@ impl AppKind {
             AppKind::Web => "web",
             AppKind::Native => "native",
         }
+    }
+
+    pub fn from_word(word: &str) -> Option<AppKind> {
+        [AppKind::Web, AppKind::Native]
+            .into_iter()
+            .find(|kind| kind.word() == word)
     }
 }
 

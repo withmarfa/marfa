@@ -1982,6 +1982,14 @@ Where the redirect URI is a web address off the loopback, if an authorization re
 
 **Tests:** `compliance/oauth-authorize.test.ts › sends a refusal from nobody signed in to the error page for a web app the person approved, and to its redirect URI once they are signed in`.
 
+### `keys-and-oauth/prompt-none-alone`
+
+Where the redirect URI is on the loopback or in a private-use scheme, if an authorization request names `prompt` with `none` and another value, then the server MUST send the browser to the redirect URI with `error=invalid_request`, the request's `state` and no code.
+
+**Reason:** OpenID Connect Core section 3.1.2.1 forbids `none` with any other value, since `none` asks for no page and the other values ask for one.
+
+**Tests:** `compliance/oauth-authorize.test.ts › refuses prompt=none combined with another value at the redirect URI as invalid_request`.
+
 ### `keys-and-oauth/prompt-none-consent`
 
 Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if a signed-in person's authorization request naming `prompt=none` names a scope no standing consent covers, then the server MUST send the browser to the redirect URI with `error=consent_required` and the request's `state`.
@@ -3404,9 +3412,11 @@ Where a device code names a scope other than `offline_access` that the app's sta
 
 ### `keys-and-oauth/device-expired`
 
-When a client polls with a device code that expired less than ten minutes before, the server MUST answer `400 expired_token`.
+When a client polls with a device code that expired less than ten minutes before, the server MUST answer `400 expired_token`, to every such poll.
 
-**Tests:** `compliance/device-grant.test.ts › answers expired_token to a poll of a code past its expiry`.
+**Reason:** A client that polls again after its first `expired_token` is told the same until the server removes the code, as `keys-and-oauth/device-code-removed` states.
+
+**Tests:** `compliance/device-grant.test.ts › answers expired_token to every poll of a code past its expiry`.
 
 ### `keys-and-oauth/device-code-removed`
 

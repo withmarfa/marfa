@@ -40698,7 +40698,7 @@ export interface operations {
                 state?: string;
                 /** @description The resource the token is for (RFC 8707), such as the MCP endpoint's URL. */
                 resource?: string;
-                /** @description `login` asks the person to sign in again; `none` returns `login_required` or `consent_required` instead of showing a page. */
+                /** @description `login` asks the person to sign in again; `none` returns `login_required` or `consent_required` instead of showing a page. Separate values with a space, except that `none` stands alone: a request that names `none` with another value is refused with `invalid_request`. */
                 prompt?: "login" | "none" | "consent";
                 /**
                  * @description How many seconds ago the person may have signed in. If they signed in longer ago, Marfa asks them to sign in again before it answers, as `401 insufficient_user_authentication` asks; `0` always asks.
@@ -40829,7 +40829,7 @@ export interface operations {
                      * @example 01a10127-d974-7c54-8cc4-5c5581d45c4c
                      */
                     client_id: string;
-                    /** @description Space-separated scopes to ask for. Defaults to the scopes the app registered for. */
+                    /** @description Space-separated scopes to ask for. A request that names none is refused with `invalid_scope`. */
                     scope?: string;
                     /**
                      * @description Seconds since the owner last signed in that the approval accepts. An older browser session is asked to sign in again before it approves. `0` asks for a sign-in after this request.
@@ -40885,9 +40885,11 @@ export interface operations {
             };
             /**
              * @description An error in the shape RFC 8628 defines:
-             *     - `invalid_request`: `client_id` is missing.
-             *     - `invalid_scope`: no scope asked for can be granted.
+             *     - `invalid_request`: `client_id` is missing, `max_age` is not a whole number of seconds, or a parameter is repeated.
+             *     - `invalid_client`: the `client_id` is not a URL and names no client.
+             *     - `invalid_scope`: no scope is named, or none of those named can be granted.
              *     - `unauthorized_client`: the client isn't registered for the device grant.
+             *     - `temporarily_unavailable`: the client's metadata document cannot be read just now.
              */
             400: {
                 headers: {
@@ -40901,7 +40903,7 @@ export interface operations {
                          * @description The OAuth error code.
                          * @enum {string}
                          */
-                        error: "invalid_request" | "invalid_scope" | "unauthorized_client";
+                        error: "invalid_request" | "invalid_client" | "invalid_scope" | "unauthorized_client" | "temporarily_unavailable";
                         /** @description A description of the error for a person to read. */
                         error_description?: string;
                     };
@@ -40909,7 +40911,7 @@ export interface operations {
             };
             /**
              * @description An error in the shape RFC 6749 defines:
-             *     - `invalid_client`: the `client_id` names no client, or the request authenticates the client, which a public client doesn't.
+             *     - `invalid_client`: the request authenticates the client, which a public client doesn't.
              */
             401: {
                 headers: {
@@ -41231,7 +41233,7 @@ export interface operations {
             };
             /**
              * @description An error in the shape RFC 7009 defines:
-             *     - `invalid_request`: `token` or `client_id` is missing.
+             *     - `invalid_request`: `token` or `client_id` is missing, or a parameter is repeated.
              */
             400: {
                 headers: {

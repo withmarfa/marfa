@@ -23,6 +23,12 @@ pub(super) fn asks_none(prompt: Option<&str>) -> bool {
     prompt.is_some_and(|prompt| prompt.split(' ').any(|word| word == NONE))
 }
 
+/// OpenID Connect Core section 3.1.2.1: `none` is not combined with another value.
+pub(super) fn none_with_another(prompt: Option<&str>) -> bool {
+    prompt
+        .is_some_and(|prompt| asks_none(Some(prompt)) && prompt.split(' ').any(|word| word != NONE))
+}
+
 pub(super) fn with_login(prompt: Option<&str>) -> String {
     match prompt {
         Some(prompt) if asks_login(Some(prompt)) => prompt.to_string(),
@@ -53,7 +59,6 @@ pub(super) fn signed_in_too_long_ago(
         .is_none_or(|session| !(0..=limit).contains(&now.saturating_sub(session.created_at.ms())))
 }
 
-/// Whether the app's consent asks for a browser session begun after this one.
 pub(super) async fn began_before_asked(
     app: &App,
     client_id: &str,
@@ -68,7 +73,6 @@ pub(super) async fn began_before_asked(
         .await
 }
 
-/// Whether the app's consent asks for a browser session begun after `session`.
 pub(super) fn before_asked(tx: &Connection, client_id: &str, session: &Session) -> Result<bool> {
     Ok(store::login_after(tx, client_id, &session.owner_id)?
         .is_some_and(|after| session.created_at.ms() < after.ms()))
