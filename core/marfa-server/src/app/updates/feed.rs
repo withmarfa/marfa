@@ -99,7 +99,6 @@ impl Feed {
         self.stand_in.is_some()
     }
 
-    /// The origin a release's files are fetched from.
     pub fn downloads(&self) -> String {
         self.stand_in
             .as_ref()

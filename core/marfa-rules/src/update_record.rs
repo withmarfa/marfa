@@ -53,8 +53,7 @@ pub struct Pending {
     pub schema: Option<u32>,
     pub starts: u32,
     pub programs: PathBuf,
-    /// Tells this swap from an earlier one to the same release. A record kept by a release
-    /// that wrote none reads as `None`.
+    /// Tells this swap from an earlier one to the same release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<String>,
     /// Why the time limit last ended a start of the new release, for the reason of a put-back.
@@ -301,7 +300,6 @@ pub fn put_back(programs: &Path, marfa_replaced: bool) -> io::Result<()> {
     sync_folder(programs)
 }
 
-/// What a program said and how it ended.
 #[derive(Debug)]
 pub struct Ran {
     pub status: ExitStatus,
