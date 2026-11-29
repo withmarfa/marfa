@@ -3086,6 +3086,36 @@ async fn a_prompt_of_none_with_another_value_is_refused_to_the_app() {
 }
 
 #[tokio::test]
+async fn prompt_words_are_read_the_same_way_wherever_they_matter() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(NOTES).await;
+    let cookie = Some(instance.cookie.as_str());
+    for prompt in [" none", "none "] {
+        let reply = instance.asks_a_new_sign_in(&client, prompt, None).await;
+        sent_to_the_app(&reply, "login_required");
+        let reply = instance.asks_a_new_sign_in(&client, prompt, cookie).await;
+        sent_to_the_app(&reply, "consent_required");
+    }
+    instance.tokens(&client, NOTES).await;
+    for prompt in ["login  consent", "consent login", " login consent "] {
+        let asked = instance.asks_a_new_sign_in(&client, prompt, cookie).await;
+        let back = way_back(&asked);
+        let fresh = instance.sign_in_again().await;
+        let returned = instance.send(get(&back, Some(&fresh))).await;
+        assert!(code_in(&returned).is_none(), "{prompt}");
+        assert_eq!(returned.location().unwrap().path(), "/auth/consent");
+    }
+    let asked = instance
+        .asks_a_new_sign_in(&client, "  consent", cookie)
+        .await;
+    assert_eq!(asked.location().unwrap().path(), "/auth/consent");
+    let asked = instance.asks_a_new_sign_in(&client, "bogus", cookie).await;
+    assert!(code_in(&asked).is_some(), "{:?}", asked.location());
+    let asked = instance.asks_a_new_sign_in(&client, "bogus", None).await;
+    assert_eq!(asked.location().unwrap().path(), "/auth/sign-in");
+}
+
+#[tokio::test]
 async fn a_stored_device_status_or_application_type_that_does_not_read_is_refused() {
     let instance = Instance::signed_in().await;
     let client = instance.register_device(NOTES).await;

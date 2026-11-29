@@ -11,31 +11,62 @@ use crate::app::refusal::Result;
 
 const LOGIN: &str = "login";
 const NONE: &str = "none";
+const CONSENT: &str = "consent";
 const PROMPT: &str = "prompt";
 const LOGIN_AFTER: &str = "login_after";
 const LOGIN_FROM: &str = "login_from";
 
-pub(super) fn asks_login(prompt: Option<&str>) -> bool {
-    prompt.is_some_and(|prompt| prompt.split(' ').any(|word| word == LOGIN))
-}
+/// The words of a `prompt` parameter: split on ASCII whitespace, empty words dropped.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Prompt(Vec<String>);
 
-pub(super) fn asks_none(prompt: Option<&str>) -> bool {
-    prompt.is_some_and(|prompt| prompt.split(' ').any(|word| word == NONE))
-}
+impl Prompt {
+    pub(super) fn parse(text: Option<&str>) -> Self {
+        let words = text.unwrap_or_default().split_ascii_whitespace();
+        Self(words.map(str::to_string).collect())
+    }
 
-/// OpenID Connect Core section 3.1.2.1 forbids combining `none` with other values.
-pub(super) fn none_with_another(prompt: Option<&str>) -> bool {
-    prompt.is_some_and(|prompt| {
-        let words: Vec<&str> = prompt.split(' ').filter(|word| !word.is_empty()).collect();
-        words.contains(&NONE) && words.len() > 1
-    })
-}
+    fn has(&self, wanted: &str) -> bool {
+        self.0.iter().any(|word| word == wanted)
+    }
 
-pub(super) fn with_login(prompt: Option<&str>) -> String {
-    match prompt {
-        Some(prompt) if asks_login(Some(prompt)) => prompt.to_string(),
-        Some(prompt) => format!("{prompt} {LOGIN}"),
-        None => LOGIN.to_string(),
+    pub(super) fn asks_login(&self) -> bool {
+        self.has(LOGIN)
+    }
+
+    pub(super) fn asks_none(&self) -> bool {
+        self.has(NONE)
+    }
+
+    pub(super) fn asks_consent(&self) -> bool {
+        self.has(CONSENT)
+    }
+
+    /// OpenID Connect Core section 3.1.2.1 forbids combining `none` with other values.
+    pub(super) fn none_with_another(&self) -> bool {
+        self.asks_none() && self.0.len() > 1
+    }
+
+    pub(super) fn with_login(&self) -> String {
+        if self.asks_login() {
+            return self.0.join(" ");
+        }
+        self.0
+            .iter()
+            .map(String::as_str)
+            .chain([LOGIN])
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub(super) fn without_login(&self) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|word| *word != LOGIN)
+                .cloned()
+                .collect(),
+        )
     }
 }
 
@@ -91,11 +122,6 @@ pub(super) fn later(one: Option<Stamp>, other: Option<Stamp>) -> Option<Stamp> {
 /// A session dated after now is not recent.
 pub(super) fn began_since(session: &Session, after: Option<Stamp>, now: Stamp) -> bool {
     after.is_none_or(|after| (after.ms()..=now.ms()).contains(&session.created_at.ms()))
-}
-
-pub(super) fn without_login(prompt: Option<&str>) -> Option<String> {
-    let rest: Vec<&str> = prompt?.split(' ').filter(|word| *word != LOGIN).collect();
-    (!rest.is_empty()).then(|| rest.join(" "))
 }
 
 /// The ID covers a sign-in within the same millisecond as the request; the time covers

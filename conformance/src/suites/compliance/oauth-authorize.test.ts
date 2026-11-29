@@ -353,6 +353,12 @@ describe("prompt=none", () => {
       authorizeQuery(app.clientId, NOTES, pkce(), { prompt: "none" }),
     );
     expect(alone?.searchParams.get("code")).toBeTruthy();
+    for (const prompt of [" none", "none "]) {
+      const padded = await landing(
+        authorizeQuery(app.clientId, NOTES, pkce(), { prompt }),
+      );
+      expect(padded?.searchParams.get("code"), prompt).toBeTruthy();
+    }
     for (const prompt of [
       "none login",
       "login none",
