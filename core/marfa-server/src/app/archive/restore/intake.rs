@@ -19,7 +19,7 @@ use crate::app::blobs::Hash;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
 use crate::app::catalog::{Catalog, Origin};
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::{edge_types, plugins, sources, stored, types};
+use crate::app::{plugins, sources, stored, types};
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::validation(message.into())
@@ -34,7 +34,7 @@ fn damaged_schema(message: impl Into<String>) -> Refusal {
 }
 
 /// The 128 bits of an id in its lowercase hyphenated form; the row checks refuse every other.
-fn bits(id: &str) -> Option<u128> {
+pub(super) fn bits(id: &str) -> Option<u128> {
     uuid::Uuid::parse_str(id)
         .ok()
         .filter(|held| held.hyphenated().to_string() == id)
@@ -106,7 +106,6 @@ pub struct Manifest {
     pub instance_id: Option<String>,
     /// The stored values the writer left out because they did not read.
     pub unreadable: Vec<String>,
-    /// The archive version it names.
     pub version: u64,
 }
 
@@ -277,7 +276,6 @@ struct Rows {
     last_row: Option<checks::RowKey>,
     /// The item line and version of the last version line read, which the next must come after.
     last_version: Option<(usize, i64)>,
-    /// The archive version the manifest names.
     version: u64,
     plugin_names: HashSet<String>,
     connector_setting_names: HashSet<(String, String)>,
@@ -765,7 +763,7 @@ impl Rows {
                 }
                 registrations.vendors.push(binding);
             }
-            _ => {
+            "connector_agreement" => {
                 let held = body.get("source").is_some_and(Value::is_string)
                     && body.get("item_id").is_some_and(Value::is_string)
                     && body.get("waiting").is_some_and(Value::is_boolean)
@@ -776,23 +774,22 @@ impl Rows {
                     )));
                 }
             }
+            other => {
+                return Err(Refusal::internal(&format!(
+                    "an archive line kind {other} has no reader"
+                )));
+            }
         }
         Ok(())
     }
 
     /// The catalog rows are judged against: the instance's, with the archive's registrations.
     fn begin_rows(&mut self) -> Result<()> {
-        let types = types::write::plan_restored(&self.committed, &self.registrations.types)?;
-        let edges = edge_types::plan_restored(&self.committed, &self.registrations.edge_types)?;
-        let conflicting: Vec<String> = types
-            .conflicts
-            .iter()
-            .chain(&edges.conflicts)
-            .cloned()
-            .collect();
-        if !conflicting.is_empty() {
-            return Err(super::conflicting(conflicting));
-        }
+        let (types, edges) = super::plan_registered(
+            &self.committed,
+            &self.registrations.types,
+            &self.registrations.edge_types,
+        )?;
         let catalog = self
             .committed
             .with_registered(&types.rows(), &edges.rows())?;
@@ -1013,7 +1010,7 @@ enum Entry {
     },
     Blob {
         name: String,
-        hash: Option<Hash>,
+        hash: Hash,
         mime_type: String,
         arriving: Box<Arriving>,
     },
@@ -1185,7 +1182,7 @@ impl Intake {
                 (Some(hash), Some(mime_type)) => {
                     self.entry = Entry::Blob {
                         name: name.clone(),
-                        hash: Some(hash),
+                        hash,
                         mime_type,
                         arriving: Box::new(self.spool.stage()?),
                     };
@@ -1275,7 +1272,7 @@ impl Intake {
                 arriving,
             } => {
                 let sealed = arriving.seal()?;
-                if Some(&sealed.hash) == hash.as_ref() {
+                if sealed.hash == hash {
                     self.carried.push((sealed, mime_type));
                 } else {
                     tracing::warn!(entry = %name, "An archive's blob entry does not hash to its name");
@@ -1429,7 +1426,7 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
         .with_detail("entry", MANIFEST)
         .with_detail("version", version)
         .with_detail("written_by", written_by)),
-        Some(version @ 1..=VERSION) => first(&held, version),
+        Some(version @ 1..=VERSION) => manifest_fields(&held, version),
         _ => Err(invalid(format!(
             "{MANIFEST} is missing or mistypes version, a whole number from 1 to {VERSION}."
         ))
@@ -1441,8 +1438,7 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
     }
 }
 
-/// Version 1 predates the plugin and vendor counts, and versions 1 and 2 the connector settings count.
-fn first(held: &Map<String, Value>, version: u64) -> Result<Manifest> {
+fn manifest_fields(held: &Map<String, Value>, version: u64) -> Result<Manifest> {
     let mut errors = Vec::new();
     let mut wrong =
         |path: String, message: &str| errors.push(json!({ "path": path, "message": message }));

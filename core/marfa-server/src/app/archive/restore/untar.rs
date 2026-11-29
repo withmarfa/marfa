@@ -27,7 +27,6 @@ enum State {
     Closed,
 }
 
-/// A body that is not a tar.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotTar;
 
@@ -82,7 +81,6 @@ impl Default for Reader {
 }
 
 impl Reader {
-    /// Whether the archive's closing blocks have been read.
     pub fn closed(&self) -> bool {
         matches!(self.state, State::Closed)
     }

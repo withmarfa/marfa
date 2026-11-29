@@ -419,7 +419,8 @@ impl App {
         Ok((body, created))
     }
 
-    /// Reads a row-only backup from one snapshot; nothing is stored until its lost files are known.
+    /// Reads a backup, an archive without file bytes, from one snapshot; nothing is stored until
+    /// its lost files are known.
     /// A run of tables whose mark is a key of `reuse` takes that part without reading its rows.
     pub async fn backup_archive(
         self: &Arc<App>,
