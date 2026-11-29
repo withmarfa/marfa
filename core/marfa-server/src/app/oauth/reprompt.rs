@@ -18,10 +18,10 @@ const LOGIN_FROM: &str = "login_from";
 
 /// The words of a `prompt` parameter: split on ASCII whitespace, empty words dropped.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Prompt(Vec<String>);
+pub struct Prompt(Vec<String>);
 
 impl Prompt {
-    pub(super) fn parse(text: Option<&str>) -> Self {
+    pub fn parse(text: Option<&str>) -> Self {
         let words = text.unwrap_or_default().split_ascii_whitespace();
         Self(words.map(str::to_string).collect())
     }
@@ -30,7 +30,7 @@ impl Prompt {
         self.0.iter().any(|word| word == wanted)
     }
 
-    pub(super) fn asks_login(&self) -> bool {
+    pub fn asks_login(&self) -> bool {
         self.has(LOGIN)
     }
 

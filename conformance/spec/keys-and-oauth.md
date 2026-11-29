@@ -1984,7 +1984,7 @@ Where the redirect URI is a web address off the loopback, if an authorization re
 
 ### `keys-and-oauth/prompt-none-alone`
 
-Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if an authorization request that no other invalid field refuses first names `prompt` as more than one word, split on whitespace, one of them `none`, even when every word is `none`, then the server MUST send the browser to the redirect URI with `error=invalid_request`, the request's `state` and no code.
+Where the redirect URI is on the loopback or in a private-use scheme, or a signed-in person's standing consent to the app covers it, if an authorization request that no other invalid field refuses first names `prompt` as more than one word, split on ASCII whitespace, one of them `none`, even when every word is `none`, then the server MUST send the browser to the redirect URI with `error=invalid_request`, the request's `state` and no code.
 
 **Reason:** OpenID Connect Core section 3.1.2.1 forbids combining `none` with another value. The server checks for this combination after resolving the client, validating the redirect URI, and checking the resource, response type, grant type, and PKCE challenge.
 
@@ -3420,7 +3420,7 @@ When a client polls with a device code that the server still holds, that is not 
 
 ### `keys-and-oauth/repeated-parameter`
 
-When a request to `/oauth/authorize`, `/oauth/device-authorization`, `/oauth/token` or `/oauth/revoke` repeats a parameter other than `resource`, the server MUST answer `400 invalid_request` before acting on the request, except that at the token endpoint an unknown client is answered `401 invalid_client` and an invalid `resource` `400 invalid_target` first, and at the device request and the revocation endpoint a refused credential is answered first.
+When a request to `/oauth/authorize`, `/oauth/device-authorization`, `/oauth/token` or `/oauth/revoke` repeats a parameter other than `resource`, the server MUST answer `400 invalid_request` before acting on the request, unless an earlier check of the request already refuses it.
 
 **Reason:** OAuth reports repeated parameters as `invalid_request` (RFC 6749 section 5.2 and RFC 7009 section 2.2.1). RFC 8707 section 2 permits multiple `resource` parameters on authorization and token requests, and `keys-and-oauth/resource-one-value` sets Marfa's limit at the token endpoint.
 

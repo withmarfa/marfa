@@ -1096,6 +1096,29 @@ async fn a_return_to_beside_a_link_never_leaves_this_server() {
 }
 
 #[tokio::test]
+async fn the_sign_in_page_asks_again_for_a_prompt_login_however_it_is_spaced() {
+    let instance = Instance::signed_in().await;
+    let cookie = Some(instance.cookie.as_str());
+    let signed_in = instance.send(get("/auth/sign-in", cookie)).await;
+    assert!(
+        signed_in.text.contains("Signed in as"),
+        "{}",
+        signed_in.text
+    );
+    for prompt in ["login", "%20login", "consent%20login", "login%20"] {
+        let page = instance
+            .send(get(&format!("/auth/sign-in?prompt={prompt}"), cookie))
+            .await;
+        assert_eq!(page.status, StatusCode::OK, "{prompt}");
+        assert!(
+            !page.text.contains("Signed in as"),
+            "{prompt}: {}",
+            page.text
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_page_the_cors_origins_setting_names_is_answered_and_no_other() {
     let instance = Instance::signed_in().await;
     let named = "https://named.example";

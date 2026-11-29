@@ -305,7 +305,7 @@ fn refused_shape(asked: &Asked, client: &Client, pairs: &[(String, String)]) -> 
             "A PKCE S256 challenge is required.",
         ));
     }
-    if Prompt::parse(only(pairs, "prompt")).none_with_another() {
+    if asked.prompt.none_with_another() {
         return Some(Problem::new(
             "invalid_request",
             "The prompt none is not combined with another value.",

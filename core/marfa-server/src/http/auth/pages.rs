@@ -17,6 +17,7 @@ use crate::app::auth::return_to::{HOME, encoded, kept};
 use crate::app::oauth::authorize::app_named;
 use crate::app::oauth::device::CHECK_PATH;
 use crate::app::oauth::redirect::shown_destination;
+use crate::app::oauth::reprompt::Prompt;
 use crate::app::oauth::signed_link::{self, Verified};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::http::answer::{Answer, Page as RefusalMark, asks_for_html, refusal_answer};
@@ -108,7 +109,7 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: bool) -> Result<
         };
         return Ok(pages::setup_code(&view)?.into_response());
     }
-    if field("prompt") != Some("login") && sent.is_none() {
+    if !Prompt::parse(field("prompt")).asks_login() && sent.is_none() {
         let caller = browser_owner(parts, app).await?;
         if caller.as_ref().and_then(Caller::session).is_some()
             && let Some(found) = owner::find(app).await?
