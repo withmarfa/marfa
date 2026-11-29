@@ -79,6 +79,8 @@ pub struct Job {
     wakes_on_files: bool,
     /// Whether the job runs with no record while writes fail; only for one that reads only.
     unclaimed: bool,
+    /// Whether a run that does not succeed leaves the result of the run before it.
+    keeps_result: bool,
     run: Body,
 }
 
@@ -132,12 +134,18 @@ impl Job {
             deletes: false,
             wakes_on_files: false,
             unclaimed: false,
+            keeps_result: false,
             run,
         }
     }
 
     const fn switched_by(mut self, switch: fn(&App) -> bool) -> Job {
         self.switch = Some(switch);
+        self
+    }
+
+    const fn keeping_result(mut self) -> Job {
+        self.keeps_result = true;
         self
     }
 
@@ -515,6 +523,14 @@ pub fn last_run(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<Las
                 .last_result
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
         }))
+}
+
+/// The result `name`'s last run stored, as text.
+pub fn last_result(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<String>> {
+    Ok(schedule::rows(tx)?
+        .into_iter()
+        .find(|row| row.name == name)
+        .and_then(|row| row.last_result))
 }
 
 /// Every job whose last run failed, read in one snapshot.

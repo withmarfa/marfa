@@ -11,7 +11,6 @@ pub use marfa_rules::update_record::{
 
 use crate::settings::DatabasePath;
 
-/// The programs a release carries.
 pub const PROGRAMS: [&str; 2] = [SERVER, MARFA];
 
 /// Cloudflare's tunnel connector, in the archive of a release that carries one; it has its own release.
@@ -41,8 +40,8 @@ pub enum Settled {
     /// No update of this release waits to settle.
     Nothing,
     Succeeded,
-    /// The old programs are back, and the server ends so that they start.
-    PutBack,
+    /// The old programs, of the release named, are back, and the server ends so that they start.
+    PutBack(String),
     Failed,
 }
 
@@ -98,7 +97,9 @@ pub fn settle(
             .collect::<Vec<_>>()
             .join(" and "),
     };
-    let marfa_reports_new = said[1].1.as_deref() == Some(format!("{MARFA} {to}").as_str());
+    let marfa_reports_new = said.iter().any(|(name, said)| {
+        *name == MARFA && said.as_deref() == Some(format!("{MARFA} {to}").as_str())
+    });
     // With the record kept, the old `marfa` goes on starting the new server.
     let keep_old_marfa = || match marfa_moved && !marfa_reports_new {
         true => match fs::rename(previous_of(programs, MARFA), programs.join(MARFA))
@@ -156,7 +157,7 @@ pub fn settle(
                 )),
                 attempt,
             );
-            Settled::PutBack
+            Settled::PutBack(from.clone())
         }
         Err(error) => {
             end(
@@ -290,7 +291,7 @@ mod tests {
         // The new release served on the database before it was found not whole.
         fs::create_dir_all(case.dir.join("data")).unwrap();
         keep_served_release(&case.database(), "0.0.75").unwrap();
-        assert_eq!(case.settle(Some(1)), Settled::PutBack);
+        assert_eq!(case.settle(Some(1)), Settled::PutBack("0.0.74".into()));
         assert_eq!(case.text(SERVER), "marfa-server 0.0.74");
         assert_eq!(case.text(MARFA), "marfa 0.0.74");
         assert_eq!(case.record.pending().unwrap(), None);
@@ -313,7 +314,11 @@ mod tests {
         for (name, said) in [("wrong", "marfa 0.0.99"), ("fails", "")] {
             let case = Case::new(name);
             fs::write(next_marfa(&case.bin()), said).unwrap();
-            assert_eq!(case.settle(Some(1)), Settled::PutBack, "{name}");
+            assert_eq!(
+                case.settle(Some(1)),
+                Settled::PutBack("0.0.74".into()),
+                "{name}"
+            );
             assert_eq!(case.text(SERVER), "marfa-server 0.0.74", "{name}");
             assert_eq!(case.text(MARFA), "marfa 0.0.74", "{name}");
             assert!(!next_marfa(&case.bin()).exists(), "{name}");

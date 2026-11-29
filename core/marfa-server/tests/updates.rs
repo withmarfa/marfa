@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
+use marfa_rules::update_record::{Folder, Outcome, Pending};
 use marfa_server::app::App;
+use marfa_server::db::Write as DbWrite;
 use marfa_server::http::control;
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
@@ -142,16 +144,39 @@ impl Instance {
             .unwrap();
     }
 
-    async fn check(&self) -> Value {
+    async fn run_check(&self) -> Value {
         let (status, run) = self
             .local(Method::POST, "/housekeeping/release-check/run", json!({}))
             .await;
         assert_eq!(status, StatusCode::OK, "{run}");
+        run
+    }
+
+    async fn check(&self) -> Value {
+        let run = self.run_check().await;
         assert_eq!(
             run["outcome"], "succeeded",
             "a failed check is no failed run: {run}"
         );
         run
+    }
+
+    fn record(&self) -> Folder {
+        Folder::beside(&self._dir.path().join("marfa.db"))
+    }
+
+    fn keep_pending(&self, attempt: Option<&str>) -> Pending {
+        let pending = Pending {
+            from: "0.0.74".into(),
+            to: "0.0.75".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: self._dir.path().join("bin"),
+            attempt: attempt.map(str::to_string),
+            limit_ended: None,
+        };
+        self.record().keep_pending(&pending).unwrap();
+        pending
     }
 
     async fn update(&self) -> Value {
@@ -353,4 +378,132 @@ async fn turning_the_check_off_makes_no_request_and_reports_no_release() {
         .await;
     instance.check().await;
     assert_eq!(feed.asked(), 2);
+}
+
+#[tokio::test]
+async fn an_update_reads_as_settling_only_until_its_outcome_is_kept() {
+    let instance = Instance::start().await;
+    assert_eq!(instance.update().await["progress"]["state"], "idle");
+
+    instance.keep_pending(Some("attempt"));
+    let settling = instance.update().await;
+    assert_eq!(
+        settling["progress"],
+        json!({ "state": "settling", "release": "0.0.75" }),
+        "the witness: an update that has not ended settles"
+    );
+
+    instance
+        .record()
+        .end(
+            "2030-01-02T03:04:05.678Z",
+            Outcome::Failed,
+            "0.0.75",
+            Some("release 0.0.74 cannot be put back".into()),
+            Some("attempt"),
+        )
+        .unwrap();
+    let ended = instance.update().await;
+    assert_eq!(
+        ended["progress"],
+        json!({ "state": "idle", "release": null })
+    );
+    assert_eq!(ended["last"]["outcome"], "failed");
+
+    instance.record().clear_pending().unwrap();
+    instance.keep_pending(Some("another"));
+    assert_eq!(
+        instance.update().await["progress"]["state"],
+        "settling",
+        "an outcome of an earlier attempt does not end this one"
+    );
+}
+
+#[tokio::test]
+async fn a_check_that_fails_overruns_or_cannot_run_keeps_the_last_release_found() {
+    let feed = Feed::releasing("0.0.75");
+    let instance = Instance::start().await;
+    instance.point_at(&feed);
+    instance.check().await;
+    let found_at = instance.update().await["checked_at"].clone();
+    let kept = |update: &Value, how: &str| {
+        assert_eq!(update["latest"]["release"], "0.0.75", "{how}: {update}");
+        assert_eq!(update["checked_at"], found_at, "{how}");
+        assert_eq!(update["available"], true, "{how}");
+    };
+
+    instance
+        .app
+        .faults
+        .set("fail:housekeeping:release-check", None)
+        .unwrap();
+    assert_eq!(instance.run_check().await["outcome"], "failed");
+    kept(&instance.update().await, "a failed run");
+    instance
+        .app
+        .faults
+        .clear(Some("fail:housekeeping:release-check"));
+
+    instance
+        .app
+        .faults
+        .set("hold:housekeeping:release-check", None)
+        .unwrap();
+    instance
+        .app
+        .faults
+        .set("deadline:release-check", Some("50"))
+        .unwrap();
+    assert_eq!(instance.run_check().await["outcome"], "failed");
+    kept(&instance.update().await, "an overrun run");
+    instance
+        .app
+        .faults
+        .clear(Some("hold:housekeeping:release-check"));
+    instance.app.faults.clear(Some("deadline:release-check"));
+
+    instance.check().await;
+    let after = instance.update().await;
+    assert_eq!(after["latest"]["release"], "0.0.75");
+    assert_ne!(
+        after["checked_at"], found_at,
+        "the witness: a run that succeeds finds the release again"
+    );
+}
+
+#[tokio::test]
+async fn a_stored_check_result_that_does_not_read_is_refused_until_a_check_finds_a_release() {
+    let feed = Feed::releasing("0.0.75");
+    let instance = Instance::start().await;
+    instance.point_at(&feed);
+    instance.check().await;
+    instance
+        .app
+        .db
+        .write(DbWrite::own(), |tx| {
+            Ok(tx.execute(
+                "UPDATE housekeeping_jobs SET last_result = '{\"version\": 7}' WHERE name = 'release-check'",
+                [],
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let (status, refused) = instance.local(Method::GET, "/update", Value::Null).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
+    let (status, refused) = instance.local(Method::POST, "/update", json!({})).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{refused}");
+
+    feed.says(500, "boom".into());
+    assert_eq!(
+        instance.run_check().await["outcome"],
+        "failed",
+        "a failed check cannot keep what it cannot read"
+    );
+    let (status, _) = instance.local(Method::GET, "/update", Value::Null).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    feed.says(200, feed.release("0.0.80"));
+    instance.check().await;
+    assert_eq!(instance.update().await["latest"]["release"], "0.0.80");
 }

@@ -139,7 +139,6 @@ pub fn inspect(file: &Path) -> std::result::Result<String, Failure> {
     Ok(json!({ "schema": looked.schema, "standing": standing }).to_string())
 }
 
-/// What a program prints for `--version`, or `None` when it does not run and say.
 fn reports(program: &Path) -> Option<String> {
     apply::ask(program, &["--version".as_ref()])
         .ok()
@@ -198,13 +197,11 @@ pub fn settle_when_up(app: &Arc<App>) {
             )
         })
         .await;
-        if let Ok(Settled::PutBack) = settled {
+        if let Ok(Settled::PutBack(old)) = settled {
             tracing::warn!(
                 "The new release's programs were not all in place, and the server ends to start the old ones"
             );
-            app.updates.set(State::Restarting {
-                version: Version::running().to_string(),
-            });
+            app.updates.set(State::Restarting { version: old });
             app.updates.restart.notify_one();
         }
     });
@@ -280,8 +277,9 @@ pub async fn status(app: &App) -> Result<Value> {
     })
     .await
     .map_err(|_| Refusal::internal("the update's record did not read"))?;
+    let ended = |pending: &pending::Pending| last.as_ref().is_some_and(|last| last.ends(pending));
     let progress = match settling {
-        Some(pending) if progress["state"] == "idle" => {
+        Some(pending) if progress["state"] == "idle" && !ended(&pending) => {
             json!({ "state": "settling", "release": pending.to })
         }
         _ => progress,
@@ -381,7 +379,8 @@ where
     }
 }
 
-/// What `decide` marks once it has begun the update, so a write that then fails undoes it.
+/// Marked by the start's write once it has begun the update, so that a failure of the write after
+/// that undoes the begin.
 struct Begun(Arc<AtomicBool>);
 
 impl Begun {
@@ -439,7 +438,6 @@ fn newest(app: &App, kept: check::Kept) -> Result<Latest> {
     })
 }
 
-/// The release the server runs.
 pub fn running(app: &App) -> Result<String> {
     Ok(named(app)?.to_string())
 }

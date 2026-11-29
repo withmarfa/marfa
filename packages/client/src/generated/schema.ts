@@ -9106,7 +9106,7 @@ export interface components {
             check_error: components["schemas"]["UpdateCheckError"] | null;
             /** @description The newest published release Marfa found, or `null` if it has found none or the check is off. */
             latest: components["schemas"]["UpdateLatest"] | null;
-            /** @description `true` if `latest` is newer than `version`. */
+            /** @description `true` if `latest` is newer than `release`, the release this server runs. */
             available: boolean;
             /**
              * @description How this server moves to a newer release. `server`: it can update itself when you start an update. `manual`: someone takes the step in `step` on its host.

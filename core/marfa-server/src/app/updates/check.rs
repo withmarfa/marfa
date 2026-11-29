@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -13,7 +13,7 @@ use super::release::{self, Asset, Latest};
 use crate::app::App;
 use crate::app::faults::ReleaseFeed;
 use crate::app::housekeeping::{self, Report, Run};
-use crate::app::refusal::Result;
+use crate::app::refusal::{Refusal, Result};
 use crate::settings::registry::UPDATE_CHECK_ENABLED;
 
 pub const JOB: &str = "release-check";
@@ -28,6 +28,7 @@ pub fn enabled(app: &App) -> bool {
 
 /// What the job keeps between runs, as flat values.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Kept {
     pub checked_at: Option<String>,
     pub version: Option<String>,
@@ -71,11 +72,17 @@ impl Kept {
     }
 }
 
+/// What the last run kept: nothing before a first run has stored a result, and a refusal when the
+/// stored result does not read.
 pub fn kept_in(tx: &rusqlite::Transaction<'_>) -> Result<Kept> {
-    let last = housekeeping::last_run(tx, JOB)?.and_then(|last| last.result);
-    Ok(last
-        .and_then(|result| serde_json::from_value(result).ok())
-        .unwrap_or_default())
+    housekeeping::last_result(tx, JOB)?.map_or_else(
+        || Ok(Kept::default()),
+        |text| {
+            serde_json::from_str(&text).map_err(|_| {
+                Refusal::internal("the stored result of the release check does not read")
+            })
+        },
+    )
 }
 
 pub async fn kept(app: &App) -> Result<Kept> {
@@ -90,20 +97,18 @@ fn ask(feed: &Feed, address: &str) -> std::result::Result<Latest, String> {
     release::read_latest(&body, release::platform(), &feed.downloads()).map_err(str::to_string)
 }
 
-fn result(kept: &Kept) -> Value {
-    json!(kept)
-}
-
-/// Runs on a thread of its own, which a stop can leave behind.
+/// A stored result that does not read stays as it is, so only a check that finds a release
+/// replaces it.
 pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
-    let before = kept(&app).await?;
+    let before = kept(&app).await;
+    let unchanged = |kept: Kept| Report::done(json!(kept));
     let address = match app.faults.release_feed() {
         ReleaseFeed::Public => LATEST.to_string(),
         ReleaseFeed::At(address) => address,
-        ReleaseFeed::Nowhere => return Ok(Report::done(result(&before))),
+        ReleaseFeed::Nowhere => return before.map(unchanged),
     };
     if !enabled(&app) {
-        return Ok(Report::done(result(&before)));
+        return before.map(unchanged);
     }
     let feed = Feed::new(app.faults.clone());
     let (answer, answered) = oneshot::channel();
@@ -112,12 +117,10 @@ pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
         .spawn(move || {
             let _ = answer.send(ask(&feed, &address));
         })
-        .map_err(|_| {
-            crate::app::refusal::Refusal::internal("the release check's thread did not start")
-        })?;
+        .map_err(|_| Refusal::internal("the release check's thread did not start"))?;
     let found = tokio::select! {
         found = answered => found.unwrap_or_else(|_| Err("the check did not finish".to_string())),
-        () = run.stopped() => return Ok(Report::done(result(&before))),
+        () = run.stopped() => return before.map(unchanged),
     };
     let at = app.clock.stamp();
     let after = match found {
@@ -127,9 +130,9 @@ pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
             Kept {
                 failed_at: Some(at),
                 error: Some(message),
-                ..before
+                ..before?
             }
         }
     };
-    Ok(Report::done(result(&after)))
+    Ok(unchanged(after))
 }

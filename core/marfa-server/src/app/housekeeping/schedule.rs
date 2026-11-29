@@ -280,6 +280,8 @@ pub struct Finish<'a> {
     pub outcome: &'a str,
     pub error: Option<&'a str>,
     pub result: Option<&'a str>,
+    /// Leave `last_result` as it is, whatever `result` says.
+    pub keep_result: bool,
 }
 
 pub fn finish(tx: &Transaction<'_>, run: &Finish<'_>) -> Result<()> {
@@ -300,7 +302,8 @@ pub fn finish(tx: &Transaction<'_>, run: &Finish<'_>) -> Result<()> {
     );
     tx.execute(
         "UPDATE housekeeping_jobs SET next_run_at = ?2, running_since = NULL, wake_requested = 0, \
-         last_finished_at = ?3, last_outcome = ?4, last_error = ?5, last_result = ?6 \
+         last_finished_at = ?3, last_outcome = ?4, last_error = ?5, \
+         last_result = CASE WHEN ?7 THEN last_result ELSE ?6 END \
          WHERE name = ?1",
         params![
             run.name,
@@ -308,7 +311,8 @@ pub fn finish(tx: &Transaction<'_>, run: &Finish<'_>) -> Result<()> {
             run.finished_at,
             run.outcome,
             run.error,
-            run.result
+            run.result,
+            run.keep_result
         ],
     )?;
     Ok(())
@@ -351,6 +355,7 @@ mod tests {
                 outcome: "succeeded",
                 error: None,
                 result: None,
+                keep_result: false,
             };
             finish(&tx, &end).unwrap();
             assert!(matches!(

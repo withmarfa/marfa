@@ -13435,7 +13435,7 @@
           },
           "available": {
             "type": "boolean",
-            "description": "`true` if `latest` is newer than `version`."
+            "description": "`true` if `latest` is newer than `release`, the release this server runs."
           },
           "method": {
             "type": "string",
