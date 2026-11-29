@@ -64,10 +64,9 @@ pub(super) fn send_queue(
             Err(error) => return Err(error),
         }
     }
-    // Confirmed once, and only where the pass talks to the server: a pass
-    // with nothing to send, read or look up sends nothing at all, and one that cannot
-    // confirm the instance is a server that cannot take writes, since a
-    // restart is when another instance appears.
+    // Confirmed once, and only where the pass talks to the server, since a
+    // restart is when another instance appears. A server that cannot confirm
+    // it cannot take writes.
     let mut confirmed = false;
     let mut confirm = |report: &mut DrainReport| -> Result<bool> {
         if confirmed {
@@ -183,7 +182,6 @@ pub(super) fn send_queue(
             &mut confirm,
             defer,
         )?;
-        // The walk leaves them for the next pass.
         pass.deferred += deferred.len();
         tested.extend(deferred);
     }
@@ -194,7 +192,6 @@ pub(super) fn send_queue(
         if report.stopped.is_some() {
             break;
         }
-        // The pass ended before the suspect was sent again.
         if report.unavailable.is_some()
             && let Some(stuck) = suspect.take()
         {
@@ -231,7 +228,6 @@ pub(super) fn send_queue(
                         next = Some(&all[at]);
                     }
                     None => {
-                        // No write could test it, so the pass ends here.
                         if let Some(stuck) = suspect.take() {
                             leave_waiting(&stuck, report);
                         }
@@ -848,6 +844,12 @@ pub(super) fn send_queue(
             }
         };
         if settled.again {
+            // The server answered the test, so the suspect is sent again.
+            if role == Role::Test
+                && let Some(stuck) = suspect.as_mut()
+            {
+                stuck.phase = Phase::Resending;
+            }
             for entry in std::mem::take(&mut settled.joined) {
                 answers.insert(entry.id.clone(), entry.verdict);
                 if tell(report, entry) {
@@ -962,8 +964,6 @@ pub(super) fn send_queue(
                 report.unmade += 1;
             }
         }
-        // The write has met the failure in three drains in a row, the first
-        // five minutes ago: it waits for a write to test it.
         let mut carry_on = counted;
         if counted {
             suspect = Some(Suspect {
@@ -980,8 +980,6 @@ pub(super) fn send_queue(
                 phase: Phase::Testing,
             });
         }
-        // The server answered a write that does not depend on the suspect,
-        // and now the suspect is sent again.
         if answer.is_ok()
             && !environmental
             && !stop
@@ -990,8 +988,6 @@ pub(super) fn send_queue(
         {
             stuck.phase = Phase::Resending;
         }
-        // Sent again after the test landed and met the failure again: set
-        // aside, and the pass goes on.
         if let (Some(failure), Some(stuck)) = (&met_again, &resending) {
             set_aside(core, stuck, failure, report, &mut answers)?;
             carry_on = true;

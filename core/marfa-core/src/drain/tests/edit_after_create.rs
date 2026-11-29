@@ -680,3 +680,73 @@ fn an_edit_read_at_version_0_behind_a_blocked_create_waits_and_is_refused_when_i
     );
     assert_eq!(core.get(&id).unwrap().unwrap().version, 1);
 }
+
+#[test]
+fn a_suspect_is_sent_again_when_the_batch_that_tested_it_is_split() {
+    const PATH: &str = "/items/item/tables/steps/rows";
+    let server = crate::scripted::Scripted::start();
+    let (_dir, core, made, _id) = made_and_lost(&server);
+    {
+        let conn = core.conn().unwrap();
+        store::upsert_item(
+            &conn,
+            &store::testing::note("item", "T", "", "2026-11-19T09:00:00.000Z"),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO item_tables (item_id, name, state) VALUES ('item', 'steps', 'owed')",
+            [],
+        )
+        .unwrap();
+        for (seq, (id, row)) in (100_i64..).zip([
+            ("w", "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70"),
+            ("m", "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71"),
+        ]) {
+            let op = json!({ "op": "put", "id": row, "values": { "count": seq } });
+            conn.execute(
+                "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+                 VALUES (?1, ?2, 'write_rows', 'item', 'steps', ?2, ?3, 0, 'at')",
+                rusqlite::params![seq, id, json!({ "operations": [&op] }).to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO rows_laid (write_id, seq, item_id, name, id, ops, at)
+                 VALUES (?1, ?2, 'item', 'steps', ?3, ?4, 'at')",
+                rusqlite::params![id, seq, row, json!([op]).to_string()],
+            )
+            .unwrap();
+        }
+    }
+    // The create meets the failure in three drains, the first over five
+    // minutes before the third, and once more as it is sent again.
+    server.on(
+        "/items",
+        vec![crate::scripted::refusal(503, "unavailable"); 4],
+    );
+    core.drain().unwrap();
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE queue SET environmental_since = environmental_since - 360000 WHERE id = ?1",
+            [&made.id],
+        )
+        .unwrap();
+    // The server refuses the second row of the batch sent to test the create.
+    server.on(
+        PATH,
+        vec![crate::scripted::certified(crate::scripted::json(
+            400,
+            r#"{"error":{"code":"validation_failed","message":"scripted","details":{"operation":1}}}"#,
+        ))],
+    );
+    core.drain().unwrap();
+    assert_eq!(server.seen(PATH).len(), 1, "a second test was sent");
+    assert_eq!(server.seen("/items").len(), 4, "the create was not resent");
+    let blocked = queued(&core, &made.id);
+    assert_eq!(
+        (blocked.verdict, blocked.blocked_reason()),
+        (Some(Verdict::Blocked), Some(BlockedReason::FailingAlone))
+    );
+}
