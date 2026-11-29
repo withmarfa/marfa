@@ -719,6 +719,33 @@ describe("while a link is linking", () => {
   );
 
   it(
+    "writes an approval whose write failed before it lets the link expire",
+    async () => {
+      const linkable = await boot("cloud-answer-kept-expiry", {
+        lifetimeMs: 600_000,
+      });
+      await start(linkable, "key", { sign_in_address: "keep" });
+      await linkable.cloud.waitFor("/link/poll", 1);
+      await linkable.server.setFault("fail:commit=cloud.link_poll@always");
+      linkable.cloud.approve();
+      await waitFor("the write of the approval to fail", async () => {
+        const fault = (await linkable.server.faults()).find(
+          (each) => each.name === "fail:commit",
+        );
+        return (fault?.fired ?? 0) >= 1 ? true : undefined;
+      });
+      await linkable.server.advanceClock(1_300_000);
+      await linkable.server.clearFault("fail:commit");
+      await linkable.until(
+        "the link to be linked",
+        (s) => s.state === "linked",
+      );
+      expect(await audited(linkable, "cloud.link_failed")).toHaveLength(0);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "keeps asking past a link's time while Marfa Cloud answers pending, and links on the late approval",
     async () => {
       const linkable = await boot("cloud-late", { lifetimeMs: 600_000 });
@@ -757,6 +784,22 @@ describe("while a link is linking", () => {
         name: "restarted",
         address: linked.address,
       });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "reports a linked link that lacks the name it shows as failed and unreadable",
+    async () => {
+      const linkable = await boot("cloud-unreadable-value");
+      await linkedKeeping(linkable);
+      withInstanceDatabase(linkable.server.sqlitePath, (db) => {
+        db.prepare("UPDATE cloud_link SET name = NULL").run();
+      });
+      await linkable.server.restart();
+      const read = await linkable.status();
+      expect(read.state).toBe("failed");
+      expect(read.failure.reason).toBe("unreadable");
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -1697,6 +1740,37 @@ describe("a link ended on Marfa Cloud", () => {
   );
 });
 
+/** The links the stream announced up to a note made after them. */
+async function announced(
+  linkable: Linkable,
+  held: Parameters<typeof collectUntil>[0],
+  signal: AbortSignal,
+): Promise<any[]> {
+  const writer = await mint(linkable, {
+    type_permissions: { "core.note": "write" },
+  });
+  const note = await linkable.call({ key: writer }, "POST", "/items", {
+    type: "core.note",
+    properties: { title: `sentinel ${randomUUID()}` },
+  });
+  expect(note.status, JSON.stringify(note.body)).toBe(201);
+  const last = note.body.item.id as string;
+  const seen = await collectUntil(
+    held,
+    (events) =>
+      events.some(
+        (event) =>
+          event.event === "item.created" &&
+          (event.data as { item?: { id?: string } }).item?.id === last,
+      ),
+    "the sentinel note",
+    signal,
+  );
+  return seen.events
+    .filter((event) => event.event === "cloud_link.changed")
+    .map((event) => (event.data as any).cloud_link);
+}
+
 describe("events and the audit log", () => {
   it(
     "announces each change of a link on the stream of a credential holding config.manage, and on no other",
@@ -1774,6 +1848,78 @@ describe("events and the audit log", () => {
               expect(changes(elsewhere.events)).toEqual([]);
             },
           ),
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "announces a link's expiry once, and nothing on a pass that changes nothing",
+    async ({ signal }) => {
+      const linkable = await boot("cloud-event-expiry", {
+        lifetimeMs: 600_000,
+      });
+      const reader = await mint(linkable, {
+        permissions: ["config.manage"],
+        type_permissions: { "core.note": "read" },
+      });
+      await withStreamAtCursor(
+        linkable.server.apiUrl,
+        reader,
+        { signal },
+        async (held) => {
+          await start(linkable, "key", { sign_in_address: "keep" });
+          linkable.cloud.down();
+          await linkable.server.advanceClock(1_201_000);
+          await linkable.until(
+            "the link to expire",
+            (s) => s.state === "failed",
+          );
+          // A later pass finds nothing to change.
+          await linkable.server.advanceClock(60_000);
+          const seen = await announced(linkable, held, signal);
+          expect(seen.map((link) => link.state)).toEqual(["linking", "failed"]);
+          expect(seen[1].failure.reason).toBe("expired");
+        },
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "announces the lapse of a sign-in move once",
+    async ({ signal }) => {
+      const linkable = await boot("cloud-event-lapse");
+      const reader = await mint(linkable, {
+        permissions: ["config.manage"],
+        type_permissions: { "core.note": "read" },
+      });
+      await withStreamAtCursor(
+        linkable.server.apiUrl,
+        reader,
+        { signal },
+        async (held) => {
+          await start(linkable, "socket", {
+            sign_in_address: "move",
+            confirm_sign_in_address_change: true,
+          });
+          linkable.cloud.approve({ address: "http://127.0.0.1:1" });
+          await linkable.until(
+            "the link to be linked",
+            (s) => s.state === "linked",
+          );
+          await linkable.server.advanceClock(16 * 60_000);
+          await linkable.until(
+            "the move to wait for a person",
+            (s) => s.sign_in_address?.state === "waiting",
+          );
+          await linkable.server.advanceClock(60_000);
+          const seen = await announced(linkable, held, signal);
+          const states = seen
+            .map((link) => link.sign_in_address?.state as string)
+            .filter((state, n, all) => state !== all[n - 1]);
+          expect(states).toEqual(["pending", "waiting"]);
+        },
       );
     },
     FRESH_SERVER_TIMEOUT_MS,

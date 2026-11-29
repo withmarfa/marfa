@@ -100,12 +100,10 @@ pub fn follow(app: &Arc<App>) {
     worker::start(app);
 }
 
-/// Tells the connector and the listeners what the link is now, which only a read of it says.
 async fn resync(app: &Arc<App>) -> Result<()> {
     resync_with(app, None).await
 }
 
-/// As `resync`, opening the tunnel listener on `fresh` where it is bound at the link's port.
 async fn resync_with(app: &Arc<App>, fresh: Option<tokio::net::TcpListener>) -> Result<()> {
     let _sync = app.cloud.sync.lock().await;
     let reading = app.clone();
@@ -190,7 +188,6 @@ fn seen<'a>(app: &'a App, link: Option<&'a Link>, sign_in: &'a Address, untold: 
     }
 }
 
-/// The link as `seen` reads it, with where an ended link's sign-in address would go back to.
 fn seen_in<'a>(
     app: &'a App,
     tx: &Transaction<'_>,
@@ -237,19 +234,27 @@ fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Announces the link if `write` changed how it reads.
+/// Announces the link if `write` changed how it reads or what it stores.
+///
+/// The stored state and sign-in move are compared too: time already makes an expired link
+/// read as failed and a lapsed move as waiting, so the write that stores either changes no
+/// reading.
 fn changing<T>(
     unit: &Unit<'_, '_>,
     app: &App,
     write: impl FnOnce(&Unit<'_, '_>) -> Result<T>,
 ) -> Result<T> {
-    let before = status_in(app, unit.tx())?;
+    let before = (status_in(app, unit.tx())?, stored_moves(unit.tx())?);
     let done = write(unit)?;
     let after = status_in(app, unit.tx())?;
-    if before != after {
+    if before.0 != after || before.1 != stored_moves(unit.tx())? {
         announce(unit, &after)?;
     }
     Ok(done)
+}
+
+fn stored_moves(tx: &Transaction<'_>) -> Result<Option<(State, Move)>> {
+    Ok(store::read(tx)?.map(|link| (link.state, link.sign_in_move)))
 }
 
 pub async fn read(app: &Arc<App>) -> Result<Value> {
@@ -283,7 +288,6 @@ fn unconfirmed(consequences: &[Consequence]) -> Refusal {
     )
 }
 
-/// What the link will do with the sign-in address, decided for `caller` on the state `tx` reads.
 fn decide_move(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -317,7 +321,6 @@ fn unavailable(reason: &str) -> Refusal {
     .with_detail("reason", reason)
 }
 
-/// What Marfa Cloud answered to a start.
 struct Started {
     link_id: String,
     poll_secret: String,
@@ -484,7 +487,6 @@ pub async fn start(
     Ok(answer)
 }
 
-/// The write that removes the link's address `cloud` and puts the sign-in address back.
 fn put_back(app: &App, link: &Link, cloud: Address, confirmed: bool) -> Result<Request> {
     let previous = link
         .previous_sign_in_address
@@ -507,7 +509,6 @@ fn own_sign_in(app: &App) -> Address {
         .sign_in()
 }
 
-/// Refuses an end whose put-back plan no longer fits `sign_in`, the address the write found.
 fn refuse_moved(link: &Link, sign_in: &Address, puts_back: bool) -> Result<()> {
     let on_link = status::cloud_address(link).is_some_and(|cloud| cloud == *sign_in);
     if on_link == puts_back {
@@ -619,7 +620,6 @@ async fn unlink_owned(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Resul
     Ok(answer)
 }
 
-/// Ends the link, deciding on the state the write finds whether to put the sign-in address back.
 async fn unlink_once(
     app: &Arc<App>,
     caller: &Caller,
@@ -660,7 +660,6 @@ async fn unlink_once(
     Ok(Some((link.state, queued)))
 }
 
-/// Keeps the link in step with a write that may have moved the sign-in address.
 pub fn after_config(unit: &Unit<'_, '_>, app: &App, change: &SignInChange) -> Result<()> {
     let tx = unit.tx();
     let Some(mut link) = store::read(tx)? else {
