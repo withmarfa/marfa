@@ -45570,11 +45570,11 @@ export interface operations {
                 };
             };
             /**
-             * @description - `cloud_link_exists`: a link is linking or linked, or is unreadable and kept until it is unlinked.
+             * @description - `cloud_link_exists`: a link is linking, linked or unreadable.
              *     - `conflict`: the instance changed during the start. Send it again.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              *     - `no_public_listener`: this server runs with only its control socket.
-             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.
+             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists them.
              */
             409: {
                 headers: {
