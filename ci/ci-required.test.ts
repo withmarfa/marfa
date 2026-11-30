@@ -1509,15 +1509,26 @@ describe("each job reads its own answer", () => {
     }
   });
 
-  it("Core checks builds the Swift package with build.sh, as marfa-swift does, only when the classifier says so", () => {
+  it("Core checks builds the Swift package with build.sh, as marfa-swift does, for a pull request when the classifier says so, and the live job for everything else", () => {
     const { jobs } = workflow("ci.yml");
     const steps = jobs["core-checks"]?.steps ?? [];
     const build = steps.find((step) => step.run === "./build.sh");
     expect(build?.name).toBe("Build the Swift package");
     expect(build?.["working-directory"]).toBe("core/bindings/swift");
     expect(build?.if).toBe(
-      "${{ needs.changes.outputs.swift-package != 'false' }}",
+      "${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}",
     );
+    // A push to `main` and the nightly run it once, in the live job, which
+    // builds it unless the pull request's `Core checks` did.
+    const live = workflow("core-live.yml").jobs.live?.steps ?? [];
+    const liveBuild = live.find((step) => step.run === "./build.sh");
+    expect(liveBuild?.name).toBe("Build the Swift package");
+    expect(liveBuild?.["working-directory"]).toBe("core/bindings/swift");
+    expect(liveBuild?.if).toBe("${{ !inputs.swift-built }}");
+    expect(
+      live.filter((step) => /cargo swift|\bbuild\.sh\b/.test(step.run ?? ""))
+        .length,
+    ).toBe(1);
     // The Apple targets and the Xcode are the ones `core-live.yml` builds with.
     expect(
       steps.some((step) => step.uses === "./.github/actions/rust-toolchain"),
@@ -1536,6 +1547,45 @@ describe("each job reads its own answer", () => {
     expect(build?.env?.DEVELOPER_DIR).toBe(
       workflow("core-live.yml").jobs.live?.env?.DEVELOPER_DIR,
     );
+  });
+
+  it("core.yml's push filter covers everything build.sh reads, since its live job is the only push-time build of the package", () => {
+    const paths = workflow("core.yml").on.push?.paths ?? [];
+    const starts = (path: string) =>
+      paths
+        .filter((pattern) => !pattern.startsWith("!"))
+        .some((pattern) => filterMatches(pattern, path)) &&
+      !paths
+        .filter((pattern) => pattern.startsWith("!"))
+        .some((pattern) => filterMatches(pattern.slice(1), path));
+    // The script and its check, the crate and its lockfile, the workspace the
+    // crate's path dependency belongs to, and the compiler version.
+    for (const path of [
+      "core/bindings/swift/build.sh",
+      "core/bindings/swift/check-targets.sh",
+      "core/bindings/swift/Cargo.toml",
+      "core/bindings/swift/Cargo.lock",
+      "core/bindings/swift/src/lib.rs",
+      "core/Cargo.toml",
+      "core/Cargo.lock",
+      "core/rust-toolchain.toml",
+      "core/marfa-core/src/lib.rs",
+      "core/marfa-rules/src/lib.rs",
+    ]) {
+      expect(starts(path), path).toBe(true);
+    }
+    // The crate depends on nothing outside `core/`.
+    const manifest = readFileSync(
+      join(ROOT, "core/bindings/swift/Cargo.toml"),
+      "utf8",
+    );
+    for (const [, target] of manifest.matchAll(/path\s*=\s*"([^"]+)"/g)) {
+      expect(
+        resolve(ROOT, "core/bindings/swift", target ?? "").startsWith(
+          join(ROOT, "core") + "/",
+        ),
+      ).toBe(true);
+    }
   });
 
   it("core.yml runs on a push to main for the core and the Rust server it boots, never for Markdown", () => {
@@ -2748,11 +2798,8 @@ describe("the classifier as CI runs it", () => {
     expect(JOBS.filter((job) => night[job] === "true")).toEqual(
       JOBS.filter((job) => NIGHTLY_JOBS.includes(job)),
     );
-    expect(NIGHTLY_JOBS).toEqual([
-      "rust-contract-macos",
-      "core-checks",
-      "swift-package",
-    ]);
+    // The Swift package is built by `core.yml`'s live job on the same night.
+    expect(NIGHTLY_JOBS).toEqual(["rust-contract-macos", "core-checks"]);
     // The pull request's lanes are untouched by the nightly's answer.
     expect(forNightly()).toEqual(
       Object.fromEntries(JOBS.map((job) => [job, NIGHTLY_JOBS.includes(job)])),

@@ -300,9 +300,11 @@ jobs:
         run: scripts/report-flaky.py target/nextest/ci/junit.xml bindings/swift/target/nextest/ci/junit.xml
       # The script marfa-swift runs at the commit it pins. cargo-swift embeds
       # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
-      # so a bump of either alone fails here and not in marfa-swift.
+      # so a bump of either alone fails here and not in marfa-swift. Only a
+      # pull request builds it here: `core.yml` builds it once, in the live
+      # job, for a push to `main` and the nightly.
       - name: Build the Swift package
-        if: ${{ needs.changes.outputs.swift-package != 'false' }}
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
         working-directory: core/bindings/swift
         env:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer

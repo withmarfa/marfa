@@ -113,8 +113,8 @@ describe("the core's live checks under Full CI", () => {
       needs: "changes",
       if: "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}",
       uses: CALLED,
-      // `Core checks` builds the Swift package in the same run, so the live
-      // job does not build it again.
+      // `Core checks` builds the Swift package in a pull request's run, so the
+      // live job does not build it again.
       with: {
         "swift-built":
           "${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}",
@@ -161,7 +161,7 @@ describe("the core's live checks under Full CI", () => {
         inputs: {
           "swift-built": {
             description:
-              "The caller already built the Swift FFI crate for the Apple targets",
+              "The caller already built the Swift package with build.sh",
             type: "boolean",
             default: false,
           },

@@ -53,10 +53,11 @@ export const JOBS = [
   // `Core checks`, on macOS: the core's format, lint and tests, the login
   // keychain check and the Swift crate.
   "core-checks",
-  // `Core checks`' last step: `core/bindings/swift/build.sh`, the script
-  // marfa-swift runs at the commit it pins. It reads the Swift crate whole,
-  // since a dependency bump or an edit to the crate can stop it generating
-  // the glue, and nothing else in the core can.
+  // `core/bindings/swift/build.sh`, the script marfa-swift runs at the commit
+  // it pins, which `Core checks` runs for a pull request only. A push to
+  // `main` and the nightly run it once, in `core-live.yml`. It reads the
+  // Swift crate whole, since a dependency bump or an edit to the crate can
+  // stop it generating the glue, and nothing else in the core can.
   "swift-package",
   // `Core checks (Linux)`: the same for the core workspace on Ubuntu, where
   // the non-macOS credential store and the test keychain it uses are built.
@@ -967,14 +968,13 @@ export function forDraft(answer: Record<Job, boolean>): Record<Job, boolean> {
  * What the nightly run does: only what needs a Mac, because every push to
  * `main` already runs the rest on Linux. The device and CLI fixtures drive
  * the `marfa` binary against the Rust server on macOS's file watching, name
- * case, Finder packages and keychain, the core's checks run
- * its macOS-only code and the Swift package builds only on a Mac.
- * `core.yml` runs the core's live checks on the same night.
+ * case, Finder packages and keychain, and the core's checks run its
+ * macOS-only code. `core.yml` runs the core's live checks, and builds the
+ * Swift package, on the same night.
  */
 export const NIGHTLY_JOBS: readonly Job[] = [
   "rust-contract-macos",
   "core-checks",
-  "swift-package",
 ];
 
 /** The nightly's answer: `NIGHTLY_JOBS` and nothing else. */
