@@ -2572,15 +2572,15 @@ When a person runs `marfa cloud status`, the CLI MUST print the link's state, an
 
 When a person runs `marfa cloud status` without `--json` while the link is linked and its connector is `failed`, the CLI MUST print the connector's `reason` in words, with what the owner can do about it.
 
-**Tests:** `cli/cloud.test.ts › says why the connector cannot run, and what to do while another program holds the tunnel's port`.
+**Tests:** `cli/cloud.test.ts › says why the connector cannot run, and what to do while another program holds the tunnel socket`.
 
-### `cli/cloud-status-port-taken`
+### `cli/cloud-status-socket-unavailable`
 
-When a person runs `marfa cloud status` without `--json` while another program holds the port of the link's tunnel listener, the CLI MUST say so and say to free the port or to unlink and link again.
+When a person runs `marfa cloud status` without `--json` while the server cannot open the link's private tunnel socket, the CLI MUST explain how to check the socket and its directory permissions.
 
-**Reason:** while the link is linking the connector does not run, so only `linking.port_taken` says the port is taken.
+**Reason:** while the link is linking the connector does not run, so only `linking.socket_unavailable` reports the problem.
 
-**Tests:** `cli/cloud.test.ts › says why the connector cannot run, and what to do while another program holds the tunnel's port`.
+**Tests:** `cli/cloud.test.ts › says why the connector cannot run, and what to do while another program holds the tunnel socket`.
 
 ### `cli/cloud-status-json`
 

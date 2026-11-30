@@ -63,6 +63,9 @@ fn can_open(file: &std::path::Path) -> ExitCode {
 
 fn main() -> ExitCode {
     marfa_server::private_files::take_umask();
+    if let Some(exit) = marfa_server::app::cloud::connector_guard::if_requested() {
+        return exit;
+    }
     marfa_allocator::route_sqlite();
     marfa_enrichment::serve_child_if_asked();
     let cli = Cli::parse();

@@ -2,6 +2,7 @@
 
 mod client;
 pub mod connector;
+pub mod connector_guard;
 mod status;
 mod store;
 pub mod tunnel;
@@ -108,7 +109,10 @@ async fn resync(app: &Arc<App>) -> Result<()> {
     resync_with(app, None).await
 }
 
-async fn resync_with(app: &Arc<App>, fresh: Option<tokio::net::TcpListener>) -> Result<()> {
+async fn resync_with(
+    app: &Arc<App>,
+    fresh: Option<(tokio::net::UnixListener, tunnel::Bound)>,
+) -> Result<()> {
     let _sync = app.cloud.sync.lock().await;
     let reading = app.clone();
     let wanted = app
@@ -121,27 +125,21 @@ async fn resync_with(app: &Arc<App>, fresh: Option<tokio::net::TcpListener>) -> 
                 })
                 .map(|link| {
                     let linked = link.state == State::Linked;
-                    (link.origin_port, linked.then_some(link.link_id))
+                    linked.then_some(link.link_id)
                 }))
         })
         .await?;
-    let port = wanted.as_ref().and_then(|(port, _)| *port);
-    let linked = wanted.and_then(|(_, linked)| linked);
-    let moved = app
-        .cloud
-        .tunnel
-        .port()
-        .is_some_and(|open| Some(open) != port);
-    if linked.is_none() || moved {
+    let active = wanted.is_some();
+    let linked = wanted.flatten();
+    if linked.is_none() {
         // The connector's last requests are still its callers', so its listener stays until it ends.
         app.cloud.connector.want(None);
         app.cloud.connector.quiet().await;
     }
-    match port {
-        Some(port) => {
-            app.cloud.tunnel.open(app, port, fresh);
-        }
-        None => app.cloud.tunnel.close(),
+    if active {
+        app.cloud.tunnel.open(app, fresh);
+    } else {
+        app.cloud.tunnel.close();
     }
     app.cloud.connector.want(linked);
     Ok(())
@@ -432,13 +430,6 @@ pub async fn start(
              Start it without MARFA_CONTROL_ONLY.",
         ));
     }
-    let fresh = tunnel::bind(0)
-        .and_then(|listener| Ok((listener.local_addr()?.port(), listener)))
-        .map_err(|error| {
-            tracing::warn!(error = %error, "No port on 127.0.0.1 was free for the tunnel listener");
-            Refusal::internal("no port on 127.0.0.1 was free for the tunnel listener")
-        });
-    let (port, fresh) = fresh?;
     let reading = app.clone();
     let judged = caller.clone();
     let (name, decided) = app
@@ -456,10 +447,15 @@ pub async fn start(
             Ok((instance::stored_name(tx)?, decided))
         })
         .await?;
+    let socket = tunnel::path(app).map_err(|error| Refusal::internal(&error.to_string()))?;
+    let fresh = tunnel::bind(app).map_err(|error| {
+        tracing::warn!(%error, "The tunnel socket could not be opened");
+        Refusal::internal("the private tunnel socket could not be opened")
+    })?;
     let body = json!({
         "instance_id": app.instance_id,
         "instance_name": name,
-        "origin_port": port,
+        "origin_socket": socket,
     });
     let sent_ms = app.clock.now_ms();
     let answer = client::send(app, client::Method::Post(body), "/link/start", None)
@@ -490,7 +486,7 @@ pub async fn start(
                 approval_url: started.approval_url,
                 expires_at: started.expires_at,
                 interval_ms: started.interval_ms,
-                origin_port: Some(port),
+                origin_socket: Some(socket.to_string_lossy().into_owned()),
                 started_at: now,
                 poll_secret: Some(poll_secret),
                 sign_in_move: decided,

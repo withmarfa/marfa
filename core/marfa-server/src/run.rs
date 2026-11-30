@@ -130,7 +130,7 @@ fn listen(
                 trust: tunnel.trust.clone(),
             };
             Box::pin(http::serve(
-                Tcp::new(listener, tunnel.name),
+                Socket::new(listener, tunnel.name),
                 http::public_on(app, tunnel),
                 stop,
                 PUBLIC_HEADER_READ_TIMEOUT,

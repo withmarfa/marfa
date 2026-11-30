@@ -1,14 +1,14 @@
-//! The listener on 127.0.0.1 that only the tunnel connector is given, open while a link is
-//! linking or linked.
+//! The private Unix socket that serves the tunnel while the link is active.
 
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use tokio::net::{TcpListener, TcpSocket};
+use crate::control_socket::Claim;
+use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -20,10 +20,10 @@ const GRACE: Duration = Duration::from_secs(2);
 pub type Stop = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub type Serving = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 /// Serves the app on a listener until the stop ends.
-pub type Serve = Box<dyn Fn(TcpListener, Stop) -> Serving + Send + Sync>;
+pub type Serve = Box<dyn Fn(UnixListener, Stop) -> Serving + Send + Sync>;
 
 struct Open {
-    port: u16,
+    _socket: Bound,
     close: watch::Sender<bool>,
     task: JoinHandle<io::Result<()>>,
 }
@@ -32,16 +32,58 @@ struct Open {
 pub struct Tunnel {
     serve: OnceLock<Serve>,
     open: Mutex<Option<Open>>,
-    /// The port another program held when the listener was last to open there.
-    taken: Mutex<Option<u16>>,
+    unavailable: std::sync::atomic::AtomicBool,
 }
 
-/// A listener on 127.0.0.1 at `port`, where 0 asks for a free one.
-pub fn bind(port: u16) -> io::Result<TcpListener> {
-    let socket = TcpSocket::new_v4()?;
-    socket.set_reuseaddr(true)?;
-    socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
-    socket.listen(1024)
+pub(super) struct Bound(Claim);
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.0.unpublish();
+    }
+}
+
+pub(super) fn path(app: &App) -> io::Result<PathBuf> {
+    socket_path(
+        &std::fs::canonicalize(app.settings.start.database.folder())?,
+        &app.settings.start.control_socket,
+        &app.instance_id,
+    )
+}
+
+fn supported(path: &std::path::Path, control: &std::path::Path) -> bool {
+    path != control
+        && crate::control_socket::check_path(path).is_ok()
+        && path.to_str().is_some_and(|s| {
+            // Printable ASCII is accepted by every Worker Unicode version.
+            s.is_ascii() && !s.chars()
+                .any(|c| c.is_control() || matches!(c, '%' | '?' | '#' | '\\'))
+        })
+}
+
+fn socket_path(
+    directory: &std::path::Path,
+    control: &std::path::Path,
+    instance_id: &str,
+) -> io::Result<PathBuf> {
+    let socket = directory.join("connector").join("marfa-cloud.sock");
+    if supported(&socket, control) {
+        return Ok(socket);
+    }
+    let tmp = std::fs::canonicalize("/tmp")?;
+    let id = uuid::Uuid::parse_str(instance_id).map_err(io::Error::other)?;
+    let fallback = tmp.join(format!("marfa-{id}")).join("marfa-cloud.sock");
+    if !supported(&fallback, control) {
+        return Err(io::Error::other("no private socket path fits"));
+    }
+    Ok(fallback)
+}
+
+pub(super) fn bind(app: &App) -> io::Result<(UnixListener, Bound)> {
+    let socket = path(app)?;
+    let mut claim = Claim::take(&socket).map_err(io::Error::other)?;
+    let listener = UnixListener::from_std(claim.bind().map_err(io::Error::other)?)?;
+    Ok((listener, Bound(claim)))
 }
 
 impl Tunnel {
@@ -54,31 +96,16 @@ impl Tunnel {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set_taken(&self, port: Option<u16>) {
-        *self.taken.lock().unwrap_or_else(PoisonError::into_inner) = port;
+    pub fn unavailable(&self) -> bool {
+        self.unavailable.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Remembers the last bind failure even with no listener open.
-    pub fn taken(&self, port: u16) -> bool {
-        *self.taken.lock().unwrap_or_else(PoisonError::into_inner) == Some(port)
-    }
-
-    pub fn port(&self) -> Option<u16> {
-        self.held()
-            .as_ref()
-            .filter(|open| !open.task.is_finished())
-            .map(|open| open.port)
-    }
-
-    pub fn open(&self, app: &App, port: u16, fresh: Option<TcpListener>) -> bool {
+    pub(super) fn open(&self, app: &App, fresh: Option<(UnixListener, Bound)>) -> bool {
         let Some(serve) = self.serve.get() else {
             return false;
         };
         let mut held = self.held();
-        if let Some(open) = held.as_ref()
-            && open.port == port
-            && !open.task.is_finished()
-        {
+        if held.as_ref().is_some_and(|open| !open.task.is_finished()) {
             return true;
         }
         if *app.stopping().borrow() {
@@ -87,25 +114,22 @@ impl Tunnel {
         if let Some(open) = held.take() {
             close(open);
         }
-        let fresh = fresh.filter(|listener| {
-            listener
-                .local_addr()
-                .is_ok_and(|address| address.port() == port)
-        });
-        let listener = match fresh.map_or_else(|| bind(port), Ok) {
-            Ok(listener) => listener,
+        let (listener, socket) = match fresh.map_or_else(|| bind(app), Ok) {
+            Ok(bound) => bound,
             Err(error) => {
-                tracing::debug!(port, error = %error, "The tunnel listener could not be bound");
-                self.set_taken(Some(port));
+                tracing::debug!(%error, "The tunnel socket could not be opened");
+                self.unavailable
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 return false;
             }
         };
-        self.set_taken(None);
+        self.unavailable
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         let (closing, closed) = watch::channel(false);
         let stop: Stop = Box::pin(stopped(app.stopping(), closed));
         let task = tokio::spawn(serve(listener, stop));
         *held = Some(Open {
-            port,
+            _socket: socket,
             close: closing,
             task,
         });
@@ -113,7 +137,8 @@ impl Tunnel {
     }
 
     pub fn close(&self) {
-        self.set_taken(None);
+        self.unavailable
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         if let Some(open) = self.held().take() {
             close(open);
         }
@@ -147,7 +172,7 @@ fn close(open: Open) {
 
 pub fn install(
     app: &Arc<App>,
-    serve: impl Fn(Arc<App>, TcpListener, Stop) -> Serving + Send + Sync + 'static,
+    serve: impl Fn(Arc<App>, UnixListener, Stop) -> Serving + Send + Sync + 'static,
 ) {
     let weak = Arc::downgrade(app);
     app.cloud
@@ -156,4 +181,32 @@ pub fn install(
             Some(app) => serve(app, listener, stop),
             None => Box::pin(async { Ok(()) }),
         }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    #[test]
+    fn chooses_a_short_socket_for_ambiguous_or_overlong_names_and_keeps_spaces() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let control = Path::new("/example/control.sock");
+        let select = |directory: &str| socket_path(Path::new(directory), control, id).unwrap();
+        let fallback = select("/example/%");
+        for name in [
+            "/example/a?b",
+            "/example/a\u{200d}b",
+            "/example/a#b",
+            "/example/a\\b",
+            "/example/a\nb",
+            &format!("/{}", "é".repeat(54)),
+        ] {
+            assert_eq!(select(name), fallback);
+        }
+        assert!(supported(&fallback, control));
+        assert_eq!(
+            select("/example/two words"),
+            Path::new("/example/two words/connector/marfa-cloud.sock")
+        );
+    }
 }

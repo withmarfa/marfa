@@ -247,7 +247,7 @@ describe("cloud status", () => {
   );
 
   it(
-    "says why the connector cannot run, and what to do while another program holds the tunnel's port",
+    "says why the connector cannot run, and what to do while another program holds the tunnel socket",
     async () => {
       const r = await rig("cli-cloud-status-connector", {
         MARFA_CLOUDFLARED: join(tempFolder("cl-none-"), "cloudflared"),
@@ -255,27 +255,27 @@ describe("cloud status", () => {
       const started = await r.start({ sign_in_address: "keep" });
       const free = await r.key.run(["cloud", "status"]);
       expect(free.stdout).toContain(started.linking.user_code);
-      expect(free.stdout).not.toContain("Another program holds the port");
+      expect(free.stdout).not.toContain("The private tunnel socket");
 
-      const port = r.cloud.latest().originPort;
+      const socket = r.cloud.latest().originSocket;
       const other = createServer((_, response) => response.end("other"));
       await r.server.restart(async () => {
         await new Promise<void>((resolve, reject) => {
           other.once("error", reject);
-          other.listen(port, "127.0.0.1", resolve);
+          other.listen(socket, resolve);
         });
       });
       // The server comes back at another address.
       const key = r.key.at(r.server.apiUrl);
       try {
         await r.until(
-          "the port to read as taken",
-          (s) => s.state === "linking" && s.linking.port_taken === true,
+          "the socket to read as unavailable",
+          (s) => s.state === "linking" && s.linking.socket_unavailable === true,
         );
         const linking = await key.run(["cloud", "status"]);
         expect(linking.code, linking.stderr).toBe(0);
         expect(linking.stdout).toContain(
-          "Another program holds the port on 127.0.0.1 that Marfa Cloud reaches this instance at. Free that port, or run `marfa cloud unlink` and link again for another port.",
+          "The private tunnel socket could not be opened. Check the server log and free the socket or restore its directory permissions.",
         );
 
         r.cloud.approve();
@@ -284,12 +284,12 @@ describe("cloud status", () => {
           (s) =>
             s.state === "linked" &&
             s.connector.state === "failed" &&
-            s.connector.reason === "port_taken",
+            s.connector.reason === "socket_unavailable",
         );
         const taken = await key.run(["cloud", "status"]);
         expect(taken.code, taken.stderr).toBe(0);
         expect(taken.stdout).toMatch(
-          /Connector: failed since \S+: another program holds the port on 127\.0\.0\.1 that Marfa Cloud reaches this instance at\. Free that port, or run `marfa cloud unlink` and link again for another port\./,
+          /Connector: failed since \S+: the private tunnel socket could not be opened\. Check the server log and free the socket or restore its directory permissions\./,
         );
       } finally {
         await new Promise((resolve) => other.close(resolve));

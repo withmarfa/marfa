@@ -9321,10 +9321,10 @@ export interface components {
                  */
                 expires_at: string;
                 /**
-                 * @description `true` while another program holds the link's port on 127.0.0.1, where Marfa Cloud's connector reaches this instance. Present only then. Free the port, or unlink and link again for another.
+                 * @description Present and true when the server cannot open its private tunnel socket. Check the server log and the socket directory permissions.
                  * @enum {boolean}
                  */
-                port_taken?: true;
+                socket_unavailable?: true;
             };
             /**
              * @description The name Marfa Cloud gave this instance. Present while `state` is `linked`.
@@ -9346,15 +9346,15 @@ export interface components {
             /** @description The connector that carries traffic through Marfa Cloud. Present while `state` is `linked`. */
             connector?: {
                 /**
-                 * @description The connector's state: `stopped`, `starting`, `connected` (ready and carrying traffic), `reconnecting` (ended or no longer ready, being brought back) or `failed` (can't run; see `reason`).
+                 * @description A connected connector is ready to carry traffic. A reconnecting connector has lost a previous connection. When the connector fails, the server reports a reason and retries.
                  * @enum {string}
                  */
                 state: "stopped" | "starting" | "connected" | "reconnecting" | "failed";
                 /**
-                 * @description Why a `failed` connector can't run: `missing` (no connector file), `origin_unknown` (the link keeps no port for it; link again), `port_taken` (another program holds its port), `refused` (Marfa Cloud refuses its token) or `token` (no token file).
+                 * @description `missing` means the connector cannot run. `never_connected` means it exited at least three times before its first connection since the server started. Check its log and network access. `origin_unconfirmed` means Cloud has yet to confirm the tunnel socket. `refused` means Cloud refused its token. `socket_unavailable` means the server cannot open the private socket. `token` means the server cannot supply the token file.
                  * @enum {string}
                  */
-                reason?: "missing" | "origin_unknown" | "port_taken" | "refused" | "token";
+                reason?: "missing" | "never_connected" | "origin_unconfirmed" | "refused" | "socket_unavailable" | "token";
                 /**
                  * Format: date-time
                  * @description Since when the connector has been in this state, in UTC.

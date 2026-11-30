@@ -31,8 +31,7 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MOST_WAIT: Duration = Duration::from_secs(60);
 /// Caps the wait requested by Marfa Cloud before the next token request.
 const MOST_TOKEN_WAIT: Duration = Duration::from_secs(60 * 60);
-/// How long a connector asked to end has to do so before it is killed.
-const GRACE: Duration = Duration::from_secs(2);
+const START_FAILURE_LIMIT: u32 = 3;
 const POLL_UNTIL_READY: Duration = Duration::from_secs(1);
 const POLL_WHILE_READY: Duration = Duration::from_secs(5);
 const POLL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -226,10 +225,8 @@ enum Ended {
     Missing,
     /// The link has no tunnel token that opens, or the connector could not be given one.
     Token,
-    /// Another program holds the port the tunnel listener is kept at.
-    PortTaken,
-    /// The link keeps no tunnel listener port, so nothing says where its traffic may go.
-    OriginUnknown,
+    SocketUnavailable,
+    Configuring(Option<Duration>),
     Exited {
         connected: bool,
     },
@@ -240,15 +237,24 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
     let mut waits = Backoff::new();
     // Honor Marfa Cloud's retry delay before restarting with a refused token.
     let mut asking = false;
+    let mut ever_connected = false;
+    let mut failed_starts = 0u32;
     while !watching.gone(link_id) {
         let ended = match tunnel_token(app, link_id).await {
-            Ok((token, port)) => {
+            Ok(token) => {
                 let tried = if std::mem::take(&mut asking) {
                     Ended::Refused
-                } else if !app.cloud.tunnel.open(app, port, None) {
-                    Ended::PortTaken
+                } else if !app.cloud.tunnel.open(app, None) {
+                    Ended::SocketUnavailable
                 } else {
-                    attempt(app, watching, link_id, &token).await
+                    attempt(
+                        app,
+                        watching,
+                        link_id,
+                        &token,
+                        failed_starts == 0 && !ever_connected,
+                    )
+                    .await
                 };
                 match tried {
                     Ended::Refused => match renew(app, link_id, &token).await {
@@ -275,19 +281,30 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
             Ended::Unwanted => break,
             Ended::Missing => report(app, Condition::Failed, Some("missing")).await,
             Ended::Token => report(app, Condition::Failed, Some("token")).await,
-            Ended::PortTaken => report(app, Condition::Failed, Some("port_taken")).await,
-            Ended::OriginUnknown => {
-                // Only a new link, with a link id of its own, can say where traffic may go.
-                report(app, Condition::Failed, Some("origin_unknown")).await;
-                watching.until_gone(link_id).await;
-                break;
+            Ended::SocketUnavailable => {
+                report(app, Condition::Failed, Some("socket_unavailable")).await
+            }
+            Ended::Configuring(wait) => {
+                report(app, Condition::Failed, Some("origin_unconfirmed")).await;
+                if let Some(wait) = wait {
+                    if !watching.pause(link_id, wait).await {
+                        break;
+                    }
+                    continue;
+                }
             }
             Ended::Refused => report(app, Condition::Failed, Some("refused")).await,
             Ended::Exited { connected } => {
                 if connected {
                     waits.reset();
                 }
-                report(app, Condition::Reconnecting, None).await;
+                ever_connected |= connected;
+                failed_starts = failed_starts.saturating_add(1);
+                if ever_connected {
+                    report(app, Condition::Reconnecting, None).await;
+                } else if failed_starts >= START_FAILURE_LIMIT {
+                    report(app, Condition::Failed, Some("never_connected")).await;
+                }
             }
         }
         if !watching.pause(link_id, waits.next()).await {
@@ -326,7 +343,7 @@ async fn report(app: &Arc<App>, condition: Condition, reason: Option<&'static st
     }
 }
 
-async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<(Secret, u16), Ended> {
+async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<Secret, Ended> {
     let link = match app.db.read(store::read).await {
         Ok(link) => link,
         Err(refusal) => {
@@ -339,13 +356,58 @@ async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<(Secret, u16), En
     }
     .filter(|link| link.link_id == link_id && link.state == State::Linked)
     .ok_or(Ended::Token)?;
-    let port = link.origin_port.ok_or(Ended::OriginUnknown)?;
+    let path = super::tunnel::path(app).map_err(|_| Ended::SocketUnavailable)?;
+    let path = path.to_str().ok_or(Ended::SocketUnavailable)?;
+    if link.origin_socket.as_deref() != Some(path) {
+        let credential = link
+            .link_credential
+            .as_ref()
+            .and_then(|s| app.settings.sealer().open(LINK_CREDENTIAL, s))
+            .ok_or(Ended::Token)?;
+        let answer = client::send(
+            app,
+            Method::Post(json!({"origin_socket": path})),
+            "/link/token",
+            Some(&credential),
+        )
+        .await
+        .map_err(|_| Ended::Configuring(None))?;
+        if answer.status != 200
+            || answer.body.get("origin_socket").and_then(Value::as_str) != Some(path)
+        {
+            return Err(Ended::Configuring(
+                answer
+                    .retry_after
+                    .map(|wait| wait.clamp(FIRST_WAIT, MOST_TOKEN_WAIT)),
+            ));
+        }
+        let fresh = text_at(&answer.body, "tunnel_token").ok_or(Ended::Configuring(None))?;
+        let sealed =
+            seal(app.settings.sealer(), TUNNEL_TOKEN, fresh.clone()).map_err(|_| Ended::Token)?;
+        let socket = path.to_owned();
+        let kept = write_link(app, "cloud.link_token", link_id, move |_, link| {
+            if link.state != State::Linked {
+                return Err(crate::app::refusal::Refusal::new(
+                    crate::app::refusal::Code::Conflict,
+                    "The Cloud link changed.",
+                ));
+            }
+            link.tunnel_token = Some(sealed);
+            link.origin_socket = Some(socket);
+            Ok(())
+        })
+        .await;
+        if !matches!(kept, Ok(true)) {
+            return Err(Ended::Configuring(None));
+        }
+        return Ok(Secret::new(fresh));
+    }
     let token = link
         .tunnel_token
         .as_ref()
         .and_then(|sealed| app.settings.sealer().open(TUNNEL_TOKEN, sealed))
         .ok_or(Ended::Token)?;
-    Ok((token, port))
+    Ok(token)
 }
 
 enum Renewed {
@@ -447,7 +509,13 @@ async fn keep(app: &Arc<App>, link_id: &str, fresh: String) -> Renewed {
 }
 
 /// Runs the connector once, and leaves it ended and its token file removed.
-async fn attempt(app: &Arc<App>, watching: &mut Watching, link_id: &str, token: &Secret) -> Ended {
+async fn attempt(
+    app: &Arc<App>,
+    watching: &mut Watching,
+    link_id: &str,
+    token: &Secret,
+    starting: bool,
+) -> Ended {
     let configured = app.settings.start.connector.clone();
     let Ok(Some(program)) =
         tokio::task::spawn_blocking(move || locate(configured.as_deref())).await
@@ -465,7 +533,7 @@ async fn attempt(app: &Arc<App>, watching: &mut Watching, link_id: &str, token: 
         }
         Err(_) => return Ended::Token,
     };
-    let ended = run(app, watching, link_id, token, &program, &file).await;
+    let ended = run(app, watching, link_id, token, &program, &file, starting).await;
     remove_token_file(file).await;
     ended
 }
@@ -477,6 +545,7 @@ async fn run(
     token: &Secret,
     program: &Path,
     file: &Path,
+    starting: bool,
 ) -> Ended {
     let Some(port) = free_port().await else {
         return Ended::Exited { connected: false };
@@ -488,9 +557,13 @@ async fn run(
             return Ended::Missing;
         }
     };
-    report(app, Condition::Starting, None).await;
+    if starting {
+        report(app, Condition::Starting, None).await;
+    }
+    let server_pipe = child.stdin.take();
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        stop(&mut child).await;
+        drop(server_pipe);
+        let _ = child.wait().await;
         return Ended::Exited { connected: false };
     };
     let mut output = Output::new(stdout, stderr, token);
@@ -533,7 +606,8 @@ async fn run(
             }
         }
     };
-    stop(&mut child).await;
+    drop(server_pipe);
+    let _ = child.wait().await;
     ended
 }
 
@@ -627,17 +701,24 @@ fn tidy(text: &str, token: &str) -> String {
 }
 
 fn spawn(program: &Path, port: u16, file: &Path) -> io::Result<Child> {
-    let mut command = Command::new(program);
+    use std::os::unix::fs::PermissionsExt;
+    let executable = fs::metadata(program)?;
+    if !executable.is_file() || executable.permissions().mode() & 0o111 == 0 {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "the connector is not executable",
+        ));
+    }
+    let mut command = Command::new(std::env::current_exe()?);
     command
-        .args(["tunnel", "--no-autoupdate", "--metrics"])
+        .arg(super::connector_guard::ARG)
+        .arg(program)
         .arg(format!("127.0.0.1:{port}"))
-        .args(["run", "--token-file"])
         .arg(file)
         .env_clear()
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
     for name in KEPT_ENVIRONMENT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -673,25 +754,6 @@ async fn ready(port: u16) -> bool {
 
 fn is_ok(start: &[u8]) -> bool {
     start.starts_with(b"HTTP/1.") && start.get(8..12) == Some(b" 200")
-}
-
-/// Asks the connector to end, and kills it if it has not by the end of the grace.
-async fn stop(child: &mut Child) {
-    if matches!(child.try_wait(), Ok(Some(_))) {
-        return;
-    }
-    let pid = child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(rustix::process::Pid::from_raw);
-    if let Some(pid) = pid {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-    }
-    if tokio::time::timeout(GRACE, child.wait()).await.is_err()
-        && let Err(error) = child.kill().await
-    {
-        tracing::warn!(error = %error, "The tunnel connector could not be killed");
-    }
 }
 
 /// The file to run, which is only ever one the owner or the installation put in place.

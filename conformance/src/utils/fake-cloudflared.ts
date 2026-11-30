@@ -68,7 +68,12 @@ export interface PlanEntry {
   lines?: string[];
   exit?: { code: number; afterMs: number };
   /** The one request sent, and answered, before the connector ends when it is asked to. */
-  onTerminate?: { url: string; headers: Record<string, string>; body: string };
+  onTerminate?: {
+    socketPath: string;
+    path: string;
+    headers: Record<string, string>;
+    body: string;
+  };
 }
 
 export interface Start {
@@ -82,7 +87,7 @@ export interface Start {
 
 const PROGRAM = String.raw`
 const { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } = require("node:fs");
-const { createServer } = require("node:http");
+const { createServer, request } = require("node:http");
 
 const argv = process.argv.slice(2);
 const read = (name, fallback) => {
@@ -170,10 +175,13 @@ if (metrics !== undefined) {
 
 if (entry.onTerminate !== undefined) {
   process.on("SIGTERM", () => {
-    const { url, headers, body } = entry.onTerminate;
-    fetch(url, { method: "POST", headers, body })
-      .catch(() => {})
-      .finally(() => process.exit(0));
+    const { socketPath, path, headers, body } = entry.onTerminate;
+    const sent = request({ socketPath, path, method: "POST", headers }, (res) => {
+      res.once("end", () => process.exit(0));
+      res.resume();
+    });
+    sent.once("error", () => process.exit(1));
+    sent.end(body);
   });
 }
 

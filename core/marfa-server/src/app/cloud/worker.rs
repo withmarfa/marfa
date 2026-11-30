@@ -153,7 +153,7 @@ pub fn start(app: &Arc<App>) {
 
 /// Does what is due, and says how long until something else is. Each task fails on its own.
 async fn step(app: &Arc<App>, plan: &mut Plan) -> Option<Duration> {
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     let read = match resync(app).await {
         Ok(()) => {
             app.db
@@ -192,12 +192,18 @@ async fn step(app: &Arc<App>, plan: &mut Plan) -> Option<Duration> {
     next.map(|at_ms| wait_until(app, at_ms))
 }
 
+fn elapsed_deadline(app: &App, wall_ms: i64) -> i64 {
+    app.clock
+        .elapsed_ms()
+        .saturating_add(wall_ms.saturating_sub(app.clock.now_ms()).max(0))
+}
+
 fn wait_until(app: &App, at_ms: i64) -> Duration {
-    Duration::from_millis(u64::try_from(at_ms - app.clock.now_ms()).unwrap_or(0))
+    Duration::from_millis(u64::try_from(at_ms.saturating_sub(app.clock.elapsed_ms())).unwrap_or(0))
 }
 
 async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     match link.state {
         State::Failed | State::Ended => {
             plan.forget_link();
@@ -210,13 +216,13 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                 Some(asking) if asking.link_id == link.link_id => asking.clone(),
                 _ => Asking {
                     link_id: link.link_id.clone(),
-                    due: Due::after(link.started_at.ms().max(now_ms), link.interval_ms),
+                    due: Due::after(now_ms, link.interval_ms),
                     poll_next: false,
                     unwritten: None,
                     expiry: None,
                 },
             };
-            let expiring = status::expired(link, now_ms);
+            let expiring = status::expired(link, app.clock.now_ms());
             let had_unwritten = asking.unwritten.is_some();
             settle_unwritten(app, &link.link_id, &mut asking).await;
             if had_unwritten && asking.unwritten.is_none() {
@@ -254,7 +260,7 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                 .map_or(asking.due.at_ms, |(_, due)| due.at_ms);
             plan.link = Some(asking);
             Some(if link.link_credential.is_none() {
-                at_ms.min(status::ceiling_ms(link.expires_at))
+                at_ms.min(elapsed_deadline(app, status::ceiling_ms(link.expires_at)))
             } else {
                 at_ms
             })
@@ -281,7 +287,7 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                     }
                     Ok(Checked::Ended) => {
                         plan.forget_link();
-                        return Some(app.clock.now_ms());
+                        return Some(app.clock.elapsed_ms());
                     }
                     Ok(Checked::Failed) => checking.failed(now_ms, CHECK_FIRST_WAIT_MS),
                     Err(refusal) => {
@@ -301,7 +307,7 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                 Some((link_id, due)) if *link_id == link.link_id => *due,
                 _ => Due::now(now_ms),
             };
-            if status::move_lapsed(link, now_ms) {
+            if status::move_lapsed(link, app.clock.now_ms()) {
                 return Some(match set_move(app, &link.link_id, Move::Waiting).await {
                     Ok(_) => {
                         plan.moving = None;
@@ -321,6 +327,11 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                     Err(refusal) => {
                         tracing::info!(
                             code = refusal.code.wire(),
+                            reason = refusal
+                                .details
+                                .as_ref()
+                                .and_then(|details| details.get("reason"))
+                                .and_then(|value| value.as_str()),
                             "The sign-in address waits to move to the Marfa Cloud address"
                         );
                         due.failed(now_ms, MOVE_FIRST_WAIT_MS)
@@ -328,10 +339,15 @@ async fn follow(app: &Arc<App>, plan: &mut Plan, link: &Link) -> Option<i64> {
                 };
             }
             plan.moving = Some((link.link_id.clone(), due));
-            let window = link.approved_at.map_or(now_ms, |approved| {
-                approved.ms().saturating_add(MOVE_WINDOW_MS)
-            });
-            Some(due.at_ms.min(window.saturating_add(1)).min(checking.at_ms))
+            let window = link.approved_at.map_or_else(
+                || app.clock.now_ms(),
+                |approved| approved.ms().saturating_add(MOVE_WINDOW_MS),
+            );
+            Some(
+                due.at_ms
+                    .min(elapsed_deadline(app, window.saturating_add(1)))
+                    .min(checking.at_ms),
+            )
         }
     }
 }
@@ -349,7 +365,7 @@ async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking) {
     let Some((answered, due)) = asking.unwritten.take() else {
         return;
     };
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     asking.unwritten = if due.at_ms > now_ms {
         Some((answered, due))
     } else {
@@ -503,13 +519,13 @@ async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
         link_id: link.link_id.clone(),
         due,
         poll_next,
-        unwritten: answered.map(|answered| (answered, Due::now(app.clock.now_ms()))),
+        unwritten: answered.map(|answered| (answered, Due::now(app.clock.elapsed_ms()))),
         expiry: None,
     };
     let credential = open(link.link_credential.as_ref(), LINK_CREDENTIAL, app);
     if let Some(credential) = credential.filter(|_| !asking.poll_next) {
         let answer = client::send(app, Method::Get, "/link", Some(&credential)).await;
-        let now_ms = app.clock.now_ms();
+        let now_ms = app.clock.elapsed_ms();
         return match answer {
             Ok(answer) if answer.status == 200 => match linked_of(&answer.body) {
                 Some(linked) => next(Due::now(now_ms), false, Some(Answered::Linked(linked))),
@@ -523,10 +539,10 @@ async fn ask(app: &Arc<App>, link: &Link, asking: &Asking) -> Asking {
         };
     }
     let Some(secret) = open(link.poll_secret.as_ref(), POLL_SECRET, app) else {
-        return next(failed(app.clock.now_ms()), asking.poll_next, None);
+        return next(failed(app.clock.elapsed_ms()), asking.poll_next, None);
     };
     let polled = poll(app, &link.link_id, &secret).await;
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     match polled {
         Polled::Waiting(interval_ms) => next(
             Due::after(now_ms, interval_ms),
@@ -566,6 +582,7 @@ async fn keep(app: &Arc<App>, link_id: &str, answered: Answered) -> Result<bool>
 
 #[derive(Clone)]
 struct Approved {
+    origin_socket: Option<String>,
     name: String,
     address: Address,
     tunnel_token: String,
@@ -623,6 +640,7 @@ fn approved_of(body: &Value) -> Option<Approved> {
         .ok()
         .filter(carries_sessions)?;
     Some(Approved {
+        origin_socket: text_at(body, "origin_socket"),
         name: text_at(body, "name")?,
         address,
         tunnel_token: text_at(body, "tunnel_token")?,
@@ -678,6 +696,9 @@ async fn keep_approved(app: &Arc<App>, link_id: &str, approved: Approved) -> Res
     write_link(app, "cloud.link_poll", link_id, move |unit, link| {
         if link.state != State::Linking {
             return Ok(());
+        }
+        if approved.origin_socket != link.origin_socket {
+            link.origin_socket = None;
         }
         link.name = Some(approved.name);
         link.address = Some(approved.address.origin().to_string());
@@ -818,7 +839,7 @@ async fn found_moved(app: &Arc<App>, link_id: &str, address: &Address) -> Result
 }
 
 async fn tell_due(app: &Arc<App>, plan: &mut Plan, unlink: &Unlink) -> Option<i64> {
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     let mut due = plan
         .unlinks
         .get(&unlink.link_id)
@@ -826,7 +847,7 @@ async fn tell_due(app: &Arc<App>, plan: &mut Plan, unlink: &Unlink) -> Option<i6
         .unwrap_or_else(|| Due::now(now_ms));
     let watching = unlink.link_credential.is_none();
     // A link never approved by then is approved no more, so there is nothing left to tell.
-    if watching && now_ms >= status::ceiling_ms(unlink.expires_at) {
+    if watching && app.clock.now_ms() >= status::ceiling_ms(unlink.expires_at) {
         return match forget(app, &unlink.link_id).await {
             Ok(()) => None,
             Err(refusal) => {
@@ -847,7 +868,7 @@ async fn tell_due(app: &Arc<App>, plan: &mut Plan, unlink: &Unlink) -> Option<i6
 }
 
 async fn told(app: &Arc<App>, unlink: &Unlink, due: Due) -> Result<Due> {
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     let failed =
         |due: Due, now_ms: i64| due.failed_up_to(now_ms, TELL_FIRST_WAIT_MS, TELL_MOST_WAIT_MS);
     if unlink.link_credential.is_some() {
@@ -856,7 +877,7 @@ async fn told(app: &Arc<App>, unlink: &Unlink, due: Due) -> Result<Due> {
             return Ok(failed(due, now_ms));
         };
         let answer = send_unlink(app, &credential).await;
-        let now_ms = app.clock.now_ms();
+        let now_ms = app.clock.elapsed_ms();
         return Ok(match answer {
             Some(answer) if answer.status == 200 => {
                 forget(app, &unlink.link_id).await?;
@@ -880,10 +901,10 @@ async fn told(app: &Arc<App>, unlink: &Unlink, due: Due) -> Result<Due> {
     };
     if cancelled(app, &unlink.link_id, &secret).await {
         forget(app, &unlink.link_id).await?;
-        return Ok(Due::now(app.clock.now_ms()));
+        return Ok(Due::now(app.clock.elapsed_ms()));
     }
     let polled = poll(app, &unlink.link_id, &secret).await;
-    let now_ms = app.clock.now_ms();
+    let now_ms = app.clock.elapsed_ms();
     Ok(match polled {
         Polled::Waiting(interval_ms) => Due::after(now_ms, interval_ms),
         Polled::Approved(approved) => {

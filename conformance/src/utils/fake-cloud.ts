@@ -102,7 +102,7 @@ export interface FakeLink {
   approvalUrl: string;
   expiresAt: number;
   interval: number;
-  originPort: number;
+  originSocket: string;
   instanceId: string;
   instanceName: string | null;
   decision: "pending" | "approved" | "denied" | "refused";
@@ -243,8 +243,7 @@ export async function fakeCloud(
     if (decision === "approved") {
       link.name =
         decided.name ?? `test-${link.userCode.slice(0, 4).toLowerCase()}`;
-      link.address =
-        decided.address ?? `http://127.0.0.1:${String(link.originPort)}`;
+      link.address = decided.address ?? url;
       link.linkedAt = new Date().toISOString();
       link.approvedAt = Date.now();
       link.ready = decided.ready ?? true;
@@ -307,6 +306,7 @@ export async function fakeCloud(
     }
     json(response, 200, {
       status: "approved",
+      origin_socket: link.originSocket,
       name: link.name,
       address: link.address,
       tunnel_token: link.tunnelToken,
@@ -348,7 +348,7 @@ export async function fakeCloud(
       approvalUrl: `${url}/link/${userCode}`,
       expiresAt: Date.now() + lifetimeMs,
       interval,
-      originPort: Number(body?.origin_port),
+      originSocket: String(body?.origin_socket),
       instanceId: String(body?.instance_id),
       instanceName: body?.instance_name ?? null,
       decision: "pending",
@@ -424,6 +424,13 @@ export async function fakeCloud(
         });
       }
       link.used = true;
+      if (typeof request.body?.origin_socket === "string") {
+        link.originSocket = request.body.origin_socket;
+        return json(response, 200, {
+          tunnel_token: link.tunnelToken,
+          origin_socket: link.originSocket,
+        });
+      }
       return json(response, 200, { tunnel_token: link.tunnelToken });
     }
     link.used = true;
@@ -495,6 +502,9 @@ export async function fakeCloud(
           return error(response, 404, "not_found", "No such action.");
         act(body);
         return json(response, 200, { ok: true });
+      }
+      if (incoming.method === "GET" && path === "/" && links.length > 0) {
+        return json(response, 200, { instance_id: latest().instanceId });
       }
       const recorded: Recorded = {
         method: incoming.method ?? "",

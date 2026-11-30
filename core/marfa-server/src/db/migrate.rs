@@ -148,6 +148,13 @@ pub const MIGRATIONS: &[Migration] = &[
              WHERE name = 'sandbox_start_sequence')",
         ),
     },
+    Migration {
+        version: 21,
+        sql: include_str!("migrations/0021_cloud_link_origin_socket.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') WHERE name = 'origin_socket')",
+        ),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \
