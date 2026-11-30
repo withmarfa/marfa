@@ -2017,7 +2017,7 @@ describe("the ceiling, and releasing what it stopped", () => {
 });
 
 describe("a blocked write a later accepted edit covers", () => {
-  it.each([
+  const blockedBy = [
     [
       "ancestor_unavailable",
       refusal(409, "ancestor_unavailable", "no snapshot of that version"),
@@ -2030,7 +2030,9 @@ describe("a blocked write a later accepted edit covers", () => {
       "key_spent",
       refusal(422, "idempotency_key_reused", "answered for another body"),
     ],
-  ] as const)(
+  ] as const;
+
+  it.each(blockedBy)(
     "shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release",
     async (reason, refused) => {
       harness = await hydratedHarness(`class-covered-${reason}`, {
