@@ -267,9 +267,7 @@ fn move_deletes_behind(
     Ok(())
 }
 
-/// Writes into `read`, a delete's read of the row `create` makes, what the
-/// create left the server to choose, as `answered` holds it. The copy shows
-/// guesses there, which the person deleted without seeing the server's.
+/// Takes into a delete's `read` what `create` left the server to choose.
 fn take_server_chosen(
     conn: &rusqlite::Connection,
     create: &QueuedWrite,
@@ -285,8 +283,7 @@ fn take_server_chosen(
     if !named("tier") {
         read["tier"] = serde_json::json!(answered.tier);
     }
-    // With no time of its own, the item's time is its creation time
-    // (`items/occurred-at-default`); a time an edit set stays as read.
+    // An unnamed time is the creation time (`items/occurred-at-default`).
     if !named("occurred_at") && read.get("occurred_at") == read.get("created_at") {
         read["occurred_at"] = serde_json::json!(answered.created_at);
     }

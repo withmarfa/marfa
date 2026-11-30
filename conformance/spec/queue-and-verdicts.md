@@ -1984,7 +1984,7 @@ When a caller withdraws a create that is not a create of an item the withdraw's 
 
 ### `queue-and-verdicts/withdraw-landed-create`
 
-When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST keep unrefused every write that has no verdict or is `blocked` and waits for the create, and send each to that item in a later drain, but where `queue-and-verdicts/delete-unconfirmed-refused` refuses a delete.
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST keep unrefused every write that has no verdict or is `blocked` and waits for the create, and send each to that item in a later drain, other than a delete that `queue-and-verdicts/delete-unconfirmed-refused` refuses.
 
 **Reason:** a create blocked `key_spent` is usually one whose first send landed, and was refused only when it was sent again naming a version (`queue-and-verdicts/resend-names-version`). The item the read finds is the one that create made, under the id the device minted for it, so the writes made to it have an item to go to. Refused, they would take back from the person edits to an item the server holds.
 
