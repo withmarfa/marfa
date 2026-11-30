@@ -695,11 +695,23 @@ pub(super) fn take_out(
     for dependant in held {
         record_refusal(conn, dependant, &reason, None, false)?;
     }
+    remove(conn, row, true)
+}
+
+/// Withdraws a create the server made, leaving its item in the copy. The
+/// caller must first settle the create as landed.
+pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    remove(conn, row, false)
+}
+
+fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreError> {
     let ends = edge_write_ends(conn, &row.id)?;
     conn.execute_cached("DELETE FROM queue WHERE id = ?1", [&row.id])?;
     meta_delete(conn, &effect_key(&row.id))?;
     forget_write_state(conn, &row.id)?;
-    put_back(conn, row)?;
+    if put {
+        put_back(conn, row)?;
+    }
     let_go_of_ends(conn, &ends)
 }
 

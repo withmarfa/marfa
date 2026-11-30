@@ -1992,11 +1992,35 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 
 ### `queue-and-verdicts/withdraw-landed-create-version`
 
-When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`.
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`, unless the read finds the item past version `1`, the edit is not queued exact, and the item holds, for every property the edit changed, what the copy held when the edit was made.
 
-**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread.
+**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread. An item that already holds what the edit read takes the edit on the version the read found, as for a create a page made (`queue-and-verdicts/page-create-edit-rebased`).
 
 **Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
+
+### `queue-and-verdicts/withdraw-landed-create-delete`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item at version `1`, a device MUST send each delete of the item that was made on the create with the version `1`.
+
+**Reason:** the read is the first answer to this device's own create, which confirms the version the delete was made against (`queue-and-verdicts/delete-follows-answer`). Left on the version a local create carries, the delete would be refused unsent (`queue-and-verdicts/delete-unconfirmed-refused`) and the item the person deleted would stay on the server.
+
+**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on version 1, where the read finds the item at version 1`.
+
+### `queue-and-verdicts/withdraw-landed-create-edges`
+
+When a caller withdraws a create that names `edges` and the withdraw's read finds the item on the server, a device MUST read the item's edges of each type the create named before a later drain sends a write, and hold each edge the read brings in place of the one it showed.
+
+**Reason:** the read of the item carries no edges, so it settles none of those the device showed under ids it made (`device/create-edges-read-rest`). Until the device holds the server's edge, an edit or delete of the edge is held unsent (`device/edge-write-waits-projected`).
+
+**Tests:** `device/classification.test.ts › reads the edges of a create withdrawn while blocked key_spent, where the read finds the item, and holds the server's edge in place of the one it showed`.
+
+### `queue-and-verdicts/withdraw-landed-create-time`
+
+When a caller withdraws a create of an item after an edit asked to clear the item's `occurred_at`, no edit of the item made after the clear named an `occurred_at`, and the withdraw's read finds the item live with an `occurred_at` that differs from its `created_at`, a device MUST send, in a later drain, one edit that sets the item's `occurred_at` to the `created_at` the read found.
+
+**Reason:** the create named its time when it was first sent, so the item the read finds can carry it, and the person asked to clear it. The device learns the time to send only from the read, as for a create answered after the clear (`device/edit-occurred-at-clear-sent`).
+
+**Tests:** `device/classification.test.ts › clears the own time of the item a create withdrawn while blocked key_spent made, to the creation time the read finds`.
 
 ### `queue-and-verdicts/withdraw-keeps-followers`
 

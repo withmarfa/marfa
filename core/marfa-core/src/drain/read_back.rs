@@ -8,14 +8,14 @@ use super::address::Shape;
 use super::pages;
 use super::send::unavailable_by;
 use super::settle::{
-    AnsweredAt, land, move_edits_back, move_edits_behind, receipt_key, same_attempt, settle_success,
+    land, land_item_answer, move_edits_back, receipt_key, same_attempt, settle_success,
 };
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::{Answer, Confirmation};
 use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
 use crate::telemetry;
-use crate::wire::{WireEdge, WireItem};
+use crate::wire::{WireEdge, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
 use crate::{reach, store};
 
@@ -430,19 +430,34 @@ pub(crate) fn withdraw_read_backs(
     for read in reads {
         check_read_back(conn, read)?;
     }
-    let made = made_by(row, reads.first());
-    if let Some(item) = made {
-        // An earlier send landed (`queue-and-verdicts/withdraw-landed-create`).
-        let at = AnsweredAt {
-            version: item.version,
-            item: Some(item),
-            made: None,
-        };
-        move_edits_behind(conn, row, Verdict::Accepted, true, &item.id, &at)?;
-        store::stop_waiting_on(conn, &row.id)?;
-    }
-    store::withdraw(conn, row, if made.is_some() { &[] } else { held })?;
-    for read in reads {
+    let Some(item) = made_by(row, reads.first()) else {
+        store::withdraw(conn, row, held)?;
+        for read in reads {
+            apply_read_back_unchecked(conn, read)?;
+        }
+        return Ok(());
+    };
+    // An earlier send landed, and the create settles as one a later read
+    // answers (`queue-and-verdicts/withdraw-landed-create`).
+    store::stop_waiting_on(conn, &row.id)?;
+    store::record_verdict(
+        conn,
+        &row.id,
+        &store::Answered {
+            verdict: Verdict::Accepted,
+            reason: None,
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )?;
+    let answer = WireWriteAnswer {
+        item: item.clone(),
+        conflict_resolution: None,
+        acknowledged: false,
+    };
+    land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
+    store::withdraw_landed(conn, row)?;
+    for read in &reads[1..] {
         apply_read_back_unchecked(conn, read)?;
     }
     Ok(())

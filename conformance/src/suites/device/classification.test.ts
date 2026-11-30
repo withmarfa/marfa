@@ -9,7 +9,7 @@ import {
   wireEdge,
   writeAnswers,
 } from "../../device/marfa-answers.js";
-import type { DrainReport, QueuedWrite } from "../../device/protocol.js";
+import type { DrainReport, Draft, QueuedWrite } from "../../device/protocol.js";
 import { BUILT_FOR, type Answer } from "../../device/scripted-server.js";
 import {
   damageTable,
@@ -2406,6 +2406,242 @@ describe("withdrawing a write that can never be sent", () => {
     expect(
       (await queueOf(harness)).map((row) => [row.id, row.verdict]),
     ).toEqual([[edit.value.id, "accepted"]]);
+  });
+
+  /**
+   * A create whose first send landed, then blocked `key_spent` when it went
+   * again. The server holds `served(id)` under the id the device minted, and
+   * a read finds it only once `land` is called; before that a read finds no
+   * item, as for a create no send landed.
+   */
+  async function keySpentCreate(
+    label: string,
+    draft: Draft,
+    served: (id: string) => Record<string, unknown>,
+  ): Promise<{
+    harness: Harness;
+    create: QueuedWrite;
+    id: string;
+    land: () => void;
+  }> {
+    const started = await hydratedHarness(label, { items: held() });
+    harness = started;
+    const created = await started.device.create(draft);
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    if (!created.ok) throw new Error(created.refusal.raw);
+    const id = created.value.item_id ?? "";
+    let landed = false;
+    scriptWrites(started.server, {
+      create: [
+        refusal(422, "idempotency_key_reused", "answered for another body"),
+      ],
+      read: [
+        () =>
+          landed
+            ? answers.updated(served(id))
+            : refusal(404, "item_not_found", "Item not found"),
+      ],
+    });
+    expect((await started.device.drain()).ok).toBe(true);
+    expect(
+      (await queueOf(started)).find((row) => row.id === created.value.id)
+        ?.reason,
+      "the create was not blocked key_spent, so nothing below is about a create withdrawn while blocked key_spent",
+    ).toBe("key_spent");
+    return {
+      harness: started,
+      create: created.value,
+      id,
+      land: () => {
+        landed = true;
+      },
+    };
+  }
+
+  it("sends a delete held for a create withdrawn while blocked key_spent on version 1, where the read finds the item at version 1", async () => {
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      "class-withdraw-landed-delete",
+      {
+        type: "core.note",
+        properties: { title: "mine", body: "mine" },
+        source: "notes",
+        version: 0,
+      },
+      (id) =>
+        wireItem({
+          id,
+          version: 1,
+          source: "notes",
+          properties: { title: "mine", body: "mine" },
+        }),
+    );
+    const { device, server } = started;
+    server.answer("DELETE", /^\/items\/[^/]+$/, writeAnswers.ok());
+    const deleted = await device.deleteItem(id);
+    expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
+    if (!deleted.ok) return;
+    expect(
+      [deleted.value.base_version, deleted.value.depends_on],
+      "the delete was not made on the create and held for it, so nothing below is about a delete held for a withdrawn create",
+    ).toEqual([0, [create.id]]);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    const drained = await device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    if (!drained.ok) return;
+    expect(
+      drained.value.verdicts.find((row) => row.id === deleted.value.id)
+        ?.verdict,
+      "the delete held for a withdrawn create the server holds was refused, so the item the person deleted stays on the server",
+    ).toBe("accepted");
+    expect(
+      server.requests
+        .filter((request) => request.method === "DELETE")
+        .map((request) => [request.pathname, request.query.get("version")]),
+      "the delete was not sent once, on the version the create made, to the item the create made",
+    ).toEqual([[`/items/${id}`, "1"]]);
+  });
+
+  it("reads the edges of a create withdrawn while blocked key_spent, where the read finds the item, and holds the server's edge in place of the one it showed", async () => {
+    const servedEdge = "01a00000-0000-7000-8000-0000000000e2";
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      "class-withdraw-landed-edges",
+      {
+        type: "core.note",
+        properties: { title: "drawn", body: "drawn" },
+        source: "notes",
+        version: 0,
+        edges: { references: [HELD.id] },
+      },
+      (id) =>
+        wireItem({
+          id,
+          version: 1,
+          source: "notes",
+          properties: { title: "drawn", body: "drawn" },
+        }),
+    );
+    const { device, server } = started;
+    const shown = await device.edgesFrom(id);
+    expect(
+      shown.ok && shown.value.map((edge) => edge.to_id),
+      "the create was not shown with the edge it was drawn with, so nothing below is about that edge",
+    ).toEqual([HELD.id]);
+    const drawn = shown.ok ? (shown.value[0]?.id ?? "") : "";
+    expect(drawn).not.toBe(servedEdge);
+    server.copyAnswer("GET", `/items/${id}/edges`, {
+      kind: "json",
+      status: 200,
+      body: {
+        data: [wireEdge({ id: servedEdge, from_id: id, to_id: HELD.id })],
+        next_cursor: null,
+      },
+    });
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    expect((await device.drain()).ok).toBe(true);
+    expect(
+      server.requests.filter(
+        (request) =>
+          request.method === "GET" && request.pathname === `/items/${id}/edges`,
+      ).length,
+      "the device did not read the item's edges, so it never holds the server's edge in place of the one it made",
+    ).toBe(1);
+    const held = await device.edgesFrom(id);
+    expect(
+      held.ok && held.value.map((edge) => [edge.id, edge.to_id]),
+      "the copy kept the edge under the id it made, which the server never holds, or dropped the edge the server made",
+    ).toEqual([[servedEdge, HELD.id]]);
+  });
+
+  it("clears the own time of the item a create withdrawn while blocked key_spent made, to the creation time the read finds", async () => {
+    const own = "2020-01-01T00:00:00.000Z";
+    const createdAt = "2026-01-01T00:00:00.000Z";
+    let row: Record<string, unknown> = {};
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      "class-withdraw-landed-time",
+      {
+        type: "core.note",
+        properties: { title: "timed", body: "timed" },
+        source: "notes",
+        version: 0,
+        occurredAt: own,
+      },
+      () => row,
+    );
+    const { device, server } = started;
+    row = wireItem({
+      id,
+      version: 1,
+      source: "notes",
+      occurred_at: own,
+      created_at: createdAt,
+      properties: { title: "timed", body: "timed" },
+    });
+    scriptWrites(server, {
+      update: [
+        (request) => {
+          const edit = JSON.parse(request.body) as { occurred_at?: string };
+          row = {
+            ...row,
+            version: (row.version as number) + 1,
+            occurred_at: edit.occurred_at ?? row.occurred_at,
+          };
+          return answers.updated(row);
+        },
+      ],
+    });
+    const cleared = await device.update(id, {
+      properties: {},
+      version: 0,
+      clearOccurredAt: true,
+    });
+    expect(cleared.ok, JSON.stringify(cleared)).toBe(true);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    expect((await device.drain()).ok).toBe(true);
+    expect(
+      server.requests
+        .filter(
+          (request) =>
+            request.method === "PATCH" && request.pathname === `/items/${id}`,
+        )
+        .map(
+          (request) =>
+            (JSON.parse(request.body) as { occurred_at?: string }).occurred_at,
+        )
+        .filter((time) => time !== undefined),
+      "the drain did not send the clear once, as the creation time the read found",
+    ).toEqual([createdAt]);
+    const shown = await device.get(id);
+    expect(shown.ok && shown.value?.occurred_at).toBe(createdAt);
   });
 
   it("changes nothing when it cannot read the item back", async () => {

@@ -683,82 +683,26 @@ pub(super) fn settle_success(
         same_attempt(&tx, row)?;
         check_read_back(&tx, &read)?;
         restore_settled_overlay(&tx, row, &read)?;
-        // Only a row this copy minted and holds as the answer settles: an
-        // answer naming another id landed on a row made elsewhere.
-        let mut made_here = None;
-        if let Some(parsed) = &item {
-            if row.kind == WriteKind::CreateItem
-                && let Some(local) = row.item_id.as_deref()
-            {
-                if local == parsed.item.id
-                    && row.base_version.is_none_or(|base| base == 0)
-                    && store::held_version(&tx, local)?.is_some()
-                {
-                    made_here = Some(if parsed.acknowledged {
-                        1
-                    } else {
-                        made.unwrap_or(parsed.item.version)
-                    });
-                }
-                drop_projected_edges(&tx, row, local, Some(&parsed.item))?;
-                store::adopt_answered_id(&tx, local, &parsed.item.id)?;
-                store::refollow(&tx, &parsed.item.id, &row.id)?;
-                take_answered_edges(&tx, &parsed.item)?;
-                create_edges::owe(&tx, row, &parsed.item)?;
-            }
-            if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
-                move_edits_to_copy(&tx, row, parsed)?;
-            }
-            move_edits_behind(
-                &tx,
-                row,
-                verdict,
-                parsed.acknowledged,
-                &parsed.item.id,
-                &AnsweredAt {
-                    version: parsed.item.version,
-                    item: Some(&parsed.item),
-                    made,
-                },
-            )?;
-            if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
-                move_deletes_behind(&tx, row, &parsed.item, parsed.acknowledged)?;
-            }
-            if verdict == Verdict::Conflicted
-                && row.kind == WriteKind::UpdateItem
-                && against_its_own(&tx, row, parsed)?
-            {
-                store::untake_latest_save(&tx, row, &parsed.item.id, parsed.item.version)?;
-            }
-        }
-        if let Some(parsed) = &edge {
-            move_edits_behind(
-                &tx,
-                row,
-                verdict,
-                parsed.acknowledged,
-                &parsed.edge.id,
-                &AnsweredAt {
-                    version: parsed.edge.version,
-                    item: None,
-                    made,
-                },
-            )?;
-        }
-        // The receipt can rename a pin, but the fresh response was checked
-        // against the exact pre-adoption pin set while this transaction held
-        // the writer.
-        apply_read_back_unchecked(&tx, &read)?;
-        if let (Some(version), Some(parsed)) = (made_here, &item)
-            && store::held_version(&tx, &parsed.item.id)?.is_some()
-        {
-            store::note_made(&tx, &parsed.item.id, version)?;
-        }
         let follows = match &item {
-            Some(parsed) if row.kind == WriteKind::CreateItem => {
-                queue_owed_time_clear(&tx, row, &parsed.item, verdict)?
+            Some(parsed) => land_item_answer(&tx, row, verdict, parsed, made, &read)?,
+            None => {
+                if let Some(parsed) = &edge {
+                    move_edits_behind(
+                        &tx,
+                        row,
+                        verdict,
+                        parsed.acknowledged,
+                        &parsed.edge.id,
+                        &AnsweredAt {
+                            version: parsed.edge.version,
+                            item: None,
+                            made,
+                        },
+                    )?;
+                }
+                apply_read_back_unchecked(&tx, &read)?;
+                false
             }
-            _ => false,
         };
         // Everything the receipt settles is settled; an unread answer leaves
         // only the read owed, for the pass after the copy is built again.
@@ -790,6 +734,80 @@ pub(super) fn settle_success(
         }
     }
     Ok(settled)
+}
+
+/// Takes what the server answered an item write with, and `read`, the read of
+/// that answer, in the caller's transaction. `made` is the version the create
+/// made where the answer is a later read of the row. Answers whether it queued
+/// a time clear.
+pub(super) fn land_item_answer(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    verdict: Verdict,
+    parsed: &WireWriteAnswer,
+    made: Option<i64>,
+    read: &ReadBack,
+) -> Result<bool> {
+    // Only a row this copy minted and holds as the answer settles: an answer
+    // naming another id landed on a row made elsewhere.
+    let mut made_here = None;
+    if row.kind == WriteKind::CreateItem
+        && let Some(local) = row.item_id.as_deref()
+    {
+        if local == parsed.item.id
+            && row.base_version.is_none_or(|base| base == 0)
+            && store::held_version(conn, local)?.is_some()
+        {
+            made_here = Some(if parsed.acknowledged {
+                1
+            } else {
+                made.unwrap_or(parsed.item.version)
+            });
+        }
+        drop_projected_edges(conn, row, local, Some(&parsed.item))?;
+        store::adopt_answered_id(conn, local, &parsed.item.id)?;
+        store::refollow(conn, &parsed.item.id, &row.id)?;
+        take_answered_edges(conn, &parsed.item)?;
+        create_edges::owe(conn, row, &parsed.item)?;
+    }
+    if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
+        move_edits_to_copy(conn, row, parsed)?;
+    }
+    move_edits_behind(
+        conn,
+        row,
+        verdict,
+        parsed.acknowledged,
+        &parsed.item.id,
+        &AnsweredAt {
+            version: parsed.item.version,
+            item: Some(&parsed.item),
+            made,
+        },
+    )?;
+    if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
+        move_deletes_behind(conn, row, &parsed.item, parsed.acknowledged)?;
+    }
+    if verdict == Verdict::Conflicted
+        && row.kind == WriteKind::UpdateItem
+        && against_its_own(conn, row, parsed)?
+    {
+        store::untake_latest_save(conn, row, &parsed.item.id, parsed.item.version)?;
+    }
+    // The receipt can rename a pin, but the fresh response was checked
+    // against the exact pre-adoption pin set while this transaction held
+    // the writer.
+    apply_read_back_unchecked(conn, read)?;
+    if let Some(version) = made_here
+        && store::held_version(conn, &parsed.item.id)?.is_some()
+    {
+        store::note_made(conn, &parsed.item.id, version)?;
+    }
+    if row.kind == WriteKind::CreateItem {
+        queue_owed_time_clear(conn, row, &parsed.item, verdict)
+    } else {
+        Ok(false)
+    }
 }
 
 /// The person cleared the time of the item a create makes after the create's
