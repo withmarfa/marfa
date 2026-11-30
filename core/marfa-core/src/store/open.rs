@@ -80,7 +80,10 @@ ALTER TABLE queue ADD COLUMN made_for TEXT;
 UPDATE queue SET made_for = CASE
     WHEN verdict = 'blocked' AND reason = 'instance_changed' THEN ''
     WHEN verdict = 'blocked' AND reason = 'record_unread'
-      THEN (SELECT value FROM meta WHERE key = 'carried_for_instance')
+      THEN ifnull(
+        (SELECT value FROM meta WHERE key = 'carried_for_instance'),
+        (SELECT value FROM meta WHERE key = 'instance_id' AND value <> '')
+      )
     ELSE (SELECT value FROM meta WHERE key = 'instance_id' AND value <> '')
   END;
 DELETE FROM meta WHERE key = 'carried_for_instance';

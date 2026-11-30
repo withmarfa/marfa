@@ -1159,6 +1159,16 @@ fn a_queue_saved_at_schema_13_names_the_instance_each_write_was_made_for() {
             ("waiting", Some("one")),
         ])
     );
+    // A hold carried for no instance was laid by the instance the copy names.
+    assert_eq!(
+        upgraded(Some("one"), None),
+        made_for([
+            ("dead", Some("one")),
+            ("moved", Some("")),
+            ("unread", Some("one")),
+            ("waiting", Some("one")),
+        ])
+    );
     // Made for none, a write held `record_unread` goes to the instance
     // the copy is built from, as one queued before any instance does.
     assert_eq!(
