@@ -45,6 +45,9 @@ pub fn as_schema_13(path: &std::path::Path) {
         .execute_batch(
             "ALTER TABLE queue DROP COLUMN made_for;
              ALTER TABLE queue DROP COLUMN made_for_origin;
+             ALTER TABLE queue DROP COLUMN answered_after_seq;
+             DROP TRIGGER queue_seq_given;
+             DELETE FROM meta WHERE key = 'queue_seq';
              PRAGMA user_version = 13;",
         )
         .unwrap();

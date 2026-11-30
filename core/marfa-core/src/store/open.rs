@@ -3,6 +3,7 @@
 use super::meta::{
     META_RELEASE, META_STORE_ID, RELEASE, is_release, meta_delete, meta_get, meta_set,
 };
+use super::queue::raise_queue_seq;
 use super::unsent::{folder_unsent, unsendable, untaken, untaken_count};
 use crate::error::CoreError;
 use crate::file_cache::{Place, volume_is_full};
@@ -20,7 +21,7 @@ pub const SCHEMA_VERSION: i64 = 14;
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
 /// One SQL step per version, starting at `OLDEST_UPGRADED`.
-pub(super) const UPGRADES: &[&str] = &[JOURNAL_BY_ITEM, HOLDS_WAIT_ON, MADE_FOR];
+pub(super) const UPGRADES: &[&str] = &[JOURNAL_BY_ITEM, HOLDS_WAIT_ON, MADE_FOR_AND_ORDER];
 
 /// Keys `folder_journal` by path and item, and keeps with each row the
 /// identity and bytes of the binding the item still has at its path.
@@ -89,13 +90,21 @@ DELETE FROM meta WHERE key = 'carried_for_instance';
     };
 }
 
-/// Keeps with each write the instance it was made for. A write held
-/// `instance_changed` was made for one the store no longer names, and one
-/// held `record_unread` for the one its set-aside recorded. No older store
-/// kept the origin a write was made for, so it stays null.
-const MADE_FOR: &str = concat!(
+/// Keeps with each write the instance it was made for, and numbers writes
+/// above the highest number the queue holds. A write held `instance_changed`
+/// was made for one the store no longer names, and one held `record_unread`
+/// for the one its set-aside recorded. No older store kept the origin a
+/// write was made for, nor the numbers of writes it cleared, nor the number
+/// an answer came after, so those stay unknown.
+const MADE_FOR_AND_ORDER: &str = concat!(
     "ALTER TABLE queue ADD COLUMN made_for TEXT;
-     ALTER TABLE queue ADD COLUMN made_for_origin TEXT;",
+     ALTER TABLE queue ADD COLUMN made_for_origin TEXT;
+     ALTER TABLE queue ADD COLUMN answered_after_seq INTEGER;
+     CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
+       INSERT INTO meta (key, value) VALUES ('queue_seq', NEW.seq)
+         ON CONFLICT (key) DO UPDATE SET value = max(CAST(value AS INTEGER), NEW.seq);
+     END;
+     INSERT INTO meta (key, value) SELECT 'queue_seq', seq FROM queue ORDER BY seq DESC LIMIT 1;",
     fill_made_for!()
 );
 
@@ -107,7 +116,10 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
     if found == SCHEMA_VERSION {
         Some((&[], ""))
     } else if upgraded(found) {
-        Some((&["made_for", "made_for_origin"], fill_made_for!()))
+        Some((
+            &["made_for", "made_for_origin", "answered_after_seq"],
+            fill_made_for!(),
+        ))
     } else {
         None
     }
@@ -464,6 +476,7 @@ pub(crate) fn free_set_aside(path: &Path, label: &str) -> Result<std::path::Path
 /// log is never left beside a store that is not its own; it is put back if
 /// the new store cannot be made, and removed only once it has been.
 pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
+    let given = open_refused(path).ok().and_then(|old| given_seq(&old));
     let aside = free_set_aside(path, ".refused")?;
     let mut moved = Vec::new();
     for suffix in STORE_FILES.iter().rev() {
@@ -483,6 +496,7 @@ pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
     let made = (|| -> Result<Connection, CoreError> {
         crate::owner_only(path)?;
         let conn = open(path)?;
+        raise_queue_seq(&conn, given)?;
         // After the new store's files exist, so a failure leaves a partial
         // store to clean up.
         #[cfg(debug_assertions)]
@@ -509,6 +523,21 @@ pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
             )))
         }
     }
+}
+
+/// The highest `seq` a store this build refuses records having given, read
+/// with raw SQL so its shape does not matter. `None` where it gave none, or
+/// that cannot be read.
+fn given_seq(conn: &Connection) -> Option<i64> {
+    conn.query_row(
+        "SELECT max(
+           ifnull((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq'), 0),
+           ifnull((SELECT max(seq) FROM queue), 0))",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .ok()
+    .filter(|top| *top > 0)
 }
 
 /// Moves what `replace` set aside back to `path`, the store file first.
@@ -621,6 +650,7 @@ pub(crate) fn replace_folder_store(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     old.busy_timeout(std::time::Duration::from_secs(5))?;
+    let given = given_seq(&old);
     let read = (|| -> Result<(HashMap<String, String>, Vec<&'static str>), CoreError> {
         if let Some(table) = uncarried(&old)? {
             return Err(CoreError::Store(format!(
@@ -669,6 +699,7 @@ pub(crate) fn replace_folder_store(
         for table in &tables {
             carry_rows(&old, &tx, table)?;
         }
+        raise_queue_seq(&tx, given)?;
         tx.commit()?;
         without_log(&conn)?;
         drop(conn);

@@ -1191,8 +1191,15 @@ pub struct QueuedWrite {
     pub environmental_streak: i64,
     /// What the write last met when the failure was environmental.
     pub last_failure: Option<LastFailure>,
+    /// The write's place in queue order: higher than every write the store
+    /// queued before it, and never given twice.
+    pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
+    /// The highest `seq` the store had given when the answer was stored, so
+    /// a write was queued before the answer when its `seq` is no higher.
+    /// None while unanswered, and for an answer stored before it was kept.
+    pub answered_after_seq: Option<i64>,
 }
 
 /// What a write met that was no answer to it: the HTTP status, absent where
@@ -2327,8 +2334,10 @@ fn queued(write: marfa_core::QueuedWrite) -> Result<QueuedWrite, MarfaError> {
             status: failure.status,
             text: failure.text,
         }),
+        seq: write.seq,
         queued_at: write.queued_at,
         answered_at: write.answered_at,
+        answered_after_seq: write.answered_after_seq,
     })
 }
 
@@ -6463,8 +6472,10 @@ mod tests {
                 conflicts: Vec::new(),
                 environmental_streak: 0,
                 last_failure: None,
+                seq: 1,
                 queued_at: String::new(),
                 answered_at: None,
+                answered_after_seq: None,
             };
             write.answer = answer.map(str::to_string);
             super::queued(write).unwrap()

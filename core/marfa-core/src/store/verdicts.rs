@@ -10,7 +10,7 @@ use super::covered::{
 use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
 use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under};
-use super::queue::{queued_write, queued_writes, read_writes, rows_reached_by};
+use super::queue::{QUEUE_SEQ_GIVEN, queued_write, queued_writes, read_writes, rows_reached_by};
 use super::reach::{edge_write_ends, let_go_of_ends};
 use super::removing::refuse_removing;
 use super::rows::WAITING;
@@ -94,14 +94,17 @@ fn record_verdict_inner(
         queued_write(conn, id)?.is_some_and(|row| row.verdict == Some(Verdict::Accepted));
     let ends = edge_write_ends(conn, id)?;
     let changed = conn.execute_cached(
-        "UPDATE queue
-            SET verdict = ?2, reason = ?3, answer = ?4,
-                conflicted_copy_id = ?5, answered_at = ?6,
-                environmental_streak = CASE WHEN ?7 THEN environmental_streak ELSE 0 END,
-                environmental_since = CASE WHEN ?7 THEN environmental_since ELSE NULL END,
-                environmental_last = CASE WHEN ?7 THEN environmental_last ELSE NULL END,
-                last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END
-          WHERE id = ?1",
+        &format!(
+            "UPDATE queue
+                SET verdict = ?2, reason = ?3, answer = ?4,
+                    conflicted_copy_id = ?5, answered_at = ?6,
+                    answered_after_seq = {QUEUE_SEQ_GIVEN},
+                    environmental_streak = CASE WHEN ?7 THEN environmental_streak ELSE 0 END,
+                    environmental_since = CASE WHEN ?7 THEN environmental_since ELSE NULL END,
+                    environmental_last = CASE WHEN ?7 THEN environmental_last ELSE NULL END,
+                    last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END
+              WHERE id = ?1"
+        ),
         params![
             id,
             answered.verdict.as_str(),
@@ -286,8 +289,11 @@ pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
 
 pub fn block_unanswered(conn: &Connection, reason: BlockedReason) -> Result<usize, CoreError> {
     Ok(conn.execute_cached(
-        "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3
-          WHERE verdict IS NULL",
+        &format!(
+            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+                    answered_after_seq = {QUEUE_SEQ_GIVEN}
+              WHERE verdict IS NULL"
+        ),
         params![Verdict::Blocked.as_str(), reason.as_str(), now_iso()],
     )?)
 }
@@ -324,7 +330,8 @@ pub fn block_for_another_instance(
     )?;
     let held = conn.execute(
         &format!(
-            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3
+            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+                    answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE {WAITING} AND made_for IS NOT NULL AND made_for IS NOT ?5
                 AND (verdict IS NOT ?1 OR reason IS NOT ?4)"
         ),
@@ -351,7 +358,8 @@ pub fn block_for_another_instance(
 fn hold_for_instance(conn: &Connection, batch: &[String]) -> Result<bool, CoreError> {
     Ok(conn.execute_cached(
         &format!(
-            "UPDATE queue SET reason = ?2, answered_at = ?3
+            "UPDATE queue SET reason = ?2, answered_at = ?3,
+                    answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE id IN (SELECT value FROM json_each(?1)) AND verdict = ?4 AND reason = ?5
                 AND EXISTS (
                   SELECT 1 FROM queue mine
@@ -375,7 +383,8 @@ fn hold_for_instance(conn: &Connection, batch: &[String]) -> Result<bool, CoreEr
 pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<usize, CoreError> {
     Ok(conn.execute(
         &format!(
-            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3
+            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+                    answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE id IN (SELECT value FROM json_each(?4))
                 AND ({WAITING} OR (verdict = ?5 AND sent = 0))"
         ),
@@ -394,7 +403,8 @@ pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<us
 pub fn unblock_self_clearing(conn: &Connection) -> Result<usize, CoreError> {
     let [credential_refused, awaiting] = SELF_CLEARING;
     Ok(conn.execute_cached(
-        "UPDATE queue SET verdict = NULL, reason = NULL, answered_at = NULL
+        "UPDATE queue SET verdict = NULL, reason = NULL, answered_at = NULL,
+                answered_after_seq = NULL
           WHERE verdict = ?1 AND reason IN (?2, ?3)",
         params![Verdict::Blocked.as_str(), credential_refused, awaiting],
     )?)
@@ -491,7 +501,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
             &format!(
                 "UPDATE queue
                     SET verdict = NULL, reason = NULL, answer = NULL,
-                        conflicted_copy_id = NULL, answered_at = NULL,
+                        conflicted_copy_id = NULL, answered_at = NULL, answered_after_seq = NULL,
                         refusals = 0, environmental_streak = 0, environmental_since = NULL,
                         environmental_last = NULL, last_failure = NULL,
                         made_for = CASE WHEN verdict = ?2 AND reason = ?3

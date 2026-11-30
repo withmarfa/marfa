@@ -16,7 +16,13 @@ use uuid::Uuid;
 pub(super) const QUEUE_COLUMNS: &str = "id, kind, item_id, to_id, edge_id, namespace, tag, \
      base_version, idempotency_key, depends_on, verdict, reason, answer, \
      conflicted_copy_id, refusals, queued_at, answered_at, blob, follows, payload, \
-     environmental_streak, last_failure, row_table, batched_with, conflicts";
+     environmental_streak, last_failure, row_table, batched_with, conflicts, seq, \
+     answered_after_seq";
+
+/// The highest `seq` the store has given, as SQL. The trigger `queue_seq_given`
+/// keeps it.
+pub(super) const QUEUE_SEQ_GIVEN: &str =
+    "(SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq')";
 
 pub struct NewWrite<'a> {
     pub kind: WriteKind,
@@ -90,13 +96,17 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
     };
     let follows = write_ahead(conn, write)?;
     conn.execute_cached(
-        "INSERT INTO queue (
-             id, kind, item_id, to_id, edge_id, namespace, tag, blob,
-             base_version, idempotency_key, payload, depends_on, queued_at,
-             follows, made_for, made_for_origin
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-             (SELECT value FROM meta WHERE key = 'instance_id' AND value <> ''),
-             (SELECT value FROM meta WHERE key = 'writer_origin'))",
+        &format!(
+            "INSERT INTO queue (
+                 seq, id, kind, item_id, to_id, edge_id, namespace, tag, blob,
+                 base_version, idempotency_key, payload, depends_on, queued_at,
+                 follows, made_for, made_for_origin
+             ) VALUES (
+                 max(ifnull({QUEUE_SEQ_GIVEN}, 0), ifnull((SELECT max(seq) FROM queue), 0)) + 1,
+                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                 (SELECT value FROM meta WHERE key = 'instance_id' AND value <> ''),
+                 (SELECT value FROM meta WHERE key = 'writer_origin'))"
+        ),
         params![
             id,
             write.kind.as_str(),
@@ -115,6 +125,24 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
         ],
     )?;
     queued_write(conn, &id)?.ok_or_else(|| CoreError::Store("the queued write vanished".into()))
+}
+
+/// Raises the highest `seq` the store has given to `given` and to every
+/// `answered_after_seq` the queue holds, for writes carried from another
+/// store, so no number that store gave or an answer recorded is given again.
+pub(crate) fn raise_queue_seq(conn: &Connection, given: Option<i64>) -> Result<(), CoreError> {
+    conn.execute(
+        &format!(
+            "INSERT INTO meta (key, value)
+             SELECT 'queue_seq', top FROM (
+               SELECT max(ifnull(?1, 0), ifnull({QUEUE_SEQ_GIVEN}, 0),
+                          ifnull((SELECT max(answered_after_seq) FROM queue), 0)) AS top
+             ) WHERE top > 0
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+        ),
+        [given],
+    )?;
+    Ok(())
 }
 
 fn write_ahead(conn: &Connection, write: &NewWrite<'_>) -> Result<Option<String>, CoreError> {
@@ -602,6 +630,8 @@ pub(crate) fn read_writes(
             row_table: row.get(22)?,
             batched_with: row.get(23)?,
             conflicts: row.get(24)?,
+            seq: row.get(25)?,
+            answered_after_seq: row.get(26)?,
         })
     })?;
 
@@ -693,8 +723,10 @@ pub(crate) fn read_writes(
             table: raw.row_table,
             batched_with: raw.batched_with,
             conflicts,
+            seq: raw.seq,
             queued_at: raw.queued_at,
             answered_at: raw.answered_at,
+            answered_after_seq: raw.answered_after_seq,
         });
     }
     Ok(writes)
@@ -726,6 +758,8 @@ struct RawWrite {
     row_table: Option<String>,
     batched_with: Option<String>,
     conflicts: Option<String>,
+    seq: i64,
+    answered_after_seq: Option<i64>,
 }
 
 /// The only write an edit or a delete of the edge cannot go without; the

@@ -510,6 +510,7 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let meta = old.map_or_else(Meta::none, Meta::read);
     let tx = conn.transaction()?;
     let id_at = read.columns.iter().position(|column| column == "id");
+    let found_top = read.found_top;
     let mut unread_ids: Vec<String> = read.unread.iter().flatten().cloned().collect();
     let mut unread = read.unread.len() as u64;
     if !read.rows.is_empty() {
@@ -535,6 +536,11 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
             }
         }
     }
+    let recorded = match meta.get(old, store::META_QUEUE_SEQ) {
+        Said::Known(Some(value)) => value.parse::<i64>().ok(),
+        _ => None,
+    };
+    store::raise_queue_seq(&tx, recorded.max(found_top))?;
     let carried = kinds(&tx)?;
     let mut whole = read.whole;
     let mut unchecked = Vec::new();
@@ -867,6 +873,8 @@ struct Read {
     /// Each write found but not read, with its id where an index names it.
     unread: Vec<Option<String>>,
     whole: bool,
+    /// The highest `seq` found, read or not.
+    found_top: Option<i64>,
 }
 
 impl Read {
@@ -876,6 +884,7 @@ impl Read {
             rows: Vec::new(),
             unread: Vec::new(),
             whole: false,
+            found_top: None,
         }
     }
 }
@@ -923,6 +932,7 @@ fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
         rows: Vec::new(),
         unread: Vec::new(),
         whole,
+        found_top: found.keys().next_back().copied(),
     };
     for (seq, id) in found {
         let row = old.query_row(&one, [seq], |row| {

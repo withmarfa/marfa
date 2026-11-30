@@ -384,7 +384,7 @@ pub fn send_upload_again(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute(
         "UPDATE queue
             SET verdict = NULL, reason = NULL, answer = NULL,
-                conflicted_copy_id = NULL, answered_at = NULL,
+                conflicted_copy_id = NULL, answered_at = NULL, answered_after_seq = NULL,
                 refusals = 0, sent = 0
           WHERE id = ?1 AND kind = ?2",
         params![id, WriteKind::UploadBlob.as_str()],

@@ -374,7 +374,9 @@ CREATE TABLE IF NOT EXISTS declared_types (
 -- Not a child of `items`: a hydration clears the copy and the queue survives
 -- it, so a foreign key here would delete rows a caller was told were queued.
 CREATE TABLE IF NOT EXISTS queue (
-  -- Send order. A timestamp would tie under a fast caller.
+  -- Send order. A timestamp would tie under a fast caller. Given above
+  -- `queue_seq` in `meta`, never as SQLite's next rowid, which reuses the
+  -- number of a cleared write.
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
   -- The `CHECK`s on this table are here because the file outlives every
@@ -484,10 +486,19 @@ CREATE TABLE IF NOT EXISTS queue (
   made_for TEXT,
   -- The origin the writer was opened to reach when the write was made, null
   -- where it was opened with no server. A copy that names no instance holds
-  -- the write for another origin's hydration. Both last, as the upgrade that
-  -- adds them leaves them.
-  made_for_origin TEXT
+  -- the write for another origin's hydration. These three last, as the
+  -- upgrade that adds them leaves them.
+  made_for_origin TEXT,
+  -- `queue_seq` when the answer was stored: a write numbered at or below it
+  -- was queued before the answer. Null while unanswered and for an answer
+  -- stored before the store kept it.
+  answered_after_seq INTEGER
 );
+-- The highest `seq` the store has given, which a cleared write takes with it.
+CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
+  INSERT INTO meta (key, value) VALUES ('queue_seq', NEW.seq)
+    ON CONFLICT (key) DO UPDATE SET value = max(CAST(value AS INTEGER), NEW.seq);
+END;
 CREATE INDEX IF NOT EXISTS queue_verdict_seq ON queue (verdict, seq);
 CREATE INDEX IF NOT EXISTS queue_batched_with ON queue (batched_with);
 CREATE INDEX IF NOT EXISTS queue_item ON queue (item_id);

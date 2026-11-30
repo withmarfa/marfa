@@ -938,8 +938,15 @@ pub struct QueuedWrite {
     pub batched_with: Option<String>,
     /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
+    /// The write's place in queue order: higher than every write the store
+    /// queued before it, and never given twice.
+    pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
+    /// The highest `seq` the store had given when the answer was stored, so
+    /// a write was queued before the answer when its `seq` is no higher.
+    /// Absent while unanswered, and for an answer stored before it was kept.
+    pub answered_after_seq: Option<i64>,
 }
 
 #[napi(object)]
@@ -1380,8 +1387,10 @@ pub(crate) fn queued(env: Env, write: marfa_core::QueuedWrite) -> Result<QueuedW
         table: write.table,
         batched_with: write.batched_with,
         conflicts: row_conflicts(write.conflicts),
+        seq: write.seq,
         queued_at: write.queued_at,
         answered_at: write.answered_at,
+        answered_after_seq: write.answered_after_seq,
     })
 }
 
