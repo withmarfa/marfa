@@ -52,6 +52,9 @@ const LIMITS: Record<string, number> = {
   // A change to what the native readers are built from builds PDFium and
   // Tesseract again, which took up to 42 minutes.
   "ci.yml:core-native": 50,
+  // The same cold native build as `core-native`, then 5 minutes of fuzzing; no
+  // runs yet.
+  "ci.yml:core-fuzz": 50,
   "ci.yml:conformance-offline": 10,
   "ci.yml:mcp-conformance": 5,
   "ci.yml:conformance": 3,

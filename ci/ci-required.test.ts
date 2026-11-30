@@ -1480,6 +1480,9 @@ const NOT_CLASSIFIED = [
   "workspace-tests",
   "gate",
   "report-failure",
+  // Runs on the schedule alone, whatever the diff, so no path can name it
+  // (`ci/core-enrichment.test.ts`).
+  "core-fuzz",
   // The jobs after each Rust server build wait for it, and
   // `ci/rust-contract.test.ts` pins them.
   "rust-contract-release-check",
@@ -1830,6 +1833,37 @@ describe("CodeQL", () => {
 
   it("analyzes a draft only once it is marked ready for review", () => {
     expect(jobs.analyze?.if).toBe("${{ !github.event.pull_request.draft }}");
+  });
+
+  it("analyzes Rust on a push and in the weekly run, and not on a pull request, which gets no Rust job at all", () => {
+    const job = (
+      workflow("codeql.yml") as unknown as {
+        jobs: {
+          analyze: {
+            strategy: { matrix: { language: string } };
+            steps: { with?: { languages?: string; category?: string } }[];
+          };
+        };
+      }
+    ).jobs.analyze;
+    const expression = job.strategy.matrix.language;
+    const match =
+      /^\$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[[^']*\])' \|\| '(\[[^']*\])'\) \}\}$/.exec(
+        expression,
+      );
+    expect(match, expression).not.toBeNull();
+    const request = JSON.parse(match?.[1] ?? "[]") as string[];
+    const otherwise = JSON.parse(match?.[2] ?? "[]") as string[];
+    expect(request).toEqual(["actions", "javascript-typescript"]);
+    // The witness: the other events do analyze Rust, so the list can hold it.
+    expect(otherwise).toEqual(["actions", "javascript-typescript", "rust"]);
+    // No job is skipped on a pull request, so none shows a name for a language
+    // it does not analyze.
+    expect(job).not.toHaveProperty("strategy.matrix.exclude");
+    expect(jobs.analyze?.if).toBe("${{ !github.event.pull_request.draft }}");
+    // Each language is analyzed under its own category.
+    const analyze = job.steps.find((step) => step.with?.category);
+    expect(analyze?.with?.category).toBe("/language:${{ matrix.language }}");
   });
 
   it("skips the README's images and the deploy folder, which hold nothing it analyzes", () => {

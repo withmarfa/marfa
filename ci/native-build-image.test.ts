@@ -84,6 +84,7 @@ describe("the build image's cache", () => {
 describe("the jobs that build in the image", () => {
   const cases: [string, Record<string, Job>, string, string][] = [
     ["core-native", ci.jobs, "Build and check the programs", "ci.yml"],
+    ["core-fuzz", ci.jobs, "Build and check the programs", "ci.yml"],
     ["rust-contract", ci.jobs, "Build the Rust server", "ci.yml"],
     ["image", ci.jobs, "Build and check the programs", "ci.yml"],
     ["programs-linux", release.jobs, "Build the programs", "release.yml"],
