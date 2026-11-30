@@ -2016,6 +2016,120 @@ describe("the ceiling, and releasing what it stopped", () => {
   });
 });
 
+describe("a blocked write a later accepted edit covers", () => {
+  const blockedBy = [
+    [
+      "ancestor_unavailable",
+      refusal(409, "ancestor_unavailable", "no snapshot of that version"),
+    ],
+    [
+      "conflict_unresolved",
+      refusal(409, "version_conflict", "the item moved under this"),
+    ],
+    [
+      "key_spent",
+      refusal(422, "idempotency_key_reused", "answered for another body"),
+    ],
+  ] as const;
+
+  it.each(blockedBy)(
+    "shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release",
+    async (reason, refused) => {
+      harness = await hydratedHarness(`class-covered-${reason}`, {
+        items: held(),
+      });
+      const { device, server } = harness;
+      const older = await device.update(HELD.id, {
+        properties: { title: "older", body: "older body" },
+        version: HELD.version,
+      });
+      expect(older.ok, JSON.stringify(older)).toBe(true);
+      if (!older.ok) return;
+      const later = (title: string, body: string, version: number) =>
+        answers.updated(
+          wireItem({ id: HELD.id, version, properties: { title, body } }),
+        );
+      let current = later("theirs", "theirs", HELD.version + 1);
+      scriptWrites(server, {
+        update: [
+          refused,
+          () => (current = later("later", "theirs", HELD.version + 2)),
+          () => (current = later("older", "older body", HELD.version + 3)),
+        ],
+        read: [() => current],
+      });
+      expect((await device.drain()).ok).toBe(true);
+      const [blocked] = await queueOf(harness);
+      expect(
+        [blocked?.verdict, blocked?.reason],
+        "the write was not blocked, so nothing below is about a blocked write",
+      ).toEqual(["blocked", reason]);
+      // The witness: the blocked write is laid over the item until a later
+      // edit the server takes covers it.
+      const before = await device.get(HELD.id);
+      expect(before.ok, JSON.stringify(before)).toBe(true);
+      if (!before.ok) return;
+      expect(before.value.properties).toMatchObject({
+        title: "older",
+        body: "older body",
+      });
+
+      const newer = await device.update(HELD.id, {
+        properties: { title: "later" },
+        version: before.value.version,
+      });
+      expect(newer.ok, JSON.stringify(newer)).toBe(true);
+      if (!newer.ok) return;
+      expect((await device.drain()).ok).toBe(true);
+      const answered = await queueOf(harness);
+      expect(
+        answered.find((row) => row.id === newer.value.id)?.verdict,
+        "the later edit was not accepted, so nothing covers the blocked write",
+      ).toBe("accepted");
+      const covered = await device.get(HELD.id);
+      expect(covered.ok).toBe(true);
+      if (!covered.ok) return;
+      expect(
+        covered.value.properties,
+        "the copy laid the older blocked title over the later one the server took, so an app editing from it sends the older title again; or it dropped the blocked body, which nothing later wrote",
+      ).toMatchObject({ title: "later", body: "older body" });
+      expect(
+        answered.find((row) => row.id === older.value.id),
+        "the covered write left the queue or lost its verdict or body, so nothing can release or withdraw it",
+      ).toMatchObject({ verdict: "blocked", reason, body: blocked?.body });
+
+      expect((await device.forget()).ok).toBe(true);
+      const cleared = await queueOf(harness);
+      expect(
+        cleared.map((row) => row.id),
+        "clearing kept the accepted receipt, so the check below is not about a clearing",
+      ).toEqual([older.value.id]);
+      const afterClear = await device.get(HELD.id);
+      expect(
+        afterClear.ok && afterClear.value.properties.title,
+        "clearing the accepted receipt laid the older blocked title back over the later one",
+      ).toBe("later");
+
+      const released = await device.release({ id: older.value.id });
+      expect(released.ok && released.value, JSON.stringify(released)).toBe(1);
+      const relaid = await device.get(HELD.id);
+      expect(
+        relaid.ok && relaid.value.properties,
+        "the release did not lay the write's whole edit over the copy again",
+      ).toMatchObject({ title: "older", body: "older body" });
+      expect((await device.drain()).ok).toBe(true);
+      const sent = server.requests
+        .filter((request) => request.method === "PATCH")
+        .at(-1);
+      expect(
+        (JSON.parse(sent?.body ?? "{}") as { properties?: unknown }).properties,
+        "the release did not send the write's whole body",
+      ).toEqual({ title: "older", body: "older body" });
+      expect(server.unmatchedRequests).toEqual([]);
+    },
+  );
+});
+
 describe("withdrawing a write that can never be sent", () => {
   /** The item the server holds once another device has moved it on. */
   function movedOn(): ScriptedWrites["read"] {

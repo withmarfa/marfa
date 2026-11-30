@@ -1,7 +1,7 @@
 //! Forgetting answered writes and discarding writes.
 
 use super::attachments::BYTES_ABSENT;
-use super::dead::effect_key;
+use super::covered::effect_key;
 use super::laying::put_back;
 use super::marks::{item_held, pinned, unpin};
 use super::meta::{meta_delete, meta_get, prefix_end};

@@ -117,6 +117,10 @@ An edit queued with `exact` set (on `Edit` in Swift and Node, `--exact` on `devi
 - While the edit waits, the copy shows it only over the version it names, or behind a create or edit of the same item from this copy that the server has yet to answer. Over a later version it shows nothing (`queue-and-verdicts/laid-update-exact`).
 - Behind this copy's own create or edit, it moves to the version that write makes from its base, and so is not refused for this copy's own change. Where the server merged into that write another writer's change, it is refused (`queue-and-verdicts/exact-update-behind-own`).
 
+## What the copy shows of a blocked or dead write
+
+A `blocked` or `dead` write stays laid over the copy until it is released or withdrawn. Once a later write from this copy to the same item or edge is accepted, the copy stops showing the earlier write's effect on each field, tag or state the later write set, and keeps showing the rest of it (`queue-and-verdicts/blocked-covered-effects`, `queue-and-verdicts/dead-covered-effects`). The earlier write keeps its verdict, reason and body in the queue, and clearing answered writes or opening the store again does not bring the covered effects back. A release shows the write's whole effect again and sends its whole body, as any release does.
+
 ## What a queued write survives
 
 A call that returns a queued write has synced it to the store's log, so the write is still there after the app is killed. On Linux it also survives a system crash or a power cut. On a Mac, iPhone or iPad the sync does not empty the drive's own cache, so a system crash or a sudden power cut can still lose the last writes; the store stays whole, because each checkpoint empties that cache. The store syncs every commit, including each page of a hydration, so a write or a hydration takes a little longer than it would without the sync.

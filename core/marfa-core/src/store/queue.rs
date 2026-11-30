@@ -1,7 +1,7 @@
 //! The write queue: adding a write, finding the write ahead of it and reading what waits.
 
 use super::Cached;
-use super::dead::remaining_dead_fields;
+use super::covered::uncovered_fields;
 use super::meta::meta_get;
 use super::reads::{edge_by_id, item_by_id};
 use super::time::now_iso;
@@ -370,9 +370,9 @@ pub fn current_waiting_writes(
 ) -> Result<Vec<QueuedWrite>, CoreError> {
     let mut waiting = Vec::new();
     for row in queue {
-        if matches!(row.verdict, None | Some(Verdict::Blocked))
-            || row.verdict == Some(Verdict::Dead)
-                && remaining_dead_fields(conn, row)?.is_none_or(|fields| !fields.is_empty())
+        if row.verdict.is_none()
+            || matches!(row.verdict, Some(Verdict::Blocked | Verdict::Dead))
+                && uncovered_fields(conn, row)?.is_none_or(|fields| !fields.is_empty())
         {
             waiting.push(row.clone());
         }

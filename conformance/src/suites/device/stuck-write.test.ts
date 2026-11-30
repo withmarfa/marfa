@@ -534,6 +534,77 @@ describe("a write that keeps meeting an environmental failure", () => {
       "a write nothing answered was shown with an answer",
     ).toEqual({ status: null, text: null });
   });
+
+  it("shows the later edit the server took over a write set aside to the same field, and keeps the write set aside", async () => {
+    harness = await hydratedHarness("stuck-covered", { items: held() });
+    const own = harness;
+    const stuck = await own.device.update(HELD.id, {
+      properties: { title: "older", body: "too large" },
+      version: HELD.version,
+    });
+    expect(stuck.ok, JSON.stringify(stuck)).toBe(true);
+    if (!stuck.ok) return;
+    await note(own, "behind");
+    const taken = answers.updated(
+      wireItem({
+        id: HELD.id,
+        version: HELD.version + 1,
+        properties: { title: "later", body: "held" },
+      }),
+    );
+    scripted(own.server, {
+      create: [createdAs],
+      update: [
+        (request) =>
+          titleOf(request) === "older" ? gateway(413, HTML_413) : taken,
+      ],
+      read: [taken],
+    });
+    await reachSuspect(own);
+    const [aside] = await queueOf(own);
+    expect(
+      [aside?.verdict, aside?.reason],
+      "the edit was not set aside, so nothing below is about a write set aside",
+    ).toEqual(["blocked", "failing_alone"]);
+    // The witness: the write set aside is laid over the item until a later
+    // edit the server takes covers it.
+    const before = await own.device.get(HELD.id);
+    expect(before.ok, JSON.stringify(before)).toBe(true);
+    if (!before.ok) return;
+    expect(before.value.properties).toMatchObject({
+      title: "older",
+      body: "too large",
+    });
+
+    const later = await own.device.update(HELD.id, {
+      properties: { title: "later" },
+      version: before.value.version,
+    });
+    expect(later.ok, JSON.stringify(later)).toBe(true);
+    if (!later.ok) return;
+    await drainOnce(own);
+    const queue = await queueOf(own);
+    expect(
+      queue.find((row) => row.id === later.value.id)?.verdict,
+      "the later edit was not accepted, so nothing covers the write set aside",
+    ).toBe("accepted");
+    const after = await own.device.get(HELD.id);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(
+      after.value.properties,
+      "the copy laid the title of the write set aside over the later one the server took, so an app editing from it sends the older title again; or it dropped the body set aside, which nothing later wrote",
+    ).toMatchObject({ title: "later", body: "too large" });
+    expect(
+      queue.find((row) => row.id === stuck.value.id),
+      "the write set aside left the queue or lost its reason or body, so nothing can release or withdraw it",
+    ).toMatchObject({
+      verdict: "blocked",
+      reason: "failing_alone",
+      body: aside?.body,
+    });
+    expect(own.server.unmatchedRequests).toEqual([]);
+  });
 });
 
 describe("what is not a write failing alone", () => {

@@ -1,4 +1,4 @@
-//! The effects of dead writes, which later answers are judged against.
+//! The effects of blocked and dead writes that later accepted writes cover.
 
 use super::laying::{cleared, replaces_properties};
 use super::meta::{meta_get, meta_set};
@@ -13,7 +13,7 @@ use std::collections::HashSet;
 pub(super) type EditField = (bool, String);
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
-pub(super) struct DeadEffect {
+pub(super) struct CoveredEffect {
     pub(super) attempt: String,
     pub(super) excluded_attempts: HashSet<String>,
     pub(super) fields: HashSet<EditField>,
@@ -24,17 +24,20 @@ pub(super) fn effect_key(id: &str) -> String {
     format!("dead_effect/{id}")
 }
 
-pub(super) fn dead_effect(conn: &Connection, row: &QueuedWrite) -> Result<DeadEffect, CoreError> {
-    let saved: DeadEffect = meta_get(conn, &effect_key(&row.id))?
+pub(super) fn covered_effect(
+    conn: &Connection,
+    row: &QueuedWrite,
+) -> Result<CoveredEffect, CoreError> {
+    let saved: CoveredEffect = meta_get(conn, &effect_key(&row.id))?
         .map(|json| serde_json::from_str(&json))
         .transpose()?
         .unwrap_or_default();
     Ok(if saved.attempt == row.idempotency_key {
         saved
     } else {
-        DeadEffect {
+        CoveredEffect {
             attempt: row.idempotency_key.clone(),
-            ..DeadEffect::default()
+            ..CoveredEffect::default()
         }
     })
 }
@@ -117,42 +120,42 @@ pub(super) fn same_tag_subject(a: &QueuedWrite, b: &QueuedWrite) -> bool {
     is_tag_write(a) && is_tag_write(b) && a.item_id.is_some() && a.item_id == b.item_id
 }
 
-pub(super) fn supersedes_dead(later: &QueuedWrite, dead: &QueuedWrite) -> bool {
-    match (dead.kind, later.kind) {
+pub(super) fn supersedes(later: &QueuedWrite, earlier: &QueuedWrite) -> bool {
+    match (earlier.kind, later.kind) {
         (WriteKind::AddTag | WriteKind::RemoveTag, WriteKind::AddTag | WriteKind::RemoveTag) => {
-            dead.item_id.is_some()
-                && dead.item_id == later.item_id
-                && dead.tag.is_some()
-                && dead.tag == later.tag
+            earlier.item_id.is_some()
+                && earlier.item_id == later.item_id
+                && earlier.tag.is_some()
+                && earlier.tag == later.tag
         }
         (
             WriteKind::DeleteItem | WriteKind::RestoreItem | WriteKind::TransitionItem,
             WriteKind::DeleteItem | WriteKind::RestoreItem | WriteKind::TransitionItem,
-        ) => dead.item_id.is_some() && dead.item_id == later.item_id,
+        ) => earlier.item_id.is_some() && earlier.item_id == later.item_id,
         (WriteKind::CreateEdge | WriteKind::UpdateEdge, WriteKind::DeleteEdge)
         | (WriteKind::DeleteEdge, WriteKind::CreateEdge) => {
-            dead.edge_id.is_some() && dead.edge_id == later.edge_id
+            earlier.edge_id.is_some() && earlier.edge_id == later.edge_id
         }
         (WriteKind::UploadBlob, WriteKind::UploadBlob) => {
-            dead.blob.is_some() && dead.blob == later.blob
+            earlier.blob.is_some() && earlier.blob == later.blob
         }
         _ => {
-            dead.kind == later.kind
-                && dead.subject_id().is_some()
-                && dead.subject_id() == later.subject_id()
-                && dead.namespace == later.namespace
-                && dead.body == later.body
+            earlier.kind == later.kind
+                && earlier.subject_id().is_some()
+                && earlier.subject_id() == later.subject_id()
+                && earlier.namespace == later.namespace
+                && earlier.body == later.body
         }
     }
 }
 
-pub(super) fn learn_dead_effects(
+pub(super) fn learn_covered_effects(
     conn: &Connection,
     accepted: &QueuedWrite,
 ) -> Result<(), CoreError> {
     let older = read_writes(
         conn,
-        "WHERE verdict = 'dead' AND seq < (SELECT seq FROM queue WHERE id = ?1)
+        "WHERE verdict IN ('blocked', 'dead') AND seq < (SELECT seq FROM queue WHERE id = ?1)
           AND (item_id = ?2 OR edge_id = ?3 OR blob = ?4)",
         params![
             accepted.id,
@@ -161,41 +164,43 @@ pub(super) fn learn_dead_effects(
             accepted.blob
         ],
     )?;
-    for dead in older {
-        let mut effect = dead_effect(conn, &dead)?;
+    for earlier in older {
+        let mut effect = covered_effect(conn, &earlier)?;
         if effect.excluded_attempts.contains(&accepted.idempotency_key) {
             continue;
         }
-        if same_tag_subject(&dead, accepted) {
+        if same_tag_subject(&earlier, accepted) {
             if accepted.kind == WriteKind::ReplaceTags {
                 effect.whole = true;
             } else {
-                let original = tag_targets(&dead);
+                let original = tag_targets(&earlier);
                 let covered = tag_targets(accepted);
                 effect.fields.extend(
                     covered
                         .iter()
                         .filter(|tag| {
-                            dead.kind == WriteKind::ReplaceTags || original.contains(*tag)
+                            earlier.kind == WriteKind::ReplaceTags || original.contains(*tag)
                         })
                         .map(|tag| tag_field(tag)),
                 );
                 if original.is_empty()
-                    && dead.kind != WriteKind::ReplaceTags
-                    && dead.kind == accepted.kind
-                    && dead.body == accepted.body
+                    && earlier.kind != WriteKind::ReplaceTags
+                    && earlier.kind == accepted.kind
+                    && earlier.body == accepted.body
                 {
                     effect.whole = true;
                 }
             }
-        } else if matches!(dead.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
-            && dead.kind == accepted.kind
-            && match dead.kind {
-                WriteKind::UpdateItem => dead.item_id.is_some() && dead.item_id == accepted.item_id,
-                _ => dead.edge_id.is_some() && dead.edge_id == accepted.edge_id,
+        } else if matches!(earlier.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
+            && earlier.kind == accepted.kind
+            && match earlier.kind {
+                WriteKind::UpdateItem => {
+                    earlier.item_id.is_some() && earlier.item_id == accepted.item_id
+                }
+                _ => earlier.edge_id.is_some() && earlier.edge_id == accepted.edge_id,
             }
         {
-            let original = edit_fields(conn, &dead)?;
+            let original = edit_fields(conn, &earlier)?;
             let covered = edit_fields(conn, accepted)?;
             effect.fields.extend(
                 original
@@ -205,16 +210,16 @@ pub(super) fn learn_dead_effects(
                     })
                     .cloned(),
             );
-            if original.is_empty() && dead.body == accepted.body {
+            if original.is_empty() && earlier.body == accepted.body {
                 effect.whole = true;
             }
-        } else if supersedes_dead(accepted, &dead) {
+        } else if supersedes(accepted, &earlier) {
             effect.whole = true;
         }
         if effect.whole || !effect.fields.is_empty() {
             meta_set(
                 conn,
-                &effect_key(&dead.id),
+                &effect_key(&earlier.id),
                 &serde_json::to_string(&effect)?,
             )?;
         }
@@ -222,11 +227,11 @@ pub(super) fn learn_dead_effects(
     Ok(())
 }
 
-pub(super) fn remaining_dead_fields(
+pub(super) fn uncovered_fields(
     conn: &Connection,
     row: &QueuedWrite,
 ) -> Result<Option<HashSet<EditField>>, CoreError> {
-    let effect = dead_effect(conn, row)?;
+    let effect = covered_effect(conn, row)?;
     if effect.whole {
         return Ok(Some(HashSet::new()));
     }

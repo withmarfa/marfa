@@ -2,7 +2,7 @@ mod attachments;
 mod cached;
 mod catalog;
 mod completeness;
-mod dead;
+mod covered;
 mod forget;
 mod index;
 mod laying;

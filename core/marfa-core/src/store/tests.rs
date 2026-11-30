@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::dead::{DeadEffect, effect_key, remaining_dead_fields};
+use super::covered::{CoveredEffect, effect_key, uncovered_fields};
 use super::forget::read_of_row_owed_elsewhere;
 use super::open::{OLDEST_UPGRADED, UPGRADES, make, statement, upgrade};
 use super::queue::{QUEUE_COLUMNS, waiting_writes_for_edge};
@@ -17,7 +17,7 @@ use serde_json::Value;
 
 mod attached_files;
 mod catalog_and_index;
-mod dead_effects;
+mod covered_effects;
 mod forgetting;
 mod laid_writes;
 mod meta_keys;

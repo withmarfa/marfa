@@ -150,7 +150,7 @@ fn only_accepted_effects_settle_dead_intent_and_receipt_rollback_is_atomic() {
             verdict,
         );
         assert!(
-            remaining_dead_fields(&conn, &queued_write(&conn, "dead").unwrap().unwrap())
+            uncovered_fields(&conn, &queued_write(&conn, "dead").unwrap().unwrap())
                 .unwrap()
                 .unwrap()
                 .len()
@@ -377,7 +377,7 @@ fn a_witness_released_under_its_key_covers_a_dead_write_only_once_answered_witho
     conn.execute("INSERT INTO queue (id,kind,item_id,idempotency_key,payload,sent,verdict,queued_at) VALUES ('witness','update_item','held','witness-key',?1,1,'dead','2026-01-01T00:00:01Z')", [r#"{"properties":{"title":"new","body":"new"},"properties_mode":"replace"}"#]).unwrap();
     assert!(release(&conn, "dead").unwrap());
     let excluded = |id: &str| {
-        let effect: DeadEffect =
+        let effect: CoveredEffect =
             serde_json::from_str(&meta_get(&conn, &effect_key(id)).unwrap().unwrap()).unwrap();
         effect.excluded_attempts.contains("witness-key")
     };
@@ -748,4 +748,51 @@ fn clearing_removed_queue_rows_cleans_their_effect_slot_without_mutating_rejecte
             .as_deref(),
         Some("fixture must survive refusal")
     );
+}
+
+#[test]
+fn an_accepted_later_edit_covers_a_blocked_write_until_it_is_released() {
+    let conn = conn();
+    replace_types(&conn, &[wire_type("core.note", None, Some("title"))]).unwrap();
+    let row = note(
+        "held",
+        "server title",
+        "server body",
+        "2026-01-01T00:00:00Z",
+    );
+    upsert_item(&conn, &row, None, &Indexing::default()).unwrap();
+    conn.execute("INSERT INTO queue (id,kind,item_id,idempotency_key,payload,sent,verdict,reason,queued_at) VALUES ('blocked','update_item','held','blocked',?1,1,'blocked','failing_alone','2026-01-01T00:00:00Z')", [r#"{"properties":{"title":"old title","body":"old body"}}"#]).unwrap();
+    let original = queued_write(&conn, "blocked").unwrap().unwrap();
+    lay_waiting_writes_over(&conn, "held", &|_| Indexing::default()).unwrap();
+    assert_eq!(
+        item_by_id(&conn, "held").unwrap().unwrap().properties["title"],
+        "old title"
+    );
+    effect_answer(
+        &conn,
+        "title",
+        r#"{"properties":{"title":"server title"}}"#,
+        Verdict::Accepted,
+    );
+    upsert_item(&conn, &row, None, &Indexing::default()).unwrap();
+    lay_waiting_writes_over(&conn, "held", &|_| Indexing::default()).unwrap();
+    let item = item_by_id(&conn, "held").unwrap().unwrap();
+    assert_eq!(item.properties["title"], "server title");
+    assert_eq!(item.properties["body"], "old body");
+    assert_eq!(current_item_writes(&conn, "held").unwrap().len(), 1);
+    effect_answer(
+        &conn,
+        "body",
+        r#"{"properties":{"body":"server body"}}"#,
+        Verdict::Accepted,
+    );
+    assert!(current_item_writes(&conn, "held").unwrap().is_empty());
+    assert_eq!(forget_answered(&conn).unwrap(), 2);
+    assert_eq!(queued_write(&conn, "blocked").unwrap().unwrap(), original);
+    assert!(current_item_writes(&conn, "held").unwrap().is_empty());
+    assert!(release(&conn, "blocked").unwrap());
+    lay_waiting_writes_over(&conn, "held", &|_| Indexing::default()).unwrap();
+    let item = item_by_id(&conn, "held").unwrap().unwrap();
+    assert_eq!(item.properties["title"], "old title");
+    assert_eq!(item.properties["body"], "old body");
 }
