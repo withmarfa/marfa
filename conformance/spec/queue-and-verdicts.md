@@ -1932,9 +1932,9 @@ When a caller releases writes, a device MUST lay each of them back over the copy
 
 ### `queue-and-verdicts/withdraw-refused-reasons`
 
-When a caller withdraws a write that is not `dead` and not `blocked` `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
+When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
 
-**Reason:** an unanswered write may yet land, a write blocked for another reason clears on its own or is released, and an answered write has been written.
+**Reason:** an unanswered write may yet land, a write blocked `credential_refused` or `awaiting_dependency` clears on its own or is released, and an answered write has been written.
 
 **Tests:** `device/classification.test.ts › will not withdraw a write that may yet land or be released`, `› withdraws a dead write, and puts the item back as the server holds it`.
 
@@ -1954,11 +1954,11 @@ If a caller withdraws an id the queue does not hold, then a device MUST refuse i
 
 ### `queue-and-verdicts/withdraw-takes-out`
 
-When a caller withdraws a write that is `dead` or blocked `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST take it out of the queue.
+When a caller withdraws a write that is `dead` or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST take it out of the queue.
 
-**Reason:** a release sends a write again on the version it already names. The server refuses a `conflict_unresolved` write the same way every time, because versions only advance, and an `ancestor_unavailable` write the same way unless the credential it is sent with has come to read the snapshot it names. Meanwhile the write stays laid over its item and the copy goes on showing what the server will never take. A write that fails alone is one a person has judged will never go, a write made against another instance is one a person has judged does not belong on this one, a write carried without its record is one a person has judged should not go without it, and a write that would put back what a restored server lost is one a person has judged should stay lost. A `dead` write has met a failure that counts five times, and where the cause stays it is `dead` again five drains after a release, so only a withdraw ends it for a person who gives up on it.
+**Reason:** a write blocked `key_spent` goes again only under a fresh key (`queue-and-verdicts/release-fresh-key`), so the server would run it a second time, and an app that has already given its text back to the person needs it gone unsent. A release sends a write again on the version it already names. The server refuses a `conflict_unresolved` write the same way every time, because versions only advance, and an `ancestor_unavailable` write the same way unless the credential it is sent with has come to read the snapshot it names. Meanwhile the write stays laid over its item and the copy goes on showing what the server will never take. A write that fails alone is one a person has judged will never go, a write made against another instance is one a person has judged does not belong on this one, a write carried without its record is one a person has judged should not go without it, and a write that would put back what a restored server lost is one a person has judged should stay lost. A `dead` write has met a failure that counts five times, and where the cause stays it is `dead` again five drains after a release, so only a withdraw ends it for a person who gives up on it.
 
-**Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`, `› withdraws a dead write, and puts the item back as the server holds it`, `› withdraws a dead create, which a later edit of its item waited for, and keeps that edit refused`, `device/stuck-write.test.ts › withdraws a write set aside, and sends nothing for it after`, `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`.
+**Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`, `› withdraws a dead write, and puts the item back as the server holds it`, `› withdraws a dead create, which a later edit of its item waited for, and keeps that edit refused`, `device/stuck-write.test.ts › withdraws a write set aside, and sends nothing for it after`, `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `device/classification.test.ts › withdraws a write blocked key_spent without sending it, and the write behind it goes as it stands`.
 
 ### `queue-and-verdicts/withdraw-puts-back`
 
@@ -1980,7 +1980,15 @@ When a caller withdraws a create, a device MUST refuse without sending every wri
 
 **Reason:** the dependent writes cannot rely on a create the caller has withdrawn.
 
-**Tests:** `device/classification.test.ts › refuses unsent the writes held for a withdrawn create, and never releases them`, `› settles a transitive edge dependency with its item create %s`.
+**Tests:** `device/classification.test.ts › refuses unsent the writes held for a withdrawn create, and never releases them`, `› settles a transitive edge dependency with its item create %s`, `› refuses unsent the writes held for a create withdrawn while blocked key_spent`.
+
+### `queue-and-verdicts/withdraw-keeps-followers`
+
+When a caller withdraws a write, a device MUST leave as it was each write that names it in `follows` and does not wait for it in `depends_on`.
+
+**Reason:** `follows` orders writes and decides nothing else (`queue-and-verdicts/answer-frees-follower`), so such a write was never held for the withdrawn one and may already be sent or answered; the server judges it as it stands.
+
+**Tests:** `device/classification.test.ts › withdraws a write blocked key_spent without sending it, and the write behind it goes as it stands`.
 
 ### `queue-and-verdicts/withdrawn-never-released`
 

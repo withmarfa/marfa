@@ -921,6 +921,10 @@ fn a_write_withdrawn_alone_lets_every_write_behind_it_go() {
 }
 
 fn dead_update(core: &Core) -> QueuedWrite {
+    stopped_update(core, Verdict::Dead, None)
+}
+
+fn stopped_update(core: &Core, verdict: Verdict, reason: Option<BlockedReason>) -> QueuedWrite {
     let conn = core.conn().unwrap();
     let item = store::testing::note("local", "Local", "", "2026-01-01T00:00:00Z");
     store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
@@ -934,14 +938,43 @@ fn dead_update(core: &Core) -> QueuedWrite {
         &conn,
         &dead.id,
         &store::Answered {
-            verdict: Verdict::Dead,
-            reason: None,
+            verdict,
+            reason: reason.map(BlockedReason::as_str),
             answer: None,
             conflicted_copy_id: None,
         },
     )
     .unwrap();
     dead
+}
+
+#[test]
+fn a_write_blocked_key_spent_is_withdrawn_unsent_and_the_copy_holds_what_the_server_does() {
+    use crate::scripted::{certified, json};
+    let server = crate::scripted::Scripted::start();
+    let (_dir, core) = deleting(&server, &[]);
+    let spent = stopped_update(&core, Verdict::Blocked, Some(BlockedReason::KeySpent));
+    let theirs = crate::scripted::item_payload("item.updated", "local", "core.note", 2);
+    server.on("/items/local", vec![certified(json(200, &theirs))]);
+    assert_eq!(
+        core.withdraw(&spent.id).unwrap(),
+        vec![spent.id.clone()],
+        "a write blocked key_spent could not be withdrawn"
+    );
+    assert!(
+        server
+            .seen("/items/local")
+            .iter()
+            .all(|seen| seen.method == "GET"),
+        "the withdraw sent the write it took out"
+    );
+    let conn = core.conn().unwrap();
+    assert_eq!(store::queued_write(&conn, &spent.id).unwrap(), None);
+    assert_eq!(
+        store::item_by_id(&conn, "local").unwrap().unwrap().version,
+        2,
+        "the copy kept the withdrawn write's value over what the server holds"
+    );
 }
 
 #[test]
@@ -1020,17 +1053,19 @@ fn a_purge_refusal_names_only_the_exits_each_waiting_write_has() {
             &delete.id,
             &store::Answered {
                 verdict: Verdict::Blocked,
-                reason: Some(BlockedReason::KeySpent.as_str()),
+                reason: Some(BlockedReason::CredentialRefused.as_str()),
                 answer: None,
                 conflicted_copy_id: None,
             },
         )
         .unwrap();
     }
-    let spent = refusal(&core);
+    let refused = refusal(&core);
     assert!(
-        spent.contains("release") && !spent.contains("withdraw") && !spent.contains("discard"),
-        "{spent}"
+        refused.contains("release")
+            && !refused.contains("withdraw")
+            && !refused.contains("discard"),
+        "{refused}"
     );
 }
 

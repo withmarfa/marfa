@@ -2138,9 +2138,8 @@ describe("withdrawing a write that can never be sent", () => {
   });
 
   it("will not withdraw a write that may yet land or be released", async () => {
-    harness = await hydratedHarness("class-withdraw-refuses", {
-      items: held(),
-    });
+    const setup = await createHeldFor("class-withdraw-refuses");
+    harness = setup.harness;
     const { device } = harness;
     const edit = await device.update(HELD.id, {
       properties: { title: "edited" },
@@ -2148,13 +2147,6 @@ describe("withdrawing a write that can never be sent", () => {
     });
     expect(edit.ok).toBe(true);
     if (!edit.ok) return;
-    scriptWrites(harness.server, {
-      update: [
-        refusal(422, "idempotency_key_reused", "answered for another body"),
-        refusal(409, "ancestor_unavailable", "no snapshot of that version"),
-      ],
-      read: movedOn(),
-    });
 
     const unanswered = await device.withdraw(edit.value.id);
     expect(unanswered.ok, JSON.stringify(unanswered)).toBe(true);
@@ -2163,29 +2155,161 @@ describe("withdrawing a write that can never be sent", () => {
       "a write that has not been answered was withdrawn, and it may yet land",
     ).toEqual([]);
 
-    expect((await device.drain()).ok).toBe(true);
-    expect((await queueOf(harness))[0]?.reason).toBe("key_spent");
-    const spent = await device.withdraw(edit.value.id);
+    const waiting = await device.withdraw(setup.edit.id);
+    expect(waiting.ok, JSON.stringify(waiting)).toBe(true);
     expect(
-      spent.ok && spent.value,
-      "a write blocked for a spent key was withdrawn, and a release sends it under a fresh one",
+      waiting.ok && waiting.value,
+      "a write held for a blocked create was withdrawn, and it goes once that create does",
     ).toEqual([]);
-    expect((await queueOf(harness))[0]?.reason).toBe("key_spent");
+    expect(
+      (await queueOf(harness)).map((row) => row.id),
+      "a withdraw that withdrew nothing changed the queue",
+    ).toEqual([setup.create.id, setup.edit.id, edit.value.id]);
 
     const unknown = await device.withdraw("not-a-queued-write");
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) expect(unknown.refusal.code).toBe("not_found");
 
-    // The witness: the same item, once blocked for a reason no sending
-    // clears, is one a withdraw takes.
-    const released = await device.release({ id: edit.value.id });
-    expect(released.ok && released.value).toBe(1);
-    expect((await device.drain()).ok).toBe(true);
-    expect((await queueOf(harness))[0]?.reason).toBe("ancestor_unavailable");
-    const taken = await device.withdraw(edit.value.id);
+    // The witness: the create it waits for, blocked for a reason no
+    // sending clears, is one a withdraw takes.
+    const taken = await device.withdraw(setup.create.id);
     expect(taken.ok && taken.value, JSON.stringify(taken)).toEqual([
-      edit.value.id,
+      setup.create.id,
     ]);
+  });
+
+  it("withdraws a write blocked key_spent without sending it, and the write behind it goes as it stands", async () => {
+    harness = await hydratedHarness("class-withdraw-key-spent", {
+      items: held(),
+    });
+    const { device, server } = harness;
+    const [first] = await drainAgainst(harness, {
+      update: [
+        refusal(422, "idempotency_key_reused", "answered for another body"),
+        { kind: "drop" },
+      ],
+      read: movedOn(),
+    });
+    expect(
+      [first?.verdicts[0]?.verdict, first?.verdicts[0]?.reason],
+      "the write was not blocked key_spent, so the withdraw below is about some other write",
+    ).toEqual(["blocked", "key_spent"]);
+    const spent = (await queueOf(harness))[0];
+    if (spent === undefined) throw new Error("the queue lost the write");
+    const sent = (value: string) =>
+      server.requests.filter(
+        (request) =>
+          request.method === "PATCH" && request.body.includes(`"${value}"`),
+      ).length;
+
+    const behind = await device.update(HELD.id, {
+      properties: { body: "mine" },
+      version: HELD.version,
+    });
+    expect(behind.ok, JSON.stringify(behind)).toBe(true);
+    if (!behind.ok) return;
+    expect(
+      behind.value.follows,
+      "the second edit does not follow the blocked one, so nothing below is about a write behind it",
+    ).toBe(spent.id);
+    expect((await device.drain()).ok).toBe(true);
+    expect(
+      sent("mine"),
+      "the edit behind a write blocked key_spent was held for it",
+    ).toBe(1);
+
+    const withdrawn = await device.withdraw(spent.id);
+    expect(withdrawn.ok, JSON.stringify(withdrawn)).toBe(true);
+    if (!withdrawn.ok) return;
+    expect(
+      withdrawn.value,
+      "a write blocked key_spent was not withdrawn, so only a release, which sends it again under a fresh key, takes it from the queue",
+    ).toEqual([spent.id]);
+    expect(
+      (await queueOf(harness)).map((row) => [row.id, row.verdict]),
+      "the withdraw took out or answered the edit behind, which does not wait for the withdrawn write",
+    ).toEqual([[behind.value.id, null]]);
+    const after = await device.get(HELD.id);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(
+      after.value.properties,
+      "the copy kept the withdrawn edit, or dropped the edit behind it",
+    ).toMatchObject({ title: "theirs", body: "mine" });
+
+    expect((await device.drain()).ok).toBe(true);
+    expect(sent("edited"), "the withdrawn write was sent again").toBe(1);
+    expect(
+      sent("mine"),
+      "the edit behind the withdrawn write was not sent again as it stands",
+    ).toBe(2);
+  });
+
+  it("refuses unsent the writes held for a create withdrawn while blocked key_spent", async () => {
+    harness = await hydratedHarness("class-withdraw-key-spent-create", {
+      items: held(),
+    });
+    const { device, server } = harness;
+    const created = await device.create({
+      type: "core.note",
+      properties: { title: "mine", body: "mine" },
+      source: "notes",
+      version: 0,
+    });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    if (!created.ok) return;
+    const local = created.value.item_id ?? "";
+    scriptWrites(server, {
+      create: [
+        refusal(422, "idempotency_key_reused", "answered for another body"),
+      ],
+      read: [refusal(404, "item_not_found", "Item not found")],
+    });
+    expect((await device.drain()).ok).toBe(true);
+    const edit = await device.update(local, {
+      properties: { title: "mine, edited" },
+      version: 0,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    if (!edit.ok) return;
+    expect((await device.drain()).ok).toBe(true);
+    const queue = await queueOf(harness);
+    expect(
+      [
+        queue.find((row) => row.id === created.value.id)?.reason,
+        queue.find((row) => row.id === edit.value.id)?.depends_on,
+      ],
+      "the create was not blocked key_spent with the edit held for it, so nothing below is about a write held for it",
+    ).toEqual(["key_spent", [created.value.id]]);
+
+    const withdrawn = await device.withdraw(created.value.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      created.value.id,
+    ]);
+    const left = await queueOf(harness);
+    expect(
+      left.map((row) => [row.id, row.verdict, row.reason]),
+      "the edit held for the withdrawn create was not refused unsent, so it waits for a write the queue no longer holds",
+    ).toEqual([
+      [edit.value.id, "refused", "the create_item it waits for was withdrawn"],
+    ]);
+    expect(
+      (await device.get(local)).ok,
+      "the copy kept the item a withdrawn create minted, which exists nowhere",
+    ).toBe(false);
+    const released = await device.release({ id: edit.value.id });
+    expect(released.ok && released.value).toBe(0);
+    expect((await device.drain()).ok).toBe(true);
+    expect(
+      [
+        server.requests.filter(
+          (request) =>
+            request.method === "POST" && request.pathname === "/items",
+        ).length,
+        server.requests.filter((request) => request.method === "PATCH").length,
+      ],
+      "the withdrawn create, or the edit held for it, was sent again",
+    ).toEqual([1, 0]);
   });
 
   it("changes nothing when it cannot read the item back", async () => {
