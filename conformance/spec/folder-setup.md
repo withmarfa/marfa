@@ -1042,7 +1042,7 @@ If `marfa folders create` or `marfa folders update` names `--search`, then the C
 
 When the CLI lists the machine's folders, a device MUST include every registered folder's directory and `system.folder` ID.
 
-**Tests:** `device/folders-one-mac.test.ts › lists the folders on the Mac in one registry`.
+**Tests:** `device/folders-one-mac-moves.test.ts › lists the folders on the Mac in one registry`.
 
 ### `folder-setup/registry-store-identity`
 
@@ -1054,7 +1054,7 @@ When a folder is registered, a device MUST record its store identity beside its 
 
 When a folder is added, a device MUST list its admitted absolute directory spelling, followed `system.folder` and store identity in the machine’s folder registry.
 
-**Tests:** `device/folders-one-mac.test.ts › lists the folders on the Mac in one registry`, `device/folders-one-mac.test.ts › refuses a folder reached through a symlink and preserves its registry identity`, `device/folders-contract-b.test.ts › registers the resolved directory, followed folder and store identity`, `cli/folder.test.ts › adds a folder named through a linked directory where it resolves, and follows no link inside it`.
+**Tests:** `device/folders-one-mac-moves.test.ts › lists the folders on the Mac in one registry`, `device/folders-one-mac-held.test.ts › refuses a folder reached through a symlink and preserves its registry identity`, `device/folders-contract-b.test.ts › registers the resolved directory, followed folder and store identity`, `cli/folder.test.ts › adds a folder named through a linked directory where it resolves, and follows no link inside it`.
 
 ### `folder-setup/registry-independent-stores`
 
@@ -1066,19 +1066,19 @@ When several folders are registered on one machine, a device MUST keep each fold
 
 A device MUST keep the folder registry at `MARFA_FOLDER_REGISTRY` when set, otherwise in `folders.json` under the machine’s application data directory.
 
-**Tests:** `device/folders-one-mac.test.ts › keeps its registry under the home by default`.
+**Tests:** `device/folders-one-mac-held.test.ts › keeps its registry under the home by default`.
 
 ### `folder-setup/registry-restored`
 
 When a registered folder performs a pass after its registry entry disappears or its directory moves, a device MUST register the folder’s current directory again.
 
-**Tests:** `device/folders-one-mac.test.ts › lists a folder again where the registry lost it, a watch included`, `device/folders-one-mac.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
+**Tests:** `device/folders-one-mac-held.test.ts › lists a folder again where the registry lost it, a watch included`, `device/folders-one-mac-held.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
 
 ### `folder-setup/nested-folder-refused`
 
 When adding a directory would enclose or fall inside another listed directory, a device MUST refuse the add.
 
-**Tests:** `device/folders-one-mac.test.ts › refuses a folder inside another, and walks past a folder inside it`.
+**Tests:** `device/folders-one-mac-held.test.ts › refuses a folder inside another, and walks past a folder inside it`.
 
 ### `folder-setup/nested-folder-refused-any-spelling`
 
@@ -1092,25 +1092,25 @@ When adding a directory would enclose or fall inside another listed directory, a
 
 When a folder scan encounters a directory holding another folder’s `.marfa/core.sqlite` state, a device MUST exclude that directory’s contents from admission.
 
-**Tests:** `device/folders-one-mac.test.ts › refuses a folder inside another, and walks past a folder inside it`, `device/folders-one-mac.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
+**Tests:** `device/folders-one-mac-held.test.ts › refuses a folder inside another, and walks past a folder inside it`, `device/folders-one-mac-held.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
 
 ### `folder-setup/nested-bound-file-held`
 
 When a bound file’s directory becomes another folder, a device MUST preserve the original binding.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
 
 ### `folder-setup/nested-bound-file-held-unreached-count`
 
 When a bound file’s directory becomes another folder, a device MUST count the file as `unreached`.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
 
 ### `folder-setup/nested-no-deletion`
 
 When a bound file’s directory becomes another folder, a device MUST NOT journal the file’s deletion.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a bound file whose directory becomes a folder inside this one, and trashes nothing`.
 
 ### `folder-setup/remove-waiting-refused`
 
@@ -1118,7 +1118,7 @@ If a confirmed folder has unanswered or blocked queued writes, and no server at 
 
 **Reason:** a server that cannot be reached may still take the writes later, and only an answer from another instance shows that none of them can reach the folder; the copy's own instance answering again takes them once the copy is rebuilt.
 
-**Tests:** `device/folders-one-mac.test.ts › refuses to remove a folder with a blocked write`, `device/folders.test.ts › refuses to remove a folder whose writes wait while its server is out of reach`, `› refuses to remove a folder whose writes wait once its server answers as its own instance again after another instance answered`.
+**Tests:** `device/folders-one-mac-held.test.ts › refuses to remove a folder with a blocked write`, `device/folders.test.ts › refuses to remove a folder whose writes wait while its server is out of reach`, `› refuses to remove a folder whose writes wait once its server answers as its own instance again after another instance answered`.
 
 ### `folder-setup/remove-instance-changed`
 
@@ -1154,7 +1154,7 @@ When `folders remove` removes a folder's state, the CLI MUST report the ID of th
 
 When the same admitted directory is registered through an equivalent absolute spelling or for another `system.folder`, a device MUST retain only its current registry entry.
 
-**Tests:** `device/folders-one-mac.test.ts › refuses a folder reached through a symlink and preserves its registry identity`, `device/folders-one-mac.test.ts › lists a folder under the folder it follows now, once, and drops one whose state was removed`, `cli/folder.test.ts › lists a folder added again under another letter case once, in place of its old entry`.
+**Tests:** `device/folders-one-mac-held.test.ts › refuses a folder reached through a symlink and preserves its registry identity`, `device/folders-one-mac-held.test.ts › lists a folder under the folder it follows now, once, and drops one whose state was removed`, `cli/folder.test.ts › lists a folder added again under another letter case once, in place of its old entry`.
 
 ### `folder-setup/remove-listed-acts-where-listed`
 
@@ -1214,13 +1214,13 @@ When a folder is registered, a device MUST record the identity of the directory 
 
 **Reason:** The path alone cannot say whether the directory standing there is the one the folder was admitted at. The identity is an opaque value in each `folders list --json` entry, as `root`, which a program compares for equality and does not parse.
 
-**Tests:** `device/folders-one-mac.test.ts › lists each folder with the identity of the directory it opened, and drops one that records none once its state is removed`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › lists each folder with the identity of the directory it opened, and drops one that records none once its state is removed`.
 
 ### `folder-setup/registry-removed-state`
 
 When a registry read finds that the directory at a listed folder’s path holds no folder state and is not known to differ from the directory the folder was admitted at, a device MUST remove that directory’s registry entry.
 
-**Tests:** `device/folders-one-mac.test.ts › lists a folder under the folder it follows now, once, and drops one whose state was removed`, `device/folders-one-mac.test.ts › lists each folder with the identity of the directory it opened, and drops one that records none once its state is removed`.
+**Tests:** `device/folders-one-mac-held.test.ts › lists a folder under the folder it follows now, once, and drops one whose state was removed`, `device/folders-one-mac-gone-folders.test.ts › lists each folder with the identity of the directory it opened, and drops one that records none once its state is removed`.
 
 ### `folder-setup/registry-replaced-kept`
 
@@ -1228,7 +1228,7 @@ When a registry read finds that the directory at a listed folder’s path is not
 
 **Reason:** A restore or a sync tool can replace a folder’s directory with another, empty at first, and the original can return. The entry is how the folder resumes, and how another folder holds a delete for a file that moved into it.
 
-**Tests:** `device/folders-one-mac.test.ts › keeps a folder listed in a listing when an empty directory stands where it was added`, `device/folders-one-mac.test.ts › keeps a folder listed when another folder is added and an empty directory stands where it was added`, `device/folders-one-mac.test.ts › keeps a folder listed, and a delete held, when an empty directory stands where it was added at a pass that looks for a moved file`, `device/folders-one-mac.test.ts › keeps a folder listed when another folder's state stands where it was added`.
+**Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a folder listed in a listing when an empty directory stands where it was added`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder listed when another folder is added and an empty directory stands where it was added`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder listed, and a delete held, when an empty directory stands where it was added at a pass that looks for a moved file`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder listed when another folder's state stands where it was added`.
 
 ### `folder-setup/registry-missing-kept`
 
@@ -1236,19 +1236,19 @@ When a registry read finds a listed folder missing or unreadable, a device MUST 
 
 **Reason:** A directory on a volume that is away cannot be found, as a deleted one cannot, and the entry is what lets another folder hold a delete for a file that may have moved into it.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a delete while a listed folder is missing, and finds the file moved there when the person settles it once the folder lists itself again`, `device/folders-one-mac.test.ts › keeps a folder it cannot read listed, and holds a delete meanwhile`, `device/folders-watch-every.test.ts › says in one line which listed folders cannot be found, keeps them listed, and keeps the others in step`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a delete while a listed folder is missing, and finds the file moved there when the person settles it once the folder lists itself again`, `device/folders-one-mac-gone-folders.test.ts › keeps a folder it cannot read listed, and holds a delete meanwhile`, `device/folders-watch-every.test.ts › says in one line which listed folders cannot be found, keeps them listed, and keeps the others in step`.
 
 ### `folder-setup/registry-unreadable-deletes-held`
 
 When the machine’s registry cannot be read or disappears during a folder pass, a device MUST defer deletion of missing files whose move cannot be ruled out.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`, `device/folders-one-mac.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
+**Tests:** `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`, `device/folders-one-mac-held.test.ts › holds a delete when the registry it was listed in is gone, lists itself again, and finds the file moved when the person settles it`.
 
 ### `folder-setup/registry-invalid-replaced-on-add`
 
 When a folder is added and the registry’s existing contents cannot be parsed, a device MUST replace the registry with a valid entry for that folder.
 
-**Tests:** `device/folders-one-mac.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`.
+**Tests:** `device/folders-one-mac-moves.test.ts › holds a delete while the registry cannot be read, and an add writes it afresh`.
 
 ## The record of folder watches
 
