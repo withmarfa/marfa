@@ -1059,7 +1059,7 @@ function notLiveOnly(source: string): string | undefined {
   if (/#\[path\b/.test(code)) return "names a file with #[path]";
   if (/target_os|target_vendor|target_family/.test(code))
     return "has a platform cfg";
-  if (/macro_rules!/.test(code)) return "defines a macro";
+  if (code.includes("macro_rules!")) return "defines a macro";
   const tests = [...code.matchAll(/#\[(?:\w+::)?(?:test|rstest|test_case)\b/g)];
   let functions = 0;
   let attributes: string[] = [];
@@ -1684,7 +1684,7 @@ describe("each job reads its own answer", () => {
     const stepWith = (text: string) => {
       const found = steps.filter((step) => step.run?.includes(text));
       expect(found, text).toHaveLength(1);
-      return found[0] as Step;
+      return found[0]!;
     };
     // A pull request still lints the core without telemetry.
     expect(
@@ -1701,8 +1701,8 @@ describe("each job reads its own answer", () => {
     // the next, once, and the second only when its run was not skipped.
     const order = steps.filter(
       (step) =>
-        step.run?.includes("cargo nextest run") ||
-        step.run?.includes("report-flaky.py"),
+        (step.run?.includes("cargo nextest run") ?? false) ||
+        (step.run?.includes("report-flaky.py") ?? false),
     );
     expect(order.map((step) => step.run?.includes("report-flaky.py"))).toEqual([
       false,
