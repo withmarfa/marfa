@@ -855,9 +855,10 @@ describe("cloudflared.txt", () => {
   });
 
   it("says how to regenerate the licences when the pin moves, with a script that is there", () => {
-    expect(pins).toContain(
-      "scripts/release/cloudflared-licences.sh scripts/release/cloudflared-licences.txt",
-    );
+    expect(pins).toContain("scripts/update-cloudflared.sh");
+    expect(
+      statSync(join(ROOT, "scripts", "update-cloudflared.sh")).mode & 0o111,
+    ).not.toBe(0);
     expect(statSync(LICENCES_SCRIPT).mode & 0o111).not.toBe(0);
   });
 
