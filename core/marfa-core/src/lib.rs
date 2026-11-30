@@ -197,6 +197,7 @@ pub use model::{
 };
 pub use reads::CopyChanges;
 pub use scaffold::{ScaffoldField, scaffold_type};
+pub use sending::ReleaseReport;
 pub use slice::SliceQuery;
 pub use store::CEILING;
 pub use trash::{TrashPreview, TrashPreviewItem, TrashReport, TrashTaken};

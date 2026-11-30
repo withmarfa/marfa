@@ -1930,7 +1930,7 @@ When a caller supplies a write ID and a blocked reason, a device MUST apply the 
 
 If no write with the supplied ID is blocked for the supplied reason, then a device MUST report that it released nothing, leaving the queue and working copy unchanged.
 
-**Tests:** `device/conditional-release.test.ts › releases only the named write still blocked for the expected reason after hydration`.
+**Tests:** `device/conditional-release.test.ts › releases only the named write still blocked for the expected reason after hydration`, `› reports a missing write or a different reason even when another queued payload is unreadable`.
 
 ### `queue-and-verdicts/release-reason-held`
 

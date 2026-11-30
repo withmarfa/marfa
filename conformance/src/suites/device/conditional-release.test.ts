@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import {
   answers,
@@ -84,4 +85,51 @@ it("releases only the named write still blocked for the expected reason after hy
   expect([after[0], after[2]]).toEqual([before[0], before[2]]);
   expect(await release(matching.id)).toBe(0);
   expect(value(await device.queue())).toEqual(after);
+});
+
+it("reports a missing write or a different reason even when another queued payload is unreadable", async () => {
+  harness = await startHarness("conditional-release-unreadable-peer");
+  const { device, server } = harness;
+  scriptHydration(server, { head: "10" });
+  value(await device.hydrate(["core.note"], "library"));
+  scriptWrites(server, {
+    create: [refusal(422, "idempotency_key_reused", "spent")],
+  });
+  const create = async (title: string) =>
+    value(await device.create({ type: "core.note", properties: { title } }));
+  const selected = await create("selected");
+  const peer = await create("unreadable peer");
+  value(await device.drain());
+  const db = new DatabaseSync(device.store);
+  try {
+    db.prepare("UPDATE queue SET payload = ? WHERE id = ?").run("{", peer.id);
+    const rows = db.prepare("SELECT * FROM queue ORDER BY queued_seq");
+    const before = rows.all();
+    expect((await device.queue()).ok).toBe(false);
+    const missing = "00000000-0000-7000-8000-0000000000ee";
+    expect(
+      value(await device.release({ id: missing, reason: "key_spent" })),
+    ).toBe(0);
+    const releaseSelected = async () =>
+      value(
+        await device.text([
+          "release",
+          selected.id,
+          "--reason",
+          "record_unread",
+        ]),
+      );
+    expect(await releaseSelected()).toContain(
+      `nothing released for ${selected.id} with reason record_unread`,
+    );
+    expect(rows.all()).toEqual(before);
+    db.prepare(
+      "UPDATE queue SET reason = 'record_unread', made_for = ? WHERE id = ?",
+    ).run("00000000-0000-7000-8000-0000000000ff", selected.id);
+    expect(await releaseSelected()).toContain(
+      "1 write(s) held blocked instance_changed instead",
+    );
+  } finally {
+    db.close();
+  }
 });

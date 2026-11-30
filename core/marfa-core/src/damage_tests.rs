@@ -1571,11 +1571,10 @@ fn a_conditional_release_of_a_batch_member_checks_its_reason_before_releasing_th
     );
     assert_eq!(core.queue().unwrap(), before);
     assert_eq!(revision(), unchanged);
-    assert!(
-        !core
-            .release_if_blocked(member, crate::BlockedReason::RecordUnread)
-            .unwrap()
-    );
+    let held = core
+        .release_one(member, Some(crate::BlockedReason::RecordUnread))
+        .unwrap();
+    assert_eq!((held.released, held.instance_changed), (0, 2));
     assert!(
         core.release_if_blocked(member, crate::BlockedReason::InstanceChanged)
             .unwrap()
@@ -1603,11 +1602,10 @@ fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
     let core = Core::open(&path, None).unwrap();
     one_batch(&core, &queued);
     built_from_another_instance(&core);
-    assert_eq!(
-        core.release_reason(crate::BlockedReason::RecordUnread)
-            .unwrap(),
-        0
-    );
+    let held = core
+        .release_reason_report(crate::BlockedReason::RecordUnread)
+        .unwrap();
+    assert_eq!((held.released, held.instance_changed), (0, 2));
     for write in &queued {
         assert_eq!(
             reason_of(&core, &write.id).as_deref(),

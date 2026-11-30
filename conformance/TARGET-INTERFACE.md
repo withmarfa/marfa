@@ -336,6 +336,11 @@ stays because that thing is what it checks.
   record and the schema version back to show an upgrade kept every row.
   `working-copy.test.ts` also adds triggers that refuse the release record, to
   stand a store that cannot take a write: no door fills a disk.
+- `device/conditional-release.test.ts` writes an unreadable payload into the
+  device queue. No command can queue malformed JSON. The fixture compares
+  the stored rows because the queue listing cannot decode that payload. It
+  also marks a write as carried from another instance with an unreadable
+  record to exercise the release diagnostic in that queue.
 - `device/writer-origin-unrecorded.test.ts` uses SQLite triggers to refuse
   writes to the `writer_origin` key. The binding cannot simulate that failure
   or report the origin stored for each queued write, so the fixture reads
