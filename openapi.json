@@ -15421,6 +15421,12 @@
                   "format": "date-time",
                   "description": "When the owner asked the connector to run now, in UTC, or `null` if no run is waiting.",
                   "example": "2026-10-03T09:30:00.000Z"
+                },
+                "sandbox_start_sequence": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "The highest start sequence accepted for this host credential and connector key, or 0 if there is no report or live key."
                 }
               },
               "required": [
@@ -15432,7 +15438,8 @@
                 "key_minted",
                 "key_id",
                 "paused",
-                "run_requested_at"
+                "run_requested_at",
+                "sandbox_start_sequence"
               ],
               "additionalProperties": false,
               "description": "A connector the host runs."
@@ -37084,7 +37091,7 @@
                   "previews": 1,
                   "host_sandbox": {
                     "mode": "off",
-                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                    "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   }
                 }
               }
@@ -40250,7 +40257,7 @@
                   "previews": 1,
                   "host_sandbox": {
                     "mode": "off",
-                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                    "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   }
                 }
               }
@@ -40539,7 +40546,7 @@
                   "previews": 1,
                   "host_sandbox": {
                     "mode": "off",
-                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                    "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   }
                 }
               }
@@ -40828,7 +40835,7 @@
                   "previews": 1,
                   "host_sandbox": {
                     "mode": "off",
-                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                    "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                   }
                 }
               }
@@ -44168,7 +44175,8 @@
                       "key_minted": true,
                       "paused": false,
                       "run_requested_at": null,
-                      "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
+                      "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
+                      "sandbox_start_sequence": 1
                     }
                   ]
                 }
@@ -44688,7 +44696,7 @@
           "Connector hosts"
         ],
         "summary": "Report connector sandbox status",
-        "description": "Reports whether your host started its assigned connector with the operating-system sandbox and returns its status. Use the current connector key ID from `GET /connector-hosts/self`. You can report before the connector registers.",
+        "description": "Reports whether your host started its assigned connector with the operating-system sandbox, even before registration. Read the current key ID and last accepted start sequence from `GET /connector-hosts/self`.",
         "security": [
           {
             "bearerAuth": []
@@ -44736,24 +44744,32 @@
                       "off"
                     ],
                     "description": "Whether the host started this connector with its operating-system sandbox."
+                  },
+                  "start_sequence": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "A number assigned in start order for this host credential and connector key. Increase it for every start, even when the mode stays the same. Use the same number and mode when retrying a report."
                   }
                 },
                 "required": [
                   "key_id",
-                  "mode"
+                  "mode",
+                  "start_sequence"
                 ],
                 "additionalProperties": false
               },
               "example": {
                 "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
-                "mode": "off"
+                "mode": "off",
+                "start_sequence": 1
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Returns the reported sandbox mode and its warning.",
+            "description": "Returns the reported sandbox mode and warning. Repeating the latest sequence and mode returns the same status without writing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -44761,7 +44777,7 @@
                 },
                 "example": {
                   "mode": "off",
-                  "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                  "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                 }
               }
             },
@@ -44775,7 +44791,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body must contain only a text `key_id` and a `mode` of `on` or `off`.",
+            "description": "`validation_error`: send only a nonempty text `key_id`, an integer `start_sequence` from 1 through 9007199254740991 and a `mode` of `on` or `off`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -44880,11 +44896,18 @@
             }
           },
           "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "description": "- `conflict`: the sequence is older than the latest accepted start, or repeats that sequence with a different mode. The report and audit history stay unchanged.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedRefusal"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InstanceChangedRefusal"
+                    }
+                  ]
                 }
               }
             },

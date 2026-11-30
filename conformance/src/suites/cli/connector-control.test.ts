@@ -81,9 +81,14 @@ describe("a connector's pause, run and preview from the terminal", () => {
     const off = await host.reportConnectorSandbox(plugin.name, {
       key_id,
       mode: "off",
+      start_sequence: 1,
     });
     expect(off.status).toBe(200);
-    expect(off.data.warning).toEqual(expect.any(String));
+    const paused = await cli.json<State>(["plugins", "pause", plugin.name]);
+    expect(paused.paused).toBe(true);
+    expect(off.data.warning).toBe(
+      "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied.",
+    );
     expect((await cli.run(pluginStatus)).stdout).toContain(off.data.warning!);
     expect(await cli.json(pluginStatus)).toMatchObject({
       registration: null,
@@ -110,6 +115,7 @@ describe("a connector's pause, run and preview from the terminal", () => {
     const on = await host.reportConnectorSandbox(plugin.name, {
       key_id,
       mode: "on",
+      start_sequence: 2,
     });
     expect(on.status).toBe(200);
     for (const command of [pluginStatus, get, list]) {

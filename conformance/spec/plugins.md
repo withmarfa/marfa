@@ -662,7 +662,7 @@ If a valid credential other than a host's key sends `GET /connector-hosts/self`,
 
 ### `plugins/host-self`
 
-When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, and `paused` and `run_requested_at` as `plugins/control-read` gives them.
+When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused` and `run_requested_at` as `plugins/control-read` gives them.
 
 **Reason:** a host skips starting a connector the owner paused, and starts one the owner asked to run now.
 
@@ -700,25 +700,25 @@ If a host's key sends `POST /connector-hosts/self/connectors/{plugin}/key` for a
 
 ### `plugins/host-sandbox-report`
 
-When the assigned host's key sends `PUT /connector-hosts/self/connectors/{plugin}/sandbox` with the live connector key's `key_id` and a `mode` of `on` or `off`, the server MUST answer `200` with that mode and its `warning` as `plugins/host-sandbox-warning` gives it, including before the connector registers.
+When the assigned host's key sends `PUT /connector-hosts/self/connectors/{plugin}/sandbox` with the live connector key's `key_id`, a `mode` of `on` or `off` and a valid `start_sequence` higher than `sandbox_start_sequence`, the server MUST record that sequence and mode and answer `200` with the mode and its `warning` as `plugins/host-sandbox-warning` gives it, including before the connector registers.
 
 **Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
 
 ### `plugins/host-sandbox-warning`
 
-When the server answers a host's sandbox report, the server MUST give `warning` as `null` for `on` or `"This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."` for `off`.
+When the server answers a host's sandbox report, the server MUST give `warning` as `null` for `on` or `"At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."` for `off`.
 
 **Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
 
 ### `plugins/host-sandbox-current`
 
-When the server answers a plugin's connector controls or a connector registration, the server MUST give `host_sandbox` as the latest report for that installation, its assigned host and its current connector key, or `null` if it has no report from the host's current live credential for that live key.
+When the server answers a plugin's connector controls or a connector registration, the server MUST give `host_sandbox` as the report with the highest accepted start sequence for that installation, its assigned host and its current connector key, or `null` if it has no report from the host's current live credential for that live key.
 
 **Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`, `› accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
 
 ### `plugins/host-sandbox-bad-report`
 
-If the sandbox report body contains anything other than a nonempty text `key_id` and a `mode` of `on` or `off`, then the server MUST answer `400 validation_error`.
+If the sandbox report body does not contain exactly a nonempty text `key_id`, a `mode` of `on` or `off` and an integer `start_sequence` from 1 through 9007199254740991, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/connector-sandbox.test.ts › accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
 
@@ -727,6 +727,24 @@ If the sandbox report body contains anything other than a nonempty text `key_id`
 If a host reports sandbox status for a plugin that has no connector assigned to that host under the supplied live connector key ID, then the server MUST answer `404 plugin_not_found`.
 
 **Tests:** `compliance/connector-sandbox.test.ts › accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
+
+### `plugins/host-sandbox-sequence`
+
+When a host reads an assigned connector through `GET /connector-hosts/self`, the server MUST give `sandbox_start_sequence` as the highest start sequence accepted for this installation, host credential and live connector key, or 0 if there is no such report or no live connector key.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`, `› accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`, `› starts the sequence again when the assigned host redeems a new link`.
+
+### `plugins/host-sandbox-repeat`
+
+When the assigned host repeats the latest accepted `start_sequence` and `mode` for its live connector key, the server MUST return the same `200` report without writing.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`.
+
+### `plugins/host-sandbox-conflict`
+
+If the assigned host reports a lower `start_sequence` for its live connector key or repeats its latest accepted sequence with a different mode, then the server MUST answer `409 conflict` and leave the report, sequence and audit history unchanged.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`.
 
 ### `plugins/host-sandbox-credential`
 
@@ -748,7 +766,7 @@ When a connector saves its state or problems, or the owner resets them, the serv
 
 ### `plugins/host-sandbox-audited`
 
-When a host reports a sandbox mode different from its last report for the current connector key, including its first report, the server MUST record one `connector_host.sandbox` audit entry against the plugin with the host ID and mode.
+When the server accepts a first sandbox report or a change of mode for the current host credential and connector key, the server MUST record one `connector_host.sandbox` audit entry against the plugin with the host ID and mode.
 
 **Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
 

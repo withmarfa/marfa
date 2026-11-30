@@ -1274,7 +1274,7 @@ export interface paths {
         get?: never;
         /**
          * Report connector sandbox status
-         * @description Reports whether your host started its assigned connector with the operating-system sandbox and returns its status. Use the current connector key ID from `GET /connector-hosts/self`. You can report before the connector registers.
+         * @description Reports whether your host started its assigned connector with the operating-system sandbox, even before registration. Read the current key ID and last accepted start sequence from `GET /connector-hosts/self`.
          */
         put: operations["reportConnectorSandbox"];
         post?: never;
@@ -10100,6 +10100,8 @@ export interface components {
                  * @example 2026-10-03T09:30:00.000Z
                  */
                 run_requested_at: string | null;
+                /** @description The highest start sequence accepted for this host credential and connector key, or 0 if there is no report or live key. */
+                sandbox_start_sequence: number;
             }[];
         };
         /** @description The operating-system sandbox status of the connector's most recently reported start. */
@@ -22041,7 +22043,7 @@ export interface operations {
                      *       "previews": 1,
                      *       "host_sandbox": {
                      *         "mode": "off",
-                     *         "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                      *       }
                      *     }
                      */
@@ -23930,7 +23932,7 @@ export interface operations {
                      *       "previews": 1,
                      *       "host_sandbox": {
                      *         "mode": "off",
-                     *         "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                      *       }
                      *     }
                      */
@@ -24100,7 +24102,7 @@ export interface operations {
                      *       "previews": 1,
                      *       "host_sandbox": {
                      *         "mode": "off",
-                     *         "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                      *       }
                      *     }
                      */
@@ -24270,7 +24272,7 @@ export interface operations {
                      *       "previews": 1,
                      *       "host_sandbox": {
                      *         "mode": "off",
-                     *         "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                      *       }
                      *     }
                      */
@@ -26261,7 +26263,8 @@ export interface operations {
                      *           "key_minted": true,
                      *           "paused": false,
                      *           "run_requested_at": null,
-                     *           "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
+                     *           "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
+                     *           "sandbox_start_sequence": 1
                      *         }
                      *       ]
                      *     }
@@ -26569,7 +26572,8 @@ export interface operations {
                 /**
                  * @example {
                  *       "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
-                 *       "mode": "off"
+                 *       "mode": "off",
+                 *       "start_sequence": 1
                  *     }
                  */
                 "application/json": {
@@ -26583,11 +26587,13 @@ export interface operations {
                      * @enum {string}
                      */
                     mode: "on" | "off";
+                    /** @description A number assigned in start order for this host credential and connector key. Increase it for every start, even when the mode stays the same. Use the same number and mode when retrying a report. */
+                    start_sequence: number;
                 };
             };
         };
         responses: {
-            /** @description Returns the reported sandbox mode and its warning. */
+            /** @description Returns the reported sandbox mode and warning. Repeating the latest sequence and mode returns the same status without writing. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -26598,13 +26604,13 @@ export interface operations {
                     /**
                      * @example {
                      *       "mode": "off",
-                     *       "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                     *       "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
                      *     }
                      */
                     "application/json": components["schemas"]["ConnectorHostSandbox"];
                 };
             };
-            /** @description - `validation_error`: the body must contain only a text `key_id` and a `mode` of `on` or `off`. */
+            /** @description `validation_error`: send only a nonempty text `key_id`, an integer `start_sequence` from 1 through 9007199254740991 and a `mode` of `on` or `off`. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -26664,7 +26670,10 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */
+            /**
+             * @description - `conflict`: the sequence is older than the latest accepted start, or repeats that sequence with a different mode. The report and audit history stay unchanged.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -26673,7 +26682,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceChangedRefusal"];
+                    "application/json": components["schemas"]["ConflictRefusal"] | components["schemas"]["InstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
