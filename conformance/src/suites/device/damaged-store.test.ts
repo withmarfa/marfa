@@ -265,7 +265,6 @@ describe("setting a damaged store aside", () => {
       unread: 0,
       unread_ids: [],
       whole: true,
-      held: 0,
       record_unread: 0,
     });
     expect(digest(aside), "the store set aside is not the damaged one").toBe(
@@ -327,7 +326,7 @@ describe("setting a damaged store aside", () => {
     const { device, server } = harness;
     damageTable(device.store, "items");
     const done = await device.setAside();
-    expect(done.ok && done.value.held, JSON.stringify(done)).toBe(0);
+    expect(done.ok, JSON.stringify(done)).toBe(true);
 
     const early = await device.drain();
     expect(early.ok, "a drain sent from a store never hydrated").toBe(false);
@@ -376,21 +375,68 @@ describe("setting a damaged store aside", () => {
     ]);
   });
 
-  it("holds the carried writes when the damaged store does not say which instance it was built from", async () => {
+  it("carries each write's instance when the damaged store does not say which instance it was built from, and sends it once hydrated from that instance", async () => {
     const { harness, queued } = await storeWith("set-aside-meta", 1);
-    damageTable(harness.device.store, "meta");
-    const done = await harness.device.setAside();
+    const { device, server } = harness;
+    damageTable(device.store, "meta");
+    const done = await device.setAside();
     expect(done.ok, JSON.stringify(done)).toBe(true);
     if (!done.ok) return;
-    expect([done.value.carried, done.value.held]).toEqual([1, 1]);
-    const held = await harness.device.queue();
+    expect(done.value.carried).toBe(1);
+    const carried = await device.queue();
+    expect(carried.ok, JSON.stringify(carried)).toBe(true);
+    if (!carried.ok) return;
+    expect(carried.value.map(sent)).toEqual(queued.map(sent));
+    expect([carried.value[0]?.verdict, carried.value[0]?.reason]).toEqual([
+      null,
+      null,
+    ]);
+
+    expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+    const id = queued[0]?.item_id ?? "a";
+    scriptWrites(server, {
+      read: [answers.updated(wireItem({ id }))],
+      create: [answers.created(wireItem({ id }))],
+    });
+    const drained = await device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    expect(writes(harness)).toEqual([{ key: queued[0]?.idempotency_key }]);
+  });
+
+  it("holds a carried write from a store that did not say which instance it was built from when the new store is hydrated from another instance", async () => {
+    harness = await startHarness("set-aside-meta-instance");
+    const { server, device } = harness;
+    let instance = SCRIPTED_INSTANCE;
+    server.copyAnswer("GET", "/", () =>
+      answers.root(Number(BUILT_FOR), instance),
+    );
+    scriptHydration(server, { head: "1", instance: () => instance });
+    expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+    const created = await device.create({
+      type: "core.note",
+      properties: { title: "typed", body: "offline" },
+    });
+    expect(created.ok).toBe(true);
+    damageTable(device.store, "meta");
+    expect((await device.setAside()).ok).toBe(true);
+    // The witness: carried, the write waits.
+    const waiting = await device.queue();
+    expect(waiting.ok && waiting.value[0]?.verdict).toBe(null);
+
+    instance = "00000000-0000-7000-8000-0000000000ff";
+    expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+    const held = await device.queue();
     expect(held.ok, JSON.stringify(held)).toBe(true);
     if (!held.ok) return;
-    expect(held.value.map(sent)).toEqual(queued.map(sent));
     expect([held.value[0]?.verdict, held.value[0]?.reason]).toEqual([
       "blocked",
       "instance_changed",
     ]);
+    expect((await device.drain()).ok).toBe(true);
+    expect(
+      writes(harness),
+      "a drain sent a write made against another instance",
+    ).toEqual([]);
   });
 
   it("holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it", async () => {
@@ -404,9 +450,8 @@ describe("setting a damaged store aside", () => {
     expect([
       done.value.carried,
       done.value.record_unread,
-      done.value.held,
       done.value.whole,
-    ]).toEqual([1, 1, 0, false]);
+    ]).toEqual([1, 1, false]);
     const id = queued[0]?.id ?? "a";
     const held = await device.queue();
     expect(held.ok && held.value.map(sent)).toEqual(queued.map(sent));
@@ -605,7 +650,6 @@ describe("setting a damaged store aside", () => {
       unread: 0,
       unread_ids: [],
       whole: true,
-      held: 0,
       record_unread: 0,
     });
     const carried = await device.queue();

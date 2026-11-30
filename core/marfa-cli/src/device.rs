@@ -305,9 +305,9 @@ pub enum DeviceCommand {
     /// blocked `server_restored` was never sent: the copy queued it to put
     /// back what the server lost when it was restored to an earlier point. A
     /// write blocked `record_unread` whose copy is now built from another
-    /// instance than the one it was made against, or from one the set-aside
-    /// could not tell, is held `instance_changed` instead, and goes only when
-    /// released again.
+    /// instance than the one it was made for, or that was made for one the
+    /// device cannot tell, is held `instance_changed` instead, and goes only
+    /// when released again.
     Release {
         /// The queued write to release.
         #[arg(
@@ -381,8 +381,8 @@ pub enum DeviceCommand {
     ///
     /// The damaged store and its logs move to `PATH.damaged-N` beside it (beside
     /// the file a symbolic link at `PATH` leads to), for the first N no file holds, and are never deleted. Each write carried
-    /// keeps its id and idempotency key, its body, its base version and its
-    /// verdict, and the new store keeps the server and instance the old one
+    /// keeps its id and idempotency key, its body, its base version, its
+    /// verdict and the instance it was made for, and the new store keeps the server and instance the old one
     /// was built from and the bytes kept beside the store. The answer counts
     /// the writes carried that the server has not taken and the writes it
     /// could not read, names each of those by id where it can, and says
@@ -393,11 +393,11 @@ pub enum DeviceCommand {
     /// where the set-aside put it.
     ///
     /// The new store holds no copy: hydrate it, and then drain, to send what
-    /// it carries; a drain before then sends nothing. Where the old store
-    /// does not say which instance it was built from, each carried write is
-    /// held blocked instance_changed until released, and a carried write
-    /// whose record of how it is sent does not read is held blocked
-    /// record_unread until released. A store that opens as it
+    /// it carries; a drain before then sends nothing. A hydration from
+    /// another instance than the one a carried write was made for holds it
+    /// blocked instance_changed until released, and a carried write whose
+    /// record of how it is sent does not read is held blocked record_unread
+    /// until released. A store that opens as it
     /// is, or a folder's store, is refused invalid. A set-aside that stopped
     /// part way is finished by running it again, and until then the store is
     /// refused store_damaged.
@@ -2333,12 +2333,6 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     line.push_str(&format!(
                         "\n{} write(s) held blocked record_unread, since a record that decides how each is sent could not be read: release them to send them without it",
                         done.record_unread
-                    ));
-                }
-                if done.held > 0 {
-                    line.push_str(&format!(
-                        "\n{} write(s) held blocked instance_changed, since the store did not say which instance it was built from: release them to send them",
-                        done.held
                     ));
                 }
                 line.push_str("\nhydrate the new store, then drain, to send what it carries");

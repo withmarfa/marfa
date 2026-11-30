@@ -52,6 +52,28 @@ fn store_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     (dir, path, queued)
 }
 
+/// A store built from `scripted::INSTANCE` holding `count` creates queued
+/// since, which the server has not taken.
+fn store_built_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
+    let dir = folder();
+    let path = dir.path().join("core.sqlite");
+    let core = Core::open(&path, None).unwrap();
+    built_from(&core, crate::scripted::INSTANCE);
+    for _ in 0..count {
+        core.create_item(&note(None)).unwrap();
+    }
+    let queued = core.queue().unwrap();
+    drop(core);
+    (dir, path, queued)
+}
+
+/// What a hydration from `instance` does to the store's meta and queue.
+fn built_from(core: &Core, instance: &str) {
+    let conn = core.conn().unwrap();
+    store::block_for_another_instance(&conn, instance).unwrap();
+    store::meta_set(&conn, store::META_INSTANCE_ID, instance).unwrap();
+}
+
 /// What a write is: what carries it to the server and what it says.
 fn sent(write: &QueuedWrite) -> (String, String, String, Option<i64>, Option<String>) {
     (
@@ -165,10 +187,7 @@ fn a_set_aside_keeps_the_damaged_store_and_carries_every_write_it_can_read() {
     let done = set_aside(&path);
     let aside = dir.path().join("core.sqlite.damaged-2");
     assert_eq!(done.set_aside, aside.display().to_string());
-    assert_eq!(
-        (done.carried, done.unread, done.whole, done.held),
-        (2, 0, true, 0)
-    );
+    assert_eq!((done.carried, done.unread, done.whole), (2, 0, true));
     assert_eq!(bytes(&aside), damaged_bytes, "the store set aside changed");
     assert_eq!(
         std::fs::read_to_string(beside(&path, ".damaged-1")).unwrap(),
@@ -317,22 +336,54 @@ fn a_set_aside_that_stops_part_way_loses_nothing_and_asking_again_finishes_it() 
 }
 
 #[test]
-fn writes_from_a_store_whose_instance_does_not_read_are_held_until_released() {
+fn a_write_from_a_store_whose_instance_does_not_read_is_held_only_by_another_instance() {
+    for (hydrated_from, held) in [(crate::scripted::INSTANCE, false), (ANOTHER_INSTANCE, true)] {
+        let (_dir, path, queued) = store_built_with(1);
+        damage_table(&path, "meta");
+        let done = set_aside(&path);
+        assert_eq!((done.carried, done.record_unread), (1, 0));
+        let core = Core::open(&path, None).unwrap();
+        assert_eq!(reason_of(&core, &queued[0].id), None);
+        built_from(&core, hydrated_from);
+        assert_eq!(
+            reason_of(&core, &queued[0].id).as_deref(),
+            held.then_some("instance_changed"),
+            "hydrated from {hydrated_from}"
+        );
+    }
+}
+
+#[test]
+fn a_write_queued_before_any_instance_goes_to_the_first_one_a_set_aside_store_is_built_from() {
     let (_dir, path, queued) = store_with(1);
-    store::meta_set(
-        &Connection::open(&path).unwrap(),
-        store::META_INSTANCE_ID,
-        crate::scripted::INSTANCE,
-    )
-    .unwrap();
     damage_table(&path, "meta");
-    let done = set_aside(&path);
-    assert_eq!((done.carried, done.held), (1, 1));
+    set_aside(&path);
     let core = Core::open(&path, None).unwrap();
-    let held = core.queue().unwrap();
-    assert_eq!(held[0].id, queued[0].id);
-    assert_eq!(held[0].verdict, Some(crate::Verdict::Blocked));
-    assert_eq!(held[0].reason.as_deref(), Some("instance_changed"));
+    let later = core.create_item(&note(None)).unwrap();
+    built_from(&core, ANOTHER_INSTANCE);
+    for id in [&queued[0].id, &later.id] {
+        assert_eq!(reason_of(&core, id), None);
+    }
+    // Taken by that instance, each is held when the copy moves again.
+    built_from(&core, crate::scripted::INSTANCE);
+    for id in [&queued[0].id, &later.id] {
+        assert_eq!(reason_of(&core, id).as_deref(), Some("instance_changed"));
+    }
+}
+
+#[test]
+fn a_write_released_from_instance_changed_goes_to_the_instance_it_was_released_for() {
+    let (_dir, path, queued) = store_built_with(1);
+    let core = Core::open(&path, None).unwrap();
+    built_from(&core, ANOTHER_INSTANCE);
+    assert!(core.release(&queued[0].id).unwrap());
+    // Released for this instance, it is not held again by a set-aside.
+    drop(core);
+    damage_table(&path, "meta");
+    set_aside(&path);
+    let core = Core::open(&path, None).unwrap();
+    built_from(&core, ANOTHER_INSTANCE);
+    assert_eq!(reason_of(&core, &queued[0].id), None);
 }
 
 #[test]
@@ -346,7 +397,7 @@ fn the_new_store_keeps_the_instance_and_a_drain_before_it_is_hydrated_sends_noth
     }
     damage_table(&path, "items");
     let done = set_aside(&path);
-    assert_eq!((done.carried, done.held), (1, 0));
+    assert_eq!(done.carried, 1);
     let core = Core::open(
         &path,
         Some(crate::Server {
@@ -948,7 +999,7 @@ fn a_carried_write_whose_guarding_record_does_not_read_is_held() {
     let (_dir, path, edge) = store_with_a_lost_bodys_edge();
     damage_table(&path, "body_edges");
     let done = set_aside(&path);
-    assert_eq!((done.whole, done.record_unread, done.held), (false, 1, 0));
+    assert_eq!((done.whole, done.record_unread), (false, 1));
     assert_eq!(
         verdict_of(&path, &edge),
         (
@@ -974,27 +1025,25 @@ fn a_carried_update_stays_one_a_moved_item_refuses() {
 }
 
 #[test]
-fn a_create_whose_chosen_tier_does_not_read_is_held_and_the_rest_wait_for_the_instance() {
-    let (_dir, path, queued) = store_with(2);
-    {
-        let conn = Connection::open(&path).unwrap();
-        store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
-        store::choose_tier(&conn, &queued[0].id, crate::Tier::Feed).unwrap();
-    }
+fn a_create_whose_chosen_tier_does_not_read_is_held_and_the_rest_wait() {
+    let (_dir, path, queued) = store_built_with(2);
+    store::choose_tier(
+        &Connection::open(&path).unwrap(),
+        &queued[0].id,
+        crate::Tier::Feed,
+    )
+    .unwrap();
     damage_table(&path, "meta");
     let done = set_aside(&path);
     assert_eq!(
-        (done.carried, done.whole, done.record_unread, done.held),
-        (2, false, 1, 1)
+        (done.carried, done.whole, done.record_unread),
+        (2, false, 1)
     );
     assert_eq!(
         verdict_of(&path, &queued[0].id).1.as_deref(),
         Some("record_unread")
     );
-    assert_eq!(
-        verdict_of(&path, &queued[1].id).1.as_deref(),
-        Some("instance_changed")
-    );
+    assert_eq!(verdict_of(&path, &queued[1].id), (None, None));
 }
 
 #[test]
@@ -1149,7 +1198,7 @@ fn every_carried_write_whose_record_does_not_read_is_held_whatever_its_verdict()
     }
     damage_table(&path, "meta");
     let done = set_aside(&path);
-    assert_eq!((done.carried, done.record_unread, done.held), (3, 3, 0));
+    assert_eq!((done.carried, done.record_unread), (3, 3));
     for write in &queued {
         assert_eq!(
             verdict_of(&path, &write.id),
@@ -1184,9 +1233,10 @@ fn a_write_held_record_unread_keeps_its_reason_when_the_copy_moves_to_another_in
     damage_table(&path, "body_edges");
     assert_eq!(set_aside(&path).record_unread, 1);
     let core = Core::open(&path, None).unwrap();
+    built_from(&core, crate::scripted::INSTANCE);
     let waiting = core.create_item(&note(None)).unwrap();
+    built_from_another_instance(&core);
     let conn = core.conn().unwrap();
-    store::block_for_another_instance(&conn).unwrap();
     let reason = |id: &str| store::queued_write(&conn, id).unwrap().unwrap().reason;
     // The witness: a write that was waiting is held for the instance.
     assert_eq!(reason(&waiting.id).as_deref(), Some("instance_changed"));
@@ -1256,23 +1306,14 @@ const ANOTHER_INSTANCE: &str = "another-instance";
 /// by a set-aside that cannot read their body checks, so each is held
 /// `record_unread`.
 fn carried_record_unread(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
-    let (dir, path, queued) = store_with(count);
-    store::meta_set(
-        &Connection::open(&path).unwrap(),
-        store::META_INSTANCE_ID,
-        crate::scripted::INSTANCE,
-    )
-    .unwrap();
+    let (dir, path, queued) = store_built_with(count);
     damage_table(&path, "body_checks");
     assert_eq!(set_aside(&path).record_unread, count as u64);
     (dir, path, queued)
 }
 
-/// What a hydration from another instance does to the store's meta and queue.
 fn built_from_another_instance(core: &Core) {
-    let conn = core.conn().unwrap();
-    store::block_for_another_instance(&conn).unwrap();
-    store::meta_set(&conn, store::META_INSTANCE_ID, ANOTHER_INSTANCE).unwrap();
+    built_from(core, ANOTHER_INSTANCE);
 }
 
 #[test]
@@ -1296,11 +1337,7 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
 fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
     // The witness: with the instance unchanged, a later set-aside's store
     // sends the write on one release.
-    for (damaged, moved, held) in [
-        ("items", false, false),
-        ("items", true, true),
-        ("meta", true, true),
-    ] {
+    for (damaged, moved, held) in [("items", false, false), ("items", true, true)] {
         let (_dir, path, queued) = carried_record_unread(1);
         if moved {
             built_from_another_instance(&Core::open(&path, None).unwrap());
@@ -1320,6 +1357,27 @@ fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
             assert!(core.release(id).unwrap());
         }
         assert_eq!(reason_of(&core, id), None);
+    }
+}
+
+#[test]
+fn a_write_released_from_record_unread_before_hydration_is_held_by_another_instance() {
+    // Built from the second instance, then set aside where its meta does not
+    // read, the store names no instance until it is hydrated again.
+    for (hydrated_from, held) in [(crate::scripted::INSTANCE, false), (ANOTHER_INSTANCE, true)] {
+        let (_dir, path, queued) = carried_record_unread(1);
+        damage_table(&path, "meta");
+        set_aside(&path);
+        let core = Core::open(&path, None).unwrap();
+        let id = &queued[0].id;
+        assert_eq!(reason_of(&core, id).as_deref(), Some("record_unread"));
+        assert!(core.release(id).unwrap());
+        built_from(&core, hydrated_from);
+        assert_eq!(
+            reason_of(&core, id).as_deref(),
+            held.then_some("instance_changed"),
+            "hydrated from {hydrated_from}"
+        );
     }
 }
 
@@ -1383,32 +1441,26 @@ fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
 }
 
 #[test]
-fn a_write_held_record_unread_from_a_store_whose_instance_does_not_read_needs_a_second_release() {
-    let (_dir, path, queued) = store_with(2);
-    {
-        let conn = Connection::open(&path).unwrap();
-        store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
-        store::choose_tier(&conn, &queued[0].id, crate::Tier::Feed).unwrap();
-    }
+fn a_write_held_record_unread_from_a_store_whose_instance_does_not_read_needs_one_release() {
+    let (_dir, path, queued) = store_built_with(2);
+    store::choose_tier(
+        &Connection::open(&path).unwrap(),
+        &queued[0].id,
+        crate::Tier::Feed,
+    )
+    .unwrap();
     damage_table(&path, "meta");
-    let done = set_aside(&path);
-    assert_eq!((done.record_unread, done.held), (1, 1));
+    assert_eq!(set_aside(&path).record_unread, 1);
     let core = Core::open(&path, None).unwrap();
+    built_from(&core, crate::scripted::INSTANCE);
     assert_eq!(
         core.release_reason(crate::BlockedReason::RecordUnread)
             .unwrap(),
-        0
+        1
     );
-    assert_eq!(
-        reason_of(&core, &queued[0].id).as_deref(),
-        Some("instance_changed")
-    );
-    assert_eq!(
-        core.release_reason(crate::BlockedReason::InstanceChanged)
-            .unwrap(),
-        2
-    );
-    assert_eq!(reason_of(&core, &queued[0].id), None);
+    for write in &queued {
+        assert_eq!(reason_of(&core, &write.id), None);
+    }
 }
 
 /// A store whose every page is in its log and whose file was emptied, as a

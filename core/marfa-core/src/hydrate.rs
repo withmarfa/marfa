@@ -419,12 +419,12 @@ fn attempt(
                 return Ok(Attempt::NotInPlace(reason));
             }
             let in_place = not_in_place.is_none();
-            // Writes queued against another instance would land on rows
-            // the copy never held (`device/queue-other-instance-held`).
-            if store::meta_get(&tx, store::META_INSTANCE_ID)?
-                .is_some_and(|built| !built.is_empty() && built != instance)
-            {
-                store::block_for_another_instance(&tx)?;
+            let moved = store::meta_get(&tx, store::META_INSTANCE_ID)?
+                .is_some_and(|built| !built.is_empty() && built != instance);
+            // Writes made for another instance would land on rows the copy
+            // never held (`device/queue-other-instance-held`).
+            store::block_for_another_instance(&tx, &instance)?;
+            if moved {
                 // What the copy held is compared with no other instance.
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;

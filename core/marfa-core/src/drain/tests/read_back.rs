@@ -87,7 +87,7 @@ fn a_write_a_hydration_held_for_another_instance_mid_pass_keeps_its_reason() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         // What a hydration from another instance commits as it begins.
-        store::block_for_another_instance(&core.conn().unwrap()).unwrap();
+        store::block_for_another_instance(&core.conn().unwrap(), "another-instance").unwrap();
         crate::fault::release(&point);
         drain.join().unwrap().unwrap();
     });

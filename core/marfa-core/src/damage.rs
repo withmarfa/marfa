@@ -31,17 +31,12 @@ pub struct SetAside {
     /// and every byte the cache held as it was set aside stays until that
     /// store is removed or moved from where the set-aside put it.
     pub whole: bool,
-    /// The carried writes held `blocked` with the reason `instance_changed`,
-    /// because which instance the old store was built from could not be
-    /// read. A caller releases one to send it to the instance the new store
-    /// is hydrated from.
-    pub held: u64,
     /// The carried writes held `blocked` with the reason `record_unread`,
     /// because a record that decides how each is sent could not be read. A
     /// caller releases one to send it without that record. Where the store
-    /// is built from another instance than the one it was made against, or
-    /// the set-aside could not tell which, a release holds it
-    /// `instance_changed` instead.
+    /// is built from another instance than the one the write was made for,
+    /// or that one cannot be told, a release holds it `instance_changed`
+    /// instead.
     pub record_unread: u64,
 }
 
@@ -617,34 +612,12 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let ids: Vec<String> = carried.keys().cloned().collect();
     lay_rows(&tx, &ids);
     let record_unread = store::hold_record_unread(&tx, &unchecked)? as u64;
-    let held = match meta.get(old, store::META_INSTANCE_ID) {
-        Said::Unknown if !carried.is_empty() => store::block_for_another_instance(&tx)? as u64,
-        _ => 0,
-    };
-    // An earlier set-aside's writes may have been made for another instance
-    // than the old store's, so either unknown leaves the new one unknown.
-    let instance = match meta.get(old, store::META_INSTANCE_ID) {
-        Said::Known(instance) => Said::Known(instance.filter(|id| !id.is_empty())),
-        Said::Unknown => Said::Unknown,
-    };
-    let made_for = match (instance, meta.get(old, store::META_CARRIED_FOR)) {
-        (Said::Known(instance), Said::Known(None)) => instance,
-        (Said::Known(None), Said::Known(Some(earlier))) => Some(earlier),
-        (Said::Known(Some(instance)), Said::Known(Some(earlier))) if earlier == instance => {
-            Some(instance)
-        }
-        _ => Some(String::new()),
-    };
-    if let Some(made_for) = made_for {
-        store::meta_set(&tx, store::META_CARRIED_FOR, &made_for)?;
-    }
     let done = SetAside {
         set_aside: aside.display().to_string(),
         carried: 0,
         unread,
         unread_ids,
         whole,
-        held,
         record_unread,
     };
     store::meta_set(

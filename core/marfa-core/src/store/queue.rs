@@ -93,8 +93,9 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
         "INSERT INTO queue (
              id, kind, item_id, to_id, edge_id, namespace, tag, blob,
              base_version, idempotency_key, payload, depends_on, queued_at,
-             follows
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             follows, made_for
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+             (SELECT value FROM meta WHERE key = 'instance_id' AND value <> ''))",
         params![
             id,
             write.kind.as_str(),

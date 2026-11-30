@@ -954,8 +954,18 @@ fn a_write_blocked_key_spent_is_withdrawn_unsent_and_the_copy_holds_what_the_ser
     let server = crate::scripted::Scripted::start();
     let (_dir, core) = deleting(&server, &[]);
     let spent = stopped_update(&core, Verdict::Blocked, Some(BlockedReason::KeySpent));
-    let theirs = crate::scripted::item_payload("item.updated", "local", "core.note", 2);
-    server.on("/items/local", vec![certified(json(200, &theirs))]);
+    let mut theirs: serde_json::Value = serde_json::from_str(&crate::scripted::item_payload(
+        "item.updated",
+        "local",
+        "core.note",
+        2,
+    ))
+    .unwrap();
+    theirs["listed"] = true.into();
+    server.on(
+        "/items/local",
+        vec![certified(json(200, &theirs.to_string()))],
+    );
     assert_eq!(
         core.withdraw(&spent.id).unwrap(),
         vec![spent.id.clone()],
