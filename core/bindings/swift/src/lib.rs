@@ -3529,15 +3529,11 @@ pub struct SetAside {
     /// it was set aside stays until that store is removed or moved from
     /// where the set-aside put it.
     pub whole: bool,
-    /// The carried writes held blocked `instanceChanged`, because the old
-    /// store did not say which instance it was built from; release one to
-    /// send it to the instance the new store is hydrated from.
-    pub held: u64,
     /// The carried writes held blocked `recordUnread`, because a record that
     /// decides how each is sent could not be read; release one to send it
     /// without that record. Where the store is built from another instance
-    /// than the one it was made against, or the set-aside could not tell
-    /// which, a release holds it `instanceChanged` instead.
+    /// than the one the write was made for, or that one cannot be told, a
+    /// release holds it `instanceChanged` instead.
     pub record_unread: u64,
 }
 
@@ -3560,7 +3556,6 @@ guarded! {
             unread: done.unread,
             unread_ids: done.unread_ids,
             whole: done.whole,
-            held: done.held,
             record_unread: done.record_unread,
         })
     }

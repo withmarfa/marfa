@@ -7,13 +7,15 @@ use std::sync::atomic::AtomicBool;
 use super::address::Shape;
 use super::pages;
 use super::send::unavailable_by;
-use super::settle::{land, move_edits_back, receipt_key, same_attempt, settle_success};
+use super::settle::{
+    land, land_item_answer, move_edits_back, receipt_key, same_attempt, settle_success,
+};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::{Answer, Confirmation};
-use crate::model::{QueuedWrite, Subject, WriteKind};
+use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
 use crate::telemetry;
-use crate::wire::WireEdge;
+use crate::wire::{WireEdge, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
 use crate::{reach, store};
 
@@ -428,11 +430,55 @@ pub(crate) fn withdraw_read_backs(
     for read in reads {
         check_read_back(conn, read)?;
     }
-    store::withdraw(conn, row, held)?;
-    for read in reads {
-        apply_read_back_unchecked(conn, read)?;
+    let Some(item) = made_by(row, reads.first()) else {
+        store::withdraw(conn, row, held)?;
+        for read in reads {
+            apply_read_back_unchecked(conn, read)?;
+        }
+        return Ok(());
+    };
+    // An earlier send landed, and the create settles as one a later read
+    // answers (`queue-and-verdicts/withdraw-landed-create`).
+    store::stop_waiting_on(conn, &row.id)?;
+    store::record_verdict(
+        conn,
+        &row.id,
+        &store::Answered {
+            verdict: Verdict::Accepted,
+            reason: None,
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )?;
+    let answer = WireWriteAnswer {
+        item: item.clone(),
+        conflict_resolution: None,
+        acknowledged: false,
+    };
+    land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
+    // The writes that waited stay queued as they are, laid over the copy.
+    store::withdraw_landed(conn, row)
+}
+
+/// Whether a withdrawn create's read finds the item it made, so the writes
+/// that wait for it stay queued and need no read.
+pub(crate) fn finds_made(row: &QueuedWrite, read: &ReadBack) -> bool {
+    made_by(row, Some(read)).is_some()
+}
+
+/// The item a withdrawn create made, where its read finds it under the id
+/// the create was queued with.
+fn made_by<'a>(row: &QueuedWrite, read: Option<&'a ReadBack>) -> Option<&'a WireItem> {
+    match read? {
+        ReadBack::Item {
+            id,
+            held: Some(held),
+            ..
+        } if row.kind == WriteKind::CreateItem && row.item_id.as_deref() == Some(id) => {
+            Some(&held.item)
+        }
+        _ => None,
     }
-    Ok(())
 }
 
 pub(crate) fn apply_read_back(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {

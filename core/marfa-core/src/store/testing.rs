@@ -37,9 +37,23 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+/// Gives the store at `path`, which no connection holds open, the queue
+/// schema version 13 names, keeping its rows.
+pub fn as_schema_13(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE queue DROP COLUMN made_for;
+             ALTER TABLE queue DROP COLUMN made_for_origin;
+             PRAGMA user_version = 13;",
+        )
+        .unwrap();
+}
+
 /// Gives the store at `path`, which no connection holds open, the shape
 /// schema version 11 names, keeping the rows of its record of missing files.
 pub fn as_schema_11(path: &std::path::Path) {
+    as_schema_13(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

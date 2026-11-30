@@ -1572,7 +1572,8 @@ impl QueuedWrite {
             || matches!(
                 self.blocked_reason(),
                 Some(
-                    BlockedReason::AncestorUnavailable
+                    BlockedReason::KeySpent
+                        | BlockedReason::AncestorUnavailable
                         | BlockedReason::ConflictUnresolved
                         | BlockedReason::FailingAlone
                         | BlockedReason::InstanceChanged

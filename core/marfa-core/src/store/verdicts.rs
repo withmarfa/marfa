@@ -9,7 +9,7 @@ use super::covered::{
 };
 use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
-use super::meta::{META_INSTANCE_ID, meta_delete, meta_get, meta_keys, meta_set, meta_under};
+use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under};
 use super::queue::{queued_write, queued_writes, read_writes, rows_reached_by};
 use super::reach::{edge_write_ends, let_go_of_ends};
 use super::removing::refuse_removing;
@@ -292,46 +292,73 @@ pub fn block_unanswered(conn: &Connection, reason: BlockedReason) -> Result<usiz
     )?)
 }
 
-/// For a copy about to be built from an instance other than the one its
-/// writes were queued against: every write a drain or a release could still
-/// send is held until a caller releases it, so none reaches rows the copy
-/// never held. A refused write stays refused, and one held `record_unread`
+/// The instance the copy names, as SQL: null while it names none.
+const NAMED_INSTANCE: &str = "(SELECT value FROM meta WHERE key = 'instance_id' AND value <> '')";
+
+/// For a copy about to be built from `instance`: every write a drain or a
+/// release could still send that was made for another instance, or for one
+/// that cannot be told, is held until a caller releases it, so none reaches
+/// rows the copy never held. A write made while the copy named none goes to
+/// `instance`, unless it was made to reach another origin than `origin`, the
+/// one the copy is built from: that one is made for an instance that cannot
+/// be told. A refused write stays refused, and one held `record_unread`
 /// keeps that reason, so its release still says what it goes without; that
-/// release compares the instance with the one its set-aside recorded
-/// (`hold_for_instance`). Answers how many it held.
-pub fn block_for_another_instance(conn: &Connection) -> Result<usize, CoreError> {
-    Ok(conn.execute(
+/// release compares the instances (`hold_for_instance`). Answers how many it
+/// held.
+pub fn block_for_another_instance(
+    conn: &Connection,
+    instance: &str,
+    origin: &str,
+) -> Result<usize, CoreError> {
+    conn.execute(
+        &format!(
+            "UPDATE queue SET made_for = {NAMED_INSTANCE}
+              WHERE made_for IS NULL AND {NAMED_INSTANCE} IS NOT NULL"
+        ),
+        [],
+    )?;
+    conn.execute(
+        "UPDATE queue SET made_for = ''
+          WHERE made_for IS NULL AND made_for_origin IS NOT NULL AND made_for_origin IS NOT ?1",
+        [origin],
+    )?;
+    let held = conn.execute(
         &format!(
             "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3
-              WHERE {WAITING} AND (verdict IS NOT ?1 OR reason IS NOT ?4)"
+              WHERE {WAITING} AND made_for IS NOT NULL AND made_for IS NOT ?5
+                AND (verdict IS NOT ?1 OR reason IS NOT ?4)"
         ),
         params![
             Verdict::Blocked.as_str(),
             BlockedReason::InstanceChanged.as_str(),
             now_iso(),
-            BlockedReason::RecordUnread.as_str()
+            BlockedReason::RecordUnread.as_str(),
+            instance
         ],
-    )?)
+    )?;
+    conn.execute(
+        "UPDATE queue SET made_for = ?1 WHERE made_for IS NULL",
+        [instance],
+    )?;
+    Ok(held)
 }
 
-/// The instance the writes a set-aside carried were made for: empty where it
-/// could not be read, and absent where they were made for none, which any
-/// instance a hydration builds the copy from takes without holding them.
-pub(crate) const META_CARRIED_FOR: &str = "carried_for_instance";
-
 /// Holds `instance_changed` every write of `batch` held `record_unread`
-/// where the copy is built from another instance than the one its writes
-/// were carried for, or that one is unknown. Answers whether it held any.
+/// where one of them was made for another instance than the one the copy
+/// names, or for one that cannot be told. While the copy names none, the
+/// hydration that names one compares them (`block_for_another_instance`).
+/// Answers whether it held any.
 fn hold_for_instance(conn: &Connection, batch: &[String]) -> Result<bool, CoreError> {
-    let Some(made_for) = meta_get(conn, META_CARRIED_FOR)? else {
-        return Ok(false);
-    };
-    if !made_for.is_empty() && meta_get(conn, META_INSTANCE_ID)?.as_ref() == Some(&made_for) {
-        return Ok(false);
-    }
     Ok(conn.execute_cached(
-        "UPDATE queue SET reason = ?2, answered_at = ?3
-          WHERE id IN (SELECT value FROM json_each(?1)) AND verdict = ?4 AND reason = ?5",
+        &format!(
+            "UPDATE queue SET reason = ?2, answered_at = ?3
+              WHERE id IN (SELECT value FROM json_each(?1)) AND verdict = ?4 AND reason = ?5
+                AND EXISTS (
+                  SELECT 1 FROM queue mine
+                   WHERE mine.id IN (SELECT value FROM json_each(?1))
+                     AND mine.made_for IS NOT NULL
+                     AND mine.made_for IS NOT ifnull({NAMED_INSTANCE}, mine.made_for))"
+        ),
         params![
             serde_json::to_string(batch)?,
             BlockedReason::InstanceChanged.as_str(),
@@ -458,14 +485,24 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     }
     for write in &batch {
         forget_bytes_sent_again(conn, write)?;
+        // Released from `instance_changed`, a write is made for the instance
+        // the copy names now.
         conn.execute_cached(
-            "UPDATE queue
-                SET verdict = NULL, reason = NULL, answer = NULL,
-                    conflicted_copy_id = NULL, answered_at = NULL,
-                    refusals = 0, environmental_streak = 0, environmental_since = NULL,
-                    environmental_last = NULL, last_failure = NULL
-              WHERE id = ?1",
-            [write],
+            &format!(
+                "UPDATE queue
+                    SET verdict = NULL, reason = NULL, answer = NULL,
+                        conflicted_copy_id = NULL, answered_at = NULL,
+                        refusals = 0, environmental_streak = 0, environmental_since = NULL,
+                        environmental_last = NULL, last_failure = NULL,
+                        made_for = CASE WHEN verdict = ?2 AND reason = ?3
+                          THEN {NAMED_INSTANCE} ELSE made_for END
+                  WHERE id = ?1"
+            ),
+            params![
+                write,
+                Verdict::Blocked.as_str(),
+                BlockedReason::InstanceChanged.as_str()
+            ],
         )?;
     }
     let rows = kind.parse::<WriteKind>()?.rows();
@@ -658,11 +695,23 @@ pub(super) fn take_out(
     for dependant in held {
         record_refusal(conn, dependant, &reason, None, false)?;
     }
+    remove(conn, row, true)
+}
+
+/// Withdraws a create the server made, leaving its item in the copy. The
+/// caller must first settle the create as landed.
+pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    remove(conn, row, false)
+}
+
+fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreError> {
     let ends = edge_write_ends(conn, &row.id)?;
     conn.execute_cached("DELETE FROM queue WHERE id = ?1", [&row.id])?;
     meta_delete(conn, &effect_key(&row.id))?;
     forget_write_state(conn, &row.id)?;
-    put_back(conn, row)?;
+    if put {
+        put_back(conn, row)?;
+    }
     let_go_of_ends(conn, &ends)
 }
 

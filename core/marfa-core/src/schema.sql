@@ -476,7 +476,17 @@ CREATE TABLE IF NOT EXISTS queue (
   -- first. A number rather than a time, so a clock set back reorders nothing.
   last_sent_seq INTEGER,
   queued_at TEXT NOT NULL,
-  answered_at TEXT
+  answered_at TEXT,
+  -- The instance the write was made for, kept with the write so a set-aside
+  -- that cannot read `meta` still knows it: null while the copy names none,
+  -- which the next hydration's instance takes, and empty where it cannot be
+  -- told.
+  made_for TEXT,
+  -- The origin the writer was opened to reach when the write was made, null
+  -- where it was opened with no server. A copy that names no instance holds
+  -- the write for another origin's hydration. Both last, as the upgrade that
+  -- adds them leaves them.
+  made_for_origin TEXT
 );
 CREATE INDEX IF NOT EXISTS queue_verdict_seq ON queue (verdict, seq);
 CREATE INDEX IF NOT EXISTS queue_batched_with ON queue (batched_with);

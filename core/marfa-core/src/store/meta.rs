@@ -22,6 +22,10 @@ pub const META_EVENT_CURSOR: &str = "event_cursor";
 /// The instance the copy was hydrated from, as the server's root names it.
 pub const META_INSTANCE_ID: &str = "instance_id";
 
+/// The origin the writer was last opened to reach, absent where it was
+/// opened with no server; each write is stamped with it as it is queued.
+pub const META_WRITER_ORIGIN: &str = "writer_origin";
+
 /// Present from the moment a server at the copy's origin answered as another
 /// instance than `META_INSTANCE_ID`, expiring the copy, until a hydration
 /// starts.

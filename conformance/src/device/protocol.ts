@@ -286,7 +286,6 @@ export interface SetAsideReport {
   unread: number;
   unread_ids: string[];
   whole: boolean;
-  held: number;
   record_unread: number;
 }
 

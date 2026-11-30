@@ -31,17 +31,12 @@ pub struct SetAside {
     /// and every byte the cache held as it was set aside stays until that
     /// store is removed or moved from where the set-aside put it.
     pub whole: bool,
-    /// The carried writes held `blocked` with the reason `instance_changed`,
-    /// because which instance the old store was built from could not be
-    /// read. A caller releases one to send it to the instance the new store
-    /// is hydrated from.
-    pub held: u64,
     /// The carried writes held `blocked` with the reason `record_unread`,
     /// because a record that decides how each is sent could not be read. A
     /// caller releases one to send it without that record. Where the store
-    /// is built from another instance than the one it was made against, or
-    /// the set-aside could not tell which, a release holds it
-    /// `instance_changed` instead.
+    /// is built from another instance than the one the write was made for,
+    /// or that one cannot be told, a release holds it `instance_changed`
+    /// instead.
     pub record_unread: u64,
 }
 
@@ -261,7 +256,7 @@ pub(crate) fn check(path: &Path) -> Result<(), CoreError> {
     let conn = store::open_refused(path).map_err(damaged)?;
     let found = store::version(&conn).map_err(|error| damaged(error.into()))?;
     let empty = found == 0 && !store::holds_tables(&conn).map_err(|error| damaged(error.into()))?;
-    if found != SCHEMA_VERSION && !empty {
+    if found != SCHEMA_VERSION && !store::upgraded(found) && !empty {
         return Err(store::at_path(store::refused(&conn, found), path));
     }
     let said = (|| -> rusqlite::Result<Vec<String>> {
@@ -511,19 +506,20 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let old = opened.conn.as_ref();
     let mut conn = store::open(made)?;
     let columns = columns(&conn, "queue")?;
-    let read = old.map_or_else(Read::none, |old| read_queue(old, &columns));
+    let (read, fill) = old.map_or_else(|| (Read::none(), ""), |old| read_queue(old, &columns));
     let meta = old.map_or_else(Meta::none, Meta::read);
     let tx = conn.transaction()?;
-    let id_at = columns.iter().position(|column| column == "id");
+    let id_at = read.columns.iter().position(|column| column == "id");
     let mut unread_ids: Vec<String> = read.unread.iter().flatten().cloned().collect();
     let mut unread = read.unread.len() as u64;
-    {
-        let list = columns
+    if !read.rows.is_empty() {
+        let list = read
+            .columns
             .iter()
             .map(|column| format!("\"{column}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let marks = (1..=columns.len())
+        let marks = (1..=read.columns.len())
             .map(|at| format!("?{at}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -550,6 +546,9 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         if let Said::Known(Some(value)) = meta.get(old, key) {
             let _ = store::meta_set(&tx, key, &value);
         }
+    }
+    if !fill.is_empty() {
+        fill_columns(&tx, old, &meta, fill)?;
     }
     for (id, kind) in &carried {
         let mut known = true;
@@ -617,34 +616,12 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let ids: Vec<String> = carried.keys().cloned().collect();
     lay_rows(&tx, &ids);
     let record_unread = store::hold_record_unread(&tx, &unchecked)? as u64;
-    let held = match meta.get(old, store::META_INSTANCE_ID) {
-        Said::Unknown if !carried.is_empty() => store::block_for_another_instance(&tx)? as u64,
-        _ => 0,
-    };
-    // An earlier set-aside's writes may have been made for another instance
-    // than the old store's, so either unknown leaves the new one unknown.
-    let instance = match meta.get(old, store::META_INSTANCE_ID) {
-        Said::Known(instance) => Said::Known(instance.filter(|id| !id.is_empty())),
-        Said::Unknown => Said::Unknown,
-    };
-    let made_for = match (instance, meta.get(old, store::META_CARRIED_FOR)) {
-        (Said::Known(instance), Said::Known(None)) => instance,
-        (Said::Known(None), Said::Known(Some(earlier))) => Some(earlier),
-        (Said::Known(Some(instance)), Said::Known(Some(earlier))) if earlier == instance => {
-            Some(instance)
-        }
-        _ => Some(String::new()),
-    };
-    if let Some(made_for) = made_for {
-        store::meta_set(&tx, store::META_CARRIED_FOR, &made_for)?;
-    }
     let done = SetAside {
         set_aside: aside.display().to_string(),
         carried: 0,
         unread,
         unread_ids,
         whole,
-        held,
         record_unread,
     };
     store::meta_set(
@@ -852,8 +829,40 @@ fn stop_if_asked(named: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Fills the queue columns an older store lacked, as an upgrade from it
+/// would, from what its `meta` says. Where that does not read, a write is
+/// made for an instance that cannot be told, as is a write held
+/// `record_unread` where the instance its set-aside recorded does not read.
+fn fill_columns(
+    tx: &Connection,
+    old: Option<&Connection>,
+    meta: &Meta,
+    fill: &str,
+) -> Result<(), CoreError> {
+    const CARRIED_FOR: &str = "carried_for_instance";
+    let instance = meta.get(old, store::META_INSTANCE_ID);
+    let carried_for = meta.get(old, CARRIED_FOR);
+    if let Said::Known(Some(value)) = &carried_for {
+        store::meta_set(tx, CARRIED_FOR, value)?;
+    }
+    tx.execute_batch(fill)?;
+    if matches!(instance, Said::Unknown) {
+        tx.execute("UPDATE queue SET made_for = '' WHERE made_for IS NULL", [])?;
+    }
+    if matches!(carried_for, Said::Unknown) {
+        tx.execute(
+            "UPDATE queue SET made_for = ''
+              WHERE verdict = 'blocked' AND reason = 'record_unread'",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// What could be read of a damaged queue.
 struct Read {
+    /// The columns of this build's queue that the rows hold, in order.
+    columns: Vec<String>,
     rows: Vec<Vec<Value>>,
     /// Each write found but not read, with its id where an index names it.
     unread: Vec<Option<String>>,
@@ -863,6 +872,7 @@ struct Read {
 impl Read {
     fn none() -> Read {
         Read {
+            columns: Vec::new(),
             rows: Vec::new(),
             unread: Vec::new(),
             whole: false,
@@ -876,12 +886,20 @@ fn columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-// Intact indexes can identify rows that a damaged table scan misses.
-fn read_queue(old: &Connection, columns: &[String]) -> Read {
-    let same = store::version(old).ok() == Some(SCHEMA_VERSION)
-        && columns_of_queue(old).as_deref() == Some(columns);
-    if !same {
-        return Read::none();
+/// Reads the old queue by the columns of this build's it holds, with the
+/// SQL that fills the others. Intact indexes can identify rows that a
+/// damaged table scan misses.
+fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
+    let Some((added, fill)) = store::version(old).ok().and_then(store::queue_since) else {
+        return (Read::none(), "");
+    };
+    let columns: Vec<String> = columns
+        .iter()
+        .filter(|column| !added.contains(&column.as_str()))
+        .cloned()
+        .collect();
+    if columns_of_queue(old).as_deref() != Some(&columns[..]) {
+        return (Read::none(), "");
     }
     let mut found: BTreeMap<i64, Option<String>> = BTreeMap::new();
     let mut whole = walk(old, "SELECT seq, NULL FROM queue NOT INDEXED", &mut found);
@@ -901,6 +919,7 @@ fn read_queue(old: &Connection, columns: &[String]) -> Read {
         .join(", ");
     let one = format!("SELECT {list} FROM queue NOT INDEXED WHERE seq = ?1");
     let mut read = Read {
+        columns: Vec::new(),
         rows: Vec::new(),
         unread: Vec::new(),
         whole,
@@ -916,7 +935,8 @@ fn read_queue(old: &Connection, columns: &[String]) -> Read {
             Err(_) => read.unread.push(id),
         }
     }
-    read
+    read.columns = columns;
+    (read, fill)
 }
 
 fn columns_of_queue(old: &Connection) -> Option<Vec<String>> {

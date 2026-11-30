@@ -726,9 +726,9 @@ When a drain sends a delete, a device MUST send as its `version` the version of 
 
 When this device's earlier write of an item is answered `accepted` or `merged` with the item at a version past that of a later unsent delete of the item, holding the content the delete read or being the first answer to this device's own create, a device MUST send the delete on the version of that answer.
 
-**Reason:** the content the delete was made against is then exactly what the item holds. The content compared is the properties, type, tier, source, natural key, time and schema version; a first answer to this device's own create confirms the fields the server fills in, which the delete takes from it.
+**Reason:** the content the delete was made against is then exactly what the item holds. The content compared is the properties, type, tier, source, natural key, time and schema version. Of a delete made on this device's own create, the schema version, and the source, tier and time where the create named none, are taken from the answer, since the server chose them and the copy showed only a guess; a time left to the server is the item's creation time (`items/occurred-at-default`), so a time of its own another writer set still differs. A create that names a natural key and no id can land on an item another writer made, which is not a create this device minted, so a delete behind it keeps what it read.
 
-**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`.
+**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `device/queue.test.ts › refuses unsent a delete behind a keyed create that merged onto another writer's item at version 3, though the item holds the properties the delete read`, `› refuses unsent a delete behind a keyed create that landed unchanged on another writer's item at version 1, though the item holds the properties the delete read`, `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
 
 ### `queue-and-verdicts/delete-unseen-content-kept`
 
@@ -742,9 +742,9 @@ When an answer to an earlier write of an item carries content its later unsent d
 
 If a delete comes to be sent with no version the server confirmed, then a device MUST refuse it without sending it.
 
-**Reason:** a delete of this device's own create that the server answered as a repeat holds only the placeholder version a local create carries, which no server mints.
+**Reason:** a delete of this device's own create that the server answered as a repeat holds only the placeholder version a local create carries, which no server mints. A delete behind a create that the server answered with an item another writer made holds the same placeholder, since that item is not what the person deleted.
 
-**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`.
+**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`, `› refuses unsent a delete behind a keyed create that merged onto another writer's item at version 3, though the item holds the properties the delete read`, `› refuses unsent a delete behind a keyed create that landed unchanged on another writer's item at version 1, though the item holds the properties the delete read`, `device/classification.test.ts › refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
 
 ### `queue-and-verdicts/merge-null-leaves`
 
@@ -1932,9 +1932,9 @@ When a caller releases writes, a device MUST lay each of them back over the copy
 
 ### `queue-and-verdicts/withdraw-refused-reasons`
 
-When a caller withdraws a write that is not `dead` and not `blocked` `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
+When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
 
-**Reason:** an unanswered write may yet land, a write blocked for another reason clears on its own or is released, and an answered write has been written.
+**Reason:** an unanswered write may yet land, a write blocked `credential_refused` or `awaiting_dependency` clears on its own or is released, and an answered write has been written.
 
 **Tests:** `device/classification.test.ts › will not withdraw a write that may yet land or be released`, `› withdraws a dead write, and puts the item back as the server holds it`.
 
@@ -1954,11 +1954,11 @@ If a caller withdraws an id the queue does not hold, then a device MUST refuse i
 
 ### `queue-and-verdicts/withdraw-takes-out`
 
-When a caller withdraws a write that is `dead` or blocked `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST take it out of the queue.
+When a caller withdraws a write that is `dead` or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST take it out of the queue.
 
-**Reason:** a release sends a write again on the version it already names. The server refuses a `conflict_unresolved` write the same way every time, because versions only advance, and an `ancestor_unavailable` write the same way unless the credential it is sent with has come to read the snapshot it names. Meanwhile the write stays laid over its item and the copy goes on showing what the server will never take. A write that fails alone is one a person has judged will never go, a write made against another instance is one a person has judged does not belong on this one, a write carried without its record is one a person has judged should not go without it, and a write that would put back what a restored server lost is one a person has judged should stay lost. A `dead` write has met a failure that counts five times, and where the cause stays it is `dead` again five drains after a release, so only a withdraw ends it for a person who gives up on it.
+**Reason:** a write blocked `key_spent` goes again only under a fresh key (`queue-and-verdicts/release-fresh-key`), so the server would run it a second time, and an app that has already given its text back to the person needs it gone unsent. A release sends a write again on the version it already names. The server refuses a `conflict_unresolved` write the same way every time, because versions only advance, and an `ancestor_unavailable` write the same way unless the credential it is sent with has come to read the snapshot it names. Meanwhile the write stays laid over its item and the copy goes on showing what the server will never take. A write that fails alone is one a person has judged will never go, a write made against another instance is one a person has judged does not belong on this one, a write carried without its record is one a person has judged should not go without it, and a write that would put back what a restored server lost is one a person has judged should stay lost. A `dead` write has met a failure that counts five times, and where the cause stays it is `dead` again five drains after a release, so only a withdraw ends it for a person who gives up on it.
 
-**Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`, `› withdraws a dead write, and puts the item back as the server holds it`, `› withdraws a dead create, which a later edit of its item waited for, and keeps that edit refused`, `device/stuck-write.test.ts › withdraws a write set aside, and sends nothing for it after`, `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`.
+**Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`, `› withdraws a dead write, and puts the item back as the server holds it`, `› withdraws a dead create, which a later edit of its item waited for, and keeps that edit refused`, `device/stuck-write.test.ts › withdraws a write set aside, and sends nothing for it after`, `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `device/classification.test.ts › withdraws a write blocked key_spent without sending it, and the write behind it goes as it stands`.
 
 ### `queue-and-verdicts/withdraw-puts-back`
 
@@ -1976,11 +1976,83 @@ If a withdraw cannot read the server, then a device MUST refuse the withdraw and
 
 ### `queue-and-verdicts/withdraw-refuses-held`
 
-When a caller withdraws a create, a device MUST refuse without sending every write that has no verdict or is `blocked` and waits for it, and every such write that waits for one of those in turn, with the reason `the <kind> it waits for was withdrawn`.
+When a caller withdraws a create that is not a create of an item the withdraw's read finds on the server, a device MUST refuse without sending every write that has no verdict or is `blocked` and waits for it, and every such write that waits for one of those in turn, with the reason `the <kind> it waits for was withdrawn`.
 
-**Reason:** the dependent writes cannot rely on a create the caller has withdrawn.
+**Reason:** the dependent writes cannot rely on a create the caller has withdrawn. A read that finds no item, or that the server refuses to the current credential, does not show that the create landed, so nothing waiting for it is sent.
 
-**Tests:** `device/classification.test.ts › refuses unsent the writes held for a withdrawn create, and never releases them`, `› settles a transitive edge dependency with its item create %s`.
+**Tests:** `device/classification.test.ts › refuses unsent the writes held for a withdrawn create, and never releases them`, `› settles a transitive edge dependency with its item create %s`, `› refuses unsent the writes held for a create withdrawn while blocked key_spent`.
+
+### `queue-and-verdicts/withdraw-landed-create`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST keep unrefused every write that has no verdict or is `blocked` and waits for the create, and send each to that item in a later drain, other than a delete that `queue-and-verdicts/delete-unconfirmed-refused` refuses.
+
+**Reason:** a create blocked `key_spent` is usually one whose first send landed, and was refused only when it was sent again naming a version (`queue-and-verdicts/resend-names-version`). The item the read finds is the one that create made, under the id the device minted for it, so the writes made to it have an item to go to. Refused, they would take back from the person edits to an item the server holds.
+
+**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
+
+### `queue-and-verdicts/withdraw-landed-create-keeps-copy`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST go on holding each item and edge that a write waiting for the create makes, as that write makes it.
+
+**Reason:** the waiting writes stay queued as they were (`queue-and-verdicts/withdraw-landed-create`) and no send of them has been read, so the server holding none of what they make says only that they have not gone yet.
+
+**Tests:** `device/classification.test.ts › keeps an item created over a create withdrawn while blocked key_spent, where the read finds the create's item`, `› keeps an edge created from a create withdrawn while blocked key_spent, where the read finds the create's item`.
+
+### `queue-and-verdicts/withdraw-landed-create-version`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`, unless the read finds the item past version `1`, the edit is not queued exact, and the item holds, for every property the edit changed, what the copy held when the edit was made.
+
+**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread.
+
+**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`, `› sends an edit held for a create withdrawn while blocked key_spent on version 1, where the read finds the item past 1 with the property the edit changed changed`.
+
+### `queue-and-verdicts/withdraw-landed-create-version-found`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item past version `1`, holding, for every property an edit of the item made on the create and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit with the version the read found.
+
+**Reason:** there the edit changes only what the person changed, and another writer's change since stands, as for a create a page made (`queue-and-verdicts/page-create-edit-rebased`).
+
+**Tests:** `device/classification.test.ts › sends an edit held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the edit read`.
+
+### `queue-and-verdicts/withdraw-landed-create-delete`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item at version `1`, a device MUST send each delete of the item that was made on the create with the version `1`.
+
+**Reason:** the read is the first answer to this device's own create, which confirms the version the delete was made against (`queue-and-verdicts/delete-follows-answer`). Left on the version a local create carries, the delete would be refused unsent (`queue-and-verdicts/delete-unconfirmed-refused`) and the item the person deleted would stay on the server.
+
+**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on version 1, where the read finds the item at version 1`.
+
+### `queue-and-verdicts/withdraw-landed-create-delete-found`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item past version `1`, holding the content a delete of the item made on the create read, a device MUST send the delete with the version the read found.
+
+**Reason:** the item the read finds is then exactly what the person deleted. The content compared is the one `queue-and-verdicts/delete-follows-answer` compares; an item holding content the delete did not read leaves the delete with no version the server confirmed (`queue-and-verdicts/delete-unconfirmed-refused`).
+
+**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the delete read`, `› sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read`.
+
+### `queue-and-verdicts/withdraw-landed-create-edges`
+
+When a caller withdraws a create that names `edges` and the withdraw's read finds the item on the server, a device MUST read the item's edges of each type the create named before a later drain sends a write, and hold each edge the read brings in place of the one it showed.
+
+**Reason:** the read of the item carries no edges, so it settles none of those the device showed under ids it made (`device/create-edges-read-rest`). Until the device holds the server's edge, an edit or delete of the edge is held unsent (`device/edge-write-waits-projected`).
+
+**Tests:** `device/classification.test.ts › reads the edges of a create withdrawn while blocked key_spent, where the read finds the item, and holds the server's edge in place of the one it showed`.
+
+### `queue-and-verdicts/withdraw-landed-create-time`
+
+When a caller withdraws a create of an item after an edit asked to clear the item's `occurred_at`, no edit of the item made after the clear named an `occurred_at`, and the withdraw's read finds the item live with an `occurred_at` that differs from its `created_at`, a device MUST send, in a later drain, one edit that sets the item's `occurred_at` to the `created_at` the read found.
+
+**Reason:** the create named its time when it was first sent, so the item the read finds can carry it, and the person asked to clear it. The device learns the time to send only from the read, as for a create answered after the clear (`device/edit-occurred-at-clear-sent`).
+
+**Tests:** `device/classification.test.ts › clears the own time of the item a create withdrawn while blocked key_spent made, to the creation time the read finds`.
+
+### `queue-and-verdicts/withdraw-keeps-followers`
+
+When a caller withdraws a write, a device MUST leave as it was each write that names it in `follows` and does not wait for it in `depends_on`.
+
+**Reason:** `follows` orders writes and decides nothing else (`queue-and-verdicts/answer-frees-follower`), so such a write was never held for the withdrawn one and may already be sent or answered; the server judges it as it stands.
+
+**Tests:** `device/classification.test.ts › withdraws a write blocked key_spent without sending it, and the write behind it goes as it stands`.
 
 ### `queue-and-verdicts/withdrawn-never-released`
 

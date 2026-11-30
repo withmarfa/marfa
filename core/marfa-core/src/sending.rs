@@ -192,8 +192,10 @@ impl Core {
             }
             let held = store::held_for(&*self.conn()?, write)?;
             let mut reads = vec![drain::read_back(self, &row)?];
-            for dependant in &held {
-                reads.push(drain::read_back(self, dependant)?);
+            if !drain::finds_made(&row, &reads[0]) {
+                for dependant in &held {
+                    reads.push(drain::read_back(self, dependant)?);
+                }
             }
             taken.push((row, held, reads));
         }

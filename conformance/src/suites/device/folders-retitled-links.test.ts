@@ -538,4 +538,50 @@ describe("a body link to a retitled item", () => {
     );
     await settled(second!);
   });
+
+  it("takes a rewrite blocked key_spent out of the queue alone, and the edit behind it lands", async () => {
+    let spent = false;
+    const made = await linked("retitled-key-spent", (_, sent) => {
+      const body = sent.properties?.body;
+      if (spent || sent.version_match !== "exact") return undefined;
+      if (typeof body !== "string" || !body.includes("[[New]]"))
+        return undefined;
+      spent = true;
+      return refusal(
+        422,
+        "idempotency_key_reused",
+        "This key was used for another write",
+      );
+    });
+    retitleElsewhere(made, made.old, "New");
+    expect((await caughtUp(harness!)).ok).toBe(true);
+    expect(bodyOf(harness!, "Host.md")).toBe(REWRITTEN);
+    put(harness!, "Host.md", `${read(harness!, "Host.md")}A thought.\n`);
+    const scanned = await harness!.folder.scan();
+    expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect(
+      pushed.value.drain?.verdicts.map((answer) => [
+        answer.kind,
+        answer.verdict,
+        answer.reason,
+      ]),
+      "the rewrite was not blocked key_spent, so nothing below is about one",
+    ).toContainEqual(["update_item", "blocked", "key_spent"]);
+    expect(made.held.get(made.host)?.properties.body).toBe(
+      `${REWRITTEN}A thought.\n`,
+    );
+    const queue = await harness!.folder.device().queue();
+    expect(queue.ok).toBe(true);
+    if (!queue.ok) return;
+    expect(
+      queue.value.filter(
+        (write) => write.verdict === "blocked" || write.verdict === "refused",
+      ),
+      "the device's own rewrite stayed in the queue for a person to settle",
+    ).toEqual([]);
+    await settled(harness!);
+  });
 });

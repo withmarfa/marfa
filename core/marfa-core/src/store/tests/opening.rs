@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 13] = [
+const SHAPES: [&str; 14] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -869,6 +869,7 @@ const SHAPES: [&str; 13] = [
     "19191f94ade9938b",
     "07e2ec7950f2fc14",
     "47ecdbba73bd9575",
+    "29ee5210922c7082",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -993,6 +994,7 @@ fn a_store_at_the_oldest_upgraded_version_keeps_every_missing_file_it_journaled(
         )
         .unwrap();
     }
+    as_schema_13(&path);
     at_version(&path, OLDEST_UPGRADED);
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
@@ -1060,6 +1062,7 @@ fn a_hold_saved_at_schema_12_keeps_its_reason_waits_on_nothing_and_names_the_for
             .unwrap();
         }
     }
+    as_schema_13(&path);
     at_version(&path, 12);
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
@@ -1092,6 +1095,126 @@ fn a_hold_saved_at_schema_12_keeps_its_reason_waits_on_nothing_and_names_the_for
             ),
         ]
     );
+}
+
+#[test]
+fn a_queue_saved_at_schema_13_names_the_instance_each_write_was_made_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    let made = shape_of(&Connection::open(&path).unwrap());
+    let upgraded = |instance: Option<&str>, carried_for: Option<&str>| {
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DELETE FROM queue;
+                 DELETE FROM meta WHERE key IN ('instance_id', 'carried_for_instance');",
+            )
+            .unwrap();
+            for (key, value) in [
+                ("instance_id", instance),
+                ("carried_for_instance", carried_for),
+            ] {
+                if let Some(value) = value {
+                    meta_set(&conn, key, value).unwrap();
+                }
+            }
+            for (id, verdict, reason) in [
+                ("waiting", None, None),
+                ("dead", Some("dead"), None),
+                ("moved", Some("blocked"), Some("instance_changed")),
+                ("unread", Some("blocked"), Some("record_unread")),
+            ] {
+                conn.execute(
+                    "INSERT INTO queue (id, kind, idempotency_key, payload, queued_at, verdict, reason)
+                     VALUES (?1, 'create_item', ?1, '{}', '2026-01-01T00:00:00Z', ?2, ?3)",
+                    rusqlite::params![id, verdict, reason],
+                )
+                .unwrap();
+            }
+        }
+        as_schema_13(&path);
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+        assert_eq!(meta_get(&conn, "carried_for_instance").unwrap(), None);
+        conn.prepare("SELECT id, made_for FROM queue ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()
+            .unwrap()
+    };
+    let made_for = |pairs: [(&str, Option<&str>); 4]| {
+        pairs
+            .map(|(id, instance)| (id.to_string(), instance.map(str::to_string)))
+            .to_vec()
+    };
+    assert_eq!(
+        upgraded(Some("one"), Some("other")),
+        made_for([
+            ("dead", Some("one")),
+            ("moved", Some("")),
+            ("unread", Some("other")),
+            ("waiting", Some("one")),
+        ])
+    );
+    // A hold carried for no instance was laid by the instance the copy names.
+    assert_eq!(
+        upgraded(Some("one"), None),
+        made_for([
+            ("dead", Some("one")),
+            ("moved", Some("")),
+            ("unread", Some("one")),
+            ("waiting", Some("one")),
+        ])
+    );
+    // Made for none, a write held `record_unread` goes to the instance
+    // the copy is built from, as one queued before any instance does.
+    assert_eq!(
+        upgraded(None, None),
+        made_for([
+            ("dead", None),
+            ("moved", Some("")),
+            ("unread", None),
+            ("waiting", None),
+        ])
+    );
+}
+
+#[test]
+fn a_write_takes_the_instance_the_copy_names_as_it_is_queued() {
+    let conn = open_in_memory().unwrap();
+    let made_for = |id: &str| -> Option<String> {
+        conn.query_row("SELECT made_for FROM queue WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let queue = || {
+        enqueue(
+            &conn,
+            &NewWrite {
+                kind: crate::model::WriteKind::CreateItem,
+                item_id: None,
+                to_id: None,
+                edge_id: None,
+                namespace: None,
+                tag: None,
+                blob: None,
+                base_version: None,
+                payload: "{}",
+                depends_on: &[],
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let before = queue();
+    meta_set(&conn, META_INSTANCE_ID, "one").unwrap();
+    let after = queue();
+    assert_eq!(made_for(&before), None);
+    assert_eq!(made_for(&after).as_deref(), Some("one"));
 }
 
 #[test]

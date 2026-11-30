@@ -588,7 +588,8 @@ fn an_edit_read_at_version_0_behind_a_dead_create_is_refused_unsent_and_goes_whe
 }
 
 #[test]
-fn an_edit_read_at_version_0_behind_a_blocked_create_waits_and_is_refused_when_it_is_withdrawn() {
+fn an_edit_read_at_version_0_behind_a_blocked_create_waits_and_goes_to_its_item_when_the_withdrawn_create_landed()
+ {
     let server = crate::scripted::Scripted::start();
     let (_dir, core, made, id) = made_and_lost(&server);
     // The create meets the failure in three drains, the first over five
@@ -656,29 +657,40 @@ fn an_edit_read_at_version_0_behind_a_blocked_create_waits_and_is_refused_when_i
         vec![read_answer(&created), read_answer(&created)],
     );
     assert_eq!(core.withdraw(&made.id).unwrap(), vec![made.id.clone()]);
-    let refused = queued(&core, &edit.id);
-    assert_eq!(refused.verdict, Some(Verdict::Refused));
-    assert!(
-        refused
-            .reason
-            .as_deref()
-            .is_some_and(|why| why.contains("withdrawn")),
-        "{:?}",
-        refused.reason
-    );
-    assert!(store::unsent(&core.conn().unwrap(), &edit.id).unwrap());
-    assert_eq!(refused.body["version"], json!(0));
-    assert_eq!(refused.body["properties"]["body"], json!("typed"));
-    assert!(
-        !core.release(&edit.id).unwrap(),
-        "an edit refused for a withdrawn create was released to wait for nothing"
-    );
-    core.drain().unwrap();
-    assert!(
-        versions_sent(&server, &id).is_empty(),
-        "the edit went out after its create was withdrawn"
+    // The read found the create's item, so it landed on its first send and
+    // the edit goes to it (`queue-and-verdicts/withdraw-landed-create`).
+    let kept = queued(&core, &edit.id);
+    assert_eq!(
+        (
+            kept.verdict,
+            kept.reason.as_deref(),
+            kept.depends_on.clone(),
+            kept.base_version
+        ),
+        (
+            Some(Verdict::Blocked),
+            Some(crate::model::AWAITING_DEPENDENCY),
+            Vec::<String>::new(),
+            Some(1)
+        )
     );
     assert_eq!(core.get(&id).unwrap().unwrap().version, 1);
+    let mut merged = created.clone();
+    merged["version"] = json!(2);
+    merged["properties"]["body"] = json!("typed");
+    server.on(
+        &format!("/items/{id}"),
+        vec![
+            crate::scripted::json(
+                200,
+                &json!({ "item": merged, "acknowledged": false }).to_string(),
+            ),
+            read_answer(&merged),
+        ],
+    );
+    core.drain().unwrap();
+    assert_eq!(versions_sent(&server, &id), vec![json!(1)]);
+    assert_eq!(core.get(&id).unwrap().unwrap().version, 2);
 }
 
 #[test]
