@@ -1671,11 +1671,12 @@ fn holds_a_database_open_for_another_test() {
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut rest);
 }
 
-#[test]
-fn a_database_whose_lock_file_was_removed_or_replaced_while_another_process_has_it_is_refused() {
+#[tokio::test]
+async fn a_database_whose_lock_file_was_removed_or_replaced_while_another_process_has_it_is_refused()
+ {
     for replaced in [false, true] {
         let place = folder();
-        drop(open(&place.file));
+        open(&place.file).close().await;
         let holder = Holder::start(&place.file);
         let sidecar = place._dir.path().join("marfa.db.server-lock");
         std::fs::remove_file(&sidecar).unwrap();
