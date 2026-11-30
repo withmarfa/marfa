@@ -744,7 +744,7 @@ If a delete comes to be sent with no version the server confirmed, then a device
 
 **Reason:** a delete of this device's own create that the server answered as a repeat holds only the placeholder version a local create carries, which no server mints.
 
-**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`.
+**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`, `device/classification.test.ts › refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read`.
 
 ### `queue-and-verdicts/merge-null-leaves`
 
@@ -2002,9 +2002,17 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 
 When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`, unless the read finds the item past version `1`, the edit is not queued exact, and the item holds, for every property the edit changed, what the copy held when the edit was made.
 
-**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread. An item that already holds what the edit read takes the edit on the version the read found, as for a create a page made (`queue-and-verdicts/page-create-edit-rebased`).
+**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread.
 
-**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
+**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`, `› sends an edit held for a create withdrawn while blocked key_spent on version 1, where the read finds the item past 1 with the property the edit changed changed`.
+
+### `queue-and-verdicts/withdraw-landed-create-version-found`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item past version `1`, holding, for every property an edit of the item made on the create and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit with the version the read found.
+
+**Reason:** there the edit changes only what the person changed, and another writer's change since stands, as for a create a page made (`queue-and-verdicts/page-create-edit-rebased`).
+
+**Tests:** `device/classification.test.ts › sends an edit held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the edit read`.
 
 ### `queue-and-verdicts/withdraw-landed-create-delete`
 
@@ -2013,6 +2021,14 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 **Reason:** the read is the first answer to this device's own create, which confirms the version the delete was made against (`queue-and-verdicts/delete-follows-answer`). Left on the version a local create carries, the delete would be refused unsent (`queue-and-verdicts/delete-unconfirmed-refused`) and the item the person deleted would stay on the server.
 
 **Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on version 1, where the read finds the item at version 1`.
+
+### `queue-and-verdicts/withdraw-landed-create-delete-found`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item past version `1`, holding the content a delete of the item made on the create read, a device MUST send the delete with the version the read found.
+
+**Reason:** the item the read finds is then exactly what the person deleted. The content compared is the one `queue-and-verdicts/delete-follows-answer` compares; an item holding content the delete did not read leaves the delete with no version the server confirmed (`queue-and-verdicts/delete-unconfirmed-refused`).
+
+**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the delete read`.
 
 ### `queue-and-verdicts/withdraw-landed-create-edges`
 

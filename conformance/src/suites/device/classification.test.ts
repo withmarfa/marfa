@@ -2512,6 +2512,170 @@ describe("withdrawing a write that can never be sent", () => {
     ).toEqual([[`/items/${id}`, "1"]]);
   });
 
+  /**
+   * An edit of the title made on a create blocked `key_spent`, withdrawn
+   * once the server holds the item at version 2 as `served` draws it.
+   * Answers the version the edit was then sent on.
+   */
+  async function editSentAfterLandedWithdraw(
+    label: string,
+    served: { title: string; body: string },
+  ): Promise<number | undefined> {
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      label,
+      {
+        type: "core.note",
+        properties: { title: "mine", body: "mine" },
+        source: "notes",
+        version: 0,
+      },
+      (id) => wireItem({ id, version: 2, source: "notes", properties: served }),
+    );
+    const { device, server } = started;
+    scriptWrites(server, {
+      update: [
+        answers.updated(
+          wireItem({
+            id,
+            version: 3,
+            source: "notes",
+            properties: { ...served, title: "mine, edited" },
+          }),
+        ),
+      ],
+    });
+    const edit = await device.update(id, {
+      properties: { title: "mine, edited" },
+      version: 0,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    if (!edit.ok) return undefined;
+    expect(
+      edit.value.depends_on,
+      "the edit was not held for the create, so nothing below is about an edit held for a withdrawn create",
+    ).toEqual([create.id]);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    expect((await device.drain()).ok).toBe(true);
+    const patches = server.requests.filter(
+      (request) =>
+        request.method === "PATCH" && request.pathname === `/items/${id}`,
+    );
+    expect(patches.length, "the edit was not sent once").toBe(1);
+    return (JSON.parse(patches[0]?.body ?? "{}") as { version?: number })
+      .version;
+  }
+
+  it("sends an edit held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the edit read", async () => {
+    expect(
+      await editSentAfterLandedWithdraw("class-withdraw-landed-edit-found", {
+        title: "mine",
+        body: "theirs",
+      }),
+      "the edit was not sent on the version the read found, though the item there holds the title the edit changed as the person saw it",
+    ).toBe(2);
+  });
+
+  it("sends an edit held for a create withdrawn while blocked key_spent on version 1, where the read finds the item past 1 with the property the edit changed changed", async () => {
+    expect(
+      await editSentAfterLandedWithdraw("class-withdraw-landed-edit-moved", {
+        title: "theirs",
+        body: "mine",
+      }),
+      "the edit was not sent on version 1, so it overwrites a title another writer set that the person never saw",
+    ).toBe(1);
+  });
+
+  /**
+   * A delete made on a create blocked `key_spent`, withdrawn once the server
+   * holds the item at version 2 with `title`. Answers the version each
+   * `DELETE` named, and the verdict the delete reached.
+   */
+  async function deleteAfterLandedWithdraw(
+    label: string,
+    title: string,
+  ): Promise<{ sent: Array<string | null>; verdict: string | undefined }> {
+    const at = "2026-01-01T00:00:00.000Z";
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      label,
+      {
+        type: "core.note",
+        properties: { title: "mine", body: "mine" },
+        source: "notes",
+        version: 0,
+        occurredAt: at,
+      },
+      (id) =>
+        wireItem({
+          id,
+          version: 2,
+          source: "notes",
+          occurred_at: at,
+          properties: { title, body: "mine" },
+        }),
+    );
+    const { device, server } = started;
+    server.answer("DELETE", /^\/items\/[^/]+$/, writeAnswers.ok());
+    const deleted = await device.deleteItem(id);
+    expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
+    if (!deleted.ok) return { sent: [], verdict: undefined };
+    expect(
+      deleted.value.depends_on,
+      "the delete was not held for the create, so nothing below is about a delete held for a withdrawn create",
+    ).toEqual([create.id]);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    const drained = await device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    return {
+      sent: server.requests
+        .filter((request) => request.method === "DELETE")
+        .map((request) => request.query.get("version")),
+      verdict: drained.ok
+        ? drained.value.verdicts.find((row) => row.id === deleted.value.id)
+            ?.verdict
+        : undefined,
+    };
+  }
+
+  it("sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the delete read", async () => {
+    expect(
+      await deleteAfterLandedWithdraw(
+        "class-withdraw-landed-delete-found",
+        "mine",
+      ),
+      "the delete was not sent once, on the version the read found, though the item there is what the person deleted",
+    ).toEqual({ sent: ["2"], verdict: "accepted" });
+  });
+
+  it("refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read", async () => {
+    expect(
+      await deleteAfterLandedWithdraw(
+        "class-withdraw-landed-delete-moved",
+        "theirs",
+      ),
+      "the delete was sent, so content another writer set goes to the bin unseen by the person who deleted",
+    ).toEqual({ sent: [], verdict: "refused" });
+  });
+
   it("reads the edges of a create withdrawn while blocked key_spent, where the read finds the item, and holds the server's edge in place of the one it showed", async () => {
     const servedEdge = "01a00000-0000-7000-8000-0000000000e2";
     const {
