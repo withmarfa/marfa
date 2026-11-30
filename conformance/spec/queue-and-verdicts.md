@@ -1286,7 +1286,7 @@ When a drain starts, a device MUST take every write blocked `credential_refused`
 
 ### `queue-and-verdicts/blocked-keeps-item`
 
-When a write is blocked, a device MUST keep it laid over the item or edge it names, without reading that item or edge again.
+When a write is blocked, a device MUST keep it laid over the item or edge it names, without reading that item or edge again, except effects superseded under `queue-and-verdicts/blocked-covered-effects`.
 
 **Tests:** `device/classification.test.ts › withdraws a write blocked ancestor_unavailable or conflict_unresolved, and puts the item back as the server holds it`.
 
@@ -2208,11 +2208,11 @@ When a drain sends a write the server last answered `409 instance_changed`, a de
 
 ## Writes laid over the copy
 
-A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later accepted write can supersede effects of a dead attempt without removing its recoverable body.
+A write waits until it is answered, and a `blocked` or `dead` write remains available for release. The local projection retains unresolved effects; a later accepted write can supersede effects of a `blocked` or `dead` write without removing its recoverable body.
 
 ### `queue-and-verdicts/waiting-over-answer`
 
-When a device takes an item or an edge from the answer to a write, or from the read after it, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
+When a device takes an item or an edge from the answer to a write, or from the read after it, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
 
 **Reason:** a copy that took the answer to a create over the edit queued after it would show the edit as undone while the queue still sends it, and a tag or a delete answered later would never come back, because their answers carry no item to take.
 
@@ -2220,7 +2220,7 @@ When a device takes an item or an edge from the answer to a write, or from the r
 
 ### `queue-and-verdicts/waiting-over-event`
 
-When a device applies an event to an item or an edge, by a catch-up or on a held stream, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
+When a device applies an event to an item or an edge, by a catch-up or on a held stream, a device MUST lay every write still waiting to that item or edge back over it, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
 
 **Tests:** `device/catch-up.test.ts › applies an event beneath a write it has not had answered`, `› applies an edge event beneath an edge edit it has not had answered`, `› applies an event beneath a blocked write, which a release sends again`, `› applies an event on a held stream beneath a write it has not had answered`, `› applies an edge event on a held stream beneath an edge edit it has not had answered`.
 
@@ -2254,6 +2254,30 @@ When a caller releases a dead write whose effects were superseded, a device MUST
 
 **Tests:** `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `› preserves accepted %s membership when projecting dead metadata intent`.
 
+### `queue-and-verdicts/blocked-covered-effects`
+
+When a later queued write to the same item or edge is answered `accepted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `blocked`, a device MUST omit from the blocked write's local projection only those effects that the accepted write applies to the same fields or state.
+
+**Reason:** the server holds the later edit, so a copy that laid the older blocked write over it would show content the server no longer holds, and an app that edits from that copy would send the older content again. The blocked write keeps its verdict and body for a release or a withdraw, and a withdraw cannot read the item back while the server cannot be reached.
+
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`, `device/stuck-write.test.ts › shows the later edit the server took over a write set aside to the same field, and keeps the write set aside`.
+
+### `queue-and-verdicts/blocked-covered-persistent`
+
+When a caller clears answered writes or reopens a working copy, a device MUST preserve the suppression of blocked effects established by `queue-and-verdicts/blocked-covered-effects`.
+
+**Reason:** removing an accepted receipt from the queue does not make the older content it superseded current again.
+
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
+
+### `queue-and-verdicts/blocked-covered-release`
+
+When a caller releases a blocked write whose effects were superseded under `queue-and-verdicts/blocked-covered-effects`, a device MUST lay the write's full effects over the copy again.
+
+**Reason:** a release renews the caller's whole intent, and the write is sent with the body it carries (`queue-and-verdicts/queue-shows-body`).
+
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
+
 ### `queue-and-verdicts/laid-transition-from`
 
 When a device lays a waiting transition over an item that, as laid so far, is in a state other than the write's `from`, a device MUST NOT move the item.
@@ -2264,7 +2288,7 @@ When a device lays a waiting transition over an item that, as laid so far, is in
 
 ### `queue-and-verdicts/waiting-over-hydration`
 
-When a copy is hydrated again, a device MUST lay every write still waiting back over the items and edges the hydration pulled, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
+When a copy is hydrated again, a device MUST lay every write still waiting back over the items and edges the hydration pulled, except effects superseded under `queue-and-verdicts/dead-covered-effects` or `queue-and-verdicts/blocked-covered-effects`.
 
 **Tests:** `device/queue.test.ts › keeps the writes it has not had answered through a re-hydration`, `› keeps a blocked write through a re-hydration`.
 
