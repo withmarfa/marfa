@@ -84,14 +84,11 @@ hold "$asset" "$work/$asset" "$download_sha"
 program="$work/$asset"
 case "$asset" in
   *.tgz)
-    listed=$(tar -tzf "$work/$asset" | sed 's|^\./||')
-    [ "$listed" = cloudflared ] || fail "$asset holds '$listed', not just cloudflared."
-    mkdir "$work/unpacked"
-    tar -xzf "$work/$asset" -C "$work/unpacked" cloudflared
+    unpack_cloudflared "$work/$asset" "$work/unpacked"
     program="$work/unpacked/cloudflared"
     ;;
+  *) [ -f "$program" ] && [ ! -L "$program" ] || fail "$asset holds no cloudflared file." ;;
 esac
-[ -f "$program" ] && [ ! -L "$program" ] || fail "$asset holds no cloudflared file."
 hold "the cloudflared program in $asset" "$program" "$program_sha"
 
 case "$target" in

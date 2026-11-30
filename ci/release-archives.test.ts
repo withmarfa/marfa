@@ -1,6 +1,8 @@
 // Exercises the release's archives and the checks on them.
 import {
   chmodSync,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -55,9 +57,9 @@ const jobs = (
 const needs = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 
 /** Runs `script` in a fresh folder holding `files`, and says how it ended. */
-function inFolder(
+function inFolder<T>(
   files: Record<string, string>,
-  script: (directory: string) => ReturnType<typeof spawnSync>,
+  script: (directory: string) => T,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "marfa-release-archives-"));
   try {
@@ -941,6 +943,137 @@ describe("the Go modules of cloudflared are all licensed", () => {
   });
 });
 
+/** A tarball holding the supplied files, as in the Mac download. */
+function tarball(directory: string, files: Record<string, string>) {
+  const inner = join(directory, "inner");
+  mkdirSync(inner);
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(inner, name), text);
+  }
+  const file = join(directory, "made.tgz");
+  const made = spawnSync("tar", [
+    "-czf",
+    file,
+    "-C",
+    inner,
+    ...Object.keys(files),
+  ]);
+  expect(made.status).toBe(0);
+  return readFileSync(file);
+}
+
+describe("update-cloudflared.sh", () => {
+  const asset = "cloudflared-darwin-arm64.tgz";
+  const target = "aarch64-apple-darwin";
+  const oldBundle = "old bundle\n";
+  const newBundle = "new bundle\n";
+  const oldPin = [
+    "version 2026.1.1",
+    "team ABCDE12345",
+    `dependencies ${sha256(oldBundle)}`,
+    `download ${target} ${asset} ${sha256("old archive")} ${sha256("old program")}`,
+    "",
+  ].join("\n");
+
+  function update(
+    options: { extraMember?: boolean; failPinMove?: boolean } = {},
+  ) {
+    return inFolder(
+      {
+        gh: '#!/bin/sh\ncat "$FIXTURE/release.json"\n',
+        curl: '#!/bin/sh\nset -eu\nwhile [ "$1" != --output ]; do shift; done\ncp "$FIXTURE/${3##*/}" "$2"\n',
+        mv: `#!/usr/bin/env bash
+if [[ "$FAIL_PIN_MOVE" == yes && "\${!#}" == "$FIXTURE/release/cloudflared.txt" ]]; then
+  cp "$FIXTURE/release/cloudflared-licences.txt" "$FIXTURE/bundle-at-failure"
+  exit 1
+fi
+exec /bin/mv "$@"
+`,
+      },
+      (directory) => {
+        const release = join(directory, "release");
+        mkdirSync(release);
+        const updater = join(directory, "update-cloudflared.sh");
+        copyFileSync(join(ROOT, "scripts", "update-cloudflared.sh"), updater);
+        copyFileSync(
+          join(RELEASE, "cloudflared-pins.sh"),
+          join(release, "cloudflared-pins.sh"),
+        );
+        const pin = join(release, "cloudflared.txt");
+        const bundle = join(release, "cloudflared-licences.txt");
+        writeFileSync(pin, oldPin);
+        writeFileSync(bundle, oldBundle);
+        writeFileSync(join(directory, "LICENSE"), "licence\n");
+        writeFileSync(
+          join(release, "cloudflared-licences.sh"),
+          '#!/bin/sh\necho "new bundle" > "$1"\n',
+          { mode: 0o755 },
+        );
+        const files: Record<string, string> = { cloudflared: "new program" };
+        if (options.extraMember) files.stray = "extra";
+        const archive = tarball(directory, files);
+        writeFileSync(join(directory, asset), archive);
+        writeFileSync(
+          join(directory, "release.json"),
+          JSON.stringify({
+            draft: false,
+            prerelease: false,
+            tag_name: "2026.1.2",
+            assets: [{ name: asset, digest: `sha256:${sha256(archive)}` }],
+          }),
+        );
+        const ran = spawnSync("bash", [updater], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${directory}:${process.env.PATH ?? ""}`,
+            MARFA_CLOUDFLARED_PINS: pin,
+            FIXTURE: directory,
+            FAIL_PIN_MOVE: options.failPinMove ? "yes" : "no",
+          },
+        });
+        const witness = join(directory, "bundle-at-failure");
+        return {
+          ran,
+          pin: readFileSync(pin, "utf8"),
+          bundle: readFileSync(bundle, "utf8"),
+          bundleAtFailure: existsSync(witness)
+            ? readFileSync(witness, "utf8")
+            : null,
+          archiveHash: sha256(archive),
+        };
+      },
+    );
+  }
+
+  it("pins the accepted archive, its program and the replacement bundle", () => {
+    const done = update();
+    expect(done.ran.status, done.ran.stderr).toBe(0);
+    expect(done.bundle).toBe(newBundle);
+    expect(done.pin).toContain("version 2026.1.2\n");
+    expect(done.pin).toContain(`dependencies ${sha256(newBundle)}\n`);
+    expect(done.pin).toContain(
+      `download ${target} ${asset} ${done.archiveHash} ${sha256("new program")}\n`,
+    );
+  });
+
+  it("restores the old bundle when replacing the pin fails", () => {
+    const done = update({ failPinMove: true });
+    expect(done.bundleAtFailure).toBe(newBundle);
+    expect(done.ran.status).toBe(1);
+    expect(done.pin).toBe(oldPin);
+    expect(done.bundle).toBe(oldBundle);
+  });
+
+  it("refuses an extra member in a Mac archive and keeps both old files", () => {
+    const done = update({ extraMember: true });
+    expect(done.ran.status).toBe(1);
+    expect(done.ran.stdout + done.ran.stderr).toContain("not just cloudflared");
+    expect(done.pin).toBe(oldPin);
+    expect(done.bundle).toBe(oldBundle);
+  });
+});
+
 describe("fetch-cloudflared.sh", () => {
   const TARGET = "x86_64-unknown-linux-musl";
   const MAC = "aarch64-apple-darwin";
@@ -993,18 +1126,6 @@ describe("fetch-cloudflared.sh", () => {
     go?: string | null;
     /** The bundle the script reads. */
     bundle?: string;
-  }
-
-  /** A tarball holding `files`, as the Mac download is. */
-  function tarball(directory: string, files: Record<string, string>) {
-    const inner = join(directory, "inner");
-    mkdirSync(inner);
-    for (const [name, text] of Object.entries(files)) {
-      writeFileSync(join(inner, name), text);
-    }
-    const file = join(directory, "made.tgz");
-    spawnSync("tar", ["-czf", file, "-C", inner, ...Object.keys(files)]);
-    return readFileSync(file);
   }
 
   /** The pin file's lines for a download, with the licences and the bundle's hashes. */

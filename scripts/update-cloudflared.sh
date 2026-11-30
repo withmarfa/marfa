@@ -36,14 +36,39 @@ while read -r target asset; do
   [[ "$digest" == "sha256:$actual" ]] || { echo "Wrong digest for $asset" >&2; exit 1; }
   program=$actual
   if [[ "$asset" == *.tgz ]]; then
-    tar -xzOf "$work/$asset" cloudflared > "$work/program"
-    program=$(hash "$work/program")
+    unpack_cloudflared "$work/$asset" "$work/$target"
+    program=$(hash "$work/$target/cloudflared")
   fi
   printf 'download %s %s %s %s\n' "$target" "$asset" "$actual" "$program" >> "$work/pin"
 done < <(awk '$1 == "download" {print $2, $3}' "$pins_file")
 MARFA_CLOUDFLARED_PINS="$work/pin" MARFA_CLOUDFLARED_DOWNLOADS="file://$work" \
   "$here/cloudflared-licences.sh" "$work/licences"
 printf 'dependencies %s\n' "$(hash "$work/licences")" >> "$work/pin"
-mv "$work/licences" "$here/cloudflared-licences.txt"
-mv "$work/pin" "$pins_file"
+bundle="$here/cloudflared-licences.txt"
+# Stage on the destination filesystem. Only one updater may replace this pair at a time.
+stage="$here/.cloudflared-update"
+mkdir "$stage"
+finish() {
+  # A staged pin and a moved bundle mean the second rename did not commit.
+  if [[ -e "$stage/pin" && ! -e "$stage/licences" ]]; then
+    if [[ -e "$stage/old-licences" ]]; then
+      mv -f "$stage/old-licences" "$bundle" || {
+        echo "Restore the previous licence bundle from $stage/old-licences." >&2
+        exit 1
+      }
+    else
+      rm -f "$bundle"
+    fi
+  fi
+  rm -rf "$stage" "$work"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+cp "$work/licences" "$stage/licences"
+cp "$work/pin" "$stage/pin"
+if [[ -e "$bundle" ]]; then
+  ln "$bundle" "$stage/old-licences"
+fi
+mv -f "$stage/licences" "$bundle"
+mv -f "$stage/pin" "$pins_file"
 echo "Updated cloudflared to $version."
