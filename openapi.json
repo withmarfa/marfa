@@ -13919,7 +13919,7 @@
                   "socket_unavailable",
                   "token"
                 ],
-                "description": "`missing` means the connector cannot run. `never_connected` means it exited at least three times before its first connection since the server started. Check its log and network access. `origin_unconfirmed` means Cloud has yet to confirm the tunnel socket. `refused` means Cloud refused its token. `socket_unavailable` means the server cannot open the private socket. `token` means the server cannot supply the token file."
+                "description": "Why the connector failed. `never_connected` means at least three exits before readiness for this link since startup. Other reasons identify an unusable executable, an unconfirmed or unavailable socket, or a refused or unavailable token."
               },
               "since": {
                 "type": "string",
