@@ -1824,13 +1824,21 @@ When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:wri
 
 When a device code request names `app.<vendor>.*:read` or `app.<vendor>.*:write` and a type is registered under `app.<vendor>.`, from a client whose registration covers the scope, the server MUST issue the code.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
 
 ### `keys-and-oauth/device-app-vendor-none`
 
 If a device code request names only `app.<vendor>.*:read` or `app.<vendor>.*:write` for a vendor under which no type is registered, then the server MUST answer `400 invalid_scope`.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
+
+### `keys-and-oauth/device-app-vendor-registration`
+
+If a device code request names `app.<vendor>.*:read` or `app.<vendor>.*:write` from a client whose registration does not cover the scope, then the server MUST answer `400 invalid_scope`.
+
+**Reason:** Naming a namespace never widens what the client registered for, on a device as in a browser (`keys-and-oauth/app-vendor-registration`).
+
+**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
 
 ### `keys-and-oauth/authorize-common`
 
@@ -2403,6 +2411,30 @@ When a signed-in person's authorization request names a scope the instance publi
 **Reason:** A client registered before the instance published a scope is not refused a scope it was never told it lacked.
 
 **Tests:** `compliance/signed-in-apps.test.ts › is caught up to a published scope once a person is signed in, and the grant carries it`, `› keeps the published scope it was caught up to, so a request naming none carries it`.
+
+### `keys-and-oauth/beyond-registration-offered`
+
+When a signed-in person's authorization request names a scope the instance can grant, the client is not registered for and that is not an item or edge type scope under `app.`, the server MUST offer that scope on the consent screen and grant it when the person accepts it.
+
+**Reason:** An app that signs in again for a type the owner made after it registered asks for something only this instance has, and the person's approval is what lets it in. A scope under `app.` stays within the registration (`keys-and-oauth/app-vendor-registration`).
+
+**Tests:** `compliance/signed-in-apps.test.ts › is offered the type on the consent screen, and is registered for it only once the person approves it`.
+
+### `keys-and-oauth/beyond-registration-approved`
+
+When a signed-in person approves on the consent screen a scope the client is not registered for, the server MUST add that scope to the client's registration.
+
+**Reason:** The registration is what a request naming no scope asks for, so what a person approves reaches the client's later requests.
+
+**Tests:** `compliance/signed-in-apps.test.ts › is offered the type on the consent screen, and is registered for it only once the person approves it`.
+
+### `keys-and-oauth/beyond-registration-unchanged`
+
+When a signed-in person's authorization request names a scope the client is not registered for and the instance does not publish to every client, the server MUST NOT add that scope to the client's registration before the person approves it.
+
+**Reason:** Anybody can make the request's link, so only the person's approval widens what the client's later requests ask for.
+
+**Tests:** `compliance/signed-in-apps.test.ts › is offered the type on the consent screen, and is registered for it only once the person approves it`.
 
 ### `keys-and-oauth/catch-up-nobody`
 
@@ -3348,9 +3380,9 @@ The server MUST NOT write a device code it issued, as the code itself, to the da
 
 ### `keys-and-oauth/device-unpublished-scope`
 
-If a client asks `POST /oauth/device-authorization` for a scope the instance does not publish, then the server MUST answer `400 invalid_scope`.
+If a client asks `POST /oauth/device-authorization` for a scope the instance cannot grant, then the server MUST answer `400 invalid_scope`.
 
-**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance does not publish`.
+**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance cannot grant`.
 
 ### `keys-and-oauth/device-permission-scope-closed`
 
@@ -3370,11 +3402,11 @@ If a client whose `grant_types` name neither `refresh_token` nor `authorization_
 
 ### `keys-and-oauth/device-published-scope`
 
-When a client asks `POST /oauth/device-authorization` for a scope the instance publishes to every client and the client is not registered for, the server MUST issue the code.
+When a client asks `POST /oauth/device-authorization` for a scope the instance can grant, the client is not registered for and that is not an item or edge type scope under `app.`, the server MUST issue the code.
 
-**Reason:** A client registered before the instance published a scope can still be approved for it.
+**Reason:** A client registered before the instance published a scope, or before the owner made a type, can still be approved for it.
 
-**Tests:** `compliance/signed-in-apps.test.ts › is issued a code for a published scope it is not registered for, and its registration is as it was`.
+**Tests:** `compliance/signed-in-apps.test.ts › is issued a code for a published scope it is not registered for, and its registration is as it was`, `compliance/signed-in-apps.test.ts › is issued a device code for the type, and is registered for it only once the person approves it`.
 
 ### `keys-and-oauth/device-no-catch-up`
 
@@ -3466,7 +3498,7 @@ When a signed-in person approves a device code, the server MUST add to the clien
 
 **Reason:** The registration is what a request naming no scope asks for, so what a person approves on a device reaches the client's later requests as an approval in a browser does.
 
-**Tests:** `compliance/signed-in-apps.test.ts › is registered only for what the person approved, which a narrower approval leaves out`, `› is registered for the published scope once the person approves it, and the token carries it`.
+**Tests:** `compliance/signed-in-apps.test.ts › is registered only for what the person approved, which a narrower approval leaves out`, `› is registered for the published scope once the person approves it, and the token carries it`, `› is issued a device code for the type, and is registered for it only once the person approves it`.
 
 ### `keys-and-oauth/device-older-reads`
 

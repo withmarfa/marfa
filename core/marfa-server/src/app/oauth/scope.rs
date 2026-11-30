@@ -235,6 +235,12 @@ impl Scope {
             || matches!(self, Scope::Type { pattern, .. } if pattern == ALL)
     }
 
+    /// A type or edge under `app`, which a client's registration bounds.
+    pub fn under_app(&self) -> bool {
+        matches!(self, Scope::Type { pattern, .. } | Scope::Edge { pattern, .. }
+            if pattern.split('.').next() == Some(APP))
+    }
+
     /// What a sign-in of any age may approve.
     fn takes_an_older_sign_in(&self) -> bool {
         match self {

@@ -162,7 +162,7 @@ describe("a device code", () => {
     }
   });
 
-  it("is refused 400 invalid_scope for a scope the instance does not publish", async () => {
+  it("is refused 400 invalid_scope for a scope the instance cannot grant", async () => {
     const refused = await ask("user.nothing_registered_here:read");
     expect(refused.status).toBe(400);
     const body = (await refused.json()) as Record<string, unknown>;

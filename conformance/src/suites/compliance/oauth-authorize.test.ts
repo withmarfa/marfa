@@ -910,8 +910,9 @@ describe("an app's own type namespace", () => {
     expect(published).not.toContain("edge.common.*:read");
   });
 
-  it("is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under", async () => {
+  it("is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover", async () => {
     await registerType("app.nsdevice.widget");
+    await registerType("app.nsdeviceother.widget");
     const app = await registerApp(server, "app.nsdevice.*:write", {
       grant_types: [
         "authorization_code",
@@ -931,6 +932,11 @@ describe("an app's own type namespace", () => {
     const refused = await ask("app.nsnodevice.*:write");
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toBe(
+      "invalid_scope",
+    );
+    const uncovered = await ask("app.nsdeviceother.*:write");
+    expect(uncovered.status).toBe(400);
+    expect(((await uncovered.json()) as { error: string }).error).toBe(
       "invalid_scope",
     );
   });

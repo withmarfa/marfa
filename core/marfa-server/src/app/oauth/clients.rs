@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 use super::Problem;
 use super::client::Registration;
 use super::metadata_document::{self, Failure, Fetcher};
-use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, covers, narrow};
+use super::scope::{OFFLINE_ACCESS, Registries, Scope, ScopeSet, covers, narrow};
 use super::store::{self, Client};
 use crate::app::App;
 use crate::app::audit::{self, Entry};
@@ -248,11 +248,18 @@ pub fn judge(registration: &Registration, asked: &ScopeSet, registries: &Registr
         } else if published.contains(literal) {
             judged.kept.insert(literal);
             judged.widened.insert(literal);
+        } else if approvable_beyond(literal) {
+            judged.kept.insert(literal);
         } else {
             judged.outside.push(literal.clone());
         }
     }
     judged
+}
+
+/// An unpublished scope a person may approve beyond a client's registration.
+fn approvable_beyond(literal: &str) -> bool {
+    Scope::parse(literal).is_some_and(|scope| !scope.under_app())
 }
 
 /// So a type registered a moment ago counts.
@@ -305,7 +312,7 @@ pub(super) fn ceiling_lacks(
         if literal == OFFLINE_ACCESS || covers(&client.registration.scope, literal) {
             continue;
         }
-        if !published.contains(literal) {
+        if !published.contains(literal) && !approvable_beyond(literal) {
             return Err(Refusal::validation(format!(
                 "This app cannot be approved for {literal}."
             )));
@@ -370,17 +377,22 @@ mod tests {
     }
 
     #[test]
-    fn a_request_is_narrowed_to_the_ceiling_and_published_scopes_catch_up() {
-        let registries = Registries::new(["core.note", "user.recipe"], []);
+    fn a_request_keeps_what_the_instance_grants_and_published_scopes_catch_up() {
+        let registries = Registries::new(["core.note", "user.recipe", "app.other.widget"], []);
         let judged = judge(
             &registration("user.recipe:read", vec![GrantType::AuthorizationCode]),
-            &ScopeSet::parse("user.recipe:read core.*:read user.recipe:write notes"),
+            &ScopeSet::parse(
+                "user.recipe:read core.*:read user.recipe:write app.other.*:write notes",
+            ),
             &registries,
         );
         assert_eq!(judged.unknown, ["notes"]);
-        assert_eq!(judged.outside, ["user.recipe:write"]);
+        assert_eq!(judged.outside, ["app.other.*:write"]);
         assert_eq!(judged.widened, ScopeSet::parse("core.*:read"));
-        assert_eq!(judged.kept, ScopeSet::parse("user.recipe:read core.*:read"));
+        assert_eq!(
+            judged.kept,
+            ScopeSet::parse("user.recipe:read core.*:read user.recipe:write")
+        );
     }
 
     #[test]
@@ -402,25 +414,20 @@ mod tests {
     }
 
     #[test]
-    fn a_ceiling_does_not_lack_what_it_covers() {
-        let registries = Registries::new(["core.note", "user.recipe"], []);
+    fn a_ceiling_lacks_what_it_does_not_cover_and_holds_another_apps_data() {
+        let registries = Registries::new(["core.note", "user.recipe", "app.other.widget"], []);
         let client = Client {
             id: "c".to_string(),
             registration: registration("*:read", vec![GrantType::AuthorizationCode]),
             created_at: Stamp::from_ms(0).unwrap(),
         };
-        assert!(
-            ceiling_lacks(&client, &ScopeSet::parse("user.recipe:read"), &registries)
-                .unwrap()
-                .is_empty()
-        );
+        let lacks = |scope: &str| ceiling_lacks(&client, &ScopeSet::parse(scope), &registries);
+        assert!(lacks("user.recipe:read offline_access").unwrap().is_empty());
         assert_eq!(
-            ceiling_lacks(&client, &ScopeSet::parse("core.*:write"), &registries).unwrap(),
-            ScopeSet::parse("core.*:write")
+            lacks("core.*:write user.recipe:write").unwrap(),
+            ScopeSet::parse("core.*:write user.recipe:write")
         );
-        assert!(
-            ceiling_lacks(&client, &ScopeSet::parse("user.recipe:write"), &registries).is_err()
-        );
+        assert!(lacks("app.other.*:write").is_err());
     }
 
     const OWN: &str = "https://own.example";
