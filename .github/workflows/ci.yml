@@ -298,6 +298,20 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: core
         run: scripts/report-flaky.py target/nextest/ci/junit.xml bindings/swift/target/nextest/ci/junit.xml
+      # `build.sh` compiles cargo-swift when it is missing, which takes minutes.
+      # The Rust cache of a job is saved only when a lockfile changes, so the
+      # program has a cache of its own.
+      - name: Key cargo-swift on the script that pins it
+        id: cargo-swift-key
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
+        run: echo "key=marfa-cargo-swift-$RUNNER_OS-${{ hashFiles('core/bindings/swift/build.sh', 'core/rust-toolchain.toml') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore cargo-swift
+        id: cargo-swift
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-swift
+          key: ${{ steps.cargo-swift-key.outputs.key }}
       # The script marfa-swift runs at the commit it pins. cargo-swift embeds
       # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
       # so a bump of either alone fails here and not in marfa-swift. Only a

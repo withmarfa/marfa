@@ -116,6 +116,7 @@ describe("which caches are deleted", () => {
       `marfa-rust-contract-module-Linux-${hash("1")}`,
       `marfa-native-image-Linux-${hash("1", 16)}`,
       `marfa-native-Linux-${hash("1")}`,
+      `marfa-cargo-swift-macOS-${hash("1")}`,
       `node-cache-Linux-x64-pnpm-${hash("1")}`,
     ];
     for (const key of keys) {
@@ -142,6 +143,7 @@ describe("which caches are deleted", () => {
       );
     // The witness: the workflows write these, and the search finds them.
     expect([...new Set(written)].sort()).toEqual([
+      "marfa-cargo-swift-",
       "marfa-native-",
       "marfa-native-image-",
       "marfa-rust-contract-",

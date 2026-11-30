@@ -1674,9 +1674,27 @@ describe("each job reads its own answer", () => {
     expect(liveBuild?.["working-directory"]).toBe("core/bindings/swift");
     expect(liveBuild?.if).toBe("${{ !inputs.swift-built }}");
     expect(
-      live.filter((step) => /cargo swift|\bbuild\.sh\b/.test(step.run ?? ""))
+      live.filter((step) => /cargo swift|\.\/build\.sh\b/.test(step.run ?? ""))
         .length,
     ).toBe(1);
+    // Both jobs restore one cache of cargo-swift before they build, so neither
+    // compiles it, and `main` saves it right after the build, so a job that is
+    // stopped later has still saved it.
+    const keyOf = (list: typeof live) =>
+      list.find((step) => step.run?.includes("key=marfa-cargo-swift-"))?.run;
+    expect(keyOf(live)).toBeDefined();
+    expect(keyOf(steps)).toBe(keyOf(live));
+    const at = (list: typeof live, name: string) =>
+      list.findIndex((step) => step.name === name);
+    for (const list of [live, steps]) {
+      expect(at(list, "Restore cargo-swift")).toBeGreaterThan(-1);
+      expect(at(list, "Restore cargo-swift")).toBeLessThan(
+        at(list, "Build the Swift package"),
+      );
+    }
+    expect(at(live, "Save cargo-swift")).toBe(
+      at(live, "Build the Swift package") + 1,
+    );
     // The Apple targets and the Xcode are the ones `core-live.yml` builds with.
     expect(
       steps.some((step) => step.uses === "./.github/actions/rust-toolchain"),
