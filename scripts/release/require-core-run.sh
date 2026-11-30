@@ -25,7 +25,7 @@ affects_core() {
   while IFS= read -r file; do
     case "$file" in
       *.md) ;;
-      core/* | openapi.json | package.json | .github/workflows/core.yml | .github/workflows/core-live.yml) return 0 ;;
+      core/* | openapi.json | package.json | .github/workflows/core.yml | .github/workflows/core-live.yml | .github/actions/rust-toolchain/*) return 0 ;;
     esac
   done
   return 1

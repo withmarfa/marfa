@@ -8,7 +8,10 @@ name: CodeQL
 # other agent folders, which ESLint also reads, is analyzed. CodeQL is
 # not a required check, so a run that never starts leaves no check pending.
 # A draft pull request is analyzed once it is marked ready for review, and on
-# every push after that. The weekly run analyzes the whole tree.
+# every push after that. Rust, which takes 11 to 17 minutes, is analyzed on a
+# push to `main` and in the weekly run, not on a pull request. The matrix holds
+# no Rust entry there, so a pull request shows no skipped job for it. The
+# weekly run analyzes the whole tree.
 on:
   push:
     branches: [main]
@@ -65,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, rust]
+        language: ${{ fromJSON(github.event_name == 'pull_request' && '["actions","javascript-typescript"]' || '["actions","javascript-typescript","rust"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3

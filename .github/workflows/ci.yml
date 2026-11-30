@@ -300,9 +300,11 @@ jobs:
         run: scripts/report-flaky.py target/nextest/ci/junit.xml bindings/swift/target/nextest/ci/junit.xml
       # The script marfa-swift runs at the commit it pins. cargo-swift embeds
       # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
-      # so a bump of either alone fails here and not in marfa-swift.
+      # so a bump of either alone fails here and not in marfa-swift. Only a
+      # pull request builds it here: `core.yml` builds it once, in the live
+      # job, for a push to `main` and the nightly.
       - name: Build the Swift package
-        if: ${{ needs.changes.outputs.swift-package != 'false' }}
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
         working-directory: core/bindings/swift
         env:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
@@ -345,18 +347,37 @@ jobs:
           cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
           cargo clippy --locked -p marfa-server --no-deps -- -D warnings
           cargo nextest run --locked --workspace
-          # The next run writes its report over this one's.
-          scripts/report-flaky.py target/nextest/ci/junit.xml
-          # The `marfa` binary turns the core's `telemetry` feature on for the
-          # workspace above, so the core alone is checked here with it off, as
-          # the Swift and Node builds ship it.
-          cargo clippy --locked -p marfa-core --all-targets --no-deps -- -D warnings
-          cargo nextest run --locked -p marfa-core
-          # Fault injection compiles only with debug assertions, so a test or
-          # benchmark that names it must be gated the same way. A release
-          # build of every target is the cheapest proof that it is. Clippy
-          # runs on the core in release too: some lints fire only without
-          # debug assertions.
+      # Each nextest run writes the same report file, so each run is reported
+      # before the next one starts, and once.
+      - name: Report flaky tests
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: scripts/report-flaky.py target/nextest/ci/junit.xml
+      # The `marfa` binary turns the core's `telemetry` feature on for the
+      # workspace above, so the core alone is checked here with it off, as
+      # the Swift and Node builds ship it. A pull request lints it; a push to
+      # `main` and a dispatch test it too.
+      - name: Lint the core without telemetry
+        working-directory: core
+        run: cargo clippy --locked -p marfa-core --all-targets --no-deps -- -D warnings
+      - name: Test the core without telemetry
+        id: core-alone
+        if: ${{ github.event_name != 'pull_request' }}
+        working-directory: core
+        run: cargo nextest run --locked -p marfa-core
+      - name: Report flaky tests of the core without telemetry
+        if: ${{ !cancelled() && steps.core-alone.outcome != 'skipped' }}
+        working-directory: core
+        run: scripts/report-flaky.py target/nextest/ci/junit.xml
+      # Fault injection compiles only with debug assertions, so a test or
+      # benchmark that names it must be gated the same way. A release
+      # build of every target is the cheapest proof that it is. Clippy
+      # runs on the core in release too: some lints fire only without
+      # debug assertions. A pull request leaves both to the push to `main`.
+      - name: Check a release build
+        if: ${{ github.event_name != 'pull_request' }}
+        working-directory: core
+        run: |
           cargo check --locked --release --workspace --all-targets
           cargo clippy --locked --release -p marfa-core --all-targets --no-deps -- -D warnings
       # A pull request that leaves the bindings, keychain and file watching
@@ -368,10 +389,6 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-      - name: Report flaky tests
-        if: ${{ !cancelled() }}
-        working-directory: core
-        run: scripts/report-flaky.py target/nextest/ci/junit.xml
 
   # `marfa-enrichment`'s tests with the `fault-injection` feature, which makes a
   # reader crash, hang, spin, run out of memory and say what a file that took it
@@ -435,11 +452,11 @@ jobs:
   # `native/release.sh --full` builds PDFium, Leptonica and Tesseract, links
   # and checks the programs, gathers the licences into `NOTICES.txt`, and runs
   # `native/verify.sh`: every format, the refusals, the injected faults, a
-  # reader that has been taken over, and the memory limit. The fuzz then reads
-  # mutated files through the real reader. A hosted x86_64 Linux runner is what
-  # the Landlock and seccomp of an x86_64 kernel can be proved on at all: an
-  # Apple silicon Mac runs the program only under emulation, where it cannot
-  # confine itself and reads nothing.
+  # reader that has been taken over, and the memory limit. The nightly's
+  # `core-fuzz` then reads mutated files through the real reader. A hosted
+  # x86_64 Linux runner is what the Landlock and seccomp of an x86_64 kernel
+  # can be proved on at all: an Apple silicon Mac runs the program only under
+  # emulation, where it cannot confine itself and reads nothing.
   #
   # PDFium's finished library (`archives/`) and the pinned downloads are cached
   # by what pins and builds them, saved only from `main` so that a pull request
@@ -502,11 +519,6 @@ jobs:
             grep -q "$part" "$notices" || { echo "::error::NOTICES.txt does not name $part"; exit 1; }
           done
           wc -c "$notices"
-      # `release.sh --full` does not fuzz. Every run uses the same seed and job
-      # count, so it reads the files of the run before it, up to where that run
-      # stopped.
-      - name: Fuzz the reader
-        run: core/marfa-enrichment/native/fuzz.sh "$TARGET" 300 --jobs 2 --seed 1
       - name: Save the downloads and the PDFium library
         if: ${{ github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -516,8 +528,8 @@ jobs:
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.key.outputs.key }}
       # The checks name what failed in their own report; this puts it where the
-      # run's summary is read, and hands the report, the licences and anything
-      # the fuzz found to whoever has to look further.
+      # run's summary is read, and hands the report and the licences to whoever
+      # has to look further.
       - name: Say what failed
         if: ${{ failure() }}
         run: |
@@ -531,11 +543,6 @@ jobs:
             else
               echo "The run stopped before the checks ran, so read the step that failed."
             fi
-            if [ -f "$out/fuzz/run.log" ]; then
-              echo
-              echo "Fuzz, last lines:"
-              tail -n 15 "$out/fuzz/run.log"
-            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           if [ -f "$out/verify/report.txt" ]; then
             grep '^FAIL' "$out/verify/report.txt" | while read -r line; do echo "::error::$line"; done
@@ -548,10 +555,76 @@ jobs:
           path: |
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/verify/report.txt
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/verify/results/
-            ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/fuzz/run.log
-            ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/fuzz/findings/
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/NOTICES.txt
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/SHA256SUMS
+          if-no-files-found: ignore
+
+  # Reads mutated copies of the test files through the real reader, to find a
+  # file that crashes, hangs or exhausts its memory. The fuzz reads the test
+  # files `verify.sh` makes and the program `program.sh` builds, so the job
+  # builds and checks the programs as `core-native` does. Every run uses the
+  # same seed and job count, so it reads the files of the run before it, up to
+  # where that run stopped; a pull request, a push and a dispatch gain nothing
+  # from it, so only the nightly runs it, and no input starts it by hand.
+  core-fuzz:
+    if: ${{ github.event_name == 'schedule' }}
+    name: Core native fuzz (x86_64 Linux)
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install what the checks need beside Docker
+        run: sudo apt-get update && sudo apt-get install -y python3-pil
+      - name: Choose the folder for downloads and results
+        run: echo "MARFA_NATIVE_ROOT=$RUNNER_TEMP/marfa-native" >> "$GITHUB_ENV"
+      # The same key `core-native` saves under from `main`, so the downloads
+      # and the PDFium library are restored and never saved here.
+      - name: Key the cache on the pins, the patches and the build scripts
+        id: key
+        run: echo "key=marfa-native-$RUNNER_OS-${{ hashFiles('core/marfa-enrichment/native/manifest.txt', 'core/marfa-enrichment/native/patches/**', 'core/marfa-enrichment/native/build.sh', 'core/marfa-enrichment/native/pdfium.sh', 'core/marfa-enrichment/native/tesseract.sh', 'core/marfa-enrichment/native/models.sh', 'core/marfa-enrichment/native/lib.sh', 'core/marfa-enrichment/native/linux/**') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the downloads and the PDFium library
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/marfa-native/downloads
+            ${{ runner.temp }}/marfa-native/archives
+          key: ${{ steps.key.outputs.key }}
+      - name: Make the build image
+        uses: ./.github/actions/native-build-image
+      - name: Build and check the programs
+        run: core/marfa-enrichment/native/release.sh "$TARGET" --full
+      - name: Fuzz the reader
+        run: core/marfa-enrichment/native/fuzz.sh "$TARGET" 300 --jobs 2 --seed 1
+      - name: Say what failed
+        if: ${{ failure() }}
+        run: |
+          out="$MARFA_NATIVE_ROOT/out/$TARGET"
+          sudo chown -R "$(id -u):$(id -g)" "$MARFA_NATIVE_ROOT/out" || true
+          {
+            echo "### Core native fuzz (x86_64 Linux): what failed"
+            echo
+            if [ -f "$out/fuzz/run.log" ]; then
+              echo "Fuzz, last lines:"
+              tail -n 15 "$out/fuzz/run.log"
+            else
+              echo "The run stopped before the fuzz started, so read the step that failed."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: marfa-native-fuzz
+          path: |
+            ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/verify/report.txt
+            ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/fuzz/run.log
+            ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/fuzz/findings/
           if-no-files-found: ignore
 
   # The lane that needs no server and no object store: the generators,
@@ -1709,6 +1782,7 @@ jobs:
         core-checks-linux,
         core-deny,
         core-native,
+        core-fuzz,
         core-fault-injection,
         conformance-offline,
         mcp-conformance,
@@ -1765,6 +1839,7 @@ jobs:
         core-checks-linux,
         core-deny,
         core-native,
+        core-fuzz,
         core-fault-injection,
         conformance-offline,
         mcp-conformance,

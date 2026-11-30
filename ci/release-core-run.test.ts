@@ -204,6 +204,7 @@ describe("a release waits for the core's live checks", () => {
     "package.json",
     ".github/workflows/core.yml",
     ".github/workflows/core-live.yml",
+    ".github/actions/rust-toolchain/action.yml",
   ])(
     "refuses an earlier green run when %s changed since, with no run of its own",
     (file) => {

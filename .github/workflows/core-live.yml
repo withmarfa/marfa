@@ -10,10 +10,10 @@ name: Core live
 on:
   workflow_call:
     inputs:
-      # `Core checks` in `ci.yml` builds the same three Swift targets with
-      # `build.sh`, so the run that did needs no second build here.
+      # `Core checks` in `ci.yml` runs `build.sh` for a pull request, so the
+      # run that did needs no second build here.
       swift-built:
-        description: The caller already built the Swift FFI crate for the Apple targets
+        description: The caller already built the Swift package with build.sh
         type: boolean
         default: false
 
@@ -77,26 +77,15 @@ jobs:
           cargo nextest run --locked --workspace --run-ignored only
           (cd bindings/swift && cargo nextest run --locked --run-ignored only)
 
-      # marfa-swift builds the framework itself, at the commit it pins. The
-      # systems come from `build.sh`, as `check-targets.sh` reads them, so the
-      # C this build compiles targets the same oldest systems the shipped
-      # framework does.
-      - name: Build the Swift FFI crate
+      # The script marfa-swift runs at the commit it pins. cargo-swift embeds
+      # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
+      # so a bump of either alone fails here and not in marfa-swift. A push to
+      # `main` and the nightly build it only here; a pull request builds it in
+      # `Core checks` and passes `swift-built`.
+      - name: Build the Swift package
         if: ${{ !inputs.swift-built }}
         working-directory: core/bindings/swift
-        run: |
-          macos="$(sed -n 's/^macos=//p' build.sh)"
-          ios="$(sed -n 's/^ios=//p' build.sh)"
-          if [[ -z "${macos}" || -z "${ios}" ]]; then
-            echo "build.sh names no macos= or ios= target" >&2
-            exit 1
-          fi
-          export MACOSX_DEPLOYMENT_TARGET="${macos}.0"
-          export IPHONEOS_DEPLOYMENT_TARGET="${ios}.0"
-          cargo build --locked --release \
-            --target aarch64-apple-darwin \
-            --target aarch64-apple-ios \
-            --target aarch64-apple-ios-sim
+        run: ./build.sh
 
       # Outside the pnpm workspace, so every call carries the flag.
       # The step took 3 minutes when last measured. A hang in a Node test

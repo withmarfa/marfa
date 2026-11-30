@@ -3,7 +3,8 @@
  * and the fault-injection tests. A reader that is confined by Landlock and
  * seccomp can only be shown confined on the kernel and the CPU it ships for,
  * and a green run that never built the native readers, never counted a read's
- * sandbox or never fuzzed would vouch for nothing.
+ * sandbox or never fuzzed would vouch for nothing. The fuzz is a job of its
+ * own that only the nightly runs.
  *
  * The workflow is parsed, not grepped, so a step that only mentions a command
  * in a comment does not count.
@@ -32,6 +33,7 @@ interface Step {
 }
 interface Job {
   name?: string;
+  if?: string;
   needs?: string | string[];
   "runs-on"?: string;
   "timeout-minutes"?: number;
@@ -44,6 +46,7 @@ const { jobs } = parse(
 ) as { jobs: Record<string, Job> };
 
 const native = jobs["core-native"];
+const fuzz = jobs["core-fuzz"];
 const faults = jobs["core-fault-injection"];
 const macos = jobs["core-checks"];
 const NATIVE_DIR = "core/marfa-enrichment/native";
@@ -57,10 +60,12 @@ describe("the native build", () => {
     expect(native?.["runs-on"]).toBe("ubuntu-latest");
   });
 
-  it("builds x86_64 musl from pinned sources, runs the whole matrix, and fuzzes", () => {
+  it("builds x86_64 musl from pinned sources and runs the whole matrix, and does not fuzz", () => {
     const text = runs(native);
     expect(text).toContain(`${NATIVE_DIR}/release.sh "$TARGET" --full`);
-    expect(text).toMatch(/\/fuzz\.sh "\$TARGET" \d+/);
+    expect(text).not.toContain("fuzz.sh");
+    expect(text).not.toContain("fuzz/");
+    expect(JSON.stringify(native)).not.toContain("fuzz");
     // The witness: the target is the one a Linux kernel without emulation
     // can hold to `Full`.
     expect(native?.env?.TARGET).toBe("x86_64-unknown-linux-musl");
@@ -128,6 +133,71 @@ describe("the native build", () => {
   });
 });
 
+describe("the fuzz job", () => {
+  it("builds the programs and the test files the fuzz reads, then fuzzes with a fixed seed", () => {
+    expect(fuzz?.name).toBe("Core native fuzz (x86_64 Linux)");
+    expect(fuzz?.["runs-on"]).toBe("ubuntu-latest");
+    expect(fuzz?.env?.TARGET).toBe("x86_64-unknown-linux-musl");
+    const names = fuzz?.steps.map((s) => s.name) ?? [];
+    const build = names.indexOf("Build and check the programs");
+    const fuzzing = names.indexOf("Fuzz the reader");
+    expect(build).toBeGreaterThan(-1);
+    expect(fuzzing).toBeGreaterThan(build);
+    expect(fuzz?.steps[build]?.run).toContain(
+      `${NATIVE_DIR}/release.sh "$TARGET" --full`,
+    );
+    expect(fuzz?.steps[fuzzing]?.run).toBe(
+      `${NATIVE_DIR}/fuzz.sh "$TARGET" 300 --jobs 2 --seed 1`,
+    );
+  });
+
+  it("runs only on the schedule: no push, pull request or dispatch, and no input", () => {
+    expect(fuzz?.if).toBe("${{ github.event_name == 'schedule' }}");
+    expect(JOBS).not.toContain("core-fuzz");
+    expect(NIGHTLY_JOBS).not.toContain("core-fuzz");
+    const workflow = parse(
+      readFileSync(resolve(ROOT, ".github/workflows/ci.yml"), "utf8"),
+    ) as { on: { workflow_dispatch: { inputs: Record<string, unknown> } } };
+    expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual([
+      "macos",
+    ]);
+    // The witness: the other scheduled-only jobs state the event the same way.
+    expect(jobs["rust-contract-macos"]?.if).toContain(
+      "github.event_name == 'schedule'",
+    );
+    // No other job runs the fuzz.
+    for (const [name, job] of Object.entries(jobs))
+      if (name !== "core-fuzz")
+        expect(runs(job), name).not.toContain("fuzz.sh");
+  });
+
+  it("restores the cache the native job saves and never saves it", () => {
+    const key = (job: Job | undefined) =>
+      job?.steps.find((s) => s.id === "key")?.run;
+    expect(key(fuzz)).toBeDefined();
+    expect(key(fuzz)).toBe(key(native));
+    expect(
+      fuzz?.steps.some((s) => s.uses?.startsWith("actions/cache/save")),
+    ).toBe(false);
+    expect(
+      fuzz?.steps.find((s) => s.uses?.startsWith("actions/cache/restore"))?.with
+        ?.key,
+    ).toBe("${{ steps.key.outputs.key }}");
+  });
+
+  it("shows the fuzz log's last lines and keeps the findings only after a failure", () => {
+    const say = fuzz?.steps.find((s) => s.name === "Say what failed");
+    expect(say?.if).toBe("${{ failure() }}");
+    expect(say?.run).toContain("fuzz/run.log");
+    expect(say?.run).toContain("GITHUB_STEP_SUMMARY");
+    const keep = fuzz?.steps.find((s) =>
+      s.uses?.startsWith("actions/upload-artifact"),
+    );
+    expect(keep?.if).toBe("failure()");
+    expect(keep?.with?.path).toContain("fuzz/findings/");
+  });
+});
+
 describe("the fault-injection job", () => {
   it("runs the crate's lints and tests with the feature, on Linux, under nextest", () => {
     expect(faults?.name).toBe("Core fault injection (Linux)");
@@ -160,10 +230,11 @@ describe("the fault-injection job", () => {
 });
 
 describe("the gate and the nightly", () => {
-  it.each(["gate", "report-failure"])("%s waits for both jobs", (name) => {
+  it.each(["gate", "report-failure"])("%s waits for the three jobs", (name) => {
     const needs = [jobs[name]?.needs ?? []].flat();
     expect(needs).toContain("core-native");
     expect(needs).toContain("core-fault-injection");
+    expect(needs).toContain("core-fuzz");
   });
 
   it("runs both for a push to main and a dispatch, which name no path", () => {

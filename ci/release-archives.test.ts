@@ -141,6 +141,7 @@ describe("the workflow builds the programs for every platform", () => {
     expect(files(ciKey)).toBeDefined();
     expect(files(keyStep(jobs["programs-linux"]))).toBe(files(ciKey));
     expect(files(keyStep(jobs["programs-macos"]))).toBe(files(ciKey));
+    expect(files(keyStep(ci.jobs["core-fuzz"]))).toBe(files(ciKey));
   });
 
   it("packs each Linux archive on the build runner and runs it on its own architecture", () => {
