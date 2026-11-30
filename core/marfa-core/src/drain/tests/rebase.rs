@@ -724,3 +724,64 @@ fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it_or_the_store_is_a_
         assert_eq!(sent_to(&conn, id).as_deref(), Some("mine"));
     }
 }
+
+/// Edits queued behind a conflicted one on `mine`, each made over the body
+/// of the one before, and the row writes moving them all to the copy takes.
+fn row_writes_moving(edits: usize) -> usize {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    thread_local!(static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+    let mut conn = store::testing::conn();
+    for id in ["mine", "copy"] {
+        let row = store::testing::note(id, "held", "theirs", "2026-01-01T00:00:00Z");
+        store::upsert_item(&conn, &row, None, &Default::default()).unwrap();
+    }
+    let queue = |body: String, read: Option<String>| {
+        let payload = json!({ "version": 3, "properties": { "body": body } }).to_string();
+        let edit = store::enqueue(
+            &conn,
+            &store::NewWrite {
+                payload: &payload,
+                ..write(WriteKind::UpdateItem, "mine", None, Some(3), &[])
+            },
+        )
+        .unwrap();
+        if let Some(read) = read {
+            let read = json!({ "properties": { "body": read } });
+            store::record_read(&conn, &edit.id, &read).unwrap();
+        }
+        edit
+    };
+    let first = queue("0".into(), None);
+    let mut last = first.clone();
+    for n in 1..=edits {
+        last = queue(n.to_string(), Some((n - 1).to_string()));
+    }
+    WRITES.with(|writes| writes.set(0));
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(|event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, sql) = event
+                && sql.trim_start().starts_with("INSERT INTO items (")
+            {
+                WRITES.with(|writes| writes.set(writes.get() + 1));
+            }
+        }),
+    )
+    .unwrap();
+    move_edits_to_copy(&conn, &first, &conflicted("copy", "keep_both_copies")).unwrap();
+    conn.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+        .unwrap();
+    assert_eq!(sent_to(&conn, &last.id).as_deref(), Some("copy"));
+    WRITES.with(std::cell::Cell::get)
+}
+
+#[test]
+fn moving_edits_to_a_copy_rewrites_each_row_once_however_many_move() {
+    let few = row_writes_moving(3);
+    assert!(few > 0, "the trace saw no row written");
+    assert_eq!(
+        row_writes_moving(60),
+        few,
+        "each moved edit rewrote the rows again, so the cost grows with the square of the queue"
+    );
+}

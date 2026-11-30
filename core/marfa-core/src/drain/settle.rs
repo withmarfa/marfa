@@ -145,6 +145,7 @@ pub(super) fn move_edits_to_copy(
     if copied.is_empty() {
         return Ok(());
     }
+    let mut moved = None;
     for (id, _) in store::edits_behind(conn, row, &answer.item.id)? {
         let Some(changed) = continues(conn, &id, &copied)? else {
             continue;
@@ -154,13 +155,17 @@ pub(super) fn move_edits_to_copy(
         };
         store::readdress_item_edit(conn, &id, copy)?;
         store::move_edit(conn, &id, 1, None)?;
+        moved.get_or_insert(before);
+        copied.extend(changed);
+    }
+    // Once for all the moved edits: each rewrites a whole row.
+    if let Some(before) = moved {
         store::put_back(conn, &before)?;
         if store::item_held(conn, copy)? {
             store::hold_beneath_item(conn, copy)?;
             let catalog = crate::catalog::load(conn)?;
             store::lay_waiting_writes_over(conn, copy, &|laid| catalog.indexing(laid))?;
         }
-        copied.extend(changed);
     }
     Ok(())
 }
