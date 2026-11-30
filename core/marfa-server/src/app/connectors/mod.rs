@@ -86,6 +86,7 @@ fn registration_json(tx: &Transaction<'_>, registration: &Registration, at: &str
         "read_only_types": registration.read_only_types,
         "last_run": last_run,
         "hold_expires_at": hold,
+        "host_sandbox": super::connector_hosts::sandbox_of_key(tx, Some(&registration.key_id), at)?,
         "problems": store::problems(tx, &registration.source)?,
     }))
 }

@@ -10,7 +10,7 @@ A registration belongs to one key, and a key holds one. Local authority and app 
 
 ### `connectors/register-created`
 
-When a working key that has no registration sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run` and `hold_expires_at`.
+When a working key that has no registration sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run`, `hold_expires_at` and `host_sandbox` as `plugins/host-sandbox-current` gives it.
 
 **Tests:** `compliance/connectors.test.ts › registers the key as a connector and lists it`.
 

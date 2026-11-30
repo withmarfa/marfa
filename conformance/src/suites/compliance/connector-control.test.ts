@@ -142,6 +142,7 @@ describe("pausing and running a connector", () => {
       source: plugin.source,
       host: hostId,
       registration: null,
+      host_sandbox: null,
       paused: false,
       run_requested_at: null,
       mapping_version: 0,

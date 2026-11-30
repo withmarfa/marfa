@@ -710,6 +710,16 @@ export class MarfaClient {
     );
   }
 
+  async reportConnectorSandbox(
+    plugin: string,
+    body: unknown,
+  ): Promise<ApiResponse<{ mode: "on" | "off"; warning: string | null }>> {
+    return this.request(`/connector-hosts/self/connectors/${plugin}/sandbox`, {
+      method: "PUT",
+      body: body as object,
+    });
+  }
+
   async getConnectorSettings(
     plugin: string,
   ): Promise<ApiResponse<Record<string, any>>> {

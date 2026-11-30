@@ -73,7 +73,7 @@ const PERMISSION_TEXT: Readonly<Record<string, string>> = {
   "config.manage":
     "Reading and replacing the instance configuration at `/config`: the enforcement levers, the cleanup-job retention overrides and the stored settings, such as the addresses, the object store, the backup destination, the heartbeat and the PostHog settings. A secret setting can be set or removed but is never read back. A `PUT` keeps unnamed secrets, except `object_store_secret_access_key` when its bucket or endpoint changes. Changing `backup_path` or an `object_store_` setting other than the access key ID and the secret needs a recent sign-in, as `allow_private_addresses` does. Reading, starting and ending the instance's link to Marfa Cloud at `/cloud/link`.",
   "connectors.host":
-    "Reading the connector host's own record and minting the key of each connector assigned to it, at `GET /connector-hosts/self` and `POST /connector-hosts/self/connectors/{plugin}/key`.",
+    "Reading the connector host's assignments, minting each assigned connector's key and reporting whether the host started it with the operating-system sandbox.",
   "connectors.manage":
     "Reading and administering connector registrations, their runs and their endpoints, deleting registrations and clearing a registration's retained state, making, linking and removing connector hosts, and assigning a plugin's connector to a host.",
   "grants.manage": "Listing, narrowing and revoking other apps' access.",

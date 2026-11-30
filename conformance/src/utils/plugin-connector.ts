@@ -97,7 +97,7 @@ export type LinkedHost = {
 
 /** Makes a host and redeems its link, answering the host's key. */
 export async function linkedHost(
-  server: FreshServer,
+  server: Pick<FreshServer, "apiUrl">,
   owner: MarfaClient,
   name: string,
 ): Promise<LinkedHost> {
