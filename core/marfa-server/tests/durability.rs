@@ -71,8 +71,20 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+// The kills are split between two tests, so that each ends within the time a
+// test may take on a slow runner. Each takes every other kill, so both reach
+// across the whole start.
 #[test]
 fn a_kill_during_the_first_start_leaves_a_database_the_next_start_accepts_whole() {
+    kills_during_the_first_start((0..KILLS).step_by(2));
+}
+
+#[test]
+fn a_kill_between_those_leaves_a_database_the_next_start_accepts_whole() {
+    kills_during_the_first_start((1..KILLS).step_by(2));
+}
+
+fn kills_during_the_first_start(kills: impl Iterator<Item = u64>) {
     let whole = TempDir::new().unwrap();
     let mut reference = program(whole.path()).spawn().unwrap();
     assert!(listens(&mut reference, Duration::from_secs(30)));
@@ -82,7 +94,7 @@ fn a_kill_during_the_first_start_leaves_a_database_the_next_start_accepts_whole(
 
     let mut left_empty = 0;
     let mut left_whole = 0;
-    for kill in 0..KILLS {
+    for kill in kills {
         let dir = TempDir::new().unwrap();
         let mut first = program(dir.path()).spawn().unwrap();
         thread::sleep(Duration::from_micros(kill * 1_300));
