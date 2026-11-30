@@ -133,13 +133,20 @@ pub(super) fn move_edits_to_copy(
         return Ok(());
     }
     let keep_both = Strategy::KeepBothCopies.word();
+    // The server gives the copy no link (`items/link-keep-both`).
+    let link = store::link_field(conn, &answer.item.r#type)?;
     let sent: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
     let mut copied: serde_json::Map<String, serde_json::Value> = resolution
         .strategy
         .iter()
         .filter(|(_, strategy)| strategy.as_str() == Some(keep_both))
         .filter_map(|(field, _)| {
-            sent_value(&sent, field).map(|value| (field.clone(), value.clone()))
+            let held = if link.as_deref() == Some(field.as_str()) {
+                Some(&serde_json::Value::Null)
+            } else {
+                sent_value(&sent, field)
+            };
+            held.map(|value| (field.clone(), value.clone()))
         })
         .collect();
     if copied.is_empty() {

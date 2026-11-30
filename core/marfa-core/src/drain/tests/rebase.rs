@@ -785,3 +785,54 @@ fn moving_edits_to_a_copy_rewrites_each_row_once_however_many_move() {
         "each moved edit rewrote the rows again, so the cost grows with the square of the queue"
     );
 }
+
+#[test]
+fn an_edit_that_changes_the_link_follows_no_copy_the_server_gave_no_link() {
+    let moved = |type_id: &str, link: &str| {
+        let conn = store::testing::conn();
+        let mut linked = store::testing::wire_type("acme.linked", None, None);
+        linked.rest.insert("link_field".into(), json!("ref"));
+        store::replace_types(&conn, &[linked]).unwrap();
+        let queue = |properties: serde_json::Value, read: Option<serde_json::Value>| {
+            let payload = json!({ "version": 3, "properties": properties }).to_string();
+            let edit = store::enqueue(
+                &conn,
+                &store::NewWrite {
+                    payload: &payload,
+                    ..write(WriteKind::UpdateItem, "mine", None, Some(3), &[])
+                },
+            )
+            .unwrap();
+            if let Some(read) = read {
+                store::record_read(&conn, &edit.id, &json!({ "properties": read })).unwrap();
+            }
+            edit
+        };
+        let first = queue(json!({ "body": "first", "ref": "a" }), None);
+        let later = queue(
+            json!({ "body": "second", "ref": link }),
+            Some(json!({ "body": "first", "ref": "a" })),
+        );
+        let mut answer = conflicted("copy", "keep_both_copies");
+        answer.item.r#type = type_id.into();
+        if let Some(resolution) = &mut answer.conflict_resolution {
+            resolution
+                .strategy
+                .insert("ref".into(), json!("keep_both_copies"));
+        }
+        move_edits_to_copy(&conn, &first, &answer).unwrap();
+        sent_to(&conn, &later.id).as_deref() == Some("copy")
+    };
+    assert!(
+        moved("core.note", "b"),
+        "the witness: where `ref` is no link, the edit follows the copy"
+    );
+    assert!(
+        !moved("acme.linked", "b"),
+        "an edit made over a link the copy does not hold followed it there"
+    );
+    assert!(
+        moved("acme.linked", "a"),
+        "an edit that leaves the link as it read it did not follow the copy"
+    );
+}

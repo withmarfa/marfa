@@ -1,5 +1,6 @@
 //! The types and edge types the copy holds.
 
+use super::Cached;
 use super::attachments::reconcile_attachments;
 use super::index::reindex;
 use super::meta::{META_CATALOG_VERSION, META_LOCAL_CATALOG, meta_delete, meta_get, meta_set};
@@ -417,6 +418,18 @@ fn edge_rows_of(rows: &[Value]) -> Result<Vec<(String, String)>, CoreError> {
 /// Each type as `(id, json)`, by id.
 pub fn type_rows(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
     rows_of(conn, "SELECT id, json FROM types ORDER BY id")
+}
+
+/// The type's own `link_field`; a subtype never inherits one.
+pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT json_extract(json, '$.link_field') FROM types WHERE id = ?1",
+            [type_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// The item a part or an excerpt is named after (`types/item-name-part`).
