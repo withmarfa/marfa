@@ -3,8 +3,8 @@
 use super::Cached;
 use super::attachments::forget_bytes_sent_again;
 use super::catalog::catalog_scope;
-use super::dead::{
-    DeadEffect, edit_fields, effect_key, learn_dead_effects, same_tag_subject, supersedes_dead,
+use super::covered::{
+    CoveredEffect, edit_fields, effect_key, learn_covered_effects, same_tag_subject, supersedes,
     tag_targets,
 };
 use super::laying::{put_back, record_refusal, replaces_properties};
@@ -143,7 +143,7 @@ fn record_verdict_inner(
         removal_accepted(conn, Subject::Edge, &edge)?;
     }
     if answered.verdict == Verdict::Accepted && !already_accepted {
-        learn_dead_effects(conn, &queued_write(conn, id)?.expect("answered row exists"))?;
+        learn_covered_effects(conn, &queued_write(conn, id)?.expect("answered row exists"))?;
     }
     if matches!(
         answered.verdict,
@@ -507,7 +507,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
                 || tag_targets(&released)
                     .iter()
                     .any(|tag| tag_targets(&witness).contains(tag)));
-        if supersedes_dead(&witness, &released)
+        if supersedes(&witness, &released)
             || same_tags
             || same_edit
                 && (covered.iter().any(|field| original_fields.contains(field))
@@ -520,10 +520,10 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     meta_set(
         conn,
         &effect_key(id),
-        &serde_json::to_string(&DeadEffect {
+        &serde_json::to_string(&CoveredEffect {
             attempt: released.idempotency_key,
             excluded_attempts,
-            ..DeadEffect::default()
+            ..CoveredEffect::default()
         })?,
     )?;
     // The writes refused because this one was go with it: no caller would
@@ -534,13 +534,13 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(true)
 }
 
-/// An answer to `attempt` the server did not replay was applied after every dead write's release.
+/// An answer to `attempt` the server did not replay was applied after every covered write's release.
 pub(crate) fn readmit_attempt(conn: &Connection, attempt: &str) -> Result<(), CoreError> {
     for key in meta_keys(conn, "dead_effect/")? {
         let Some(json) = meta_get(conn, &key)? else {
             continue;
         };
-        let Ok(mut effect) = serde_json::from_str::<DeadEffect>(&json) else {
+        let Ok(mut effect) = serde_json::from_str::<CoveredEffect>(&json) else {
             continue;
         };
         if effect.excluded_attempts.remove(attempt) {

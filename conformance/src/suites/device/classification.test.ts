@@ -2047,13 +2047,14 @@ describe("a blocked write a later accepted edit covers", () => {
         answers.updated(
           wireItem({ id: HELD.id, version, properties: { title, body } }),
         );
+      let current = later("theirs", "theirs", HELD.version + 1);
       scriptWrites(server, {
         update: [
           refused,
-          later("later", "theirs", HELD.version + 2),
-          later("older", "older body", HELD.version + 3),
+          () => (current = later("later", "theirs", HELD.version + 2)),
+          () => (current = later("older", "older body", HELD.version + 3)),
         ],
-        read: [later("theirs", "theirs", HELD.version + 1)],
+        read: [() => current],
       });
       expect((await device.drain()).ok).toBe(true);
       const [blocked] = await queueOf(harness);

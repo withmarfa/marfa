@@ -1,8 +1,8 @@
 //! Laying the writes still waiting over a row the server gave, and putting a refused write back.
 
 use super::Cached;
-use super::dead::{
-    EditField, dead_effect, is_tag_write, remaining_dead_fields, tag_field, tag_targets,
+use super::covered::{
+    EditField, covered_effect, is_tag_write, tag_field, tag_targets, uncovered_fields,
 };
 use super::forget::forget_row;
 use super::marks::{item_held, removal_unsent};
@@ -161,17 +161,18 @@ pub fn lay_waiting_writes_over(
         let mut read = read_of(conn, &row.id)?
             .map(|read| serde_json::from_str::<Value>(&read))
             .transpose()?;
-        if row.verdict == Some(Verdict::Dead)
+        let covers = matches!(row.verdict, Some(Verdict::Blocked | Verdict::Dead));
+        if covers
             && row.kind == WriteKind::UpdateItem
-            && let Some(fields) = remaining_dead_fields(conn, &row)?
+            && let Some(fields) = uncovered_fields(conn, &row)?
         {
             retain_edit_fields(&mut row.body, &fields);
             if let Some(read) = &mut read {
                 retain_edit_fields(read, &fields);
             }
         }
-        if row.verdict == Some(Verdict::Dead) && is_tag_write(&row) {
-            let effect = dead_effect(conn, &row)?;
+        if covers && is_tag_write(&row) {
+            let effect = covered_effect(conn, &row)?;
             let mut desired = tag_targets(&row);
             desired.retain(|tag| !effect.fields.contains(&tag_field(tag)));
             if row.kind == WriteKind::ReplaceTags {
@@ -452,9 +453,9 @@ pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<
         return Ok(());
     }
     for mut row in waiting {
-        if row.verdict == Some(Verdict::Dead)
+        if matches!(row.verdict, Some(Verdict::Blocked | Verdict::Dead))
             && row.kind == WriteKind::UpdateEdge
-            && let Some(fields) = remaining_dead_fields(conn, &row)?
+            && let Some(fields) = uncovered_fields(conn, &row)?
         {
             retain_edit_fields(&mut row.body, &fields);
         }
