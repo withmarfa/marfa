@@ -7,6 +7,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -15,6 +16,7 @@ import {
 import { rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { connect, type Socket } from "node:net";
+import { constants } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -518,6 +520,67 @@ describe("supervising the connector", () => {
   it(
     "recovers after both the guard and the paused server are killed, and unlinks the replacement",
     () => loseGuard(true),
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps its group leader waitable when its launcher ignores child exits",
+    async () => {
+      const launcher = join(tempFolder("cc-launch-"), "start");
+      writeFileSync(
+        launcher,
+        '#!/usr/bin/env python3\nimport os, signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nprogram = os.environ["TEST_SERVER"]\nos.execl(program, program)\n',
+        { mode: 0o700 },
+      );
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await bootBare(launcher, {
+        TEST_SERVER: serverProgram(),
+        MARFA_CLOUDFLARED: fake.path,
+      });
+      const server = linked.serverPid();
+      if (process.platform === "linux") {
+        const status = readFileSync(`/proc/${server}/status`, "utf8");
+        const ignored = /^SigIgn:\s*([0-9a-f]+)$/im.exec(status)![1]!;
+        expect(
+          BigInt("0x" + ignored) &
+            (1n << BigInt(constants.signals.SIGCHLD - 1)),
+        ).toBe(0n);
+      }
+      await linked.link();
+      await linked.connector("connected");
+      const [first] = await fake.waitForStarts(1);
+      const field = (pid: number, name: string) =>
+        execFileSync("ps", ["-o", name + "=", "-p", String(pid)], {
+          encoding: "utf8",
+        }).trim();
+      const leader = Number(field(first!.pid, "pgid"));
+      expect(leader).toBeGreaterThan(1);
+      expect(Number(field(leader, "ppid"))).toBe(server);
+      expect(Number(field(first!.parentPid, "ppid"))).toBe(server);
+      process.kill(server, "SIGSTOP");
+      try {
+        await waitFor(
+          "the server to pause",
+          async () => field(server, "stat").startsWith("T") || undefined,
+        );
+        process.kill(leader, "SIGKILL");
+        await waitFor(
+          "the owned group leader to remain waitable",
+          async () => field(leader, "stat").startsWith("Z") || undefined,
+        );
+        process.kill(first!.parentPid, "SIGKILL");
+      } catch (error) {
+        process.kill(server, "SIGKILL");
+        throw error;
+      }
+      process.kill(server, "SIGCONT");
+      const [, replacement] = await fake.waitForStarts(2);
+      expect(isRunning(first!.pid)).toBe(false);
+      await linked.connector("connected");
+      expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+      await gone(replacement!.pid);
+    },
     FRESH_SERVER_TIMEOUT_MS,
   );
 
