@@ -44,6 +44,7 @@ pub fn as_schema_13(path: &std::path::Path) {
         .unwrap()
         .execute_batch(
             "ALTER TABLE queue DROP COLUMN made_for;
+             ALTER TABLE queue DROP COLUMN made_for_origin;
              PRAGMA user_version = 13;",
         )
         .unwrap();

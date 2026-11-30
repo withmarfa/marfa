@@ -256,7 +256,7 @@ pub(crate) fn check(path: &Path) -> Result<(), CoreError> {
     let conn = store::open_refused(path).map_err(damaged)?;
     let found = store::version(&conn).map_err(|error| damaged(error.into()))?;
     let empty = found == 0 && !store::holds_tables(&conn).map_err(|error| damaged(error.into()))?;
-    if found != SCHEMA_VERSION && !empty {
+    if found != SCHEMA_VERSION && !store::upgraded(found) && !empty {
         return Err(store::at_path(store::refused(&conn, found), path));
     }
     let said = (|| -> rusqlite::Result<Vec<String>> {
@@ -506,19 +506,20 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     let old = opened.conn.as_ref();
     let mut conn = store::open(made)?;
     let columns = columns(&conn, "queue")?;
-    let read = old.map_or_else(Read::none, |old| read_queue(old, &columns));
+    let (read, fill) = old.map_or_else(|| (Read::none(), ""), |old| read_queue(old, &columns));
     let meta = old.map_or_else(Meta::none, Meta::read);
     let tx = conn.transaction()?;
-    let id_at = columns.iter().position(|column| column == "id");
+    let id_at = read.columns.iter().position(|column| column == "id");
     let mut unread_ids: Vec<String> = read.unread.iter().flatten().cloned().collect();
     let mut unread = read.unread.len() as u64;
-    {
-        let list = columns
+    if !read.rows.is_empty() {
+        let list = read
+            .columns
             .iter()
             .map(|column| format!("\"{column}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let marks = (1..=columns.len())
+        let marks = (1..=read.columns.len())
             .map(|at| format!("?{at}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -545,6 +546,9 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         if let Said::Known(Some(value)) = meta.get(old, key) {
             let _ = store::meta_set(&tx, key, &value);
         }
+    }
+    if !fill.is_empty() {
+        fill_columns(&tx, old, &meta, fill)?;
     }
     for (id, kind) in &carried {
         let mut known = true;
@@ -825,8 +829,31 @@ fn stop_if_asked(named: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Fills the queue columns an older store lacked, as an upgrade from it
+/// would, from what its `meta` says. Where that does not read, a write is
+/// made for an instance that cannot be told.
+fn fill_columns(
+    tx: &Connection,
+    old: Option<&Connection>,
+    meta: &Meta,
+    fill: &str,
+) -> Result<(), CoreError> {
+    const CARRIED_FOR: &str = "carried_for_instance";
+    let instance = meta.get(old, store::META_INSTANCE_ID);
+    if let Said::Known(Some(value)) = meta.get(old, CARRIED_FOR) {
+        store::meta_set(tx, CARRIED_FOR, &value)?;
+    }
+    tx.execute_batch(fill)?;
+    if matches!(instance, Said::Unknown) {
+        tx.execute("UPDATE queue SET made_for = '' WHERE made_for IS NULL", [])?;
+    }
+    Ok(())
+}
+
 /// What could be read of a damaged queue.
 struct Read {
+    /// The columns of this build's queue that the rows hold, in order.
+    columns: Vec<String>,
     rows: Vec<Vec<Value>>,
     /// Each write found but not read, with its id where an index names it.
     unread: Vec<Option<String>>,
@@ -836,6 +863,7 @@ struct Read {
 impl Read {
     fn none() -> Read {
         Read {
+            columns: Vec::new(),
             rows: Vec::new(),
             unread: Vec::new(),
             whole: false,
@@ -849,12 +877,20 @@ fn columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-// Intact indexes can identify rows that a damaged table scan misses.
-fn read_queue(old: &Connection, columns: &[String]) -> Read {
-    let same = store::version(old).ok() == Some(SCHEMA_VERSION)
-        && columns_of_queue(old).as_deref() == Some(columns);
-    if !same {
-        return Read::none();
+/// Reads the old queue by the columns of this build's it holds, with the
+/// SQL that fills the others. Intact indexes can identify rows that a
+/// damaged table scan misses.
+fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
+    let Some((added, fill)) = store::version(old).ok().and_then(store::queue_since) else {
+        return (Read::none(), "");
+    };
+    let columns: Vec<String> = columns
+        .iter()
+        .filter(|column| !added.contains(&column.as_str()))
+        .cloned()
+        .collect();
+    if columns_of_queue(old).as_deref() != Some(&columns[..]) {
+        return (Read::none(), "");
     }
     let mut found: BTreeMap<i64, Option<String>> = BTreeMap::new();
     let mut whole = walk(old, "SELECT seq, NULL FROM queue NOT INDEXED", &mut found);
@@ -874,6 +910,7 @@ fn read_queue(old: &Connection, columns: &[String]) -> Read {
         .join(", ");
     let one = format!("SELECT {list} FROM queue NOT INDEXED WHERE seq = ?1");
     let mut read = Read {
+        columns: Vec::new(),
         rows: Vec::new(),
         unread: Vec::new(),
         whole,
@@ -889,7 +926,8 @@ fn read_queue(old: &Connection, columns: &[String]) -> Read {
             Err(_) => read.unread.push(id),
         }
     }
-    read
+    read.columns = columns;
+    (read, fill)
 }
 
 fn columns_of_queue(old: &Connection) -> Option<Vec<String>> {

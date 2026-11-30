@@ -422,8 +422,9 @@ fn attempt(
             let moved = store::meta_get(&tx, store::META_INSTANCE_ID)?
                 .is_some_and(|built| !built.is_empty() && built != instance);
             // Writes made for another instance would land on rows the copy
-            // never held (`device/queue-other-instance-held`).
-            store::block_for_another_instance(&tx, &instance)?;
+            // never held (`device/queue-other-instance-held`,
+            // `device/queue-other-origin-held`).
+            store::block_for_another_instance(&tx, &instance, &http.origin())?;
             if moved {
                 // What the copy held is compared with no other instance.
                 store::restored::release_held_back(&tx)?;

@@ -70,7 +70,7 @@ fn store_built_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrit
 /// What a hydration from `instance` does to the store's meta and queue.
 fn built_from(core: &Core, instance: &str) {
     let conn = core.conn().unwrap();
-    store::block_for_another_instance(&conn, instance).unwrap();
+    store::block_for_another_instance(&conn, instance, "http://scripted.test").unwrap();
     store::meta_set(&conn, store::META_INSTANCE_ID, instance).unwrap();
 }
 
@@ -933,6 +933,51 @@ fn a_set_aside_carries_every_queue_column_and_keeps_upload_bytes() {
     )
     .unwrap();
     assert_eq!(contents, b"offline upload bytes");
+}
+
+#[test]
+fn a_set_aside_of_a_store_at_schema_13_carries_its_writes_with_the_instance_each_was_made_for() {
+    let (_dir, path, queued) = store_built_with(3);
+    let ids: Vec<&str> = queued.iter().map(|write| write.id.as_str()).collect();
+    {
+        let conn = Connection::open(&path).unwrap();
+        for (id, reason) in [(ids[1], "instance_changed"), (ids[2], "record_unread")] {
+            conn.execute(
+                "UPDATE queue SET verdict = 'blocked', reason = ?2 WHERE id = ?1",
+                [id, reason],
+            )
+            .unwrap();
+        }
+        store::meta_set(&conn, "carried_for_instance", ANOTHER_INSTANCE).unwrap();
+    }
+    store::testing::as_schema_13(&path);
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.carried, done.unread), (3, 0));
+    let core = Core::open(&path, None).unwrap();
+    assert_eq!(
+        core.queue().unwrap().iter().map(sent).collect::<Vec<_>>(),
+        queued.iter().map(sent).collect::<Vec<_>>()
+    );
+    let conn = core.conn().unwrap();
+    let made_for = |id: &str| -> Option<String> {
+        conn.query_row("SELECT made_for FROM queue WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        ids.iter().map(|id| made_for(id)).collect::<Vec<_>>(),
+        [
+            Some(crate::scripted::INSTANCE.to_string()),
+            Some(String::new()),
+            Some(ANOTHER_INSTANCE.to_string()),
+        ]
+    );
+    assert_eq!(
+        store::meta_get(&conn, "carried_for_instance").unwrap(),
+        None
+    );
 }
 
 /// A store holding an edge write a body made, from a body write that came

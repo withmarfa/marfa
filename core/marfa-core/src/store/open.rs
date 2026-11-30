@@ -72,11 +72,9 @@ UPDATE folder_journal
   WHERE kept = 'unsure' AND reason LIKE '% cannot be reached; if it is gone, `folders remove` it';
 ";
 
-/// Keeps with each write the instance it was made for. A write held
-/// `instance_changed` was made for one the store no longer names, and one
-/// held `record_unread` for the one its set-aside recorded.
-const MADE_FOR: &str = "
-ALTER TABLE queue ADD COLUMN made_for TEXT;
+macro_rules! fill_made_for {
+    () => {
+        "
 UPDATE queue SET made_for = CASE
     WHEN verdict = 'blocked' AND reason = 'instance_changed' THEN ''
     WHEN verdict = 'blocked' AND reason = 'record_unread'
@@ -87,9 +85,35 @@ UPDATE queue SET made_for = CASE
     ELSE (SELECT value FROM meta WHERE key = 'instance_id' AND value <> '')
   END;
 DELETE FROM meta WHERE key = 'carried_for_instance';
-";
+"
+    };
+}
 
-fn upgraded(found: i64) -> bool {
+/// Keeps with each write the instance it was made for. A write held
+/// `instance_changed` was made for one the store no longer names, and one
+/// held `record_unread` for the one its set-aside recorded. No older store
+/// kept the origin a write was made for, so it stays null.
+const MADE_FOR: &str = concat!(
+    "ALTER TABLE queue ADD COLUMN made_for TEXT;
+     ALTER TABLE queue ADD COLUMN made_for_origin TEXT;",
+    fill_made_for!()
+);
+
+/// How a queue saved at `found` is read into this build's: the columns this
+/// build added since, which the rows leave null, and the SQL that fills them
+/// once the rows and the old store's `meta` are in. `None` where this build
+/// does not upgrade from `found`.
+pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
+    if found == SCHEMA_VERSION {
+        Some((&[], ""))
+    } else if upgraded(found) {
+        Some((&["made_for", "made_for_origin"], fill_made_for!()))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn upgraded(found: i64) -> bool {
     (OLDEST_UPGRADED..SCHEMA_VERSION).contains(&found)
 }
 

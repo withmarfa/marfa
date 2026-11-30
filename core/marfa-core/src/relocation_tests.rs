@@ -802,3 +802,73 @@ fn relocation_preserves_deferred_body_edges_and_releasable_pins() {
         );
     }
 }
+
+#[test]
+fn a_write_made_before_any_hydration_is_held_by_a_first_hydration_from_another_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("copy.sqlite");
+    let opened = |url: Option<&str>| {
+        Core::open(
+            &path,
+            url.map(|url| Server {
+                url: url.into(),
+                key: "held-key".into(),
+            }),
+        )
+        .unwrap()
+    };
+    let made = |url: Option<&str>| {
+        let core = opened(url);
+        core.create_item(&crate::stop_tests::note(None)).unwrap().id
+    };
+    let at_a = made(Some("http://a.test:8600/"));
+    let at_b = made(Some("http://b.test:8600"));
+    let offline = made(None);
+    let core = opened(Some("http://b.test:8600"));
+    let conn = core.conn().unwrap();
+    let state = |id: &str| -> (Option<String>, Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT made_for_origin, verdict, reason FROM queue WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    };
+    let a = Some("http://a.test:8600".to_string());
+    let b = Some("http://b.test:8600".to_string());
+    assert_eq!(
+        [&at_a, &at_b, &offline].map(|id| state(id)),
+        [
+            (a.clone(), None, None),
+            (b.clone(), None, None),
+            (None, None, None)
+        ]
+    );
+    // What the first hydration, from the second origin, commits as it begins.
+    store::block_for_another_instance(&conn, scripted::INSTANCE, "http://b.test:8600").unwrap();
+    let held = (
+        Some("blocked".to_string()),
+        Some("instance_changed".to_string()),
+    );
+    assert_eq!(
+        [&at_a, &at_b, &offline].map(|id| {
+            let (_, verdict, reason) = state(id);
+            (verdict, reason)
+        }),
+        [held, (None, None), (None, None)]
+    );
+    let made_for = |id: &str| -> Option<String> {
+        conn.query_row("SELECT made_for FROM queue WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        [&at_a, &at_b, &offline].map(|id| made_for(id)),
+        [
+            Some(String::new()),
+            Some(scripted::INSTANCE.to_string()),
+            Some(scripted::INSTANCE.to_string())
+        ]
+    );
+}

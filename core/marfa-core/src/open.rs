@@ -441,6 +441,9 @@ impl Core {
             } else {
                 None
             };
+            if lock.handle() == Handle::Writer {
+                keep_writer_origin(&conn, http.as_ref().map(http::Http::origin).as_deref())?;
+            }
             // A copy that has never reached a server holds the types Marfa
             // ships, so an app can save before it has connected.
             if lock.handle() == Handle::Writer
@@ -518,6 +521,24 @@ impl Core {
             damage_seen,
         })
     }
+}
+
+/// Records the origin the writer is opened to reach, which each write takes
+/// as it is queued (`device/queue-other-origin-held`). A store that cannot
+/// take it, such as one on a full disk, still opens, with the record removed
+/// where it can be, so it never names an origin the writer was not opened for.
+fn keep_writer_origin(conn: &Connection, origin: Option<&str>) -> Result<()> {
+    if store::meta_get(conn, store::META_WRITER_ORIGIN)?.as_deref() == origin {
+        return Ok(());
+    }
+    let kept = match origin {
+        Some(origin) => store::meta_set(conn, store::META_WRITER_ORIGIN, origin),
+        None => store::meta_delete(conn, store::META_WRITER_ORIGIN),
+    };
+    if kept.is_err() {
+        let _ = store::meta_delete(conn, store::META_WRITER_ORIGIN);
+    }
+    Ok(())
 }
 
 enum Unsent {

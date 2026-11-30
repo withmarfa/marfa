@@ -299,17 +299,28 @@ const NAMED_INSTANCE: &str = "(SELECT value FROM meta WHERE key = 'instance_id' 
 /// release could still send that was made for another instance, or for one
 /// that cannot be told, is held until a caller releases it, so none reaches
 /// rows the copy never held. A write made while the copy named none goes to
-/// `instance`. A refused write stays refused, and one held `record_unread`
+/// `instance`, unless it was made to reach another origin than `origin`, the
+/// one the copy is built from: that one is made for an instance that cannot
+/// be told. A refused write stays refused, and one held `record_unread`
 /// keeps that reason, so its release still says what it goes without; that
 /// release compares the instances (`hold_for_instance`). Answers how many it
 /// held.
-pub fn block_for_another_instance(conn: &Connection, instance: &str) -> Result<usize, CoreError> {
+pub fn block_for_another_instance(
+    conn: &Connection,
+    instance: &str,
+    origin: &str,
+) -> Result<usize, CoreError> {
     conn.execute(
         &format!(
             "UPDATE queue SET made_for = {NAMED_INSTANCE}
               WHERE made_for IS NULL AND {NAMED_INSTANCE} IS NOT NULL"
         ),
         [],
+    )?;
+    conn.execute(
+        "UPDATE queue SET made_for = ''
+          WHERE made_for IS NULL AND made_for_origin IS NOT NULL AND made_for_origin IS NOT ?1",
+        [origin],
     )?;
     let held = conn.execute(
         &format!(

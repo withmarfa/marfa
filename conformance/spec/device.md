@@ -376,9 +376,17 @@ While a folder's copy is expired, a device MUST send no status report for the fo
 
 When a device hydrates a copy, a device MUST give every queued write still waiting, but one blocked `record_unread`, that was made for an instance other than the one it hydrates from, or for an instance it cannot tell, the verdict `blocked` with the reason `instance_changed`.
 
-**Reason:** each write was made against items the other instance held, and the instance now at the address may never have held them. Held, nothing is sent to a server the person did not make it for; a caller releases a write to send it to the instance now there, or withdraws it. A write keeps the instance it was made for, so a store set aside and made again still knows it (`device/set-aside-carries`). A write made while the copy was built from no instance is made for the one its next hydration builds it from. A write blocked `record_unread` is already held until a person releases it, and keeps the reason that says what it would go without (`device/set-aside-record-unread-kept`); its release holds it `instance_changed` first (`device/record-unread-instance-changed`).
+**Reason:** each write was made against items the other instance held, and the instance now at the address may never have held them. Held, nothing is sent to a server the person did not make it for; a caller releases a write to send it to the instance now there, or withdraws it. A write keeps the instance it was made for, so a store set aside and made again still knows it (`device/set-aside-carries`). A write made while the copy was built from no instance is made for the one its next hydration builds it from, unless it was made to reach another origin (`device/queue-other-origin-held`). A write blocked `record_unread` is already held until a person releases it, and keeps the reason that says what it would go without (`device/set-aside-record-unread-kept`); its release holds it `instance_changed` first (`device/record-unread-instance-changed`).
 
 **Tests:** `device/queue.test.ts › holds the writes queued against another instance once hydrated from the one now there, sending none until released`, `device/classification.test.ts › reports one of the nine blocked reasons and no other`, `device/damaged-store.test.ts › holds a carried write from a store that did not say which instance it was built from when the new store is hydrated from another instance`.
+
+### `device/queue-other-origin-held`
+
+When a device hydrates a copy that names no instance, a device MUST give every queued write still waiting, but one blocked `record_unread`, that was made while the device was opened to reach another origin than the one it hydrates from, the verdict `blocked` with the reason `instance_changed`.
+
+**Reason:** a write made before the copy was built from any instance was made for the server the device was opened to reach, and a person who signs out of one server and into another before the copy is built has not made that write for the second. Held, it is not sent to the instance at the new origin; a caller releases it to send it there, or withdraws it. A write made while the device was opened with no server names no origin, so it goes to the instance the next hydration builds the copy from. A write blocked `record_unread` keeps that reason, and its release holds it `instance_changed` first (`device/record-unread-instance-changed`).
+
+**Tests:** `device/binding-origin-held.test.ts › holds a write made before any hydration for another origin once the copy is first built from the one it now reaches`.
 
 ### `device/late-answer`
 
@@ -4816,7 +4824,7 @@ When a device hydrates a store from an instance other than the one it was last b
 
 If a caller releases a write blocked `record_unread` while the store is built from an instance other than the one that write, or another write blocked `record_unread` in its row batch, was made for, or for one the device cannot tell, then a device MUST give the write, and every write blocked `record_unread` in its row batch, the reason `instance_changed` instead of sending it.
 
-**Reason:** the person who releases the write for the record it goes without has not been told that it was made against another instance. Held `instance_changed`, it goes to the instance now at the address only on a second release. A write made while the copy was built from no instance is made for the instance the copy is next built from (`device/queue-other-instance-held`), so a release holds it only once the copy is built from another. A row batch is sent whole, so its writes are held together.
+**Reason:** the person who releases the write for the record it goes without has not been told that it was made against another instance. Held `instance_changed`, it goes to the instance now at the address only on a second release. A write made while the copy was built from no instance is made for the instance the copy is next built from (`device/queue-other-instance-held`), unless it was made to reach another origin (`device/queue-other-origin-held`), so a release holds it only once the copy is built from another. A row batch is sent whole, so its writes are held together.
 
 **Tests:** `device/damaged-store.test.ts › holds a write released from record_unread for the instance when the new store was hydrated from another instance, and sends it on a second release`, `› holds a write released from record_unread for the instance after a later set-aside of a store hydrated from another instance`.
 
