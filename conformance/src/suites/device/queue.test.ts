@@ -473,6 +473,158 @@ describe("every write names the version it read", () => {
         ?.query.get("version"),
     ).toBe("1");
   });
+
+  /**
+   * A keyed create, deleted before any drain, for a key the copy holds an item
+   * under, so the create names no tier. The server answers it with that item,
+   * as another writer has since left it: `answered`, a plain `200` upsert, and
+   * a keyed create sends no id to say the item was not made here. Answers
+   * whether the delete went to the server and the verdict it reached, beside a
+   * plain create deleted the same way, which went.
+   */
+  async function deleteBehindKeyedCreate(
+    label: string,
+    answered: Record<string, unknown>,
+    heldVersion: number,
+  ): Promise<{
+    sent: string[];
+    verdict: string | null | undefined;
+    reason: string | null | undefined;
+    control: string | null | undefined;
+  }> {
+    harness = await hydratedHarness(label, {
+      items: {
+        "core.note": [
+          ...held()["core.note"],
+          {
+            item: {
+              id: String(answered.id),
+              version: heldVersion,
+              source: SERVED_SOURCE,
+              source_id: "keyed.md",
+              properties: { title: "held", body: "held" },
+            },
+          },
+        ],
+      },
+    });
+    const { device, server } = harness;
+    const keyed = await device.create({
+      type: "core.note",
+      source: SERVED_SOURCE,
+      sourceId: "keyed.md",
+      properties: { title: "mine", body: "mine" },
+    });
+    const control = await device.create({
+      type: "core.note",
+      properties: { title: "control", body: "control" },
+    });
+    expect(keyed.ok && control.ok).toBe(true);
+    if (!keyed.ok || !control.ok) throw new Error("the creates were refused");
+    const keyedDelete = await device.deleteItem(keyed.value.item_id ?? "k");
+    const controlDelete = await device.deleteItem(control.value.item_id ?? "c");
+    expect(keyedDelete.ok && controlDelete.ok).toBe(true);
+    if (!keyedDelete.ok || !controlDelete.ok) {
+      throw new Error("the deletes were refused");
+    }
+    expect(
+      keyedDelete.value.base_version,
+      "the delete was not queued on the placeholder version of an unanswered create, so nothing below is about a delete behind a create",
+    ).toBe(0);
+
+    const door = new FolderDoor([]);
+    scriptWrites(server, {
+      create: [
+        (request) => {
+          const sent = JSON.parse(request.body) as DoorCreate;
+          return sent.source_id === undefined
+            ? door.create(sent).answer
+            : answers.upserted(answered);
+        },
+      ],
+      read: [
+        (request) => {
+          const id = request.pathname.split("/").at(-1) ?? "";
+          return id === answered.id ? answers.updated(answered) : door.read(id);
+        },
+      ],
+    });
+    server.answer("DELETE", /^\/items\/[^/]+$/, writeAnswers.ok());
+    const drained = await device.drain();
+    expect(drained.ok, JSON.stringify(drained)).toBe(true);
+    if (!drained.ok) throw new Error(drained.refusal.raw);
+
+    const sentTo = server.requests
+      .filter((request) => request.method === "DELETE")
+      .map((request) => request.pathname);
+    expect(
+      sentTo.includes(`/items/${control.value.item_id ?? "c"}`),
+      "the delete of a plain create was not sent, so nothing below is about which deletes go",
+    ).toBe(true);
+    const verdictOf = (id: string) =>
+      drained.value.verdicts.find((entry) => entry.id === id);
+    expect(
+      verdictOf(keyed.value.id)?.verdict,
+      "the keyed create was not accepted onto the item it named, so nothing below is about a delete behind a create that landed on another writer's item",
+    ).toBe("accepted");
+    return {
+      sent: sentTo.filter((path) => path === `/items/${String(answered.id)}`),
+      verdict: verdictOf(keyedDelete.value.id)?.verdict,
+      reason: verdictOf(keyedDelete.value.id)?.reason,
+      control: verdictOf(controlDelete.value.id)?.verdict,
+    };
+  }
+
+  it("refuses unsent a delete behind a keyed create that merged onto another writer's item at version 3, though the item holds the properties the delete read", async () => {
+    const id = "01a00000-0000-7000-8000-00000000000d";
+    const outcome = await deleteBehindKeyedCreate(
+      "queue-delete-merged-key",
+      {
+        ...wireItem({
+          id,
+          version: 3,
+          source: SERVED_SOURCE,
+          source_id: "keyed.md",
+          properties: { title: "mine", body: "mine" },
+        }),
+        tier: "feed",
+      },
+      2,
+    );
+    expect(
+      outcome.sent,
+      "the delete went to the server, so an item another writer made, with a tier the person never saw, is in the bin",
+    ).toEqual([]);
+    expect(outcome.verdict).toBe("refused");
+    expect(outcome.reason).toContain("no confirmed server version");
+    expect(outcome.control).toBe("accepted");
+  });
+
+  it("refuses unsent a delete behind a keyed create that landed unchanged on another writer's item at version 1, though the item holds the properties the delete read", async () => {
+    const id = "01a00000-0000-7000-8000-00000000000e";
+    const outcome = await deleteBehindKeyedCreate(
+      "queue-delete-landed-key",
+      {
+        ...wireItem({
+          id,
+          version: 1,
+          source: SERVED_SOURCE,
+          source_id: "keyed.md",
+          properties: { title: "mine", body: "mine" },
+          created_at: "2026-01-01T00:00:00.000Z",
+          occurred_at: "2026-03-01T00:00:00.000Z",
+        }),
+      },
+      1,
+    );
+    expect(
+      outcome.sent,
+      "the delete went to the server, so an item another writer made, with a time the person never saw, is in the bin",
+    ).toEqual([]);
+    expect(outcome.verdict).toBe("refused");
+    expect(outcome.reason).toContain("no confirmed server version");
+    expect(outcome.control).toBe("accepted");
+  });
 });
 
 describe("a write is answered once", () => {

@@ -239,7 +239,9 @@ fn move_deletes_behind(
         if base.is_none_or(|base| base >= answered.version) {
             continue;
         }
-        let made_here = row.kind == WriteKind::CreateItem && base == Some(0);
+        let made_here = row.kind == WriteKind::CreateItem
+            && base == Some(0)
+            && row.item_id.as_deref() == Some(answered.id.as_str());
         // A new row's first receipt confirms only this device's create.
         // Later receipts must still hold everything the delete read.
         let own_create = made_here && !acknowledged && answered.version == 1;
