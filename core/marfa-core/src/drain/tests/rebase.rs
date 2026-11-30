@@ -725,8 +725,7 @@ fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it_or_the_store_is_a_
     }
 }
 
-/// Edits queued behind a conflicted one on `mine`, each made over the body
-/// of the one before, and the row writes moving them all to the copy takes.
+/// The row writes taken to move `edits` chained edits from `mine` to the copy.
 fn row_writes_moving(edits: usize) -> usize {
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
     thread_local!(static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
