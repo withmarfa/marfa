@@ -7315,6 +7315,17 @@
             ],
             "description": "When the hold on the connector lapses; `null` if no process holds it or its hold has lapsed.",
             "example": "2026-10-05T14:42:08.000Z"
+          },
+          "host_sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorHostSandbox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report."
           }
         },
         "required": [
@@ -7329,7 +7340,8 @@
           "read_only_types",
           "last_run",
           "problems",
-          "hold_expires_at"
+          "hold_expires_at",
+          "host_sandbox"
         ],
         "description": "A connector is a program outside Marfa that registers under an API key of its own, sends heartbeats and reports its runs."
       },
@@ -15323,7 +15335,7 @@
           },
           "key": {
             "type": "string",
-            "description": "The host's own key, which reaches only `GET /connector-hosts/self` and `POST /connector-hosts/self/connectors/{plugin}/key`. Marfa doesn't show it again."
+            "description": "The host's own key. Use it to read assigned connectors, mint their keys and report their sandbox status. Marfa doesn't show it again."
           },
           "key_id": {
             "type": "string",
@@ -15389,6 +15401,14 @@
                   "type": "boolean",
                   "description": "`true` if the host minted a key for the connector that still stands."
                 },
+                "key_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The ID of the current live key the host minted for the connector, or `null` if there is none.",
+                  "example": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
+                },
                 "paused": {
                   "type": "boolean",
                   "description": "`true` if the owner paused the connector, so the host does not start it."
@@ -15410,6 +15430,7 @@
                 "connector",
                 "registration_id",
                 "key_minted",
+                "key_id",
                 "paused",
                 "run_requested_at"
               ],
@@ -15426,6 +15447,32 @@
         ],
         "additionalProperties": false,
         "description": "What a connector host runs, as its own key reads it."
+      },
+      "ConnectorHostSandbox": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "description": "Whether the host started this connector with its operating-system sandbox."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fallback warning when the host reports `off`, or `null` when it reports `on`."
+          }
+        },
+        "required": [
+          "mode",
+          "warning"
+        ],
+        "additionalProperties": false,
+        "description": "The operating-system sandbox status of the connector's most recently reported start."
       },
       "ConnectorHostRemoved": {
         "type": "object",
@@ -16598,6 +16645,17 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many mapping previews wait on the connector."
+          },
+          "host_sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorHostSandbox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report."
           }
         },
         "required": [
@@ -16609,10 +16667,11 @@
           "run_requested_at",
           "mapping_version",
           "rewrites",
-          "previews"
+          "previews",
+          "host_sandbox"
         ],
         "additionalProperties": false,
-        "description": "What the owner wants of a plugin's connector, which the connector reads each run."
+        "description": "The controls a connector reads each run and the sandbox status its assigned host last reported."
       },
       "ConnectorPreview": {
         "type": "object",
@@ -36987,7 +37046,7 @@
           "Plugins"
         ],
         "summary": "Get a connector's controls",
-        "description": "Returns what the owner wants of a plugin's connector: whether it is paused, a run asked for, and how many rewrites and previews wait on it. Needs `connectors.manage`, or the connector's own key.",
+        "description": "Returns the connector's controls and the sandbox status its assigned host last reported, even before registration. Needs `connectors.manage`, or the connector's own key.",
         "security": [
           {
             "bearerAuth": []
@@ -37007,7 +37066,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the connector's state.",
+            "description": "Returns the connector's controls and host sandbox status.",
             "content": {
               "application/json": {
                 "schema": {
@@ -37022,7 +37081,11 @@
                   "run_requested_at": "2026-10-03T09:30:00.000Z",
                   "mapping_version": 1,
                   "rewrites": 0,
-                  "previews": 1
+                  "previews": 1,
+                  "host_sandbox": {
+                    "mode": "off",
+                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                  }
                 }
               }
             },
@@ -40184,7 +40247,11 @@
                   "run_requested_at": "2026-10-03T09:30:00.000Z",
                   "mapping_version": 1,
                   "rewrites": 0,
-                  "previews": 1
+                  "previews": 1,
+                  "host_sandbox": {
+                    "mode": "off",
+                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                  }
                 }
               }
             },
@@ -40469,7 +40536,11 @@
                   "run_requested_at": "2026-10-03T09:30:00.000Z",
                   "mapping_version": 1,
                   "rewrites": 0,
-                  "previews": 1
+                  "previews": 1,
+                  "host_sandbox": {
+                    "mode": "off",
+                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                  }
                 }
               }
             },
@@ -40754,7 +40825,11 @@
                   "run_requested_at": "2026-10-03T09:30:00.000Z",
                   "mapping_version": 1,
                   "rewrites": 0,
-                  "previews": 1
+                  "previews": 1,
+                  "host_sandbox": {
+                    "mode": "off",
+                    "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                  }
                 }
               }
             },
@@ -44092,7 +44167,8 @@
                       "registration_id": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90",
                       "key_minted": true,
                       "paused": false,
-                      "run_requested_at": null
+                      "run_requested_at": null,
+                      "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
                     }
                   ]
                 }
@@ -44409,6 +44485,360 @@
           },
           "404": {
             "description": "`plugin_not_found`: no plugin of this name is installed with its connector assigned to your host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginNotFoundRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTimeoutRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "409": {
+            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceChangedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "413": {
+            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connector-hosts/self/connectors/{plugin}/sandbox": {
+      "put": {
+        "operationId": "reportConnectorSandbox",
+        "tags": [
+          "Connector hosts"
+        ],
+        "summary": "Report connector sandbox status",
+        "description": "Reports whether your host started its assigned connector with the operating-system sandbox and returns its status. Use the current connector key ID from `GET /connector-hosts/self`. You can report before the connector registers.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The name of the plugin whose connector your host started."
+            },
+            "required": true,
+            "description": "The name of the plugin whose connector your host started.",
+            "name": "plugin",
+            "in": "path"
+          },
+          {
+            "name": "X-Marfa-Instance-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The ID of the live connector key for this start.",
+                    "example": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "off"
+                    ],
+                    "description": "Whether the host started this connector with its operating-system sandbox."
+                  }
+                },
+                "required": [
+                  "key_id",
+                  "mode"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
+                "mode": "off"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns the reported sandbox mode and its warning.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorHostSandbox"
+                },
+                "example": {
+                  "mode": "off",
+                  "warning": "This connector is running without the operating-system sandbox, because it could not be started on this machine. It still has the host's usual limits."
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `validation_error`: the body must contain only a text `key_id` and a `mode` of `on` or `off`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `forbidden`: your credential is not a connector host's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "404": {
+            "description": "`plugin_not_found`: the plugin has no connector assigned to your host with this live key ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -57409,7 +57839,8 @@
                   ],
                   "last_run": null,
                   "hold_expires_at": null,
-                  "problems": {}
+                  "problems": {},
+                  "host_sandbox": null
                 }
               }
             },
@@ -57443,7 +57874,8 @@
                   ],
                   "last_run": null,
                   "hold_expires_at": null,
-                  "problems": {}
+                  "problems": {},
+                  "host_sandbox": null
                 }
               }
             },
@@ -57743,7 +58175,8 @@
                       ],
                       "last_run": null,
                       "hold_expires_at": null,
-                      "problems": {}
+                      "problems": {},
+                      "host_sandbox": null
                     }
                   ],
                   "next_cursor": null
@@ -57963,7 +58396,8 @@
                   ],
                   "last_run": null,
                   "hold_expires_at": null,
-                  "problems": {}
+                  "problems": {},
+                  "host_sandbox": null
                 }
               }
             },
@@ -83058,7 +83492,8 @@
         "createConnectorHostLink",
         "redeemConnectorHostLink",
         "getOwnConnectorHost",
-        "createConnectorKey"
+        "createConnectorKey",
+        "reportConnectorSandbox"
       ]
     },
     {

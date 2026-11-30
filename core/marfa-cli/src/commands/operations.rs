@@ -227,6 +227,10 @@ pub const NO_COMMAND: &[(&str, &str)] = &[
         "only a connector host's own key mints a connector's key, which the host program holds",
     ),
     (
+        "reportConnectorSandbox",
+        "only the connector host observes how it started the connector",
+    ),
+    (
         "getConnectorSettings",
         "only a plugin connector's own key reads its settings opened, which the connector holds",
     ),

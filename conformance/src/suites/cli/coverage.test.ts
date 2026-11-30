@@ -12,15 +12,15 @@ import { Cli, requireBinary } from "./harness.js";
  */
 
 /**
- * Published operations no command sends: a person's browser sends the first,
- * the connector host program, holding its own key, sends the next three, and
- * a plugin's connector, under its own key, sends the last four.
+ * These operations belong to a person's browser, a connector host or the
+ * connector itself.
  */
 const NO_COMMAND = [
   "authorizeApp",
   "redeemConnectorHostLink",
   "getOwnConnectorHost",
   "createConnectorKey",
+  "reportConnectorSandbox",
   "getConnectorSettings",
   "finishConnectorRewrite",
   "listMappingPreviews",

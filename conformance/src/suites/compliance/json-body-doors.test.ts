@@ -5,6 +5,7 @@ import type { TestContext } from "../../client/types.js";
 import {
   createSecondClient,
   createTestContext,
+  getManagementClient,
   trackItem,
   trackKey,
   trackType,
@@ -13,20 +14,27 @@ import {
 import { createNote } from "../../generators/items.js";
 import { servedDocument } from "../../utils/openapi.js";
 import { localFetch } from "../../utils/control-request.js";
+import { linkedHost, type LinkedHost } from "../../utils/plugin-connector.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
+let host: LinkedHost;
 
 beforeAll(async () => {
   ({ ctx, client, apiUrl, apiKey } = await createTestContext(
     "compliance",
     "json-body-doors",
   ));
+  host = await linkedHost({ apiUrl }, getManagementClient(), ctx.source);
 });
 
 afterAll(async () => {
+  if (host)
+    expect(
+      (await getManagementClient().removeConnectorHost(host.id)).status,
+    ).toBe(200);
   await cleanup(ctx);
 });
 
@@ -145,7 +153,10 @@ async function send(
     });
   return fetch(`${apiUrl}${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${key}`, ...way.headers },
+    headers: {
+      Authorization: `Bearer ${template.startsWith("/connector-hosts/self/") ? host.key : key}`,
+      ...way.headers,
+    },
   });
 }
 

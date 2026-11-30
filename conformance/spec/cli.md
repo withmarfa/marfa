@@ -2402,6 +2402,12 @@ When `marfa connectors list` returns a registration, the CLI MUST include its cu
 
 **Tests:** `cli/connectors.test.ts › registers, heartbeats, reports a run, and is removed by the operator`.
 
+### `cli/connector-host-sandbox`
+
+When a person inspects a connector with `marfa plugins status`, `marfa connectors get` or `marfa connectors list`, the CLI MUST show the host sandbox status the server returned, including the warning when the host reports `off`.
+
+**Tests:** `cli/connector-control.test.ts › shows the host sandbox status and warning when inspecting the plugin and its registration`.
+
 ## Export and restore
 
 ### `cli/cli-restore-refused`

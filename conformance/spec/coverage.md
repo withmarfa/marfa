@@ -110,16 +110,17 @@ Fixture paths are under `src/suites/`.
 
 ## Connector hosts
 
-| Operation                                            | Status  | Fixture                              | Notes                                                                                 |
-| ---------------------------------------------------- | ------- | ------------------------------------ | ------------------------------------------------------------------------------------- |
-| `POST /connector-hosts`                              | covered | `compliance/connector-hosts.test.ts` | The host and its one-time link.                                                       |
-| `GET /connector-hosts`                               | covered | `compliance/connector-hosts.test.ts` |                                                                                       |
-| `GET /connector-hosts/{id}`                          | covered | `compliance/connector-hosts.test.ts` | `connector_host_not_found`.                                                           |
-| `DELETE /connector-hosts/{id}`                       | covered | `compliance/connector-hosts.test.ts` | Revokes its key and the connector keys it minted.                                     |
-| `POST /connector-hosts/{id}/link`                    | covered | `compliance/connector-hosts.test.ts` | A fresh link replaces the unredeemed one.                                             |
-| `POST /connector-hosts/redeem`                       | covered | `compliance/connector-hosts.test.ts` | Once, within 15 minutes; one 404 for every code that does not redeem; the rate limit. |
-| `GET /connector-hosts/self`                          | covered | `compliance/connector-hosts.test.ts` | Only the host's own key.                                                              |
-| `POST /connector-hosts/self/connectors/{plugin}/key` | covered | `compliance/connector-hosts.test.ts` | The connector's key, revoking the one minted before.                                  |
+| Operation                                               | Status  | Fixture                                | Notes                                                                                 |
+| ------------------------------------------------------- | ------- | -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `POST /connector-hosts`                                 | covered | `compliance/connector-hosts.test.ts`   | The host and its one-time link.                                                       |
+| `GET /connector-hosts`                                  | covered | `compliance/connector-hosts.test.ts`   |                                                                                       |
+| `GET /connector-hosts/{id}`                             | covered | `compliance/connector-hosts.test.ts`   | `connector_host_not_found`.                                                           |
+| `DELETE /connector-hosts/{id}`                          | covered | `compliance/connector-hosts.test.ts`   | Revokes its key and the connector keys it minted.                                     |
+| `POST /connector-hosts/{id}/link`                       | covered | `compliance/connector-hosts.test.ts`   | A fresh link replaces the unredeemed one.                                             |
+| `POST /connector-hosts/redeem`                          | covered | `compliance/connector-hosts.test.ts`   | Once, within 15 minutes; one 404 for every code that does not redeem; the rate limit. |
+| `GET /connector-hosts/self`                             | covered | `compliance/connector-hosts.test.ts`   | Only the host's own key.                                                              |
+| `POST /connector-hosts/self/connectors/{plugin}/key`    | covered | `compliance/connector-hosts.test.ts`   | The connector's key, revoking the one minted before.                                  |
+| `PUT /connector-hosts/self/connectors/{plugin}/sandbox` | covered | `compliance/connector-sandbox.test.ts` | The assigned host's report for the live connector key.                                |
 
 ## Types
 

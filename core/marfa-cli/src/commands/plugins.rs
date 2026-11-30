@@ -629,10 +629,11 @@ fn control_words(name: &str, answer: &Value) -> String {
     };
     let host = answer["host"].as_str().unwrap_or("no host");
     format!(
-        "{name}'s connector: {state}; host {host}; mapping version {}; {} rewrites and {} previews waiting",
+        "{name}'s connector: {state}; host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
         answer["mapping_version"].as_i64().unwrap_or_default(),
         answer["rewrites"].as_i64().unwrap_or_default(),
         answer["previews"].as_i64().unwrap_or_default(),
+        crate::output::host_sandbox_status(answer),
     )
 }
 
