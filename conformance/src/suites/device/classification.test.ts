@@ -2341,8 +2341,8 @@ describe("withdrawing a write that can never be sent", () => {
       ],
       update: [answers.updated(made(2, "mine, edited"))],
       read: [
-        () =>
-          landed
+        (request) =>
+          landed && request.pathname === `/items/${local}`
             ? answers.updated(made(1, "mine"))
             : refusal(404, "item_not_found", "Item not found"),
       ],
@@ -2412,7 +2412,8 @@ describe("withdrawing a write that can never be sent", () => {
    * A create whose first send landed, then blocked `key_spent` when it went
    * again. The server holds `served(id)` under the id the device minted, and
    * a read finds it only once `land` is called; before that a read finds no
-   * item, as for a create no send landed.
+   * item, as for a create no send landed. A read of any other item finds
+   * none.
    */
   async function keySpentCreate(
     label: string,
@@ -2436,8 +2437,8 @@ describe("withdrawing a write that can never be sent", () => {
         refusal(422, "idempotency_key_reused", "answered for another body"),
       ],
       read: [
-        () =>
-          landed
+        (request) =>
+          landed && request.pathname === `/items/${id}`
             ? answers.updated(served(id))
             : refusal(404, "item_not_found", "Item not found"),
       ],
@@ -2570,6 +2571,126 @@ describe("withdrawing a write that can never be sent", () => {
       held.ok && held.value.map((edge) => [edge.id, edge.to_id]),
       "the copy kept the edge under the id it made, which the server never holds, or dropped the edge the server made",
     ).toEqual([[servedEdge, HELD.id]]);
+  });
+
+  it("keeps an item created over a create withdrawn while blocked key_spent, where the read finds the create's item", async () => {
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      "class-withdraw-landed-keeps-item",
+      {
+        type: "core.note",
+        properties: { title: "first", body: "first" },
+        source: "notes",
+        version: 0,
+      },
+      (id) =>
+        wireItem({
+          id,
+          version: 1,
+          source: "notes",
+          properties: { title: "first", body: "first" },
+        }),
+    );
+    const { device } = started;
+    const second = await device.create({
+      type: "core.note",
+      properties: { title: "second", body: "second" },
+      source: "notes",
+      version: 0,
+      edges: { references: [id] },
+    });
+    expect(second.ok, JSON.stringify(second)).toBe(true);
+    if (!second.ok) return;
+    const other = second.value.item_id ?? "";
+    expect(
+      [second.value.depends_on, (await device.get(other)).ok],
+      "the second create did not wait for the first, or the copy did not show it, so nothing below is about a create held for a withdrawn one",
+    ).toEqual([[create.id], true]);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    expect(
+      (await queueOf(started)).map((row) => [row.id, row.depends_on]),
+      "the create held for a withdrawn create the server holds left the queue, or still waits for it",
+    ).toEqual([[second.value.id, []]]);
+    const shown = await device.get(other);
+    expect(
+      shown.ok && shown.value.properties,
+      "the copy dropped the item a create still queued makes, so the person loses it until the create is answered",
+    ).toMatchObject({ title: "second", body: "second" });
+    const drawn = await device.edgesFrom(other);
+    expect(
+      drawn.ok && drawn.value.map((edge) => edge.to_id),
+      "the copy dropped the edge the queued create was drawn with",
+    ).toEqual([id]);
+  });
+
+  it("keeps an edge created from a create withdrawn while blocked key_spent, where the read finds the create's item", async () => {
+    const {
+      harness: started,
+      create,
+      id,
+      land,
+    } = await keySpentCreate(
+      "class-withdraw-landed-keeps-edge",
+      {
+        type: "core.note",
+        properties: { title: "linked", body: "linked" },
+        source: "notes",
+        version: 0,
+      },
+      (id) =>
+        wireItem({
+          id,
+          version: 1,
+          source: "notes",
+          properties: { title: "linked", body: "linked" },
+        }),
+    );
+    const { device, server } = started;
+    const linked = await device.createEdge({
+      source: id,
+      target: HELD.id,
+      type: "references",
+    });
+    expect(linked.ok, JSON.stringify(linked)).toBe(true);
+    if (!linked.ok) return;
+    const edge = linked.value.edge_id ?? "";
+    server.copyAnswer(
+      "GET",
+      `/edges/${edge}`,
+      refusal(404, "edge_not_found", "Edge not found"),
+    );
+    const before = await device.edgesFrom(id);
+    expect(
+      [
+        linked.value.depends_on,
+        before.ok && before.value.map((shown) => shown.id),
+      ],
+      "the edge did not wait for the create, or the copy did not show it, so nothing below is about an edge held for a withdrawn create",
+    ).toEqual([[create.id], [edge]]);
+
+    land();
+    const withdrawn = await device.withdraw(create.id);
+    expect(withdrawn.ok && withdrawn.value, JSON.stringify(withdrawn)).toEqual([
+      create.id,
+    ]);
+    expect(
+      (await queueOf(started)).map((row) => [row.id, row.depends_on]),
+      "the edge create held for a withdrawn create the server holds left the queue, or still waits for it",
+    ).toEqual([[linked.value.id, []]]);
+    const after = await device.edgesFrom(id);
+    expect(
+      after.ok && after.value.map((shown) => [shown.id, shown.to_id]),
+      "the copy dropped the edge a create still queued makes",
+    ).toEqual([[edge, HELD.id]]);
   });
 
   it("clears the own time of the item a create withdrawn while blocked key_spent made, to the creation time the read finds", async () => {

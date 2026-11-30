@@ -456,11 +456,14 @@ pub(crate) fn withdraw_read_backs(
         acknowledged: false,
     };
     land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
-    store::withdraw_landed(conn, row)?;
-    for read in &reads[1..] {
-        apply_read_back_unchecked(conn, read)?;
-    }
-    Ok(())
+    // The writes that waited stay queued as they are, laid over the copy.
+    store::withdraw_landed(conn, row)
+}
+
+/// Whether a withdrawn create's read finds the item it made, so the writes
+/// that wait for it stay queued and need no read.
+pub(crate) fn finds_made(row: &QueuedWrite, read: &ReadBack) -> bool {
+    made_by(row, Some(read)).is_some()
 }
 
 /// The item a withdrawn create made, where its read finds it under the id

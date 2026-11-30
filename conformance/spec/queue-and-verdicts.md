@@ -1990,6 +1990,14 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 
 **Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
 
+### `queue-and-verdicts/withdraw-landed-create-keeps-copy`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST go on holding each item and edge that a write waiting for the create makes, as that write draws it.
+
+**Reason:** the waiting writes stay queued as they were (`queue-and-verdicts/withdraw-landed-create`) and no send of them has been read, so the server holding none of what they make says only that they have not gone yet.
+
+**Tests:** `device/classification.test.ts › keeps an item created over a create withdrawn while blocked key_spent, where the read finds the create's item`, `› keeps an edge created from a create withdrawn while blocked key_spent, where the read finds the create's item`.
+
 ### `queue-and-verdicts/withdraw-landed-create-version`
 
 When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`, unless the read finds the item past version `1`, the edit is not queued exact, and the item holds, for every property the edit changed, what the copy held when the edit was made.
