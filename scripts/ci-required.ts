@@ -668,9 +668,15 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   // from `src/` and the manifest, so only the core's own checks run them.
   [/^core\/marfa-server\/tests\//, ["core-checks-linux"]],
   [/^core\/marfa-server\//, ["core-checks-linux", ...RUST_SERVER]],
-  // A crate's tests are not in the binary, but they may exercise a macOS-only
-  // side (a keychain, a watched folder) that nothing here names, so a Mac
-  // runs them too.
+  // A live test file (`tests/live*.rs`) holds only `#[ignore]`d tests, which
+  // no nextest run in `ci.yml` selects: only `core-live.yml`, with
+  // `--run-ignored only` on a Mac, runs them. So the macOS `Core checks` would
+  // only compile them, and Linux compiles them too. Each file this names is
+  // held to that by `ci/ci-required.test.ts`.
+  [/^core\/[^/]+\/tests\/live[^/]*\.rs$/, ["core-checks-linux", "core"]],
+  // Any other test file of a crate is not in the binary, but it may exercise
+  // a macOS-only side (a keychain, a watched folder) that nothing here names,
+  // so a Mac runs it too.
   [/^core\/[^/]+\/tests\//, ["core-checks", "core-checks-linux", "core"]],
   // The rules crate writes the catalog, the shapes' digest and the icon sets
   // the freshness jobs check, and its example writes the icon sets.

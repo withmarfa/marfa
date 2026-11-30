@@ -1044,6 +1044,132 @@ describe("the core's Apple-only code", () => {
   });
 });
 
+/**
+ * Whether every test a Rust source declares is ignored, and the file reaches
+ * nothing outside itself: no module file, no `#[path]`, no platform `cfg`.
+ * Returns what disqualifies it, or nothing.
+ */
+function notLiveOnly(source: string): string | undefined {
+  const code = source
+    .split("\n")
+    .filter((line) => !/^\s*\/\//.test(line))
+    .join("\n");
+  if (/^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;/m.test(code))
+    return "declares a module file";
+  if (/#\[path\b/.test(code)) return "names a file with #[path]";
+  if (/target_os|target_vendor|target_family/.test(code))
+    return "has a platform cfg";
+  if (/macro_rules!/.test(code)) return "defines a macro";
+  const tests = [...code.matchAll(/#\[(?:\w+::)?(?:test|rstest|test_case)\b/g)];
+  let functions = 0;
+  let attributes: string[] = [];
+  for (const line of code.split("\n")) {
+    const text = line.trim();
+    if (text.startsWith("#[")) {
+      attributes.push(text);
+      continue;
+    }
+    if (/^(pub\s+)?(async\s+)?fn\s/.test(text)) {
+      const isTest = attributes.some((a) =>
+        /^#\[(?:\w+::)?(?:test|rstest|test_case)\b/.test(a),
+      );
+      if (isTest) {
+        functions += 1;
+        if (!attributes.some((a) => /^#\[ignore\b/.test(a)))
+          return `has a test that is not ignored (${text})`;
+      }
+    }
+    if (text !== "") attributes = [];
+  }
+  return functions === tests.length
+    ? undefined
+    : "has a test attribute outside a plain function";
+}
+
+describe("the core's live test files, which only the live job runs", () => {
+  const live = tracked().filter((path) =>
+    /^core\/[^/]+\/tests\/live[^/]*\.rs$/.test(path),
+  );
+  const workflow = (name: string) =>
+    readFileSync(join(ROOT, ".github", "workflows", name), "utf8");
+
+  it("go to the Linux checks and the live job, and not the macOS checks", () => {
+    expect(live).toEqual([
+      "core/marfa-core/tests/live.rs",
+      "core/marfa-core/tests/live_folders.rs",
+    ]);
+    for (const path of live) {
+      expect([...affected(path)], path).toEqual(
+        expect.arrayContaining(["core-checks-linux", "core"]),
+      );
+      expect([...affected(path)], path).not.toContain("core-checks");
+    }
+  });
+
+  it("hold only ignored tests, and reach no file or platform of their own", () => {
+    for (const path of live)
+      expect(
+        notLiveOnly(readFileSync(join(ROOT, path), "utf8")),
+        path,
+      ).toBeUndefined();
+  });
+
+  it("are caught by the check when one test is not ignored, or the file reaches out", () => {
+    const ignored =
+      '#[test]\n#[ignore = "needs a running server"]\nfn a() {}\n';
+    expect(notLiveOnly(ignored)).toBeUndefined();
+    expect(notLiveOnly(`${ignored}#[test]\nfn b() {}\n`)).toContain(
+      "not ignored",
+    );
+    expect(
+      notLiveOnly(`${ignored}#[tokio::test]\nasync fn c() {}\n`),
+    ).toContain("not ignored");
+    expect(notLiveOnly(`${ignored}mod support;\n`)).toContain("module file");
+    expect(notLiveOnly(`${ignored}#[path = "x.rs"]\nmod y {}\n`)).toContain(
+      "#[path]",
+    );
+    expect(
+      notLiveOnly(`${ignored}#[cfg(target_os = "macos")]\nfn d() {}\n`),
+    ).toContain("platform cfg");
+    expect(notLiveOnly(`${ignored}macro_rules! m { () => {} }\n`)).toContain(
+      "macro",
+    );
+  });
+
+  it("run only in the live job: it selects ignored tests, and no job of ci.yml does", () => {
+    expect(workflow("core-live.yml")).toContain(
+      "cargo nextest run --locked --workspace --run-ignored only",
+    );
+    expect(workflow("ci.yml")).not.toMatch(/run-ignored|--ignored/);
+    expect(workflow("core.yml")).not.toMatch(/run-ignored|--ignored/);
+  });
+
+  it("leave every other test file of a crate on both macOS jobs", () => {
+    const others = tracked().filter(
+      (path) =>
+        /^core\/[^/]+\/tests\/.+\.rs$/.test(path) &&
+        !live.includes(path) &&
+        !path.startsWith("core/marfa-server/tests/"),
+    );
+    expect(others.length).toBeGreaterThan(10);
+    for (const path of others)
+      expect([...affected(path)], path).toEqual(
+        expect.arrayContaining(["core-checks", "core-checks-linux", "core"]),
+      );
+    // A support file or a test of another name in the live crate's folder, a
+    // live file in a folder of its own, and a live-named file of a crate
+    // whose rule is wider, each keep the macOS jobs.
+    for (const path of [
+      "core/marfa-core/tests/sync.rs",
+      "core/marfa-core/tests/live/support.rs",
+      "core/marfa-core/tests/support/live.rs",
+      "core/marfa-core/tests/olive.rs",
+      "core/marfa-enrichment/tests/live.rs",
+    ])
+      expect([...affected(path)], path).toContain("core-checks");
+  });
+});
+
 /** Every tracked path. */
 function tracked(): string[] {
   return execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
