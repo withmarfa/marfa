@@ -158,25 +158,36 @@ describe("a device sends a purge only for an item it holds in the bin", () => {
 });
 
 describe("a device purges no item a blocked write still names", () => {
-  it("refuses an item a blocked write names, sending nothing", async () => {
-    harness = await holding("purge-blocked");
+  /** Deletes the item outside the bin and drains it into `blocked` with
+   *  `answer`, the copy still showing the item in the bin. */
+  async function blockedDelete(
+    label: string,
+    answer: Answer,
+    reason: string,
+  ): Promise<void> {
+    harness = await holding(label);
     const deleted = await harness.device.deleteItem(ACTIVE);
     expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
     if (!deleted.ok) return;
-    harness.server.answer(
-      "DELETE",
-      `/items/${ACTIVE}`,
-      refusal(422, "idempotency_key_reused", "The key was spent"),
-    );
+    harness.server.answer("DELETE", `/items/${ACTIVE}`, answer);
     const drained = await harness.device.drain();
     expect(drained.ok, JSON.stringify(drained)).toBe(true);
     const queue = await harness.device.queue();
     // The witness: the write is blocked, not waiting to be sent, and the
     // copy still shows the item in the bin.
-    expect(queue.ok && queue.value.map((row) => [row.id, row.verdict])).toEqual(
-      [[deleted.value.id, "blocked"]],
-    );
+    expect(
+      queue.ok && queue.value.map((row) => [row.id, row.verdict, row.reason]),
+    ).toEqual([[deleted.value.id, "blocked", reason]]);
     expect(await trashed(harness.device)).toContain(ACTIVE);
+  }
+
+  it("refuses an item a blocked write names, sending nothing", async () => {
+    await blockedDelete(
+      "purge-blocked",
+      refusal(401, "unauthorized", "The credential was refused"),
+      "credential_refused",
+    );
+    if (!harness) return;
 
     const refused = await harness.device.purgeItem(ACTIVE);
     expect(refused.ok, "a purge went out over a blocked write").toBe(false);
@@ -185,9 +196,32 @@ describe("a device purges no item a blocked write still names", () => {
       expect(refused.refusal.raw).toContain("waiting");
       expect(
         refused.refusal.raw,
-        "the refusal names a command that cannot take a write blocked for a spent key",
+        "the refusal names a command that cannot take a write blocked for a refused credential",
       ).not.toMatch(/withdraw|discard/);
       expect(refused.refusal.raw).toContain("release");
+    }
+    expect(purges(harness)).toEqual([]);
+  });
+
+  it("names a withdraw for a blocked write a withdraw takes, sending nothing", async () => {
+    await blockedDelete(
+      "purge-blocked-spent",
+      refusal(422, "idempotency_key_reused", "The key was spent"),
+      "key_spent",
+    );
+    if (!harness) return;
+
+    const refused = await harness.device.purgeItem(ACTIVE);
+    expect(refused.ok, "a purge went out over a blocked write").toBe(false);
+    if (!refused.ok) {
+      expect(refused.refusal.code).toBe("invalid");
+      expect(refused.refusal.raw).toContain("waiting");
+      expect(refused.refusal.raw).toContain("withdraw");
+      expect(refused.refusal.raw).toContain("release");
+      expect(
+        refused.refusal.raw,
+        "the refusal names a discard, which takes only a refused write",
+      ).not.toContain("discard");
     }
     expect(purges(harness)).toEqual([]);
   });

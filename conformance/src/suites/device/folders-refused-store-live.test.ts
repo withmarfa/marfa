@@ -963,6 +963,8 @@ function asSchema11(folder: CliFolder): void {
   const db = new DatabaseSync(folder.store);
   try {
     db.exec(`
+      ALTER TABLE queue DROP COLUMN made_for;
+      ALTER TABLE queue DROP COLUMN made_for_origin;
       CREATE TEMP TABLE journal_kept AS
         SELECT path, item_id, missing_since, kept, reason FROM folder_journal;
       DROP TABLE folder_journal;
