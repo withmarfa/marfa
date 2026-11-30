@@ -347,18 +347,37 @@ jobs:
           cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
           cargo clippy --locked -p marfa-server --no-deps -- -D warnings
           cargo nextest run --locked --workspace
-          # The next run writes its report over this one's.
-          scripts/report-flaky.py target/nextest/ci/junit.xml
-          # The `marfa` binary turns the core's `telemetry` feature on for the
-          # workspace above, so the core alone is checked here with it off, as
-          # the Swift and Node builds ship it.
-          cargo clippy --locked -p marfa-core --all-targets --no-deps -- -D warnings
-          cargo nextest run --locked -p marfa-core
-          # Fault injection compiles only with debug assertions, so a test or
-          # benchmark that names it must be gated the same way. A release
-          # build of every target is the cheapest proof that it is. Clippy
-          # runs on the core in release too: some lints fire only without
-          # debug assertions.
+      # Each nextest run writes the same report file, so each run is reported
+      # before the next one starts, and once.
+      - name: Report flaky tests
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: scripts/report-flaky.py target/nextest/ci/junit.xml
+      # The `marfa` binary turns the core's `telemetry` feature on for the
+      # workspace above, so the core alone is checked here with it off, as
+      # the Swift and Node builds ship it. A pull request lints it; a push to
+      # `main` and a dispatch test it too.
+      - name: Lint the core without telemetry
+        working-directory: core
+        run: cargo clippy --locked -p marfa-core --all-targets --no-deps -- -D warnings
+      - name: Test the core without telemetry
+        id: core-alone
+        if: ${{ github.event_name != 'pull_request' }}
+        working-directory: core
+        run: cargo nextest run --locked -p marfa-core
+      - name: Report flaky tests of the core without telemetry
+        if: ${{ !cancelled() && steps.core-alone.outcome != 'skipped' }}
+        working-directory: core
+        run: scripts/report-flaky.py target/nextest/ci/junit.xml
+      # Fault injection compiles only with debug assertions, so a test or
+      # benchmark that names it must be gated the same way. A release
+      # build of every target is the cheapest proof that it is. Clippy
+      # runs on the core in release too: some lints fire only without
+      # debug assertions. A pull request leaves both to the push to `main`.
+      - name: Check a release build
+        if: ${{ github.event_name != 'pull_request' }}
+        working-directory: core
+        run: |
           cargo check --locked --release --workspace --all-targets
           cargo clippy --locked --release -p marfa-core --all-targets --no-deps -- -D warnings
       # A pull request that leaves the bindings, keychain and file watching
@@ -370,10 +389,6 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-      - name: Report flaky tests
-        if: ${{ !cancelled() }}
-        working-directory: core
-        run: scripts/report-flaky.py target/nextest/ci/junit.xml
 
   # `marfa-enrichment`'s tests with the `fault-injection` feature, which makes a
   # reader crash, hang, spin, run out of memory and say what a file that took it

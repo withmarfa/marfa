@@ -1549,6 +1549,46 @@ describe("each job reads its own answer", () => {
     );
   });
 
+  it("Core checks (Linux) repeats the core's tests and release checks on every event but a pull request, and reports each nextest run once", () => {
+    const steps = workflow("ci.yml").jobs["core-checks-linux"]?.steps ?? [];
+    const notPullRequest = "${{ github.event_name != 'pull_request' }}";
+    const stepWith = (text: string) => {
+      const found = steps.filter((step) => step.run?.includes(text));
+      expect(found, text).toHaveLength(1);
+      return found[0] as Step;
+    };
+    // A pull request still lints the core without telemetry.
+    expect(
+      stepWith("cargo clippy --locked -p marfa-core --all-targets").if,
+    ).toBe(undefined);
+    const repeat = stepWith("cargo nextest run --locked -p marfa-core");
+    expect(repeat.if).toBe(notPullRequest);
+    const release = stepWith("cargo check --locked --release");
+    expect(release.if).toBe(notPullRequest);
+    expect(release.run).toContain(
+      "cargo clippy --locked --release -p marfa-core",
+    );
+    // Both runs write one report file: each is read after its run and before
+    // the next, once, and the second only when its run was not skipped.
+    const order = steps.filter(
+      (step) =>
+        step.run?.includes("cargo nextest run") ||
+        step.run?.includes("report-flaky.py"),
+    );
+    expect(order.map((step) => step.run?.includes("report-flaky.py"))).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+    expect(order[1]?.if).toBe("${{ !cancelled() }}");
+    expect(repeat.id).toBeDefined();
+    expect(order[3]?.if).toBe(
+      `\${{ !cancelled() && steps.${repeat.id ?? ""}.outcome != 'skipped' }}`,
+    );
+    expect(order[2]).toBe(repeat);
+  });
+
   it("core.yml's push filter covers everything build.sh reads, since its live job is the only push-time build of the package", () => {
     const paths = workflow("core.yml").on.push?.paths ?? [];
     const starts = (path: string) =>
