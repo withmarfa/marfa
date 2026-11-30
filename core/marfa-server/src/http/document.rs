@@ -206,6 +206,10 @@ const OPEN: &[&str] = &["GET /", "GET /health", "POST /owner"];
 /// The doors behind a type map are not listed: `content` finds them.
 const REFUSES_LOCAL: &[(&str, &str)] = &[
     (
+        "PUT /connector-hosts/self/connectors/{plugin}/sandbox",
+        "a connector host's own key alone",
+    ),
+    (
         "GET /connector-hosts/self",
         "a connector host's own key alone",
     ),

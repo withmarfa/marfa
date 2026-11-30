@@ -95,6 +95,32 @@ pub async fn own(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answe
     ))
 }
 
+pub async fn report_sandbox(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(plugin): Path<String>,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    query::only(&uri, &[])?;
+    connector_hosts::own_host(&caller)?;
+    let fields = body.object(&["key_id", "mode"]).await?;
+    let text = |name: &str| {
+        fields
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                crate::app::refusal::Refusal::validation(format!("{name} must be nonempty text."))
+            })
+    };
+    let report =
+        connector_hosts::report_sandbox(&app, &caller, plugin, text("key_id")?, text("mode")?)
+            .await?;
+    Ok(json_answer(StatusCode::OK, &report))
+}
+
 pub async fn mint(
     State(app): State<Arc<App>>,
     caller: Caller,
