@@ -239,23 +239,17 @@ fn move_deletes_behind(
         if base.is_none_or(|base| base >= answered.version) {
             continue;
         }
+        let made_here = row.kind == WriteKind::CreateItem && base == Some(0);
         // A new row's first receipt confirms only this device's create.
         // Later receipts must still hold everything the delete read.
-        let own_create = row.kind == WriteKind::CreateItem
-            && !acknowledged
-            && answered.version == 1
-            && base == Some(0);
+        let own_create = made_here && !acknowledged && answered.version == 1;
         let unchanged = if let Some(read) = store::read_of(conn, &id)? {
-            if own_create {
-                let mut read: serde_json::Value = serde_json::from_str(&read)?;
-                // These fields are fixed by the create, never by an edit behind it.
-                // Keep the later local edits in the rest of the delete's read.
-                read["source"] = serde_json::json!(answered.source);
-                read["occurred_at"] = serde_json::json!(answered.occurred_at);
-                read["schema_version"] = serde_json::json!(answered.schema_version);
+            let mut read: serde_json::Value = serde_json::from_str(&read)?;
+            if made_here {
+                take_server_chosen(conn, row, &mut read, answered)?;
                 store::record_read(conn, &id, &read)?;
             }
-            let read: WireItem = serde_json::from_str(&read)?;
+            let read: WireItem = serde_json::from_value(read)?;
             read.properties == answered.properties
                 && read.r#type == answered.r#type
                 && read.tier == answered.tier
@@ -269,6 +263,32 @@ fn move_deletes_behind(
         if own_create || unchanged {
             store::rebase(conn, &id, answered.version)?;
         }
+    }
+    Ok(())
+}
+
+/// Writes into `read`, a delete's read of the row `create` makes, what the
+/// create left the server to choose, as `answered` holds it. The copy shows
+/// guesses there, which the person deleted without seeing the server's.
+fn take_server_chosen(
+    conn: &rusqlite::Connection,
+    create: &QueuedWrite,
+    read: &mut serde_json::Value,
+    answered: &WireItem,
+) -> Result<()> {
+    let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &create.id)?)?;
+    let named = |key: &str| body.get(key).is_some();
+    read["schema_version"] = serde_json::json!(answered.schema_version);
+    if !named("source") {
+        read["source"] = serde_json::json!(answered.source);
+    }
+    if !named("tier") {
+        read["tier"] = serde_json::json!(answered.tier);
+    }
+    // With no time of its own, the item's time is its creation time
+    // (`items/occurred-at-default`); a time an edit set stays as read.
+    if !named("occurred_at") && read.get("occurred_at") == read.get("created_at") {
+        read["occurred_at"] = serde_json::json!(answered.created_at);
     }
     Ok(())
 }

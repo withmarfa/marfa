@@ -2597,14 +2597,24 @@ describe("withdrawing a write that can never be sent", () => {
 
   /**
    * A delete made on a create blocked `key_spent`, withdrawn once the server
-   * holds the item at version 2 with `title`. Answers the version each
-   * `DELETE` named, and the verdict the delete reached.
+   * holds the item at version 2 with `title`. A create that names its time
+   * and source finds them on the item. One that names neither finds what the
+   * server chose: its own source, a schema version past 1, and the creation
+   * time, or `occurredAt` where another writer has since set one. Answers
+   * the version each `DELETE` named, and the verdict the delete reached.
    */
   async function deleteAfterLandedWithdraw(
     label: string,
     title: string,
-  ): Promise<{ sent: Array<string | null>; verdict: string | undefined }> {
+    named:
+      | { create: "time and source" }
+      | { create: "neither"; occurredAt?: string },
+  ): Promise<{
+    sent: Array<string | null>;
+    verdict: string | null | undefined;
+  }> {
     const at = "2026-01-01T00:00:00.000Z";
+    const createdAt = "2026-01-02T00:00:00.000Z";
     const {
       harness: started,
       create,
@@ -2612,21 +2622,38 @@ describe("withdrawing a write that can never be sent", () => {
       land,
     } = await keySpentCreate(
       label,
-      {
-        type: "core.note",
-        properties: { title: "mine", body: "mine" },
-        source: "notes",
-        version: 0,
-        occurredAt: at,
-      },
+      named.create === "time and source"
+        ? {
+            type: "core.note",
+            properties: { title: "mine", body: "mine" },
+            source: "notes",
+            version: 0,
+            occurredAt: at,
+          }
+        : {
+            type: "core.note",
+            properties: { title: "mine", body: "mine" },
+            version: 0,
+          },
       (id) =>
-        wireItem({
-          id,
-          version: 2,
-          source: "notes",
-          occurred_at: at,
-          properties: { title, body: "mine" },
-        }),
+        named.create === "time and source"
+          ? wireItem({
+              id,
+              version: 2,
+              source: "notes",
+              occurred_at: at,
+              properties: { title, body: "mine" },
+            })
+          : {
+              ...wireItem({
+                id,
+                version: 2,
+                created_at: createdAt,
+                occurred_at: named.occurredAt ?? createdAt,
+                properties: { title, body: "mine" },
+              }),
+              schema_version: 2,
+            },
     );
     const { device, server } = started;
     server.answer("DELETE", /^\/items\/[^/]+$/, writeAnswers.ok());
@@ -2661,8 +2688,20 @@ describe("withdrawing a write that can never be sent", () => {
       await deleteAfterLandedWithdraw(
         "class-withdraw-landed-delete-found",
         "mine",
+        { create: "time and source" },
       ),
       "the delete was not sent once, on the version the read found, though the item there is what the person deleted",
+    ).toEqual({ sent: ["2"], verdict: "accepted" });
+  });
+
+  it("sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read", async () => {
+    expect(
+      await deleteAfterLandedWithdraw(
+        "class-withdraw-landed-delete-found-unnamed",
+        "mine",
+        { create: "neither" },
+      ),
+      "the delete was not sent once, on the version the read found, though the item there differs from what the person deleted only in the time, source and schema version the server chose for the create",
     ).toEqual({ sent: ["2"], verdict: "accepted" });
   });
 
@@ -2671,8 +2710,20 @@ describe("withdrawing a write that can never be sent", () => {
       await deleteAfterLandedWithdraw(
         "class-withdraw-landed-delete-moved",
         "theirs",
+        { create: "time and source" },
       ),
       "the delete was sent, so content another writer set goes to the bin unseen by the person who deleted",
+    ).toEqual({ sent: [], verdict: "refused" });
+  });
+
+  it("refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own", async () => {
+    expect(
+      await deleteAfterLandedWithdraw(
+        "class-withdraw-landed-delete-moved-time",
+        "mine",
+        { create: "neither", occurredAt: "2026-03-01T00:00:00.000Z" },
+      ),
+      "the delete was sent, so a time another writer set goes to the bin unseen by the person who deleted",
     ).toEqual({ sent: [], verdict: "refused" });
   });
 

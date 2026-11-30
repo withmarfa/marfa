@@ -726,9 +726,9 @@ When a drain sends a delete, a device MUST send as its `version` the version of 
 
 When this device's earlier write of an item is answered `accepted` or `merged` with the item at a version past that of a later unsent delete of the item, holding the content the delete read or being the first answer to this device's own create, a device MUST send the delete on the version of that answer.
 
-**Reason:** the content the delete was made against is then exactly what the item holds. The content compared is the properties, type, tier, source, natural key, time and schema version; a first answer to this device's own create confirms the fields the server fills in, which the delete takes from it.
+**Reason:** the content the delete was made against is then exactly what the item holds. The content compared is the properties, type, tier, source, natural key, time and schema version. Of a delete made on this device's own create, the schema version, and the source, tier and time where the create named none, are taken from the answer, since the server chose them and the copy showed only a guess; a time left to the server is the item's creation time (`items/occurred-at-default`), so a time of its own another writer set still differs.
 
-**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`.
+**Tests:** `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
 
 ### `queue-and-verdicts/delete-unseen-content-kept`
 
@@ -744,7 +744,7 @@ If a delete comes to be sent with no version the server confirmed, then a device
 
 **Reason:** a delete of this device's own create that the server answered as a repeat holds only the placeholder version a local create carries, which no server mints.
 
-**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`, `device/classification.test.ts › refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read`.
+**Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`, `device/classification.test.ts › refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
 
 ### `queue-and-verdicts/merge-null-leaves`
 
@@ -2028,7 +2028,7 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 
 **Reason:** the item the read finds is then exactly what the person deleted. The content compared is the one `queue-and-verdicts/delete-follows-answer` compares; an item holding content the delete did not read leaves the delete with no version the server confirmed (`queue-and-verdicts/delete-unconfirmed-refused`).
 
-**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the delete read`.
+**Tests:** `device/classification.test.ts › sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the item holds what the delete read`, `› sends a delete held for a create withdrawn while blocked key_spent on the version the read finds past 1, where the create named no time or source and the item holds what the delete read`.
 
 ### `queue-and-verdicts/withdraw-landed-create-edges`
 
