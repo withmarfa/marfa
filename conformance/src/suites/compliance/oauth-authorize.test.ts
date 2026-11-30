@@ -845,6 +845,24 @@ describe("an app's own type namespace", () => {
     expect(consent.searchParams.get("scope")).toBe("app.nsthree.*:write");
   });
 
+  it("is dropped from a request by an app registered for no app namespace", async () => {
+    await registerType("app.nsfive.widget");
+    const app = await registerApp(server, NOTES);
+
+    // The witness: the same request from an app registered for the namespace
+    // keeps it.
+    const covered = await registerApp(server, "app.nsfive.*:write");
+    const kept = await consentScreen(
+      authorizeQuery(covered.clientId, "app.nsfive.*:write", pkce()),
+    );
+    expect(kept.searchParams.get("scope")).toBe("app.nsfive.*:write");
+
+    const consent = await consentScreen(
+      authorizeQuery(app.clientId, `${NOTES} app.nsfive.*:write`, pkce()),
+    );
+    expect(consent.searchParams.get("scope")).toBe(NOTES);
+  });
+
   it("titles the rows for every app's data and for one vendor's data on the consent screen", async () => {
     await registerType("app.nstitled.widget");
     const scope = "app.*:read app.nstitled.*:read";

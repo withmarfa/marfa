@@ -1820,6 +1820,14 @@ When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:wri
 
 **Tests:** `compliance/oauth-authorize.test.ts › is dropped from a request by an app registered for another vendor's namespace`.
 
+### `keys-and-oauth/app-vendor-unregistered`
+
+When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:write` from a client whose registration does not cover the scope, the server MUST drop that scope.
+
+**Reason:** Naming a namespace never widens what the client registered for, whether the registration covers another vendor's namespace (`keys-and-oauth/app-vendor-registration`) or none under `app.`.
+
+**Tests:** `compliance/oauth-authorize.test.ts › is dropped from a request by an app registered for no app namespace`.
+
 ### `keys-and-oauth/device-app-vendor`
 
 When a device code request names `app.<vendor>.*:read` or `app.<vendor>.*:write` and a type is registered under `app.<vendor>.`, from a client whose registration covers the scope, the server MUST issue the code.
