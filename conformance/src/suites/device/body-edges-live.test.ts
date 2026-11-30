@@ -1488,6 +1488,66 @@ describe("between writers", () => {
     ]);
   });
 
+  it("sends no edge write from a body sent to the conflicted copy an edit ahead of it made, and keeps the edge the kept body names", async () => {
+    const other = await copy();
+    const target = await note(device, named("Followed target"));
+    await note(device, named("Followed later target"));
+    const host = await note(
+      device,
+      named("Followed host"),
+      `[[${named("Followed target")}]] and text`,
+    );
+    await drained(device);
+    value(await other.catchUp());
+    await setBody(device, host.id, "text alone");
+    // Made over the first edit's body, so it follows that edit's copy.
+    await setBody(device, host.id, `[[${named("Followed later target")}]]`);
+    // The link names a row the copy looks up as the drain begins.
+    expect((await unsent(device)).map((write) => write.kind)).toEqual([
+      "update_item",
+      "delete_edge",
+      "update_item",
+    ]);
+    await setBody(
+      other,
+      host.id,
+      `[[${named("Followed target")}]] and text, edited elsewhere`,
+    );
+    await drained(other);
+    const report = await drained(device);
+    const edits = report.verdicts.filter(
+      (verdict) => verdict.kind === "update_item",
+    );
+    expect(edits.map((verdict) => verdict.verdict)).toEqual([
+      "conflicted",
+      "accepted",
+    ]);
+    const conflicted = edits[0]?.conflicted_copy_id;
+    expect(conflicted).toEqual(expect.any(String));
+    trackItem(ctx, String(conflicted));
+    expect(edits[1]?.item_id).toBe(conflicted);
+    expect(
+      report.verdicts.find(
+        (verdict) =>
+          verdict.kind === "create_edge" && verdict.item_id === host.id,
+      )?.verdict,
+      "the edge the body sent to the conflicted copy asked for was not taken out",
+    ).toBe("refused");
+    expect(
+      await referencesFrom(host.id),
+      "an edge from a body the item does not hold reached the item",
+    ).toEqual([target.id]);
+    expect(
+      value(await device.queue()).filter(
+        (write) =>
+          write.kind === "create_edge" &&
+          write.item_id === host.id &&
+          write.verdict === "refused",
+      ),
+      "an edge write a body sent to the conflicted copy made stayed in the queue to discard",
+    ).toEqual([]);
+  });
+
   it("waits offline, and resolves and sends at the drain after reconnecting", async () => {
     let down = false;
     const proxy: Server = createServer(async (request, response) => {

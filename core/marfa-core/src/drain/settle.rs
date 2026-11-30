@@ -19,6 +19,7 @@ use crate::store;
 use crate::telemetry;
 use crate::wire::{WireEdgeAnswer, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
+use marfa_rules::conflict::Strategy;
 
 pub(super) struct AnsweredAt<'a> {
     pub(super) version: i64,
@@ -111,6 +112,121 @@ pub(super) fn move_edits_behind(
         store::move_edit(conn, &id, to, onto.map(|item| &item.properties))?;
     }
     Ok(())
+}
+
+/// Sends each later edit made over the values kept on the conflicted copy
+/// to that copy (`queue-and-verdicts/edit-follows-copy`).
+pub(super) fn move_edits_to_copy(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    answer: &WireWriteAnswer,
+) -> Result<()> {
+    let Some(resolution) = &answer.conflict_resolution else {
+        return Ok(());
+    };
+    let Some(copy) = resolution.conflicted_copy_id.as_deref() else {
+        return Ok(());
+    };
+    // A folder's conflicted copy is a file of its own, which a later save of
+    // the original's file does not write.
+    if store::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some() {
+        return Ok(());
+    }
+    let keep_both = Strategy::KeepBothCopies.word();
+    // The server gives the copy no link (`items/link-keep-both`).
+    let link = store::link_field(conn, &answer.item.r#type)?;
+    let sent: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
+    let mut copied: serde_json::Map<String, serde_json::Value> = resolution
+        .strategy
+        .iter()
+        .filter(|(_, strategy)| strategy.as_str() == Some(keep_both))
+        .filter_map(|(field, _)| {
+            let held = if link.as_deref() == Some(field.as_str()) {
+                Some(&serde_json::Value::Null)
+            } else {
+                sent_value(&sent, field)
+            };
+            held.map(|value| (field.clone(), value.clone()))
+        })
+        .collect();
+    if copied.is_empty() {
+        return Ok(());
+    }
+    let mut moved = None;
+    for (id, _) in store::edits_behind(conn, row, &answer.item.id)? {
+        let Some(changed) = continues(conn, &id, &copied)? else {
+            continue;
+        };
+        let Some(before) = store::queued_write(conn, &id)? else {
+            continue;
+        };
+        store::readdress_item_edit(conn, &id, copy)?;
+        store::move_edit(conn, &id, 1, None)?;
+        moved.get_or_insert(before);
+        copied.extend(changed);
+    }
+    // Once for all the moved edits: each rewrites a whole row.
+    if let Some(before) = moved {
+        store::put_back(conn, &before)?;
+        if store::item_held(conn, copy)? {
+            store::hold_beneath_item(conn, copy)?;
+            let catalog = crate::catalog::load(conn)?;
+            store::lay_waiting_writes_over(conn, copy, &|laid| catalog.indexing(laid))?;
+        }
+    }
+    Ok(())
+}
+
+/// What a properties-only edit changes, where it changes only `copied`
+/// fields, each from its value there. An edit with no recorded read never
+/// moves: its editor may not have read those values.
+fn continues(
+    conn: &rusqlite::Connection,
+    id: &str,
+    copied: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>> {
+    let Some(read) = store::read_of(conn, id)? else {
+        return Ok(None);
+    };
+    if store::refused_when_moved(conn, id)? {
+        return Ok(None);
+    }
+    let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, id)?)?;
+    let Some(fields) = body.as_object() else {
+        return Ok(None);
+    };
+    if store::replaces_properties(&body)
+        || fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "version" | "properties" | "clear_properties"))
+    {
+        return Ok(None);
+    }
+    let read: serde_json::Value = serde_json::from_str(&read)?;
+    let null = serde_json::Value::Null;
+    let carried = fields
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flat_map(|properties| properties.keys().map(String::as_str))
+        .chain(store::cleared(&body));
+    let mut changed = serde_json::Map::new();
+    for key in carried {
+        let Some(value) = sent_value(&body, key) else {
+            continue;
+        };
+        let was = read
+            .pointer(&format!("/properties/{}", pointer_token(key)))
+            .unwrap_or(&null);
+        if value == was {
+            continue;
+        }
+        if copied.get(key) != Some(was) {
+            return Ok(None);
+        }
+        changed.insert(key.to_string(), value.clone());
+    }
+    Ok((!changed.is_empty()).then_some(changed))
 }
 
 fn move_deletes_behind(
@@ -589,6 +705,9 @@ pub(super) fn settle_success(
                 store::refollow(&tx, &parsed.item.id, &row.id)?;
                 take_answered_edges(&tx, &parsed.item)?;
                 create_edges::owe(&tx, row, &parsed.item)?;
+            }
+            if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
+                move_edits_to_copy(&tx, row, parsed)?;
             }
             move_edits_behind(
                 &tx,

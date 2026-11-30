@@ -7698,6 +7698,14 @@ When the write a body's edges were made from is answered `conflicted` on the bod
 
 **Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`.
 
+### `device/body-edge-followed-copy`
+
+When the write a body's edges were made from is sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`), a device MUST take those edge writes out of the queue unsent.
+
+**Reason:** the body is then the conflicted copy's, not the item's, so an edge it asked for from the item would name what the item's body does not hold.
+
+**Tests:** `device/body-edges-live.test.ts › sends no edge write from a body sent to the conflicted copy an edit ahead of it made, and keeps the edge the kept body names`.
+
 ### `device/body-name-saved`
 
 When a link or an embed in a body names no item the copy can resolve, a device MUST save the body as typed.

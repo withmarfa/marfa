@@ -6,8 +6,8 @@ use super::drain_keeping;
 use super::read_back::{Bin, ReachChange, apply_owed, read_owed, read_owed_backs};
 use super::report::DrainReport;
 use super::settle::{
-    AnsweredAt, drop_projected_edges, holds, land, move_edits_back, move_edits_behind, receipt_key,
-    settle,
+    AnsweredAt, drop_projected_edges, holds, land, move_edits_back, move_edits_behind,
+    move_edits_to_copy, receipt_key, settle,
 };
 use crate::error::CoreError;
 use crate::http::{Answer, Http, INSTANCE_CHANGED};

@@ -178,6 +178,9 @@ pub struct RowChange {
 pub struct WireConflictResolution {
     #[serde(default)]
     pub fields: Vec<String>,
+    /// Each field to the strategy that settled it.
+    #[serde(default)]
+    pub strategy: Map<String, Value>,
     #[serde(default)]
     pub conflicted_copy_id: Option<String>,
 }
