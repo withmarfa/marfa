@@ -3,11 +3,10 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::AsFd;
-use std::path::Path;
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::net::unix::pipe::Receiver;
+use tokio::net::UnixStream;
 use tokio::process::Command;
 
 pub(super) const ARG: &str = "--supervise-cloud-connector";
@@ -38,10 +37,33 @@ async fn run(args: &[OsString]) -> io::Result<u8> {
             "expected the program, metrics address and token file",
         ));
     };
-    let lock = Path::new(file).with_file_name("connector.lock");
-    let _held = crate::server_lock::take(&lock)
-        .map_err(|error| io::Error::other(format!("connector lock: {error:?}")))?;
-    let mut pipe = Receiver::from_owned_fd(io::stdin().as_fd().try_clone_to_owned()?)?;
+    if std::path::Path::new(file).file_name() != Some(super::connector::TOKEN_FILE.as_ref()) {
+        return Err(io::Error::other("unexpected connector token path"));
+    }
+    let socket = std::os::unix::net::UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    socket.peer_addr()?;
+    socket.set_nonblocking(true)?;
+    let mut pipe = UnixStream::from_std(socket)?;
+    let result = match pipe.read_u8().await {
+        Ok(1) => supervise(program, metrics, file, &mut pipe).await,
+        Ok(_) => Err(io::Error::other("unexpected connector start command")),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(0),
+        Err(error) => Err(error),
+    };
+    match std::fs::remove_file(file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    result
+}
+
+async fn supervise(
+    program: &OsString,
+    metrics: &OsString,
+    file: &OsString,
+    pipe: &mut UnixStream,
+) -> io::Result<u8> {
     let mut child = Command::new(program)
         .args(["tunnel", "--no-autoupdate", "--metrics"])
         .arg(metrics)

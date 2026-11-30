@@ -88,7 +88,8 @@ export interface FakeCloud {
   close(): Promise<void>;
 }
 
-type OriginReply = 429 | 503 | "missing_echo" | "wrong_echo";
+type OriginReply =
+  429 | 503 | "missing_echo" | "wrong_echo" | "unauthorized" | "unavailable";
 
 export interface Recorded {
   method: string;
@@ -430,6 +431,17 @@ export async function fakeCloud(
       link.used = true;
       if (typeof request.body?.origin_socket === "string") {
         const reply = originReplies.shift();
+        if (reply === "unauthorized") {
+          return error(
+            response,
+            401,
+            "unauthorized",
+            "Unknown link credential.",
+          );
+        }
+        if (reply === "unavailable") {
+          return error(response, 503, "unavailable", "Try again later.");
+        }
         if (typeof reply === "number") {
           return error(response, reply, "unavailable", "Try again shortly.", {
             "retry-after": "2",

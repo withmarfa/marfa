@@ -174,6 +174,7 @@ stays because that thing is what it checks.
   into a folder of its own to show where the server looks for the connector.
   It starts that copy itself, because the adapter runs only the program
   `MARFA_SERVER_BIN` names.
+  The crash fixtures signal the server or its connector guard individually. The adapter stops a process group, which would also stop the connector under test.
   The existing-link restart fixture clears the stored socket while the server is stopped to exercise an upgrade from a link that used a port.
 - `compliance/secret-settings.test.ts` searches the database file for a secret
   setting's value, because the contract is about the bytes at rest, reads the

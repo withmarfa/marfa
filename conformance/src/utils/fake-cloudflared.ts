@@ -79,6 +79,7 @@ export interface PlanEntry {
 export interface Start {
   index: number;
   pid: number;
+  parentPid: number;
   argv: string[];
   env: Record<string, string>;
   at: number;
@@ -124,6 +125,7 @@ appendFileSync(
   JSON.stringify({
     index,
     pid: process.pid,
+    parentPid: process.ppid,
     argv,
     env: process.env,
     at: Date.now(),

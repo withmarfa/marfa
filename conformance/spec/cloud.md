@@ -664,9 +664,9 @@ When the server stops, the server MUST stop the connector and leave no process o
 
 ### `cloud/connector-stop-crash`
 
-When a linked server is killed, the server MUST leave its connector under supervision that ends it before a replacement can serve the same instance.
+When a linked server or its connector supervisor is killed, the server MUST ensure its connector stops before a replacement can serve the same instance.
 
-**Tests:** `compliance/cloud-connector.test.ts › ends the previous connector across a killed server and restart on macOS`, `› ends the previous connector across a killed server and restart on Linux`.
+**Tests:** `compliance/cloud-connector.test.ts › ends the previous connector across a killed server and restart on macOS`, `› ends the previous connector across a killed server and restart on Linux`, `› ends the connector after its guard alone is killed and unlinks its replacement`.
 
 ### `cloud/connector-connected`
 

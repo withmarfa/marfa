@@ -90,7 +90,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0012_cloud_link_origin_port.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') \
-             WHERE name = 'origin_port')",
+             WHERE name IN ('origin_port', 'origin_socket'))",
         ),
     },
     Migration {

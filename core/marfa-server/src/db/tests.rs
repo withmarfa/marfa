@@ -937,6 +937,26 @@ async fn a_table_gone_with_its_index_is_made_again_with_it() {
 }
 
 #[tokio::test]
+async fn a_completed_unstamped_schema_can_be_opened_again() {
+    let place = folder();
+    db_open(&options(&place.file, MIGRATIONS), Arc::default())
+        .unwrap()
+        .close()
+        .await;
+    Connection::open(&place.file)
+        .unwrap()
+        .pragma_update(None, "user_version", 0)
+        .unwrap();
+    for _ in 0..2 {
+        db_open(&options(&place.file, MIGRATIONS), Arc::default())
+            .map_err(|failure| failure.message)
+            .unwrap()
+            .close()
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn a_shipped_file_missing_tables_and_holding_no_rows_is_completed() {
     let place = folder();
     db_open(&options(&place.file, MIGRATIONS), Arc::default())

@@ -2,6 +2,7 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -26,7 +27,7 @@ use crate::settings::sealed::Secret;
 use crate::settings::start::DatabasePath;
 
 const PROGRAM: &str = "cloudflared";
-const TOKEN_FILE: &str = "tunnel-token";
+pub(super) const TOKEN_FILE: &str = "tunnel-token";
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MOST_WAIT: Duration = Duration::from_secs(60);
 /// Caps the wait requested by Marfa Cloud before the next token request.
@@ -153,7 +154,15 @@ pub fn start(app: &Arc<App>) {
         stopped: app.cloud.connector.stopped.subscribe(),
     };
     tokio::spawn(async move {
-        remove_token_file(token_path(&app.settings.start.database)).await;
+        let path = token_path(&app.settings.start.database);
+        let _ = tokio::task::spawn_blocking(move || {
+            if path.exists()
+                && let Ok(_lock) = crate::server_lock::take(&path.with_file_name("connector.lock"))
+            {
+                remove_token_file(&path);
+            }
+        })
+        .await;
         while let Some(link_id) = watching.next_link().await {
             app.cloud.connector.serving.send_replace(true);
             serve(&app, &mut watching, &link_id).await;
@@ -373,14 +382,17 @@ async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<Secret, Ended> {
         )
         .await
         .map_err(|_| Ended::Configuring(None))?;
+        if unauthorized(&answer) {
+            end_by_service(app, &link, false)
+                .await
+                .map_err(|_| Ended::Configuring(None))?;
+            app.cloud.wake();
+            return Err(Ended::Unwanted);
+        }
         if answer.status != 200
             || answer.body.get("origin_socket").and_then(Value::as_str) != Some(path)
         {
-            return Err(Ended::Configuring(
-                answer
-                    .retry_after
-                    .map(|wait| wait.clamp(FIRST_WAIT, MOST_TOKEN_WAIT)),
-            ));
+            return Err(Ended::Configuring(token_delay(&answer)));
         }
         let fresh = text_at(&answer.body, "tunnel_token").ok_or(Ended::Configuring(None))?;
         let sealed =
@@ -429,19 +441,25 @@ enum Asked {
     Wait(Duration),
 }
 
+fn token_delay(answer: &Answer) -> Option<Duration> {
+    matches!(answer.status, 429 | 503).then(|| {
+        answer
+            .retry_after
+            .unwrap_or(MOST_WAIT)
+            .clamp(FIRST_WAIT, MOST_TOKEN_WAIT)
+    })
+}
+
 fn read_of(answer: &Answer, refused: &str) -> Asked {
+    if let Some(wait) = token_delay(answer) {
+        return Asked::Wait(wait);
+    }
     match answer.status {
         200 => match text_at(&answer.body, "tunnel_token").filter(|fresh| fresh != refused) {
             Some(fresh) => Asked::Fresh(fresh),
             None => Asked::Same,
         },
         401 if unauthorized(answer) => Asked::Ended,
-        429 | 503 => Asked::Wait(
-            answer
-                .retry_after
-                .unwrap_or(MOST_WAIT)
-                .clamp(Duration::from_secs(1), MOST_TOKEN_WAIT),
-        ),
         _ => Asked::Same,
     }
 }
@@ -524,18 +542,42 @@ async fn attempt(
         return Ended::Missing;
     };
     let database = app.settings.start.database.clone();
-    let text = token.expose().to_string();
-    let written = tokio::task::spawn_blocking(move || write_token_file(&database, &text)).await;
-    let file = match written {
-        Ok(Ok(file)) => file,
-        Ok(Err(error)) => {
-            tracing::warn!(error = %error, "The file of the tunnel token could not be made");
-            return Ended::Token;
-        }
-        Err(_) => return Ended::Token,
+    let Ok(Ok((file, lock))) = tokio::task::spawn_blocking(move || {
+        let file = prepare_token_file(&database)?;
+        let lock = crate::server_lock::take(&file.with_file_name("connector.lock"))
+            .map_err(|error| io::Error::other(format!("connector lock: {error:?}")))?;
+        Ok::<_, io::Error>((file, lock))
+    })
+    .await
+    else {
+        return Ended::Token;
     };
-    let ended = run(app, watching, link_id, token, &program, &file, starting).await;
-    remove_token_file(file).await;
+    let Some(port) = free_port().await else {
+        return Ended::Exited { connected: false };
+    };
+    let mut guard = match spawn(&program, port, &file, &lock) {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::warn!(error = %error, "The tunnel connector could not be run");
+            return Ended::Missing;
+        }
+    };
+    let path = file.clone();
+    let text = token.expose().to_owned();
+    let written = tokio::task::spawn_blocking(move || write_token_file(&path, &text)).await;
+    let ended = if !matches!(written, Ok(Ok(()))) {
+        Ended::Token
+    } else if guard.pipe.write_u8(1).await.is_err() {
+        Ended::Exited { connected: false }
+    } else {
+        run(app, watching, link_id, token, &mut guard, starting).await
+    };
+    guard.finish().await;
+    let _ = tokio::task::spawn_blocking(move || {
+        remove_token_file(&file);
+        drop(lock);
+    })
+    .await;
     ended
 }
 
@@ -544,34 +586,21 @@ async fn run(
     watching: &mut Watching,
     link_id: &str,
     token: &Secret,
-    program: &Path,
-    file: &Path,
+    guard: &mut Guard,
     starting: bool,
 ) -> Ended {
-    let Some(port) = free_port().await else {
-        return Ended::Exited { connected: false };
-    };
-    let mut child = match spawn(program, port, file) {
-        Ok(child) => child,
-        Err(error) => {
-            tracing::warn!(error = %error, "The tunnel connector could not be run");
-            return Ended::Missing;
-        }
-    };
+    let Guard { child, pipe, port } = guard;
     if starting {
         report(app, Condition::Starting, None).await;
     }
-    let server_pipe = child.stdin.take();
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        drop(server_pipe);
-        let _ = child.wait().await;
         return Ended::Exited { connected: false };
     };
     let mut output = Output::new(stdout, stderr, token);
     let mut connected = false;
     let mut ever = false;
     let mut poll_at = Instant::now() + POLL_UNTIL_READY;
-    let ended = loop {
+    loop {
         tokio::select! {
             () = watching.until_gone(link_id) => break Ended::Unwanted,
             line = output.next() => {
@@ -579,12 +608,8 @@ async fn run(
                     break Ended::Refused;
                 }
             }
-            status = child.wait() => {
+            _ = pipe.read_u8() => {
                 output.drain().await;
-                match status {
-                    Ok(status) => tracing::warn!(exit = %status, "The tunnel connector ended"),
-                    Err(_) => tracing::warn!("The tunnel connector could not be waited for"),
-                }
                 break if output.refused {
                     Ended::Refused
                 } else {
@@ -592,7 +617,7 @@ async fn run(
                 };
             }
             () = tokio::time::sleep_until(poll_at) => {
-                let ready = ready(port).await;
+                let ready = ready(*port).await;
                 let next = match (connected, ready) {
                     (false, true) => Some(Condition::Connected),
                     (true, false) => Some(Condition::Reconnecting),
@@ -606,10 +631,7 @@ async fn run(
                 poll_at = Instant::now() + if connected { POLL_WHILE_READY } else { POLL_UNTIL_READY };
             }
         }
-    };
-    drop(server_pipe);
-    let _ = child.wait().await;
-    ended
+    }
 }
 
 /// The connector's output, read a line at a time, with the token kept out of what is logged.
@@ -701,7 +723,30 @@ fn tidy(text: &str, token: &str) -> String {
     line
 }
 
-fn spawn(program: &Path, port: u16, file: &Path) -> io::Result<Child> {
+struct Guard {
+    child: Child,
+    pipe: UnixStream,
+    port: u16,
+}
+
+impl Guard {
+    async fn finish(mut self) {
+        let _ = self.pipe.shutdown().await;
+        let _ = self.pipe.read_u8().await;
+        // Until wait reaps the guard, its PID reserves the private process group.
+        if let Some(group) = self
+            .child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+        let _ = self.child.wait().await;
+    }
+}
+
+fn spawn(program: &Path, port: u16, file: &Path, lock: &fs::File) -> io::Result<Guard> {
     use std::os::unix::fs::PermissionsExt;
     let executable = fs::metadata(program)?;
     if !executable.is_file() || executable.permissions().mode() & 0o111 == 0 {
@@ -710,6 +755,9 @@ fn spawn(program: &Path, port: u16, file: &Path) -> io::Result<Child> {
             "the connector is not executable",
         ));
     }
+    let (parent, guard) = std::os::unix::net::UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    let pipe = UnixStream::from_std(parent)?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(super::connector_guard::ARG)
@@ -717,7 +765,8 @@ fn spawn(program: &Path, port: u16, file: &Path) -> io::Result<Child> {
         .arg(format!("127.0.0.1:{port}"))
         .arg(file)
         .env_clear()
-        .stdin(Stdio::piped())
+        .process_group(0)
+        .stdin(Stdio::from(OwnedFd::from(guard)))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for name in KEPT_ENVIRONMENT {
@@ -725,7 +774,19 @@ fn spawn(program: &Path, port: u16, file: &Path) -> io::Result<Child> {
             command.env(name, value);
         }
     }
-    command.spawn()
+    // The lock follows both processes so a restarting server cannot replace their token.
+    let inherited = lock.try_clone()?;
+    // SAFETY: fcntl is async-signal-safe and changes only the child's descriptor.
+    unsafe {
+        command.pre_exec(move || {
+            rustix::io::fcntl_setfd(&inherited, rustix::io::FdFlags::empty()).map_err(Into::into)
+        });
+    }
+    Ok(Guard {
+        child: command.spawn()?,
+        pipe,
+        port,
+    })
 }
 
 /// A loopback port that was free.
@@ -786,17 +847,7 @@ fn token_path(database: &DatabasePath) -> PathBuf {
     token_folder(database).join(TOKEN_FILE)
 }
 
-fn write_token_file(database: &DatabasePath, token: &str) -> io::Result<PathBuf> {
-    write_token_with(database, token, |file, text| {
-        file.write_all(text.as_bytes())
-    })
-}
-
-fn write_token_with(
-    database: &DatabasePath,
-    token: &str,
-    fill: impl FnOnce(&mut fs::File, &str) -> io::Result<()>,
-) -> io::Result<PathBuf> {
+fn prepare_token_file(database: &DatabasePath) -> io::Result<PathBuf> {
     let folder = std::path::absolute(token_folder(database))?;
     match DirBuilder::new().mode(0o700).create(&folder) {
         Ok(()) => {}
@@ -813,8 +864,19 @@ fn write_token_with(
             "the folder is not the server's alone",
         ));
     }
-    let path = folder.join(TOKEN_FILE);
-    match fs::remove_file(&path) {
+    Ok(folder.join(TOKEN_FILE))
+}
+
+fn write_token_file(path: &Path, token: &str) -> io::Result<()> {
+    write_token_with(path, token, |file, text| file.write_all(text.as_bytes()))
+}
+
+fn write_token_with(
+    path: &Path,
+    token: &str,
+    fill: impl FnOnce(&mut fs::File, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    match fs::remove_file(path) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -823,18 +885,17 @@ fn write_token_with(
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)?;
+        .open(path)?;
     if let Err(error) = fill(&mut file, token) {
         drop(file);
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path);
         return Err(error);
     }
-    Ok(path)
+    Ok(())
 }
 
-async fn remove_token_file(path: PathBuf) {
-    let removed = tokio::task::spawn_blocking(move || fs::remove_file(&path)).await;
-    if let Ok(Err(error)) = removed
+fn remove_token_file(path: &Path) {
+    if let Err(error) = fs::remove_file(path)
         && error.kind() != ErrorKind::NotFound
     {
         tracing::warn!(error = %error, "The file of the tunnel token could not be removed");
@@ -910,7 +971,8 @@ mod tests {
     fn the_token_is_written_to_a_file_only_the_server_reads_and_replaces_one_left_behind() {
         let dir = TempDir::new().unwrap();
         let database = DatabasePath::File(dir.path().join("marfa.db"));
-        let first = write_token_file(&database, "first").unwrap();
+        let first = prepare_token_file(&database).unwrap();
+        write_token_file(&first, "first").unwrap();
         assert_eq!(
             first.canonicalize().unwrap(),
             token_path(&database).canonicalize().unwrap()
@@ -919,15 +981,16 @@ mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&first), 0o600);
         assert_eq!(mode(first.parent().unwrap()), 0o700);
-        let second = write_token_file(&database, "second").unwrap();
-        assert_eq!(fs::read_to_string(&second).unwrap(), "second");
+        write_token_file(&first, "second").unwrap();
+        assert_eq!(fs::read_to_string(&first).unwrap(), "second");
     }
 
     #[test]
     fn a_token_file_that_could_not_be_filled_is_removed() {
         let dir = TempDir::new().unwrap();
         let database = DatabasePath::File(dir.path().join("marfa.db"));
-        let failed = write_token_with(&database, "token", |file, _| {
+        let path = prepare_token_file(&database).unwrap();
+        let failed = write_token_with(&path, "token", |file, _| {
             file.write_all(b"tok")?;
             Err(io::Error::new(ErrorKind::StorageFull, "the disk is full"))
         })
@@ -935,11 +998,8 @@ mod tests {
         assert_eq!(failed.kind(), ErrorKind::StorageFull);
         assert!(!token_path(&database).exists());
         // The witness: the same write that does not fail leaves the file.
-        let kept = write_token_with(&database, "token", |file, text| {
-            file.write_all(text.as_bytes())
-        })
-        .unwrap();
-        assert!(kept.exists());
+        write_token_with(&path, "token", |file, text| file.write_all(text.as_bytes())).unwrap();
+        assert!(path.exists());
     }
 
     fn answered(status: u16, body: Value, retry_after: Option<u64>) -> Answer {
@@ -1019,7 +1079,7 @@ mod tests {
         let folder = dir.path().join("connector");
         fs::create_dir(&folder).unwrap();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
-        let refused = write_token_file(&database, "token").unwrap_err();
+        let refused = prepare_token_file(&database).unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
         assert!(!folder.join(TOKEN_FILE).exists());
     }

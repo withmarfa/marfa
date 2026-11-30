@@ -52,7 +52,15 @@ pub(super) fn path(app: &App) -> io::Result<PathBuf> {
 }
 
 fn supported(path: &std::path::Path, control: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let aliases_control = || match (std::fs::metadata(path), std::fs::metadata(control)) {
+        (Ok(candidate), Ok(control)) => {
+            (candidate.dev(), candidate.ino()) == (control.dev(), control.ino())
+        }
+        _ => false,
+    };
     path != control
+        && !aliases_control()
         && crate::control_socket::check_path(path).is_ok()
         && path.to_str().is_some_and(|s| {
             // Printable ASCII is accepted by every Worker Unicode version.
@@ -189,6 +197,26 @@ pub fn install(
 mod tests {
     use super::*;
     use std::path::Path;
+    #[test]
+    fn an_alias_of_the_control_socket_uses_the_short_socket() {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let directory = root.path().canonicalize().unwrap();
+        let folder = directory.join("connector");
+        std::fs::create_dir(&folder).unwrap();
+        let control = folder.join("MARFA-CLOUD.SOCK");
+        let preferred = folder.join("marfa-cloud.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&control).unwrap();
+        if !preferred.exists() {
+            std::fs::hard_link(&control, &preferred).unwrap();
+        }
+        let id = "00000000-0000-4000-8000-000000000001";
+        assert_ne!(socket_path(&directory, &control, id).unwrap(), preferred);
+        assert_eq!(
+            socket_path(&directory, &folder.join("other.sock"), id).unwrap(),
+            preferred
+        );
+    }
+
     #[test]
     fn chooses_a_short_socket_for_ambiguous_or_overlong_names_and_keeps_spaces() {
         let id = "00000000-0000-4000-8000-000000000001";
