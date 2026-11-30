@@ -1593,6 +1593,69 @@ mod tests {
     }
 
     #[test]
+    fn kept_rows_sent_first_still_number_above_the_writes_queued_before_them() {
+        let conn = copy();
+        waiting(&conn, "first", 1, None, "a");
+        waiting(&conn, "second", 2, Some("first"), "a");
+        let given = |id: &str| store::queued_write(&conn, id).unwrap().unwrap().seq;
+        let before = [given("first"), given("second")];
+        let ops: Vec<Op> = (0..=marfa_rules::rows::MAX_OPERATIONS)
+            .map(|at| Op::Delete {
+                id: format!("row-{at:05}"),
+            })
+            .collect();
+        let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
+        let queue = store::queued_writes(&conn).unwrap();
+        let sent_order: Vec<&str> = queue.iter().map(|write| write.id.as_str()).collect();
+        // The witness: the kept writes go ahead of the two queued before them.
+        assert_eq!(
+            sent_order,
+            [kept[0].as_str(), kept[1].as_str(), "first", "second"]
+        );
+        let write = |id: &str| queue.iter().find(|write| write.id == id).unwrap();
+        let (first, second) = (write("first"), write("second"));
+        let (one, two) = (write(&kept[0]), write(&kept[1]));
+        assert_eq!(
+            [first.seq, second.seq],
+            before,
+            "a write queued before the kept ones lost the number it was given, which a kept write now holds"
+        );
+        assert!(
+            first.seq < second.seq && second.seq < one.seq && one.seq < two.seq,
+            "the numbers do not rise in the order the writes were queued: {:?}",
+            [first.seq, second.seq, one.seq, two.seq]
+        );
+        for kept in [one, two] {
+            assert!(
+                kept.answered_after_seq >= Some(second.seq),
+                "the second write was queued before the kept write's answer, yet numbers above the {:?} it recorded",
+                kept.answered_after_seq
+            );
+        }
+        let next = store::enqueue(
+            &conn,
+            &store::NewWrite {
+                kind: WriteKind::UploadBlob,
+                item_id: None,
+                to_id: None,
+                edge_id: None,
+                namespace: None,
+                tag: None,
+                blob: Some("a-blob"),
+                base_version: None,
+                payload: "{}",
+                depends_on: &[],
+            },
+        )
+        .unwrap();
+        assert!(
+            next.seq > two.seq,
+            "the next write took {}, a number already given",
+            next.seq
+        );
+    }
+
+    #[test]
     fn an_unsent_row_write_waits_while_its_table_is_set_aside_and_not_yet_compared() {
         let conn = copy();
         waiting(&conn, "w", 1, None, "a");

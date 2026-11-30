@@ -873,7 +873,8 @@ struct Read {
     /// Each write found but not read, with its id where an index names it.
     unread: Vec<Option<String>>,
     whole: bool,
-    /// The highest `seq` found, read or not.
+    /// The highest `seq` or queue number found, read or not. No `seq` is
+    /// above the highest queue number the store gave.
     found_top: Option<i64>,
 }
 
@@ -932,7 +933,11 @@ fn read_queue(old: &Connection, columns: &[String]) -> (Read, &'static str) {
         rows: Vec::new(),
         unread: Vec::new(),
         whole,
-        found_top: found.keys().next_back().copied(),
+        found_top: found.keys().next_back().copied().max(
+            old.query_row("SELECT max(queued_seq) FROM queue", [], |row| row.get(0))
+                .ok()
+                .flatten(),
+        ),
     };
     for (seq, id) in found {
         let row = old.query_row(&one, [seq], |row| {

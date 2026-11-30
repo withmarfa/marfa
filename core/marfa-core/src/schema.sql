@@ -374,9 +374,8 @@ CREATE TABLE IF NOT EXISTS declared_types (
 -- Not a child of `items`: a hydration clears the copy and the queue survives
 -- it, so a foreign key here would delete rows a caller was told were queued.
 CREATE TABLE IF NOT EXISTS queue (
-  -- Send order. A timestamp would tie under a fast caller. Given above
-  -- `queue_seq` in `meta`, never as SQLite's next rowid, which reuses the
-  -- number of a cleared write.
+  -- Send order. A timestamp would tie under a fast caller. Not the queue
+  -- number `queued_seq`: a hydration moves kept row writes ahead.
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
   -- The `CHECK`s on this table are here because the file outlives every
@@ -486,18 +485,29 @@ CREATE TABLE IF NOT EXISTS queue (
   made_for TEXT,
   -- The origin the writer was opened to reach when the write was made, null
   -- where it was opened with no server. A copy that names no instance holds
-  -- the write for another origin's hydration. These three last, as the
+  -- the write for another origin's hydration. These four last, as the
   -- upgrade that adds them leaves them.
   made_for_origin TEXT,
+  -- The queue number, given once by `queue_seq_given` and never changed or
+  -- given again. Nullable only because the upgrade adds it.
+  queued_seq INTEGER,
   -- `queue_seq` when the answer was stored: a write numbered at or below it
   -- was queued before the answer. Null while unanswered and for an answer
   -- stored before the store kept it.
   answered_after_seq INTEGER
 );
--- The highest `seq` the store has given, which a cleared write takes with it.
+CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
+-- Numbers a write queued without one above every number the store has
+-- given, and keeps `queue_seq` in `meta` at the highest, which a cleared
+-- write takes with it. A carried write keeps its own number.
 CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
-  INSERT INTO meta (key, value) VALUES ('queue_seq', NEW.seq)
-    ON CONFLICT (key) DO UPDATE SET value = max(CAST(value AS INTEGER), NEW.seq);
+  UPDATE queue SET queued_seq = 1 + max(
+      ifnull((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq'), 0),
+      ifnull((SELECT max(queued_seq) FROM queue), 0))
+    WHERE seq = NEW.seq AND queued_seq IS NULL;
+  INSERT INTO meta (key, value) SELECT 'queue_seq', queued_seq FROM queue WHERE seq = NEW.seq
+    ON CONFLICT (key) DO UPDATE
+      SET value = max(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER));
 END;
 CREATE INDEX IF NOT EXISTS queue_verdict_seq ON queue (verdict, seq);
 CREATE INDEX IF NOT EXISTS queue_batched_with ON queue (batched_with);

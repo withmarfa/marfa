@@ -1191,8 +1191,10 @@ pub struct QueuedWrite {
     pub environmental_streak: i64,
     /// What the write last met when the failure was environmental.
     pub last_failure: Option<LastFailure>,
-    /// The write's place in queue order: higher than every write the store
-    /// queued before it, and never given twice.
+    /// The write's queue number, given when it was queued: higher than that of
+    /// every write the store queued before it, never given twice and never
+    /// changed. Not the order writes are sent in, which a hydration changes
+    /// when it puts kept row writes first.
     pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,

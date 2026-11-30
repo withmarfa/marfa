@@ -481,8 +481,10 @@ export interface QueuedWrite {
    *  or the queue no longer holds that write. */
   batched_with: string | null;
   conflicts: RowConflict[];
-  /** The write's number in the store's queue order, never given twice
-   *  (`queue-and-verdicts/queue-number-rises`). */
+  /** The write's queue number, given when it was queued, never given twice
+   *  and never changed (`queue-and-verdicts/queue-number-rises`,
+   *  `queue-and-verdicts/queue-number-kept`). Not the order writes are sent
+   *  in. */
   seq: number;
   queued_at: string;
   answered_at: string | null;

@@ -11,14 +11,14 @@ fn a_queued_write_round_trips_through_every_column() {
                  id, kind, item_id, to_id, edge_id, namespace, tag, blob,
                  base_version, idempotency_key, payload, depends_on, verdict, reason,
                  answer, conflicted_copy_id, refusals, environmental_streak,
-                 last_failure, queued_at, answered_at, seq, answered_after_seq
+                 last_failure, queued_at, answered_at, seq, queued_seq, answered_after_seq
              ) VALUES (
                  'q-id', 'update_item', 'the-item', 'the-target', 'the-edge',
                  'the-namespace', 'the-tag', 'the-blob', 7, 'the-key', '{}',
                  '[\"first\",\"second\"]', 'blocked', 'key_spent',
                  '{\"error\":\"as sent\"}', 'the-sibling', 3, 2,
                  '{\"status\":413,\"text\":\"too large\"}',
-                 '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 11, 13
+                 '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 5, 11, 13
              )",
         [],
     )

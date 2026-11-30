@@ -90,8 +90,8 @@ DELETE FROM meta WHERE key = 'carried_for_instance';
     };
 }
 
-/// Keeps with each write the instance it was made for, and numbers writes
-/// above the highest number the queue holds. A write held `instance_changed`
+/// Keeps with each write the instance it was made for, and numbers each
+/// write it holds by its place in the queue. A write held `instance_changed`
 /// was made for one the store no longer names, and one held `record_unread`
 /// for the one its set-aside recorded. No older store kept the origin a
 /// write was made for, nor the numbers of writes it cleared, nor the number
@@ -99,25 +99,39 @@ DELETE FROM meta WHERE key = 'carried_for_instance';
 const MADE_FOR_AND_ORDER: &str = concat!(
     "ALTER TABLE queue ADD COLUMN made_for TEXT;
      ALTER TABLE queue ADD COLUMN made_for_origin TEXT;
+     ALTER TABLE queue ADD COLUMN queued_seq INTEGER;
      ALTER TABLE queue ADD COLUMN answered_after_seq INTEGER;
+     UPDATE queue SET queued_seq = seq;
+     CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
      CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
-       INSERT INTO meta (key, value) VALUES ('queue_seq', NEW.seq)
-         ON CONFLICT (key) DO UPDATE SET value = max(CAST(value AS INTEGER), NEW.seq);
+       UPDATE queue SET queued_seq = 1 + max(
+           ifnull((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq'), 0),
+           ifnull((SELECT max(queued_seq) FROM queue), 0))
+         WHERE seq = NEW.seq AND queued_seq IS NULL;
+       INSERT INTO meta (key, value) SELECT 'queue_seq', queued_seq FROM queue WHERE seq = NEW.seq
+         ON CONFLICT (key) DO UPDATE
+           SET value = max(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER));
      END;
-     INSERT INTO meta (key, value) SELECT 'queue_seq', seq FROM queue ORDER BY seq DESC LIMIT 1;",
+     INSERT INTO meta (key, value)
+       SELECT 'queue_seq', queued_seq FROM queue ORDER BY queued_seq DESC LIMIT 1;",
     fill_made_for!()
 );
 
 /// How a queue saved at `found` is read into this build's: the columns this
-/// build added since, which the rows leave null, and the SQL that fills them
-/// once the rows and the old store's `meta` are in. `None` where this build
+/// build added since, which the rows leave null for `queue_seq_given` to
+/// number and the SQL to fill once the rows and the old store's `meta` are in. `None` where this build
 /// does not upgrade from `found`.
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if found == SCHEMA_VERSION {
         Some((&[], ""))
     } else if upgraded(found) {
         Some((
-            &["made_for", "made_for_origin", "answered_after_seq"],
+            &[
+                "made_for",
+                "made_for_origin",
+                "queued_seq",
+                "answered_after_seq",
+            ],
             fill_made_for!(),
         ))
     } else {
@@ -525,9 +539,10 @@ pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
     }
 }
 
-/// The highest `seq` a store this build refuses records having given, read
-/// with raw SQL so its shape does not matter. `None` where it gave none, or
-/// that cannot be read.
+/// The highest queue number a store this build refuses records having
+/// given, or the highest `seq` its queue holds where that is higher, as in a
+/// store that kept no record. Read with raw SQL so its shape does not
+/// matter. `None` where it gave none, or that cannot be read.
 fn given_seq(conn: &Connection) -> Option<i64> {
     conn.query_row(
         "SELECT max(
