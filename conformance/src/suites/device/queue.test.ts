@@ -18,6 +18,7 @@ import {
 import type {
   DeviceUnderTest,
   DrainReport,
+  Edit,
   QueuedWrite,
   SliceTier,
 } from "../../device/protocol.js";
@@ -7911,6 +7912,84 @@ describe("an edit behind an edit of the same item", () => {
     ).toEqual([HELD.version, HELD.version]);
     expect(copies(door)).toEqual(["first", "second"]);
   });
+
+  const keptOffCopy: Array<{
+    kind: string;
+    first: Record<string, unknown>;
+    theirs: Record<string, unknown>;
+    second: Edit;
+    follows: boolean;
+  }> = [
+    // The witness: the same edit with none of the conditions below.
+    {
+      kind: "and nothing else to the copy",
+      first: { body: "first" },
+      theirs: { body: "theirs" },
+      second: { properties: { body: "second" } },
+      follows: true,
+    },
+    {
+      kind: "queued exact to the item",
+      first: { body: "first" },
+      theirs: { body: "theirs" },
+      second: { properties: { body: "second" }, exact: true },
+      follows: false,
+    },
+    {
+      kind: "as the whole properties to the item",
+      first: { body: "first" },
+      theirs: { body: "theirs" },
+      second: { properties: { title: "held", body: "second" }, replace: true },
+      follows: false,
+    },
+    {
+      kind: "that also moves its tier to the item",
+      first: { body: "first" },
+      theirs: { body: "theirs" },
+      second: { properties: { body: "second" }, tier: "feed" },
+      follows: false,
+    },
+    {
+      kind: "that changes a field the server settled last writer wins to the item",
+      first: { title: "one", body: "first" },
+      theirs: { title: "theirs", body: "theirs" },
+      second: { properties: { title: "two" } },
+      follows: false,
+    },
+  ];
+
+  it.each(keptOffCopy)(
+    "sends an edit made over a conflicted one's values $kind",
+    async ({ first, theirs, second, follows }) => {
+      harness = await hydratedHarness("edit-kept-off-copy", { items: rows() });
+      const { device } = harness;
+      await edit(device, HELD.id, first, HELD.version);
+      const queued = await device.update(HELD.id, {
+        ...second,
+        version: HELD.version,
+      });
+      expect(queued.ok, JSON.stringify(queued)).toBe(true);
+      const door = scriptDoor(harness);
+      elsewhere(door, HELD.id, theirs);
+      const report = await drained(device);
+
+      const edits = report.verdicts.filter(
+        (entry) => entry.kind === "update_item",
+      );
+      expect(edits[0]?.verdict).toBe("conflicted");
+      const copy = edits[0]?.conflicted_copy_id;
+      expect(copy, "the first edit made no conflicted copy").toBeTruthy();
+      expect(
+        edits[1]?.item_id,
+        follows
+          ? "an edit made over the body the server set aside, and nothing else, was not sent to the copy holding it"
+          : "an edit the copy does not continue was sent to it",
+      ).toBe(follows ? copy : HELD.id);
+      expect(sentOn(harness, `/items/${String(copy)}`)).toEqual(
+        follows ? [1] : [],
+      );
+    },
+  );
 
   it("holds a second metadata replace, and a restore, behind the write of the item ahead that had no answer", async () => {
     harness = await hydratedHarness("row-writes-behind-unanswered", {
