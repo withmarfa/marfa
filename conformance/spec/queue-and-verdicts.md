@@ -1920,9 +1920,9 @@ When a caller releases by a blocked reason alone, a device MUST release every wr
 
 ### `queue-and-verdicts/release-if-blocked`
 
-When a caller supplies a write ID and a blocked reason, a device MUST apply the release rules for that ID only if the write is blocked for that reason in the transaction that releases it.
+When a caller supplies a write ID and a blocked reason, a device MUST apply the release rules for that ID (`queue-and-verdicts/release-fresh-key`, `queue-and-verdicts/rows-released-whole`) only if the write is blocked for that reason in the transaction that releases it.
 
-**Reason:** hydration can change a write's reason after an app reads the queue. A match uses the same key and batch rules as release by ID (`queue-and-verdicts/release-fresh-key`, `queue-and-verdicts/rows-released-whole`).
+**Reason:** hydration can change a write's reason after an app reads the queue.
 
 **Tests:** `device/conditional-release.test.ts › releases only the named write still blocked for the expected reason after hydration`.
 
