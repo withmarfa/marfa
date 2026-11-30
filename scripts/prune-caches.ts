@@ -81,6 +81,11 @@ export const FAMILIES: readonly Family[] = [
     keep: 2,
   },
   {
+    what: "cargo-swift, which builds the Swift package",
+    key: new RegExp(`^(marfa-cargo-swift-[A-Za-z]+)-${HASH}$`),
+    keep: 1,
+  },
+  {
     what: "the pnpm store",
     key: new RegExp(`^(node-cache-[A-Za-z]+-[A-Za-z0-9]+-pnpm)-${HASH}$`),
     keep: 2,
