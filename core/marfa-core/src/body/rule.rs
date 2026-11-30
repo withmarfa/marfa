@@ -1515,25 +1515,28 @@ pub(crate) fn lost_body(
     conn: &Connection,
     row: &crate::model::QueuedWrite,
 ) -> Result<Option<String>> {
-    let body_write: Option<String> = conn
+    let found: Option<(String, Option<String>)> = conn
         .query_row_cached(
-            "SELECT body_write FROM body_edges WHERE write_id = ?1",
+            "SELECT item_id, body_write FROM body_edges WHERE write_id = ?1",
             [&row.id],
-            |found| found.get(0),
+            |found| Ok((found.get(0)?, found.get(1)?)),
         )
-        .optional()?
-        .flatten();
-    let Some(body_write) = body_write else {
+        .optional()?;
+    let Some((host, Some(body_write))) = found else {
         return Ok(None);
     };
-    Ok(lost_on_body(conn, &body_write)?.then(|| LOST.to_string()))
+    Ok(lost_on_body(conn, &body_write, &host)?.then(|| LOST.to_string()))
 }
 
-/// Whether the write came back conflicted on the item's body.
-fn lost_on_body(conn: &Connection, write: &str) -> Result<bool> {
+/// Whether the write came back conflicted on the host's body, or goes to the
+/// conflicted copy that holds it (`queue-and-verdicts/edit-follows-copy`).
+fn lost_on_body(conn: &Connection, write: &str, host: &str) -> Result<bool> {
     let Some(written) = store::queued_write(conn, write)? else {
         return Ok(false);
     };
+    if written.kind == WriteKind::UpdateItem && written.item_id.as_deref() != Some(host) {
+        return Ok(true);
+    }
     let Some(crate::model::Outcome::Conflicted { fields, .. }) = written.outcome()? else {
         return Ok(false);
     };
@@ -1624,7 +1627,7 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
             Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
                 // A body that lost is not the item's, and the one kept is its
                 // writer's to read.
-                if !lost_on_body(tx, &write)?
+                if !lost_on_body(tx, &write, &host)?
                     && let Some(item) = store::item_by_id(tx, &host)?
                 {
                     let latest = latest_body_write(tx, &host)?.unwrap_or(write.clone());

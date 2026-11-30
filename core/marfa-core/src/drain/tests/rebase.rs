@@ -584,3 +584,143 @@ fn an_exact_edit_does_not_go_back_onto_the_base_of_one_that_did_not_land() {
     assert_eq!(based_on(&conn, &exact.id), (Some(4), Some(4)));
     assert_eq!(based_on(&conn, &witness.id), (Some(3), Some(3)));
 }
+
+fn conflicted(copy: &str, strategy: &str) -> crate::wire::WireWriteAnswer {
+    let mut item = store::testing::note("mine", "held", "theirs", "2026-01-01T00:00:00Z");
+    item.version = 4;
+    crate::wire::WireWriteAnswer {
+        item,
+        conflict_resolution: Some(crate::wire::WireConflictResolution {
+            fields: vec!["body".into()],
+            strategy: json!({ "body": strategy }).as_object().cloned().unwrap(),
+            conflicted_copy_id: Some(copy.into()),
+        }),
+        acknowledged: false,
+    }
+}
+
+/// The first edit, which conflicts, and behind it what can follow it to the
+/// copy and what cannot, by its id and whether it should.
+fn edits_behind_a_conflict(conn: &rusqlite::Connection) -> (QueuedWrite, Vec<(String, bool)>) {
+    let queue = |payload: serde_json::Value, read: Option<serde_json::Value>| {
+        let body = payload.to_string();
+        let edit = store::enqueue(
+            conn,
+            &store::NewWrite {
+                payload: &body,
+                ..write(WriteKind::UpdateItem, "mine", None, Some(3), &[])
+            },
+        )
+        .unwrap();
+        if let Some(read) = read {
+            store::record_read(conn, &edit.id, &json!({ "properties": read })).unwrap();
+        }
+        edit
+    };
+    let first = queue(
+        json!({ "version": 3, "properties": { "body": "first" } }),
+        None,
+    );
+    let second = queue(
+        json!({ "version": 3, "properties": { "title": "held", "body": "second" } }),
+        Some(json!({ "title": "held", "body": "first" })),
+    );
+    let third = queue(
+        json!({ "version": 3, "properties": { "body": "third" } }),
+        Some(json!({ "body": "second" })),
+    );
+    let exact = queue(
+        json!({ "version": 3, "properties": { "body": "exact" } }),
+        Some(json!({ "body": "third" })),
+    );
+    store::refuse_when_moved(conn, &exact.id).unwrap();
+    let unread = queue(
+        json!({ "version": 3, "properties": { "body": "unread" } }),
+        None,
+    );
+    let titled = queue(
+        json!({ "version": 3, "properties": { "title": "mine", "body": "titled" } }),
+        Some(json!({ "title": "held", "body": "third" })),
+    );
+    let whole = queue(
+        json!({
+            "version": 3,
+            "properties_mode": "replace",
+            "properties": { "title": "held", "body": "whole" },
+        }),
+        Some(json!({ "title": "held", "body": "third" })),
+    );
+    let tiered = queue(
+        json!({ "version": 3, "tier": "feed", "properties": { "body": "tiered" } }),
+        Some(json!({ "body": "third" })),
+    );
+    let read_theirs = queue(
+        json!({ "version": 3, "properties": { "body": "after" } }),
+        Some(json!({ "body": "theirs" })),
+    );
+    (
+        first,
+        vec![
+            (second.id, true),
+            (third.id, true),
+            (exact.id, false),
+            (unread.id, false),
+            (titled.id, false),
+            (whole.id, false),
+            (tiered.id, false),
+            (read_theirs.id, false),
+        ],
+    )
+}
+
+fn sent_to(conn: &rusqlite::Connection, id: &str) -> Option<String> {
+    store::queued_write(conn, id).unwrap().unwrap().item_id
+}
+
+#[test]
+fn an_edit_made_over_a_conflicted_ones_kept_values_follows_it_to_the_copy() {
+    let conn = store::testing::conn();
+    let (first, behind) = edits_behind_a_conflict(&conn);
+    move_edits_to_copy(&conn, &first, &conflicted("copy", "keep_both_copies")).unwrap();
+    for (id, follows) in &behind {
+        let to = sent_to(&conn, id);
+        if *follows {
+            assert_eq!(to.as_deref(), Some("copy"), "{id} did not follow the copy");
+            assert_eq!(based_on(&conn, id), (Some(1), Some(1)));
+        } else {
+            assert_eq!(to.as_deref(), Some("mine"), "{id} went to the copy");
+            assert_eq!(based_on(&conn, id).0, Some(3));
+        }
+    }
+    let moved: serde_json::Value =
+        serde_json::from_str(&store::payload_of(&conn, &behind[0].0).unwrap()).unwrap();
+    assert_eq!(
+        moved,
+        json!({ "version": 1, "properties": { "body": "second" } }),
+        "the moved edit kept a property it carried as read"
+    );
+}
+
+#[test]
+fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it_or_the_store_is_a_folders() {
+    // The witness: the same queue follows a copy the server kept the body on.
+    let witness = store::testing::conn();
+    let (first, behind) = edits_behind_a_conflict(&witness);
+    move_edits_to_copy(&witness, &first, &conflicted("copy", "keep_both_copies")).unwrap();
+    assert_eq!(sent_to(&witness, &behind[0].0).as_deref(), Some("copy"));
+
+    let conn = store::testing::conn();
+    let (first, behind) = edits_behind_a_conflict(&conn);
+    move_edits_to_copy(&conn, &first, &conflicted("copy", "last_writer_wins")).unwrap();
+    for (id, _) in &behind {
+        assert_eq!(sent_to(&conn, id).as_deref(), Some("mine"));
+    }
+
+    let conn = store::testing::conn();
+    store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "folder").unwrap();
+    let (first, behind) = edits_behind_a_conflict(&conn);
+    move_edits_to_copy(&conn, &first, &conflicted("copy", "keep_both_copies")).unwrap();
+    for (id, _) in &behind {
+        assert_eq!(sent_to(&conn, id).as_deref(), Some("mine"));
+    }
+}

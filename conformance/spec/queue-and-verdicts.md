@@ -2398,11 +2398,19 @@ When an earlier edit of an item or an edge is answered `conflicted` or `refused`
 
 ### `queue-and-verdicts/edit-back-to-base`
 
-When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit not queued exact that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version.
+When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit not queued exact that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version, but where `queue-and-verdicts/edit-follows-copy` sends it to the conflicted copy.
 
 **Reason:** the later edit was made, for every property the earlier one carries, against that edit's value laid over the copy, not the server's, so on its own base the server would take the earlier value it carries as newer than the item's and apply it without a word; on the earlier base the server merges or conflicts on it.
 
 **Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`.
+
+### `queue-and-verdicts/edit-follows-copy`
+
+Where a store follows no folder, when this device's edit of an item is answered `conflicted` with a conflicted copy, a device MUST send each later unsent edit of the item that merges its properties, is not queued exact, carries nothing but properties, was made on the version the copy held, and changes only fields the answer's `strategy` gives `keep_both_copies`, each from the value the conflicted copy holds, to the conflicted copy on version 1, taking the values of each edit sent there as the values the next is checked against.
+
+**Reason:** the server keeps the conflicted edit's values of those fields on the conflicted copy, and the later edit was made over them, so the conflicted copy is the item it continues; sent to the item it would conflict again, and the person's text would be spread over a conflicted copy for each edit. An edit said to be read on an earlier version is never moved, because its editor may not have read the values the conflicted copy holds.
+
+**Tests:** `device/queue.test.ts › sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item`, `› sends each edit made after a catch-up against the body a conflicted one set aside to the copy, each on the answer ahead of it`, `› sends an edit said to be read on an earlier version to the item, not to the copy a conflicted one ahead of it made`.
 
 ### `queue-and-verdicts/edit-apart-as-stands`
 
