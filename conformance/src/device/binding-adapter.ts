@@ -104,6 +104,9 @@ export interface BindingQueuedWrite {
   body: Record<string, unknown>;
   answer?: string;
   refusals: number;
+  seq: number;
+  /** Absent while the server has not answered it. */
+  answeredAfterSeq?: number;
 }
 
 export interface BindingItemType {

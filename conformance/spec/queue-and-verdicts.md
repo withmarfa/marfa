@@ -60,7 +60,7 @@ When an answer to a queued write is stored, a device MUST record with it, as `an
 
 **Reason:** a write whose `seq` is at most the answer's `answered_after_seq` was queued before the answer was stored, and one whose `seq` is greater was queued after it, whatever the device's clock said at either moment. A verdict a device gives without a server answer, such as `blocked`, is stored the same way. An answer stored before the device recorded the number has none, and no number is given to it later.
 
-**Tests:** `device/queue-number.test.ts › records with each answer the highest number the store had given, so a write queued after it numbers higher whatever the clock says`.
+**Tests:** `device/queue-number.test.ts › records with each answer the highest number the store had given, so a write queued after it numbers higher whatever the clock says`, `device/binding-queue.test.ts › gives each write its queue number and records with an answer the highest number given, as numbers`.
 
 ### `queue-and-verdicts/queue-while-offline`
 
