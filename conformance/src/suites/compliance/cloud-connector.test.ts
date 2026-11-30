@@ -156,53 +156,75 @@ async function boot(
 async function bootBare(
   program: string,
   env: Record<string, string>,
-): Promise<Linked> {
+): Promise<
+  Linked & {
+    restartAfterCrash: (whileStopped: () => Promise<void>) => Promise<void>;
+  }
+> {
   const cloud = await fakeCloud();
   clouds.push(cloud);
   // Short names: a socket path is bounded at about 100 bytes.
   const root = tempFolder("cc-");
   const socket = join(root, "c.sock");
-  const child = spawn(program, [], {
-    env: {
-      HOME: process.env.HOME,
-      MARFA_AUTH_SECRET: randomBytes(32).toString("hex"),
-      MARFA_CONTROL_SOCKET: socket,
-      MARFA_DATABASE_PATH: join(root, "marfa.db"),
-      MARFA_BLOB_PATH: join(root, "blobs"),
-      MARFA_ENRICHMENT_ENABLED: "false",
-      MARFA_ENRICHMENT_OCR_ENABLED: "false",
-      MARFA_PORT: "0",
-      MARFA_CLOUD_URL: cloud.url,
-      ...env,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  const exited = once(child, "exit");
-  cleanups.push(async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-    }
-    await exited;
-    await rm(root, { recursive: true, force: true });
-  });
-  await waitFor("the control socket to answer", async () => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`the server ended: ${output}`);
-    }
-    try {
-      return (await controlRequest(socket, "/health")).status === 200
-        ? true
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  });
+  const authSecret = randomBytes(32).toString("hex");
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  async function launch() {
+    const child = spawn(program, [], {
+      env: {
+        HOME: process.env.HOME,
+        MARFA_AUTH_SECRET: authSecret,
+        MARFA_CONTROL_SOCKET: socket,
+        MARFA_DATABASE_PATH: join(root, "marfa.db"),
+        MARFA_BLOB_PATH: join(root, "blobs"),
+        MARFA_ENRICHMENT_ENABLED: "false",
+        MARFA_ENRICHMENT_OCR_ENABLED: "false",
+        MARFA_PORT: "0",
+        MARFA_CLOUD_URL: cloud.url,
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    const exited = once(child, "exit");
+    const stop = async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+      }
+      await exited;
+    };
+    cleanups.push(stop);
+    await waitFor("the control socket to answer", async () => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`the server ended: ${output}`);
+      }
+      try {
+        return (await controlRequest(socket, "/health")).status === 200
+          ? true
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+    return { child, exited };
+  }
+  let active = await launch();
   const call: Linked["call"] = (method, path, body) =>
     controlRequest(socket, path, { method, body });
-  return { cloud, call, ...around(cloud, call) };
+  return {
+    cloud,
+    call,
+    ...around(cloud, call),
+    async restartAfterCrash(whileStopped) {
+      // Target only this server, so the fixture itself cannot stop its connector.
+      active.child.kill("SIGKILL");
+      const [, signal] = await active.exited;
+      expect(signal).toBe("SIGKILL");
+      await whileStopped();
+      active = await launch();
+    },
+  };
 }
 
 /**
@@ -227,6 +249,29 @@ function installed(connector: string | undefined): string {
     join(root, "bin", "marfa"),
   );
   return join(root, "bin", "marfa");
+}
+
+async function cloudEventKey(server: FreshServer): Promise<string> {
+  const minted = await controlRequest(server.controlSocket, "/keys", {
+    method: "POST",
+    body: {
+      label: "connector state",
+      source: `connector-${randomUUID()}`,
+      permissions: ["config.manage"],
+      type_permissions: { "core.note": "read" },
+    },
+  });
+  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+  return minted.body.key as string;
+}
+
+function clearOrigin(server: FreshServer): void {
+  const db = new DatabaseSync(server.sqlitePath);
+  try {
+    db.prepare("UPDATE cloud_link SET origin_socket = NULL").run();
+  } finally {
+    db.close();
+  }
 }
 
 const tokenOf = (linked: Linked) => linked.cloud.latest().tunnelToken;
@@ -371,13 +416,15 @@ describe("supervising the connector", () => {
   async function crashAndRestart() {
     const fake = fakeCloudflared();
     fake.plan([{ ready: true }]);
-    const linked = await boot("connector-crash", {
+    const linked = await bootBare(serverProgram(), {
       MARFA_CLOUDFLARED: fake.path,
     });
     await linked.link();
     await linked.connector("connected");
     const [first] = await fake.waitForStarts(1);
-    await linked.server.restart({ signal: "SIGKILL", whileStopped: async () => { await gone(first!.pid); } });
+    await linked.restartAfterCrash(async () => {
+      await gone(first!.pid);
+    });
     const [, replacement] = await fake.waitForStarts(2);
     expect(isRunning(first!.pid)).toBe(false);
     await linked.connector("connected");
@@ -401,13 +448,32 @@ describe("supervising the connector", () => {
 
   it(
     "runs the connector again after each failure, waiting twice as long each time",
-    async () => {
+    async ({ signal }) => {
       const fake = fakeCloudflared();
       fake.plan([{ exit: { code: 1, afterMs: 20 } }]);
       const linked = await boot("connector-restart", {
         MARFA_CLOUDFLARED: fake.path,
       });
-      await linked.link();
+      await withStreamAtCursor(
+        linked.server.apiUrl,
+        await cloudEventKey(linked.server),
+        { signal },
+        async (stream) => {
+          await linked.link();
+          await collectUntil(
+            stream,
+            (events) =>
+              events.some(
+                (event) =>
+                  event.event === "cloud_link.changed" &&
+                  (event.data as any).cloud_link?.connector?.reason ===
+                    "never_connected",
+              ),
+            "the never_connected change",
+            signal,
+          );
+        },
+      );
       const starts = await fake.waitForStarts(4);
       const gaps = starts.slice(1).map((start, n) => start.at - starts[n]!.at);
       expect(gaps[0]).toBeGreaterThanOrEqual(950);
@@ -535,21 +601,7 @@ describe("what the connector reports", () => {
       const linked = await boot("connector-state", {
         MARFA_CLOUDFLARED: fake.path,
       });
-      const minted = await controlRequest(
-        linked.server.controlSocket,
-        "/keys",
-        {
-          method: "POST",
-          body: {
-            label: "connector state",
-            source: `connector-${randomUUID()}`,
-            permissions: ["config.manage"],
-            type_permissions: { "core.note": "read" },
-          },
-        },
-      );
-      expect(minted.status, JSON.stringify(minted.body)).toBe(201);
-      const reader = minted.body.key as string;
+      const reader = await cloudEventKey(linked.server);
       const writer = linked.server.workingKey;
       const states = (events: SseEvent[]) =>
         events
@@ -884,16 +936,22 @@ describe("when Marfa Cloud limits the request for a tunnel token", () => {
 it.each([
   ["z\u200Dw", true],
   ["two words", false],
-])("sends a usable origin socket for the database directory %s", async (label, fallback) => {
-  const linked = await boot(String(label));
-  const answer = await linked.call("POST", "/cloud/link", { sign_in_address: "keep" });
-  expect(answer.status).toBe(201);
-  const sent = linked.cloud.latest().originSocket;
-  expect(sent).not.toMatch(/\p{C}/u);
-  expect(sent.endsWith("/marfa-cloud.sock")).toBe(true);
-  expect(sent.includes(String(label))).toBe(!fallback);
-  expect(await healthAt(sent)).toBe(200);
-}, FRESH_SERVER_TIMEOUT_MS);
+])(
+  "sends a usable origin socket for the database directory %s",
+  async (label, fallback) => {
+    const linked = await boot(String(label));
+    const answer = await linked.call("POST", "/cloud/link", {
+      sign_in_address: "keep",
+    });
+    expect(answer.status).toBe(201);
+    const sent = linked.cloud.latest().originSocket;
+    expect(sent).not.toMatch(/\p{C}/u);
+    expect(sent.endsWith("/marfa-cloud.sock")).toBe(true);
+    expect(sent.includes(String(label))).toBe(!fallback);
+    expect(await healthAt(sent)).toBe(200);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
 
 type Headers = Record<string, string | string[]>;
 
@@ -1437,6 +1495,7 @@ describe("the tunnel listener", () => {
       const socket = tunnelOf(linked);
       const other = createServer((_, response) => response.end("other"));
       await linked.server.restart(async () => {
+        clearOrigin(linked.server);
         await new Promise<void>((resolve, reject) => {
           other.once("error", reject);
           other.listen(socket, resolve);
@@ -1453,6 +1512,9 @@ describe("the tunnel listener", () => {
         expect(failed.connector.since).toEqual(expect.any(String));
         // Not run: it would carry the instance's traffic to the other program.
         expect(fake.starts()).toHaveLength(1);
+        expect(
+          linked.cloud.requests.some((r) => r.path === "/link/token"),
+        ).toBe(false);
       } finally {
         await new Promise((resolve) => other.close(resolve));
       }
@@ -1477,14 +1539,9 @@ describe("the tunnel listener", () => {
       await linked.connector("connected");
       const tunnel = tunnelOf(linked);
       expect(await healthAt(tunnel)).toBe(200);
-      linked.cloud.failNextTokenRead();
+      linked.cloud.originReplies(429, 503, "missing_echo", "wrong_echo");
       await linked.server.restart(() => {
-        const db = new DatabaseSync(linked.server.sqlitePath);
-        try {
-          db.prepare("UPDATE cloud_link SET origin_socket = NULL").run();
-        } finally {
-          db.close();
-        }
+        clearOrigin(linked.server);
       });
       const failed = await linked.until(
         "the connector to be failed with origin_unconfirmed",
@@ -1494,9 +1551,22 @@ describe("the tunnel listener", () => {
           s.connector.reason === "origin_unconfirmed",
       );
       expect(failed.connector.since).toEqual(expect.any(String));
+      await linked.cloud.waitFor("/link/token", 4);
       expect(fake.starts()).toHaveLength(1);
-      await linked.server.restart();
       await fake.waitForStarts(2);
+      const requests = linked.cloud.requests.filter(
+        ({ path }) => path === "/link/token",
+      );
+      expect(requests).toHaveLength(5);
+      expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(1950);
+      expect(requests[2]!.at - requests[1]!.at).toBeGreaterThanOrEqual(1950);
+      expect(
+        requests.every(
+          (r) =>
+            r.body.origin_socket === tunnel &&
+            r.authorization === requests[0]!.authorization,
+        ),
+      ).toBe(true);
       await linked.connector("connected");
       expect(await healthAt(tunnelOf(linked))).toBe(200);
     },

@@ -768,7 +768,7 @@ When the answer to the request for the link's tunnel token is a `401` with any o
 
 ### `cloud/caller-address-tunnel`
 
-When a request reaches the tunnel listener from a loopback peer, the server MUST read the caller's address from its `CF-Connecting-IP` header, whatever the trusted proxy settings say.
+When a request reaches the private Unix tunnel socket, the server MUST read the caller's address from its `CF-Connecting-IP` header, whatever the trusted proxy settings say.
 
 **Reason:** the connector runs on the instance's machine and writes the address of the caller it carries into that header. The trusted proxy settings describe the routes to the public listener.
 
@@ -798,7 +798,7 @@ When a link ends, the server MUST keep reading a caller's address from the `CF-C
 
 When requests reach the tunnel listener, the server MUST count the sign-in attempts and the other limits of each caller against the address in `CF-Connecting-IP` and not against loopback.
 
-**Reason:** every caller then shares the loopback address, so one stranger's wrong passwords would lock the owner out.
+**Reason:** counting all tunnel requests together would let one caller exhaust another caller's sign-in attempts.
 
 **Tests:** `compliance/cloud-connector.test.ts › counts a stranger's wrong passwords through the tunnel against the stranger's address, not loopback`.
 

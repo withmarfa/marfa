@@ -74,6 +74,7 @@ export interface FakeCloud {
   answerNextUse(status: number, code: string): void;
   failCancels(): void;
   failNextTokenRead(): void;
+  originReplies(...replies: OriginReply[]): void;
   /** Answers each `POST /link/unlink` once `ms` milliseconds have passed. */
   unlinkAfter(ms: number): void;
   /** Gives the latest link a new tunnel token and returns it. */
@@ -86,6 +87,8 @@ export interface FakeCloud {
   answers(credential: string): number;
   close(): Promise<void>;
 }
+
+type OriginReply = 429 | 503 | "missing_echo" | "wrong_echo";
 
 export interface Recorded {
   method: string;
@@ -167,6 +170,7 @@ export async function fakeCloud(
   let loseApproved = false;
   let cancelsFail = false;
   let tokenReadFails = false;
+  const originReplies: OriginReply[] = [];
   let unlinkDelayMs = 0;
   const windows = new Map<string, { from: number; count: number }>();
   let nextUse: { status: number; code: string } | null = null;
@@ -425,6 +429,22 @@ export async function fakeCloud(
       }
       link.used = true;
       if (typeof request.body?.origin_socket === "string") {
+        const reply = originReplies.shift();
+        if (typeof reply === "number") {
+          return error(response, reply, "unavailable", "Try again shortly.", {
+            "retry-after": "2",
+          });
+        }
+        if (reply) {
+          const origin =
+            reply === "wrong_echo"
+              ? { origin_socket: "/wrong/marfa-cloud.sock" }
+              : {};
+          return json(response, 200, {
+            tunnel_token: "unconfirmed-token",
+            ...origin,
+          });
+        }
         link.originSocket = request.body.origin_socket;
         return json(response, 200, {
           tunnel_token: link.tunnelToken,
@@ -556,6 +576,9 @@ export async function fakeCloud(
     forget: () => control.forget!(null),
     answerNextUse: (status, code) => control.answer_next_use!({ status, code }),
     failCancels: () => control.fail_cancels!(null),
+    originReplies: (...replies) => {
+      originReplies.push(...replies);
+    },
     failNextTokenRead: () => control.fail_token_read!(null),
     unlinkAfter: (ms) => control.unlink_after!({ ms }),
     rotateToken: () => {

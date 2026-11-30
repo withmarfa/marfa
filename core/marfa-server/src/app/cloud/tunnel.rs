@@ -56,8 +56,10 @@ fn supported(path: &std::path::Path, control: &std::path::Path) -> bool {
         && crate::control_socket::check_path(path).is_ok()
         && path.to_str().is_some_and(|s| {
             // Printable ASCII is accepted by every Worker Unicode version.
-            s.is_ascii() && !s.chars()
-                .any(|c| c.is_control() || matches!(c, '%' | '?' | '#' | '\\'))
+            s.is_ascii()
+                && !s
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '%' | '?' | '#' | '\\'))
         })
 }
 

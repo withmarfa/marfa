@@ -244,8 +244,6 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
             Ok(token) => {
                 let tried = if std::mem::take(&mut asking) {
                     Ended::Refused
-                } else if !app.cloud.tunnel.open(app, None) {
-                    Ended::SocketUnavailable
                 } else {
                     attempt(
                         app,
@@ -356,6 +354,9 @@ async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<Secret, Ended> {
     }
     .filter(|link| link.link_id == link_id && link.state == State::Linked)
     .ok_or(Ended::Token)?;
+    if !app.cloud.tunnel.open(app, None) {
+        return Err(Ended::SocketUnavailable);
+    }
     let path = super::tunnel::path(app).map_err(|_| Ended::SocketUnavailable)?;
     let path = path.to_str().ok_or(Ended::SocketUnavailable)?;
     if link.origin_socket.as_deref() != Some(path) {
