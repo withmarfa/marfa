@@ -1992,7 +1992,7 @@ When a caller withdraws a create of an item and the withdraw's read finds that i
 
 ### `queue-and-verdicts/withdraw-landed-create-keeps-copy`
 
-When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST go on holding each item and edge that a write waiting for the create makes, as that write draws it.
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST go on holding each item and edge that a write waiting for the create makes, as that write makes it.
 
 **Reason:** the waiting writes stay queued as they were (`queue-and-verdicts/withdraw-landed-create`) and no send of them has been read, so the server holding none of what they make says only that they have not gone yet.
 
