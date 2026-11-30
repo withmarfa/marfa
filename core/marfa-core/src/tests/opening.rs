@@ -146,3 +146,100 @@ fn an_origin_only_copy_opens_offline_but_refuses_to_send_to_another_origin() {
         })
     );
 }
+
+#[test]
+fn an_open_that_cannot_record_its_writer_origin_fails_and_queues_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let earlier = "http://earlier.test:8600";
+    let later = "http://later.test:8600";
+    let kept = {
+        let core = Core::open(&path, unreachable_server(earlier)).unwrap();
+        let queued = core.create_item(&crate::stop_tests::note(None)).unwrap();
+        let conn = core.conn().unwrap();
+        assert_eq!(
+            store::meta_get(&conn, store::META_WRITER_ORIGIN)
+                .unwrap()
+                .as_deref(),
+            Some(earlier)
+        );
+        let origin: Option<String> = conn
+            .query_row(
+                "SELECT made_for_origin FROM queue WHERE id = ?1",
+                [&queued.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(origin.as_deref(), Some(earlier));
+        queued.id
+    };
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        // Delete stays possible, so a failed stamp that then clears the key is seen.
+        conn.execute_batch(
+            "CREATE TRIGGER no_writer_origin_insert BEFORE INSERT ON meta
+               WHEN NEW.key = 'writer_origin'
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+             CREATE TRIGGER no_writer_origin_update BEFORE UPDATE ON meta
+               WHEN NEW.key = 'writer_origin'
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+        )
+        .unwrap();
+    }
+    let failed = Core::open(&path, unreachable_server(later));
+    let Err(error) = failed else {
+        panic!("an open that could not record its origin succeeded");
+    };
+    assert!(
+        error.to_string().contains("database or disk is full"),
+        "{error}"
+    );
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(
+            store::meta_get(&conn, store::META_WRITER_ORIGIN)
+                .unwrap()
+                .as_deref(),
+            Some(earlier),
+            "a failed stamp forgot the origin the store recorded"
+        );
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM queue ORDER BY queued_seq")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, vec![kept.clone()], "the failed open accepted a write");
+        conn.execute_batch(
+            "DROP TRIGGER no_writer_origin_insert;
+             DROP TRIGGER no_writer_origin_update;",
+        )
+        .unwrap();
+    }
+    let core = Core::open(&path, unreachable_server(later)).unwrap();
+    let queued = core.create_item(&crate::stop_tests::note(None)).unwrap();
+    let conn = core.conn().unwrap();
+    assert_eq!(
+        store::meta_get(&conn, store::META_WRITER_ORIGIN)
+            .unwrap()
+            .as_deref(),
+        Some(later)
+    );
+    let origin: Option<String> = conn
+        .query_row(
+            "SELECT made_for_origin FROM queue WHERE id = ?1",
+            [&queued.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(origin.as_deref(), Some(later));
+    let earlier_origin: Option<String> = conn
+        .query_row(
+            "SELECT made_for_origin FROM queue WHERE id = ?1",
+            [&kept],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(earlier_origin.as_deref(), Some(earlier));
+}

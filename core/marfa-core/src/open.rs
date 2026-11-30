@@ -523,22 +523,15 @@ impl Core {
     }
 }
 
-/// Records the origin the writer is opened to reach, which each write takes
-/// as it is queued (`device/queue-other-origin-held`). A store that cannot
-/// take it, such as one on a full disk, still opens, with the record removed
-/// where it can be, so it never names an origin the writer was not opened for.
+/// The open fails when this cannot be recorded (`device/writer-origin-unrecorded`).
 fn keep_writer_origin(conn: &Connection, origin: Option<&str>) -> Result<()> {
     if store::meta_get(conn, store::META_WRITER_ORIGIN)?.as_deref() == origin {
         return Ok(());
     }
-    let kept = match origin {
+    match origin {
         Some(origin) => store::meta_set(conn, store::META_WRITER_ORIGIN, origin),
         None => store::meta_delete(conn, store::META_WRITER_ORIGIN),
-    };
-    if kept.is_err() {
-        let _ = store::meta_delete(conn, store::META_WRITER_ORIGIN);
     }
-    Ok(())
 }
 
 enum Unsent {
