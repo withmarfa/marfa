@@ -388,6 +388,14 @@ When a device hydrates a copy that names no instance, a device MUST give every q
 
 **Tests:** `device/binding-origin-held.test.ts › holds a write made before any hydration for another origin once the copy is first built from the one it now reaches`.
 
+### `device/writer-origin-unrecorded`
+
+If a device opens a store as the writer to reach an origin and cannot record that origin, then a device MUST fail that open, accepting no queue insert on it.
+
+**Reason:** a write queued before the copy names an instance is kept for the origin the writer was opened to reach (`device/queue-other-origin-held`). One queued with no origin is given to the instance the next hydration builds the copy from, which is what an open that continued without a recorded origin would do.
+
+**Tests:** `device/writer-origin-unrecorded.test.ts › refuses to open as the writer when it cannot record the origin, and accepts no queued write on that open`.
+
 ### `device/late-answer`
 
 If an answer to a request made under a copy arrives after a hydration has begun replacing that copy, then a device MUST NOT let the answer expire or change the new copy.
