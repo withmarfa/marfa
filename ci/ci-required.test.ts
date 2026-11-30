@@ -2358,8 +2358,10 @@ describe("the command line on a Mac", () => {
 describe("the classifier as CI runs it", () => {
   const script = resolve(ROOT, "scripts/ci-required.ts");
   const directory = mkdtempSync(join(tmpdir(), "marfa-ci-paths-"));
-  // Stands in for `gh` on PATH: it records each call and prints `response`,
-  // or fails when there is none.
+  // Stands in for `gh` on PATH: it records each call, then prints what the
+  // first entry of `routes` whose key starts the request's path says (or
+  // fails for one that says `null`), and otherwise prints `response`, or
+  // fails when there is none.
   const fake = mkdtempSync(join(tmpdir(), "marfa-ci-gh-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim();
@@ -2439,7 +2441,26 @@ describe("the classifier as CI runs it", () => {
     commit("classifier", { "scripts/ci-required.ts": "// classifier\n" });
     writeFileSync(
       join(fake, "gh"),
-      '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$(dirname "$0")/calls"\ncat "$(dirname "$0")/response"\n',
+      `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = __dirname;
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(dir, "calls"), args.join(" ") + "\\n");
+const file = (name) => path.join(dir, name);
+const target = args[1] ?? "";
+if (fs.existsSync(file("routes"))) {
+  const routes = JSON.parse(fs.readFileSync(file("routes"), "utf8"));
+  const key = Object.keys(routes).find((k) => target.startsWith(k));
+  if (key !== undefined) {
+    if (routes[key] === null) process.exit(1);
+    process.stdout.write(JSON.stringify(routes[key]));
+    process.exit(0);
+  }
+}
+if (!fs.existsSync(file("response"))) process.exit(1);
+process.stdout.write(fs.readFileSync(file("response")));
+`,
       { mode: 0o755 },
     );
   });
@@ -2835,10 +2856,13 @@ describe("the classifier as CI runs it", () => {
       options: {
         forced?: boolean;
         env?: Record<string, string | undefined>;
+        /** What `gh` answers by the start of the request's path; `null` fails. */
+        routes?: Record<string, unknown>;
       } = {},
     ): { output: Record<string, string>; calls: string[] } {
       rmSync(join(fake, "calls"), { force: true });
       rmSync(join(fake, "response"), { force: true });
+      rmSync(join(fake, "routes"), { force: true });
       if (runs !== undefined) {
         writeFileSync(
           join(fake, "response"),
@@ -2846,6 +2870,9 @@ describe("the classifier as CI runs it", () => {
             ? runs
             : JSON.stringify({ total_count: runs.length, workflow_runs: runs }),
         );
+      }
+      if (options.routes !== undefined) {
+        writeFileSync(join(fake, "routes"), JSON.stringify(options.routes));
       }
       const output = run(
         "push",
@@ -2921,11 +2948,9 @@ describe("the classifier as CI runs it", () => {
     });
 
     it.each<[string, string, string]>([
-      ["code", "docs", "server"],
-      ["a workflow", "instructions", "workflow"],
       ["a path no rule names", "workflow", "unknown"],
-      ["code renamed into documentation only Prettier reads", "moved", "noted"],
-      ["a file renamed out of an agent folder into code", "helper", "moved"],
+      ["the classifier", "syncFixture", "classifier"],
+      ["a lockfile a Mac builds from", "rules", "lock"],
       ["nothing", "docs", "docs"],
     ])(
       "runs every job, and never asks, when the push changes %s",
@@ -2939,6 +2964,21 @@ describe("the classifier as CI runs it", () => {
       },
     );
 
+    it.each<[string, string, string]>([
+      ["code", "docs", "server"],
+      ["a workflow", "instructions", "workflow"],
+      ["code renamed into documentation only Prettier reads", "moved", "noted"],
+      ["a file renamed out of an agent folder into code", "helper", "moved"],
+    ])(
+      "runs every job when the push changes %s and no earlier run vouches for the macOS job",
+      (_, from, to) => {
+        const before = commits[from] ?? "";
+        expect(
+          pushed(before, commits[to] ?? "", [green(before)]).output,
+        ).toEqual(every("true"));
+      },
+    );
+
     it("runs every job on a first or forced push, or a malformed one", () => {
       const before = commits.rename ?? "";
       const after = commits.instructions ?? "";
@@ -2949,6 +2989,392 @@ describe("the classifier as CI runs it", () => {
       );
       expect(pushed("invalid", after, runs).output).toEqual(every("true"));
       expect(pushed("a".repeat(40), after, runs).output).toEqual(every("true"));
+    });
+
+    describe("Core checks, which an earlier pass can vouch for", () => {
+      const REPO = "repos/example/marfa/actions";
+      const LIST = `${REPO}/workflows/ci.yml/runs?branch=main&exclude_pull_requests=true&per_page=100`;
+      const at = (minute: number) =>
+        `2026-11-30T10:${String(minute).padStart(2, "0")}:00Z`;
+
+      interface Result {
+        name?: string;
+        status?: string;
+        conclusion: string | null;
+        minute: number;
+      }
+      interface Ran {
+        /** The commit the run is for. */
+        sha: string;
+        id: number;
+        event?: string;
+        branch?: string | null;
+        /** Whether the whole run is over. */
+        running?: boolean;
+        jobs: Result[];
+      }
+      const passed = (minute: number): Result => ({
+        conclusion: "success",
+        minute,
+      });
+      const failed = (minute: number): Result => ({
+        conclusion: "failure",
+        minute,
+      });
+      const ran = (sha: string, id: number, ...jobs: Result[]): Ran => ({
+        sha,
+        id,
+        jobs,
+      });
+
+      /** The answers `gh` gives for runs of this workflow and their jobs. */
+      function world(list: Ran[]): Record<string, unknown> {
+        const routes: Record<string, unknown> = {
+          [LIST]: {
+            workflow_runs: list.map((entry) => ({
+              id: entry.id,
+              event: entry.event ?? "push",
+              head_branch: entry.branch === undefined ? "main" : entry.branch,
+              head_sha: entry.sha,
+              status: entry.running === true ? "in_progress" : "completed",
+              conclusion: entry.running === true ? null : "success",
+            })),
+          },
+        };
+        for (const entry of list) {
+          const jobs = entry.jobs.map((job) => ({
+            name: job.name ?? "Core checks",
+            status: job.status ?? "completed",
+            conclusion: job.conclusion,
+            completed_at: job.status === "in_progress" ? null : at(job.minute),
+          }));
+          const pages = Math.max(1, Math.ceil(jobs.length / 100));
+          for (let page = 1; page <= pages; page++) {
+            routes[
+              `${REPO}/runs/${String(entry.id)}/jobs?filter=all&per_page=100&page=${String(page)}`
+            ] = {
+              total_count: jobs.length,
+              jobs: jobs.slice((page - 1) * 100, page * 100),
+            };
+          }
+        }
+        return routes;
+      }
+
+      const c = (name: string) => commits[name] ?? "";
+      /** `Core checks` is the one job that is left out. */
+      const leftOut = { ...every("true"), "core-checks": "false" };
+      const everyJob = every("true");
+      const push = (
+        before: string,
+        after: string,
+        list: Ran[] | Record<string, unknown>,
+        options: { forced?: boolean } = {},
+      ) =>
+        pushed(before, after, undefined, {
+          ...options,
+          routes: Array.isArray(list) ? world(list) : list,
+        });
+
+      it("leaves out only Core checks when it passed on the commit before and nothing since reaches a Mac", () => {
+        const { output, calls } = push(c("serverRs"), c("rules"), [
+          ran(c("serverRs"), 1, passed(1)),
+        ]);
+        expect(output).toEqual(leftOut);
+        expect(calls).toEqual([
+          LIST.replace(/^/, "api "),
+          `api ${REPO}/runs/1/jobs?filter=all&per_page=100&page=1`,
+        ]);
+      });
+
+      it("passes over commits with no result, up to the commit that has one, and judges every path since", () => {
+        // `cliFixture` is the commit before, and it has no run: a newer push
+        // replaced its waiting run.
+        const list = [ran(c("lock"), 1, passed(1))];
+        expect(push(c("cliFixture"), c("deviceFixture"), list).output).toEqual(
+          leftOut,
+        );
+        // `lock` changed a Cargo.lock, which a Mac builds from, so a pass on the
+        // commit before it covers nothing that follows.
+        expect(
+          push(c("lock"), c("cliFixture"), [ran(c("rules"), 1, passed(1))])
+            .output,
+        ).toEqual(everyJob);
+        // The push alone reaches no Mac job, but a commit between the pass and
+        // this push did: `cli` changed the command line.
+        expect(
+          push(c("serverRs"), c("rules"), [ran(c("core"), 1, passed(1))])
+            .output,
+        ).toEqual(everyJob);
+      });
+
+      it.each<[string, Result]>([
+        ["skipped", { conclusion: "skipped", minute: 2 }],
+        ["canceled", { conclusion: "cancelled", minute: 2 }],
+        [
+          "still running",
+          { conclusion: null, status: "in_progress", minute: 2 },
+        ],
+        ["queued", { conclusion: null, status: "queued", minute: 2 }],
+        [
+          "named for the Linux job",
+          { ...passed(2), name: "Core checks (Linux)" },
+        ],
+        ["a job of another name", { ...passed(2), name: "Core" }],
+      ])(
+        "passes over a result that is %s, to the pass before it",
+        (_, result) => {
+          const list = [
+            ran(c("deviceFixture"), 2, result),
+            ran(c("lock"), 1, passed(1)),
+          ];
+          expect(
+            push(c("deviceFixture"), c("correctnessFixture"), list).output,
+          ).toEqual(leftOut);
+          // The witness: the same result as a pass is what leaves it out, and
+          // with no pass behind it the job runs.
+          expect(
+            push(c("deviceFixture"), c("correctnessFixture"), [
+              list[0] ?? ran("", 0),
+            ]).output,
+          ).toEqual(everyJob);
+        },
+      );
+
+      it("runs the job when the nearest result is a failure, though an older run passed", () => {
+        const list = [
+          ran(c("cliFixture"), 2, failed(2)),
+          ran(c("lock"), 1, passed(1)),
+        ];
+        expect(push(c("cliFixture"), c("deviceFixture"), list).output).toEqual(
+          everyJob,
+        );
+        // The witness: without the failure the same push leaves it out.
+        expect(
+          push(c("cliFixture"), c("deviceFixture"), [list[1] ?? ran("", 0)])
+            .output,
+        ).toEqual(leftOut);
+      });
+
+      it("counts every attempt: a failure runs the job unless a later success on that commit replaces it", () => {
+        const before = c("serverRs");
+        const after = c("rules");
+        // A rerun of the failed job passed.
+        expect(
+          push(before, after, [ran(before, 1, failed(1), passed(2))]).output,
+        ).toEqual(leftOut);
+        // A rerun that failed after a pass.
+        expect(
+          push(before, after, [ran(before, 1, passed(1), failed(2))]).output,
+        ).toEqual(everyJob);
+        // The failure of the nightly after a push's pass, and the other way.
+        expect(
+          push(before, after, [
+            ran(before, 1, passed(1)),
+            { ...ran(before, 2, failed(3)), event: "schedule" },
+          ]).output,
+        ).toEqual(everyJob);
+        expect(
+          push(before, after, [
+            ran(before, 1, failed(1)),
+            { ...ran(before, 2, passed(3)), event: "schedule" },
+          ]).output,
+        ).toEqual(leftOut);
+        // A failure and a pass at one moment: the pass does not replace it.
+        expect(
+          push(before, after, [ran(before, 1, failed(1), passed(1))]).output,
+        ).toEqual(everyJob);
+      });
+
+      it.each<[string, Partial<Ran>]>([
+        ["a push", {}],
+        ["the nightly", { event: "schedule" }],
+        ["a dispatch on main", { event: "workflow_dispatch" }],
+      ])("takes a pass from %s", (_, extra) => {
+        expect(
+          push(c("serverRs"), c("rules"), [
+            { ...ran(c("serverRs"), 1, passed(1)), ...extra },
+          ]).output,
+        ).toEqual(leftOut);
+      });
+
+      it("takes a finished Core checks from a run that is still going, and not one that has not finished", () => {
+        const before = c("serverRs");
+        expect(
+          push(before, c("rules"), [
+            { ...ran(before, 1, passed(1)), running: true },
+          ]).output,
+        ).toEqual(leftOut);
+        expect(
+          push(before, c("rules"), [
+            {
+              ...ran(before, 1, {
+                conclusion: null,
+                status: "in_progress",
+                minute: 1,
+              }),
+              running: true,
+            },
+          ]).output,
+        ).toEqual(everyJob);
+      });
+
+      it.each<[string, Partial<Ran>]>([
+        ["a pull request's run", { event: "pull_request" }],
+        ["a run of another branch", { branch: "next" }],
+        ["a run with no branch", { branch: null }],
+        [
+          "a dispatch of another branch",
+          { event: "workflow_dispatch", branch: "next" },
+        ],
+      ])("never takes a pass from %s", (_, extra) => {
+        expect(
+          push(c("serverRs"), c("rules"), [
+            { ...ran(c("serverRs"), 1, passed(1)), ...extra },
+          ]).output,
+        ).toEqual(everyJob);
+      });
+
+      it("runs the job when the only pass is on a commit that is not an ancestor", () => {
+        // `lock` follows this push's commit before, and an unknown commit is
+        // no ancestor of anything.
+        for (const sha of [c("lock"), "f".repeat(40)]) {
+          expect(
+            push(c("serverRs"), c("rules"), [ran(sha, 1, passed(1))]).output,
+          ).toEqual(everyJob);
+        }
+      });
+
+      it("runs the job when nothing is found", () => {
+        expect(push(c("serverRs"), c("rules"), []).output).toEqual(everyJob);
+        expect(
+          push(c("serverRs"), c("rules"), [ran(c("serverRs"), 1)]).output,
+        ).toEqual(everyJob);
+      });
+
+      it("reads every page of a run's jobs", () => {
+        const filler = (index: number): Result => ({
+          name: `Job ${String(index)}`,
+          conclusion: "success",
+          minute: 1,
+        });
+        const jobs = [
+          ...Array.from({ length: 120 }, (_, index) => filler(index)),
+          passed(1),
+        ];
+        const { output, calls } = push(c("serverRs"), c("rules"), [
+          ran(c("serverRs"), 1, ...jobs),
+        ]);
+        expect(output).toEqual(leftOut);
+        expect(calls.at(-1)).toBe(
+          `api ${REPO}/runs/1/jobs?filter=all&per_page=100&page=2`,
+        );
+        // Too many pages is a doubt, not a pass.
+        const huge = Array.from({ length: 600 }, (_, index) => filler(index));
+        expect(
+          push(c("serverRs"), c("rules"), [
+            ran(c("serverRs"), 1, ...huge, passed(1)),
+          ]).output,
+        ).toEqual(everyJob);
+      });
+
+      it("reads a bounded number of runs", () => {
+        const many = Array.from({ length: 7 }, (_, index) =>
+          ran(c("serverRs"), index + 1, { conclusion: "skipped", minute: 1 }),
+        );
+        const { output, calls } = push(c("serverRs"), c("rules"), [
+          ...many,
+          ran(c("serverRs"), 99, passed(1)),
+        ]);
+        expect(output).toEqual(everyJob);
+        expect(calls.length).toBeLessThanOrEqual(1 + 6);
+      });
+
+      it.each<
+        [string, (routes: Record<string, unknown>) => Record<string, unknown>]
+      >([
+        [
+          "the list of runs cannot be read",
+          (routes) => ({ ...routes, [LIST]: null }),
+        ],
+        [
+          "the jobs of a run cannot be read",
+          (routes) => ({
+            ...routes,
+            [`${REPO}/runs/1/jobs?filter=all&per_page=100&page=1`]: null,
+          }),
+        ],
+        [
+          "the list is not a list of runs",
+          (routes) => ({ ...routes, [LIST]: {} }),
+        ],
+        [
+          "the jobs are not a list",
+          (routes) => ({
+            ...routes,
+            [`${REPO}/runs/1/jobs?filter=all&per_page=100&page=1`]: {
+              total_count: 1,
+            },
+          }),
+        ],
+      ])(
+        "runs the job, and the classifier still answers, when %s",
+        (_, break_) => {
+          const routes = break_(world([ran(c("serverRs"), 1, passed(1))]));
+          expect(push(c("serverRs"), c("rules"), routes).output).toEqual(
+            everyJob,
+          );
+          // Without the break, the same push leaves it out.
+          expect(
+            push(
+              c("serverRs"),
+              c("rules"),
+              world([ran(c("serverRs"), 1, passed(1))]),
+            ).output,
+          ).toEqual(leftOut);
+        },
+      );
+
+      it("runs the job when the run's workflow or repository is unknown", () => {
+        for (const env of [
+          { GITHUB_WORKFLOW_REF: undefined },
+          { GITHUB_REPOSITORY: undefined },
+        ]) {
+          expect(
+            pushed(c("serverRs"), c("rules"), undefined, {
+              env,
+              routes: world([ran(c("serverRs"), 1, passed(1))]),
+            }).output,
+          ).toEqual(everyJob);
+        }
+      });
+
+      it("runs every job, and never asks, for a forced or a first push", () => {
+        const list = [ran(c("serverRs"), 1, passed(1))];
+        const forced = push(c("serverRs"), c("rules"), list, { forced: true });
+        expect(forced.output).toEqual(everyJob);
+        expect(forced.calls).toEqual([]);
+        expect(push("0".repeat(40), c("rules"), list).calls).toEqual([]);
+      });
+
+      it("does not ask when the push itself reaches the Mac job", () => {
+        const { output, calls } = push(c("rules"), c("lock"), [
+          ran(c("rules"), 1, passed(1)),
+        ]);
+        expect(output).toEqual(everyJob);
+        expect(calls).toEqual([]);
+      });
+
+      it("keeps the documentation-only answer, which needs the whole run to have passed", () => {
+        const before = c("rename");
+        const { output } = pushed(before, c("instructions"), [green(before)]);
+        expect(output).toEqual(skipped);
+        // The Core checks pass of an older commit does not stand in for it.
+        expect(
+          push(before, c("instructions"), [ran(c("docs"), 1, passed(1))])
+            .output,
+        ).toEqual(everyJob);
+      });
     });
   });
 });

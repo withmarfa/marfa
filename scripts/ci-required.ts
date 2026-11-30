@@ -12,9 +12,10 @@
  *
  * A push to `main` runs every job too, unless `forPush` finds that it
  * changes only what no job but the format check reads and that this
- * workflow passed on the commit before it. `release.yml` releases a commit
- * only once `ci.yml` passed on it, so a skipped run may pass only when the
- * code it vouches for is code that passed.
+ * workflow passed on the commit before it, or that an earlier `Core checks`
+ * passed and nothing since reaches the macOS job, which it alone leaves out.
+ * `release.yml` releases a commit only once `ci.yml` passed on it, so a
+ * skipped run may pass only when the code it vouches for is code that passed.
  *
  * A draft pull request runs only the quick jobs, `DRAFT_JOBS`, and `full`
  * says whether the rest runs: it is `false` only for a draft. Marking the
@@ -193,9 +194,10 @@ const FIXTURES: readonly Job[] = ["workspace", ...CONTRACT];
  * The jobs that run on macOS for a pull request: the core's checks and its
  * live checks. Linux builds, lints and tests the same Rust, so a pull request
  * runs these only for a path that has a macOS-only part (`RULES` names them);
- * a push to `main`, the nightly and a dispatch run `core-checks` whatever
- * changed, and `core.yml`, not this workflow, runs the live checks for a push
- * to `main` and every night.
+ * the nightly and a dispatch run `core-checks` whatever changed, a push to
+ * `main` does unless `forPush` finds an earlier pass that covers it, and
+ * `core.yml`, not this workflow, runs the live checks for a push to `main`
+ * and every night.
  */
 const MACOS: readonly Job[] = ["core-checks", "core"];
 
@@ -1008,13 +1010,31 @@ interface PushEvent {
 }
 
 interface WorkflowRun {
+  id?: number;
   event: string;
   head_branch: string | null;
   head_sha: string;
   conclusion: string | null;
 }
 
+interface JobResult {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  completed_at: string | null;
+}
+
 const COMMIT = /^[a-f0-9]{40}$/;
+
+/** The job `forPush` may leave out, as `ci.yml` names it. */
+const MACOS_JOB = "Core checks";
+
+/** How many ancestors of the commit before a push `coveringCommit` reads. */
+const LOOKBACK_COMMITS = 60;
+
+/** How many runs' jobs it reads, and how many pages of one run's jobs. */
+const MAX_RUN_READS = 6;
+const MAX_JOB_PAGES = 5;
 
 function readEvent(): unknown {
   return JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
@@ -1038,11 +1058,8 @@ function changedPaths(from: string, to: string, range: "..." | ".."): string[] {
     .filter(Boolean);
 }
 
-/**
- * Whether this workflow passed on a commit in a run `release.yml` accepts: a
- * push to `main` or a dispatch, never a pull request's head.
- */
-function passed(commit: string): boolean {
+/** This workflow's file name and repository, read from the environment. */
+function whereAmI(): { workflow: string; repository: string } {
   const workflow = /\.github\/workflows\/([^/@]+)@/.exec(
     process.env.GITHUB_WORKFLOW_REF ?? "",
   )?.[1];
@@ -1050,15 +1067,26 @@ function passed(commit: string): boolean {
   if (workflow === undefined || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     throw new Error("Missing workflow or repository");
   }
-  const { workflow_runs: runs } = JSON.parse(
-    execFileSync(
-      "gh",
-      [
-        "api",
-        `repos/${repository}/actions/workflows/${workflow}/runs?head_sha=${commit}&status=success&per_page=100`,
-      ],
-      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-    ),
+  return { workflow, repository };
+}
+
+function api(path: string): unknown {
+  return JSON.parse(
+    execFileSync("gh", ["api", path], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    }),
+  );
+}
+
+/**
+ * Whether this workflow passed on a commit in a run `release.yml` accepts: a
+ * push to `main` or a dispatch, never a pull request's head.
+ */
+function passed(commit: string): boolean {
+  const { workflow, repository } = whereAmI();
+  const { workflow_runs: runs } = api(
+    `repos/${repository}/actions/workflows/${workflow}/runs?head_sha=${commit}&status=success&per_page=100`,
   ) as { workflow_runs: WorkflowRun[] };
   return runs.some(
     (run) =>
@@ -1070,12 +1098,154 @@ function passed(commit: string): boolean {
 }
 
 /**
- * A push's answer. A run that skips is green only when the run before it
- * was, and that one either ran every job or skipped on these same terms, so
- * a chain of skipped runs always ends at a run of every job on code no
- * commit since has changed. Every job runs for a first or forced push, for
- * a change that reaches any job but the format check, and when this
- * workflow failed, is still running or never ran on the commit before.
+ * What the `Core checks` jobs of one commit's runs say, every attempt of
+ * every run counted: `success` when at least one finished as a success and
+ * each failure has a later success after it, `failure` when a failure has
+ * none, and `none` when no job finished as either (skipped, canceled, still
+ * waiting or never there). A time that is missing replaces nothing.
+ */
+export function macosVerdict(
+  jobs: readonly JobResult[],
+): "success" | "failure" | "none" {
+  const done = jobs.filter(
+    (job) =>
+      job.name === MACOS_JOB &&
+      job.status === "completed" &&
+      (job.conclusion === "success" || job.conclusion === "failure"),
+  );
+  const successes = done.filter((job) => job.conclusion === "success");
+  const failures = done.filter((job) => job.conclusion === "failure");
+  if (failures.length === 0) return successes.length === 0 ? "none" : "success";
+  const replaced = failures.every((failure) =>
+    successes.some(
+      (success) =>
+        failure.completed_at !== null &&
+        success.completed_at !== null &&
+        success.completed_at > failure.completed_at,
+    ),
+  );
+  return replaced ? "success" : "failure";
+}
+
+/** Every job of one run, all attempts, however many pages. */
+function jobsOf(repository: string, run: number): JobResult[] {
+  const jobs: JobResult[] = [];
+  for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+    const body = api(
+      `repos/${repository}/actions/runs/${String(run)}/jobs?filter=all&per_page=100&page=${String(page)}`,
+    ) as { total_count: number; jobs: JobResult[] };
+    if (!Array.isArray(body.jobs) || typeof body.total_count !== "number") {
+      throw new Error("Unreadable jobs");
+    }
+    jobs.push(...body.jobs);
+    if (jobs.length >= body.total_count) return jobs;
+    if (body.jobs.length === 0) break;
+  }
+  throw new Error("Too many jobs to read");
+}
+
+/**
+ * The nearest commit at or before `from` whose `Core checks` finished in a
+ * run of this workflow on `main` (a push, the nightly or a dispatch), when
+ * that result is a success. Commits with no result, and results that are
+ * skipped, canceled or unfinished, are passed over, because the paths that
+ * changed since are what `forPush` judges. A failure ends the search with
+ * nothing. It throws for any doubt: a call that fails, an answer it cannot
+ * read, or more runs than it will read.
+ */
+function coveringCommit(from: string): string | undefined {
+  const { workflow, repository } = whereAmI();
+  const body = api(
+    `repos/${repository}/actions/workflows/${workflow}/runs?branch=main&exclude_pull_requests=true&per_page=100`,
+  ) as { workflow_runs: WorkflowRun[] };
+  if (!Array.isArray(body.workflow_runs)) throw new Error("Unreadable runs");
+  const byCommit = new Map<string, number[]>();
+  for (const run of body.workflow_runs) {
+    if (
+      run.head_branch !== "main" ||
+      !["push", "schedule", "workflow_dispatch"].includes(run.event) ||
+      typeof run.id !== "number"
+    ) {
+      continue;
+    }
+    byCommit.set(run.head_sha, [...(byCommit.get(run.head_sha) ?? []), run.id]);
+  }
+  const ancestors = execFileSync(
+    "git",
+    ["rev-list", `--max-count=${String(LOOKBACK_COMMITS)}`, from, "--"],
+    { encoding: "utf8" },
+  )
+    .split("\n")
+    .filter(Boolean);
+  let reads = 0;
+  for (const commit of ancestors) {
+    const runs = byCommit.get(commit);
+    if (runs === undefined) continue;
+    const jobs: JobResult[] = [];
+    for (const run of runs) {
+      if (++reads > MAX_RUN_READS) throw new Error("Too many runs to read");
+      jobs.push(...jobsOf(repository, run));
+    }
+    const verdict = macosVerdict(jobs);
+    if (verdict === "success") return commit;
+    if (verdict === "failure") return undefined;
+  }
+  return undefined;
+}
+
+/** Whether `ancestor` is an ancestor of `commit`, by git alone. */
+function isAncestor(ancestor: string, commit: string): boolean {
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, commit]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The commit whose `Core checks` pass lets the push leave the job out: an
+ * earlier run of it on `main` passed, and no path changed since that commit
+ * reaches the job. Any doubt answers `undefined`, so the job runs.
+ */
+function macosCovered(after: string, before: string): string | undefined {
+  try {
+    const covering = coveringCommit(before);
+    if (covering === undefined) {
+      console.log("No earlier pass of Core checks covers this push.");
+      return undefined;
+    }
+    if (!isAncestor(covering, after)) return undefined;
+    const paths = changedPaths(covering, after, "..");
+    if (paths.length === 0 || classify(paths)["core-checks"]) {
+      console.log(
+        `Core checks passed on ${covering}, but a path since reaches it.`,
+      );
+      return undefined;
+    }
+    return covering;
+  } catch {
+    console.log("Could not look up earlier Core checks runs.");
+    return undefined;
+  }
+}
+
+/**
+ * A push's answer. A run that skips everything but the format check is green
+ * only when the run before it was, and that one either ran every job or
+ * skipped on these same terms, so a chain of skipped runs always ends at a
+ * run of every job on code no commit since has changed. Every job runs for a
+ * first or forced push, for a change that reaches any job but the format
+ * check, and when this workflow failed, is still running or never ran on the
+ * commit before.
+ *
+ * Any other push leaves out only `Core checks`, and only when `macosCovered`
+ * finds a success of that job on an earlier commit of `main` and no path
+ * changed since reaches it. A skipped job passes the gate, so a green run
+ * of this workflow on a commit still means its macOS checks passed there or
+ * on a commit with the same macOS-relevant files, which is what `release.yml`
+ * needs: a skip rests on an earlier success, a failure on any commit since
+ * runs the job, and a lookup that fails runs it. The nightly runs it in full.
  */
 function forPush(event: PushEvent): Record<Job, boolean> {
   const all = classify([]);
@@ -1084,7 +1254,16 @@ function forPush(event: PushEvent): Record<Job, boolean> {
     return all;
   }
   const answer = classify(changedPaths(event.before, event.after, ".."));
-  if (!documentationOnly(answer)) return all;
+  if (!documentationOnly(answer)) {
+    const covering = answer["core-checks"]
+      ? undefined
+      : macosCovered(event.after, event.before);
+    if (covering === undefined) return all;
+    console.log(
+      `Core checks passed on ${covering} and nothing since reaches it.`,
+    );
+    return { ...all, "core-checks": false };
+  }
   if (!passed(event.before)) {
     console.log(
       `This workflow has not passed on ${event.before}; running every job.`,
