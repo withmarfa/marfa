@@ -980,6 +980,75 @@ fn a_set_aside_of_a_store_at_schema_13_carries_its_writes_with_the_instance_each
     );
 }
 
+#[test]
+fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_made_for_makes_it_for_none()
+ {
+    let (_dir, path, queued) = store_built_with(2);
+    let ids: Vec<&str> = queued.iter().map(|write| write.id.as_str()).collect();
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE queue SET verdict = 'blocked', reason = 'record_unread' WHERE id = ?1",
+            [ids[1]],
+        )
+        .unwrap();
+        // Rows enough that the instance and the instance the write was
+        // carried for sit on different pages of `meta`.
+        for at in 0..16 {
+            store::meta_set(&conn, &format!("filler/{at}"), &"x".repeat(1000)).unwrap();
+        }
+        store::meta_set(&conn, "carried_for_instance", ANOTHER_INSTANCE).unwrap();
+    }
+    store::testing::as_schema_13(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    let (size, _) = page_of(&path, "meta");
+    let file = std::fs::read(&path).unwrap();
+    let holding: Vec<usize> = file
+        .chunks(size as usize)
+        .enumerate()
+        .filter(|(_, page)| {
+            let has = |needle: &[u8]| page.windows(needle.len()).any(|at| at == needle);
+            has(b"carried_for_instance") && has(ANOTHER_INSTANCE.as_bytes())
+        })
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(holding.len(), 1, "the carried instance is on one page");
+    let held_instance = &file[holding[0] * size as usize..][..size as usize];
+    assert!(
+        !held_instance
+            .windows(crate::scripted::INSTANCE.len())
+            .any(|at| at == crate::scripted::INSTANCE.as_bytes()),
+        "the instance shares the page"
+    );
+    overwrite(&path, holding[0] as u64 * size, size as usize);
+    set_aside(&path);
+    let core = Core::open(&path, None).unwrap();
+    let conn = core.conn().unwrap();
+    // The witness: the instance itself still reads.
+    assert_eq!(
+        store::meta_get(&conn, store::META_INSTANCE_ID)
+            .unwrap()
+            .as_deref(),
+        Some(crate::scripted::INSTANCE)
+    );
+    let made_for = |id: &str| -> Option<String> {
+        conn.query_row("SELECT made_for FROM queue WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        ids.iter().map(|id| made_for(id)).collect::<Vec<_>>(),
+        [
+            Some(crate::scripted::INSTANCE.to_string()),
+            Some(String::new())
+        ]
+    );
+}
+
 /// A store holding an edge write a body made, from a body write that came
 /// back conflicted on the body, so the edge must not be sent.
 fn store_with_a_lost_bodys_edge() -> (tempfile::TempDir, PathBuf, String) {

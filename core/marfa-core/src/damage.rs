@@ -831,7 +831,8 @@ fn stop_if_asked(named: &str) -> Result<(), CoreError> {
 
 /// Fills the queue columns an older store lacked, as an upgrade from it
 /// would, from what its `meta` says. Where that does not read, a write is
-/// made for an instance that cannot be told.
+/// made for an instance that cannot be told, as is a write held
+/// `record_unread` where the instance its set-aside recorded does not read.
 fn fill_columns(
     tx: &Connection,
     old: Option<&Connection>,
@@ -840,12 +841,20 @@ fn fill_columns(
 ) -> Result<(), CoreError> {
     const CARRIED_FOR: &str = "carried_for_instance";
     let instance = meta.get(old, store::META_INSTANCE_ID);
-    if let Said::Known(Some(value)) = meta.get(old, CARRIED_FOR) {
-        store::meta_set(tx, CARRIED_FOR, &value)?;
+    let carried_for = meta.get(old, CARRIED_FOR);
+    if let Said::Known(Some(value)) = &carried_for {
+        store::meta_set(tx, CARRIED_FOR, value)?;
     }
     tx.execute_batch(fill)?;
     if matches!(instance, Said::Unknown) {
         tx.execute("UPDATE queue SET made_for = '' WHERE made_for IS NULL", [])?;
+    }
+    if matches!(carried_for, Said::Unknown) {
+        tx.execute(
+            "UPDATE queue SET made_for = ''
+              WHERE verdict = 'blocked' AND reason = 'record_unread'",
+            [],
+        )?;
     }
     Ok(())
 }
