@@ -602,7 +602,9 @@ async fn run(
     guard: &mut Guard,
     ever_connected: &mut bool,
 ) -> Ended {
-    let Guard { child, pipe, port } = guard;
+    let Guard {
+        child, pipe, port, ..
+    } = guard;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Ended::Retry;
     };
@@ -737,6 +739,8 @@ fn tidy(text: &str, token: &str) -> String {
 }
 
 struct Guard {
+    leader: Child,
+    lifetime: UnixStream,
     child: Child,
     pipe: UnixStream,
     port: u16,
@@ -755,9 +759,11 @@ impl Guard {
     async fn finish(mut self) {
         let _ = self.pipe.shutdown().await;
         let _ = tokio::io::copy(&mut self.pipe, &mut tokio::io::sink()).await;
-        // Until wait reaps the guard, its PID reserves the private process group.
+        let _ = self.lifetime.shutdown().await;
+        let _ = tokio::io::copy(&mut self.lifetime, &mut tokio::io::sink()).await;
+        // An unreaped leader reserves the group even if it died before cleanup.
         if let Some(group) = self
-            .child
+            .leader
             .id()
             .and_then(|id| i32::try_from(id).ok())
             .and_then(rustix::process::Pid::from_raw)
@@ -765,6 +771,7 @@ impl Guard {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
         let _ = self.child.wait().await;
+        let _ = self.leader.wait().await;
     }
 }
 
@@ -777,18 +784,18 @@ fn spawn(program: &Path, port: u16, file: &Path, lock: &fs::File) -> io::Result<
             "the connector is not executable",
         ));
     }
-    let (parent, guard) = std::os::unix::net::UnixStream::pair()?;
-    parent.set_nonblocking(true)?;
-    let pipe = UnixStream::from_std(parent)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let (mut group, lifetime) = supervisor(super::connector_guard::GROUP_ARG, lock)?;
+    let (mut command, pipe) = supervisor(super::connector_guard::ARG, lock)?;
+    let leader = group.arg(file).process_group(0).spawn()?;
+    let group_id = leader
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .ok_or_else(|| io::Error::other("missing connector group leader"))?;
     command
-        .arg(super::connector_guard::ARG)
         .arg(program)
         .arg(format!("127.0.0.1:{port}"))
         .arg(file)
-        .env_clear()
-        .process_group(0)
-        .stdin(Stdio::from(OwnedFd::from(guard)))
+        .process_group(group_id)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for name in KEPT_ENVIRONMENT {
@@ -796,7 +803,27 @@ fn spawn(program: &Path, port: u16, file: &Path, lock: &fs::File) -> io::Result<
             command.env(name, value);
         }
     }
-    // The lock follows both processes so a restarting server cannot replace their token.
+    Ok(Guard {
+        child: command.spawn()?,
+        pipe,
+        port,
+        leader,
+        lifetime,
+    })
+}
+
+fn supervisor(mode: &str, lock: &fs::File) -> io::Result<(Command, UnixStream)> {
+    let (parent, child) = std::os::unix::net::UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    let pipe = UnixStream::from_std(parent)?;
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .arg(mode)
+        .env_clear()
+        .stdin(Stdio::from(OwnedFd::from(child)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // The lock follows the group leader, guard and connector until cleanup.
     let inherited = lock.try_clone()?;
     // SAFETY: fcntl is async-signal-safe and changes only the child's descriptor.
     unsafe {
@@ -804,11 +831,7 @@ fn spawn(program: &Path, port: u16, file: &Path, lock: &fs::File) -> io::Result<
             rustix::io::fcntl_setfd(&inherited, rustix::io::FdFlags::empty()).map_err(Into::into)
         });
     }
-    Ok(Guard {
-        child: command.spawn()?,
-        pipe,
-        port,
-    })
+    Ok((command, pipe))
 }
 
 /// A loopback port that was free.
@@ -916,7 +939,7 @@ fn write_token_with(
     Ok(())
 }
 
-fn remove_token_file(path: &Path) {
+pub(super) fn remove_token_file(path: &Path) {
     if let Err(error) = fs::remove_file(path)
         && error.kind() != ErrorKind::NotFound
     {

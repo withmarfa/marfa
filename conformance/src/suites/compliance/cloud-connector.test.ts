@@ -462,33 +462,62 @@ describe("supervising the connector", () => {
     await gone(replacement!.pid);
     expect(linked.cloud.latest().unlinked).toBe(true);
   }
+  async function loseGuard(loseServer: boolean) {
+    const fake = fakeCloudflared();
+    fake.plan([{ ready: true }]);
+    const linked = await bootBare(serverProgram(), {
+      MARFA_CLOUDFLARED: fake.path,
+    });
+    await linked.link();
+    await linked.connector("connected");
+    const [first] = await fake.waitForStarts(1);
+    expect(first!.parentPid).toBeGreaterThan(1);
+    expect(first!.parentPid).not.toBe(linked.serverPid());
+    const guardParent = execFileSync(
+      "ps",
+      ["-o", "ppid=", "-p", String(first!.parentPid)],
+      { encoding: "utf8" },
+    );
+    expect(Number(guardParent.trim())).toBe(linked.serverPid());
+    if (loseServer) {
+      const serverPid = linked.serverPid();
+      process.kill(serverPid, "SIGSTOP");
+      try {
+        await waitFor(
+          "the server to stop before losing its guard",
+          async () =>
+            execFileSync("ps", ["-o", "stat=", "-p", String(serverPid)], {
+              encoding: "utf8",
+            })
+              .trim()
+              .startsWith("T") || undefined,
+        );
+        process.kill(first!.parentPid, "SIGKILL");
+      } catch (error) {
+        process.kill(serverPid, "SIGCONT");
+        throw error;
+      }
+      await linked.restartAfterCrash(async () => {});
+    } else {
+      process.kill(first!.parentPid, "SIGKILL");
+    }
+    const [, replacement] = await fake.waitForStarts(2);
+    expect(isRunning(first!.pid)).toBe(false);
+    await linked.connector("connected");
+    expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+    await gone(replacement!.pid);
+    expect(existsSync(replacement!.tokenFile!.path)).toBe(false);
+    expect(fake.starts()).toHaveLength(2);
+  }
+
   it(
     "ends the connector after its guard alone is killed and unlinks its replacement",
-    async () => {
-      const fake = fakeCloudflared();
-      fake.plan([{ ready: true }]);
-      const linked = await bootBare(serverProgram(), {
-        MARFA_CLOUDFLARED: fake.path,
-      });
-      await linked.link();
-      await linked.connector("connected");
-      const [first] = await fake.waitForStarts(1);
-      expect(first!.parentPid).toBeGreaterThan(1);
-      expect(first!.parentPid).not.toBe(linked.serverPid());
-      const guardParent = execFileSync(
-        "ps",
-        ["-o", "ppid=", "-p", String(first!.parentPid)],
-        { encoding: "utf8" },
-      );
-      expect(Number(guardParent.trim())).toBe(linked.serverPid());
-      process.kill(first!.parentPid, "SIGKILL");
-      const [, replacement] = await fake.waitForStarts(2);
-      expect(isRunning(first!.pid)).toBe(false);
-      await linked.connector("connected");
-      expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
-      await gone(replacement!.pid);
-      expect(existsSync(replacement!.tokenFile!.path)).toBe(false);
-    },
+    () => loseGuard(false),
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+  it(
+    "recovers after both the guard and the paused server are killed, and unlinks the replacement",
+    () => loseGuard(true),
     FRESH_SERVER_TIMEOUT_MS,
   );
 
