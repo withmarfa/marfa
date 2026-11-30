@@ -38,6 +38,30 @@ When a drain sends more than one queued write, a device MUST send them in the or
 
 **Tests:** `device/queue.test.ts › sends queued writes in the order they were queued`, `› drains in order on reconnect`.
 
+### `queue-and-verdicts/queue-number-rises`
+
+When a caller queues a write, a device MUST give it a `seq` greater than the `seq` of every write queued before it in the same store, including a write since cleared from the queue and a write queued before a restart or a hydration.
+
+**Reason:** a caller tells which of its writes came first by this number. A write's times cannot say so once the device's clock is set back, and a number given again would make a later write read as an earlier one.
+
+**Tests:** `device/queue-number.test.ts › numbers each write above every write the store queued before, across a clear, a restart and a hydration`.
+
+### `queue-and-verdicts/queue-number-carried`
+
+When a damaged store is set aside, a device MUST give each write it then queues in the new store a `seq` greater than the `seq` of every write the damaged store carried over and every `seq` the damaged store records having given.
+
+**Reason:** the new store carries the writes under their numbers, and a caller may still hold the number of a write the damaged store had cleared. Where the damaged store's record of the numbers it gave cannot be read, the writes it still holds are all that says how far it numbered.
+
+**Tests:** `device/queue-number.test.ts › numbers a write queued after a damaged store is set aside above every write the damaged store gave, cleared ones included`.
+
+### `queue-and-verdicts/answer-queue-number`
+
+When an answer to a queued write is stored, a device MUST record with it, as `answered_after_seq`, the highest `seq` it has given a write in that store.
+
+**Reason:** a write whose `seq` is at most the answer's `answered_after_seq` was queued before the answer was stored, and one whose `seq` is greater was queued after it, whatever the device's clock said at either moment. A verdict a device gives without a server answer, such as `blocked`, is stored the same way. An answer stored before the device recorded the number has none, and no number is given to it later.
+
+**Tests:** `device/queue-number.test.ts › records with each answer the highest number the store had given, so a write queued after it numbers higher whatever the clock says`.
+
 ### `queue-and-verdicts/queue-while-offline`
 
 While the server cannot be reached, a device MUST queue a write a caller asks for, as it does while the server can be reached.

@@ -481,8 +481,15 @@ export interface QueuedWrite {
    *  or the queue no longer holds that write. */
   batched_with: string | null;
   conflicts: RowConflict[];
+  /** The write's number in the store's queue order, never given twice
+   *  (`queue-and-verdicts/queue-number-rises`). */
+  seq: number;
   queued_at: string;
   answered_at: string | null;
+  /** The highest `seq` the store had given when the answer was stored; null
+   *  while unanswered and for an answer stored before the store kept it
+   *  (`queue-and-verdicts/answer-queue-number`). */
+  answered_after_seq: number | null;
 }
 
 /** What a write met that was no answer to it: the HTTP status, null where
