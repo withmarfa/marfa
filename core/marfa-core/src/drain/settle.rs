@@ -114,13 +114,8 @@ pub(super) fn move_edits_behind(
     Ok(())
 }
 
-/// The server kept a conflicted edit's values of its `keep_both_copies`
-/// fields on a conflicted copy at version 1, and the item holds another
-/// device's. A later edit made over those values, changing only such fields,
-/// continues the conflicted copy: sent to the item it would conflict again
-/// and leave a conflicted copy for each edit
-/// (`queue-and-verdicts/edit-follows-copy`). Each edit moved there carries
-/// the values the next one is checked against.
+/// Sends each later edit made over the values kept on the conflicted copy
+/// to that copy (`queue-and-verdicts/edit-follows-copy`).
 pub(super) fn move_edits_to_copy(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -170,11 +165,9 @@ pub(super) fn move_edits_to_copy(
     Ok(())
 }
 
-/// What an edit changes, where it changes only fields the conflicted copy
-/// holds, each from the value held there, and carries nothing but
-/// properties. An edit said to be read on an earlier version records no
-/// read: its editor may not have seen the conflicted edit's values, which it
-/// would replace.
+/// What a properties-only edit changes, where it changes only `copied`
+/// fields, each from its value there. An edit with no recorded read never
+/// moves: its editor may not have read those values.
 fn continues(
     conn: &rusqlite::Connection,
     id: &str,
