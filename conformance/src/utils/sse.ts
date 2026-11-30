@@ -14,6 +14,7 @@ export interface EventStream {
 }
 
 export interface OpenEventStreamOptions {
+  socketPath?: string;
   /** Sent as the `Last-Event-ID` request header when set. */
   lastEventId?: string;
   /** The copy stream's expected reach. */
@@ -74,7 +75,10 @@ export async function openEventStream(
   apiKey: string,
   options: OpenEventStreamOptions = {},
 ): Promise<EventStream> {
-  const agent = new Agent({ allowH2: false, connect: { timeout: 30_000 } });
+  const agent = new Agent({
+    allowH2: false,
+    connect: { timeout: 30_000, socketPath: options.socketPath },
+  });
   const controller = new AbortController();
   const headers: Array<[string, string]> = [
     ["Authorization", `Bearer ${apiKey}`],

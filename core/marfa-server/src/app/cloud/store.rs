@@ -75,8 +75,8 @@ pub struct Link {
     pub approval_url: String,
     pub expires_at: Stamp,
     pub interval_ms: i64,
-    /// The port of the 127.0.0.1 listener the tunnel connector reaches.
-    pub origin_port: Option<u16>,
+    /// The socket Marfa Cloud configured for this link.
+    pub origin_socket: Option<String>,
     pub started_at: Stamp,
     pub poll_secret: Option<String>,
     pub sign_in_move: Move,
@@ -97,7 +97,7 @@ pub struct Link {
 const LINK_COLUMNS: &str = "link_id, state, user_code, approval_url, expires_at, interval_ms, \
      started_at, poll_secret, sign_in_move, previous_sign_in_address, name, address, \
      approved_at, linked_at, tunnel_token, link_credential, failure_reason, failure_message, \
-     ended_at, put_back_failure, origin_port";
+     ended_at, put_back_failure, origin_socket";
 
 fn unread(column: &str) -> Refusal {
     Refusal::internal(&format!("the stored link's {column} does not read"))
@@ -126,7 +126,7 @@ type Columns = (
         Option<String>,
         Option<String>,
     ),
-    Option<i64>,
+    Option<String>,
 );
 
 fn columns(row: &Row<'_>) -> rusqlite::Result<Columns> {
@@ -172,7 +172,7 @@ fn link_of(columns: Columns) -> Result<Link> {
             ended_at,
             put_back_failure,
         ),
-        origin_port,
+        origin_socket,
     ) = columns;
     Ok(Link {
         link_id,
@@ -181,14 +181,7 @@ fn link_of(columns: Columns) -> Result<Link> {
         approval_url,
         expires_at: Stamp::parsed(&expires_at).ok_or_else(|| unread("expires_at"))?,
         interval_ms,
-        origin_port: origin_port
-            .map(|port| {
-                u16::try_from(port)
-                    .ok()
-                    .filter(|port| *port != 0)
-                    .ok_or_else(|| unread("origin_port"))
-            })
-            .transpose()?,
+        origin_socket,
         started_at: Stamp::parsed(&started_at).ok_or_else(|| unread("started_at"))?,
         poll_secret,
         sign_in_move: Move::read(&sign_in_move).ok_or_else(|| unread("sign_in_move"))?,
@@ -246,7 +239,7 @@ pub fn put(tx: &Transaction<'_>, link: &Link) -> Result<()> {
             link.failure_message,
             link.ended_at.map(Stamp::text),
             link.put_back_failure,
-            link.origin_port,
+            link.origin_socket,
         ],
     )?;
     Ok(())
@@ -337,7 +330,7 @@ mod tests {
     use super::read;
 
     #[test]
-    fn a_link_stored_with_no_origin_port_reads_as_having_none() {
+    fn a_link_stored_with_no_origin_socket_reads_as_having_none() {
         let mut db = Connection::open_in_memory().unwrap();
         crate::db::migrate::make_all(&db).unwrap();
         let tx = db.transaction().unwrap();
@@ -349,9 +342,15 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(read(&tx).unwrap().unwrap().origin_port, None);
-        tx.execute("UPDATE cloud_link SET origin_port = 8080", [])
-            .unwrap();
-        assert_eq!(read(&tx).unwrap().unwrap().origin_port, Some(8080));
+        assert_eq!(read(&tx).unwrap().unwrap().origin_socket, None);
+        tx.execute(
+            "UPDATE cloud_link SET origin_socket = '/run/marfa/marfa-cloud.sock'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            read(&tx).unwrap().unwrap().origin_socket,
+            Some("/run/marfa/marfa-cloud.sock".into())
+        );
     }
 }

@@ -937,6 +937,26 @@ async fn a_table_gone_with_its_index_is_made_again_with_it() {
 }
 
 #[tokio::test]
+async fn a_completed_unstamped_schema_can_be_opened_again() {
+    let place = folder();
+    db_open(&options(&place.file, MIGRATIONS), Arc::default())
+        .unwrap()
+        .close()
+        .await;
+    Connection::open(&place.file)
+        .unwrap()
+        .pragma_update(None, "user_version", 0)
+        .unwrap();
+    for _ in 0..2 {
+        db_open(&options(&place.file, MIGRATIONS), Arc::default())
+            .map_err(|failure| failure.message)
+            .unwrap()
+            .close()
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn a_shipped_file_missing_tables_and_holding_no_rows_is_completed() {
     let place = folder();
     db_open(&options(&place.file, MIGRATIONS), Arc::default())
@@ -1651,11 +1671,12 @@ fn holds_a_database_open_for_another_test() {
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut rest);
 }
 
-#[test]
-fn a_database_whose_lock_file_was_removed_or_replaced_while_another_process_has_it_is_refused() {
+#[tokio::test]
+async fn a_database_whose_lock_file_was_removed_or_replaced_while_another_process_has_it_is_refused()
+ {
     for replaced in [false, true] {
         let place = folder();
-        drop(open(&place.file));
+        open(&place.file).close().await;
         let holder = Holder::start(&place.file);
         let sidecar = place._dir.path().join("marfa.db.server-lock");
         std::fs::remove_file(&sidecar).unwrap();

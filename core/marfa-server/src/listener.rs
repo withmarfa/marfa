@@ -52,7 +52,7 @@ impl Declaration {
         }
     }
 
-    /// The listener on 127.0.0.1 that Marfa Cloud's connector is sent to.
+    /// The HTTP listener on the tunnel connector's private socket.
     pub fn tunnel() -> Declaration {
         Declaration {
             name: "tunnel",

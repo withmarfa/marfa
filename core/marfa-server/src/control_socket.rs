@@ -249,6 +249,11 @@ impl Claim {
 
     /// Removes the socket while it is still this server's; the lock stays until exit.
     pub fn release(self) {
+        self.unpublish();
+        std::mem::forget(self.lock);
+    }
+
+    pub(crate) fn unpublish(&self) {
         if let Some(published) = self.published {
             match std::fs::symlink_metadata(&self.path) {
                 Ok(now) if identity(&now) == published => {
@@ -259,7 +264,6 @@ impl Claim {
                 _ => {}
             }
         }
-        std::mem::forget(self.lock);
     }
 }
 

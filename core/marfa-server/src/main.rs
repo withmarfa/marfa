@@ -61,8 +61,30 @@ fn can_open(file: &std::path::Path) -> ExitCode {
     }
 }
 
+/// Keep exited children waitable until their owner releases their process identifiers.
+fn keep_children_waitable() -> std::io::Result<()> {
+    // SAFETY: the action has no handler or flags and is installed before the runtime starts.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = libc::SIG_DFL;
+        if libc::sigemptyset(&mut action.sa_mask) != 0
+            || libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()) != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    if let Err(error) = keep_children_waitable() {
+        eprintln!("The server could not prepare to wait for its children: {error}");
+        return ExitCode::FAILURE;
+    }
     marfa_server::private_files::take_umask();
+    if let Some(exit) = marfa_server::app::cloud::connector_guard::if_requested() {
+        return exit;
+    }
     marfa_allocator::route_sqlite();
     marfa_enrichment::serve_child_if_asked();
     let cli = Cli::parse();

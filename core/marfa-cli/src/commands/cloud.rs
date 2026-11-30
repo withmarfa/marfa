@@ -361,7 +361,7 @@ fn sign_in_line(link: &Value) -> Option<String> {
         "moved" => format!("Sign-in address: moved to Marfa Cloud, now {held}."),
         "kept" => format!("Sign-in address: kept as {held}."),
         "pending" => format!(
-            "Sign-in address: {held} for now. This instance moves it once the Marfa Cloud address answers as this instance, and keeps trying."
+            "Sign-in address: {held} for now. This instance moves it once the Marfa Cloud address answers as this instance. It tries for one hour after approval."
         ),
         "waiting" => match address.get("next_step") {
             Some(step) => format!(
@@ -391,14 +391,15 @@ fn failure_sentence(failure: &Value) -> String {
     }
 }
 
-const PORT_TAKEN: &str = "another program holds the port on 127.0.0.1 that Marfa Cloud reaches this instance at. Free that port, or run `marfa cloud unlink` and link again for another port";
+const SOCKET_UNAVAILABLE: &str = "the private tunnel socket could not be opened. Check the server log and free the socket or restore its directory permissions";
 
 /// Why a connector in state `failed` cannot run, and what to do about it.
 fn connector_failure(reason: &str) -> String {
     match reason {
         "missing" => "no connector program can be run. It belongs beside the server's own program, or at the path the server's connector setting names; once it is in place, the server runs it on its next try".to_string(),
-        "origin_unknown" => "the link keeps no port on 127.0.0.1 for the connector to reach, so the server does not run it. Run `marfa cloud unlink` and link again".to_string(),
-        "port_taken" => PORT_TAKEN.to_string(),
+        "never_connected" => "the connector exited three times without connecting. Check the connector log and network access; the server keeps trying".to_string(),
+        "origin_unconfirmed" => "Marfa Cloud has not confirmed the private socket. The server keeps trying".to_string(),
+        "socket_unavailable" => SOCKET_UNAVAILABLE.to_string(),
         "refused" => format!("{SERVICE} refuses the connector's tunnel token. The server asks it for a new one on its own; if this lasts, unlink and link again"),
         "token" => "the server cannot read the tunnel token or write the file it gives the connector".to_string(),
         "" => "no reason was given".to_string(),
@@ -447,11 +448,11 @@ pub fn status_text(link: &Value) -> String {
                 lines.push(format!("The code expires at {expires}."));
             }
             if link
-                .pointer("/linking/port_taken")
+                .pointer("/linking/socket_unavailable")
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             {
-                let mut said = PORT_TAKEN.to_string();
+                let mut said = SOCKET_UNAVAILABLE.to_string();
                 said[..1].make_ascii_uppercase();
                 lines.push(format!("{said}."));
             }
@@ -964,19 +965,19 @@ mod tests {
         let made = said(linked("moved"));
         assert!(made.contains("Connector: stopped since"), "{made}");
         let mut taken = linking("kept");
-        taken["linking"]["port_taken"] = json!(true);
+        taken["linking"]["socket_unavailable"] = json!(true);
         let taken = said(taken);
-        assert!(taken.contains("Another program holds the port"), "{taken}");
-        assert!(!pending.contains("Another program holds"), "{pending}");
+        assert!(taken.contains("The private tunnel socket"), "{taken}");
+        assert!(!pending.contains("The private tunnel socket"), "{pending}");
         for (reason, words) in [
             ("missing", "no connector program can be run"),
             (
-                "origin_unknown",
-                "keeps no port on 127.0.0.1 for the connector to reach, so the server does not run it. Run `marfa cloud unlink` and link again",
+                "origin_unconfirmed",
+                "Marfa Cloud has not confirmed the private socket",
             ),
             (
-                "port_taken",
-                "Free that port, or run `marfa cloud unlink` and link again",
+                "socket_unavailable",
+                "free the socket or restore its directory permissions",
             ),
             ("refused", "refuses the connector's tunnel token"),
             ("token", "cannot read the tunnel token"),

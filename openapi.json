@@ -13863,12 +13863,12 @@
                 "description": "When the link stops waiting for approval, in UTC, timed on this instance's clock from when it started the link.",
                 "example": "2026-11-21T09:45:00.000Z"
               },
-              "port_taken": {
+              "socket_unavailable": {
                 "type": "boolean",
                 "enum": [
                   true
                 ],
-                "description": "`true` while another program holds the link's port on 127.0.0.1, where Marfa Cloud's connector reaches this instance. Present only then. Free the port, or unlink and link again for another."
+                "description": "Present and true when the server cannot open its private tunnel socket. Check the server log and the socket directory permissions."
               }
             }
           },
@@ -13907,18 +13907,19 @@
                   "reconnecting",
                   "failed"
                 ],
-                "description": "The connector's state: `stopped`, `starting`, `connected` (ready and carrying traffic), `reconnecting` (ended or no longer ready, being brought back) or `failed` (can't run; see `reason`)."
+                "description": "A connected connector is ready to carry traffic. A reconnecting connector has lost a previous connection. When the connector fails, the server reports a reason and retries."
               },
               "reason": {
                 "type": "string",
                 "enum": [
                   "missing",
-                  "origin_unknown",
-                  "port_taken",
+                  "never_connected",
+                  "origin_unconfirmed",
                   "refused",
+                  "socket_unavailable",
                   "token"
                 ],
-                "description": "Why a `failed` connector can't run: `missing` (no connector file), `origin_unknown` (the link keeps no port for it; link again), `port_taken` (another program holds its port), `refused` (Marfa Cloud refuses its token) or `token` (no token file)."
+                "description": "Why the connector failed. `never_connected` means at least three exits before readiness for this link since startup. Other reasons identify an unusable executable, an unconfirmed or unavailable socket, or a refused or unavailable token."
               },
               "since": {
                 "type": "string",

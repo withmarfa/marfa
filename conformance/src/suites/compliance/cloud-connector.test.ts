@@ -1,5 +1,5 @@
 import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -7,6 +7,8 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -14,12 +16,13 @@ import {
 import { rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { connect, type Socket } from "node:net";
+import { constants } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { serverProgram } from "../../../scripts/marfa-server.js";
 import { MarfaClient } from "../../client/api.js";
-import { controlRequest } from "../../utils/control-request.js";
+import { controlRequest, localFetch } from "../../utils/control-request.js";
 import {
   fakeCloud,
   type FakeCloud,
@@ -51,12 +54,12 @@ import { waitFor } from "../../utils/wait.js";
  * server, a fake Cloud and a fake connector of its own.
  *
  * **The tunnel listener.** The fake connector carries no traffic, so a
- * fixture sends what it would carry itself, to 127.0.0.1 at the port the
+ * fixture sends what it would carry itself, over the private socket the
  * start sent the fake Cloud.
  *
  * **Past the target interface.** The fixtures read the server's log and the
  * file the tunnel token is in, which no door shows; the contract is about
- * what is in them. One clears the link's stored port, which no door does.
+ * what is in them. One clears the link's stored socket, which no door does.
  */
 
 const clouds: FakeCloud[] = [];
@@ -156,53 +159,80 @@ async function boot(
 async function bootBare(
   program: string,
   env: Record<string, string>,
-): Promise<Linked> {
+  controlName = "c.sock",
+): Promise<
+  Linked & {
+    controlSocket: string;
+    serverPid: () => number;
+    restartAfterCrash: (whileStopped: () => Promise<void>) => Promise<void>;
+  }
+> {
   const cloud = await fakeCloud();
   clouds.push(cloud);
   // Short names: a socket path is bounded at about 100 bytes.
-  const root = tempFolder("cc-");
-  const socket = join(root, "c.sock");
-  const child = spawn(program, [], {
-    env: {
-      HOME: process.env.HOME,
-      MARFA_AUTH_SECRET: randomBytes(32).toString("hex"),
-      MARFA_CONTROL_SOCKET: socket,
-      MARFA_DATABASE_PATH: join(root, "marfa.db"),
-      MARFA_BLOB_PATH: join(root, "blobs"),
-      MARFA_ENRICHMENT_ENABLED: "false",
-      MARFA_ENRICHMENT_OCR_ENABLED: "false",
-      MARFA_PORT: "0",
-      MARFA_CLOUD_URL: cloud.url,
-      ...env,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  const exited = once(child, "exit");
-  cleanups.push(async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-    }
-    await exited;
-    await rm(root, { recursive: true, force: true });
-  });
-  await waitFor("the control socket to answer", async () => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`the server ended: ${output}`);
-    }
-    try {
-      return (await controlRequest(socket, "/health")).status === 200
-        ? true
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  });
+  const root = tempFolder("cc-", { parent: "/tmp" });
+  const socket = join(root, controlName);
+  const authSecret = randomBytes(32).toString("hex");
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  async function launch() {
+    const child = spawn(program, [], {
+      env: {
+        HOME: process.env.HOME,
+        MARFA_AUTH_SECRET: authSecret,
+        MARFA_CONTROL_SOCKET: socket,
+        MARFA_DATABASE_PATH: join(root, "marfa.db"),
+        MARFA_BLOB_PATH: join(root, "blobs"),
+        MARFA_ENRICHMENT_ENABLED: "false",
+        MARFA_ENRICHMENT_OCR_ENABLED: "false",
+        MARFA_PORT: "0",
+        MARFA_CLOUD_URL: cloud.url,
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    const exited = once(child, "exit");
+    const stop = async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+      }
+      await exited;
+    };
+    cleanups.push(stop);
+    await waitFor("the control socket to answer", async () => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`the server ended: ${output}`);
+      }
+      try {
+        return (await controlRequest(socket, "/health")).status === 200
+          ? true
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+    return { child, exited };
+  }
+  let active = await launch();
   const call: Linked["call"] = (method, path, body) =>
     controlRequest(socket, path, { method, body });
-  return { cloud, call, ...around(cloud, call) };
+  return {
+    cloud,
+    call,
+    ...around(cloud, call),
+    controlSocket: socket,
+    serverPid: () => active.child.pid!,
+    async restartAfterCrash(whileStopped) {
+      // Target only this server, so the fixture itself cannot stop its connector.
+      active.child.kill("SIGKILL");
+      const [, signal] = await active.exited;
+      expect(signal).toBe("SIGKILL");
+      await whileStopped();
+      active = await launch();
+    },
+  };
 }
 
 /**
@@ -227,6 +257,29 @@ function installed(connector: string | undefined): string {
     join(root, "bin", "marfa"),
   );
   return join(root, "bin", "marfa");
+}
+
+async function cloudEventKey(server: FreshServer): Promise<string> {
+  const minted = await controlRequest(server.controlSocket, "/keys", {
+    method: "POST",
+    body: {
+      label: "connector state",
+      source: `connector-${randomUUID()}`,
+      permissions: ["config.manage"],
+      type_permissions: { "core.note": "read" },
+    },
+  });
+  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+  return minted.body.key as string;
+}
+
+function clearOrigin(server: FreshServer): void {
+  const db = new DatabaseSync(server.sqlitePath);
+  try {
+    db.prepare("UPDATE cloud_link SET origin_socket = NULL").run();
+  } finally {
+    db.close();
+  }
 }
 
 const tokenOf = (linked: Linked) => linked.cloud.latest().tunnelToken;
@@ -367,28 +420,286 @@ describe("finding the connector", () => {
   );
 });
 
+it(
+  "reports a missing interpreter as missing and recovers when the executable can run",
+  async () => {
+    const fake = fakeCloudflared();
+    fake.plan([{ ready: true }]);
+    writeFileSync(fake.path, "#!/missing-marfa-test-interpreter\n");
+    const linked = await boot("connector-exec", {
+      MARFA_CLOUDFLARED: fake.path,
+    });
+    await linked.link();
+    expect((await linked.connector("failed")).connector.reason).toBe("missing");
+    expect(fake.starts()).toHaveLength(0);
+    fake.install();
+    await linked.connector("connected");
+    expect(fake.starts()).toHaveLength(1);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
 describe("supervising the connector", () => {
+  async function crashAndRestart() {
+    const fake = fakeCloudflared();
+    fake.plan([{ ready: true }]);
+    const linked = await bootBare(serverProgram(), {
+      MARFA_CLOUDFLARED: fake.path,
+    });
+    await linked.link();
+    await linked.connector("connected");
+    const [first] = await fake.waitForStarts(1);
+    expect(existsSync(first!.tokenFile!.path)).toBe(true);
+    await linked.restartAfterCrash(async () => {
+      await gone(first!.pid);
+      await waitFor(
+        "the crashed server's token file to be removed",
+        async () => !existsSync(first!.tokenFile!.path) || undefined,
+      );
+    });
+    const [, replacement] = await fake.waitForStarts(2);
+    expect(isRunning(first!.pid)).toBe(false);
+    await linked.connector("connected");
+    expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+    await gone(replacement!.pid);
+    expect(linked.cloud.latest().unlinked).toBe(true);
+  }
+  async function loseGuard(loseServer: boolean) {
+    const fake = fakeCloudflared();
+    fake.plan([{ ready: true }]);
+    const linked = await bootBare(serverProgram(), {
+      MARFA_CLOUDFLARED: fake.path,
+    });
+    await linked.link();
+    await linked.connector("connected");
+    const [first] = await fake.waitForStarts(1);
+    expect(first!.parentPid).toBeGreaterThan(1);
+    expect(first!.parentPid).not.toBe(linked.serverPid());
+    const guardParent = execFileSync(
+      "ps",
+      ["-o", "ppid=", "-p", String(first!.parentPid)],
+      { encoding: "utf8" },
+    );
+    expect(Number(guardParent.trim())).toBe(linked.serverPid());
+    if (loseServer) {
+      const serverPid = linked.serverPid();
+      process.kill(serverPid, "SIGSTOP");
+      try {
+        await waitFor(
+          "the server to stop before losing its guard",
+          async () =>
+            execFileSync("ps", ["-o", "stat=", "-p", String(serverPid)], {
+              encoding: "utf8",
+            })
+              .trim()
+              .startsWith("T") || undefined,
+        );
+        process.kill(first!.parentPid, "SIGKILL");
+      } catch (error) {
+        process.kill(serverPid, "SIGCONT");
+        throw error;
+      }
+      await linked.restartAfterCrash(async () => {});
+    } else {
+      process.kill(first!.parentPid, "SIGKILL");
+    }
+    const [, replacement] = await fake.waitForStarts(2);
+    expect(isRunning(first!.pid)).toBe(false);
+    await linked.connector("connected");
+    expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+    await gone(replacement!.pid);
+    expect(existsSync(replacement!.tokenFile!.path)).toBe(false);
+    expect(fake.starts()).toHaveLength(2);
+  }
+
+  it(
+    "ends the connector after its guard alone is killed and unlinks its replacement",
+    () => loseGuard(false),
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+  it(
+    "recovers after both the guard and the paused server are killed, and unlinks the replacement",
+    () => loseGuard(true),
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps its group leader waitable when its launcher ignores child exits",
+    async () => {
+      const launcher = join(tempFolder("cc-launch-"), "start");
+      writeFileSync(
+        launcher,
+        '#!/usr/bin/env python3\nimport os, signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\nprogram = os.environ["TEST_SERVER"]\nos.execl(program, program)\n',
+        { mode: 0o700 },
+      );
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await bootBare(launcher, {
+        TEST_SERVER: serverProgram(),
+        MARFA_CLOUDFLARED: fake.path,
+      });
+      const server = linked.serverPid();
+      if (process.platform === "linux") {
+        const status = readFileSync(`/proc/${server}/status`, "utf8");
+        const ignored = /^SigIgn:\s*([0-9a-f]+)$/im.exec(status)![1]!;
+        expect(
+          BigInt("0x" + ignored) &
+            (1n << BigInt(constants.signals.SIGCHLD - 1)),
+        ).toBe(0n);
+      }
+      await linked.link();
+      await linked.connector("connected");
+      const [first] = await fake.waitForStarts(1);
+      const field = (pid: number, name: string) =>
+        execFileSync("ps", ["-o", name + "=", "-p", String(pid)], {
+          encoding: "utf8",
+        }).trim();
+      const leader = Number(field(first!.pid, "pgid"));
+      expect(leader).toBeGreaterThan(1);
+      expect(Number(field(leader, "ppid"))).toBe(server);
+      expect(Number(field(first!.parentPid, "ppid"))).toBe(server);
+      process.kill(server, "SIGSTOP");
+      try {
+        await waitFor(
+          "the server to pause",
+          async () => field(server, "stat").startsWith("T") || undefined,
+        );
+        process.kill(leader, "SIGKILL");
+        await waitFor(
+          "the owned group leader to remain waitable",
+          async () => field(leader, "stat").startsWith("Z") || undefined,
+        );
+        process.kill(first!.parentPid, "SIGKILL");
+      } catch (error) {
+        process.kill(server, "SIGKILL");
+        throw error;
+      }
+      process.kill(server, "SIGCONT");
+      const [, replacement] = await fake.waitForStarts(2);
+      expect(isRunning(first!.pid)).toBe(false);
+      await linked.connector("connected");
+      expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+      await gone(replacement!.pid);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  if (process.platform === "darwin") {
+    it(
+      "ends the previous connector across a killed server and restart on macOS",
+      crashAndRestart,
+      FRESH_SERVER_TIMEOUT_MS,
+    );
+  } else if (process.platform === "linux") {
+    it(
+      "ends the previous connector across a killed server and restart on Linux",
+      crashAndRestart,
+      FRESH_SERVER_TIMEOUT_MS,
+    );
+  }
+
   it(
     "runs the connector again after each failure, waiting twice as long each time",
-    async () => {
+    async ({ signal }) => {
       const fake = fakeCloudflared();
       fake.plan([{ exit: { code: 1, afterMs: 20 } }]);
       const linked = await boot("connector-restart", {
         MARFA_CLOUDFLARED: fake.path,
       });
-      await linked.link();
+      await withStreamAtCursor(
+        linked.server.apiUrl,
+        await cloudEventKey(linked.server),
+        { signal },
+        async (stream) => {
+          await linked.link();
+          await collectUntil(
+            stream,
+            (events) =>
+              events.some(
+                (event) =>
+                  event.event === "cloud_link.changed" &&
+                  (event.data as any).cloud_link?.connector?.reason ===
+                    "never_connected",
+              ),
+            "the never_connected change",
+            signal,
+          );
+        },
+      );
       const starts = await fake.waitForStarts(4);
       const gaps = starts.slice(1).map((start, n) => start.at - starts[n]!.at);
       expect(gaps[0]).toBeGreaterThanOrEqual(950);
       expect(gaps[1]).toBeGreaterThanOrEqual(1950);
       expect(gaps[2]).toBeGreaterThanOrEqual(3950);
-      const reconnecting = await linked.until(
-        "the connector to read as not running well",
-        (s) =>
-          s.state === "linked" &&
-          ["reconnecting", "starting"].includes(s.connector.state),
+      const failed = await linked.connector("failed");
+      expect(failed.connector.reason).toBe("never_connected");
+      fake.plan([{ ready: true }]);
+      await linked.connector("connected");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "counts only connector exits before readiness, even after repeated database read failures",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{}]);
+      const linked = await boot("connector-read-before-start", {
+        MARFA_CLOUDFLARED: fake.path,
+      });
+      await linked.link();
+      const [first] = await fake.waitForStarts(1);
+      await linked.server.setFault("refuse:read");
+      try {
+        process.kill(first!.pid, "SIGTERM");
+        await waitFor(
+          "three reads refused before a second connector could run",
+          async () => {
+            const log = await serverOutput(linked.server.stateDir);
+            return (
+              (log.match(/to start the tunnel connector, which is tried again/g)
+                ?.length ?? 0) >= 3 || undefined
+            );
+          },
+        );
+        expect(fake.starts()).toHaveLength(1);
+      } finally {
+        await linked.server.clearFault("refuse:read");
+      }
+      expect((await linked.status()).connector.reason).not.toBe(
+        "never_connected",
       );
-      expect(reconnecting.state).toBe("linked");
+      fake.plan([{ ready: true }]);
+      await linked.connector("connected");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "remembers a ready connector through token refusal and three exits until a new link starts",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await boot(
+        "connector-ready-before-refusal",
+        { MARFA_CLOUDFLARED: fake.path },
+        { tokenIntervalMs: 0 },
+      );
+      await linked.link();
+      await linked.connector("connected");
+      const old = tokenOf(linked);
+      linked.cloud.rotateToken();
+      fake.plan([{ exit: { code: 1, afterMs: 20 } }]);
+      fake.refuseNow([old]);
+      const starts = await fake.waitForStarts(4);
+      await gone(starts[3]!.pid);
+      await fake.waitForStarts(5);
+      expect((await linked.status()).connector.state).toBe("reconnecting");
+      expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+      await linked.link();
+      expect((await linked.connector("failed")).connector.reason).toBe(
+        "never_connected",
+      );
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -507,21 +818,7 @@ describe("what the connector reports", () => {
       const linked = await boot("connector-state", {
         MARFA_CLOUDFLARED: fake.path,
       });
-      const minted = await controlRequest(
-        linked.server.controlSocket,
-        "/keys",
-        {
-          method: "POST",
-          body: {
-            label: "connector state",
-            source: `connector-${randomUUID()}`,
-            permissions: ["config.manage"],
-            type_permissions: { "core.note": "read" },
-          },
-        },
-      );
-      expect(minted.status, JSON.stringify(minted.body)).toBe(201);
-      const reader = minted.body.key as string;
+      const reader = await cloudEventKey(linked.server);
       const writer = linked.server.workingKey;
       const states = (events: SseEvent[]) =>
         events
@@ -853,11 +1150,78 @@ describe("when Marfa Cloud limits the request for a tunnel token", () => {
   );
 });
 
+it(
+  "publishes a separate origin when the configured control socket differs only in case",
+  async () => {
+    const linked = await bootBare(
+      serverProgram(),
+      {},
+      "connector/MARFA-CLOUD.SOCK",
+    );
+    const preferred = join(dirname(linked.controlSocket), "marfa-cloud.sock");
+    const alias = statSync(preferred, { throwIfNoEntry: false });
+    const started = await linked.call("POST", "/cloud/link", {
+      sign_in_address: "keep",
+    });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const link = linked.cloud.latest();
+    if (alias?.ino === statSync(linked.controlSocket).ino) {
+      expect(link.originSocket).toBe(
+        join(
+          realpathSync("/tmp"),
+          "marfa-" + link.instanceId,
+          "marfa-cloud.sock",
+        ),
+      );
+    } else {
+      expect(link.originSocket).toBe(preferred);
+    }
+    expect(await healthAt(link.originSocket)).toBe(200);
+    expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it.each([
+  ["z\u200Dw", true],
+  ["two words", false],
+])(
+  "sends a usable origin socket for the database directory %s",
+  async (label, fallback) => {
+    const folder = tempFolder(String(label), { parent: "/tmp" });
+    const linked = await boot("connector-origin-path", {
+      MARFA_DATABASE_PATH: join(folder, "marfa.db"),
+    });
+    const answer = await linked.call("POST", "/cloud/link", {
+      sign_in_address: "keep",
+    });
+    expect(answer.status).toBe(201);
+    const sent = linked.cloud.latest().originSocket;
+    expect(sent).not.toMatch(/\p{C}/u);
+    expect(sent.endsWith("/marfa-cloud.sock")).toBe(true);
+    expect(sent.includes(String(label))).toBe(!fallback);
+    expect(await healthAt(sent)).toBe(200);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
 type Headers = Record<string, string | string[]>;
 
-/** Where the connector reaches the server: 127.0.0.1 at the port the start sent Marfa Cloud. */
+/** The private path advertised to Cloud for this link. */
 function tunnelOf(linked: Linked): string {
-  return `http://127.0.0.1:${String(linked.cloud.latest().originPort)}`;
+  return linked.cloud.latest().originSocket;
+}
+
+function connection(via: string) {
+  if (via.startsWith("/")) return { path: via };
+  const url = new URL(via);
+  return { host: url.hostname, port: Number(url.port) };
+}
+
+function through(via: string, path: string, init?: RequestInit) {
+  return via.startsWith("/")
+    ? localFetch(via, "http://localhost" + path, init)
+    : fetch(via + path, init);
 }
 
 /** A write with the headers given, sent to `via`, as the audit log recorded its caller. */
@@ -866,7 +1230,7 @@ async function seenAs(
   headers: Headers,
   via: string = server.apiUrl,
 ): Promise<string | null> {
-  const url = new URL(via);
+  const route = via.startsWith("/") ? { socketPath: via } : connection(via);
   const body = JSON.stringify({
     type: "core.note",
     properties: { body: randomUUID() },
@@ -875,8 +1239,7 @@ async function seenAs(
     (resolve, reject) => {
       const sent = request(
         {
-          host: url.hostname,
-          port: url.port,
+          ...route,
           path: "/items",
           method: "POST",
           headers: {
@@ -934,15 +1297,15 @@ function believed(server: FreshServer, tunnel: string): Promise<true> {
 
 /** Whether a connection to `url` is refused, as it is where nothing listens. */
 function refusesConnections(url: string): Promise<boolean> {
-  const { hostname, port } = new URL(url);
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: hostname, port: Number(port) });
+    const socket = connect(connection(url));
     socket.once("connect", () => {
       socket.destroy();
       resolve(false);
     });
     socket.once("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "ECONNREFUSED") resolve(true);
+      if (error.code === "ECONNREFUSED" || error.code === "ENOENT")
+        resolve(true);
       else reject(error);
     });
   });
@@ -958,7 +1321,7 @@ function closedAt(url: string): Promise<true> {
 }
 
 async function healthAt(url: string): Promise<number> {
-  const answer = await fetch(`${url}/health`);
+  const answer = await through(url, "/health");
   await answer.body?.cancel();
   return answer.status;
 }
@@ -1061,7 +1424,8 @@ describe("the caller's address through the tunnel", () => {
         {
           ready: true,
           onTerminate: {
-            url: `${tunnelOf(linked)}/items`,
+            socketPath: tunnelOf(linked),
+            path: "/items",
             headers: {
               ...TUNNEL,
               Authorization: `Bearer ${linked.server.workingKey}`,
@@ -1107,10 +1471,11 @@ describe("the caller's address through the tunnel", () => {
       const tunnel = tunnelOf(linked);
       const signIn = (username: string, password: string, address?: string) =>
         postSignInForm(
-          tunnel,
+          "http://localhost",
           origin,
           { username, password },
           { ...(address === undefined ? {} : { "CF-Connecting-IP": address }) },
+          (url, init) => through(tunnel, new URL(url).pathname, init),
         );
       await believed(linked.server, tunnel);
       // The stranger guesses until the limit refuses them.
@@ -1167,10 +1532,11 @@ describe("the caller's address through the tunnel", () => {
         address?: string,
       ) =>
         postSignInForm(
-          via,
+          "http://localhost",
           origin,
           { username, password },
           { ...(address === undefined ? {} : { "CF-Connecting-IP": address }) },
+          (url, init) => through(via, new URL(url).pathname, init),
         );
       const named = "198.51.100.60";
       let refused = false;
@@ -1214,9 +1580,8 @@ interface Answered {
 
 /** Opens a connection to `url`, asks `GET /health` on it, and keeps it open once answered. */
 function ask(url: string): Promise<Answered> {
-  const { hostname, port } = new URL(url);
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: hostname, port: Number(port) });
+    const socket = connect(connection(url));
     let received = Buffer.alloc(0);
     const onData = (chunk: Buffer): void => {
       received = Buffer.concat([received, chunk]);
@@ -1263,7 +1628,7 @@ function holding(url: string, count: number): Promise<Socket[]> {
 
 describe("the tunnel listener", () => {
   it(
-    "listens on 127.0.0.1 at a port of its own while linked, and serves an event stream through it",
+    "listens on a private mode 0600 socket while linked, and serves an event stream through it",
     async ({ signal }) => {
       const fake = fakeCloudflared();
       fake.plan([{ ready: true }]);
@@ -1273,14 +1638,16 @@ describe("the tunnel listener", () => {
       await linked.link();
       await linked.connector("connected");
       const tunnel = tunnelOf(linked);
-      expect(new URL(tunnel).port).not.toBe(new URL(linked.server.apiUrl).port);
+      expect(statSync(tunnel).isSocket()).toBe(true);
+      expect(statSync(tunnel).mode & 0o777).toBe(0o600);
+      expect(statSync(dirname(tunnel)).mode & 0o777).toBe(0o700);
       expect(await healthAt(tunnel)).toBe(200);
       await withStreamAtCursor(
-        tunnel,
+        "http://localhost",
         linked.server.workingKey,
-        { signal },
+        { signal, socketPath: tunnel },
         async (held) => {
-          const note = await fetch(`${tunnel}/items`, {
+          const note = await through(tunnel, "/items", {
             method: "POST",
             headers: {
               Authorization: `Bearer ${linked.server.workingKey}`,
@@ -1348,7 +1715,7 @@ describe("the tunnel listener", () => {
   );
 
   it(
-    "listens at the port the link started with when the server starts again",
+    "listens at the socket the link started with when the server starts again",
     async () => {
       const fake = fakeCloudflared();
       fake.plan([{ ready: true }]);
@@ -1368,7 +1735,7 @@ describe("the tunnel listener", () => {
   );
 
   it(
-    "reports the connector as failed with reason port_taken while another program holds the tunnel listener's port, and runs it once the port is free",
+    "reports the connector as failed with reason socket_unavailable while another program holds the tunnel socket, and runs it once the socket is free",
     async () => {
       const fake = fakeCloudflared();
       fake.plan([{ ready: true }]);
@@ -1377,25 +1744,29 @@ describe("the tunnel listener", () => {
       });
       await linked.link();
       await linked.connector("connected");
-      const port = linked.cloud.latest().originPort;
+      const socket = tunnelOf(linked);
       const other = createServer((_, response) => response.end("other"));
       await linked.server.restart(async () => {
+        clearOrigin(linked.server);
         await new Promise<void>((resolve, reject) => {
           other.once("error", reject);
-          other.listen(port, "127.0.0.1", resolve);
+          other.listen(socket, resolve);
         });
       });
       try {
         const failed = await linked.until(
-          "the connector to be failed with port_taken",
+          "the connector to be failed with socket_unavailable",
           (s) =>
             s.state === "linked" &&
             s.connector.state === "failed" &&
-            s.connector.reason === "port_taken",
+            s.connector.reason === "socket_unavailable",
         );
         expect(failed.connector.since).toEqual(expect.any(String));
         // Not run: it would carry the instance's traffic to the other program.
         expect(fake.starts()).toHaveLength(1);
+        expect(
+          linked.cloud.requests.some((r) => r.path === "/link/token"),
+        ).toBe(false);
       } finally {
         await new Promise((resolve) => other.close(resolve));
       }
@@ -1407,40 +1778,76 @@ describe("the tunnel listener", () => {
   );
 
   it(
-    "reports the connector as failed with reason origin_unknown for a link stored without the tunnel listener's port, and runs it again once linked anew",
+    "waits a minute after a headerless 503 and ends the link on Cloud's own 401 during socket confirmation",
     async () => {
       const fake = fakeCloudflared();
       fake.plan([{ ready: true }]);
-      const linked = await boot("connector-listener-origin-unknown", {
-        MARFA_CLOUDFLARED: fake.path,
-      });
+      const linked = await boot(
+        "connector-confirm-response",
+        { MARFA_CLOUDFLARED: fake.path },
+        { tokenIntervalMs: 0 },
+      );
+      await linked.link();
+      await linked.connector("connected");
+      linked.cloud.originReplies("unavailable", "unauthorized");
+      await linked.server.restart(() => clearOrigin(linked.server));
+      await linked.cloud.waitFor("/link/token", 2, 90_000);
+      const requests = linked.cloud.requests.filter(
+        (request) => request.path === "/link/token",
+      );
+      expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(59_950);
+      const ended = await linked.until(
+        "the service-ended link",
+        (status) => status.state === "not_linked",
+      );
+      expect(ended.ended.reason).toBe("unlinked_by_service");
+      expect(fake.starts()).toHaveLength(1);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "waits for Cloud to confirm the socket for an existing link before restarting the connector",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await boot(
+        "connector-listener-origin-upgrade",
+        { MARFA_CLOUDFLARED: fake.path },
+        { tokenIntervalMs: 0 },
+      );
       await linked.link();
       await linked.connector("connected");
       const tunnel = tunnelOf(linked);
       expect(await healthAt(tunnel)).toBe(200);
+      linked.cloud.originReplies(429, 503, "missing_echo", "wrong_echo");
       await linked.server.restart(() => {
-        const db = new DatabaseSync(linked.server.sqlitePath);
-        try {
-          db.prepare("UPDATE cloud_link SET origin_port = NULL").run();
-        } finally {
-          db.close();
-        }
+        clearOrigin(linked.server);
       });
       const failed = await linked.until(
-        "the connector to be failed with origin_unknown",
+        "the connector to be failed with origin_unconfirmed",
         (s) =>
           s.state === "linked" &&
           s.connector.state === "failed" &&
-          s.connector.reason === "origin_unknown",
+          s.connector.reason === "origin_unconfirmed",
       );
       expect(failed.connector.since).toEqual(expect.any(String));
+      await linked.cloud.waitFor("/link/token", 4);
       expect(fake.starts()).toHaveLength(1);
-      expect(await refusesConnections(tunnel)).toBe(true);
-
-      const unlinked = await linked.call("DELETE", "/cloud/link");
-      expect(unlinked.status, JSON.stringify(unlinked.body)).toBe(200);
-      await linked.link();
       await fake.waitForStarts(2);
+      const requests = linked.cloud.requests.filter(
+        ({ path }) => path === "/link/token",
+      );
+      expect(requests).toHaveLength(5);
+      expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(1950);
+      expect(requests[2]!.at - requests[1]!.at).toBeGreaterThanOrEqual(1950);
+      expect(
+        requests.every(
+          (r) =>
+            r.body.origin_socket === tunnel &&
+            r.authorization === requests[0]!.authorization,
+        ),
+      ).toBe(true);
       await linked.connector("connected");
       expect(await healthAt(tunnelOf(linked))).toBe(200);
     },
@@ -1448,33 +1855,34 @@ describe("the tunnel listener", () => {
   );
 
   it(
-    "reports the tunnel listener's port as taken while linking and another program holds it, and listens there once it is free",
+    "reports the tunnel socket as taken while linking and another program holds it, and listens there once it is free",
     async () => {
       const linked = await boot("connector-listener-taken-linking");
       const started = await linked.call("POST", "/cloud/link", {
         sign_in_address: "keep",
       });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
-      expect(started.body.linking.port_taken).toBeUndefined();
-      const port = linked.cloud.latest().originPort;
+      expect(started.body.linking.socket_unavailable).toBeUndefined();
+      const socket = tunnelOf(linked);
       const other = createServer((_, response) => response.end("other"));
       await linked.server.restart(async () => {
         await new Promise<void>((resolve, reject) => {
           other.once("error", reject);
-          other.listen(port, "127.0.0.1", resolve);
+          other.listen(socket, resolve);
         });
       });
       try {
         await linked.until(
-          "the tunnel listener's port to read as taken",
-          (s) => s.state === "linking" && s.linking.port_taken === true,
+          "the tunnel socket to read as taken",
+          (s) => s.state === "linking" && s.linking.socket_unavailable === true,
         );
       } finally {
         await new Promise((resolve) => other.close(resolve));
       }
       await linked.until(
-        "the tunnel listener's port to read as free",
-        (s) => s.state === "linking" && s.linking.port_taken === undefined,
+        "the tunnel socket to read as free",
+        (s) =>
+          s.state === "linking" && s.linking.socket_unavailable === undefined,
       );
       expect(await healthAt(tunnelOf(linked))).toBe(200);
     },
@@ -1522,7 +1930,7 @@ describe("the tunnel listener", () => {
       const tunnel = tunnelOf(linked);
       linked.cloud.unlinkAfter(3_000);
       // The answer can be cut as the listener closes; what Marfa Cloud is told cannot.
-      const sent = fetch(`${tunnel}/cloud/link`, {
+      const sent = through(tunnel, "/cloud/link", {
         method: "DELETE",
         headers: { Authorization: `Bearer ${linked.server.managementKey}` },
       }).then(

@@ -9,7 +9,7 @@ use crate::app::addresses::Address;
 use crate::app::clock::Stamp;
 
 /// A move confirmed at the start is carried out only this long after the approval.
-pub const MOVE_WINDOW_MS: i64 = 15 * 60 * 1000;
+pub const MOVE_WINDOW_MS: i64 = 60 * 60 * 1000;
 /// Marfa Cloud answers an approved link this long past the link's `expires_at`.
 const LATE_MS: i64 = 10 * 60 * 1000;
 
@@ -45,7 +45,6 @@ impl Seen<'_> {
             return Standing::Failed;
         }
         match link.state {
-            State::Linking if expired(link, self.now_ms) => Standing::Failed,
             State::Linking => Standing::Linking,
             State::Linked => Standing::Linked,
             State::Failed => Standing::Failed,
@@ -61,9 +60,6 @@ impl Seen<'_> {
     fn failure(&self, link: &Link) -> Value {
         if self.unreadable(link) {
             return json!({ "reason": "unreadable" });
-        }
-        if link.state == State::Linking {
-            return json!({ "reason": "expired" });
         }
         let mut failure = Map::new();
         failure.insert("reason".into(), link.failure_reason.clone().into());
@@ -147,8 +143,8 @@ impl Seen<'_> {
                     "approval_url": link.approval_url,
                     "expires_at": link.expires_at.text(),
                 });
-                if link.origin_port.is_some_and(|port| self.tunnel.taken(port)) {
-                    linking["port_taken"] = true.into();
+                if self.tunnel.unavailable() {
+                    linking["socket_unavailable"] = true.into();
                 }
                 body.insert("linking".into(), linking);
                 body.insert("sign_in_address".into(), self.sign_in_address(link, false));
