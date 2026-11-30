@@ -112,6 +112,7 @@ describe("the job that reports a failed scheduled run", () => {
       "benchmarks.yml",
       "cache-upkeep.yml",
       "ci.yml",
+      "cloudflared-upkeep.yml",
       "core.yml",
       "pdfium-upkeep.yml",
     ]);

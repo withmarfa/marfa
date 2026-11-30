@@ -58,8 +58,7 @@ while read -r target asset download_sha program_sha; do
   program="$work/$asset"
   case "$asset" in
     *.tgz)
-      mkdir "$work/$target"
-      tar -xzf "$work/$asset" -C "$work/$target" cloudflared
+      unpack_cloudflared "$work/$asset" "$work/$target"
       program="$work/$target/cloudflared"
       ;;
   esac
