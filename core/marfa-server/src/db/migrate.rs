@@ -145,7 +145,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0020_connector_sandbox.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
-             WHERE name = 'sandbox_mode')",
+             WHERE name = 'sandbox_start_sequence')",
         ),
     },
 ];
