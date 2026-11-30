@@ -1,7 +1,8 @@
 import { signInOwnerWithPassword } from "../../client/owner-session.js";
 import { TEST_OWNER as OWNER } from "../../utils/target.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { heldOn } from "../../utils/approval-form.js";
+import { heldOn, offeredValues } from "../../utils/approval-form.js";
+import { decideResponse } from "../../utils/signed-in.js";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
@@ -397,17 +398,54 @@ describe("an app signing in again for a type the owner made", () => {
     expect(await registeredScope(app)).toEqual([HELD]);
 
     const asked = `${HELD} ${scope}`;
-    const consent = await sentTo(await get(authorizePath(asked, app), true));
-    const proof = verifier;
-    expect(consent.pathname).toBe("/auth/consent");
+    // A decision uses up the signed link, so each one has a request of its own.
+    const askAgain = async () => {
+      const link = await sentTo(await get(authorizePath(asked, app), true));
+      expect(link.pathname).toBe("/auth/consent");
+      return { link, proof: verifier };
+    };
+
+    const denial = (await askAgain()).link;
+    const denied = await decideResponse(
+      server!,
+      origin,
+      cookie,
+      denial,
+      false,
+      [],
+    );
+    expect(denied.status).toBe(302);
+    expect(location(denied).searchParams.get("error")).toBe("access_denied");
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    const leftOut = (await askAgain()).link;
+    const without = await decideResponse(
+      server!,
+      origin,
+      cookie,
+      leftOut,
+      true,
+      [HELD],
+    );
+    expect(without.status).toBe(302);
+    expect(location(without).searchParams.get("code")).toBeTruthy();
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    const { link: consent, proof } = await askAgain();
     expect(consent.searchParams.get("scope")?.split(" ").sort()).toEqual(
       asked.split(" ").sort(),
     );
+    const page = await fetch(consent, { headers: { cookie } });
+    expect(page.status).toBe(200);
+    const drawn = await page.text();
+    expect(offeredValues(drawn, "scopes")).toContain(scope);
     expect(await registeredScope(app)).toEqual([HELD]);
 
+    // The earlier approval gave the app access, which the page now drawn holds.
     const form = new URLSearchParams({
       decision: "approve",
       authorization_request: consent.search.slice(1),
+      held: heldOn(drawn),
     });
     for (const literal of asked.split(" ")) form.append("scopes", literal);
     const decision = await fetch(`${server!.apiUrl}/auth/consent`, {
