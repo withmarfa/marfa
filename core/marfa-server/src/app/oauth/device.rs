@@ -76,7 +76,7 @@ pub async fn request(app: &Arc<App>, form: &Form, visit: &Visit) -> Result<Answe
     if let Some(literal) = judged.unknown.iter().chain(&judged.outside).next() {
         return Ok(Err(Problem::new(
             "invalid_scope",
-            format!("This client cannot ask for {literal}."),
+            format!("This client cannot be granted {literal} on this instance."),
         )));
     }
     let now = app.clock.instant();

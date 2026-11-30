@@ -1,7 +1,8 @@
 import { signInOwnerWithPassword } from "../../client/owner-session.js";
 import { TEST_OWNER as OWNER } from "../../utils/target.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { heldOn } from "../../utils/approval-form.js";
+import { heldOn, offeredValues } from "../../utils/approval-form.js";
+import { decideResponse } from "../../utils/signed-in.js";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
@@ -330,5 +331,212 @@ describe("a device signing in", () => {
     expect(redeemed.status).toBe(200);
     const body = (await redeemed.json()) as { scope: string };
     expect(body.scope.split(" ").sort()).toEqual([HELD, PUBLISHED].sort());
+  });
+});
+
+describe("an app signing in again for a type the owner made", () => {
+  const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+  /** Types the owner made, so the instance grants them and never publishes
+   *  them to every client. */
+  const BROWSER_TYPE = "user.resign_browser";
+  const DEVICE_TYPE = "user.resign_device";
+  const HELD = "core.note:read";
+
+  async function registerType(id: string): Promise<void> {
+    const registered = await fetch(`${server!.apiUrl}/types`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${server!.workingKey}`,
+      },
+      body: JSON.stringify({
+        id,
+        version: 1,
+        fields: { title: { type: "string" } },
+      }),
+    });
+    expect(registered.status, id).toBe(201);
+  }
+
+  async function registerClient(
+    name: string,
+    grantTypes: string[],
+  ): Promise<string> {
+    const registration = await fetch(`${server!.apiUrl}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: name,
+        application_type: "native",
+        redirect_uris: [CALLBACK],
+        grant_types: grantTypes,
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        scope: HELD,
+      }),
+    });
+    expect(registration.status).toBe(201);
+    return ((await registration.json()) as { client_id: string }).client_id;
+  }
+
+  /** The registration's own scope, which an authorize naming none from
+   *  nobody signed in carries to the sign-in redirect. */
+  async function registeredScope(forClient: string): Promise<string[]> {
+    const toSignIn = await sentTo(
+      await get(authorizePath(undefined, forClient), false),
+    );
+    expect(toSignIn.pathname).toBe("/auth/sign-in");
+    return (toSignIn.searchParams.get("scope") ?? "").split(" ").sort();
+  }
+
+  it("is offered the type on the consent screen, and is registered for it only once the person approves it", async () => {
+    await registerType(BROWSER_TYPE);
+    const app = await registerClient("signed-in-apps-owner-type", [
+      "authorization_code",
+    ]);
+    const scope = `${BROWSER_TYPE}:write`;
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    const asked = `${HELD} ${scope}`;
+    // A decision uses up the signed link, so each one has a request of its own.
+    const askAgain = async () => {
+      const link = await sentTo(await get(authorizePath(asked, app), true));
+      expect(link.pathname).toBe("/auth/consent");
+      return { link, proof: verifier };
+    };
+
+    const denial = (await askAgain()).link;
+    const denied = await decideResponse(
+      server!,
+      origin,
+      cookie,
+      denial,
+      false,
+      [],
+    );
+    expect(denied.status).toBe(302);
+    expect(location(denied).searchParams.get("error")).toBe("access_denied");
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    const leftOut = (await askAgain()).link;
+    const without = await decideResponse(
+      server!,
+      origin,
+      cookie,
+      leftOut,
+      true,
+      [HELD],
+    );
+    expect(without.status).toBe(302);
+    expect(location(without).searchParams.get("code")).toBeTruthy();
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    const { link: consent, proof } = await askAgain();
+    expect(consent.searchParams.get("scope")?.split(" ").sort()).toEqual(
+      asked.split(" ").sort(),
+    );
+    const page = await fetch(consent, { headers: { cookie } });
+    expect(page.status).toBe(200);
+    const drawn = await page.text();
+    expect(offeredValues(drawn, "scopes")).toContain(scope);
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    // The earlier approval gave the app access, which the page now drawn holds.
+    const form = new URLSearchParams({
+      decision: "approve",
+      authorization_request: consent.search.slice(1),
+      held: heldOn(drawn),
+    });
+    for (const literal of asked.split(" ")) form.append("scopes", literal);
+    const decision = await fetch(`${server!.apiUrl}/auth/consent`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        cookie,
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: form,
+    });
+    expect(decision.status).toBe(302);
+    const code = location(decision).searchParams.get("code");
+    expect(code).toBeTruthy();
+    const exchanged = await fetch(`${server!.apiUrl}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        client_id: app,
+        grant_type: "authorization_code",
+        code: code!,
+        redirect_uri: CALLBACK,
+        code_verifier: proof,
+      }),
+    });
+    expect(exchanged.status).toBe(200);
+    const body = (await exchanged.json()) as { scope: string };
+    expect(body.scope.split(" ").sort()).toEqual(asked.split(" ").sort());
+    expect(await registeredScope(app)).toEqual(asked.split(" ").sort());
+  });
+
+  it("is issued a device code for the type, and is registered for it only once the person approves it", async () => {
+    await registerType(DEVICE_TYPE);
+    const app = await registerClient("signed-in-apps-owner-type-device", [
+      DEVICE_GRANT,
+      "authorization_code",
+    ]);
+    const asked = `${HELD} ${DEVICE_TYPE}:write`;
+
+    const started = await fetch(
+      `${server!.apiUrl}/oauth/device-authorization`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ client_id: app, scope: asked }),
+      },
+    );
+    expect(started.status).toBe(200);
+    const code = (await started.json()) as {
+      device_code: string;
+      user_code: string;
+    };
+    expect(await registeredScope(app)).toEqual([HELD]);
+
+    await checkDeviceCode(server!.apiUrl, origin, cookie, code.user_code);
+    const claimed = await fetch(
+      `${server!.apiUrl}/auth/device/consent?user_code=${code.user_code}`,
+      { headers: { cookie }, redirect: "manual" },
+    );
+    expect(claimed.status).toBe(200);
+    const form = new URLSearchParams({
+      user_code: code.user_code,
+      decision: "approve",
+      held: heldOn(await claimed.text()),
+    });
+    for (const literal of asked.split(" ")) form.append("scopes", literal);
+    const decision = await fetch(`${server!.apiUrl}/auth/device/consent`, {
+      method: "POST",
+      headers: {
+        cookie,
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: form,
+    });
+    expect(decision.status).toBe(200);
+    await decision.body?.cancel();
+
+    expect(await registeredScope(app)).toEqual(asked.split(" ").sort());
+    const redeemed = await fetch(`${server!.apiUrl}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        grant_type: DEVICE_GRANT,
+        device_code: code.device_code,
+        client_id: app,
+      }),
+    });
+    expect(redeemed.status).toBe(200);
+    const body = (await redeemed.json()) as { scope: string };
+    expect(body.scope.split(" ").sort()).toEqual(asked.split(" ").sort());
   });
 });

@@ -845,6 +845,24 @@ describe("an app's own type namespace", () => {
     expect(consent.searchParams.get("scope")).toBe("app.nsthree.*:write");
   });
 
+  it("is dropped from a request by an app registered for no app namespace", async () => {
+    await registerType("app.nsfive.widget");
+    const app = await registerApp(server, NOTES);
+
+    // The witness: the same request from an app registered for the namespace
+    // keeps it.
+    const covered = await registerApp(server, "app.nsfive.*:write");
+    const kept = await consentScreen(
+      authorizeQuery(covered.clientId, "app.nsfive.*:write", pkce()),
+    );
+    expect(kept.searchParams.get("scope")).toBe("app.nsfive.*:write");
+
+    const consent = await consentScreen(
+      authorizeQuery(app.clientId, `${NOTES} app.nsfive.*:write`, pkce()),
+    );
+    expect(consent.searchParams.get("scope")).toBe(NOTES);
+  });
+
   it("titles the rows for every app's data and for one vendor's data on the consent screen", async () => {
     await registerType("app.nstitled.widget");
     const scope = "app.*:read app.nstitled.*:read";
@@ -910,8 +928,9 @@ describe("an app's own type namespace", () => {
     expect(published).not.toContain("edge.common.*:read");
   });
 
-  it("is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under", async () => {
+  it("is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover", async () => {
     await registerType("app.nsdevice.widget");
+    await registerType("app.nsdeviceother.widget");
     const app = await registerApp(server, "app.nsdevice.*:write", {
       grant_types: [
         "authorization_code",
@@ -931,6 +950,11 @@ describe("an app's own type namespace", () => {
     const refused = await ask("app.nsnodevice.*:write");
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error: string }).error).toBe(
+      "invalid_scope",
+    );
+    const uncovered = await ask("app.nsdeviceother.*:write");
+    expect(uncovered.status).toBe(400);
+    expect(((await uncovered.json()) as { error: string }).error).toBe(
       "invalid_scope",
     );
   });
