@@ -2416,7 +2416,7 @@ When a signed-in person's authorization request names a scope the instance publi
 
 When a signed-in person's authorization request names a scope the instance can grant, the client is not registered for and that is not an item or edge type scope under `app.`, the server MUST offer that scope on the consent screen and grant it when the person accepts it.
 
-**Reason:** An app that signs in again for a type the owner made after it registered asks for something only this instance has, and the person's approval is what lets it in. A scope under `app.` stays within the registration (`keys-and-oauth/app-vendor-registration`).
+**Reason:** An app that signs in again for a type the owner made after it registered asks for something only this instance has, and the person's approval is what lets it in. Another app's own types, under `app.<vendor>.`, stay within the registration (`keys-and-oauth/app-vendor-registration`).
 
 **Tests:** `compliance/signed-in-apps.test.ts › is offered the type on the consent screen, and is registered for it only once the person approves it`.
 

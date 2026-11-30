@@ -235,7 +235,7 @@ impl Scope {
             || matches!(self, Scope::Type { pattern, .. } if pattern == ALL)
     }
 
-    /// A type or edge under `app`, which a client's registration bounds.
+    /// A type or edge scope under `app`.
     pub fn under_app(&self) -> bool {
         matches!(self, Scope::Type { pattern, .. } | Scope::Edge { pattern, .. }
             if pattern.split('.').next() == Some(APP))
