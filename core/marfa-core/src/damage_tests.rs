@@ -234,7 +234,10 @@ fn a_set_aside_numbers_on_above_every_number_the_damaged_store_gave() {
     let core = Core::open(&path, None).unwrap();
     assert_eq!(numbers(&core.queue().unwrap()), numbers(&queued));
     let next = core.create_item(&note(None)).unwrap();
-    assert_eq!(next.seq, 51, "the write took a number the damaged store gave");
+    assert_eq!(
+        next.seq, 51,
+        "the write took a number the damaged store gave"
+    );
 }
 
 #[test]

@@ -714,7 +714,10 @@ mod tests {
             .core()
             .create_item(&crate::stop_tests::note(None))
             .unwrap();
-        assert_eq!(write.seq, 31, "the write took a number the refused store gave");
+        assert_eq!(
+            write.seq, 31,
+            "the write took a number the refused store gave"
+        );
     }
 
     #[test]

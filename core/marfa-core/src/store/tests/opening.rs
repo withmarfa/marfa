@@ -1190,7 +1190,12 @@ fn a_queue_saved_at_schema_13_numbers_on_from_its_highest_write_and_records_no_a
     {
         let conn = Connection::open(&path).unwrap();
         for (seq, id, verdict, answered_at) in [
-            (3, "answered", Some("accepted"), Some("2026-01-01T00:00:01Z")),
+            (
+                3,
+                "answered",
+                Some("accepted"),
+                Some("2026-01-01T00:00:01Z"),
+            ),
             (7, "waiting", None, None),
         ] {
             conn.execute(
@@ -1231,7 +1236,10 @@ fn a_queue_saved_at_schema_13_numbers_on_from_its_highest_write_and_records_no_a
         },
     )
     .unwrap();
-    assert_eq!(next.seq, 8, "the write took a number the upgraded store had given");
+    assert_eq!(
+        next.seq, 8,
+        "the write took a number the upgraded store had given"
+    );
 }
 
 #[test]
