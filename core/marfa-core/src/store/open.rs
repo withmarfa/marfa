@@ -101,6 +101,20 @@ const MADE_FOR_AND_ORDER: &str = concat!(
      ALTER TABLE queue ADD COLUMN made_for_origin TEXT;
      ALTER TABLE queue ADD COLUMN queued_seq INTEGER;
      ALTER TABLE queue ADD COLUMN answered_after_seq INTEGER;
+     DROP TRIGGER queue_revise_update;
+     CREATE TRIGGER queue_revise_update AFTER UPDATE ON queue
+       WHEN OLD.queued_seq IS NOT NULL BEGIN
+       INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
+         ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+     END;
+     DROP TRIGGER queue_change_update;
+     CREATE TRIGGER queue_change_update AFTER UPDATE ON queue
+       WHEN OLD.queued_seq IS NOT NULL BEGIN
+       INSERT INTO copy_changes (item_id, seq)
+         SELECT id, (SELECT coalesce(max(seq), 0) + 1 FROM copy_changes)
+         FROM (SELECT OLD.item_id AS id UNION SELECT OLD.to_id UNION SELECT NEW.item_id UNION SELECT NEW.to_id) WHERE id IS NOT NULL
+         ON CONFLICT (item_id) DO UPDATE SET seq = excluded.seq;
+     END;
      UPDATE queue SET queued_seq = seq;
      CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
      CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN

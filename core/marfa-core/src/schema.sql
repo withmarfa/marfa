@@ -837,7 +837,9 @@ CREATE TRIGGER IF NOT EXISTS queue_revise_insert AFTER INSERT ON queue BEGIN
   INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS queue_revise_update AFTER UPDATE ON queue BEGIN
+-- Numbering a write as it is queued is part of queuing it, not a change.
+CREATE TRIGGER IF NOT EXISTS queue_revise_update AFTER UPDATE ON queue
+  WHEN OLD.queued_seq IS NOT NULL BEGIN
   INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
 END;
@@ -995,7 +997,8 @@ CREATE TRIGGER IF NOT EXISTS queue_change_insert AFTER INSERT ON queue BEGIN
     FROM (SELECT NEW.item_id AS id UNION SELECT NEW.to_id) WHERE id IS NOT NULL
     ON CONFLICT (item_id) DO UPDATE SET seq = excluded.seq;
 END;
-CREATE TRIGGER IF NOT EXISTS queue_change_update AFTER UPDATE ON queue BEGIN
+CREATE TRIGGER IF NOT EXISTS queue_change_update AFTER UPDATE ON queue
+  WHEN OLD.queued_seq IS NOT NULL BEGIN
   INSERT INTO copy_changes (item_id, seq)
     SELECT id, (SELECT coalesce(max(seq), 0) + 1 FROM copy_changes)
     FROM (SELECT OLD.item_id AS id UNION SELECT OLD.to_id UNION SELECT NEW.item_id UNION SELECT NEW.to_id) WHERE id IS NOT NULL
