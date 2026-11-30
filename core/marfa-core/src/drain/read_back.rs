@@ -7,13 +7,15 @@ use std::sync::atomic::AtomicBool;
 use super::address::Shape;
 use super::pages;
 use super::send::unavailable_by;
-use super::settle::{land, move_edits_back, receipt_key, same_attempt, settle_success};
+use super::settle::{
+    AnsweredAt, land, move_edits_back, move_edits_behind, receipt_key, same_attempt, settle_success,
+};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::{Answer, Confirmation};
-use crate::model::{QueuedWrite, Subject, WriteKind};
+use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
 use crate::telemetry;
-use crate::wire::WireEdge;
+use crate::wire::{WireEdge, WireItem};
 use crate::{Core, Result};
 use crate::{reach, store};
 
@@ -428,11 +430,37 @@ pub(crate) fn withdraw_read_backs(
     for read in reads {
         check_read_back(conn, read)?;
     }
-    store::withdraw(conn, row, held)?;
+    let made = made_by(row, reads.first());
+    if let Some(item) = made {
+        // An earlier send landed (`queue-and-verdicts/withdraw-landed-create`).
+        let at = AnsweredAt {
+            version: item.version,
+            item: Some(item),
+            made: None,
+        };
+        move_edits_behind(conn, row, Verdict::Accepted, true, &item.id, &at)?;
+        store::stop_waiting_on(conn, &row.id)?;
+    }
+    store::withdraw(conn, row, if made.is_some() { &[] } else { held })?;
     for read in reads {
         apply_read_back_unchecked(conn, read)?;
     }
     Ok(())
+}
+
+/// The item a withdrawn create made, where its read finds it under the id
+/// the create was queued with.
+fn made_by<'a>(row: &QueuedWrite, read: Option<&'a ReadBack>) -> Option<&'a WireItem> {
+    match read? {
+        ReadBack::Item {
+            id,
+            held: Some(held),
+            ..
+        } if row.kind == WriteKind::CreateItem && row.item_id.as_deref() == Some(id) => {
+            Some(&held.item)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn apply_read_back(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {

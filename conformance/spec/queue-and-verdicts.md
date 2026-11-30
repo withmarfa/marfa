@@ -1976,11 +1976,27 @@ If a withdraw cannot read the server, then a device MUST refuse the withdraw and
 
 ### `queue-and-verdicts/withdraw-refuses-held`
 
-When a caller withdraws a create, a device MUST refuse without sending every write that has no verdict or is `blocked` and waits for it, and every such write that waits for one of those in turn, with the reason `the <kind> it waits for was withdrawn`.
+When a caller withdraws a create that is not a create of an item the withdraw's read finds on the server, a device MUST refuse without sending every write that has no verdict or is `blocked` and waits for it, and every such write that waits for one of those in turn, with the reason `the <kind> it waits for was withdrawn`.
 
-**Reason:** the dependent writes cannot rely on a create the caller has withdrawn.
+**Reason:** the dependent writes cannot rely on a create the caller has withdrawn. A read that finds no item, or that the server refuses to the current credential, does not show that the create landed, so nothing waiting for it is sent.
 
 **Tests:** `device/classification.test.ts › refuses unsent the writes held for a withdrawn create, and never releases them`, `› settles a transitive edge dependency with its item create %s`, `› refuses unsent the writes held for a create withdrawn while blocked key_spent`.
+
+### `queue-and-verdicts/withdraw-landed-create`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST keep unrefused every write that has no verdict or is `blocked` and waits for the create, and send each to that item in a later drain.
+
+**Reason:** a create blocked `key_spent` is usually one whose first send landed, and was refused only when it was sent again naming a version (`queue-and-verdicts/resend-names-version`). The item the read finds is the one that create made, under the id the device minted for it, so the writes made to it have an item to go to. Refused, they would take back from the person edits to an item the server holds.
+
+**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
+
+### `queue-and-verdicts/withdraw-landed-create-version`
+
+When a caller withdraws a create of an item and the withdraw's read finds that item on the server, a device MUST send each edit of the item that was made on the create with the version `1`.
+
+**Reason:** version `1` is the version the create made, which is what the edit was made from. Sent on that version, an edit meets any change another device made since as a conflict the server resolves, never as content it overwrites unread.
+
+**Tests:** `device/classification.test.ts › sends the writes held for a create withdrawn while blocked key_spent to the item the create made, where the read finds it`.
 
 ### `queue-and-verdicts/withdraw-keeps-followers`
 
