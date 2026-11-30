@@ -844,15 +844,20 @@ export async function hydratedHarness(
     types?: string[];
     /** Types the catalog lists beside the scripted ones. */
     registered?: ReadonlyArray<Record<string, unknown>>;
+    /** The catalog in place of the scripted one, for a fixture that changes
+     *  a scripted type's definition. */
+    catalog?: Responder;
   } = {},
 ): Promise<Harness> {
   const harness = await startHarness(label);
   scriptHydration(harness.server, {
     head: options.head ?? "1",
     items: options.items,
-    ...(options.registered === undefined
-      ? {}
-      : { catalog: () => typeCatalog(options.registered) }),
+    ...(options.catalog !== undefined
+      ? { catalog: options.catalog }
+      : options.registered === undefined
+        ? {}
+        : { catalog: () => typeCatalog(options.registered) }),
   });
   const hydrated = await harness.device.hydrate(
     options.types ?? ["core.note"],

@@ -10,6 +10,7 @@ import {
   refusal,
   copyReplay,
   MEDIA_FILE_TYPES,
+  SCRIPTED_TYPES,
   wireEdge,
   type WireEdgeOptions,
   wireItem,
@@ -5903,7 +5904,7 @@ describe("an edit behind an edit of the same item", () => {
   }
 
   /** The item doors deciding as the server does, holding what `rows` serves. */
-  function newDoor(): FolderDoor {
+  function newDoor(linkField: string | null = null): FolderDoor {
     return new FolderDoor(
       [HELD, QUIET, KEYED].map(({ id, version }) => [
         id,
@@ -5915,6 +5916,10 @@ describe("an edit behind an edit of the same item", () => {
           version,
         },
       ]),
+      undefined,
+      undefined,
+      undefined,
+      linkField,
     );
   }
 
@@ -5939,9 +5944,11 @@ describe("an edit behind an edit of the same item", () => {
         door: FolderDoor,
       ) => Answer | undefined;
       between?: (door: FolderDoor, id: string, nth: number) => void;
+      /** The field the items' type names as its `link_field`. */
+      linkField?: string;
     } = {},
   ): FolderDoor {
-    const door = newDoor();
+    const door = newDoor(options.linkField ?? null);
     const edits = new Map<string, number>();
     scriptWrites(harnessUnderTest.server, {
       create: [
@@ -7919,6 +7926,8 @@ describe("an edit behind an edit of the same item", () => {
     theirs: Record<string, unknown>;
     second: Edit;
     follows: boolean;
+    /** The field the type names as its `link_field`, which is also kept in both copies. */
+    link?: string;
   }> = [
     // The witness: the same edit with none of the conditions below.
     {
@@ -7956,12 +7965,46 @@ describe("an edit behind an edit of the same item", () => {
       second: { properties: { title: "two" } },
       follows: false,
     },
+    // The witness: the same edit, which leaves the link as it read it.
+    {
+      kind: "that leaves the type's link as it read it to the copy",
+      first: { body: "first", notes: "a" },
+      theirs: { body: "theirs", notes: "theirs" },
+      second: { properties: { body: "second", notes: "a" } },
+      follows: true,
+      link: "notes",
+    },
+    {
+      kind: "that changes the type's link to the item",
+      first: { body: "first", notes: "a" },
+      theirs: { body: "theirs", notes: "theirs" },
+      second: { properties: { body: "second", notes: "b" } },
+      follows: false,
+      link: "notes",
+    },
   ];
+
+  /** The scripted catalog with `core.note` naming `field` as its link. */
+  function catalogLinkedBy(field: string): Answer {
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        data: SCRIPTED_TYPES.map((type) =>
+          type.id === "core.note" ? { ...type, link_field: field } : type,
+        ),
+        next_cursor: null,
+      },
+    };
+  }
 
   it.each(keptOffCopy)(
     "sends an edit made over a conflicted one's values $kind",
-    async ({ first, theirs, second, follows }) => {
-      harness = await hydratedHarness("edit-kept-off-copy", { items: rows() });
+    async ({ first, theirs, second, follows, link }) => {
+      harness = await hydratedHarness("edit-kept-off-copy", {
+        items: rows(),
+        ...(link === undefined ? {} : { catalog: catalogLinkedBy(link) }),
+      });
       const { device } = harness;
       await edit(device, HELD.id, first, HELD.version);
       const queued = await device.update(HELD.id, {
@@ -7969,7 +8012,10 @@ describe("an edit behind an edit of the same item", () => {
         version: HELD.version,
       });
       expect(queued.ok, JSON.stringify(queued)).toBe(true);
-      const door = scriptDoor(harness);
+      const door = scriptDoor(
+        harness,
+        link === undefined ? {} : { linkField: link },
+      );
       elsewhere(door, HELD.id, theirs);
       const report = await drained(device);
 

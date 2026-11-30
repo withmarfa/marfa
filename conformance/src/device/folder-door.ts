@@ -110,6 +110,9 @@ export class FolderDoor {
      *  of the item sets this for its control, to show that what the refusal
      *  carries does reach what it asserts on. */
     readonly names: boolean = false,
+    /** The field the items' type names as its `link_field`, which a
+     *  keep-both copy never holds (`items/link-keep-both`). */
+    readonly linkField: string | null = null,
   ) {
     for (const [id, row] of seeded) this.rows.set(id, row);
   }
@@ -438,11 +441,13 @@ export class FolderDoor {
       }
       if (kept.length > 0) {
         sibling = uuidv7();
+        const copied: Record<string, unknown> = {
+          ...before.properties,
+          ...Object.fromEntries(kept.map((side) => [side.field, side.mine])),
+        };
+        if (this.linkField !== null) delete copied[this.linkField];
         this.store(sibling, {
-          properties: {
-            ...before.properties,
-            ...Object.fromEntries(kept.map((side) => [side.field, side.mine])),
-          },
+          properties: copied,
           source: before.source,
           source_id: null,
           type: before.type,
