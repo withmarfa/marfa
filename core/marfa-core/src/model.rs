@@ -1527,8 +1527,18 @@ pub struct QueuedWrite {
     pub batched_with: Option<String>,
     /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
+    /// The write's queue number, given when it was queued: higher than that of
+    /// every write the store queued before it, those since cleared included,
+    /// never given twice and never changed. Not the order writes are sent in,
+    /// which a hydration changes when it puts kept row writes first.
+    pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
+    /// The highest `seq` the store had given when the answer was stored, so a
+    /// write with a `seq` at or below it was queued before the answer,
+    /// whatever the clock said. `None` while unanswered and for an answer
+    /// stored before the store kept it.
+    pub answered_after_seq: Option<i64>,
 }
 
 /// A column of a row whose value a row write replaced without the copy having shown it.
@@ -1947,8 +1957,10 @@ mod tests {
             conflicts: Vec::new(),
             environmental_streak: 0,
             last_failure: None,
+            seq: 1,
             queued_at: "2026-01-01T00:00:00Z".into(),
             answered_at: None,
+            answered_after_seq: None,
         }
     }
 

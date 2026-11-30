@@ -11,14 +11,14 @@ fn a_queued_write_round_trips_through_every_column() {
                  id, kind, item_id, to_id, edge_id, namespace, tag, blob,
                  base_version, idempotency_key, payload, depends_on, verdict, reason,
                  answer, conflicted_copy_id, refusals, environmental_streak,
-                 last_failure, queued_at, answered_at
+                 last_failure, queued_at, answered_at, seq, queued_seq, answered_after_seq
              ) VALUES (
                  'q-id', 'update_item', 'the-item', 'the-target', 'the-edge',
                  'the-namespace', 'the-tag', 'the-blob', 7, 'the-key', '{}',
                  '[\"first\",\"second\"]', 'blocked', 'key_spent',
                  '{\"error\":\"as sent\"}', 'the-sibling', 3, 2,
                  '{\"status\":413,\"text\":\"too large\"}',
-                 '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'
+                 '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', 5, 11, 13
              )",
         [],
     )
@@ -53,6 +53,106 @@ fn a_queued_write_round_trips_through_every_column() {
     );
     assert_eq!(write.queued_at, "2026-01-01T00:00:00Z");
     assert_eq!(write.answered_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+    assert_eq!(write.seq, 11);
+    assert_eq!(write.answered_after_seq, Some(13));
+}
+
+fn upload(conn: &Connection) -> QueuedWrite {
+    enqueue(
+        conn,
+        &NewWrite {
+            kind: WriteKind::UploadBlob,
+            item_id: None,
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: Some("a-blob"),
+            base_version: None,
+            payload: "{}",
+            depends_on: &[],
+        },
+    )
+    .unwrap()
+}
+
+fn answer(conn: &Connection, id: &str, verdict: Verdict, reason: Option<&str>) {
+    record_verdict(
+        conn,
+        id,
+        &Answered {
+            verdict,
+            reason,
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )
+    .unwrap();
+}
+
+fn answered_after(conn: &Connection, id: &str) -> Option<i64> {
+    queued_write(conn, id).unwrap().unwrap().answered_after_seq
+}
+
+#[test]
+fn a_write_queued_after_the_top_write_is_cleared_numbers_above_it() {
+    let conn = conn();
+    let first = upload(&conn);
+    let top = upload(&conn);
+    assert!(top.seq > first.seq);
+    answer(&conn, &first.id, Verdict::Accepted, None);
+    answer(&conn, &top.id, Verdict::Accepted, None);
+    assert_eq!(forget_answered(&conn).unwrap(), 2);
+    assert!(queued_writes(&conn).unwrap().is_empty());
+
+    let next = upload(&conn);
+    assert!(
+        next.seq > top.seq,
+        "the write took {}, a number a cleared write had",
+        next.seq
+    );
+}
+
+#[test]
+fn an_answer_records_the_highest_number_given_then_and_loses_it_when_unanswered() {
+    let conn = conn();
+    let first = upload(&conn);
+    let second = upload(&conn);
+    assert_eq!(answered_after(&conn, &first.id), None);
+
+    answer(&conn, &first.id, Verdict::Accepted, None);
+    assert_eq!(answered_after(&conn, &first.id), Some(second.seq));
+    let later = upload(&conn);
+    assert!(later.seq > second.seq);
+
+    answer(
+        &conn,
+        &second.id,
+        Verdict::Blocked,
+        Some(BlockedReason::CredentialRefused.as_str()),
+    );
+    assert_eq!(answered_after(&conn, &second.id), Some(later.seq));
+    assert_eq!(unblock_self_clearing(&conn).unwrap(), 1);
+    assert_eq!(answered_after(&conn, &second.id), None);
+
+    assert_eq!(
+        block_unanswered(&conn, BlockedReason::CredentialRefused).unwrap(),
+        2
+    );
+    let top = later.seq;
+    assert_eq!(answered_after(&conn, &second.id), Some(top));
+    assert_eq!(answered_after(&conn, &later.id), Some(top));
+    assert_eq!(answered_after(&conn, &first.id), Some(second.seq));
+}
+
+#[test]
+fn the_mark_is_raised_to_what_a_store_had_given_and_never_lowered() {
+    let conn = conn();
+    raise_queue_seq(&conn, Some(40)).unwrap();
+    assert_eq!(upload(&conn).seq, 41);
+    raise_queue_seq(&conn, Some(5)).unwrap();
+    raise_queue_seq(&conn, None).unwrap();
+    assert_eq!(upload(&conn).seq, 42);
 }
 
 #[test]

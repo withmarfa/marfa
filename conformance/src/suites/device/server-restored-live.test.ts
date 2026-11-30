@@ -1541,6 +1541,62 @@ describe("table rows a server restored behind lost", () => {
   );
 
   it(
+    "keeps the queue number of a row write queued before the restore when the kept rows go ahead of it, and numbers the kept write above it",
+    async () => {
+      const w = await world("restored-rows-numbered");
+      const row = uuidv7();
+      const { type, items } = await steps(
+        w.client(),
+        "restored-rows-numbered",
+        [[put(row, 1)]],
+      );
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.writeRows(item, "steps", [put(row, 2)]));
+      await sent(w.device);
+      const later = value(
+        await w.device.writeRows(item, "steps", [
+          { op: "patch", id: row, values: { note: "later" } },
+        ]),
+      );
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.drain());
+      value(await w.device.fillTables());
+
+      const queued = await queue(w.device);
+      const kept = queued.find((write) => write.reason === "server_restored");
+      const waiting = queued.find((write) => write.id === later.id);
+      expect(kept, "no row write was kept").toBeDefined();
+      expect(
+        queued.indexOf(kept as QueuedWrite),
+        "the kept write is not listed ahead of the write queued before it",
+      ).toBeLessThan(queued.indexOf(waiting as QueuedWrite));
+      expect(
+        waiting?.seq,
+        "the write queued before the restore lost the number it was given",
+      ).toBe(later.seq);
+      expect(kept?.seq).toBeGreaterThan(later.seq);
+      expect(kept?.answered_after_seq ?? 0).toBeGreaterThanOrEqual(
+        kept?.seq ?? Infinity,
+      );
+
+      const next = value(
+        await w.device.writeRows(item, "steps", [
+          { op: "patch", id: row, values: { note: "next" } },
+        ]),
+      );
+      expect(next.seq).toBeGreaterThan(kept?.seq ?? Infinity);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "sends no row write a drain judged ready before its own catch-up set the table's rows aside",
     async () => {
       // The witness: with the re-read answered, the same drain sends the write.

@@ -99,6 +99,10 @@ pub const META_COPY_REVISION: &str = "copy_revision";
 /// same path.
 pub const META_STORE_ID: &str = "store_id";
 
+/// The highest `seq` the store has given a queued write, kept by the trigger
+/// `queue_seq_given` in `schema.sql`.
+pub const META_QUEUE_SEQ: &str = "queue_seq";
+
 /// The release the build that last opened the store as its writer was made as,
 /// so a build that refuses the store can name it. Data, not shape: a build
 /// that does not read it opens the store as before.

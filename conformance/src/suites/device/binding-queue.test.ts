@@ -143,6 +143,46 @@ describe("the queue as a binding shows it", () => {
       "the write was still shown as waiting once it was answered",
     ).toEqual([false, "accepted"]);
   });
+
+  it("gives each write its queue number and records with an answer the highest number given, as numbers", async () => {
+    harness = await bindingHarness("binding-queue-numbers");
+    const { device, server } = harness;
+    const notes: BindingQueuedWrite[] = [];
+    for (const title of ["first", "second"]) {
+      const created = await device.createItem({
+        type: "core.note",
+        properties: { title, body: title },
+      });
+      expect(created.ok, JSON.stringify(created)).toBe(true);
+      if (!created.ok) return;
+      notes.push(created.value);
+    }
+    const [first, second] = notes;
+    expect(typeof first.seq).toBe("number");
+    expect(second.seq).toBeGreaterThan(first.seq);
+    expect(first.answeredAfterSeq).toBeUndefined();
+
+    const echo = (body: string) => {
+      const { id } = JSON.parse(body) as { id: string };
+      return answers.created(wireItem({ id }));
+    };
+    scriptWrites(server, {
+      create: [(request) => echo(request.body)],
+      read: [
+        (request) =>
+          answers.updated(
+            wireItem({ id: request.pathname.split("/").at(-1) ?? "" }),
+          ),
+      ],
+    });
+    expect((await device.drain()).ok).toBe(true);
+    const answered = (await queueOf(device)).find((row) => row.id === first.id);
+    expect(answered?.verdict?.verdict).toBe("accepted");
+    expect(
+      answered?.answeredAfterSeq,
+      "the answer did not carry the highest number given when it was stored",
+    ).toBe(second.seq);
+  });
 });
 
 describe("a write refused unsent for its size, as a binding shows it", () => {

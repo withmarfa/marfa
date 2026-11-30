@@ -45,6 +45,23 @@ pub fn as_schema_13(path: &std::path::Path) {
         .execute_batch(
             "ALTER TABLE queue DROP COLUMN made_for;
              ALTER TABLE queue DROP COLUMN made_for_origin;
+             ALTER TABLE queue DROP COLUMN answered_after_seq;
+             DROP TRIGGER queue_seq_given;
+             DROP TRIGGER queue_revise_update;
+             CREATE TRIGGER queue_revise_update AFTER UPDATE ON queue BEGIN
+               INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
+                 ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+             END;
+             DROP TRIGGER queue_change_update;
+             CREATE TRIGGER queue_change_update AFTER UPDATE ON queue BEGIN
+               INSERT INTO copy_changes (item_id, seq)
+                 SELECT id, (SELECT coalesce(max(seq), 0) + 1 FROM copy_changes)
+                 FROM (SELECT OLD.item_id AS id UNION SELECT OLD.to_id UNION SELECT NEW.item_id UNION SELECT NEW.to_id) WHERE id IS NOT NULL
+                 ON CONFLICT (item_id) DO UPDATE SET seq = excluded.seq;
+             END;
+             DROP INDEX queue_queued_seq;
+             ALTER TABLE queue DROP COLUMN queued_seq;
+             DELETE FROM meta WHERE key = 'queue_seq';
              PRAGMA user_version = 13;",
         )
         .unwrap();

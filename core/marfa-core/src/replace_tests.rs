@@ -138,6 +138,40 @@ fn a_refused_store_holding_nothing_unsent_is_replaced_and_opened_as_the_writer()
 }
 
 #[test]
+fn a_replaced_store_numbers_on_above_every_number_the_refused_one_gave() {
+    for (mark, answered, next) in [
+        (Some(30), None, 31),
+        (Some(30), Some(35), 36),
+        (None, Some(4), 5),
+    ] {
+        let (_dir, path) = refused_store(false);
+        let conn = Connection::open(&path).unwrap();
+        if let Some(seq) = answered {
+            conn.execute(
+                "INSERT INTO queue (seq, id, kind, idempotency_key, payload, queued_at, verdict)
+                 VALUES (?1, 'taken', 'create_item', 'taken', '{}', '2026-01-01T00:00:00Z', 'accepted')",
+                [seq],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM meta WHERE key = 'queue_seq'", [])
+            .unwrap();
+        if let Some(mark) = mark {
+            crate::store::meta_set(&conn, crate::store::META_QUEUE_SEQ, &mark.to_string()).unwrap();
+        }
+        drop(conn);
+
+        let core = Core::replace_refused(&path, None).unwrap();
+        assert!(core.queue().unwrap().is_empty());
+        let write = core.create_item(&crate::stop_tests::note(None)).unwrap();
+        assert_eq!(
+            write.seq, next,
+            "the write took a number the refused store gave ({mark:?}, {answered:?})"
+        );
+    }
+}
+
+#[test]
 fn a_refused_store_holding_unsent_writes_is_refused_with_the_count_and_left_as_it_was() {
     let (_dir, path) = refused_store(true);
     let before = files(&path);
