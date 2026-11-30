@@ -211,6 +211,50 @@ fn a_set_aside_keeps_the_damaged_store_and_carries_every_write_it_can_read() {
     }
 }
 
+fn numbers(writes: &[QueuedWrite]) -> Vec<(String, i64, Option<i64>)> {
+    writes
+        .iter()
+        .map(|write| (write.id.clone(), write.seq, write.answered_after_seq))
+        .collect()
+}
+
+#[test]
+fn a_set_aside_numbers_on_above_every_number_the_damaged_store_gave() {
+    let (_dir, path, queued) = store_with(2);
+    // Writes since cleared took the numbers up to 50.
+    store::meta_set(
+        &Connection::open(&path).unwrap(),
+        store::META_QUEUE_SEQ,
+        "50",
+    )
+    .unwrap();
+    damage_table(&path, "items");
+    set_aside(&path);
+
+    let core = Core::open(&path, None).unwrap();
+    assert_eq!(numbers(&core.queue().unwrap()), numbers(&queued));
+    let next = core.create_item(&note(None)).unwrap();
+    assert_eq!(next.seq, 51, "the write took a number the damaged store gave");
+}
+
+#[test]
+fn a_set_aside_whose_meta_and_queue_rows_do_not_read_numbers_above_every_write_found() {
+    let (_dir, path, queued) = store_with(2);
+    damage_table(&path, "meta");
+    damage_table(&path, "queue");
+    let done = set_aside(&path);
+    assert_eq!((done.carried, done.unread), (0, 2));
+
+    let core = Core::open(&path, None).unwrap();
+    let top = queued.iter().map(|write| write.seq).max().unwrap();
+    let next = core.create_item(&note(None)).unwrap();
+    assert!(
+        next.seq > top,
+        "the write took {}, a number an unread write holds",
+        next.seq
+    );
+}
+
 fn payload_in(path: &Path, id: &str) -> String {
     Connection::open(path)
         .unwrap()

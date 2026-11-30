@@ -704,6 +704,20 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_store_numbers_on_above_every_number_the_refused_one_gave() {
+        let given = "INSERT INTO meta (key, value) VALUES ('queue_seq', '30')
+                       ON CONFLICT (key) DO UPDATE SET value = excluded.value;";
+        let (dir, _path) = refused_folder(true, &format!("{RECORD} {given}"));
+        let folder = Folder::open(dir.path(), None).unwrap();
+        assert!(folder.replaced_store().is_some());
+        let write = folder
+            .core()
+            .create_item(&crate::stop_tests::note(None))
+            .unwrap();
+        assert_eq!(write.seq, 31, "the write took a number the refused store gave");
+    }
+
+    #[test]
     fn status_names_the_schema_before_it_reaches_the_blob_folder() {
         let (dir, path) = refused_folder(true, "");
         let blobs = dir.path().join(STATE_DIR).join("core.sqlite.blobs");

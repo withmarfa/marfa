@@ -1183,6 +1183,58 @@ fn a_queue_saved_at_schema_13_names_the_instance_each_write_was_made_for() {
 }
 
 #[test]
+fn a_queue_saved_at_schema_13_numbers_on_from_its_highest_write_and_records_no_answer_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    {
+        let conn = Connection::open(&path).unwrap();
+        for (seq, id, verdict, answered_at) in [
+            (3, "answered", Some("accepted"), Some("2026-01-01T00:00:01Z")),
+            (7, "waiting", None, None),
+        ] {
+            conn.execute(
+                "INSERT INTO queue (seq, id, kind, idempotency_key, payload, queued_at, verdict, answered_at)
+                 VALUES (?1, ?2, 'upload_blob', ?2, '{}', '2026-01-01T00:00:00Z', ?3, ?4)",
+                rusqlite::params![seq, id, verdict, answered_at],
+            )
+            .unwrap();
+        }
+    }
+    as_schema_13(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(
+        meta_get(&conn, META_QUEUE_SEQ).unwrap().as_deref(),
+        Some("7")
+    );
+    let numbers: Vec<(i64, Option<i64>)> = queued_writes(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|write| (write.seq, write.answered_after_seq))
+        .collect();
+    assert_eq!(numbers, [(3, None), (7, None)]);
+    conn.execute("DELETE FROM queue WHERE seq = 7", []).unwrap();
+    let next = enqueue(
+        &conn,
+        &NewWrite {
+            kind: crate::model::WriteKind::UploadBlob,
+            item_id: None,
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: Some("a-blob"),
+            base_version: None,
+            payload: "{}",
+            depends_on: &[],
+        },
+    )
+    .unwrap();
+    assert_eq!(next.seq, 8, "the write took a number the upgraded store had given");
+}
+
+#[test]
 fn a_write_takes_the_instance_the_copy_names_as_it_is_queued() {
     let conn = open_in_memory().unwrap();
     let made_for = |id: &str| -> Option<String> {
