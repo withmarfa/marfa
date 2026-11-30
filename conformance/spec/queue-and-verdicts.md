@@ -1912,11 +1912,25 @@ When a caller releases a write, a device MUST clear its environmental streak, th
 
 ### `queue-and-verdicts/release-by-reason`
 
-When a caller releases by a blocked reason, a device MUST release every write blocked for that reason, other than one it holds for the instance as it is released (`device/record-unread-instance-changed`), and no other.
+When a caller releases by a blocked reason alone, a device MUST release every write blocked for that reason, other than one it holds for the instance as it is released (`device/record-unread-instance-changed`), and no other.
 
 **Reason:** a reason names blocked writes only, so a release by reason never takes a `dead` write, which carries no reason and is released by its id.
 
 **Tests:** `device/classification.test.ts › releases by reason the writes blocked for it, and never a dead one`.
+
+### `queue-and-verdicts/release-if-blocked`
+
+When a caller supplies a write ID and a blocked reason, a device MUST apply the release rules for that ID only if the write is blocked for that reason in the transaction that releases it.
+
+**Reason:** hydration can change a write's reason after an app reads the queue. A match uses the same key and batch rules as release by ID (`queue-and-verdicts/release-fresh-key`, `queue-and-verdicts/rows-released-whole`).
+
+**Tests:** `device/conditional-release.test.ts › releases only the named write still blocked for the expected reason after hydration`.
+
+### `queue-and-verdicts/release-if-blocked-no-match`
+
+If no write with the supplied ID is blocked for the supplied reason, then a device MUST report that it released nothing, leaving the queue and working copy unchanged.
+
+**Tests:** `device/conditional-release.test.ts › releases only the named write still blocked for the expected reason after hydration`.
 
 ### `queue-and-verdicts/release-reason-held`
 

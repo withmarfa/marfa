@@ -1555,6 +1555,38 @@ fn one_batch(core: &Core, queued: &[QueuedWrite]) {
 }
 
 #[test]
+fn a_conditional_release_of_a_batch_member_checks_its_reason_before_releasing_the_batch() {
+    let (_dir, path, queued) = carried_record_unread(2);
+    let core = Core::open(&path, None).unwrap();
+    one_batch(&core, &queued);
+    built_from_another_instance(&core);
+    let member = &queued[1].id;
+    let before = core.queue().unwrap();
+    let revision = || store::copy_revision(&core.conn().unwrap()).unwrap();
+    let unchanged = revision();
+    assert!(
+        !core
+            .release_if_blocked(member, crate::BlockedReason::KeySpent)
+            .unwrap()
+    );
+    assert_eq!(core.queue().unwrap(), before);
+    assert_eq!(revision(), unchanged);
+    assert!(
+        !core
+            .release_if_blocked(member, crate::BlockedReason::RecordUnread)
+            .unwrap()
+    );
+    assert!(
+        core.release_if_blocked(member, crate::BlockedReason::InstanceChanged)
+            .unwrap()
+    );
+    let released = core.queue().unwrap();
+    assert_eq!(released.len(), 2);
+    assert!(released.iter().all(|write| write.verdict.is_none()));
+    assert!(revision() > unchanged);
+}
+
+#[test]
 fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
     // The witness: with the instance unchanged, a release by reason sends
     // the batch.

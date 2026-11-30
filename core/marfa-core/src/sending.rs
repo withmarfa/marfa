@@ -114,9 +114,24 @@ impl Core {
     /// recorded, has each such write held `instance_changed` instead,
     /// answering `false`.
     pub fn release(&self, id: &str) -> Result<bool> {
+        self.release_one(id, None)
+    }
+
+    /// Releases the named write only while it is blocked for `reason`. A missing
+    /// write or a different reason returns false without changing the copy.
+    pub fn release_if_blocked(&self, id: &str, reason: BlockedReason) -> Result<bool> {
+        self.release_one(id, Some(reason))
+    }
+
+    fn release_one(&self, id: &str, reason: Option<BlockedReason>) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
+        if let Some(reason) = reason
+            && !store::blocked_for(&tx, id, reason)?
+        {
+            return Ok(false);
+        }
         let released = store::release(&tx, id)?;
         if released {
             hydrate::lay_queue_over(
@@ -145,8 +160,7 @@ impl Core {
         // A write released or held with its batch is passed over, so no
         // batch is both held for the instance and released by one call.
         for id in &ids {
-            if store::queued_write(&tx, id)?.is_some_and(|row| row.blocked_reason() == Some(reason))
-            {
+            if store::blocked_for(&tx, id, reason)? {
                 store::release(&tx, id)?;
             }
         }

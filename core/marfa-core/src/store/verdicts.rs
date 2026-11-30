@@ -442,6 +442,14 @@ fn refuse_released_while_removing(conn: &Connection, id: &str) -> Result<(), Cor
     Ok(())
 }
 
+pub fn blocked_for(conn: &Connection, id: &str, reason: BlockedReason) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND verdict = ?2 AND reason = ?3)",
+        params![id, Verdict::Blocked.as_str(), reason.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
 /// A spent key is retained so a late answer cannot settle a new attempt.
 pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some((verdict, reason, kind, sent)) = conn

@@ -3388,6 +3388,11 @@ guarded! {
             Ok(self.inner.release(&id)?)
         }
 
+        /// Releases the named write only while it is blocked for the given reason.
+        pub fn release_if_blocked(&self, id: String, reason: BlockedReason) -> Result<bool, MarfaError> {
+            Ok(self.inner.release_if_blocked(&id, reason.into())?)
+        }
+
         /// Releases every write blocked for one reason, and says how many.
         pub fn release_reason(&self, reason: BlockedReason) -> Result<u64, MarfaError> {
             Ok(self.inner.release_reason(reason.into())? as u64)

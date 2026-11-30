@@ -304,7 +304,7 @@ test("reports a missing grant in both the drain and queued blocked verdict", asy
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const core = MarfaCore.open(join(dir, "core.sqlite"), server.url, "k");
   await core.hydrate(["core.note"], SliceTier.Library);
-  core.createItem({ type: "core.note", properties: { title: "kept" } });
+  const write = core.createItem({ type: "core.note", properties: { title: "kept" } });
   const report = await core.drain();
   const queued = core.queue();
   for (const verdict of [report.verdicts[0]?.verdict, queued[0]?.verdict]) {
@@ -316,4 +316,7 @@ test("reports a missing grant in both the drain and queued blocked verdict", asy
   }
   assert.equal(queued[0]?.waiting, false);
   assert.deepEqual(queued[0]?.body, { type: "core.note", properties: { title: "kept" }, tier: "library", id: queued[0]?.itemId });
+  assert.equal(core.releaseIfBlocked(write.id, BlockedReason.KeySpent), false);
+  assert.deepEqual(core.queue(), queued);
+  assert.equal(core.releaseIfBlocked(write.id, BlockedReason.CredentialRefused), true);
 });
