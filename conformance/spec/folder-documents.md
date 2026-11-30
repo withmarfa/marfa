@@ -1974,6 +1974,14 @@ If a rewrite of a document's links for `folder-documents/body-link-retitled` is 
 
 **Tests:** `device/folders-retitled-links.test.ts › lands an edit the person made behind a rewrite another machine beat`.
 
+### `folder-documents/body-link-retitled-withdrawn`
+
+If a rewrite of a document's links for `folder-documents/body-link-retitled` is `blocked` with a reason other than `awaiting_dependency` or `credential_refused`, then a device MUST take the rewrite out of the queue without refusing any write queued behind it.
+
+**Reason:** these are the reasons a withdraw settles (`queue-and-verdicts/withdraw-refused-reasons`). The rewrite is the device's own, so left in the queue blocked, `key_spent` among them, it would wait for a person who never made it, and a later pull works out the links again against what the server holds.
+
+**Tests:** `device/folders-retitled-links.test.ts › takes a rewrite blocked key_spent out of the queue alone, and the edit behind it lands`.
+
 ### `folder-documents/body-link-retitled-unflagged`
 
 While a document's `references` edge to an item stands and the device's record of the body resolves a link to that item, a device MUST resolve the link to that item, without flagging it as missing or ambiguous, even where its name no longer answers to it or answers to another item.

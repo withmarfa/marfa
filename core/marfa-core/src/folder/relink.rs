@@ -202,10 +202,12 @@ impl Folder {
     }
 
     /// Forgets each rewrite the server took. One it refused is taken out of
-    /// the queue and not tried again until the document changes; one that
-    /// met another writer's change (`version_conflict`) is withdrawn alone,
-    /// so every write behind it goes on (`folder-documents/body-link-retitled-behind`),
-    /// and worked out again against what the server holds.
+    /// the queue and not tried again until the document changes. One blocked
+    /// for a reason a withdraw settles, such as another writer's change
+    /// (`version_conflict`) or a key spent (`key_spent`), is withdrawn alone,
+    /// so every write behind it goes on (`folder-documents/body-link-retitled-behind`,
+    /// `folder-documents/body-link-retitled-withdrawn`), and worked out again
+    /// against what the server holds.
     fn settle_relinks(&self, report: &mut PullReport) -> Result<bool> {
         let queued = store::meta_under(&*self.core.conn()?, QUEUED)?;
         let mut changed = false;
