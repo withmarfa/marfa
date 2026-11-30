@@ -206,7 +206,9 @@ describe("cloud status", () => {
   it(
     "reads the link in every state, prints it plainly naming the service as alpha, and under --json prints the server's answer unchanged",
     async () => {
-      const r = await rig("cli-cloud-status");
+      const r = await rig("cli-cloud-status", {
+        MARFA_CLOUDFLARED: join(tempFolder("cl-none-"), "cloudflared"),
+      });
       expect(await r.key.json(["cloud", "status"])).toEqual({
         state: "not_linked",
       });
@@ -223,7 +225,13 @@ describe("cloud status", () => {
       expect(waiting.stdout).toContain(started.linking.approval_url);
 
       r.cloud.approve();
-      const made = await r.until("the link", (s) => s.state === "linked");
+      const made = await r.until(
+        "the linked server to report its missing connector",
+        (s) =>
+          s.state === "linked" &&
+          s.connector.state === "failed" &&
+          s.connector.reason === "missing",
+      );
       expect(await r.key.json(["cloud", "status"])).toEqual(made);
       const linked = await r.key.run(["cloud", "status"]);
       expect(linked.code).toBe(0);
