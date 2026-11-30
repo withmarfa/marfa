@@ -901,7 +901,7 @@ export interface paths {
         };
         /**
          * Get a connector's controls
-         * @description Returns what the owner wants of a plugin's connector: whether it is paused, a run asked for, and how many rewrites and previews wait on it. Needs `connectors.manage`, or the connector's own key.
+         * @description Returns the connector's controls and the sandbox status its assigned host last reported, even before registration. Needs `connectors.manage`, or the connector's own key.
          */
         get: operations["getPluginConnector"];
         /**
@@ -1258,6 +1258,26 @@ export interface paths {
          * @description Creates the key of a connector assigned to your host, holding the connector's source and write on its kinds' types, and revokes the key your host minted for it before.
          */
         post: operations["createConnectorKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connector-hosts/self/connectors/{plugin}/sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report connector sandbox status
+         * @description Reports whether your host started its assigned connector with the operating-system sandbox, even before registration. Read the current key ID and last accepted start sequence from `GET /connector-hosts/self`.
+         */
+        put: operations["reportConnectorSandbox"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6266,6 +6286,8 @@ export interface components {
              * @example 2026-10-05T14:42:08.000Z
              */
             hold_expires_at: string | null;
+            /** @description The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report. */
+            host_sandbox: components["schemas"]["ConnectorHostSandbox"] | null;
         };
         /** @description A run a connector reported, with its outcome and times. */
         ConnectorRun: {
@@ -9299,10 +9321,10 @@ export interface components {
                  */
                 expires_at: string;
                 /**
-                 * @description `true` while another program holds the link's port on 127.0.0.1, where Marfa Cloud's connector reaches this instance. Present only then. Free the port, or unlink and link again for another.
+                 * @description Present and true when the server cannot open its private tunnel socket. Check the server log and the socket directory permissions.
                  * @enum {boolean}
                  */
-                port_taken?: true;
+                socket_unavailable?: true;
             };
             /**
              * @description The name Marfa Cloud gave this instance. Present while `state` is `linked`.
@@ -9324,15 +9346,15 @@ export interface components {
             /** @description The connector that carries traffic through Marfa Cloud. Present while `state` is `linked`. */
             connector?: {
                 /**
-                 * @description The connector's state: `stopped`, `starting`, `connected` (ready and carrying traffic), `reconnecting` (ended or no longer ready, being brought back) or `failed` (can't run; see `reason`).
+                 * @description A connected connector is ready to carry traffic. A reconnecting connector has lost a previous connection. When the connector fails, the server reports a reason and retries.
                  * @enum {string}
                  */
                 state: "stopped" | "starting" | "connected" | "reconnecting" | "failed";
                 /**
-                 * @description Why a `failed` connector can't run: `missing` (no connector file), `origin_unknown` (the link keeps no port for it; link again), `port_taken` (another program holds its port), `refused` (Marfa Cloud refuses its token) or `token` (no token file).
+                 * @description Why the connector failed. `never_connected` means at least three exits before readiness for this link since startup. Other reasons identify an unusable executable, an unconfirmed or unavailable socket, or a refused or unavailable token.
                  * @enum {string}
                  */
-                reason?: "missing" | "origin_unknown" | "port_taken" | "refused" | "token";
+                reason?: "missing" | "never_connected" | "origin_unconfirmed" | "refused" | "socket_unavailable" | "token";
                 /**
                  * Format: date-time
                  * @description Since when the connector has been in this state, in UTC.
@@ -10031,7 +10053,7 @@ export interface components {
                 /** @description The host's name. */
                 name: string;
             };
-            /** @description The host's own key, which reaches only `GET /connector-hosts/self` and `POST /connector-hosts/self/connectors/{plugin}/key`. Marfa doesn't show it again. */
+            /** @description The host's own key. Use it to read assigned connectors, mint their keys and report their sandbox status. Marfa doesn't show it again. */
             key: string;
             /**
              * @description The ID of the host's key.
@@ -10065,6 +10087,11 @@ export interface components {
                 registration_id: string | null;
                 /** @description `true` if the host minted a key for the connector that still stands. */
                 key_minted: boolean;
+                /**
+                 * @description The ID of the current live key the host minted for the connector, or `null` if there is none.
+                 * @example 01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18
+                 */
+                key_id: string | null;
                 /** @description `true` if the owner paused the connector, so the host does not start it. */
                 paused: boolean;
                 /**
@@ -10073,7 +10100,19 @@ export interface components {
                  * @example 2026-10-03T09:30:00.000Z
                  */
                 run_requested_at: string | null;
+                /** @description The highest start sequence accepted for this host credential and connector key, or 0 if there is no report or live key. */
+                sandbox_start_sequence: number;
             }[];
+        };
+        /** @description The operating-system sandbox status of the connector's most recently reported start. */
+        ConnectorHostSandbox: {
+            /**
+             * @description Whether the host started this connector with its operating-system sandbox.
+             * @enum {string}
+             */
+            mode: "on" | "off";
+            /** @description The fallback warning when the host reports `off`, or `null` when it reports `on`. */
+            warning: string | null;
         };
         /** @description What removing a connector host removed. */
         ConnectorHostRemoved: {
@@ -10554,7 +10593,7 @@ export interface components {
                 };
             };
         };
-        /** @description What the owner wants of a plugin's connector, which the connector reads each run. */
+        /** @description The controls a connector reads each run and the sandbox status its assigned host last reported. */
         PluginConnectorControl: {
             /** @description The plugin whose connector this is. */
             plugin: string;
@@ -10584,6 +10623,8 @@ export interface components {
             rewrites: number;
             /** @description How many mapping previews wait on the connector. */
             previews: number;
+            /** @description The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report. */
+            host_sandbox: components["schemas"]["ConnectorHostSandbox"] | null;
         };
         /** @description A mapping preview is how one kind of a connector would land, which the connector renders on one of its items. */
         ConnectorPreview: {
@@ -21981,7 +22022,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the connector's state. */
+            /** @description Returns the connector's controls and host sandbox status. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21999,7 +22040,11 @@ export interface operations {
                      *       "run_requested_at": "2026-10-03T09:30:00.000Z",
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
-                     *       "previews": 1
+                     *       "previews": 1,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -23884,7 +23929,11 @@ export interface operations {
                      *       "run_requested_at": "2026-10-03T09:30:00.000Z",
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
-                     *       "previews": 1
+                     *       "previews": 1,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -24050,7 +24099,11 @@ export interface operations {
                      *       "run_requested_at": "2026-10-03T09:30:00.000Z",
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
-                     *       "previews": 1
+                     *       "previews": 1,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -24216,7 +24269,11 @@ export interface operations {
                      *       "run_requested_at": "2026-10-03T09:30:00.000Z",
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
-                     *       "previews": 1
+                     *       "previews": 1,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorControl"];
@@ -26205,7 +26262,9 @@ export interface operations {
                      *           "registration_id": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90",
                      *           "key_minted": true,
                      *           "paused": false,
-                     *           "run_requested_at": null
+                     *           "run_requested_at": null,
+                     *           "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
+                     *           "sandbox_start_sequence": 1
                      *         }
                      *       ]
                      *     }
@@ -26417,6 +26476,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    reportConnectorSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path: {
+                /** @description The name of the plugin whose connector your host started. */
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
+                 *       "mode": "off",
+                 *       "start_sequence": 1
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * @description The ID of the live connector key for this start.
+                     * @example 01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18
+                     */
+                    key_id: string;
+                    /**
+                     * @description Whether the host started this connector with its operating-system sandbox.
+                     * @enum {string}
+                     */
+                    mode: "on" | "off";
+                    /** @description A number assigned in start order for this host credential and connector key. Increase it for every start, even when the mode stays the same. Use the same number and mode when retrying a report. */
+                    start_sequence: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Returns the reported sandbox mode and warning. Repeating the latest sequence and mode returns the same status without writing. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "mode": "off",
+                     *       "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConnectorHostSandbox"];
+                };
+            };
+            /** @description `validation_error`: send only a nonempty text `key_id`, an integer `start_sequence` from 1 through 9007199254740991 and a `mode` of `on` or `off`. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `forbidden`: your credential is not a connector host's own key. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description `plugin_not_found`: the plugin has no connector assigned to your host with this live key ID. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginNotFoundRefusal"];
+                };
+            };
+            /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
+            408: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTimeoutRefusal"];
+                };
+            };
+            /**
+             * @description - `conflict`: the sequence is older than the latest accepted start, or repeats that sequence with a different mode. The report and audit history stay unchanged.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictRefusal"] | components["schemas"]["InstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -33988,7 +34254,8 @@ export interface operations {
                      *           ],
                      *           "last_run": null,
                      *           "hold_expires_at": null,
-                     *           "problems": {}
+                     *           "problems": {},
+                     *           "host_sandbox": null
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -34131,7 +34398,8 @@ export interface operations {
                      *       ],
                      *       "last_run": null,
                      *       "hold_expires_at": null,
-                     *       "problems": {}
+                     *       "problems": {},
+                     *       "host_sandbox": null
                      *     }
                      */
                     "application/json": components["schemas"]["Connector"];
@@ -34160,7 +34428,8 @@ export interface operations {
                      *       ],
                      *       "last_run": null,
                      *       "hold_expires_at": null,
-                     *       "problems": {}
+                     *       "problems": {},
+                     *       "host_sandbox": null
                      *     }
                      */
                     "application/json": components["schemas"]["Connector"];
@@ -34340,7 +34609,8 @@ export interface operations {
                      *       ],
                      *       "last_run": null,
                      *       "hold_expires_at": null,
-                     *       "problems": {}
+                     *       "problems": {},
+                     *       "host_sandbox": null
                      *     }
                      */
                     "application/json": components["schemas"]["Connector"];

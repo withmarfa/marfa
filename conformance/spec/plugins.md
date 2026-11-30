@@ -506,9 +506,9 @@ When the server refuses a restore under `plugins/restore-connector-permission` o
 
 ## Connector hosts
 
-A connector host is one machine that runs connectors. The owner makes a host and links it once with a one-time link; the host then holds a key of its own and mints a key for each connector assigned to it. Every door in this section but `POST /connector-hosts/redeem` and the two under `/connector-hosts/self` needs `connectors.manage`.
+A connector host is one machine that runs connectors. The owner makes a host and links it once with a one-time link; the host then holds a key of its own and mints a key for each connector assigned to it. Every door in this section but `POST /connector-hosts/redeem` and the operations under `/connector-hosts/self` needs `connectors.manage`.
 
-The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, then the body. `GET /connector-hosts/{id}`, `POST /connector-hosts/{id}/link` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self` and `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin.
+The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, then the body. `GET /connector-hosts/{id}`, `POST /connector-hosts/{id}/link` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self`: the credential. `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin. `PUT /connector-hosts/self/connectors/{plugin}/sandbox`: the credential, the body, then the assignment and its current key.
 
 ### `plugins/host-create`
 
@@ -648,7 +648,7 @@ When `POST /connector-hosts/redeem` mints a host's key, the server MUST give it 
 
 ### `plugins/host-key-only-own-doors`
 
-If a host's key sends a request to an operation other than `GET /connector-hosts/self` and `POST /connector-hosts/self/connectors/{plugin}/key`, then the server MUST answer `401 unauthorized`, as to a request with no credential.
+If a host's key sends a request to an operation other than `GET /connector-hosts/self`, `POST /connector-hosts/self/connectors/{plugin}/key` or `PUT /connector-hosts/self/connectors/{plugin}/sandbox`, then the server MUST answer `401 unauthorized`, as to a request with no credential.
 
 **Reason:** a host is a machine the owner may not watch, so its key cannot act as the owner or an app, whatever a door's own rule would allow. Every other door takes it for no credential, as a door group that does not take a credential does.
 
@@ -656,13 +656,13 @@ If a host's key sends a request to an operation other than `GET /connector-hosts
 
 ### `plugins/host-doors-host-only`
 
-If a credential other than a host's key sends `GET /connector-hosts/self` or `POST /connector-hosts/self/connectors/{plugin}/key`, then the server MUST answer `403 forbidden`.
+If a valid credential other than a host's key sends `GET /connector-hosts/self`, `POST /connector-hosts/self/connectors/{plugin}/key` or `PUT /connector-hosts/self/connectors/{plugin}/sandbox`, then the server MUST answer `403 forbidden`.
 
 **Tests:** `compliance/connector-hosts.test.ts › refuses the host's key 401 on every door but its own, and its own doors 403 to every other credential`.
 
 ### `plugins/host-self`
 
-When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, and `paused` and `run_requested_at` as `plugins/control-read` gives them.
+When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused` and `run_requested_at` as `plugins/control-read` gives them.
 
 **Reason:** a host skips starting a connector the owner paused, and starts one the owner asked to run now.
 
@@ -695,6 +695,80 @@ When the server mints a connector's key for its host, the server MUST revoke in 
 If a host's key sends `POST /connector-hosts/self/connectors/{plugin}/key` for a plugin that is not installed or whose connector is not assigned to the host, then the server MUST answer `404 plugin_not_found` and mint nothing.
 
 **Tests:** `compliance/connector-hosts.test.ts › answers 404 plugin_not_found to a host minting for a plugin not assigned to it`.
+
+## The sandbox used for a connector
+
+### `plugins/host-sandbox-report`
+
+When the assigned host's key sends `PUT /connector-hosts/self/connectors/{plugin}/sandbox` with the live connector key's `key_id`, a `mode` of `on` or `off` and a valid `start_sequence` higher than `sandbox_start_sequence`, the server MUST record that sequence and mode and answer `200` with the mode and its `warning` as `plugins/host-sandbox-warning` gives it, including before the connector registers.
+
+**Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
+
+### `plugins/host-sandbox-warning`
+
+When the server answers a host's sandbox report, the server MUST give `warning` as `null` for `on` or `"At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."` for `off`.
+
+**Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
+
+### `plugins/host-sandbox-current`
+
+When the server answers a plugin's connector controls or a connector registration, the server MUST give `host_sandbox` as the report with the highest accepted start sequence for that installation, its assigned host and its current connector key, or `null` if it has no report from the host's current live credential for that live key.
+
+**Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`, `› accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
+
+### `plugins/host-sandbox-bad-report`
+
+If the sandbox report body does not contain exactly a nonempty text `key_id`, a `mode` of `on` or `off` and an integer `start_sequence` from 1 through 9007199254740991, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/connector-sandbox.test.ts › accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
+
+### `plugins/host-sandbox-unassigned`
+
+If a host reports sandbox status for a plugin that has no connector assigned to that host under the supplied live connector key ID, then the server MUST answer `404 plugin_not_found`.
+
+**Tests:** `compliance/connector-sandbox.test.ts › accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
+
+### `plugins/host-sandbox-sequence`
+
+When a host reads an assigned connector through `GET /connector-hosts/self`, the server MUST give `sandbox_start_sequence` as the highest start sequence accepted for this installation, host credential and live connector key, or 0 if there is no such report or no live connector key.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`, `› accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`, `› starts the sequence again when the assigned host redeems a new link`.
+
+### `plugins/host-sandbox-repeat`
+
+When the assigned host repeats the latest accepted `start_sequence` and `mode` for its live connector key, the server MUST return the same `200` report without writing.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`.
+
+### `plugins/host-sandbox-conflict`
+
+If the assigned host reports a lower `start_sequence` for its live connector key or repeats its latest accepted sequence with a different mode, then the server MUST answer `409 conflict` and leave the report, sequence and audit history unchanged.
+
+**Tests:** `compliance/connector-sandbox.test.ts › orders starts by sequence and audits only changes of mode`.
+
+### `plugins/host-sandbox-credential`
+
+If a caller reports sandbox status without a valid credential, then the server MUST answer `401 unauthorized`.
+
+**Tests:** `compliance/connector-sandbox.test.ts › accepts reports only from the current host for its live connector key and forgets status on reassignment, remint and reinstall`.
+
+### `plugins/host-sandbox-isolated`
+
+When the assigned host reports sandbox status, the server MUST preserve the connector's checkpoint, problems, agreements, hold and runs, including a reset the owner makes alongside the report.
+
+**Tests:** `compliance/connector-sandbox.test.ts › preserves a full checkpoint, its exact integer cursor, agreements, hold and run when the host reports alongside an owner reset`.
+
+### `plugins/host-sandbox-survives-save`
+
+When a connector saves its state or problems, or the owner resets them, the server MUST preserve the current host sandbox report.
+
+**Tests:** `compliance/connector-sandbox.test.ts › preserves a full checkpoint, its exact integer cursor, agreements, hold and run when the host reports alongside an owner reset`.
+
+### `plugins/host-sandbox-audited`
+
+When the server accepts a first sandbox report or a change of mode for the current host credential and connector key, the server MUST record one `connector_host.sandbox` audit entry against the plugin with the host ID and mode.
+
+**Tests:** `compliance/connector-sandbox.test.ts › shows the current host report before registration and on registration reads, replacing the warning after a sandboxed start`.
 
 ## Assigning a connector
 
@@ -1650,7 +1724,7 @@ The owner pauses a plugin's connector, resumes it, or asks it to run now. The se
 
 ### `plugins/control-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, and `host_sandbox` as `plugins/host-sandbox-current` gives it.
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 

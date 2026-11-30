@@ -16,8 +16,9 @@ export async function postSignInForm(
   origin: string,
   credentials: { username: string; password: string },
   headers: Record<string, string> = {},
+  send: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<Response> {
-  return fetch(`${baseUrl}/auth/sign-in`, {
+  return send(`${baseUrl}/auth/sign-in`, {
     method: "POST",
     redirect: "manual",
     headers: {

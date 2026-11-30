@@ -29,6 +29,8 @@ pub const REMOVED: &str = "connector_host.remove";
 pub const ASSIGNED: &str = "plugin.connector_assign";
 pub const KEY_MINTED: &str = "connector.key_mint";
 const SEEN: &str = "connector_host.seen";
+const SANDBOX_REPORTED: &str = "connector_host.sandbox";
+const SANDBOX_WARNING: &str = "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied.";
 
 /// A plugin's connector as the instance records it.
 #[derive(Clone, Debug)]
@@ -39,6 +41,8 @@ pub struct Record {
     pub source: String,
     pub host_id: Option<String>,
     pub key_id: Option<String>,
+    sandbox_mode: Option<String>,
+    sandbox_start_sequence: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -125,13 +129,16 @@ fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
         host_id: row.get(2)?,
         key_id: row.get(3)?,
         id: row.get(4)?,
+        sandbox_mode: row.get(5)?,
+        sandbox_start_sequence: row.get(6)?,
     })
 }
 
 pub(crate) fn record(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Record>> {
     Ok(tx
         .prepare_cached(
-            "SELECT plugin, source, host_id, key_id, id FROM plugin_connectors WHERE plugin = ?1",
+            "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
+             FROM plugin_connectors WHERE plugin = ?1",
         )?
         .query_row([plugin], record_of)
         .optional()?)
@@ -141,7 +148,8 @@ pub(crate) fn record(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Record
 pub(crate) fn record_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<Record>> {
     Ok(tx
         .prepare_cached(
-            "SELECT plugin, source, host_id, key_id, id FROM plugin_connectors WHERE key_id = ?1",
+            "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
+             FROM plugin_connectors WHERE key_id = ?1",
         )?
         .query_row([key_id], record_of)
         .optional()?)
@@ -149,7 +157,8 @@ pub(crate) fn record_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option
 
 pub(crate) fn records(tx: &Transaction<'_>) -> Result<Vec<Record>> {
     let mut statement = tx.prepare_cached(
-        "SELECT plugin, source, host_id, key_id, id FROM plugin_connectors ORDER BY plugin",
+        "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
+         FROM plugin_connectors ORDER BY plugin",
     )?;
     let rows = statement.query_map([], record_of)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -209,7 +218,8 @@ fn end_connector_key(unit: &Unit<'_, '_>, record: &Record) -> Result<Option<Stri
         _ => None,
     };
     unit.tx().execute(
-        "UPDATE plugin_connectors SET key_id = NULL, updated_at = ?2 WHERE plugin = ?1",
+        "UPDATE plugin_connectors SET key_id = NULL, sandbox_mode = NULL, sandbox_start_sequence = 0, \
+         updated_at = ?2 WHERE plugin = ?1",
         params![record.plugin, unit.at],
     )?;
     Ok(ended)
@@ -277,7 +287,8 @@ fn hosts(tx: &Transaction<'_>) -> Result<Vec<Host>> {
 
 fn assigned(tx: &Transaction<'_>, host_id: &str) -> Result<Vec<Record>> {
     let mut statement = tx.prepare_cached(
-        "SELECT plugin, source, host_id, key_id, id FROM plugin_connectors WHERE host_id = ?1 \
+        "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
+         FROM plugin_connectors WHERE host_id = ?1 \
          ORDER BY plugin",
     )?;
     let rows = statement.query_map([host_id], record_of)?;
@@ -455,7 +466,7 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<Value> {
             .map(|record| record.plugin)
             .collect();
         unit.tx().execute(
-            "UPDATE plugin_connectors SET host_id = NULL, key_id = NULL, updated_at = ?2 \
+            "UPDATE plugin_connectors SET host_id = NULL, key_id = NULL, sandbox_mode = NULL, sandbox_start_sequence = 0, updated_at = ?2 \
              WHERE host_id = ?1",
             params![id, unit.at],
         )?;
@@ -527,6 +538,11 @@ pub async fn redeem(app: &App, code: Option<Value>) -> Result<Value> {
         {
             keys::end(unit, old)?;
         }
+        unit.tx().execute(
+            "UPDATE plugin_connectors SET sandbox_mode = NULL, sandbox_start_sequence = 0 \
+             WHERE host_id = ?1 AND sandbox_mode IS NOT NULL",
+            [&host_id],
+        )?;
         let grants = Grants {
             permissions: vec![Permission::ConnectorsHost],
             ..Grants::default()
@@ -559,7 +575,7 @@ pub async fn redeem(app: &App, code: Option<Value>) -> Result<Value> {
 }
 
 /// The host whose own key the caller bears.
-fn own_host(caller: &Caller) -> Result<String> {
+pub(crate) fn own_host(caller: &Caller) -> Result<String> {
     caller.host_id().map(str::to_string).ok_or_else(hosts_only)
 }
 
@@ -579,13 +595,16 @@ pub async fn own(app: &App, caller: &Caller) -> Result<Value> {
                 Some(key_id) => connectors::registration_of_key(unit.tx(), key_id)?,
                 None => None,
             };
+            let key_minted = live(unit.tx(), record.key_id.as_deref(), &unit.at)?;
             let mut connector = json!({
                 "plugin": record.plugin,
                 "version": installed.version,
                 "fingerprint": installed.fingerprint,
                 "connector": installed.manifest.get("connector").cloned().unwrap_or(Value::Null),
                 "registration_id": registration,
-                "key_minted": live(unit.tx(), record.key_id.as_deref(), &unit.at)?,
+                "key_minted": key_minted,
+                "sandbox_start_sequence": if key_minted { record.sandbox_start_sequence } else { 0 },
+                "key_id": record.key_id.filter(|_| key_minted),
             });
             if let Value::Object(members) = &mut connector {
                 members.extend(connector_control::for_host(unit.tx(), &record.plugin)?);
@@ -593,6 +612,85 @@ pub async fn own(app: &App, caller: &Caller) -> Result<Value> {
             connectors.push(connector);
         }
         Ok(json!({ "id": host.id, "name": host.name, "connectors": connectors }))
+    })
+    .await
+}
+
+fn sandbox_answer(mode: &str) -> Option<Value> {
+    let warning = match mode {
+        "on" => None,
+        "off" => Some(SANDBOX_WARNING),
+        _ => return None,
+    };
+    Some(json!({ "mode": mode, "warning": warning }))
+}
+
+pub(crate) fn sandbox_of_key(
+    tx: &Transaction<'_>,
+    key_id: Option<&str>,
+    at: &str,
+) -> Result<Value> {
+    let Some(key_id) = key_id else {
+        return Ok(Value::Null);
+    };
+    let mut statement = tx.prepare_cached(
+        "SELECT pc.sandbox_mode, h.key_id FROM plugin_connectors pc \
+         JOIN connector_hosts h ON h.id = pc.host_id \
+         WHERE pc.key_id = ?1 AND pc.sandbox_mode IS NOT NULL",
+    )?;
+    let report: Option<(String, Option<String>)> = statement
+        .query_row([key_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((mode, host_key)) = report else {
+        return Ok(Value::Null);
+    };
+    if !keys::stands(tx, key_id, at)? || !live(tx, host_key.as_deref(), at)? {
+        return Ok(Value::Null);
+    }
+    sandbox_answer(&mode)
+        .ok_or_else(|| Refusal::unread("the connector host's sandbox mode does not read"))
+}
+
+pub async fn report_sandbox(
+    app: &App,
+    caller: &Caller,
+    plugin: String,
+    key_id: String,
+    mode: String,
+    sequence: i64,
+) -> Result<Value> {
+    app.write(caller, SANDBOX_REPORTED, move |unit| {
+        let host = own_host(&unit.caller)?;
+        let answer =
+            sandbox_answer(&mode).ok_or_else(|| Refusal::validation("mode must be on or off."))?;
+        let assignment = record(unit.tx(), &plugin)?
+            .filter(|assignment| {
+                assignment.host_id.as_deref() == Some(host.as_str())
+                    && assignment.key_id.as_deref() == Some(key_id.as_str())
+            })
+            .ok_or_else(|| plugin_not_found(&plugin))?;
+        if !keys::stands(unit.tx(), &key_id, &unit.at)? {
+            return Err(plugin_not_found(&plugin));
+        }
+        let mode_changed = assignment.sandbox_mode.as_deref() != Some(mode.as_str());
+        if sequence == assignment.sandbox_start_sequence && !mode_changed {
+            return Ok(answer);
+        }
+        if sequence <= assignment.sandbox_start_sequence {
+            return Err(Refusal::new(Code::Conflict, "A report already exists for this or a later connector start."));
+        }
+        unit.tx().execute(
+            "UPDATE plugin_connectors SET sandbox_mode = ?2, sandbox_start_sequence = ?3 WHERE plugin = ?1",
+            params![plugin, mode, sequence],
+        )?;
+        if mode_changed {
+            unit.audit(
+                "plugin",
+                &plugin,
+                Some(json!({ "host": host, "mode": mode })),
+            )?;
+        }
+        Ok(answer)
     })
     .await
 }

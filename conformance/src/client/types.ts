@@ -515,6 +515,7 @@ export interface ConnectorRow {
   last_heartbeat_at: string | null;
   read_only_types: string[];
   last_run: ConnectorRun | null;
+  host_sandbox: { mode: "on" | "off"; warning: string | null } | null;
   problems: Record<string, string>;
   hold_expires_at: string | null;
 }

@@ -234,6 +234,11 @@ impl Clock {
         (system_ms(), steady_ms())
     }
 
+    /// Elapsed milliseconds, independent of adjustments to the host's wall clock.
+    pub fn elapsed_ms(&self) -> i64 {
+        self.readings().1
+    }
+
     /// The wall clock, after the guard has looked at it.
     pub fn now_ms(&self) -> i64 {
         let mut guard = self.guard();

@@ -201,6 +201,15 @@ fn connector_host_doors() -> Routes {
         )
         .route("/connector-hosts/self", get(connector_hosts::own))
         .route(
+            "/connector-hosts/self/connectors/{plugin}/sandbox",
+            put(connector_hosts::report_sandbox),
+        )
+        .asking_at(
+            Method::PUT,
+            "/connector-hosts/self/connectors/{plugin}/sandbox",
+            Asks::Host,
+        )
+        .route(
             "/connector-hosts/self/connectors/{plugin}/key",
             post(connector_hosts::mint),
         )

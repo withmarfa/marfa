@@ -141,8 +141,11 @@ pub async fn observe(State(observed): State<Observed>, request: Request, next: N
         .extensions()
         .get::<ConnectInfo<Peer>>()
         .and_then(|ConnectInfo(Peer(address))| *address);
-    let caller_address =
-        peer.map(|peer| caller_address(peer, &observed.listener.trust, request.headers()));
+    let caller_address = peer
+        .or_else(|| {
+            (observed.listener.name == "tunnel").then_some(std::net::Ipv4Addr::LOCALHOST.into())
+        })
+        .map(|peer| caller_address(peer, &observed.listener.trust, request.headers()));
     let transport = observed.listener.transport;
     request.extensions_mut().insert(RequestContext {
         transport,

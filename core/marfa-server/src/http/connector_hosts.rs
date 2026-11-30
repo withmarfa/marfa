@@ -11,6 +11,8 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::Visit;
 use crate::app::connector_hosts;
+use crate::app::refusal::Refusal;
+use crate::app::whole::{whole_of, whole_range};
 
 pub async fn create(
     State(app): State<Arc<App>>,
@@ -93,6 +95,41 @@ pub async fn own(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answe
         StatusCode::OK,
         &connector_hosts::own(&app, &caller).await?,
     ))
+}
+
+pub async fn report_sandbox(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(plugin): Path<String>,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    query::only(&uri, &[])?;
+    connector_hosts::own_host(&caller)?;
+    let fields = body.object(&["key_id", "mode", "start_sequence"]).await?;
+    let text = |name: &str| {
+        fields
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| Refusal::validation(format!("{name} must be nonempty text.")))
+    };
+    let sequence = fields
+        .get("start_sequence")
+        .and_then(whole_of)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Refusal::validation(whole_range("start_sequence", 1)))?;
+    let report = connector_hosts::report_sandbox(
+        &app,
+        &caller,
+        plugin,
+        text("key_id")?,
+        text("mode")?,
+        sequence,
+    )
+    .await?;
+    Ok(json_answer(StatusCode::OK, &report))
 }
 
 pub async fn mint(

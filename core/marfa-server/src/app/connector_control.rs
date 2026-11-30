@@ -170,6 +170,7 @@ fn answered(tx: &Transaction<'_>, held: &Held, at: &str) -> Result<Value> {
         "plugin": held.name,
         "source": held.record.source,
         "host": held.record.host_id,
+        "host_sandbox": connector_hosts::sandbox_of_key(tx, held.record.key_id.as_deref(), at)?,
         "registration": registration,
         "paused": held.paused,
         "run_requested_at": held.run_requested_at,

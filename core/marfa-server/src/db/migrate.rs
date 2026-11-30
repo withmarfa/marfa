@@ -90,7 +90,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0012_cloud_link_origin_port.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') \
-             WHERE name = 'origin_port')",
+             WHERE name IN ('origin_port', 'origin_socket'))",
         ),
     },
     Migration {
@@ -138,6 +138,21 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') \
              WHERE name = 'version')",
+        ),
+    },
+    Migration {
+        version: 20,
+        sql: include_str!("migrations/0020_connector_sandbox.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
+             WHERE name = 'sandbox_start_sequence')",
+        ),
+    },
+    Migration {
+        version: 21,
+        sql: include_str!("migrations/0021_cloud_link_origin_socket.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') WHERE name = 'origin_socket')",
         ),
     },
 ];

@@ -6,6 +6,7 @@ import { MarfaClient } from "../../client/api.js";
 import {
   connectorKey,
   fresh,
+  hostMinted,
   installed,
   local,
 } from "../../utils/connector-plugin.js";
@@ -70,6 +71,61 @@ async function pendingOf(own: MarfaClient, name: string): Promise<Preview> {
 }
 
 describe("a connector's pause, run and preview from the terminal", () => {
+  it("shows the host sandbox status and warning when inspecting the plugin and its registration", async () => {
+    const plugin = await installed(owner);
+    const { client, host, id: key_id } = await hostMinted(server, plugin);
+    const pluginStatus = ["plugins", "status", plugin.name];
+    expect((await cli.run(pluginStatus)).stdout).toContain(
+      "host sandbox: unreported",
+    );
+    const off = await host.reportConnectorSandbox(plugin.name, {
+      key_id,
+      mode: "off",
+      start_sequence: 1,
+    });
+    expect(off.status).toBe(200);
+    const paused = await cli.json<State>(["plugins", "pause", plugin.name]);
+    expect(paused.paused).toBe(true);
+    expect(off.data.warning).toBe(
+      "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied.",
+    );
+    expect((await cli.run(pluginStatus)).stdout).toContain(off.data.warning!);
+    expect(await cli.json(pluginStatus)).toMatchObject({
+      registration: null,
+      host_sandbox: off.data,
+    });
+    const registered = await client.registerConnector({ name: plugin.name });
+    expect(registered.status).toBe(201);
+    const get = ["connectors", "get", registered.data.id];
+    const list = ["connectors", "list"];
+    for (const command of [get, list]) {
+      const result = await cli.run(command);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toContain(off.data.warning!);
+    }
+    expect(await cli.json(get)).toMatchObject({ host_sandbox: off.data });
+    expect(await cli.json(list)).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({
+          id: registered.data.id,
+          host_sandbox: off.data,
+        }),
+      ]),
+    });
+    const on = await host.reportConnectorSandbox(plugin.name, {
+      key_id,
+      mode: "on",
+      start_sequence: 2,
+    });
+    expect(on.status).toBe(200);
+    for (const command of [pluginStatus, get, list]) {
+      const result = await cli.run(command);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/\bon\b/);
+      expect(result.stdout).not.toContain(off.data.warning!);
+    }
+  });
+
   it("pauses, resumes and runs a connector now, and shows what the owner chose", async () => {
     const plugin = await installed(owner);
     const asked = await cli.json<State>(["plugins", "run", plugin.name]);

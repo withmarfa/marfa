@@ -2,25 +2,13 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { requireApiUrl } from "../../utils/setup.js";
 import { Cli, requireBinary } from "./harness.js";
 
-/**
- * Every operation the running server publishes is reached by a command, and
- * every command the binary names for one exists. The binary's own table is
- * the one source: this reads it from the binary rather than holding a copy,
- * and holds it against the document the server serves rather than the one
- * in the tree, so a door the server has grown is red here whichever half
- * moved first.
- */
-
-/**
- * Published operations no command sends: a person's browser sends the first,
- * the connector host program, holding its own key, sends the next three, and
- * a plugin's connector, under its own key, sends the last four.
- */
+// Only a browser, a connector host or a connector sends these requests.
 const NO_COMMAND = [
   "authorizeApp",
   "redeemConnectorHostLink",
   "getOwnConnectorHost",
   "createConnectorKey",
+  "reportConnectorSandbox",
   "getConnectorSettings",
   "finishConnectorRewrite",
   "listMappingPreviews",

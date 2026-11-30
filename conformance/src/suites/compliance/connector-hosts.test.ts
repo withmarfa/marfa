@@ -427,6 +427,8 @@ describe("a host's key", () => {
           connector: installed.data.connector,
           registration_id: null,
           key_minted: false,
+          key_id: null,
+          sandbox_start_sequence: 0,
           paused: false,
           run_requested_at: null,
         },
@@ -443,6 +445,8 @@ describe("a host's key", () => {
     expect(after.data.connectors[0]).toMatchObject({
       registration_id: registered.data.id,
       key_minted: true,
+      key_id: connector.id,
+      sandbox_start_sequence: 0,
     });
     const unassigned = await owner.assignConnector(mine.name, null);
     expect(unassigned.data.host).toBeNull();

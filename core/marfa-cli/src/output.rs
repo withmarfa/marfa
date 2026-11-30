@@ -1109,6 +1109,15 @@ fn every(seconds: u64) -> String {
     }
 }
 
+pub(crate) fn host_sandbox_status(record: &Value) -> String {
+    let sandbox = &record["host_sandbox"];
+    let mode = sandbox["mode"].as_str().unwrap_or("unreported");
+    match sandbox["warning"].as_str() {
+        Some(warning) => format!("{mode}. {warning}"),
+        None => mode.to_string(),
+    }
+}
+
 fn record_columns(record: &Value) -> Cols {
     let owned = |name: &str| field(record, name).to_string();
     if is_edge(record) {
@@ -1128,7 +1137,15 @@ fn record_columns(record: &Value) -> Cols {
         let when = run.map_or("", |run| field(run, "finished_at"));
         let said = run.map_or("", run_note);
         return Cols::new(
-            &["id", "source", "name", "last run", "finished", "note"],
+            &[
+                "id",
+                "source",
+                "name",
+                "last run",
+                "finished",
+                "note",
+                "host sandbox",
+            ],
             vec![
                 owned("id"),
                 owned("source"),
@@ -1136,6 +1153,7 @@ fn record_columns(record: &Value) -> Cols {
                 outcome.to_string(),
                 when.to_string(),
                 said.to_string(),
+                host_sandbox_status(record),
             ],
         );
     }
@@ -2149,9 +2167,9 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             text,
-            "id  source  name     last run   finished              note\n\
-             c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited\n\
-             c2  linear  Tickets  never run"
+            "id  source  name     last run   finished              note          host sandbox\n\
+             c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited  unreported\n\
+             c2  linear  Tickets  never run                                      unreported"
         );
     }
 

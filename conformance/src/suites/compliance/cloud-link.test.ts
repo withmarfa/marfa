@@ -290,7 +290,7 @@ describe("what the server sends", () => {
 
 describe("starting a link", () => {
   it(
-    "answers a start with the code and the address to approve it at, and sends the instance's id, name and the port of a listener of its own on 127.0.0.1",
+    "answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket",
     async () => {
       const linkable = await boot("cloud-start");
       const named = await linkable.call("key", "PATCH", "/config", {
@@ -315,16 +315,9 @@ describe("starting a link", () => {
       expect(sent).toEqual({
         instance_id: root.instance_id,
         instance_name: "Cloud fixture",
-        origin_port: expect.any(Number),
+        origin_socket: expect.stringMatching(/\/marfa-cloud\.sock$/),
       });
-      expect(sent.origin_port).not.toBe(
-        Number(new URL(linkable.server.apiUrl).port),
-      );
-      // While linking, the server listens there for the connector.
-      const tunnel = await fetch(
-        `http://127.0.0.1:${String(sent.origin_port)}/health`,
-      );
-      await tunnel.body?.cancel();
+      const tunnel = await controlRequest(sent.origin_socket, "/health");
       expect(tunnel.status).toBe(200);
       await expectMatchesSchema(
         "GET",
@@ -423,7 +416,7 @@ describe("starting a link", () => {
   );
 
   it(
-    "starts a link where the public listener is not reached at 127.0.0.1, and listens for the connector there",
+    "starts a link when the public listener is bound only to IPv6",
     async () => {
       const bare = await bootBare({
         MARFA_LISTEN_HOST: "::1",
@@ -442,11 +435,7 @@ describe("starting a link", () => {
       });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
       const sent = bare.cloud.requests[0]?.body;
-      expect(sent.origin_port).not.toBe(Number(port));
-      const tunnel = await fetch(
-        `http://127.0.0.1:${String(sent.origin_port)}/health`,
-      );
-      await tunnel.body?.cancel();
+      const tunnel = await controlRequest(sent.origin_socket, "/health");
       expect(tunnel.status).toBe(200);
     },
     FRESH_SERVER_TIMEOUT_MS,
@@ -744,6 +733,34 @@ describe("while a link is linking", () => {
   );
 
   it(
+    "keeps the poll interval when the host clock moves forward or back",
+    async () => {
+      const linkable = await boot("cloud-steady-wait", { interval: 2 });
+      await start(linkable, "key", { sign_in_address: "keep" });
+      await linkable.cloud.waitFor("/link/poll", 1);
+      for (const delta of [60_000, -120_000]) {
+        const sent = polls(linkable.cloud);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const jump = await controlRequest(
+          linkable.server.controlSocket,
+          "/_control/test/clock",
+          {
+            method: "POST",
+            body: { jump_ms: delta },
+          },
+        );
+        expect(jump.status).toBe(200);
+        await linkable.cloud.waitFor("/link/poll", sent.length + 1, 6000);
+        const interval =
+          polls(linkable.cloud)[sent.length]!.at - sent.at(-1)!.at;
+        expect(interval).toBeGreaterThanOrEqual(1900);
+        expect(interval).toBeLessThan(6000);
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "writes an approval whose write failed before it lets the link expire",
     async () => {
       const linkable = await boot("cloud-answer-kept-expiry", {
@@ -760,6 +777,14 @@ describe("while a link is linking", () => {
         return (fault?.fired ?? 0) >= 1 ? true : undefined;
       });
       await linkable.server.advanceClock(1_300_000);
+      expect((await linkable.status()).state).toBe("linking");
+      const again = await linkable.call("key", "POST", "/cloud/link", {
+        sign_in_address: "keep",
+      });
+      expect(again.status).toBe(409);
+      expect(
+        linkable.cloud.requests.filter((r) => r.path === "/link/start"),
+      ).toHaveLength(1);
       await linkable.server.clearFault("fail:commit");
       await linkable.until(
         "the link to be linked",
@@ -793,7 +818,6 @@ describe("while a link is linking", () => {
         (s) => s.state === "failed",
       );
       expect(failed.failure.reason).toBe("expired");
-      // The status reads the expiry from the clock, so the stored write is the audit entry.
       await waitFor("the expiry to be written", async () =>
         (await audited(linkable, "cloud.link_failed")).length === 1
           ? true
@@ -1054,7 +1078,10 @@ async function movedLink(label: string): Promise<{
   expect(started.sign_in_address.state).toBe("pending");
   // The witness: the session opens until the move.
   expect(await opens(linkable, cookie)).toBe(200);
-  linkable.cloud.approve();
+  const target = await gate(linkable.server.apiUrl);
+  cleanups.push(() => target.close());
+  target.open();
+  linkable.cloud.approve({ address: target.address });
   const linked = await linkable.until(
     "the sign-in address to move",
     (s) => s.sign_in_address?.state === "moved",
@@ -1120,6 +1147,31 @@ async function opens(linkable: Linkable, cookie: string): Promise<number> {
 
 describe("the sign-in address", () => {
   it(
+    "moves the sign-in address when the Cloud name first answers after thirty minutes",
+    async () => {
+      const linkable = await boot("cloud-move-after-dns");
+      const target = await gate(linkable.server.apiUrl);
+      cleanups.push(() => target.close());
+      await start(linkable, "socket", {
+        sign_in_address: "move",
+        confirm_sign_in_address_change: true,
+      });
+      linkable.cloud.approve({ address: target.address });
+      await target.asked;
+      await linkable.server.advanceClock(30 * 60_000);
+      expect((await linkable.status()).sign_in_address.state).toBe("pending");
+      target.open();
+      await linkable.server.advanceClock(5 * 60_000);
+      await linkable.until(
+        "the sign-in address to move",
+        (s) => s.sign_in_address?.state === "moved",
+      );
+      expect(await signInAddress(linkable)).toBe(target.address);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "moves the sign-in address to the Cloud address once linked, as the start confirmed, and ends the sessions",
     async () => {
       const { linkable, linked, cookie } = await movedLink("cloud-move");
@@ -1152,7 +1204,7 @@ describe("the sign-in address", () => {
   );
 
   it(
-    "lets a confirmed move wait for a person fifteen minutes after approval while the Cloud address does not answer",
+    "lets a confirmed move wait for a person one hour after approval while the Cloud address does not answer",
     async () => {
       const linkable = await boot("cloud-move-lapses");
       const before = await signInAddress(linkable);
@@ -1165,8 +1217,8 @@ describe("the sign-in address", () => {
         "the link to be linked",
         (s) => s.state === "linked",
       );
-      // The witness: within fifteen minutes the server still holds the move.
-      await linkable.server.advanceClock(14 * 60_000);
+      // The witness: within one hour the server still holds the move.
+      await linkable.server.advanceClock(59 * 60_000);
       expect((await linkable.status()).sign_in_address.state).toBe("pending");
       await linkable.server.advanceClock(2 * 60_000);
       const lapsed = await linkable.until(
@@ -1183,7 +1235,7 @@ describe("the sign-in address", () => {
   );
 
   it(
-    "does not move the sign-in address once fifteen minutes have passed since approval, though the Cloud address answers while the move is checked",
+    "does not move the sign-in address once one hour has passed since approval, though the Cloud address answers while the move is checked",
     async () => {
       const linkable = await boot("cloud-move-lapses-checking");
       const before = await signInAddress(linkable);
@@ -1198,7 +1250,7 @@ describe("the sign-in address", () => {
       const checks = linkable.cloud.requests.filter(
         (request) => request.method === "GET" && request.path === "/link",
       ).length;
-      await linkable.server.advanceClock(16 * 60_000);
+      await linkable.server.advanceClock(61 * 60_000);
       target.open();
       // Settled by the step after the move's: the check of the linked link.
       await linkable.cloud.waitFor("/link", checks + 1);
@@ -1270,7 +1322,7 @@ describe("the sign-in address", () => {
           const checks = linkable.cloud.requests.filter(
             (request) => request.method === "GET" && request.path === "/link",
           ).length;
-          await linkable.server.advanceClock(16 * 60_000);
+          await linkable.server.advanceClock(61 * 60_000);
           await linkable.cloud.waitFor("/link", checks + 1);
           expect(
             await audited(linkable, "cloud.sign_in_address_move"),
@@ -2062,7 +2114,7 @@ describe("events and the audit log", () => {
             "the connector to fail",
             (s) => s.connector?.state === "failed",
           );
-          await linkable.server.advanceClock(16 * 60_000);
+          await linkable.server.advanceClock(61 * 60_000);
           const seen: any[] = [];
           await waitFor("the lapse to be announced", async () => {
             seen.push(...(await announced(linkable, held, signal)));

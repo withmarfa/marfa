@@ -74,6 +74,7 @@ export interface FakeCloud {
   answerNextUse(status: number, code: string): void;
   failCancels(): void;
   failNextTokenRead(): void;
+  originReplies(...replies: OriginReply[]): void;
   /** Answers each `POST /link/unlink` once `ms` milliseconds have passed. */
   unlinkAfter(ms: number): void;
   /** Gives the latest link a new tunnel token and returns it. */
@@ -86,6 +87,9 @@ export interface FakeCloud {
   answers(credential: string): number;
   close(): Promise<void>;
 }
+
+type OriginReply =
+  429 | 503 | "missing_echo" | "wrong_echo" | "unauthorized" | "unavailable";
 
 export interface Recorded {
   method: string;
@@ -102,7 +106,7 @@ export interface FakeLink {
   approvalUrl: string;
   expiresAt: number;
   interval: number;
-  originPort: number;
+  originSocket: string;
   instanceId: string;
   instanceName: string | null;
   decision: "pending" | "approved" | "denied" | "refused";
@@ -167,6 +171,7 @@ export async function fakeCloud(
   let loseApproved = false;
   let cancelsFail = false;
   let tokenReadFails = false;
+  const originReplies: OriginReply[] = [];
   let unlinkDelayMs = 0;
   const windows = new Map<string, { from: number; count: number }>();
   let nextUse: { status: number; code: string } | null = null;
@@ -243,8 +248,7 @@ export async function fakeCloud(
     if (decision === "approved") {
       link.name =
         decided.name ?? `test-${link.userCode.slice(0, 4).toLowerCase()}`;
-      link.address =
-        decided.address ?? `http://127.0.0.1:${String(link.originPort)}`;
+      link.address = decided.address ?? url;
       link.linkedAt = new Date().toISOString();
       link.approvedAt = Date.now();
       link.ready = decided.ready ?? true;
@@ -307,6 +311,7 @@ export async function fakeCloud(
     }
     json(response, 200, {
       status: "approved",
+      origin_socket: link.originSocket,
       name: link.name,
       address: link.address,
       tunnel_token: link.tunnelToken,
@@ -348,7 +353,7 @@ export async function fakeCloud(
       approvalUrl: `${url}/link/${userCode}`,
       expiresAt: Date.now() + lifetimeMs,
       interval,
-      originPort: Number(body?.origin_port),
+      originSocket: String(body?.origin_socket),
       instanceId: String(body?.instance_id),
       instanceName: body?.instance_name ?? null,
       decision: "pending",
@@ -424,6 +429,40 @@ export async function fakeCloud(
         });
       }
       link.used = true;
+      if (typeof request.body?.origin_socket === "string") {
+        const reply = originReplies.shift();
+        if (reply === "unauthorized") {
+          return error(
+            response,
+            401,
+            "unauthorized",
+            "Unknown link credential.",
+          );
+        }
+        if (reply === "unavailable") {
+          return error(response, 503, "unavailable", "Try again later.");
+        }
+        if (typeof reply === "number") {
+          return error(response, reply, "unavailable", "Try again shortly.", {
+            "retry-after": "2",
+          });
+        }
+        if (reply) {
+          const origin =
+            reply === "wrong_echo"
+              ? { origin_socket: "/wrong/marfa-cloud.sock" }
+              : {};
+          return json(response, 200, {
+            tunnel_token: "unconfirmed-token",
+            ...origin,
+          });
+        }
+        link.originSocket = request.body.origin_socket;
+        return json(response, 200, {
+          tunnel_token: link.tunnelToken,
+          origin_socket: link.originSocket,
+        });
+      }
       return json(response, 200, { tunnel_token: link.tunnelToken });
     }
     link.used = true;
@@ -496,6 +535,9 @@ export async function fakeCloud(
         act(body);
         return json(response, 200, { ok: true });
       }
+      if (incoming.method === "GET" && path === "/" && links.length > 0) {
+        return json(response, 200, { instance_id: latest().instanceId });
+      }
       const recorded: Recorded = {
         method: incoming.method ?? "",
         path,
@@ -546,6 +588,9 @@ export async function fakeCloud(
     forget: () => control.forget!(null),
     answerNextUse: (status, code) => control.answer_next_use!({ status, code }),
     failCancels: () => control.fail_cancels!(null),
+    originReplies: (...replies) => {
+      originReplies.push(...replies);
+    },
     failNextTokenRead: () => control.fail_token_read!(null),
     unlinkAfter: (ms) => control.unlink_after!({ ms }),
     rotateToken: () => {

@@ -36,7 +36,7 @@ When a caller holding `config.manage` sends `POST /cloud/link` while no link is 
 
 **Reason:** the owner approves the link on Marfa Cloud with the code, at the address.
 
-**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the port of a listener of its own on 127.0.0.1`.
+**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket`.
 
 ### `cloud/expires-own-clock`
 
@@ -48,11 +48,11 @@ When Marfa Cloud answers a start, the server MUST take as the link's `expires_at
 
 ### `cloud/start-sends`
 
-When the server starts a link, the server MUST send Marfa Cloud the instance's `instance_id`, its `name` as `instance_name`, and as `origin_port` a port on `127.0.0.1` that no other program held as the link started, which the link keeps as long as it lasts.
+When the server starts a link, the server MUST send Marfa Cloud the instance's `instance_id`, its `name` as `instance_name`, and as `origin_socket` the absolute path to its private Unix socket.
 
-**Reason:** Marfa Cloud's connector reaches the instance at that port on the machine it runs on, at the tunnel listener (`cloud/tunnel-listener-open`).
+**Reason:** Marfa Cloud's connector reaches the instance through that socket on the machine it runs on, at the tunnel listener (`cloud/tunnel-listener-open`).
 
-**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the port of a listener of its own on 127.0.0.1`.
+**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket`.
 
 ### `cloud/start-exists`
 
@@ -74,9 +74,9 @@ While the server runs with only its control socket (`MARFA_CONTROL_ONLY`), when 
 
 When a caller sends `POST /cloud/link` while the public listener is bound to an address that `127.0.0.1` does not reach, the server MUST start the link as it would on any other address.
 
-**Reason:** Marfa Cloud's connector reaches the tunnel listener on `127.0.0.1`, wherever the public listener is bound.
+**Reason:** Marfa Cloud's connector reaches the private tunnel socket, wherever the public listener is bound.
 
-**Tests:** `compliance/cloud-link.test.ts › starts a link where the public listener is not reached at 127.0.0.1, and listens for the connector there`.
+**Tests:** `compliance/cloud-link.test.ts › starts a link when the public listener is bound only to IPv6`.
 
 ### `cloud/start-unavailable`
 
@@ -123,6 +123,18 @@ If a request or a write the server makes to follow a link fails, then the server
 **Reason:** a passing failure, such as a busy database, would otherwise hold a link for minutes, and `cloud/poll-interval` sets how soon Marfa Cloud may be asked again.
 
 **Tests:** `compliance/cloud-link.test.ts › keeps following a link after a write of it fails, and links soon after`, `› keeps a poll's answer when the write after it fails, and polls again no sooner than the interval it gave`.
+
+### `cloud/poll-steady-clock`
+
+When the host's wall clock changes during a link poll interval, the server MUST wait the same elapsed interval between polls.
+
+**Tests:** `compliance/cloud-link.test.ts › keeps the poll interval when the host clock moves forward or back`.
+
+### `cloud/unwritten-approval`
+
+While the server retries saving a Cloud approval, the server MUST keep the link in the linking state.
+
+**Tests:** `compliance/cloud-link.test.ts › writes an approval whose write failed before it lets the link expire`.
 
 ### `cloud/answer-kept`
 
@@ -234,27 +246,33 @@ While the server holds back a move of the sign-in address to a link's `address` 
 
 **Tests:** `compliance/cloud-link.test.ts › holds a move pending while the Cloud address does not answer as this instance`.
 
+### `cloud/move-after-dns-cache`
+
+When the Cloud address of a link with a confirmed move starts answering as this instance after a thirty-minute DNS cache expires, the server MUST retry the move within the hour after approval.
+
+**Tests:** `compliance/cloud-link.test.ts › moves the sign-in address when the Cloud name first answers after thirty minutes`.
+
 ### `cloud/move-lapses`
 
-While a link is linked, when fifteen minutes have passed since Marfa Cloud approved it and the server has not moved the sign-in address that the start confirmed moving, the server MUST answer `sign_in_address.state` `waiting`.
+While a link is linked, when one hour has passed since Marfa Cloud approved it and the server has not moved the sign-in address that the start confirmed moving, the server MUST answer `sign_in_address.state` `waiting`.
 
 **Reason:** the owner confirmed a move to a name that answers soon after approval, and a move long after it would sign everyone out unexpectedly.
 
-**Tests:** `compliance/cloud-link.test.ts › lets a confirmed move wait for a person fifteen minutes after approval while the Cloud address does not answer`.
+**Tests:** `compliance/cloud-link.test.ts › lets a confirmed move wait for a person one hour after approval while the Cloud address does not answer`.
 
 ### `cloud/move-not-after-lapse`
 
-If fifteen minutes have passed since Marfa Cloud approved a link when the server would write the move of the sign-in address that the start confirmed, then the server MUST NOT move the sign-in address.
+If one hour has passed since Marfa Cloud approved a link when the server would write the move of the sign-in address that the start confirmed, then the server MUST NOT move the sign-in address.
 
 **Reason:** the check that the address answers can take a while, and a move written after it lapses would sign everyone out unexpectedly.
 
-**Tests:** `compliance/cloud-link.test.ts › does not move the sign-in address once fifteen minutes have passed since approval, though the Cloud address answers while the move is checked`.
+**Tests:** `compliance/cloud-link.test.ts › does not move the sign-in address once one hour has passed since approval, though the Cloud address answers while the move is checked`.
 
 ### `cloud/move-waiting-step`
 
 While a link is linked and its move of the sign-in address is waiting, the server MUST answer, in `sign_in_address.next_step`, the request that makes the move.
 
-**Tests:** `compliance/cloud-link.test.ts › links on a start by a key, which cannot move the sign-in address, and leaves the move waiting with the next step`, `› lets a confirmed move wait for a person fifteen minutes after approval while the Cloud address does not answer`.
+**Tests:** `compliance/cloud-link.test.ts › links on a start by a key, which cannot move the sign-in address, and leaves the move waiting with the next step`, `› lets a confirmed move wait for a person one hour after approval while the Cloud address does not answer`.
 
 ### `cloud/keep`
 
@@ -442,65 +460,71 @@ While a link is linked, the server MUST ask Marfa Cloud whether it still stands 
 
 ## The tunnel listener
 
-While a link is linking or linked, and no other program holds the port, the server listens on `127.0.0.1` at the port the start sent as `origin_port`, beside its public listener. This is the tunnel listener, which Marfa Cloud's connector reaches, and it serves the same API as the public listener.
+The tunnel connector reaches the public API over a private Unix socket that the server opens for the link.
+
+### `cloud/tunnel-socket-mode`
+
+While the tunnel listener is open, the server MUST expose its Unix socket with mode 0600 inside a directory owned by its account with mode 0700.
+
+**Tests:** `compliance/cloud-connector.test.ts › listens on a private mode 0600 socket while linked, and serves an event stream through it`.
 
 ### `cloud/tunnel-listener-open`
 
-While a link is linking or linked and no other program holds the link's `origin_port` on `127.0.0.1`, the server MUST serve there every request the public listener serves, event streams included.
+While a link is linking or linked and the private tunnel socket is available, the server MUST serve there every request the public listener serves, event streams included.
 
-**Reason:** Marfa Cloud's connector carries the instance's traffic to that port.
+**Reason:** Marfa Cloud's connector carries the instance's traffic to that socket.
 
-**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the port of a listener of its own on 127.0.0.1`, `compliance/cloud-connector.test.ts › listens on 127.0.0.1 at a port of its own while linked, and serves an event stream through it`.
+**Tests:** `compliance/cloud-link.test.ts › answers a start with the code and the address to approve it at, and sends the instance's id, name and the path of its private tunnel socket`, `compliance/cloud-connector.test.ts › listens on a private mode 0600 socket while linked, and serves an event stream through it`.
 
-### `cloud/tunnel-listener-port-kept`
+### `cloud/tunnel-listener-socket-kept`
 
-When the server starts again while a link is linking or linked, the server MUST listen for the connector at the `origin_port` the link started with.
+When the server starts again while a link is linking or linked, the server MUST listen for the connector at the `origin_socket` the link started with.
 
-**Reason:** Marfa Cloud sends the link's traffic to the port the start sent, and has no way to be told another.
+**Reason:** Cloud routes traffic to the socket it confirmed.
 
-**Tests:** `compliance/cloud-connector.test.ts › listens at the port the link started with when the server starts again`.
+**Tests:** `compliance/cloud-connector.test.ts › listens at the socket the link started with when the server starts again`.
 
-### `cloud/tunnel-listener-port-taken`
+### `cloud/tunnel-listener-socket-taken`
 
-While a link is linked and another program holds the link's `origin_port` on `127.0.0.1`, the server MUST report the connector as `failed` with `reason` `port_taken` and not run it.
+While a link is linked and the server cannot open its private tunnel socket, the server MUST report the connector as `failed` with `reason` `socket_unavailable` and not run it.
 
-**Reason:** the connector would carry the instance's traffic to the other program. The owner can unlink and link again for another port.
+**Reason:** the connector would carry the instance's traffic to the other program. The server retries once the socket becomes available.
 
-**Tests:** `compliance/cloud-connector.test.ts › reports the connector as failed with reason port_taken while another program holds the tunnel listener's port, and runs it once the port is free`.
+**Tests:** `compliance/cloud-connector.test.ts › reports the connector as failed with reason socket_unavailable while another program holds the tunnel socket, and runs it once the socket is free`.
 
 ### `cloud/tunnel-listener-origin-unknown`
 
-While a link is linked and the server holds no `origin_port` for it, the server MUST report the connector as `failed` with `reason` `origin_unknown` and not run it.
+While a linked instance lacks confirmation from Cloud that the tunnel points to its current private socket, the server MUST wait for a successful credentialed token response naming that socket before starting its connector.
 
-**Reason:** the server cannot tell where the connector would carry the instance's traffic. The owner can unlink and link again, which sends a port.
+**Reason:** Cloud may still route an existing link to an earlier version's port.
 
-**Tests:** `compliance/cloud-connector.test.ts › reports the connector as failed with reason origin_unknown for a link stored without the tunnel listener's port, and runs it again once linked anew`.
+**Tests:** `compliance/cloud-connector.test.ts › waits for Cloud to confirm the socket for an existing link before restarting the connector`.
 
-### `cloud/tunnel-listener-port-taken-linking`
+### `cloud/tunnel-listener-socket-taken-linking`
 
-While a link is linking and another program holds the link's `origin_port` on `127.0.0.1`, when a caller sends `GET /cloud/link`, the server MUST answer `linking.port_taken` `true`.
+While a link is linking and the server cannot open its private tunnel socket, when a caller sends `GET /cloud/link`, the server MUST answer `linking.socket_unavailable` `true`.
 
-**Reason:** the connector does not run until the link is linked, so the link has no `connector` to say the port is taken, and the owner can free the port before approving.
+**Reason:** the connector does not run until the link is linked, so the link has no `connector` to say the socket is unavailable, and the owner can free it before approving.
 
-**Tests:** `compliance/cloud-connector.test.ts › reports the tunnel listener's port as taken while linking and another program holds it, and listens there once it is free`.
+**Tests:** `compliance/cloud-connector.test.ts › reports the tunnel socket as taken while linking and another program holds it, and listens there once it is free`.
 
-### `cloud/tunnel-listener-port-freed`
+### `cloud/tunnel-listener-socket-freed`
 
-When the link's `origin_port` is free again after another program held it, the server MUST listen there.
+When the link's `origin_socket` is free again after another program held it, the server MUST listen there.
 
 **Reason:** while the link is linked, the connector then runs as `cloud/connector-setting` says.
 
-**Tests:** `compliance/cloud-connector.test.ts › reports the connector as failed with reason port_taken while another program holds the tunnel listener's port, and runs it once the port is free`, `compliance/cloud-connector.test.ts › reports the tunnel listener's port as taken while linking and another program holds it, and listens there once it is free`.
+**Tests:** `compliance/cloud-connector.test.ts › reports the connector as failed with reason socket_unavailable while another program holds the tunnel socket, and runs it once the socket is free`, `compliance/cloud-connector.test.ts › reports the tunnel socket as taken while linking and another program holds it, and listens there once it is free`.
 
 ### `cloud/tunnel-listener-closed-unlink`
 
-When a link is unlinked, the server MUST stop listening at its `origin_port` once the connector has stopped.
+When a link is unlinked, the server MUST stop listening at its `origin_socket` once the connector has stopped.
 
 **Tests:** `compliance/cloud-connector.test.ts › stops listening once the connector has stopped, when the link is unlinked and when Marfa Cloud ends it`.
 
 ### `cloud/tunnel-listener-closed-failed`
 
-When a link that is linking fails, the server MUST stop listening at its `origin_port` without waiting for the next time it would ask Marfa Cloud about a link.
+When a link that is linking fails, the server MUST stop listening at its `origin_socket` without waiting for the next time it would ask Marfa Cloud about a link.
 
 **Reason:** Marfa Cloud sends a failed link no traffic, and the next ask can be minutes away.
 
@@ -508,7 +532,7 @@ When a link that is linking fails, the server MUST stop listening at its `origin
 
 ### `cloud/tunnel-listener-closed-ended`
 
-When Marfa Cloud ends a link, the server MUST stop listening at its `origin_port` once the connector has stopped.
+When Marfa Cloud ends a link, the server MUST stop listening at its `origin_socket` once the connector has stopped.
 
 **Tests:** `compliance/cloud-connector.test.ts › stops listening once the connector has stopped, when the link is unlinked and when Marfa Cloud ends it`.
 
@@ -638,6 +662,12 @@ When the server stops, the server MUST stop the connector and leave no process o
 
 **Tests:** `compliance/cloud-connector.test.ts › stops the connector when the server stops`.
 
+### `cloud/connector-stop-crash`
+
+When a linked server or its connector supervisor is killed, the server MUST ensure its connector stops before a replacement can serve the same instance.
+
+**Tests:** `compliance/cloud-connector.test.ts › ends the previous connector across a killed server and restart on macOS`, `› ends the previous connector across a killed server and restart on Linux`, `› ends the connector after its guard alone is killed and unlinks its replacement`.
+
 ### `cloud/connector-connected`
 
 When the connector's `/ready` on its metrics address answers `200`, the server MUST report the connector as `connected`.
@@ -645,6 +675,12 @@ When the connector's `/ready` on its metrics address answers `200`, the server M
 **Reason:** `/ready` says whether the connector can carry traffic now, and unlike a line in its output it says so again when that changes.
 
 **Tests:** `compliance/cloud-connector.test.ts › reports the connector as starting, connected and reconnecting as it says it is ready, and tells the stream`.
+
+### `cloud/connector-never-connected`
+
+When a connector exits three times without ever reporting ready for this link since server startup, the server MUST report it as failed with reason `never_connected` until it connects or another failure occurs.
+
+**Tests:** `compliance/cloud-connector.test.ts › runs the connector again after each failure, waiting twice as long each time`.
 
 ### `cloud/connector-reconnecting`
 
@@ -732,7 +768,7 @@ When the answer to the request for the link's tunnel token is a `401` with any o
 
 ### `cloud/caller-address-tunnel`
 
-When a request reaches the tunnel listener from a loopback peer, the server MUST read the caller's address from its `CF-Connecting-IP` header, whatever the trusted proxy settings say.
+When a request reaches the private Unix tunnel socket, the server MUST read the caller's address from its `CF-Connecting-IP` header, whatever the trusted proxy settings say.
 
 **Reason:** the connector runs on the instance's machine and writes the address of the caller it carries into that header. The trusted proxy settings describe the routes to the public listener.
 
@@ -762,7 +798,7 @@ When a link ends, the server MUST keep reading a caller's address from the `CF-C
 
 When requests reach the tunnel listener, the server MUST count the sign-in attempts and the other limits of each caller against the address in `CF-Connecting-IP` and not against loopback.
 
-**Reason:** every caller then shares the loopback address, so one stranger's wrong passwords would lock the owner out.
+**Reason:** counting all tunnel requests together would let one caller exhaust another caller's sign-in attempts.
 
 **Tests:** `compliance/cloud-connector.test.ts › counts a stranger's wrong passwords through the tunnel against the stranger's address, not loopback`.
 

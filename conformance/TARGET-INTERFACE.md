@@ -174,9 +174,8 @@ stays because that thing is what it checks.
   into a folder of its own to show where the server looks for the connector.
   It starts that copy itself, because the adapter runs only the program
   `MARFA_SERVER_BIN` names.
-  "reports the connector as failed with reason origin_unknown for a link stored
-  without the tunnel listener's port" clears the stored link's port while the
-  server is stopped, because every start of a link stores one.
+  The crash fixtures signal the server or its connector guard individually. The adapter stops a process group, which would also stop the connector under test.
+  The existing-link restart fixture clears the stored socket while the server is stopped to exercise an upgrade from a link that used a port.
 - `compliance/secret-settings.test.ts` searches the database file for a secret
   setting's value, because the contract is about the bytes at rest, reads the
   log through the adapter, and removes or damages `marfa.settings.key` while the server is
