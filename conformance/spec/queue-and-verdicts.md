@@ -42,7 +42,7 @@ When a drain sends more than one queued write, a device MUST send them in the or
 
 When a caller queues a write, a device MUST give it a `seq` greater than the `seq` of every write queued before it in the same store, including a write since cleared from the queue and a write queued before a restart or a hydration.
 
-**Reason:** a caller tells which of its writes came first by this number. A write's times cannot say so once the device's clock is set back, and a number given again would make a later write read as an earlier one.
+**Reason:** a caller tells which of its writes came first by this number. A write's times cannot say so once the device's clock is set back, and a number given again would make a later write read as an earlier one. A store saved by a release that did not show `seq` numbers on from the highest `seq` its queue holds when it is upgraded, since no caller holds a number from before.
 
 **Tests:** `device/queue-number.test.ts › numbers each write above every write the store queued before, across a clear, a restart and a hydration`.
 
