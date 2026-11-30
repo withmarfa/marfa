@@ -628,12 +628,11 @@ export class CliDevice implements DeviceUnderTest {
   }
 
   async release(
-    target: { id: string } | { reason: string },
+    target: { id: string; reason?: string } | { reason: string },
   ): Promise<Outcome<number>> {
-    const args =
-      "id" in target
-        ? ["release", target.id]
-        : ["release", "--reason", target.reason];
+    const args = ["release"];
+    if ("id" in target) args.push(target.id);
+    if (target.reason !== undefined) args.push("--reason", target.reason);
     return this.json<number>(args);
   }
 

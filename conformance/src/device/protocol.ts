@@ -808,9 +808,9 @@ export interface DeviceUnderTest {
   update(id: string, edit: Edit): Promise<Outcome<QueuedWrite>>;
   /** Send what the queue holds. One pass. */
   drain(): Promise<Outcome<DrainReport>>;
-  /** Send a blocked or dead write again, under a fresh key. */
+  /** Release the named write, optionally checking its reason, or every write blocked for a reason. */
   release(
-    target: { id: string } | { reason: string },
+    target: { id: string; reason?: string } | { reason: string },
   ): Promise<Outcome<number>>;
   /**
    * Take a write that can never be sent out of the queue, and put the copy

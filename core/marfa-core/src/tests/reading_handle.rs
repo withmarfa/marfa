@@ -165,8 +165,26 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         ),
         ("release", reader.release("blocked").unwrap_err()),
         (
+            "release_if_blocked",
+            reader
+                .release_if_blocked("blocked", BlockedReason::KeySpent)
+                .unwrap_err(),
+        ),
+        (
             "release_reason",
             reader.release_reason(BlockedReason::KeySpent).unwrap_err(),
+        ),
+        (
+            "release_one",
+            reader
+                .release_one("blocked", Some(BlockedReason::KeySpent))
+                .unwrap_err(),
+        ),
+        (
+            "release_reason_report",
+            reader
+                .release_reason_report(BlockedReason::KeySpent)
+                .unwrap_err(),
         ),
         (
             "rebase_on_held",
@@ -374,7 +392,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        61,
+        64,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );

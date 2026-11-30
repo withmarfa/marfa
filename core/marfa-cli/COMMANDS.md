@@ -4463,7 +4463,7 @@ marfa device release [OPTIONS] [ID]
 
 | Option | Description |
 | --- | --- |
-| `--reason <REASON>` | Release every write blocked for this reason instead of one by id. One of `credential_refused`, `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored`. |
+| `--reason <REASON>` | Release the named write only if it is blocked for this reason. Omit the ID to release every write blocked for this reason. One of `credential_refused`, `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread`, `server_restored`. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 

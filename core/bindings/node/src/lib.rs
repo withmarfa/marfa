@@ -3514,6 +3514,14 @@ impl MarfaCore {
         self.inner.release(&id).map_err(|error| failure(env, error))
     }
 
+    /// Releases the named write only while it is blocked for the given reason.
+    #[napi]
+    pub fn release_if_blocked(&self, env: Env, id: String, reason: BlockedReason) -> Result<bool> {
+        self.inner
+            .release_if_blocked(&id, reason.into())
+            .map_err(|error| failure(env, error))
+    }
+
     /// Releases every write blocked for one reason, and says how many.
     #[napi]
     pub fn release_reason(&self, env: Env, reason: BlockedReason) -> Result<i64> {

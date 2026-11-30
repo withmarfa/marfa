@@ -117,6 +117,10 @@ An edit queued with `exact` set (on `Edit` in Swift and Node, `--exact` on `devi
 - While the edit waits, the copy shows it only over the version it names, or behind a create or edit of the same item from this copy that the server has yet to answer. Over a later version it shows nothing (`queue-and-verdicts/laid-update-exact`).
 - Behind this copy's own create or edit, it moves to the version that write makes from its base, and so is not refused for this copy's own change. Where the server merged into that write another writer's change, it is refused (`queue-and-verdicts/exact-update-behind-own`).
 
+## Release a write only for the reason it is blocked
+
+Use `releaseIfBlocked(id:reason:)` in Swift or `releaseIfBlocked(id, reason)` in Node to retry one write for a reason the app can handle. The core checks the ID and reason in the release transaction. A missing write or a different reason returns `false` and leaves the queue and copy unchanged. A match follows the usual release rules, including releasing the whole row batch and giving a write blocked `key_spent` a fresh key. Under those rules a match can also return `false`: a write blocked `record_unread` is held `instance_changed` where the copy is built from another instance (see "A store that cannot be read").
+
 ## What the copy shows of a blocked or dead write
 
 A `blocked` or `dead` write stays laid over the copy until it is released or withdrawn. Once a later write from this copy to the same item or edge is accepted, the copy stops showing the earlier write's effect on each field, tag or state the later write set, and keeps showing the rest of it (`queue-and-verdicts/blocked-covered-effects`, `queue-and-verdicts/dead-covered-effects`). The earlier write keeps its verdict, reason and body in the queue, and clearing answered writes or opening the store again does not bring the covered effects back. A release shows the write's whole effect again and sends its whole body, as any release does.

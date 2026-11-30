@@ -1,6 +1,7 @@
 //! The queue of unsent writes: draining it, releasing, withdrawing and
 //! discarding what it holds, and forgetting what the server answered.
 
+use std::collections::HashSet;
 use std::sync::MutexGuard;
 use std::sync::atomic::AtomicBool;
 
@@ -10,6 +11,14 @@ use crate::{
     BlockedReason, Core, CoreError, DrainReport, NEVER_STOPPED, QueuedWrite, Result, WriteKind,
     body, catch_up, drain, hydrate, row_writes, store,
 };
+
+#[derive(Debug, Default)]
+pub struct ReleaseReport {
+    /// Number of selected writes released.
+    pub released: usize,
+    /// Writes moved from `record_unread` to `instance_changed`, including batch members.
+    pub instance_changed: usize,
+}
 
 impl Core {
     /// Answerable without a hydration, unlike the reads: a caller must be
@@ -114,10 +123,27 @@ impl Core {
     /// recorded, has each such write held `instance_changed` instead,
     /// answering `false`.
     pub fn release(&self, id: &str) -> Result<bool> {
+        Ok(self.release_one(id, None)?.released > 0)
+    }
+
+    /// Releases the named write only while it is blocked for `reason`. A missing
+    /// write or a different reason returns false without changing the copy.
+    pub fn release_if_blocked(&self, id: &str, reason: BlockedReason) -> Result<bool> {
+        Ok(self.release_one(id, Some(reason))?.released > 0)
+    }
+
+    /// Releases one write, optionally checking its blocked reason, and counts any changed holds.
+    pub fn release_one(&self, id: &str, reason: Option<BlockedReason>) -> Result<ReleaseReport> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
-        let released = store::release(&tx, id)?;
+        if let Some(reason) = reason
+            && !store::blocked_for(&tx, id, reason)?
+        {
+            return Ok(ReleaseReport::default());
+        }
+        let mut instance_changed = HashSet::new();
+        let released = store::release_tracking_instance_changes(&tx, id, &mut instance_changed)?;
         if released {
             hydrate::lay_queue_over(
                 &tx,
@@ -128,10 +154,17 @@ impl Core {
         }
         row_writes::flush(&tx)?;
         tx.commit()?;
-        Ok(released)
+        Ok(ReleaseReport {
+            released: usize::from(released),
+            instance_changed: instance_changed.len(),
+        })
     }
 
     pub fn release_reason(&self, reason: BlockedReason) -> Result<usize> {
+        Ok(self.release_reason_report(reason)?.released)
+    }
+
+    pub fn release_reason_report(&self, reason: BlockedReason) -> Result<ReleaseReport> {
         self.lock.refuse_unless_writer()?;
         let conn = self.conn()?;
         let ids: Vec<String> = store::queued_writes(&conn)?
@@ -144,10 +177,10 @@ impl Core {
         let tx = conn.transaction()?;
         // A write released or held with its batch is passed over, so no
         // batch is both held for the instance and released by one call.
+        let mut instance_changed = HashSet::new();
         for id in &ids {
-            if store::queued_write(&tx, id)?.is_some_and(|row| row.blocked_reason() == Some(reason))
-            {
-                store::release(&tx, id)?;
+            if store::blocked_for(&tx, id, reason)? {
+                store::release_tracking_instance_changes(&tx, id, &mut instance_changed)?;
             }
         }
         let mut released = 0;
@@ -168,7 +201,10 @@ impl Core {
         // One transaction: a release part-way through would leave some rows
         // on a fresh key and some on a spent one.
         tx.commit()?;
-        Ok(released)
+        Ok(ReleaseReport {
+            released,
+            instance_changed: instance_changed.len(),
+        })
     }
 
     /// Reads every affected row back before changing the queue or copy.

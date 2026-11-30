@@ -354,27 +354,35 @@ pub fn block_for_another_instance(
 /// where one of them was made for another instance than the one the copy
 /// names, or for one that cannot be told. While the copy names none, the
 /// hydration that names one compares them (`block_for_another_instance`).
-/// Answers whether it held any.
-fn hold_for_instance(conn: &Connection, batch: &[String]) -> Result<bool, CoreError> {
-    Ok(conn.execute_cached(
-        &format!(
-            "UPDATE queue SET reason = ?2, answered_at = ?3,
+fn hold_for_instance(
+    conn: &Connection,
+    batch: &[String],
+    held: &mut HashSet<String>,
+) -> Result<bool, CoreError> {
+    let mut update = conn.prepare_cached(&format!(
+        "UPDATE queue SET reason = ?2, answered_at = ?3,
                     answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE id IN (SELECT value FROM json_each(?1)) AND verdict = ?4 AND reason = ?5
                 AND EXISTS (
                   SELECT 1 FROM queue mine
                    WHERE mine.id IN (SELECT value FROM json_each(?1))
                      AND mine.made_for IS NOT NULL
-                     AND mine.made_for IS NOT ifnull({NAMED_INSTANCE}, mine.made_for))"
-        ),
-        params![
-            serde_json::to_string(batch)?,
-            BlockedReason::InstanceChanged.as_str(),
-            now_iso(),
-            Verdict::Blocked.as_str(),
-            BlockedReason::RecordUnread.as_str()
-        ],
-    )? > 0)
+                     AND mine.made_for IS NOT ifnull({NAMED_INSTANCE}, mine.made_for))
+              RETURNING id"
+    ))?;
+    let mut rows = update.query(params![
+        serde_json::to_string(batch)?,
+        BlockedReason::InstanceChanged.as_str(),
+        now_iso(),
+        Verdict::Blocked.as_str(),
+        BlockedReason::RecordUnread.as_str()
+    ])?;
+    let mut changed = false;
+    while let Some(row) = rows.next()? {
+        held.insert(row.get(0)?);
+        changed = true;
+    }
+    Ok(changed)
 }
 
 /// Holds each of `ids` the server has not taken `blocked` `record_unread`,
@@ -442,8 +450,24 @@ fn refuse_released_while_removing(conn: &Connection, id: &str) -> Result<(), Cor
     Ok(())
 }
 
+pub fn blocked_for(conn: &Connection, id: &str, reason: BlockedReason) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND verdict = ?2 AND reason = ?3)",
+        params![id, Verdict::Blocked.as_str(), reason.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
 /// A spent key is retained so a late answer cannot settle a new attempt.
 pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    release_tracking_instance_changes(conn, id, &mut HashSet::new())
+}
+
+pub fn release_tracking_instance_changes(
+    conn: &Connection,
+    id: &str,
+    instance_changed: &mut HashSet<String>,
+) -> Result<bool, CoreError> {
     let Some((verdict, reason, kind, sent)) = conn
         .query_row_cached(
             "SELECT verdict, reason, kind, sent FROM queue WHERE id = ?1",
@@ -490,10 +514,11 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     for write in &batch {
         refuse_released_while_removing(conn, write)?;
     }
-    if hold_for_instance(conn, &batch)? {
+    if hold_for_instance(conn, &batch, instance_changed)? {
         return Ok(false);
     }
     for write in &batch {
+        instance_changed.remove(write);
         forget_bytes_sent_again(conn, write)?;
         // Released from `instance_changed`, a write is made for the instance
         // the copy names now.
@@ -527,7 +552,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     if rows {
         for write in &batch {
             for dependant in dependants_refused_with(conn, write)? {
-                release(conn, &dependant)?;
+                release_tracking_instance_changes(conn, &dependant, instance_changed)?;
             }
         }
         return Ok(true);
@@ -576,7 +601,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     // The writes refused because this one was go with it: no caller would
     // know to release them.
     for dependant in dependants_refused_with(conn, id)? {
-        release(conn, &dependant)?;
+        release_tracking_instance_changes(conn, &dependant, instance_changed)?;
     }
     Ok(true)
 }

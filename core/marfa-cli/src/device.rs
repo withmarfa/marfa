@@ -310,13 +310,9 @@ pub enum DeviceCommand {
     /// when released again.
     Release {
         /// The queued write to release.
-        #[arg(
-            value_name = "ID",
-            conflicts_with = "reason",
-            required_unless_present = "reason"
-        )]
+        #[arg(value_name = "ID", required_unless_present = "reason")]
         id: Option<String>,
-        /// Release every write blocked for this reason instead of one by id.
+        /// Release the named write only if it is blocked for this reason. Omit the ID to release every write blocked for this reason.
         #[arg(long, value_name = "REASON", value_parser = blocked_reason())]
         reason: Option<marfa_core::BlockedReason>,
     },
@@ -2251,10 +2247,12 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
         }
         DeviceCommand::Release { id, reason } => {
             let core = store.open(None)?;
-            let unread = held_for(&core, marfa_core::BlockedReason::RecordUnread)?;
-            let released = match (&id, &reason) {
-                (_, Some(reason)) => core.release_reason(*reason)?,
-                (Some(id), None) => usize::from(core.release(id)?),
+            let marfa_core::ReleaseReport {
+                released,
+                instance_changed: moved,
+            } = match (&id, reason) {
+                (Some(id), reason) => core.release_one(id, reason)?,
+                (None, Some(reason)) => core.release_reason_report(reason)?,
                 // clap refuses this; reached only if the argument rules drift.
                 (None, None) => {
                     return Err(CliError::Invalid(
@@ -2262,11 +2260,10 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     ));
                 }
             };
-            let moved = held_for(&core, marfa_core::BlockedReason::InstanceChanged)?
-                .intersection(&unread)
-                .count();
             output::report(&released, json, || {
-                let mut said = if released == 0 && moved == 0 {
+                let mut said = if let (0, 0, Some(id), Some(reason)) = (released, moved, &id, &reason) {
+                    format!("nothing released for {id} with reason {}", reason.as_str())
+                } else if released == 0 && moved == 0 {
                     "nothing to release: a write is released only where it is blocked, dead or refused unsent, and never while it waits behind another write"
                         .to_string()
                 } else if released == 0 {
@@ -2804,18 +2801,6 @@ fn edge_line(edge: &marfa_core::Edge) -> String {
         printable(&edge.edge_type),
         edge.version
     )
-}
-
-fn held_for(
-    core: &marfa_core::Core,
-    reason: marfa_core::BlockedReason,
-) -> Result<std::collections::BTreeSet<String>, CliError> {
-    Ok(core
-        .queue()?
-        .into_iter()
-        .filter(|write| write.blocked_reason() == Some(reason))
-        .map(|write| write.id)
-        .collect())
 }
 
 fn blocked_reason() -> impl clap::builder::TypedValueParser<Value = marfa_core::BlockedReason> {
