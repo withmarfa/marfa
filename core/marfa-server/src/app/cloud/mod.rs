@@ -137,9 +137,9 @@ async fn resync_with(
         app.cloud.connector.quiet().await;
     }
     if active {
-        app.cloud.tunnel.open(app, fresh);
+        app.cloud.tunnel.open(app, fresh).await;
     } else {
-        app.cloud.tunnel.close();
+        app.cloud.tunnel.close().await;
     }
     app.cloud.connector.want(linked);
     Ok(())
@@ -447,11 +447,11 @@ pub async fn start(
             Ok((instance::stored_name(tx)?, decided))
         })
         .await?;
-    let socket = tunnel::path(app).map_err(|error| Refusal::internal(&error.to_string()))?;
-    let fresh = tunnel::bind(app).map_err(|error| {
+    let fresh = tunnel::bind(app).await.map_err(|error| {
         tracing::warn!(%error, "The tunnel socket could not be opened");
         Refusal::internal("the private tunnel socket could not be opened")
     })?;
+    let socket = fresh.1.path.clone();
     let body = json!({
         "instance_id": app.instance_id,
         "instance_name": name,

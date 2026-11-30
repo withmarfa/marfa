@@ -5,11 +5,14 @@ use std::io;
 use std::os::fd::AsFd;
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::process::Command;
 
 pub(super) const ARG: &str = "--supervise-cloud-connector";
+pub(super) const SPAWNED: u8 = 1;
+pub(super) const SPAWN_FAILED: u8 = 2;
+pub(super) const EXITED: u8 = 3;
 const GRACE: Duration = Duration::from_secs(2);
 
 pub fn if_requested() -> Option<ExitCode> {
@@ -64,19 +67,29 @@ async fn supervise(
     file: &OsString,
     pipe: &mut UnixStream,
 ) -> io::Result<u8> {
-    let mut child = Command::new(program)
+    let launched = Command::new(program)
         .args(["tunnel", "--no-autoupdate", "--metrics"])
         .arg(metrics)
         .args(["run", "--token-file"])
         .arg(file)
         .stdin(Stdio::null())
-        .spawn()?;
-    let mut byte = [0u8; 1];
-    tokio::select! {
-        status = child.wait() => {
-            return Ok(status?.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1));
+        .spawn();
+    let mut child = match launched {
+        Ok(child) => child,
+        Err(error) => {
+            pipe.write_u8(SPAWN_FAILED).await?;
+            return Err(error);
         }
-        _ = pipe.read(&mut byte) => {}
+    };
+    if pipe.write_u8(SPAWNED).await.is_ok() {
+        tokio::select! {
+            status = child.wait() => {
+                let status = status?;
+                pipe.write_u8(EXITED).await?;
+                return Ok(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1));
+            }
+            _ = pipe.read_u8() => {}
+        }
     }
     if let Some(pid) = child
         .id()

@@ -418,6 +418,25 @@ describe("finding the connector", () => {
   );
 });
 
+it(
+  "reports a missing interpreter as missing and recovers when the executable can run",
+  async () => {
+    const fake = fakeCloudflared();
+    fake.plan([{ ready: true }]);
+    writeFileSync(fake.path, "#!/missing-marfa-test-interpreter\n");
+    const linked = await boot("connector-exec", {
+      MARFA_CLOUDFLARED: fake.path,
+    });
+    await linked.link();
+    expect((await linked.connector("failed")).connector.reason).toBe("missing");
+    expect(fake.starts()).toHaveLength(0);
+    fake.install();
+    await linked.connector("connected");
+    expect(fake.starts()).toHaveLength(1);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
 describe("supervising the connector", () => {
   async function crashAndRestart() {
     const fake = fakeCloudflared();
@@ -524,6 +543,71 @@ describe("supervising the connector", () => {
       expect(failed.connector.reason).toBe("never_connected");
       fake.plan([{ ready: true }]);
       await linked.connector("connected");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "counts only connector exits before readiness, even after repeated database read failures",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{}]);
+      const linked = await boot("connector-read-before-start", {
+        MARFA_CLOUDFLARED: fake.path,
+      });
+      await linked.link();
+      const [first] = await fake.waitForStarts(1);
+      await linked.server.setFault("refuse:read");
+      try {
+        process.kill(first!.pid, "SIGTERM");
+        await waitFor(
+          "three reads refused before a second connector could run",
+          async () => {
+            const log = await serverOutput(linked.server.stateDir);
+            return (
+              (log.match(/to start the tunnel connector, which is tried again/g)
+                ?.length ?? 0) >= 3 || undefined
+            );
+          },
+        );
+        expect(fake.starts()).toHaveLength(1);
+      } finally {
+        await linked.server.clearFault("refuse:read");
+      }
+      expect((await linked.status()).connector.reason).not.toBe(
+        "never_connected",
+      );
+      fake.plan([{ ready: true }]);
+      await linked.connector("connected");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "remembers a ready connector through token refusal and three exits until a new link starts",
+    async () => {
+      const fake = fakeCloudflared();
+      fake.plan([{ ready: true }]);
+      const linked = await boot(
+        "connector-ready-before-refusal",
+        { MARFA_CLOUDFLARED: fake.path },
+        { tokenIntervalMs: 0 },
+      );
+      await linked.link();
+      await linked.connector("connected");
+      const old = tokenOf(linked);
+      linked.cloud.rotateToken();
+      fake.plan([{ exit: { code: 1, afterMs: 20 } }]);
+      fake.refuseNow([old]);
+      const starts = await fake.waitForStarts(4);
+      await gone(starts[3]!.pid);
+      await fake.waitForStarts(5);
+      expect((await linked.status()).connector.state).toBe("reconnecting");
+      expect((await linked.call("DELETE", "/cloud/link")).status).toBe(200);
+      await linked.link();
+      expect((await linked.connector("failed")).connector.reason).toBe(
+        "never_connected",
+      );
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

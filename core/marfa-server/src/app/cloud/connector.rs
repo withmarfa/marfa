@@ -17,6 +17,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::client::{self, Answer, Method};
+use super::connector_guard::{EXITED, SPAWN_FAILED, SPAWNED};
 use super::store::{self, State};
 use super::worker::{end_by_service, unauthorized, write_link};
 use super::{LINK_CREDENTIAL, TUNNEL_TOKEN, announce_if_linked, seal, text_at};
@@ -234,6 +235,7 @@ enum Ended {
     Missing,
     /// The link has no tunnel token that opens, or the connector could not be given one.
     Token,
+    Retry,
     SocketUnavailable,
     Configuring(Option<Duration>),
     Exited {
@@ -259,7 +261,8 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
                         watching,
                         link_id,
                         &token,
-                        failed_starts == 0 && !ever_connected,
+                        failed_starts == 0,
+                        &mut ever_connected,
                     )
                     .await
                 };
@@ -286,6 +289,11 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
         };
         match ended {
             Ended::Unwanted => break,
+            Ended::Retry => {
+                if ever_connected {
+                    report(app, Condition::Reconnecting, None).await;
+                }
+            }
             Ended::Missing => report(app, Condition::Failed, Some("missing")).await,
             Ended::Token => report(app, Condition::Failed, Some("token")).await,
             Ended::SocketUnavailable => {
@@ -305,7 +313,6 @@ async fn serve(app: &Arc<App>, watching: &mut Watching, link_id: &str) {
                 if connected {
                     waits.reset();
                 }
-                ever_connected |= connected;
                 failed_starts = failed_starts.saturating_add(1);
                 if ever_connected {
                     report(app, Condition::Reconnecting, None).await;
@@ -358,15 +365,17 @@ async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<Secret, Ended> {
                 code = refusal.code.wire(),
                 "The link could not be read to start the tunnel connector, which is tried again"
             );
-            return Err(Ended::Exited { connected: false });
+            return Err(Ended::Retry);
         }
     }
     .filter(|link| link.link_id == link_id && link.state == State::Linked)
     .ok_or(Ended::Token)?;
-    if !app.cloud.tunnel.open(app, None) {
-        return Err(Ended::SocketUnavailable);
-    }
-    let path = super::tunnel::path(app).map_err(|_| Ended::SocketUnavailable)?;
+    let path = app
+        .cloud
+        .tunnel
+        .open(app, None)
+        .await
+        .ok_or(Ended::SocketUnavailable)?;
     let path = path.to_str().ok_or(Ended::SocketUnavailable)?;
     if link.origin_socket.as_deref() != Some(path) {
         let credential = link
@@ -533,7 +542,8 @@ async fn attempt(
     watching: &mut Watching,
     link_id: &str,
     token: &Secret,
-    starting: bool,
+    first_start: bool,
+    ever_connected: &mut bool,
 ) -> Ended {
     let configured = app.settings.start.connector.clone();
     let Ok(Some(program)) =
@@ -553,7 +563,7 @@ async fn attempt(
         return Ended::Token;
     };
     let Some(port) = free_port().await else {
-        return Ended::Exited { connected: false };
+        return Ended::Retry;
     };
     let mut guard = match spawn(&program, port, &file, &lock) {
         Ok(child) => child,
@@ -567,10 +577,13 @@ async fn attempt(
     let written = tokio::task::spawn_blocking(move || write_token_file(&path, &text)).await;
     let ended = if !matches!(written, Ok(Ok(()))) {
         Ended::Token
-    } else if guard.pipe.write_u8(1).await.is_err() {
-        Ended::Exited { connected: false }
+    } else if let Err(ended) = guard.launch().await {
+        ended
     } else {
-        run(app, watching, link_id, token, &mut guard, starting).await
+        if first_start && !*ever_connected {
+            report(app, Condition::Starting, None).await;
+        }
+        run(app, watching, link_id, token, &mut guard, ever_connected).await
     };
     guard.finish().await;
     let _ = tokio::task::spawn_blocking(move || {
@@ -587,14 +600,11 @@ async fn run(
     link_id: &str,
     token: &Secret,
     guard: &mut Guard,
-    starting: bool,
+    ever_connected: &mut bool,
 ) -> Ended {
     let Guard { child, pipe, port } = guard;
-    if starting {
-        report(app, Condition::Starting, None).await;
-    }
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Ended::Exited { connected: false };
+        return Ended::Retry;
     };
     let mut output = Output::new(stdout, stderr, token);
     let mut connected = false;
@@ -608,12 +618,14 @@ async fn run(
                     break Ended::Refused;
                 }
             }
-            _ = pipe.read_u8() => {
+            message = pipe.read_u8() => {
                 output.drain().await;
                 break if output.refused {
                     Ended::Refused
-                } else {
+                } else if matches!(message, Ok(EXITED)) {
                     Ended::Exited { connected: ever }
+                } else {
+                    Ended::Retry
                 };
             }
             () = tokio::time::sleep_until(poll_at) => {
@@ -625,6 +637,7 @@ async fn run(
                 };
                 connected = ready;
                 ever |= ready;
+                *ever_connected |= ready;
                 if let Some(condition) = next {
                     report(app, condition, None).await;
                 }
@@ -730,9 +743,18 @@ struct Guard {
 }
 
 impl Guard {
+    async fn launch(&mut self) -> Result<(), Ended> {
+        self.pipe.write_u8(1).await.map_err(|_| Ended::Retry)?;
+        match self.pipe.read_u8().await {
+            Ok(SPAWNED) => Ok(()),
+            Ok(SPAWN_FAILED) => Err(Ended::Missing),
+            _ => Err(Ended::Retry),
+        }
+    }
+
     async fn finish(mut self) {
         let _ = self.pipe.shutdown().await;
-        let _ = self.pipe.read_u8().await;
+        let _ = tokio::io::copy(&mut self.pipe, &mut tokio::io::sink()).await;
         // Until wait reaps the guard, its PID reserves the private process group.
         if let Some(group) = self
             .child

@@ -4,12 +4,12 @@ use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::control_socket::Claim;
 use tokio::net::UnixListener;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::app::App;
@@ -23,7 +23,7 @@ pub type Serving = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 pub type Serve = Box<dyn Fn(UnixListener, Stop) -> Serving + Send + Sync>;
 
 struct Open {
-    _socket: Bound,
+    socket: Bound,
     close: watch::Sender<bool>,
     task: JoinHandle<io::Result<()>>,
 }
@@ -35,20 +35,23 @@ pub struct Tunnel {
     unavailable: std::sync::atomic::AtomicBool,
 }
 
-pub(super) struct Bound(Claim);
+pub(super) struct Bound {
+    pub(super) path: PathBuf,
+    claim: Option<Claim>,
+}
 
-impl Drop for Bound {
-    fn drop(&mut self) {
-        self.0.unpublish();
+impl Bound {
+    fn release(&mut self) -> Option<JoinHandle<()>> {
+        self.claim
+            .take()
+            .map(|claim| tokio::task::spawn_blocking(move || claim.unpublish()))
     }
 }
 
-pub(super) fn path(app: &App) -> io::Result<PathBuf> {
-    socket_path(
-        &std::fs::canonicalize(app.settings.start.database.folder())?,
-        &app.settings.start.control_socket,
-        &app.instance_id,
-    )
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 fn supported(path: &std::path::Path, control: &std::path::Path) -> bool {
@@ -89,11 +92,36 @@ fn socket_path(
     Ok(fallback)
 }
 
-pub(super) fn bind(app: &App) -> io::Result<(UnixListener, Bound)> {
-    let socket = path(app)?;
-    let mut claim = Claim::take(&socket).map_err(io::Error::other)?;
-    let listener = UnixListener::from_std(claim.bind().map_err(io::Error::other)?)?;
-    Ok((listener, Bound(claim)))
+pub(super) async fn bind(app: &Arc<App>) -> io::Result<(UnixListener, Bound)> {
+    let app = Arc::clone(app);
+    bind_at(move || {
+        socket_path(
+            &std::fs::canonicalize(app.settings.start.database.folder())?,
+            &app.settings.start.control_socket,
+            &app.instance_id,
+        )
+    })
+    .await
+}
+
+async fn bind_at(
+    choose_path: impl FnOnce() -> io::Result<PathBuf> + Send + 'static,
+) -> io::Result<(UnixListener, Bound)> {
+    let (listener, bound) = tokio::task::spawn_blocking(move || {
+        let path = choose_path()?;
+        let mut claim = Claim::take(&path).map_err(io::Error::other)?;
+        let listener = claim.bind().map_err(io::Error::other)?;
+        Ok::<_, io::Error>((
+            listener,
+            Bound {
+                path,
+                claim: Some(claim),
+            },
+        ))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    Ok((UnixListener::from_std(listener)?, bound))
 }
 
 impl Tunnel {
@@ -102,63 +130,73 @@ impl Tunnel {
         let _ = self.serve.set(serve);
     }
 
-    fn held(&self) -> std::sync::MutexGuard<'_, Option<Open>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     pub fn unavailable(&self) -> bool {
         self.unavailable.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub(super) fn open(&self, app: &App, fresh: Option<(UnixListener, Bound)>) -> bool {
-        let Some(serve) = self.serve.get() else {
-            return false;
-        };
-        let mut held = self.held();
-        if held.as_ref().is_some_and(|open| !open.task.is_finished()) {
-            return true;
-        }
+    pub(super) async fn open(
+        &self,
+        app: &Arc<App>,
+        fresh: Option<(UnixListener, Bound)>,
+    ) -> Option<PathBuf> {
+        let serve = self.serve.get()?;
+        let mut held = self.open.lock().await;
         if *app.stopping().borrow() {
-            return false;
+            return None;
+        }
+        if let Some(open) = held.as_ref().filter(|open| !open.task.is_finished()) {
+            return Some(open.socket.path.clone());
         }
         if let Some(open) = held.take() {
-            close(open);
+            close(open).await;
         }
-        let (listener, socket) = match fresh.map_or_else(|| bind(app), Ok) {
+        let bound = match fresh {
+            Some(bound) => Ok(bound),
+            None => bind(app).await,
+        };
+        let (listener, socket) = match bound {
             Ok(bound) => bound,
             Err(error) => {
                 tracing::debug!(%error, "The tunnel socket could not be opened");
                 self.unavailable
                     .store(true, std::sync::atomic::Ordering::Relaxed);
-                return false;
+                return None;
             }
         };
+        if *app.stopping().borrow() {
+            return None;
+        }
+        let path = socket.path.clone();
         self.unavailable
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let (closing, closed) = watch::channel(false);
         let stop: Stop = Box::pin(stopped(app.stopping(), closed));
         let task = tokio::spawn(serve(listener, stop));
         *held = Some(Open {
-            _socket: socket,
+            socket,
             close: closing,
             task,
         });
-        true
+        Some(path)
     }
 
-    pub fn close(&self) {
+    pub async fn close(&self) {
+        let mut held = self.open.lock().await;
         self.unavailable
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        if let Some(open) = self.held().take() {
-            close(open);
+        if let Some(open) = held.take() {
+            close(open).await;
         }
     }
 
     /// Waits for the listener to end once the server stops.
     pub async fn settle(&self) {
-        let task = self.held().take().map(|open| open.task);
-        if let Some(task) = task {
-            let _ = task.await;
+        let mut held = self.open.lock().await;
+        if let Some(mut open) = held.take() {
+            if let Some(cleanup) = open.socket.release() {
+                let _ = cleanup.await;
+            }
+            let _ = open.task.await;
         }
     }
 }
@@ -170,7 +208,7 @@ async fn stopped(mut stopping: watch::Receiver<bool>, mut closed: watch::Receive
     }
 }
 
-fn close(open: Open) {
+async fn close(mut open: Open) {
     open.close.send_replace(true);
     let mut task = open.task;
     tokio::spawn(async move {
@@ -178,6 +216,9 @@ fn close(open: Open) {
             task.abort();
         }
     });
+    if let Some(cleanup) = open.socket.release() {
+        let _ = cleanup.await;
+    }
 }
 
 pub fn install(
@@ -197,6 +238,59 @@ pub fn install(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn http_answers_on_one_worker_while_a_socket_path_is_being_checked() {
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+
+        let directory = tempfile::tempdir_in("/tmp").unwrap();
+        let socket = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("control")
+            .join("listener.sock");
+        let http = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = http.local_addr().unwrap();
+        let service =
+            axum::Router::new().route("/health", axum::routing::get(|| async { "healthy" }));
+        let serving = tokio::spawn(axum::serve(http, service).into_future());
+        let (checking, entered) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let probe = std::thread::spawn(move || {
+            entered.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .write_all(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            assert!(answer.ends_with("healthy"));
+            resume.send(()).unwrap();
+        });
+        let selected = socket.clone();
+        let (_listener, mut bound) = bind_at(move || {
+            checking.send(()).unwrap();
+            paused
+                .recv_timeout(Duration::from_secs(6))
+                .map_err(io::Error::other)?;
+            Ok(selected)
+        })
+        .await
+        .unwrap();
+        assert_eq!(bound.path, socket);
+        probe.join().unwrap();
+        bound.release().unwrap().await.unwrap();
+        serving.abort();
+        let _ = serving.await;
+    }
+
     #[test]
     fn an_alias_of_the_control_socket_uses_the_short_socket() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
