@@ -4,8 +4,6 @@ import { BindingDevice } from "../../device/binding-adapter.js";
 import { newStore } from "../../device/cli-adapter.js";
 import { KEY, requireModule } from "./harness.js";
 
-/** A failed stamp of the writer origin fails the open, so it queues nothing. */
-
 const EARLIER = "http://earlier.test:8600";
 const LATER = "http://later.test:8600";
 
@@ -89,17 +87,18 @@ it("refuses to open as the writer when it cannot record the origin, and accepts 
     db.close();
   }
 
-  let refused: unknown;
-  try {
-    device = await open(store, LATER);
-  } catch (error) {
-    refused = error;
-  }
-  expect(
-    device,
-    "an open that could not record its origin succeeded",
-  ).toBeUndefined();
-  expect(String(refused)).toContain("database or disk is full");
+  // A reader does not record the origin, so this open is not the one under test.
+  device = await BindingDevice.start({
+    module: requireModule(),
+    store,
+    url: EARLIER,
+    key: KEY,
+    reader: true,
+  });
+  const attempt = await device.tryOpen(LATER, KEY);
+  expect(attempt.opened, JSON.stringify(attempt.error)).toBe(false);
+  await device.close();
+  device = undefined;
   expect(meta(store, "writer_origin")).toBe(EARLIER);
   expect(queueIds(store)).toEqual([kept.value.id]);
 

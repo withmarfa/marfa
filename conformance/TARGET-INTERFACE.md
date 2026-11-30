@@ -337,10 +337,10 @@ stays because that thing is what it checks.
   record and the schema version back to show an upgrade kept every row.
   `working-copy.test.ts` also adds triggers that refuse the release record, to
   stand a store that cannot take a write: no door fills a disk.
-- `device/writer-origin-unrecorded.test.ts` adds triggers that refuse a write
-  of the meta key `writer_origin`, and reads that key and the queue, to stand
-  a store that cannot record the origin its writer was opened to reach. No
-  door fills a disk, and no door names the origin a queued write was made for.
+- `device/writer-origin-unrecorded.test.ts` uses SQLite triggers to refuse
+  writes to the `writer_origin` key. The binding cannot simulate that failure
+  or report the origin stored for each queued write, so the fixture reads
+  the key and queue directly.
 - `device/binding-reading-handle-writes-nothing.test.ts` compares the store
   file and its write-ahead log before and after the last connection closes.
   It opens a writable SQLite connection as a control. The binding exposes
