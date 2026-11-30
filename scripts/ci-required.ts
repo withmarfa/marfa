@@ -660,6 +660,12 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^core\/marfa-server\/src\/http\/document\.rs$/,
     ["core-checks-linux", "conformance-offline", ...RUST_SERVER],
   ],
+  // A live test file (`tests/live*.rs`) holds only `#[ignore]`d tests, which
+  // no nextest run in `ci.yml` selects: only `core-live.yml`, with
+  // `--run-ignored only` on a Mac, runs them. So the macOS `Core checks` would
+  // only compile them, and Linux compiles them too. Each file this names is
+  // held to that by `ci/ci-required.test.ts`.
+  [/^core\/[^/]+\/tests\/live[^/]*\.rs$/, ["core-checks-linux", "core"]],
   // The rest of the server is built and tested on Linux, and its contract is
   // run by the Rust contract jobs, with the real `marfa` binary, and by MCP
   // conformance and the restore drill; the live
@@ -668,12 +674,6 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   // from `src/` and the manifest, so only the core's own checks run them.
   [/^core\/marfa-server\/tests\//, ["core-checks-linux"]],
   [/^core\/marfa-server\//, ["core-checks-linux", ...RUST_SERVER]],
-  // A live test file (`tests/live*.rs`) holds only `#[ignore]`d tests, which
-  // no nextest run in `ci.yml` selects: only `core-live.yml`, with
-  // `--run-ignored only` on a Mac, runs them. So the macOS `Core checks` would
-  // only compile them, and Linux compiles them too. Each file this names is
-  // held to that by `ci/ci-required.test.ts`.
-  [/^core\/[^/]+\/tests\/live[^/]*\.rs$/, ["core-checks-linux", "core"]],
   // Any other test file of a crate is not in the binary, but it may exercise
   // a macOS-only side (a keychain, a watched folder) that nothing here names,
   // so a Mac runs it too.
@@ -1035,11 +1035,11 @@ const COMMIT = /^[a-f0-9]{40}$/;
 /** The job `forPush` may leave out, as `ci.yml` names it. */
 const MACOS_JOB = "Core checks";
 
-/** How many ancestors of the commit before a push `coveringCommit` reads. */
+/** How many commits, from the pushed one back, `coveringCommit` reads. */
 const LOOKBACK_COMMITS = 60;
 
 /** How many runs' jobs it reads, and how many pages of one run's jobs. */
-const MAX_RUN_READS = 6;
+const MAX_RUN_READS = 10;
 const MAX_JOB_PAGES = 5;
 
 function readEvent(): unknown {
@@ -1214,9 +1214,11 @@ function isAncestor(ancestor: string, commit: string): boolean {
  * earlier run of it on `main` passed, and no path changed since that commit
  * reaches the job. Any doubt answers `undefined`, so the job runs.
  */
-function macosCovered(after: string, before: string): string | undefined {
+function macosCovered(after: string): string | undefined {
   try {
-    const covering = coveringCommit(before);
+    // From the pushed commit itself: a rerun classifies again, and must see
+    // that an earlier attempt of the job failed.
+    const covering = coveringCommit(after);
     if (covering === undefined) {
       console.log("No earlier pass of Core checks covers this push.");
       return undefined;
@@ -1250,8 +1252,9 @@ function macosCovered(after: string, before: string): string | undefined {
  * changed since reaches it. A skipped job passes the gate, so a green run
  * of this workflow on a commit still means its macOS checks passed there or
  * on a commit with the same macOS-relevant files, which is what `release.yml`
- * needs: a skip rests on an earlier success, a failure on any commit since
- * runs the job, and a lookup that fails runs it. The nightly runs it in full.
+ * needs: a skip rests on an earlier success. A failure on any commit since,
+ * or in an earlier attempt on the pushed commit, runs the job, and so does a
+ * lookup that fails. The nightly runs it in full.
  */
 function forPush(event: PushEvent): Record<Job, boolean> {
   const all = classify([]);
@@ -1263,7 +1266,7 @@ function forPush(event: PushEvent): Record<Job, boolean> {
   if (!documentationOnly(answer)) {
     const covering = answer["core-checks"]
       ? undefined
-      : macosCovered(event.after, event.before);
+      : macosCovered(event.after);
     if (covering === undefined) return all;
     console.log(
       `Core checks passed on ${covering} and nothing since reaches it.`,

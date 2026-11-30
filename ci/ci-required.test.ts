@@ -1144,6 +1144,25 @@ describe("the core's live test files, which only the live job runs", () => {
     expect(workflow("core.yml")).not.toMatch(/run-ignored|--ignored/);
   });
 
+  it("reach the live job in every crate, the server's included", () => {
+    expect([...affected("core/marfa-server/tests/live.rs")]).toEqual(
+      expect.arrayContaining(["core-checks-linux", "core"]),
+    );
+  });
+
+  it("are loaded by no other test file, which could need a Mac", () => {
+    const loads =
+      /^\s*(pub(\([^)]*\))?\s+)?mod\s+live\w*\s*;|(#\[path\s*=|include!\s*\()\s*"[^"]*live[^"/]*\.rs"/m;
+    expect(loads.test("mod live_folders;")).toBe(true);
+    expect(loads.test('#[path = "../live.rs"]')).toBe(true);
+    for (const path of tracked().filter((file) =>
+      /^core\/[^/]+\/tests\/.+\.rs$/.test(file),
+    ))
+      expect(loads.test(readFileSync(join(ROOT, path), "utf8")), path).toBe(
+        false,
+      );
+  });
+
   it("leave every other test file of a crate on both macOS jobs", () => {
     const others = tracked().filter(
       (path) =>
@@ -1764,6 +1783,7 @@ describe("each job reads its own answer", () => {
       "package.json",
       ".github/workflows/core.yml",
       ".github/workflows/core-live.yml",
+      ".github/actions/rust-toolchain/**",
       "!**/*.md",
     ]);
   });
@@ -3287,6 +3307,25 @@ process.stdout.write(fs.readFileSync(file("response")));
         ]);
       });
 
+      it("runs the job when an earlier attempt of it failed on the pushed commit", () => {
+        // A rerun of every job classifies again, and the failed attempt is
+        // still among the run's jobs.
+        const before = ran(c("serverRs"), 1, passed(1));
+        expect(
+          push(c("serverRs"), c("rules"), [
+            { ...ran(c("rules"), 2, failed(2)), running: true },
+            before,
+          ]).output,
+        ).toEqual(everyJob);
+        // A first attempt that has no result yet says nothing.
+        expect(
+          push(c("serverRs"), c("rules"), [
+            { ...ran(c("rules"), 2), running: true },
+            before,
+          ]).output,
+        ).toEqual(leftOut);
+      });
+
       it("passes over commits with no result, up to the commit that has one, and judges every path since", () => {
         // `cliFixture` is the commit before, and it has no run: a newer push
         // replaced its waiting run.
@@ -3479,7 +3518,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       });
 
       it("reads a bounded number of runs", () => {
-        const many = Array.from({ length: 7 }, (_, index) =>
+        const many = Array.from({ length: 11 }, (_, index) =>
           ran(c("serverRs"), index + 1, { conclusion: "skipped", minute: 1 }),
         );
         const { output, calls } = push(c("serverRs"), c("rules"), [
@@ -3487,7 +3526,7 @@ process.stdout.write(fs.readFileSync(file("response")));
           ran(c("serverRs"), 99, passed(1)),
         ]);
         expect(output).toEqual(everyJob);
-        expect(calls.length).toBeLessThanOrEqual(1 + 6);
+        expect(calls.length).toBeLessThanOrEqual(1 + 10);
       });
 
       it.each<

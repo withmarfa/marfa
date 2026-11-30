@@ -15,6 +15,7 @@ on:
       - "package.json"
       - ".github/workflows/core.yml"
       - ".github/workflows/core-live.yml"
+      - ".github/actions/rust-toolchain/**"
       - "!**/*.md"
   schedule:
     - cron: "47 3 * * *"
