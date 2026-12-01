@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
-import { signalGroup, waitUntilGone } from "./server-process.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  recordedGroupAlive,
+  signalGroup,
+  waitUntilGone,
+} from "./server-process.js";
 
 const groups: number[] = [];
 
@@ -28,5 +32,28 @@ describe("waiting for a server's process group to end", () => {
 
     signalGroup(group, "SIGKILL");
     expect(await waitUntilGone(group, Date.now() + 10_000)).toBe(true);
+  });
+});
+
+describe("the group a pid file names", () => {
+  it("is not the server when it stays another user's", async () => {
+    const leader = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      { detached: true, stdio: "ignore" },
+    );
+    const group = leader.pid!;
+    groups.push(group);
+    // The witness: the same group, signalable, is a running server.
+    expect(await recordedGroupAlive(group)).toBe(true);
+
+    const refused = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    });
+    try {
+      expect(await recordedGroupAlive(group, Date.now() + 100)).toBe(false);
+    } finally {
+      refused.mockRestore();
+    }
   });
 });

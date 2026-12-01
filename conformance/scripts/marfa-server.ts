@@ -106,8 +106,8 @@ import { authenticateOwner } from "../src/client/owner-session.js";
 import { silenceTelemetry } from "../../vitest.shared.js";
 import { FRESH_SERVER_LOGS } from "../src/utils/fresh-server.js";
 import {
-  groupAlive,
   groupOf,
+  recordedGroupAlive,
   signalGroup,
   STOP_SIGNALS,
   stopWithSignal,
@@ -514,7 +514,7 @@ async function startServer(args: BootOptions): Promise<Started> {
   const program = serverProgram();
   const p = paths(args.state);
   const existing = readPid(p.pid);
-  if (existing !== undefined && groupAlive(existing)) {
+  if (existing !== undefined && (await recordedGroupAlive(existing))) {
     throw new Error(
       `a server is already running from ${args.state} (pid ${String(existing)}); run down first`,
     );
@@ -983,7 +983,7 @@ export async function stopServer(args: BootOptions): Promise<void> {
     console.log(`[marfa-server] no pid file at ${p.pid}; nothing to stop`);
     return;
   }
-  if (!groupAlive(pid)) {
+  if (!(await recordedGroupAlive(pid))) {
     console.log(`[marfa-server] pid ${String(pid)} is not running`);
     rmSync(p.pid, { force: true });
     cleanupControlDirectory(args.state);
@@ -1121,10 +1121,10 @@ function printScratch(state: string): void {
   console.log(JSON.stringify({ files }));
 }
 
-function status(args: Args): void {
+async function status(args: Args): Promise<void> {
   const p = paths(args.state);
   const pid = readPid(p.pid);
-  const running = pid !== undefined && groupAlive(pid);
+  const running = pid !== undefined && (await recordedGroupAlive(pid));
   console.log(
     `[marfa-server] ${running ? `running (pid ${String(pid)})` : "not running"}; state at ${args.state}`,
   );
@@ -1285,7 +1285,7 @@ if (
       await stopServer(args);
       await refuseToClearUnderALiveServer(args.state);
       clearState(args.state);
-    } else status(args);
+    } else await status(args);
   } catch (error) {
     console.error(
       `[marfa-server] ${error instanceof Error ? error.message : String(error)}`,
