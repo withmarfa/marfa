@@ -1,6 +1,7 @@
 //! Request duration and resident memory over OTLP/HTTP with JSON bodies, through the same
 //! blocking client as traces and log records.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use marfa_telemetry::identity::DEFAULT_TIMEOUT;
@@ -13,6 +14,7 @@ use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
 
 use super::config::Export;
 use super::otel::{Halt, client, resource};
+use crate::app::faults::Faults;
 
 pub const REQUEST_DURATION: &str = "http.server.request.duration";
 pub const MEMORY_USAGE: &str = "process.memory.usage";
@@ -74,11 +76,15 @@ impl Meters {
 
 /// Every setting is pinned in code, since the exporter and the reader read
 /// `OTEL_EXPORTER_OTLP_METRICS_*` and `OTEL_METRIC_EXPORT_INTERVAL` unless one is set.
-pub fn metrics_leg(export: &Export, pairs: &[(String, String)]) -> Result<Meters, String> {
+pub fn metrics_leg(
+    export: &Export,
+    pairs: &[(String, String)],
+    faults: &Arc<Faults>,
+) -> Result<Meters, String> {
     let halt = Halt::default();
     let exporter = MetricExporter::builder()
         .with_http()
-        .with_http_client(client(export, &halt))
+        .with_http_client(client(export, &halt, faults))
         .with_protocol(Protocol::HttpJson)
         .with_endpoint(export.url.clone())
         .with_timeout(DEFAULT_TIMEOUT)

@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::io;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -13,8 +13,10 @@ use object_store::client::{
     HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse, HttpService,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use url::Host;
 
 use super::address::is_public;
+use super::{Lookup, Unanswered};
 use crate::app::faults::Faults;
 
 /// Where the store's credentials are fetched from when no access key and secret are set.
@@ -189,38 +191,26 @@ impl HttpService for RequestsJudged {
     }
 }
 
-/// Any answer that is not public refuses the whole name, as for a webhook. A lookup the resolver
-/// fault scripts is judged by the addresses it names to be judged.
+/// The client's resolver, which fills in the port itself.
 #[derive(Debug)]
 struct PublicNames(Arc<Faults>);
 
 impl Resolve for PublicNames {
     fn resolve(&self, name: Name) -> Resolving {
-        let host = name.as_str().to_string();
-        let scripted = self.0.resolve(&host);
+        let lookup = Lookup::of(&self.0, Host::Domain(name.as_str()), 0);
         Box::pin(async move {
-            let (judged, reached): (Vec<IpAddr>, Vec<SocketAddr>) = match scripted {
-                Some(scripted) => (
-                    scripted.judged,
-                    scripted
-                        .reached
+            let answered = tokio::task::spawn_blocking(move || lookup.addresses(false))
+                .await
+                .map_err(io::Error::other)?;
+            match answered {
+                Ok(targets) => Ok(Box::new(
+                    targets
                         .into_iter()
-                        .map(|ip| SocketAddr::new(ip, 0))
-                        .collect(),
-                ),
-                None => {
-                    let found: Vec<SocketAddr> = tokio::task::spawn_blocking(move || {
-                        (host.as_str(), 0).to_socket_addrs().map(Iterator::collect)
-                    })
-                    .await
-                    .map_err(io::Error::other)??;
-                    (found.iter().map(SocketAddr::ip).collect(), found)
-                }
-            };
-            if reached.is_empty() || judged.is_empty() || judged.iter().any(|ip| !is_public(*ip)) {
-                return Err(Refused::Bucket.into());
+                        .map(|target| SocketAddr::new(target.connected, 0)),
+                ) as Addrs),
+                Err(Unanswered::Failed(error)) => Err(error.into()),
+                Err(Unanswered::Empty | Unanswered::NotPublic) => Err(Refused::Bucket.into()),
             }
-            Ok(Box::new(reached.into_iter()) as Addrs)
         })
     }
 }
@@ -232,6 +222,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    use super::super::{Asker, Reach, notice_agent, reach};
     use super::*;
 
     /// Says every name is the loopback address, as a public name an attacker controls could.
@@ -485,6 +476,68 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status(), 200);
         assert_eq!(service.guarded.refused(), None);
+    }
+
+    /// Whether each way out takes a request to `host`: a webhook or fetch, a notice and the store.
+    async fn taken(faults: &Arc<Faults>, host: &str) -> [bool; 3] {
+        let url = format!("https://{host}/");
+        let reached = reach(faults, &url.parse().unwrap(), false, Asker::McpFetch).await;
+        let (faults_of_notice, notice) = (faults.clone(), url.clone());
+        let noticed = tokio::task::spawn_blocking(move || {
+            let bound = Duration::from_secs(1);
+            notice_agent(&faults_of_notice, &notice, bound, bound, false).is_some()
+        })
+        .await
+        .unwrap();
+        // The client resolves names only; it judges a literal address before it asks.
+        let stored = if host.starts_with('[') {
+            fit(&url.parse().unwrap())
+        } else {
+            PublicNames(faults.clone())
+                .resolve(host.parse().unwrap())
+                .await
+                .is_ok()
+        };
+        [matches!(reached, Reach::Targets(_)), noticed, stored]
+    }
+
+    #[tokio::test]
+    async fn every_way_out_refuses_the_same_answers() {
+        for (answers, public) in [
+            ("93.184.216.34,2606:4700:4700::1111", true),
+            ("::ffff:93.184.216.34", true),
+            ("93.184.216.34,10.0.0.1", false),
+            ("10.0.0.1,93.184.216.34", false),
+            ("93.184.216.34,::ffff:10.0.0.1", false),
+            ("::ffff:127.0.0.1", false),
+            ("::ffff:169.254.169.254", false),
+        ] {
+            let faults = Arc::new(Faults::default());
+            faults.set("resolve:answers.test", Some(answers)).unwrap();
+            assert_eq!(
+                taken(&faults, "answers.test").await,
+                [public; 3],
+                "{answers}"
+            );
+            assert_eq!(faults.list()[0].fired, 3, "each asked the fault: {answers}");
+        }
+        let faults = Arc::default();
+        assert_eq!(taken(&faults, "[::ffff:93.184.216.34]").await, [true; 3]);
+        assert_eq!(taken(&faults, "[::ffff:127.0.0.1]").await, [false; 3]);
+    }
+
+    #[tokio::test]
+    async fn every_way_out_waits_out_a_stalled_lookup() {
+        let faults = Arc::new(Faults::default());
+        faults.set("resolve:slow.test", Some("stall:300")).unwrap();
+        let began = std::time::Instant::now();
+        assert_eq!(
+            taken(&faults, "slow.test").await,
+            [false; 3],
+            "the name is nobody's"
+        );
+        assert!(began.elapsed() >= Duration::from_millis(900));
+        assert_eq!(faults.list()[0].fired, 3);
     }
 
     #[tokio::test]

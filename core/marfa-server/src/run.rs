@@ -174,7 +174,9 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     .await?;
     let mut claim = Claim::take(&fixed.control_socket)?;
     let app = App::start_kept(accepted, kept, held).await?;
-    let telemetry = app.telemetry.start(&app.instance_id, &app.settings);
+    let telemetry = app
+        .telemetry
+        .start(&app.instance_id, &app.settings, app.faults.clone());
     let mut signals = Signals::install()?;
 
     let public = if app.settings.start.control_only {
