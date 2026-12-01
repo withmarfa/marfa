@@ -9,7 +9,7 @@ use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::items::file_fields::{
     BLOB_REF, DURATION, EXTRACTED_TEXT, HEIGHT, MIME_TYPE, WIDTH,
 };
-use crate::app::items::{index, rows};
+use crate::app::items::{Item, index, rows};
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
@@ -37,16 +37,48 @@ fn lacks(properties: &Map<String, Value>, name: &str) -> bool {
     properties.get(name).is_none_or(Value::is_null)
 }
 
+pub struct OwnBytes {
+    pub seq: i64,
+    pub hash: Hash,
+    pub lends: bool,
+}
+
+/// The bytes a file item's own `blob_ref` names.
+pub fn own_bytes(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    item: &Item,
+    properties: &Map<String, Value>,
+) -> Result<Option<OwnBytes>> {
+    let Some(hash) = properties
+        .get(BLOB_REF)
+        .and_then(Value::as_str)
+        .and_then(|named| Hash::parse(named).ok())
+        .filter(|_| catalog.rules.matches(FILE_TYPE, &item.type_id))
+    else {
+        return Ok(None);
+    };
+    let seq = item.seq;
+    let lends = references::held(tx, Referencing::Item(seq))?.get(hash.as_str()) == Some(&true);
+    Ok(Some(OwnBytes { seq, hash, lends }))
+}
+
+/// The item's own `mime_type`, which stands over the blob's.
+pub fn own_mime(properties: &Map<String, Value>) -> Option<&str> {
+    properties
+        .get(MIME_TYPE)
+        .and_then(Value::as_str)
+        .filter(|mime| !mime.trim().is_empty())
+}
+
 /// Judged on the state the transaction holds, so that what is read is what the item names now.
 pub fn offer(tx: &Transaction<'_>, catalog: &Catalog, seq: i64, hash: &Hash) -> Result<Offer> {
     let Some(item) = rows::by_seq(tx, seq)? else {
         return Ok(Offer::Dropped);
     };
     let properties = parsed(&item.properties)?;
-    let names = properties.get(BLOB_REF).and_then(Value::as_str) == Some(hash.as_str());
-    let lends =
-        references::held(tx, Referencing::Item(item.seq))?.get(hash.as_str()) == Some(&true);
-    if !names || !lends || !catalog.rules.matches(FILE_TYPE, &item.type_id) {
+    let own = own_bytes(tx, catalog, &item, &properties)?;
+    if !own.is_some_and(|own| own.lends && own.hash == *hash) {
         return Ok(Offer::Dropped);
     }
     if item.state == "trashed" {
@@ -62,11 +94,7 @@ pub fn offer(tx: &Transaction<'_>, catalog: &Catalog, seq: i64, hash: &Hash) -> 
     if !wanted {
         return Ok(Offer::Complete);
     }
-    let mime_type = properties
-        .get(MIME_TYPE)
-        .and_then(Value::as_str)
-        .filter(|mime| !mime.trim().is_empty())
-        .map(str::to_string);
+    let mime_type = own_mime(&properties).map(str::to_string);
     Ok(Offer::Reading(Offered {
         id: item.id,
         type_id: item.type_id,
@@ -141,10 +169,9 @@ impl Job<'_, '_, '_> {
             return Ok(Written::Changed);
         };
         let current = parsed(&row.properties)?;
-        let names = current.get(BLOB_REF).and_then(Value::as_str) == Some(enriched.hash.as_str());
-        let lends = references::held(tx, Referencing::Item(row.seq))?.get(enriched.hash.as_str())
-            == Some(&true);
-        if !names || !lends || row.state == "trashed" || !self.is_file(&row.type_id) {
+        let own = own_bytes(tx, &self.catalog, &row, &current)?;
+        if !own.is_some_and(|own| own.lends && own.hash == enriched.hash) || row.state == "trashed"
+        {
             return Ok(Written::Changed);
         }
         let declared = self

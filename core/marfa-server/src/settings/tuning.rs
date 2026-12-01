@@ -11,6 +11,8 @@ const INTERVAL: &str = "interval.";
 pub struct Tuning {
     /// The longest the scheduler goes between looks, whatever has not woken it.
     pub housekeeping_poll: Duration,
+    /// How long a request to run a job soon waits, so that a burst of writes makes one run.
+    pub housekeeping_wake: Duration,
     pub write_wait: Duration,
     pub upload_idle: Duration,
     /// How long a body the public listener buffers has to arrive whole.
@@ -31,6 +33,7 @@ impl Default for Tuning {
     fn default() -> Tuning {
         Tuning {
             housekeeping_poll: Duration::from_secs(3600),
+            housekeeping_wake: Duration::from_secs(5),
             write_wait: Duration::from_secs(5),
             upload_idle: Duration::from_secs(60),
             // A 16 MiB body takes about 134 seconds at 1 Mbit/s.
@@ -81,6 +84,7 @@ impl Tuning {
             let millis = Duration::from_millis(number);
             match name {
                 "housekeeping_poll_ms" => tuning.housekeeping_poll = millis,
+                "housekeeping_wake_ms" => tuning.housekeeping_wake = millis,
                 "write_wait_ms" => tuning.write_wait = millis,
                 "upload_idle_ms" => tuning.upload_idle = millis,
                 "body_deadline_ms" => tuning.body_deadline = millis,

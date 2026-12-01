@@ -20,7 +20,7 @@ use tokio::sync::{Notify, watch};
 use super::access::{Caller, Permission};
 use super::clock::{Clock, Confirmation, Stamp, Standing};
 use super::refusal::{Code, Refusal, Result};
-use super::{App, audit, config, provenance, stored};
+use super::{App, audit, config, enrichment, provenance, stored};
 use crate::db::{Db, Write};
 use crate::settings::registry::Setting;
 
@@ -381,6 +381,7 @@ pub async fn prepare(app: &Arc<App>) -> Result<()> {
         .db
         .write(Write::own(), move |tx| {
             let cleared = schedule::clear_unfinished(tx)?;
+            enrichment::release(tx)?;
             let rows = schedule::rows(tx)?;
             let steps = schedule::plan(&rows, &wanted, clock.now_ms());
             schedule::apply(tx, &steps, None)?;

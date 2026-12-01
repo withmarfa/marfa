@@ -844,7 +844,7 @@ If `POST /items/bulk-get` names in `include` a value other than `edges`, `metada
 
 ### `items/get-include-unknown`
 
-If `GET /items/{id}` names in `include` a value other than `metadata`, `edges`, `backrefs`, `neighbors`, `versions` or `writer`, then the server MUST answer `400 validation_error`.
+If `GET /items/{id}` names in `include` a value other than `metadata`, `edges`, `backrefs`, `neighbors`, `versions`, `writer` or `reading`, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/version-writers.test.ts › refuses an include value it does not know beside writer, on both doors`.
 

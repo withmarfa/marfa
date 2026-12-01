@@ -822,6 +822,10 @@ fn describe(value: &Value) -> Result<String, CliError> {
                 if let Some(record) = map.get(key) {
                     let mut text = if key == "edge" {
                         record_line(record)
+                    } else if let Some(reading) = map.get("reading") {
+                        let mut record = record.clone();
+                        record["reading"] = reading.clone();
+                        key_values(&record)
                     } else {
                         key_values(record)
                     };
@@ -1810,6 +1814,17 @@ pub(crate) mod tests {
             "the server answered 1101 write(s); 12377 more held back until the write each follows is answered"
         );
         assert!(!said.contains("held 12377"), "{said}");
+    }
+
+    #[test]
+    fn an_item_read_for_its_files_reading_shows_it() {
+        let text = describe(&json!({
+            "item": {"id": "f1", "type": "core.file"},
+            "reading": {"state": "not_read", "reason": "encrypted"},
+        }))
+        .unwrap();
+        assert!(text.contains("reading.state   not_read"), "{text}");
+        assert!(text.contains("reading.reason  encrypted"), "{text}");
     }
 
     #[test]

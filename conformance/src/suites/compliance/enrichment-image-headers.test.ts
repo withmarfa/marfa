@@ -93,7 +93,8 @@ describe("an image whose header is malformed", () => {
     const run = await operator.runHousekeeping("enrichment-sweep");
     expect(run.status).toBe(200);
     expect(run.data.outcome).toBe("succeeded");
-    expect(run.data.result).toEqual({ extracted: 3, skipped: 3, failed: 0 });
+    // With OCR off every picture's text is skipped, whether or not it has a size.
+    expect(run.data.result).toEqual({ extracted: 0, skipped: 6, failed: 0 });
 
     for (const item of items) {
       const real = await client.getItem(item.real);

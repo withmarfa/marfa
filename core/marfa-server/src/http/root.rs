@@ -87,6 +87,7 @@ async fn answer(app: &Arc<App>, parts: &Parts) -> Answer {
             "contract": app.contract(),
             "features": FEATURES.iter().map(|(name, _)| name).collect::<Vec<_>>(),
             "max_request_bytes": app.settings.live().get(MAX_REQUEST_BYTES),
+            "unread_types": marfa_enrichment::unread_types(),
         }),
     ))
 }

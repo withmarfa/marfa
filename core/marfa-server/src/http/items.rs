@@ -544,6 +544,7 @@ fn detail_of(uri: &Uri) -> Result<Detail> {
                 "backrefs" => detail.backrefs = true,
                 "neighbors" => detail.neighbors = true,
                 "writer" => detail.writer = true,
+                "reading" => detail.reading = true,
                 other => {
                     return Err(invalid_field(
                         "include",

@@ -1093,6 +1093,7 @@ export const answers = {
       instance_id: instanceId,
       contract,
       features: ["items"],
+      unread_types: [],
       ...(maxRequestBytes === null
         ? {}
         : { max_request_bytes: maxRequestBytes }),

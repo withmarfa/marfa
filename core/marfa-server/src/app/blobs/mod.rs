@@ -1766,6 +1766,11 @@ impl App {
         })
     }
 
+    /// The type the blob was uploaded as.
+    pub(crate) fn blob_type(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<Option<String>> {
+        Ok(rows::find(tx, hash)?.map(|blob| blob.mime_type))
+    }
+
     /// Whether an attached store records a copy of the blob.
     pub(crate) fn copy_recorded(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<bool> {
         Ok(!rows::holders(tx, hash)?.is_empty())

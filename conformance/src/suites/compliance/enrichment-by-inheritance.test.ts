@@ -126,7 +126,8 @@ describe("the enrichment sweep", () => {
       "a type inheriting no file",
     ).toBeUndefined();
 
-    // Four taken, and the fifth never offered rather than offered and skipped.
-    expect(run.data.result).toEqual({ extracted: 4, skipped: 0, failed: 0 });
+    // Four taken, the pictures' text skipped with OCR off, and the fifth never
+    // offered rather than offered and skipped.
+    expect(run.data.result).toEqual({ extracted: 2, skipped: 2, failed: 0 });
   }, 120_000);
 });

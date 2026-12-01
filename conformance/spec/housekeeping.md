@@ -318,6 +318,140 @@ Where enrichment is on, the server MUST write `width` and `height` for a well-fo
 
 **Tests:** `compliance/enrichment-image-headers.test.ts › gets no size from a GIF, JPEG or WebP signature over garbage`.
 
+## What became of a file
+
+A client asks what became of the bytes a file item's `blob_ref` names with `GET /items/{id}` and `include=reading`. A file item is an item of `core.file` or of a type that inherits from it.
+
+### `housekeeping/reading-answered`
+
+When a credential sends `GET /items/{id}` with `include=reading` for a file item it may read whose `blob_ref` names bytes, the server MUST answer a `reading` whose `state` is `waiting`, `read`, `filled` or `not_read`.
+
+**Reason:** an item with no `extracted_text` looks the same whether its file waits, holds no text or will not be read.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `housekeeping/reading-read-access`
+
+When a credential that may only read a file item asks for its `reading`, the server MUST answer it as it answers a credential that may write the item.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `housekeeping/reading-opt-in`
+
+When `GET /items/{id}` does not name `reading` in `include`, the server MUST NOT carry a `reading`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `housekeeping/reading-not-a-file`
+
+If `include=reading` is asked of an item that is not a file item, then the server MUST NOT carry a `reading`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `housekeeping/reading-waiting`
+
+While an `enrichment-sweep` run has yet to come to a file item of a type of file some build reads text from, and will, the server MUST answer the item's `reading` with `state` `waiting`.
+
+**Reason:** a file that waits is not one the server has given up on, which includes a file a raised limit has just brought back.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`, `› names why a file was not read`, `› says filled of a file once read that has nothing left to give`.
+
+### `housekeeping/reading-last-attempt`
+
+While the `enrichment-sweep` job is making the last attempt `enrichment_max_attempts` allows at the bytes of a file item of a type of file some build reads text from, which it has neither read nor left, the server MUST answer the item's `reading` with `state` `waiting`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says waiting while the last attempt is read, and failed once it is spent`.
+
+### `housekeeping/reading-read`
+
+If the `enrichment-sweep` job read the bytes of a file item of a type of file some build reads text from when it last came to the item, and the item does not wait for another run, then the server MUST answer the item's `reading` with `state` `read`.
+
+**Reason:** a file that is `read` and has no `extracted_text` held no text the server found.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`, `› names why a file was not read`.
+
+### `housekeeping/reading-unsupported`
+
+If a file item's `blob_ref` names bytes through a reference that lends them, and no build of the server reads text from their type of file, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+
+**Reason:** sound, video, HEIC, AVIF, SVG and a type the server does not know have no text reader, so no run, setting or earlier record makes such a file read.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file of a type no build reads text from is unsupported`, `› names why a file was not read`, `› counts a picture whose text was skipped as skipped`.
+
+### `housekeeping/reading-blank-type`
+
+If a file item's `blob_ref` names bytes through a reference that lends them, the item's `mime_type` is blank, and no build of the server reads text from the type the bytes were uploaded as, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file of a type no build reads text from is unsupported`.
+
+### `housekeeping/reading-no-reader`
+
+If the `enrichment-sweep` job opens a file item's bytes and the server's build has no reader for their type of file, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+
+**Reason:** no limit brings such a file back, so a large one is not said to be past one.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-filled`
+
+If a file item of a type of file some build reads text from held every field its type declares among `extracted_text`, `width`, `height` and `duration` when the `enrichment-sweep` job last came to it, and the item does not wait for another run, then the server MUST answer the item's `reading` with `state` `filled`.
+
+**Reason:** the item holds everything a reading gives, so the server has nothing to read, whether or not it once read the file. `read` would say that it had read the file as it now stands, such as a password-protected PDF whose text a client supplied.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file already holding what a reading gives was filled`, `› says filled of a file once read that has nothing left to give`.
+
+### `housekeeping/reading-encrypted`
+
+Where the server reads PDF files, if the `enrichment-sweep` job finds that a file item's PDF opens only with a password, then the server MUST answer the item's `reading` as `not_read` with `reason` `encrypted`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-over-limit`
+
+If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from for a limit, then the server MUST answer the item's `reading` as `not_read` with `reason` `over_limit` and the `limit` it met: `blob`, `inflated` or `memory` for the setting of that name, or `fixed` for a bound no setting raises.
+
+**Reason:** only raising the limit it names brings the file back.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-ocr`
+
+If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from because their text needs OCR, and OCR is off or cannot run, then the server MUST answer the item's `reading` as `not_read` with `reason` `ocr`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › counts a picture whose text was skipped as skipped`.
+
+### `housekeeping/reading-missing`
+
+If the copy record names no copy of the bytes of a file item of a type of file some build reads text from in an attached store when the `enrichment-sweep` job comes to read them, then the server MUST answer the item's `reading` as `not_read` with `reason` `missing`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-failed`
+
+While the attempts `enrichment_max_attempts` allows at the bytes of a file item of a type of file some build reads text from are used up and the server has neither read nor left them, the server MUST answer the item's `reading` as `not_read` with `reason` `failed`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`, `› says waiting while the last attempt is read, and failed once it is spent`.
+
+### `housekeeping/reading-disabled`
+
+While `enrichment_enabled` is `false`, the server MUST answer `not_read` with `reason` `disabled` for a file item whose `reading` would otherwise be `waiting`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is not read while enrichment is off`.
+
+### `housekeeping/reading-not-lent`
+
+If a file item's `blob_ref` names bytes through a reference that does not lend, then the server MUST answer the item's `reading` as `not_read` with `reason` `not_lent`.
+
+**Reason:** the server reads no such bytes (`blobs/enrichment-lent-only`).
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file named by a reference that does not lend is not lent`.
+
+### `housekeeping/enrichment-skip-counted`
+
+When the `enrichment-sweep` job writes the `width` and `height` of a picture and leaves its `reading` as `not_read` with `reason` `unsupported`, `ocr` or `over_limit`, the server MUST count the item as `skipped` in the run's result.
+
+**Tests:** `compliance/enrichment-reading.test.ts › counts a picture whose text was skipped as skipped`.
+
 ## Retention
 
 How long the server keeps a kind of record is a stored setting, so `PUT /config` and `PATCH /config` set it, and a default stands where none is stored (`instance/settings-seed`). The settings are listed in [Settings](instance.md#stored-settings).
