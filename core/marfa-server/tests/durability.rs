@@ -1,8 +1,10 @@
 //! A start that is killed leaves a database the next start accepts whole.
 
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,6 +12,9 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 const KILLS: u64 = 48;
+/// A new database file holds one page until a checkpoint moves the schema into it.
+const PAGE: u64 = 4096;
+const HANG: Duration = Duration::from_secs(30);
 
 fn program(dir: &Path) -> Command {
     let control = dir.canonicalize().unwrap().join("control").join("s.sock");
@@ -27,8 +32,33 @@ fn program(dir: &Path) -> Command {
     command
 }
 
-/// Whether the program printed that it listens, before it ended or `wait` passed.
-fn listens(child: &mut Child, wait: Duration) -> bool {
+/// Has the kernel kill the program in the first write that takes a file past `bytes`.
+fn kill_at_a_file_of(command: &mut Command, bytes: u64) {
+    let size = libc::rlimit {
+        rlim_cur: bytes,
+        rlim_max: bytes,
+    };
+    let no_core = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the closure allocates nothing and calls only async-signal-safe functions.
+    unsafe {
+        command.pre_exec(move || {
+            // An ignored signal survives `exec`, and the write would fail instead.
+            if libc::signal(libc::SIGXFSZ, libc::SIG_DFL) == libc::SIG_ERR
+                || libc::setrlimit(libc::RLIMIT_CORE, &no_core) != 0
+                || libc::setrlimit(libc::RLIMIT_FSIZE, &size) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Whether the program printed that it listens, or ended without doing so.
+fn listens(child: &mut Child) -> bool {
     let stdout = child.stdout.take().unwrap();
     let (found, heard) = std::sync::mpsc::channel();
     thread::spawn(move || {
@@ -39,7 +69,14 @@ fn listens(child: &mut Child, wait: Duration) -> bool {
             }
         }
     });
-    heard.recv_timeout(wait).is_ok()
+    match heard.recv_timeout(HANG) {
+        Ok(()) => true,
+        Err(RecvTimeoutError::Disconnected) => false,
+        Err(RecvTimeoutError::Timeout) => {
+            stop(child);
+            panic!("the start neither listened nor ended");
+        }
+    }
 }
 
 /// Read from a copy, so that recovering the log changes nothing in the folder under test.
@@ -71,58 +108,163 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-// The kills are split between two tests, so that each ends within the time a
-// test may take on a slow runner. Each takes every other kill, so both reach
-// across the whole start.
-#[test]
-fn a_kill_during_the_first_start_leaves_a_database_the_next_start_accepts_whole() {
-    kills_during_the_first_start((0..KILLS).step_by(2));
+fn length(file: &Path) -> u64 {
+    std::fs::metadata(file).map_or(0, |found| found.len())
 }
 
-#[test]
-fn a_kill_between_those_leaves_a_database_the_next_start_accepts_whole() {
-    kills_during_the_first_start((1..KILLS).step_by(2));
+/// What a start that was left to finish makes.
+struct Whole {
+    tables: i64,
+    bytes: u64,
 }
 
-fn kills_during_the_first_start(kills: impl Iterator<Item = u64>) {
-    let whole = TempDir::new().unwrap();
-    let mut reference = program(whole.path()).spawn().unwrap();
-    assert!(listens(&mut reference, Duration::from_secs(30)));
+fn whole_start() -> Whole {
+    let dir = TempDir::new().unwrap();
+    let mut reference = program(dir.path()).spawn().unwrap();
+    assert!(listens(&mut reference));
     stop(&mut reference);
-    let (_, expected_tables) = shape(&whole.path().join("marfa.db"));
-    assert!(expected_tables > 0);
+    let file = dir.path().join("marfa.db");
+    let (_, tables) = shape(&file);
+    assert!(tables > 0);
+    let bytes = length(&file);
+    assert!(bytes > PAGE);
+    Whole { tables, bytes }
+}
 
-    let mut left_empty = 0;
-    let mut left_whole = 0;
-    for kill in kills {
-        let dir = TempDir::new().unwrap();
-        let mut first = program(dir.path()).spawn().unwrap();
-        thread::sleep(Duration::from_micros(kill * 1_300));
+/// Whether a start under a file size limit listened; if not, the limit alone ended it.
+fn starts_under(dir: &Path, limit: u64) -> bool {
+    let mut command = program(dir);
+    kill_at_a_file_of(&mut command, limit);
+    let mut first = command.spawn().unwrap();
+    if listens(&mut first) {
         stop(&mut first);
-        let file = dir.path().join("marfa.db");
-        if file.exists() && std::fs::metadata(&file).unwrap().len() > 0 {
-            let (_, tables) = shape(&file);
-            match tables {
-                0 => left_empty += 1,
-                found if found == expected_tables => left_whole += 1,
-                found => panic!("a kill left {found} of {expected_tables} tables"),
-            }
-        }
+        return true;
+    }
+    let ended = first.wait().unwrap();
+    assert_eq!(
+        ended.signal(),
+        Some(libc::SIGXFSZ),
+        "the start limited to {limit} bytes ended another way: {ended}"
+    );
+    false
+}
 
-        let started = Instant::now();
-        let mut second = program(dir.path()).spawn().unwrap();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    NoDatabase,
+    /// A database with no table, and how long its log is.
+    NoTables(u64),
+    EveryTable,
+}
+
+/// What a killed start left: never some of the tables.
+fn left(dir: &Path, whole: &Whole) -> Left {
+    let file = dir.join("marfa.db");
+    if length(&file) == 0 {
+        return Left::NoDatabase;
+    }
+    match shape(&file).1 {
+        0 => Left::NoTables(length(&dir.join("marfa.db-wal"))),
+        found if found == whole.tables => Left::EveryTable,
+        found => panic!("a kill left {found} of {} tables", whole.tables),
+    }
+}
+
+fn the_next_start_accepts(dir: &Path, whole: &Whole, kill: &str) {
+    let started = Instant::now();
+    let mut second = program(dir).spawn().unwrap();
+    assert!(
+        listens(&mut second),
+        "the start after a kill {kill} did not listen"
+    );
+    assert!(started.elapsed() < HANG);
+    stop(&mut second);
+    let (checked, tables) = shape(&dir.join("marfa.db"));
+    assert_eq!(checked, "ok", "after a kill {kill}");
+    assert_eq!(tables, whole.tables, "after a kill {kill}");
+}
+
+// Four tests, so that each ends well within a test's time on a slow runner.
+#[test]
+fn a_kill_in_the_first_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(0);
+}
+
+#[test]
+fn a_kill_in_the_second_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(1);
+}
+
+#[test]
+fn a_kill_in_the_third_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(2);
+}
+
+#[test]
+fn a_kill_in_the_last_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(3);
+}
+
+fn kills_in_a_quarter(quarter: u64) {
+    let whole = whole_start();
+    let mut inside_the_schema = 0;
+    for kill in quarter * KILLS / 4..(quarter + 1) * KILLS / 4 {
+        let dir = TempDir::new().unwrap();
+        // The commit's log is longer than the file it becomes, so each limit is reached.
+        let limit = whole.bytes * kill / KILLS;
         assert!(
-            listens(&mut second, Duration::from_secs(30)),
-            "the start after a kill {kill} ms in did not listen"
+            !starts_under(dir.path(), limit),
+            "no kill: the start limited to {limit} bytes listened"
         );
-        assert!(started.elapsed() < Duration::from_secs(30));
-        stop(&mut second);
-        let (checked, tables) = shape(&file);
-        assert_eq!(checked, "ok");
-        assert_eq!(tables, expected_tables);
+        if matches!(left(dir.path(), &whole), Left::NoTables(log) if log > 0) {
+            inside_the_schema += 1;
+        }
+        the_next_start_accepts(dir.path(), &whole, &format!("at {limit} bytes"));
     }
     assert!(
-        left_empty + left_whole > 0,
-        "no kill landed after the file was made, so none tested the migration"
+        inside_the_schema > 0,
+        "no kill landed while the schema was being written, so none tested the migration"
     );
+}
+
+#[test]
+fn a_kill_at_or_after_the_schemas_commit_leaves_a_database_the_next_start_accepts_whole() {
+    let whole = whole_start();
+
+    // Halve in on the shortest limit a start gets through, to kill in its last writes.
+    let (mut killed, mut listened) = (whole.bytes, 4 * whole.bytes);
+    while listened - killed > PAGE {
+        let limit = killed + (listened - killed) / 2;
+        let dir = TempDir::new().unwrap();
+        if starts_under(dir.path(), limit) {
+            assert_eq!(left(dir.path(), &whole), Left::EveryTable);
+            listened = limit;
+        } else {
+            left(dir.path(), &whole);
+            killed = limit;
+        }
+        the_next_start_accepts(dir.path(), &whole, &format!("at {limit} bytes"));
+    }
+    assert!(
+        killed > whole.bytes && listened < 4 * whole.bytes,
+        "no limit parted a killed start from one that listened"
+    );
+
+    // A checkpoint writes no further than the log did, so no limit stops it: watch the file.
+    for _ in 0..4 {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("marfa.db");
+        let mut first = program(dir.path()).spawn().unwrap();
+        let spawned = Instant::now();
+        while length(&file) <= PAGE {
+            if first.try_wait().unwrap().is_some() || spawned.elapsed() > HANG {
+                stop(&mut first);
+                panic!("the start never wrote its schema into the database file");
+            }
+            thread::sleep(Duration::from_micros(100));
+        }
+        stop(&mut first);
+        assert_eq!(left(dir.path(), &whole), Left::EveryTable);
+        the_next_start_accepts(dir.path(), &whole, "once the checkpoint began");
+    }
 }

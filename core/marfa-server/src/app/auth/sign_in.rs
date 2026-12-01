@@ -1011,26 +1011,43 @@ mod tests {
         assert_eq!(refused.err().unwrap().code, Code::Unauthorized);
     }
 
-    /// Sends `n` attempts at `username` together and gives each one's answer and wait, in the order
-    /// they were answered.
-    async fn together(app: &Arc<App>, username: &str, n: u8, first: u8) -> Vec<(Code, Duration)> {
+    /// Sends `n` attempts together with turns held, and gives the length of each turn taken.
+    async fn together(app: &Arc<App>, username: &str, n: u8, first: u8) -> Duration {
+        let places = app.passwords.open_places_left();
+        let turn = app.passwords.turn_budget();
+        let mut held = app.passwords.hold_turns(username).await;
         let mut attempts = tokio::task::JoinSet::new();
         for k in 0..n {
             let app = app.clone();
             let username = username.to_string();
             attempts.spawn(async move {
-                let started = std::time::Instant::now();
                 let answer =
                     with_password(&app, username, "a guess".into(), None, from(first + k)).await;
-                (answer.err().unwrap().code, started.elapsed())
+                answer.err().unwrap().code
             });
         }
-        let mut answered = Vec::new();
-        while let Some(answer) = attempts.join_next().await {
-            answered.push(answer.unwrap());
+        let at_once = usize::from(n) - places;
+        let answered = async {
+            for _ in 0..at_once {
+                let code = attempts.join_next().await.unwrap().unwrap();
+                assert_eq!(code, Code::RateLimited);
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), answered)
+            .await
+            .unwrap_or_else(|_| panic!("{username}: fewer than {at_once} answered without a turn"));
+        held.release();
+        while let Some(code) = attempts.join_next().await {
+            assert_eq!(code.unwrap(), Code::RateLimited);
         }
-        answered.sort_by_key(|(_, waited)| *waited);
-        answered
+        let taken = held.taken();
+        assert_eq!(taken.len(), places, "{username}: the turns taken");
+        // A turn that waited starts where the one before it ended, however late it woke.
+        for pair in taken.windows(2) {
+            let length = pair[1].due.duration_since(pair[0].ends);
+            assert_eq!(length, turn, "{username}: {taken:?}");
+        }
+        turn
     }
 
     #[tokio::test]
@@ -1042,21 +1059,21 @@ mod tests {
         spend_the_shared_hour(&app);
         let places = app.passwords.open_places_left();
         let n = u8::try_from(places + 4).unwrap();
-        let check = app.passwords.turn_budget();
-        let owners = together(&app, USERNAME, n, 0).await;
-        let others = together(&app, "someone", n, n).await;
+        let seen = app.passwords.recent_checks().len();
+        together(&app, USERNAME, n, 0).await;
+        let checks = app.passwords.recent_checks().split_off(seen);
+        assert_eq!(
+            checks.len(),
+            places,
+            "the owner's attempts that waited were checked"
+        );
+        let stood_in = together(&app, "someone", n, n).await;
+        let longest = checks.into_iter().max().unwrap();
+        assert!(
+            stood_in >= longest,
+            "a turn with no check is as long as a check: {stood_in:?} {longest:?}"
+        );
         assert_eq!(app.passwords.stand_ins_held(), 0);
-        for answered in [&owners, &others] {
-            assert!(answered.iter().all(|(code, _)| *code == Code::RateLimited));
-            let at_once = answered
-                .iter()
-                .filter(|(_, waited)| *waited < check / 2)
-                .count();
-            assert_eq!(at_once, usize::from(n) - places, "{answered:?}");
-        }
-        let longest = |answered: &[(Code, Duration)]| answered.last().unwrap().1.as_secs_f64();
-        let ratio = longest(&owners) / longest(&others);
-        assert!((0.5..2.0).contains(&ratio), "{owners:?} {others:?}");
     }
 
     #[tokio::test]
