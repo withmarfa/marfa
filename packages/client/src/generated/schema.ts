@@ -2991,7 +2991,7 @@ export interface paths {
         put?: never;
         /**
          * Start an update
-         * @description Starts an update to the newest release where Marfa installed this server as a service, and returns the update status. Marfa checks that the download is whole and that Marfa's release workflow made it, swaps the programs, and restarts the server. Requires `instance.maintain`.
+         * @description Starts an update to the newest release where Marfa installed this server as a service, and returns the update status. Marfa checks who made the download, swaps the programs, and restarts the server. Requires `instance.maintain`.
          */
         post: operations["startUpdate"];
         delete?: never;
