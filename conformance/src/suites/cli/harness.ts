@@ -155,6 +155,8 @@ export class Cli {
       /** A file redirected onto standard input. A pipe would not stat as that file. */
       stdinPath?: string;
       undecodable?: { name: string; text: string };
+      /** The folder the person runs the command in. */
+      cwd?: string;
     } = {},
   ): Promise<Outcome> {
     // A Node environment holds only text, so a value ending in a byte that is not UTF-8
@@ -183,6 +185,7 @@ export class Cli {
       try {
         child = spawn(program, argv, {
           env: this.env(),
+          cwd: options.cwd,
           stdio: [
             stdinFd ?? (options.stdin === undefined ? "ignore" : "pipe"),
             "pipe",

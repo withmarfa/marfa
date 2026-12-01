@@ -1585,7 +1585,7 @@ marfa plugins install [OPTIONS] <NAME_OR_PATH>
 
 | Argument | Description |
 | --- | --- |
-| `<NAME_OR_PATH>` | A plugin's name, a `.plugin.json` bundle, or a source folder. |
+| `<NAME_OR_PATH>` | A plugin's name, or the path of a `.plugin.json` bundle or a source folder. A name is read from the release even beside a folder of that name, so give such a folder as `./tickets`. |
 
 | Option | Description |
 | --- | --- |
