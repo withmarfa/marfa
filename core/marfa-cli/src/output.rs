@@ -79,6 +79,13 @@ impl<W: Write> Write for Terminal<W> {
         Ok(bytes.len())
     }
 
+    // The default writes piece by piece, letting another thread's line in before the newline.
+    fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
+        let mut whole = String::new();
+        std::fmt::Write::write_fmt(&mut whole, args).map_err(io::Error::other)?;
+        self.write_all(whole.as_bytes())
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         self.to.flush()
     }
@@ -2554,6 +2561,33 @@ mod terminal_tests {
         !text.chars().any(|c| {
             c != '\n' && c != '\t' && (c.is_control() || printable(&c.to_string()) != c.to_string())
         })
+    }
+
+    #[derive(Default)]
+    struct Writes(Vec<String>);
+
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push(String::from_utf8_lossy(bytes).into_owned());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_formatted_line_reaches_the_sink_in_one_write() {
+        for text in [true, false] {
+            let mut sink = Terminal {
+                to: Writes::default(),
+                text,
+            };
+            let (dir, place) = ("/one", "synced");
+            writeln!(sink, "{dir} is {}", place).unwrap();
+            assert_eq!(sink.to.0, ["/one is synced\n"], "text: {text}");
+        }
     }
 
     #[test]
