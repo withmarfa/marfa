@@ -56,7 +56,10 @@ pub fn text(value: f64) -> String {
 /// Whether two JSON values are equal, two numbers being equal when [`json`] writes them alike.
 pub fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Number(a), Value::Number(b)) => a == b || render(a) == render(b),
+        // Two integers or two floats are written alike only when equal, so only a mixed pair is written out.
+        (Value::Number(a), Value::Number(b)) => {
+            a == b || (a.is_f64() != b.is_f64() && render(a) == render(b))
+        }
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
         }

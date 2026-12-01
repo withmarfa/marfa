@@ -5230,7 +5230,7 @@ If an item's name is taken from the property its preview is computed from, then 
 
 ### `device/item-preview-headings`
 
-When computing a preview, a device MUST leave out every heading that comes before the first line to give the preview text, a line `device/item-preview-after-name` leaves out giving none, where a heading is a line outside a fence, front matter and a footnote definition that either begins, after any leading whitespace, with one to six `#` followed by whitespace or the line's end, or belongs to a setext heading (`device/item-preview-setext`) whose first line opens neither a quote nor a list item.
+When computing a preview, a device MUST leave out every heading that comes before the first line to give the preview text, a line `device/item-preview-after-name` leaves out giving none, where a heading is a line outside a fence, front matter and a footnote definition that either begins, after any leading whitespace, with one to six `#` followed by whitespace or the line's end, or belongs to a setext heading (`device/item-preview-setext`) whose first line does not begin with a quote or list marker.
 
 **Reason:** A heading at the start labels what follows, so a preview that began with it would spend its line on a title or a label such as `Summary` rather than on the item's text. A `#` after a quote or list marker does not begin its line, a heading after the first text is part of that text, and a body of headings alone has no preview (`device/item-preview-none`).
 

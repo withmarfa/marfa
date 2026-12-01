@@ -252,7 +252,11 @@ pub async fn announce_at_start(app: &Arc<App>) -> Result<()> {
         && config::adopt_sign_in_address(app, address).await? == Adopted::Owned
     {
         let stored = app.addresses().sign_in();
-        let here = stored.origin();
+        let mut here = stored.origin().to_string();
+        // A shell reads the brackets of an IPv6 address as a pattern.
+        if here.contains('[') {
+            here = format!("'{here}'");
+        }
         tracing::warn!(
             setting = "MARFA_CLAIM_ADDRESS",
             "MARFA_CLAIM_ADDRESS is ignored: this instance has an owner, who moves its sign-in \
