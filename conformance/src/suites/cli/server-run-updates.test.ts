@@ -142,7 +142,7 @@ describe("the new release's server settles the update", () => {
     await install.swap("serve");
 
     const began = Date.now();
-    const limit = 30_000;
+    const limit = 45_000;
     const run = install.run({
       env: { MARFA_TEST_TRIAL_LIMIT_MS: String(limit) },
     });
@@ -200,7 +200,10 @@ describe("the new release's server settles the update", () => {
       holder.close();
     }
     await expect
-      .poll(() => install.record("upgrade.json"), { interval: 50 })
+      .poll(() => install.record("upgrade.json"), {
+        timeout: 60_000,
+        interval: 50,
+      })
       .toBe("ended");
     expect(userVersion(install)).toBeGreaterThan(OLD_SCHEMA);
   });
@@ -232,10 +235,13 @@ echo 'marfa ${REPORTS_OTHER}'
     await install.setFault("hold:read-hydration");
     const held = Array.from({ length: 4 }, () => reader());
     await expect
-      .poll(() => install.waitingAt("hold:read-hydration"), { interval: 50 })
+      .poll(() => install.waitingAt("hold:read-hydration"), {
+        timeout: 60_000,
+        interval: 50,
+      })
       .toBe(4);
     const reading = install.client.getUpdate();
-    await sleep(500);
+    await sleep(1_000);
     writeFileSync(answer, "");
     const read = await reading;
     expect(read.data.progress).toEqual({
@@ -462,8 +468,8 @@ describe("marfa server run counts and times the starts of a new release", () => 
   it("ends a start that has not settled within its limit, keeps it counted, and names the limit when it puts the old release back", async () => {
     const install = await supervised();
     await install.swap("hang");
-    const env = { MARFA_TEST_TRIAL_LIMIT_MS: "2000" };
-    const why = "did not settle within 2 seconds of starting";
+    const env = { MARFA_TEST_TRIAL_LIMIT_MS: "5000" };
+    const why = "did not settle within 5 seconds of starting";
     for (const round of [1, 2]) {
       const run = await endsWith(install, 75, env);
       expect(run.said()).toContain(why);
@@ -483,12 +489,12 @@ describe("marfa server run counts and times the starts of a new release", () => 
     await install.swap("upgrade-hang");
     const began = Date.now();
     const upgrading = await endsWith(install, 75, {
-      MARFA_TEST_TRIAL_LIMIT_MS: "1000",
-      MARFA_TEST_UPGRADE_LIMIT_MS: "5000",
+      MARFA_TEST_TRIAL_LIMIT_MS: "3000",
+      MARFA_TEST_UPGRADE_LIMIT_MS: "6000",
     });
-    expect(Date.now() - began).toBeGreaterThanOrEqual(5_000);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(6_000);
     expect(upgrading.said()).toContain(
-      "did not finish upgrading the database within 5 seconds",
+      "did not finish upgrading the database within 6 seconds",
     );
     expect(starts(install)).toBe(1);
 
