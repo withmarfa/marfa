@@ -468,18 +468,23 @@ describe("a trash of several items", () => {
     expect(await value(device.queue())).toEqual([]);
   });
 
-  it("returns no sooner than five seconds where the log does not answer, saying why the copy is behind", async () => {
-    const { device, script } = await copy("trash-stalled");
-    const preview = await value(device.previewTrash([NAMED]));
-    script.log = { kind: "stall" };
-    const started = performance.now();
-    const report = await value(device.trashItems(preview));
-    // The server's answer comes after the call starts, so this is the least.
-    expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
-    expect(report.settled).toBe(false);
-    expect(report.behind).toEqual(expect.stringContaining("log"));
-    expect(await binned(device)).toEqual([]);
-  }, 30_000);
+  // No retry: its claim is an elapsed-time bound.
+  it(
+    "returns no sooner than five seconds where the log does not answer, saying why the copy is behind",
+    { retry: 0, timeout: 30_000 },
+    async () => {
+      const { device, script } = await copy("trash-stalled");
+      const preview = await value(device.previewTrash([NAMED]));
+      script.log = { kind: "stall" };
+      const started = performance.now();
+      const report = await value(device.trashItems(preview));
+      // The server's answer comes after the call starts, so this is the least.
+      expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
+      expect(report.settled).toBe(false);
+      expect(report.behind).toEqual(expect.stringContaining("log"));
+      expect(await binned(device)).toEqual([]);
+    },
+  );
 
   it("answers not settled, saying why, where the log cannot be read", async () => {
     const { device, script } = await copy("trash-unread");
