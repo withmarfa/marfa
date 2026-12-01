@@ -376,7 +376,7 @@ If a caller holding neither `keys.mint` nor local authority sends `POST /keys`, 
 
 **Reason:** `keys.manage` lists, narrows and revokes keys across the instance, and minting a new credential is a different power.
 
-**Tests:** `compliance/key-management.test.ts › minting requires keys.mint`.
+**Tests:** `compliance/key-management.test.ts › minting requires keys.mint`, `compliance/approval-screens.test.ts › lets an app make keys when the person allows Make keys, and keeps Manage every key apart from it, on both pages`, `› refuses to make a key an app that the person allowed Manage every key and not Make keys, and lets it list keys, on both pages`, `› gives an app no power over keys when the person sets the admin level to None, on both pages`.
 
 ### `keys-and-oauth/owner-key-mint`
 

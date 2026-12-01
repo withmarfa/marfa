@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   asDrawn,
@@ -3055,5 +3056,152 @@ describe("what the approval pages offer and grant an app that names no scope", (
       underContent(["core.task:read"]),
     );
     expect(sent?.searchParams.get("code")).toBeTruthy();
+  });
+});
+
+describe("making keys on the approval pages", () => {
+  const booted = bootFor("approval-make-keys");
+  beforeAll(booted.up, 2 * FRESH_SERVER_TIMEOUT_MS);
+  afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  const ASKED = "core.note:read keys.mint keys.manage";
+  const NOTE: [string, string] = ["scopes", "core.note:read"];
+  const MAKE_KEYS: [string, string] = ["powers", "keys.mint"];
+  const MANAGE_KEYS: [string, string] = ["powers", "keys.manage"];
+
+  /** What an app gets from an approval of `ASKED` on one page that posts `fields`. */
+  async function approved(
+    page: "browser" | "device",
+    fields: [string, string][],
+  ): Promise<{ scopes: string[]; accessToken: string }> {
+    const app = await register(ASKED);
+    let answer: Awaited<ReturnType<typeof token>>;
+    if (page === "browser") {
+      const proof = pkce();
+      const landed = await sentTo(
+        server,
+        await authorize(
+          server,
+          authorizeQuery(app.clientId, ASKED, proof),
+          cookie,
+        ),
+      );
+      const sent = await sentTo(server, await approveWith(landed!, fields));
+      const code = sent?.searchParams.get("code");
+      expect(code, String(sent)).toBeTruthy();
+      answer = await token(server, {
+        grant_type: "authorization_code",
+        code: code!,
+        redirect_uri: CALLBACK,
+        code_verifier: proof.verifier,
+        client_id: app.clientId,
+      });
+    } else {
+      const screen = await deviceScreen(app, ASKED);
+      const answered = await approveDeviceWith(screen, fields);
+      expect(answered.status).toBe(200);
+      await answered.body?.cancel();
+      answer = await poll(app, screen);
+    }
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return {
+      scopes: answer.body.scope?.split(" ").sort() ?? [],
+      accessToken: answer.body.access_token!,
+    };
+  }
+
+  function mint(accessToken: string): Promise<Response> {
+    return fetch(`${server.apiUrl}/keys`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        label: "approval-make-keys",
+        source: `approval-make-keys-${randomUUID()}`,
+      }),
+    });
+  }
+
+  it("shows Make keys and Manage every key as two choices, and in the summary of the request, on both pages", async () => {
+    for (const [page, html] of await bothPages(ASKED)) {
+      const rows = readRows(html).filter((r) => r.control.name === "powers");
+      expect(
+        rows.map((r) => [r.control.value, r.text?.split(".")[0]]),
+        page,
+      ).toEqual([
+        ["keys.mint", "Make keys They hold no more than this app does"],
+        [
+          "keys.manage",
+          "Manage every key With Make keys, it can make keys that outlast its access",
+        ],
+      ]);
+      expect(visibleText(html), page).toContain(
+        "Admin access: make keys, manage every key",
+      );
+    }
+  });
+
+  it("lets an app make keys when the person allows Make keys, and keeps Manage every key apart from it, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const both = await approved(page, [NOTE, ["admin", "full"]]);
+      expect(both.scopes, page).toEqual([
+        "core.note:read",
+        "keys.manage",
+        "keys.mint",
+      ]);
+      const made = await mint(both.accessToken);
+      expect(made.status, page).toBe(201);
+      await made.body?.cancel();
+      // The witness: Custom with only Make keys on makes keys and lists none.
+      const only = await approved(page, [
+        NOTE,
+        ["admin", "custom"],
+        ["powers", ""],
+        MAKE_KEYS,
+      ]);
+      expect(only.scopes, page).toEqual(["core.note:read", "keys.mint"]);
+      const alone = await mint(only.accessToken);
+      expect(alone.status, page).toBe(201);
+      await alone.body?.cancel();
+    }
+  });
+
+  it("refuses to make a key an app that the person allowed Manage every key and not Make keys, and lets it list keys, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const managing = await approved(page, [
+        NOTE,
+        ["admin", "custom"],
+        ["powers", ""],
+        MANAGE_KEYS,
+      ]);
+      expect(managing.scopes, page).toEqual(["core.note:read", "keys.manage"]);
+      const refused = await mint(managing.accessToken);
+      expect(refused.status, page).toBe(403);
+      const body = (await refused.json()) as {
+        error: { code: string; details?: { required_scope?: string } };
+      };
+      expect(body.error.code, page).toBe("forbidden");
+      expect(body.error.details?.required_scope, page).toBe("keys.mint");
+      const listed = await fetch(`${server.apiUrl}/keys`, {
+        headers: { authorization: `Bearer ${managing.accessToken}` },
+      });
+      expect(listed.status, page).toBe(200);
+      await listed.body?.cancel();
+    }
+  });
+
+  it("gives an app no power over keys when the person sets the admin level to None, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const none = await approved(page, [NOTE, ["admin", "none"]]);
+      expect(none.scopes, page).toEqual(["core.note:read"]);
+      const refused = await mint(none.accessToken);
+      expect(refused.status, page).toBe(403);
+      const body = (await refused.json()) as {
+        error: { details?: { required_scope?: string } };
+      };
+      expect(body.error.details?.required_scope, page).toBe("keys.mint");
+    }
   });
 });
