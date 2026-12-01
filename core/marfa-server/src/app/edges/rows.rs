@@ -453,6 +453,15 @@ pub(super) fn tally(
     edge_types: &[String],
     from: Option<&Reach>,
 ) -> Result<HashMap<String, i64>> {
+    let sql = tally_sql(tx, edge_types, from)?;
+    let mut statement = tx.prepare_cached(&sql.text)?;
+    let found = statement.query_map(params_from_iter(&sql.values), |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
+fn tally_sql(tx: &Transaction<'_>, edge_types: &[String], from: Option<&Reach>) -> Result<Sql> {
     let every = Page {
         from: None,
         to: None,
@@ -464,21 +473,58 @@ pub(super) fn tally(
         by_change: false,
         limit: 0,
     };
-    // CROSS JOIN keeps the items outermost, so only an item in reach has its edges looked up.
-    let tables = match from {
-        Some(_) => "items f CROSS JOIN edges e ON e.from_id = f.id",
-        None => "edges e",
+    // CROSS JOIN holds the side named first outermost, whatever the planner would guess.
+    let (tables, unindexed) = match from {
+        None => ("edges e", (false, false)),
+        Some(reach) if fewer_edges(tx, edge_types, reach)? => (
+            "edges e CROSS JOIN items f ON f.id = e.from_id",
+            (false, true),
+        ),
+        Some(_) => (
+            "items f CROSS JOIN edges e ON e.from_id = f.id",
+            (true, false),
+        ),
     };
     let mut sql = Sql::new(&format!(
         "SELECT e.edge_type, COUNT(*) FROM {tables} WHERE 1 = 1"
     ));
-    readable(&mut sql, &every, from, (from.is_some(), false));
+    readable(&mut sql, &every, from, unindexed);
     sql.push(" GROUP BY e.edge_type");
-    let mut statement = tx.prepare_cached(&sql.text)?;
-    let found = statement.query_map(params_from_iter(&sql.values), |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    Ok(sql)
+}
+
+/// An edge walked costs a read of the edge and one of its item, several times an item walked.
+const ITEMS_PER_EDGE: i64 = 4;
+
+/// Bounds what deciding adds to a count that walks the items.
+const MOST_EDGES_WALKED: i64 = 10_000;
+
+/// Whether a count of `edge_types` is cheaper from their edges; neither side is counted further than needed.
+fn fewer_edges(tx: &Transaction<'_>, edge_types: &[String], reach: &Reach) -> Result<bool> {
+    let count = |sql: Sql| -> Result<i64> {
+        Ok(tx
+            .prepare_cached(&sql.text)?
+            .query_row(params_from_iter(&sql.values), |row| row.get(0))?)
+    };
+    // The highest `seq` is at least the number of items.
+    let items = count(Sql::new("SELECT IFNULL(MAX(seq), 0) FROM items"))?;
+    let most = (items / ITEMS_PER_EDGE).min(MOST_EDGES_WALKED);
+    let mut sql = Sql::new("SELECT COUNT(*) FROM (SELECT 1 FROM edges WHERE edge_type IN (");
+    sql.list(edge_types);
+    sql.push(") LIMIT ");
+    sql.bind(most + 1);
+    sql.push(")");
+    let edges = count(sql)?;
+    if edges > most {
+        return Ok(false);
+    }
+    let needed = edges * ITEMS_PER_EDGE;
+    let mut sql = Sql::new("SELECT COUNT(*) FROM (SELECT 1 FROM items f WHERE ");
+    reach.walked(&mut sql, "f");
+    sql.push(" LIMIT ");
+    sql.bind(needed);
+    sql.push(")");
+    Ok(count(sql)? >= needed)
 }
 
 fn ordered(sql: &mut Sql, page: &Page<'_>) {
@@ -851,6 +897,58 @@ mod tests {
                 "{name}: {steps} steps for {} edges, against {whole_steps} for the owner's page of 101",
                 expected.len()
             );
+        }
+    }
+
+    /// The counts, and the steps the counting statement took.
+    fn counted(held: &Held, kinds: &[String], from: &Reach) -> (HashMap<String, i64>, i32) {
+        let tx = held.db.unchecked_transaction().unwrap();
+        let counts = tally(&tx, kinds, Some(from)).unwrap();
+        let sql = tally_sql(&tx, kinds, Some(from)).unwrap();
+        let steps = tx
+            .prepare_cached(&sql.text)
+            .unwrap()
+            .get_status(StatementStatus::VmStep);
+        (counts, steps)
+    }
+
+    /// What a walk of the listing answers, by edge type.
+    fn walked(held: &Held, kinds: &[String], from: &Reach) -> HashMap<String, i64> {
+        let tx = held.db.unchecked_transaction().unwrap();
+        let every = first_page(2 * BULK, kinds);
+        let mut counts = HashMap::new();
+        for edge in super::page(&tx, &every, Some(from), |_| true).unwrap() {
+            *counts.entry(edge.edge_type).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    #[test]
+    fn a_restricted_count_costs_what_the_smaller_of_its_two_sides_holds() {
+        let held = held();
+        let sparse = vec!["references".to_string()];
+        let dense = vec!["mock.bench".to_string()];
+        let both = vec!["mock.bench".to_string(), "references".to_string()];
+        let wide = Reach::testing(&["acme.ticket", "core.note"], &[], &[]);
+        let few = Reach::testing(&["core.note"], &[], &[]);
+        let sourced = Reach::testing(&["core.note"], &["acme.ticket"], &["connector"]);
+        let own = Reach::testing_own(&["acme.ticket"], "connector");
+        for reach in [&wide, &few, &sourced, &own] {
+            for kinds in [&sparse, &dense, &both] {
+                assert_eq!(counted(&held, kinds, reach).0, walked(&held, kinds, reach));
+            }
+        }
+        // Witness: a dense type under a wide reach takes steps for each of its edges.
+        let (counts, every) = counted(&held, &dense, &wide);
+        assert_eq!(counts["mock.bench"], BULK + 25);
+        assert!(i64::from(every) > BULK, "{every}");
+        // Far under a step for each of the 2,000 items or the 20,000 edges.
+        for (name, kinds, reach) in [
+            ("a sparse type under a wide reach", &sparse, &wide),
+            ("a dense type under a small reach", &dense, &few),
+        ] {
+            let (_, steps) = counted(&held, kinds, reach);
+            assert!(i64::from(steps) < OWNER_ITEMS / 4, "{name}: {steps}");
         }
     }
 

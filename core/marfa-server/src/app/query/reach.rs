@@ -147,6 +147,17 @@ impl Reach {
         self.open.is_empty() && self.held.is_empty() && !self.own.is_empty()
     }
 
+    /// The items a walk from this reach visits, which an index alone answers.
+    pub fn walked(&self, sql: &mut Sql, alias: &str) {
+        if self.own_alone() {
+            self.clause(sql, alias, false);
+            return;
+        }
+        sql.push(&format!("{alias}.type IN ("));
+        sql.list(&self.types().collect::<Vec<_>>());
+        sql.push(")");
+    }
+
     /// `unindexed` keeps the planner off the type index, for a query an order index serves better.
     pub fn clause(&self, sql: &mut Sql, alias: &str, unindexed: bool) {
         let mark = if unindexed { "+" } else { "" };
