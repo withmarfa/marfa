@@ -6,8 +6,8 @@ use std::ops::Range;
 use serde_json::Value;
 use tree_sitter::{Node, Parser};
 
-use super::document::same_value;
 use crate::error::CoreError;
+use marfa_rules::number::same_value;
 
 type Result<T> = std::result::Result<T, CoreError>;
 

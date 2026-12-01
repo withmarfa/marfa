@@ -9,7 +9,7 @@ use yaml_rust2::{Event, Yaml, YamlEmitter, YamlLoader};
 use crate::body::text::links;
 use crate::error::CoreError;
 use marfa_rules::integers;
-pub(super) use marfa_rules::number::same_value;
+use marfa_rules::number::same_value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
