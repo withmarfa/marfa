@@ -57,6 +57,12 @@ pub const RELEASE_HOSTS: Hosts = Hosts {
     then: &["release-assets.githubusercontent.com"],
 };
 
+fn githubs(host: &str) -> bool {
+    [CHECK_HOSTS.first, RELEASE_HOSTS.first, RELEASE_HOSTS.then]
+        .iter()
+        .any(|hosts| hosts.contains(&host))
+}
+
 const MOST_HOPS: usize = 4;
 const MOST_ADDRESSES: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -95,28 +101,28 @@ impl Failed {
 pub struct Feed {
     faults: Arc<Faults>,
     handle: Handle,
-    /// The origin a fault names in GitHub's place, which may be local and plain http.
+    /// The origin a fault names in GitHub's place, which may be plain http.
     stand_in: Option<url::Origin>,
+    /// Whether the stand-in may be local; one under a host of GitHub's is judged as GitHub is.
+    local: bool,
 }
 
 impl Feed {
     /// Built in the runtime; its methods block.
     pub fn new(faults: Arc<Faults>) -> Feed {
-        let stand_in = match faults.release_feed() {
-            ReleaseFeed::At(address) => Some(
-                Url::parse(&address).map_or_else(|_| url::Origin::new_opaque(), |url| url.origin()),
-            ),
-            ReleaseFeed::Public | ReleaseFeed::Nowhere => None,
+        let (stand_in, local) = match faults.release_feed() {
+            ReleaseFeed::At(address) => match Url::parse(&address) {
+                Ok(url) => (Some(url.origin()), !url.host_str().is_some_and(githubs)),
+                Err(_) => (Some(url::Origin::new_opaque()), false),
+            },
+            ReleaseFeed::Public | ReleaseFeed::Nowhere => (None, false),
         };
         Feed {
             stand_in,
+            local,
             faults,
             handle: Handle::current(),
         }
-    }
-
-    fn local(&self) -> bool {
-        self.stand_in.is_some()
     }
 
     pub fn downloads(&self) -> String {
@@ -153,7 +159,7 @@ impl Feed {
         match self.handle.block_on(outbound::reach(
             &self.faults,
             url,
-            self.local(),
+            self.local,
             Asker::Release,
         )) {
             Reach::Targets(targets) => Ok(targets
@@ -185,7 +191,7 @@ impl Feed {
                     .map_err(|_| Failed::Redirected)?;
             }
             let config = Agent::config_builder()
-                .https_only(!self.local())
+                .https_only(self.stand_in.is_none())
                 .proxy(None)
                 .max_redirects(0)
                 .http_status_as_error(false)

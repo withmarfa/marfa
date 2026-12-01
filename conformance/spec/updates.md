@@ -86,7 +86,7 @@ When the server asks GitHub for a release or downloads a release's files, the se
 
 **Reason:** `allow_private_addresses` lets an owner reach receivers on their own network, and gives no reason to fetch a program from one.
 
-**Tests:** waiting on #3321.
+**Tests:** `compliance/updates.test.ts › asks GitHub's host for a release only at a public address, though allow_private_addresses is true, and reaches it where the name resolves to a public one`, `compliance/updates-swap.test.ts › downloads a release's files only at a public address, though allow_private_addresses is true, and asks nothing where the name resolves to a loopback one`.
 
 ## Reading the update
 
