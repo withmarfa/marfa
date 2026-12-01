@@ -1,0 +1,797 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  BindingDevice,
+  BindingTrashPreview,
+  Call,
+} from "../../device/binding-adapter.js";
+import {
+  SCRIPTED_INSTANCE,
+  answers,
+  copyItemEvent,
+  copyReplay,
+  refusal,
+  wireItem,
+  type WireItemOptions,
+} from "../../device/marfa-answers.js";
+import type { Outcome } from "../../device/protocol.js";
+import {
+  BUILT_FOR,
+  type Answer,
+  type ScriptedServer,
+} from "../../device/scripted-server.js";
+import { quietly } from "./binding.shared.js";
+import {
+  scriptHydration,
+  startBindingHarness,
+  type BindingHarness,
+} from "./harness.js";
+
+/**
+ * A preview and a trash of several items, and what a purge shares with them,
+ * through the binding against a scripted server: the command line offers
+ * neither the preview nor the trash, and holding either open while a second
+ * call writes needs one process.
+ */
+
+/** Named by the trash, and under a natural key. */
+const NAMED = "01900000-0000-7000-8000-0000000000a1";
+/** Listed as taken with `NAMED`, and under a natural key. */
+const TAKEN = "01900000-0000-7000-8000-0000000000a2";
+/** No part of any trash. */
+const OTHER = "01900000-0000-7000-8000-0000000000a3";
+/** In the bin, for a purge, and under a natural key. */
+const BINNED = "01900000-0000-7000-8000-0000000000a4";
+/** The child of `OTHER` by `EDGE`. */
+const CHILD = "01900000-0000-7000-8000-0000000000a5";
+/** `parent-of` from `OTHER`, which a move takes to start from another item. */
+const EDGE = "01900000-0000-7000-8000-0000000000e1";
+const SOURCE = "fixture-source";
+
+const KEY_OF: Record<string, string> = {
+  [NAMED]: "key-named",
+  [TAKEN]: "key-taken",
+  [BINNED]: "key-binned",
+};
+
+function row(id: string, extra: Partial<WireItemOptions> = {}) {
+  return {
+    item: {
+      id,
+      ...(KEY_OF[id] === undefined
+        ? {}
+        : { source: SOURCE, source_id: KEY_OF[id] }),
+      ...extra,
+    },
+  };
+}
+
+interface Copy extends BindingHarness {
+  /** What the next requests for each door are answered. */
+  script: {
+    preview: Answer;
+    trash: Answer;
+    purge: Answer;
+    log: Answer;
+  };
+  instance: (id: string) => void;
+}
+
+let harness: Copy | undefined;
+const gates: Array<() => void> = [];
+
+afterEach(async () => {
+  for (const open of gates.splice(0)) open();
+  await harness?.stop();
+  harness = undefined;
+});
+
+/** An answer the server keeps back until the fixture opens it. */
+function gated(then: Answer): { answer: Answer; open: () => void } {
+  let open!: () => void;
+  const until = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  gates.push(open);
+  return { answer: { kind: "gated", until, then }, open };
+}
+
+function previewOf(
+  named: string[],
+  taken: string[] = [],
+  truncated = false,
+): BindingTrashPreview {
+  const entry = (id: string) => ({ id, type: "core.note", version: 1 });
+  return {
+    items: named.map((id, index) => ({
+      ...entry(id),
+      takes: index === 0 ? taken.map(entry) : [],
+      count: index === 0 ? taken.length + 1 : 1,
+      truncated: index === 0 && truncated,
+    })),
+    count: named.length + taken.length,
+    digest: "d".repeat(64),
+  };
+}
+
+/** The preview of `previewOf` as the server sends it. */
+function previewAnswer(preview: BindingTrashPreview): Answer {
+  return {
+    kind: "json",
+    status: 200,
+    body: {
+      ...preview,
+      items: preview.items.map(({ truncated, ...item }) => ({
+        ...item,
+        ...(truncated ? { truncated } : {}),
+      })),
+    },
+  };
+}
+
+const OK: Answer = { kind: "json", status: 200, body: { ok: true } };
+const PLAN_CHANGED = refusal(
+  409,
+  "trash_plan_changed",
+  "What the trash would take has changed",
+);
+
+/** The server's log once it has taken the trash. */
+function trashedLog(...ids: string[]): Answer {
+  const head = String(10 + ids.length);
+  return copyReplay(
+    head,
+    ids.map((id, index) =>
+      copyItemEvent(
+        String(11 + index),
+        "item.trashed",
+        wireItem({
+          ...row(id).item,
+          state: "trashed",
+          version: 2,
+          updated_at: "2026-10-01T00:00:00.000Z",
+          trashed_at: "2026-10-01T00:00:00.000Z",
+        }),
+      ),
+    ),
+  );
+}
+
+async function copy(label: string): Promise<Copy> {
+  const started = await startBindingHarness(label);
+  const script: Copy["script"] = {
+    preview: previewAnswer(previewOf([NAMED], [TAKEN])),
+    trash: OK,
+    purge: OK,
+    log: copyReplay("10", []),
+  };
+  let instance = SCRIPTED_INSTANCE;
+  const { server, device } = started;
+  harness = {
+    ...started,
+    script,
+    instance: (id) => {
+      instance = id;
+    },
+  };
+  server.copyAnswer("GET", "/", () =>
+    answers.root(Number(BUILT_FOR), instance),
+  );
+  scriptHydration(server, {
+    head: "10",
+    instance: () => instance,
+    replay: () => script.log,
+    items: {
+      "core.note": [
+        row(NAMED),
+        row(TAKEN),
+        row(OTHER),
+        row(BINNED, { state: "trashed", version: 3 }),
+        row(CHILD),
+      ],
+    },
+    edges: {
+      "parent-of": [{ id: EDGE, from_id: OTHER, to_id: CHILD }],
+    },
+  });
+  server.answer("POST", "/items/trash-preview", () => script.preview);
+  server.answer("POST", "/items/trash", () => script.trash);
+  server.answer("POST", /^\/items\/[^/]+\/purge$/, () => script.purge);
+  // A view or a folder write that reaches the server, which refuses it.
+  server.answer(
+    "PATCH",
+    /^\/(views|folders)\/[^/]+$/,
+    refusal(404, "item_not_found", "Item not found"),
+  );
+  const hydrated = await device.call("hydrateWith", ["core.note"], "library", [
+    "about",
+    "parent-of",
+  ]);
+  expect(hydrated.ok, JSON.stringify(hydrated)).toBe(true);
+  return harness;
+}
+
+function sent(server: ScriptedServer, pathname: string | RegExp): number {
+  return server.requests.filter(
+    (request) =>
+      request.method !== "GET" &&
+      (typeof pathname === "string"
+        ? request.pathname === pathname
+        : pathname.test(request.pathname)),
+  ).length;
+}
+
+function logReads(server: ScriptedServer): number {
+  return server.requests.filter((request) => request.pathname === "/events")
+    .length;
+}
+
+async function value<T>(answer: PromiseLike<Outcome<T>>): Promise<T> {
+  const outcome = await answer;
+  expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+  if (!outcome.ok) throw new Error(outcome.refusal.raw);
+  return outcome.value;
+}
+
+async function refused<T>(answer: PromiseLike<Outcome<T>>) {
+  const outcome = await answer;
+  expect(outcome.ok, "the call was taken").toBe(false);
+  if (outcome.ok) throw new Error("the call was taken");
+  return outcome.refusal;
+}
+
+/** Each queued write as the queue holds it, to compare before and after. */
+async function queued(device: BindingDevice) {
+  return (await value(device.queue())).map((write) => ({
+    id: write.id,
+    verdict: write.verdict,
+    body: write.body,
+  }));
+}
+
+/** The items the copy holds in the bin, besides the one it began with. */
+async function binned(device: BindingDevice): Promise<string[]> {
+  const listed = await value(
+    device.call<{ items: Array<{ id: string }> }>("list", {
+      states: ["trashed"],
+    }),
+  );
+  return listed.items
+    .map((item) => item.id)
+    .filter((id) => id !== BINNED)
+    .sort();
+}
+
+const edit = (device: BindingDevice, id: string) =>
+  device.updateItem(id, { properties: { title: "new" }, baseVersion: 1 });
+
+const moveToStartFrom = (device: BindingDevice, id: string) =>
+  device.call("updateEdge", EDGE, {
+    properties: {},
+    baseVersion: 1,
+    moves: { end: "from", to: id },
+  });
+
+async function expectBeingRemoved(
+  answer: PromiseLike<Outcome<unknown>>,
+  what: string,
+  id?: string,
+) {
+  const outcome = await answer;
+  expect(outcome.ok, `${what} was taken while the removal was out`).toBe(false);
+  if (outcome.ok) return;
+  expect(outcome.refusal.code, outcome.refusal.raw).toBe("validation");
+  expect(outcome.refusal.local, outcome.refusal.raw).toBe("item_being_removed");
+  if (id !== undefined) expect(outcome.refusal.raw).toContain(id);
+}
+
+async function untilSent(
+  server: ScriptedServer,
+  pathname: string | RegExp,
+  count = 1,
+) {
+  await vi.waitFor(
+    () => {
+      expect(sent(server, pathname)).toBe(count);
+    },
+    { timeout: 10_000, interval: 20 },
+  );
+}
+
+describe("a preview of several items", () => {
+  it("refuses to preview or trash no item or more than twenty, sending nothing", async () => {
+    const { server, device } = await copy("trash-bounds");
+    const ids = (count: number) =>
+      Array.from(
+        { length: count },
+        (_, index) =>
+          `01900000-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+      );
+    for (const named of [[], ids(21)]) {
+      for (const call of [
+        device.previewTrash(named),
+        device.trashItems(previewOf(named)),
+      ]) {
+        const refusal = await refused<unknown>(call);
+        expect(refusal.code, refusal.raw).toBe("validation");
+        expect(refusal.local, refusal.raw).toBe("validation_error");
+      }
+    }
+    expect(sent(server, /^\/items\/trash/)).toBe(0);
+
+    // The witness: twenty distinct items, one named twice, are sent.
+    await value(device.previewTrash([...ids(20), ids(1)[0]!]));
+    await value(device.trashItems(previewOf(ids(20))));
+    expect(sent(server, "/items/trash-preview")).toBe(1);
+    expect(sent(server, "/items/trash")).toBe(1);
+  });
+
+  it("refuses a preview and a trash it cannot send, keeping the items and the queue", async () => {
+    const { server, device } = await copy("trash-unsent");
+    await value(edit(device, OTHER));
+    const preview = await value(device.previewTrash([NAMED]));
+    const before = await queued(device);
+
+    await server.offline();
+    for (const call of [
+      device.previewTrash([NAMED]),
+      device.trashItems(preview),
+    ]) {
+      const refusal = await refused<unknown>(call);
+      expect(refusal.code, refusal.raw).toBe("network");
+    }
+    expect(await queued(device)).toEqual(before);
+    expect(await binned(device)).toEqual([]);
+
+    // The witness: with the server back, both calls go through.
+    await server.online();
+    await value(device.previewTrash([NAMED]));
+    await value(device.trashItems(preview));
+    expect(sent(server, "/items/trash")).toBe(1);
+  });
+
+  it.each(["preview", "trash"] as const)(
+    "expires the copy and sends nothing further for a %s at another instance",
+    async (asked) => {
+      const { server, device, instance } = await copy(`trash-other-${asked}`);
+      const preview = await value(device.previewTrash([NAMED]));
+      expect((await value(device.status())).hydration).toBe("complete");
+      const before = sent(server, /^\/items\/trash/);
+
+      instance("01900000-0000-7000-8000-0000000000ff");
+      const refusal = await refused<unknown>(
+        asked === "preview"
+          ? device.previewTrash([NAMED])
+          : device.trashItems(preview),
+      );
+      expect(refusal.code, refusal.raw).toBe("copy_expired");
+      expect((await value(device.status())).hydration).toBe("expired");
+      expect(sent(server, /^\/items\/trash/)).toBe(before);
+    },
+  );
+});
+
+describe("a trash of several items", () => {
+  it("returns only once the copy has taken the server's events through the trash, and answers settled", async () => {
+    const { server, device, script } = await copy("trash-settled");
+    const preview = await value(device.previewTrash([NAMED]));
+    const log = gated(trashedLog(TAKEN, NAMED));
+    script.log = log.answer;
+    const before = logReads(server);
+
+    const trash = device.trashItems(preview);
+    await vi.waitFor(
+      () => {
+        expect(logReads(server)).toBeGreaterThan(before);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    await quietly();
+    expect(trash.settled, "it returned with the log unread").toBe(false);
+    log.open();
+
+    expect(await value(trash)).toEqual({ settled: true });
+    expect(await binned(device)).toEqual([NAMED, TAKEN]);
+    const posted = server.requests.filter(
+      (request) => request.pathname === "/items/trash",
+    );
+    expect(
+      posted.map((request) => JSON.parse(request.body) as unknown),
+    ).toEqual([{ ids: [NAMED], digest: preview.digest }]);
+    expect(await value(device.queue())).toEqual([]);
+  });
+
+  // No retry: its claim is an elapsed-time bound.
+  it(
+    "returns no sooner than five seconds where the log does not answer, saying why the copy is behind",
+    { retry: 0, timeout: 30_000 },
+    async () => {
+      const { device, script } = await copy("trash-stalled");
+      const preview = await value(device.previewTrash([NAMED]));
+      script.log = { kind: "stall" };
+      const started = performance.now();
+      const report = await value(device.trashItems(preview));
+      // The server's answer comes after the call starts, so this is the least.
+      expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
+      expect(report.settled).toBe(false);
+      expect(report.behind).toEqual(expect.stringContaining("log"));
+      expect(await binned(device)).toEqual([]);
+    },
+  );
+
+  it("answers not settled, saying why, where the log cannot be read", async () => {
+    const { device, script } = await copy("trash-unread");
+    const preview = await value(device.previewTrash([NAMED]));
+    script.log = refusal(500, "internal_error", "The log cannot be read");
+    const report = await value(device.trashItems(preview));
+    expect(report.settled).toBe(false);
+    expect(report.behind).toEqual(expect.stringContaining("log"));
+    expect(await binned(device)).toEqual([]);
+  });
+
+  const REFUSALS: Array<[string, Answer, number]> = [
+    ["trash_plan_changed", PLAN_CHANGED, 409],
+    ["forbidden", refusal(403, "forbidden", "Not yours to trash"), 403],
+  ];
+  it.each(REFUSALS)(
+    "passes on a %s refusal, keeping the items and the queue",
+    async (code, answer, status) => {
+      const { server, device, script } = await copy(`trash-refused-${code}`);
+      await value(edit(device, OTHER));
+      const preview = await value(device.previewTrash([NAMED]));
+      const before = await queued(device);
+      script.trash = answer;
+
+      const refusal = await refused(device.trashItems(preview));
+      expect(refusal.server?.code, refusal.raw).toBe(code);
+      expect(refusal.server?.status).toBe(status);
+      expect(sent(server, "/items/trash")).toBe(1);
+      expect(await queued(device)).toEqual(before);
+      expect(await binned(device)).toEqual([]);
+    },
+  );
+
+  it("refuses network where a sent trash is never answered, leaving the copy as it was", async () => {
+    const { server, device, script } = await copy("trash-unanswered");
+    await value(edit(device, OTHER));
+    const preview = await value(device.previewTrash([NAMED]));
+    const before = await queued(device);
+    script.trash = { kind: "drop" };
+
+    const refusal = await refused(device.trashItems(preview));
+    expect(refusal.code, refusal.raw).toBe("network");
+    expect(sent(server, "/items/trash")).toBeGreaterThanOrEqual(1);
+    expect(await queued(device)).toEqual(before);
+    expect(await binned(device)).toEqual([]);
+  });
+});
+
+/** Where a queued write stands while it waits. */
+type Waiting = "unanswered" | "blocked" | "dead";
+
+/** Drains the queue until the write `door` answers is in `state`. */
+async function settleAs(
+  { server, device }: Copy,
+  state: Waiting,
+  method: "PATCH" | "POST",
+  door: string,
+): Promise<void> {
+  if (state === "unanswered") return;
+  server.answer(
+    method,
+    door,
+    state === "blocked"
+      ? refusal(401, "unauthorized", "Refused")
+      : refusal(409, "idempotency_key_in_flight", "In flight"),
+  );
+  // A key reported in flight counts at every drain, and the fifth is the end.
+  for (let pass = 0; pass < (state === "blocked" ? 1 : 5); pass += 1)
+    await value(device.drain());
+}
+
+const verdicts = async (device: BindingDevice) =>
+  (await queued(device)).map((write) => write.verdict?.verdict ?? "unanswered");
+
+/** A create under `id`'s natural key, left in `state`. */
+async function waitingCreate(
+  started: Copy,
+  id: string,
+  source: string | undefined,
+  state: Waiting,
+) {
+  const { server, device } = started;
+  server.answer("POST", "/items/lookup", answers.lookup([]));
+  const create = await value(
+    device.createItem({
+      type: "core.note",
+      source,
+      sourceId: KEY_OF[id]!,
+      properties: { title: "keyed", body: "keyed" },
+    }),
+  );
+  await settleAs(started, state, "POST", "/items");
+  expect(await verdicts(device)).toEqual([state]);
+  return create;
+}
+
+describe("a trash while writes wait", () => {
+  type Arrange = (copy: Copy) => Promise<void>;
+  const editLeft =
+    (state: Waiting): Arrange =>
+    async (started) => {
+      await value(edit(started.device, NAMED));
+      await settleAs(started, state, "PATCH", `/items/${NAMED}`);
+    };
+
+  const HELD_UP: Array<[string, string | undefined, Arrange]> = [
+    [
+      "an unanswered write to a named item",
+      undefined,
+      async ({ device }) => void (await value(edit(device, NAMED))),
+    ],
+    [
+      "an unanswered write to a taken item",
+      undefined,
+      async ({ device }) => void (await value(device.addTag(TAKEN, "t"))),
+    ],
+    [
+      "an edge move to start from a named item",
+      undefined,
+      async ({ device }) => void (await value(moveToStartFrom(device, NAMED))),
+    ],
+    ["a blocked write", "blocked", editLeft("blocked")],
+    ["a dead write", "dead", editLeft("dead")],
+  ];
+  it.each(HELD_UP)(
+    "refuses a trash over %s, sending nothing and keeping the queue",
+    async (_what, verdict, arrange) => {
+      const held = await copy("trash-waiting");
+      const { server, device, script } = held;
+      const preview = await value(device.previewTrash([NAMED]));
+      // The witness: with nothing waiting, this trash is sent.
+      script.trash = PLAN_CHANGED;
+      await refused(device.trashItems(preview));
+      expect(sent(server, "/items/trash")).toBe(1);
+
+      await arrange(held);
+      const before = await queued(device);
+      expect(before.map((write) => write.verdict?.verdict)).toEqual([verdict]);
+
+      const why = await refused(device.trashItems(preview));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(before[0]!.id);
+      expect(sent(server, "/items/trash")).toBe(1);
+      expect(await queued(device)).toEqual(before);
+    },
+  );
+
+  const CREATES: Array<[string, string, string | undefined, Waiting]> = [
+    ["a named item, naming its source", NAMED, SOURCE, "unanswered"],
+    ["a named item, naming no source", NAMED, undefined, "unanswered"],
+    ["a taken item, naming its source", TAKEN, SOURCE, "unanswered"],
+    ["a taken item, naming no source", TAKEN, undefined, "unanswered"],
+    ["a named item, once blocked", NAMED, SOURCE, "blocked"],
+    ["a named item, once dead", NAMED, SOURCE, "dead"],
+  ];
+  it.each(CREATES)(
+    "refuses a trash over a waiting create under the natural key of %s",
+    async (_what, id, source, state) => {
+      const started = await copy("trash-create");
+      const { server, device, script } = started;
+      const preview = await value(device.previewTrash([NAMED]));
+      // The witness: with nothing waiting, this trash is sent.
+      script.trash = PLAN_CHANGED;
+      await refused(device.trashItems(preview));
+      expect(sent(server, "/items/trash")).toBe(1);
+
+      const create = await waitingCreate(started, id, source, state);
+      const before = await queued(device);
+      const why = await refused(device.trashItems(preview));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(create.id);
+      expect(sent(server, "/items/trash")).toBe(1);
+      expect(await queued(device)).toEqual(before);
+    },
+  );
+
+  const STATES: Waiting[] = ["unanswered", "blocked", "dead"];
+  it.each(STATES)(
+    "refuses a trash whose preview cut what it takes over another item's %s write",
+    async (state) => {
+      const started = await copy("trash-waiting-cut");
+      const { server, device, script } = started;
+      script.trash = PLAN_CHANGED;
+      const write = await value(edit(device, OTHER));
+      await settleAs(started, state, "PATCH", `/items/${OTHER}`);
+      expect(await verdicts(device)).toEqual([state]);
+      // The witness: a preview that lists all it takes leaves this write be.
+      await refused(device.trashItems(previewOf([NAMED], [TAKEN])));
+      expect(sent(server, "/items/trash")).toBe(1);
+      const before = await queued(device);
+
+      const why = await refused(
+        device.trashItems(previewOf([NAMED], [TAKEN], true)),
+      );
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(write.id);
+      expect(sent(server, "/items/trash")).toBe(1);
+      expect(await queued(device)).toEqual(before);
+    },
+  );
+});
+
+describe("a purge while a create under the item's natural key waits", () => {
+  const PURGE_CREATES: Array<[string, string | undefined, Waiting]> = [
+    ["unanswered, naming the item's source", SOURCE, "unanswered"],
+    ["unanswered, naming no source", undefined, "unanswered"],
+    ["blocked", SOURCE, "blocked"],
+    ["dead", SOURCE, "dead"],
+  ];
+  it.each(PURGE_CREATES)(
+    "refuses a purge over a create under the item's natural key that is %s",
+    async (_how, source, state) => {
+      const started = await copy("purge-waiting-create");
+      const { server, device, script } = started;
+      // The witness: with nothing waiting, this purge is sent.
+      script.purge = refusal(409, "version_conflict", "The item moved");
+      await refused(device.purgeItem(BINNED));
+      const purges = () => sent(server, `/items/${BINNED}/purge`);
+      expect(purges()).toBe(1);
+
+      const create = await waitingCreate(started, BINNED, source, state);
+      const before = await queued(device);
+      const why = await refused(device.purgeItem(BINNED));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(create.id);
+      expect(purges()).toBe(1);
+      expect(await queued(device)).toEqual(before);
+    },
+  );
+});
+
+/** Starts a trash or a purge and holds it at the server, which then refuses it. */
+async function held(
+  { server, device, script }: Copy,
+  removal: "trash" | "purge",
+  preview: BindingTrashPreview = previewOf([NAMED], [TAKEN]),
+  purged: string = BINNED,
+): Promise<{ call: Call<unknown>; release: () => Promise<void> }> {
+  const answer = gated(
+    removal === "trash"
+      ? PLAN_CHANGED
+      : refusal(409, "version_conflict", "The item moved"),
+  );
+  script[removal] = answer.answer;
+  const call =
+    removal === "trash" ? device.trashItems(preview) : device.purgeItem(purged);
+  await untilSent(
+    server,
+    removal === "trash" ? "/items/trash" : `/items/${purged}/purge`,
+  );
+  return {
+    call,
+    release: async () => {
+      expect(call.settled, "the removal returned before its answer").toBe(
+        false,
+      );
+      answer.open();
+      await refused(call);
+      script[removal] = OK;
+    },
+  };
+}
+
+describe("a removal holds its items until it returns", () => {
+  it.each(["trash", "purge"] as const)(
+    "refuses a second trash or purge of an item a %s holds, sending nothing",
+    async (removal) => {
+      const started = await copy(`held-again-${removal}`);
+      const { server, device } = started;
+      const first = await held(started, removal);
+      const item = removal === "trash" ? NAMED : BINNED;
+      const posts = () => sent(server, /^\/items\/(trash|[^/]+\/purge)$/);
+      const before = posts();
+
+      for (const [what, call] of [
+        ["a trash", () => device.trashItems(previewOf([OTHER], [item]))],
+        ["a purge", () => device.purgeItem(item)],
+      ] as const) {
+        await expectBeingRemoved(call(), what);
+      }
+      expect(posts()).toBe(before);
+
+      // The witness: once it returns, the trash is sent.
+      await first.release();
+      await value(device.trashItems(previewOf([OTHER], [item])));
+      expect(posts()).toBe(before + 1);
+    },
+  );
+
+  it.each(["trash", "purge"] as const)(
+    "refuses to release a write to an item a %s holds, leaving it as it was",
+    async (removal) => {
+      const started = await copy(`release-held-${removal}`);
+      const { server, device, script } = started;
+      const item = NAMED;
+      // Refused unsent, for a create the server refused, so each can be
+      // released and none keeps the removal from being asked.
+      const made = await value(
+        device.createItem({
+          type: "core.note",
+          properties: { title: "refused", body: "refused" },
+        }),
+      );
+      const toMade = { about: [made.itemId!] };
+      const toItem = await value(
+        device.call<{ id: string }>("createEdge", {
+          fromId: item,
+          toId: made.itemId,
+          edgeType: "about",
+        }),
+      );
+      const underKey = await value(
+        device.createItem({
+          type: "core.note",
+          source: SOURCE,
+          sourceId: KEY_OF[item]!,
+          properties: { title: "keyed", body: "keyed" },
+          edges: toMade,
+        }),
+      );
+      const other = await value(
+        device.call<{ id: string; edgeId: string }>("createEdge", {
+          fromId: OTHER,
+          toId: made.itemId,
+          edgeType: "parent-of",
+        }),
+      );
+      const moved = await value(
+        device.call<{ id: string }>("updateEdge", other.edgeId, {
+          properties: {},
+          baseVersion: 0,
+          moves: { end: "from", to: item },
+        }),
+      );
+      server.answer(
+        "POST",
+        "/items",
+        refusal(400, "validation_error", "Not that one"),
+      );
+      // What the device reads back after the refusals.
+      server.copyAnswer(
+        "GET",
+        /^\/items\/[^/]+$/,
+        refusal(404, "item_not_found", "Item not found"),
+      );
+      server.copyAnswer(
+        "GET",
+        /^\/edges\/[^/]+$/,
+        refusal(404, "edge_not_found", "Edge not found"),
+      );
+      await value(device.drain());
+      const releasable = [toItem.id, underKey.id, moved.id];
+      const before = await queued(device);
+      expect(
+        before
+          .filter((write) => releasable.includes(write.id))
+          .map((write) => write.verdict?.verdict),
+      ).toEqual(["refused", "refused", "refused"]);
+
+      if (removal === "purge") {
+        script.log = trashedLog(item);
+        await value(device.catchUp());
+        expect(await binned(device)).toContain(item);
+      }
+      const first = await held(started, removal, undefined, item);
+      for (const id of releasable) {
+        await expectBeingRemoved(device.release(id), "a release");
+      }
+      expect(await queued(device)).toEqual(before);
+
+      // The witness: once it returns, each is released.
+      await first.release();
+      for (const id of releasable) {
+        expect(await value(device.release(id))).toBe(true);
+      }
+    },
+  );
+});

@@ -2,6 +2,7 @@
 
 pub mod filters;
 mod folders;
+mod removal;
 mod tables;
 mod views;
 
