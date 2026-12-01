@@ -544,7 +544,7 @@ If the plugin's client secret or its refresh token changes, then the server MUST
 
 **Reason:** a sign-in the owner replaced must not go on serving a token the old sign-in made.
 
-**Tests:** `compliance/connector-access-token.test.ts › holds nothing for a sign-in whose client secret changed, and refreshes with the new one`, `› keeps a refresh token a new sign-in stored when a refresh that began before it answers another, and drops the token it held`.
+**Tests:** `compliance/connector-access-token.test.ts › holds nothing for a sign-in whose client secret changed, and refreshes with the new one`, `› answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
 
 ### `connectors/access-token-drop-on-removal`
 
@@ -564,7 +564,35 @@ If the stored refresh token or the client settings changed after the server sent
 
 **Reason:** a sign-in the owner finished in between is newer than the answer, and storing the answer would undo it.
 
-**Tests:** `compliance/connector-access-token.test.ts › keeps a refresh token a new sign-in stored when a refresh that began before it answers another, and drops the token it held`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+
+### `connectors/access-token-changed-answer`
+
+If the plugin's refresh token or client settings changed after the server sent a refresh and before the provider answered it, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `changed_since_start` and `Retry-After` of `1`.
+
+**Reason:** the answer was made from a sign-in the owner has since replaced, so no part of it is the connector's to use, and the next request asks the provider again with the new one.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+
+### `connectors/access-token-changed-nothing`
+
+If the server answers a refresh as `connectors/access-token-changed-answer` says, then the server MUST NOT hold the access token that answer carried or record an audit entry for it.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+
+### `connectors/access-token-ended-answer`
+
+If the key the registration was made under is revoked, or its plugin is removed, after the server sent a refresh and before the provider answered it, then the server MUST answer `401 unauthorized`.
+
+**Reason:** the access decision is made on the state the answer commits, so a connector that was stopped while its refresh was in flight is not handed a token.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored`.
+
+### `connectors/access-token-ended-nothing`
+
+If the server answers a refresh as `connectors/access-token-ended-answer` says, then the server MUST NOT store a refresh token that answer carried, hold the access token it carried or record an audit entry for it.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored`.
 
 ### `connectors/access-token-audited`
 

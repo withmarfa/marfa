@@ -152,6 +152,9 @@ impl AccessTokens {
 /// The sign-in a refresh is made from, read from one committed state.
 struct Signed {
     plugin: String,
+    /// The registration asked about and the key it was made under.
+    registration: String,
+    key_id: String,
     install: String,
     token_setting: String,
     client_id: String,
@@ -238,6 +241,8 @@ async fn read(app: &App, caller: &Caller, registration: &str) -> Result<Signed> 
         }
         let provider = sign_in::provider(&chosen, &sign_in.provider)?;
         Ok(Signed {
+            registration: found.id,
+            key_id: found.key_id,
             install: connector.install.clone(),
             token_setting: sign_in.token_setting,
             plugin,
@@ -367,15 +372,23 @@ pub async fn get(app: &Arc<App>, caller: &Caller, registration: String) -> Resul
         }
     }
     let app = app.clone();
-    tokio::spawn(refresh(app, entry, signed, standing, flight))
-        .await
-        .map_err(|_| Refusal::internal("a connector's access token refresh did not finish"))?
+    tokio::spawn(refresh(
+        app,
+        caller.clone(),
+        entry,
+        signed,
+        standing,
+        flight,
+    ))
+    .await
+    .map_err(|_| Refusal::internal("a connector's access token refresh did not finish"))?
 }
 
 /// Runs to its end even if the request that began it is gone, so a refresh token the provider
 /// replaced is stored.
 async fn refresh(
     app: Arc<App>,
+    caller: Caller,
     entry: Arc<Entry>,
     signed: Signed,
     standing: Standing,
@@ -392,6 +405,8 @@ async fn refresh(
         sign_in::ask_token_address(&app, signed.token_url.as_deref(), signed.local, form).await;
     let Signed {
         plugin,
+        registration,
+        key_id,
         install,
         token_setting,
         client_id,
@@ -411,20 +426,32 @@ async fn refresh(
             let held_standing = app
                 .write(&Caller::Server, REFRESHED, move |unit| {
                     let tx = unit.tx();
+                    // The caller and the sign-in are judged again on the state this write commits.
+                    caller.current(tx, &unit.at)?;
+                    let own = connector_hosts::record_of_key(tx, &key_id)?
+                        .is_some_and(|record| record.plugin == plugin)
+                        && connectors::registration_of_key(tx, &key_id)?.as_deref()
+                            == Some(registration.as_str());
                     let current = standing_now(tx, &plugin, &sealer)?;
-                    let same = current.as_ref().is_some_and(|(_, now)| *now == standing);
+                    let same = own && current.as_ref().is_some_and(|(_, now)| *now == standing);
+                    if !same {
+                        return Ok(None);
+                    }
                     let mut next = standing.clone();
                     let mut outcome = "refreshed";
-                    if let (true, Some(token), Some((connector, _))) = (same, &rotated, &current)
+                    if let (Some(token), Some((connector, _))) = (&rotated, &current)
                         && connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)?
                     {
                         next = Standing::of(&install, &client_id, client_secret.expose(), token);
                         outcome = "rotated";
                     }
                     unit.audit("plugin", &plugin, Some(json!({ "outcome": outcome })))?;
-                    Ok(next)
+                    Ok(Some(next))
                 })
                 .await?;
+            let Some(held_standing) = held_standing else {
+                return Err(unavailable(&Failure::ChangedSinceStart.word(), 1));
+            };
             let expires_ms = began_ms + life_ms;
             let mut slot = entry.slot();
             slot.backoff = None;

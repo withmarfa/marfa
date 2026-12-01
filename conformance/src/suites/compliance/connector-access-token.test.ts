@@ -404,7 +404,7 @@ describe("an access token", () => {
     ]);
   });
 
-  it("keeps a refresh token a new sign-in stored when a refresh that began before it answers another, and drops the token it held", async () => {
+  it("answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried", async () => {
     const connector = await signedIn("stale");
     const older = `1//older-${randomUUID()}`;
     const from = provider.asked.length;
@@ -413,24 +413,28 @@ describe("an access token", () => {
       (answer.body as Record<string, unknown>).refresh_token = older;
       return answer;
     };
+    let late = "";
     try {
       const waiting = connector.client.getConnectorAccessToken(connector.id);
       await expect.poll(() => refreshesFrom(from).length).toBe(1);
       const newer = await finishSignIn(connector.name);
       const answered = await waiting;
-      expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+      expect(answered.status, JSON.stringify(answered.error)).toBe(503);
+      expect(answered.error?.error.code).toBe("connector_sign_in_unavailable");
+      expect(
+        (answered.error?.error.details as { reason?: string }).reason,
+      ).toBe("changed_since_start");
+      expect(answered.headers.get("retry-after")).toBe("1");
+      late = JSON.stringify(answered.error);
 
       // The witness: the late answer carried a refresh token to store.
       expect(older).not.toBe(newer);
       expect(await tokenSetting(connector)).toBe(newer);
-      expect(
-        (await tokenEntries(connector.name)).map(
-          (entry) => entry.details.outcome,
-        ),
-      ).toEqual(["refreshed"]);
+      expect(await tokenEntries(connector.name)).toEqual([]);
     } finally {
       restore();
     }
+    expect(late).not.toContain("access-");
     // What the late refresh made is not held for the new sign-in.
     const next = await connector.client.getConnectorAccessToken(connector.id);
     expect(next.status, JSON.stringify(next.error)).toBe(200);
@@ -439,6 +443,11 @@ describe("an access token", () => {
     expect(asked[1]!.form.get("refresh_token")).toBe(
       await tokenSetting(connector),
     );
+    expect(
+      (await tokenEntries(connector.name)).map(
+        (entry) => entry.details.outcome,
+      ),
+    ).toEqual(["refreshed"]);
   });
 
   it("holds nothing for a sign-in whose client secret changed, and refreshes with the new one", async () => {
@@ -804,6 +813,77 @@ describe("who may ask, and for what", () => {
     expect(none.status, JSON.stringify(none.error)).toBe(409);
     expect(none.error?.error.code).toBe("connector_not_signed_in");
     expect(provider.asked.length).toBe(from);
+  });
+});
+
+describe("a refresh that outlasts what it answers", () => {
+  /** The provider answers slowly with an access token and a new refresh token. */
+  function slowRotation(rotated: string): void {
+    refresh = () => {
+      const answer = { ...refreshed(), delayMs: 1500 };
+      (answer.body as Record<string, unknown>).refresh_token = rotated;
+      return answer;
+    };
+  }
+
+  it("answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it", async () => {
+    const connector = await signedIn("outlived");
+    const from = provider.asked.length;
+    slowRotation(`1//rotated-${randomUUID()}`);
+    try {
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await expect.poll(() => refreshesFrom(from).length).toBe(1);
+      expect((await owner.removePlugin(connector.name)).status).toBe(200);
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(401);
+      expect(JSON.stringify(answered.error)).not.toContain("access-");
+      expect(await tokenEntries(connector.name)).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored", async () => {
+    const connector = await signedIn("reminted");
+    const from = provider.asked.length;
+    const rotated = `1//rotated-${randomUUID()}`;
+    slowRotation(rotated);
+    try {
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await expect.poll(() => refreshesFrom(from).length).toBe(1);
+      const replacement = await connectorKey(server, host, connector.name);
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(401);
+      expect(JSON.stringify(answered.error)).not.toContain("access-");
+      expect(await tokenEntries(connector.name)).toEqual([]);
+
+      const registered = await replacement.client.registerConnector({
+        name: connector.name,
+      });
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      const settings = await replacement.client.readOwnConnectorSettings(
+        registered.data.id,
+      );
+      expect(settings.status, JSON.stringify(settings.error)).toBe(200);
+      const stored = (
+        settings.data.settings as { name: string; value: unknown }[]
+      ).find((entry) => entry.name === "refresh_token")?.value;
+      expect(stored).toBe(connector.refresh);
+
+      // The witness: the replacement key's own refresh stores the rotated token.
+      const own = await replacement.client.getConnectorAccessToken(
+        registered.data.id,
+      );
+      expect(own.status, JSON.stringify(own.error)).toBe(200);
+      expect(
+        (await tokenEntries(connector.name)).map(
+          (entry) => entry.details.outcome,
+        ),
+      ).toEqual(["rotated"]);
+      expect(refreshesFrom(from)).toHaveLength(2);
+    } finally {
+      restore();
+    }
   });
 });
 
