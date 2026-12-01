@@ -464,16 +464,16 @@ pub(super) fn tally(
         by_change: false,
         limit: 0,
     };
-    // An edge always has its from item, so the join is only for what judges it.
-    let joined = if from.is_some() {
-        " JOIN items f ON f.id = e.from_id"
-    } else {
-        ""
+    // An edge always has its from item, so the items are joined only to judge it. CROSS JOIN
+    // holds them outermost, so each side is read from an index alone and not a row per edge.
+    let tables = match from {
+        Some(_) => "items f CROSS JOIN edges e ON e.from_id = f.id",
+        None => "edges e",
     };
     let mut sql = Sql::new(&format!(
-        "SELECT e.edge_type, COUNT(*) FROM edges e{joined} WHERE 1 = 1"
+        "SELECT e.edge_type, COUNT(*) FROM {tables} WHERE 1 = 1"
     ));
-    readable(&mut sql, &every, from, (false, true));
+    readable(&mut sql, &every, from, (from.is_some(), false));
     sql.push(" GROUP BY e.edge_type");
     let mut statement = tx.prepare_cached(&sql.text)?;
     let found = statement.query_map(params_from_iter(&sql.values), |row| {
