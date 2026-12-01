@@ -130,9 +130,7 @@ pub struct ReadOnly {
 }
 
 impl ReadOnly {
-    /// Whether the catalog offers the type to a person: never a `system.*` type, and otherwise
-    /// not where every live registration whose key writes it holds it read only. A key whose row
-    /// or end does not read signs nothing in, so it counts as no registration.
+    /// A key whose row or end does not read signs nothing in, so it counts as no registration.
     pub fn creatable(&self, type_id: &str) -> bool {
         if marfa_rules::folder::is_system(type_id) {
             return false;

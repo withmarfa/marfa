@@ -464,8 +464,7 @@ pub(super) fn tally(
         by_change: false,
         limit: 0,
     };
-    // An edge always has its from item, so the items are joined only to judge it. CROSS JOIN
-    // holds them outermost, so each side is read from an index alone and not a row per edge.
+    // CROSS JOIN keeps the items outermost, so only an item in reach has its edges looked up.
     let tables = match from {
         Some(_) => "items f CROSS JOIN edges e ON e.from_id = f.id",
         None => "edges e",

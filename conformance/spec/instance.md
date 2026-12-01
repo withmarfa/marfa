@@ -678,7 +678,7 @@ When `GET /overview` or `marfa_overview` with no arguments lists an edge type, t
 
 When `GET /overview` or `marfa_overview` with no arguments lists an edge type, the server MUST give `reverse_name` as that edge type's reverse name when it has one and omit it when it has none.
 
-**Reason:** a write can name an edge from its to end by this name, so a caller needs it beside the id.
+**Reason:** a Markdown file names an edge at its to item by this name, as a frontmatter key, so a caller needs it beside the id. An edge write takes the id alone.
 
 **Tests:** `compliance/overview.test.ts › answers the instance, the key, and what it reads with counts, tags, edge types, views and folders`.
 
