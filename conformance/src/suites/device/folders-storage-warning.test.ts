@@ -297,7 +297,7 @@ describe("a watch of every folder", () => {
     expect(warned(icloud.dir), watch.stderr).toHaveLength(1);
     expect(warned(cloud.dir), watch.stderr).toHaveLength(1);
     expect(warned(plain.dir), watch.stderr).toHaveLength(0);
-    expect(warnings(watch.stderr)).toHaveLength(2);
+    expect(warnings(watch.stderr), watch.stderr).toHaveLength(2);
 
     // The watch of the iCloud folder ends and starts again in the same run.
     // Its directory is taken away first, since a watch holds a folder and
@@ -327,7 +327,7 @@ describe("a watch of every folder", () => {
       warned(icloud.dir),
       `a watch that started again warned again: ${watch.stderr}`,
     ).toHaveLength(1);
-    expect(warnings(watch.stderr)).toHaveLength(2);
+    expect(warnings(watch.stderr), watch.stderr).toHaveLength(2);
     expect(watch.running(), watch.stderr).toBe(true);
   });
 
