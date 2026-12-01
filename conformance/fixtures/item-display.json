@@ -146,14 +146,14 @@
       "preview": null
     },
     {
-      "description": "removes headings, links, images, fences, quotes, lists, breaks, code and emphasis",
+      "description": "leaves out a heading at the start, and removes links, images, fences, quotes, lists, breaks, code and emphasis",
       "type": "core.note",
       "properties": {
         "title": "Markdown",
         "body": "## Heading ##\n\nSome [link text](https://example.test/a) and ![an image](https://example.test/a.png) here.\n\n```js\nconst x = 1;\n```\n> quoted *text*\n1. first\n2) second\n---\nend `a_b*c` ~~gone~~ snake_case **bold** and __strong__"
       },
       "name": "Markdown",
-      "preview": "Heading Some link text and here. const x = 1; quoted text first second end a_b*c gone snake_case bold and strong"
+      "preview": "Some link text and here. const x = 1; quoted text first second end a_b*c gone snake_case bold and strong"
     },
     {
       "description": "answers no preview for a body that is only Markdown syntax",
@@ -272,14 +272,14 @@
       "preview": "*not em* and 2 * 3 and # not a heading - not a list"
     },
     {
-      "description": "removes a heading's underline",
+      "description": "removes the underline of a heading after the first text",
       "type": "core.note",
       "properties": {
         "title": "Setext",
-        "body": "Title\n=====\ntext"
+        "body": "intro\n\nTitle\n=====\ntext"
       },
       "name": "Setext",
-      "preview": "Title text"
+      "preview": "intro Title text"
     },
     {
       "description": "removes task boxes and nested quote and list markers",
@@ -752,7 +752,7 @@
       "description": "reads the lines of a person's text between two thematic breaks, not as front matter",
       "type": "core.note",
       "properties": {
-        "body": "---\nMeeting notes\nA second paragraph.\n---\nFooter"
+        "body": "---\nMeeting notes\nA second paragraph.\n\n---\nFooter"
       },
       "name": "Meeting notes",
       "preview": "A second paragraph. Footer"
@@ -762,7 +762,7 @@
       "type": "core.note",
       "properties": {
         "title": "Mixed block",
-        "body": "---\ntitle: x\nPlain words\n---\nAfter"
+        "body": "---\ntitle: x\nPlain words\n\n---\nAfter"
       },
       "name": "Mixed block",
       "preview": "title: x Plain words After"
@@ -826,11 +826,367 @@
       },
       "name": "Continued definition",
       "preview": "Text [^2] and"
+    },
+    {
+      "description": "starts the preview after a heading that opens the body of an item named by its title",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "# Summary\n\nKeep the editor aligned"
+      },
+      "name": "Titled",
+      "preview": "Keep the editor aligned"
+    },
+    {
+      "description": "leaves out a heading with a closing run of hashes, and CRLF line ends",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "## Summary ##\r\n\r\nFirst\r\nsecond"
+      },
+      "name": "Titled",
+      "preview": "First second"
+    },
+    {
+      "description": "leaves out empty headings",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "##\n## ##\n   ###\t\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out every heading before the first text, over blank lines and lines of syntax alone",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "# One\n\n---\n## Two\n![cover](https://example.test/c.png)\n    ### Three\n> \n[ref]: https://example.test/\n```\n```\n#### Four\nText\n## Later\nmore"
+      },
+      "name": "Titled",
+      "preview": "Text Later more"
+    },
+    {
+      "description": "leaves out a heading after front matter",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "---\ntitle: x\n---\n\n# Heading\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out a heading that follows the heading the name was taken from",
+      "type": "core.note",
+      "properties": {
+        "body": "# Plan\n\n## Goals\nShip it"
+      },
+      "name": "Plan",
+      "preview": "Ship it"
+    },
+    {
+      "description": "leaves out a heading that follows the line of text the name was taken from",
+      "type": "core.note",
+      "properties": {
+        "body": "Plan\n## Goals\nShip it"
+      },
+      "name": "Plan",
+      "preview": "Ship it"
+    },
+    {
+      "description": "answers no preview for a body of headings alone",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "# One\n\n## Two\n\nThree\n-----\n\n###"
+      },
+      "name": "Titled",
+      "preview": null
+    },
+    {
+      "description": "answers no preview for a body of headings alone, the first of which names the item",
+      "type": "core.note",
+      "properties": {
+        "body": "# One\n## Two\nThree\n==="
+      },
+      "name": "One",
+      "preview": null
+    },
+    {
+      "description": "keeps a heading after the first paragraph",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Intro\n## Later ##\nmore\n\nLast\n----\nend"
+      },
+      "name": "Titled",
+      "preview": "Intro Later more Last end"
+    },
+    {
+      "description": "reads a fence that opens the body as text, so a heading after it stays",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "```\n# not a heading\nnor this\n---\n```\n# Later\nmore"
+      },
+      "name": "Titled",
+      "preview": "# not a heading nor this --- Later more"
+    },
+    {
+      "description": "keeps a hash with no space after it, seven hashes and an escaped hash",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "#tag first\n####### seven\n\\# escaped"
+      },
+      "name": "Titled",
+      "preview": "#tag first ####### seven # escaped"
+    },
+    {
+      "description": "keeps a hash tag that opens the body above a heading",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "#tag\n\n# Later"
+      },
+      "name": "Titled",
+      "preview": "#tag Later"
+    },
+    {
+      "description": "leaves out a setext heading of several lines",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "A heading over\ntwo lines\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out setext headings under one character, with spaces after and up to three before",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "One\n-\nTwo\n--  \nThree\n   =\nFour\n- \nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out a setext heading with CRLF line ends",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Summary\r\n-------\r\nText\r\nmore"
+      },
+      "name": "Titled",
+      "preview": "Text more"
+    },
+    {
+      "description": "leaves out a setext heading whose first line names the item, the rest of it too",
+      "type": "core.note",
+      "properties": {
+        "body": "Weekly\nplan\n===\nText"
+      },
+      "name": "Weekly",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out a setext heading after front matter",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "---\ntitle: x\n---\nHeading\n---\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "keeps text above a thematic break that follows an empty line",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Plain text\n\n---\nafter"
+      },
+      "name": "Titled",
+      "preview": "Plain text after"
+    },
+    {
+      "description": "keeps text above a break of spaced marks",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Text\n- - -\nmore"
+      },
+      "name": "Titled",
+      "preview": "Text more"
+    },
+    {
+      "description": "keeps text above a line of spaced equals signs",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Text\n= =\nmore"
+      },
+      "name": "Titled",
+      "preview": "Text = = more"
+    },
+    {
+      "description": "keeps text above a line indented four spaces",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Text\n    ---\nmore"
+      },
+      "name": "Titled",
+      "preview": "Text more"
+    },
+    {
+      "description": "keeps text above a break of asterisks",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "One\n***\nTwo\n==="
+      },
+      "name": "Titled",
+      "preview": "One Two"
+    },
+    {
+      "description": "keeps text above a list item, which is no underline",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Text\n- item"
+      },
+      "name": "Titled",
+      "preview": "Text item"
+    },
+    {
+      "description": "reads a table at the start as text, its delimiter row no underline",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "| Head |\n|------|\n| cell |\n\n# Later"
+      },
+      "name": "Titled",
+      "preview": "Head cell Later"
+    },
+    {
+      "description": "reads a line above a table as text, not as part of a heading",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Intro\na | b\n--|--\n1 | 2\n==="
+      },
+      "name": "Titled",
+      "preview": "Intro a b 1 2"
+    },
+    {
+      "description": "keeps a heading marker inside a quote as text",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "> # Quoted\n---\nafter"
+      },
+      "name": "Titled",
+      "preview": "Quoted after"
+    },
+    {
+      "description": "keeps a heading marker inside a list item as text",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "- # Listed\n## Later"
+      },
+      "name": "Titled",
+      "preview": "Listed Later"
+    },
+    {
+      "description": "reads a line that goes on from a quote or a list item as no setext heading",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "- ![logo](https://example.test/l.png)\nCaption\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Caption Text"
+    },
+    {
+      "description": "reads a setext heading after an empty quote marker",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "> \nHeading\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out a setext heading over a line that opens with 2., which ends no paragraph",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Chapter\n2. of the book\n---\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "keeps text above a line that opens with 1., which ends its paragraph",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Steps\n1. first\n---\nText"
+      },
+      "name": "Titled",
+      "preview": "Steps first Text"
+    },
+    {
+      "description": "leaves out a setext heading that opens with an image",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "![logo](https://example.test/l.png)\nProject\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "leaves out a setext heading of 1,000 code points over two lines",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Text"
+    },
+    {
+      "description": "keeps lines of more than 1,000 code points above an underline as text",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\nééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…"
+    },
+    {
+      "description": "keeps a block whose lines are not all properties as a break and a setext heading",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "---\ntitle: x\nPlain words\n---\nAfter"
+      },
+      "name": "Titled",
+      "preview": "After"
     }
   ],
   "parts": [
     {
-      "description": "a comment with no title, named after its host, its preview every line of its body",
+      "description": "a comment with no title, named after its host, its preview from every line of its body",
       "host": {
         "type": "core.note",
         "properties": {
@@ -1013,6 +1369,24 @@
       },
       "name": "On fast thinking",
       "preview": "A passage"
+    },
+    {
+      "description": "a part whose body opens with a heading, previewed from the text after it",
+      "host": {
+        "type": "core.note",
+        "properties": {
+          "title": "Fix login bug"
+        }
+      },
+      "edge_type": "comments-on",
+      "part": {
+        "type": "core.note",
+        "properties": {
+          "body": "## Review\n\nLooks good"
+        }
+      },
+      "name": "Comment On Fix login bug",
+      "preview": "Looks good"
     }
   ]
 }

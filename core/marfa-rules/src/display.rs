@@ -8,13 +8,14 @@ use serde_json::{Map, Value};
 
 const NAME_POINTS: usize = 120;
 const PREVIEW_POINTS: usize = 240;
+const SETEXT_POINTS: usize = 1_000;
 const BODY_PROPERTY: &str = "body";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemDisplay {
     /// None where no name field holds text, so each app chooses its own word.
     pub name: Option<String>,
-    /// The body's text with Markdown removed; None where nothing is left beyond the line the item is named by.
+    /// The body's text with Markdown removed, from after the headings it starts with; None where nothing is left beyond them and the line the item is named by.
     pub preview: Option<String>,
 }
 
@@ -76,7 +77,7 @@ pub fn part_name(label: &str, host_name: &str) -> Option<String> {
     plain.finish()
 }
 
-/// A part named after its host. Its name comes from no line of its body, so the preview keeps every line.
+/// A part named after its host. Its name comes from no line of its body, so the preview leaves none out for the name.
 pub fn part_display(
     properties: &Map<String, Value>,
     body_field: Option<&str>,
@@ -254,19 +255,22 @@ impl Plain {
     }
 }
 
-/// Lines up to and including the index `skipped` are left out.
+/// Lines up to and including the index `skipped` are left out, and so are the headings before the first text.
 fn preview(text: &str, skipped: Option<usize>) -> Option<String> {
     let mut plain = Plain::new(PREVIEW_POINTS);
     let notes = Notes::new(text);
-    for (at, line) in Markdown::new(text) {
-        if plain.full() {
+    let mut markdown = Markdown::new(text);
+    markdown.skip_headings = true;
+    while !plain.full() {
+        let Some((at, line)) = markdown.next() else {
             break;
-        }
+        };
         if skipped.is_some_and(|skipped| at <= skipped) {
             continue;
         }
         line.write(&mut plain, &notes);
         plain.push(' ');
+        markdown.skip_headings &= plain.points == 0;
     }
     plain.finish()
 }
@@ -373,6 +377,10 @@ struct Markdown<'a> {
     footnote: bool,
     /// Inside a table, whose rows follow its delimiter row.
     table: bool,
+    /// Set while the lines of headings are passed over.
+    skip_headings: bool,
+    /// Inside a paragraph, a quote's or a list item's included, so no later line of it opens a setext heading.
+    paragraph: bool,
     /// Where set, the labels of the footnote definitions read.
     labels: Option<HashSet<String>>,
 }
@@ -388,6 +396,8 @@ impl<'a> Markdown<'a> {
             fence: None,
             footnote: false,
             table: false,
+            skip_headings: false,
+            paragraph: false,
             labels: None,
         }
     }
@@ -408,6 +418,7 @@ impl<'a> Iterator for Markdown<'a> {
         loop {
             let (at, line) = self.lines.next()?;
             let in_table = std::mem::take(&mut self.table);
+            let paragraph = std::mem::take(&mut self.paragraph);
             let content = line.trim_start_matches(char::is_whitespace);
             if let Some((mark, length)) = self.fence {
                 if closes_fence(content, mark, length) {
@@ -433,7 +444,23 @@ impl<'a> Iterator for Markdown<'a> {
                 self.footnote = true;
                 continue;
             }
-            if is_break(content) || is_reference(content) {
+            if self.skip_headings {
+                if heading(content).is_some() {
+                    continue;
+                }
+                if !paragraph
+                    && !(in_table && line.contains('|'))
+                    && let Some(underline) = setext_underline(line, self.lines.clone())
+                {
+                    self.lines.nth(underline - at - 1);
+                    continue;
+                }
+            }
+            if is_reference(content) {
+                self.paragraph = paragraph;
+                continue;
+            }
+            if is_break(content) {
                 continue;
             }
             let text = strip_blocks(content);
@@ -441,21 +468,82 @@ impl<'a> Iterator for Markdown<'a> {
                 self.table = true;
                 return Some((at, Line::Cells(cells(text))));
             }
-            if text.contains('|') {
-                let header = cells(text);
-                let delimiter = self
-                    .lines
-                    .peek()
-                    .and_then(|(_, next)| delimiter_columns(strip_blocks(next)));
-                if delimiter == Some(header.len()) {
-                    self.lines.next();
-                    self.table = true;
-                    return Some((at, Line::Cells(header)));
-                }
+            let next = self.lines.peek().map(|&(_, next)| next);
+            if let Some(header) = table_header(text, next) {
+                self.lines.next();
+                self.table = true;
+                return Some((at, Line::Cells(header)));
             }
+            let indented_code = !paragraph && unindented(line).is_none();
+            self.paragraph = !text.is_empty() && !indented_code;
             return Some((at, Line::Text(text)));
         }
     }
+}
+
+/// The cells of `text` where `next` is the delimiter row that makes it a table's header.
+fn table_header(text: &str, next: Option<&str>) -> Option<Vec<String>> {
+    if !text.contains('|') {
+        return None;
+    }
+    let header = cells(text);
+    (next.and_then(|next| delimiter_columns(strip_blocks(next))) == Some(header.len()))
+        .then_some(header)
+}
+
+/// The line after at most three spaces; none where it is indented further.
+fn unindented(line: &str) -> Option<&str> {
+    let content = line.trim_start_matches(' ');
+    (line.len() - content.len() <= 3 && !content.starts_with('\t')).then_some(content)
+}
+
+fn is_underline(line: &str) -> bool {
+    unindented(line).is_some_and(|content| {
+        let marks = content.trim_end_matches([' ', '\t']);
+        ['=', '-']
+            .iter()
+            .any(|&mark| !marks.is_empty() && marks.chars().all(|c| c == mark))
+    })
+}
+
+/// Whether `line`, which is no underline, ends the paragraph above it.
+fn ends_paragraph(line: &str, next: Option<&str>) -> bool {
+    let content = line.trim_start_matches(char::is_whitespace);
+    // CommonMark lets a list item end a paragraph only where it holds text and is a bullet or numbered 1.
+    let item = || {
+        list_marker(content).is_some_and(|rest| {
+            let number = &content[..content.len() - rest.len() - 1];
+            !rest.trim().is_empty() && (number.is_empty() || number.parse() == Ok(1_u32))
+        })
+    };
+    content.is_empty()
+        || heading(content).is_some()
+        || opens_fence(content).is_some()
+        || footnote_definition(content).is_some()
+        || unindented(line).is_some() && (is_break(content) || content.starts_with('>') || item())
+        || table_header(strip_blocks(content), next).is_some()
+}
+
+/// The index of the line that underlines the paragraph `first` opens. It looks no further than `SETEXT_POINTS`, so a long paragraph is not read to its end.
+fn setext_underline(first: &str, mut rest: Peekable<Enumerate<Lines>>) -> Option<usize> {
+    let content = unindented(first)?;
+    let next = rest.peek().map(|&(_, next)| next);
+    if list_marker(content).is_some() || is_reference(content) || ends_paragraph(first, next) {
+        return None;
+    }
+    let counted = |line: &str| line.chars().take(SETEXT_POINTS + 1).count();
+    let mut points = counted(first);
+    while points <= SETEXT_POINTS {
+        let (at, line) = rest.next()?;
+        if is_underline(line) {
+            return Some(at);
+        }
+        if ends_paragraph(line, rest.peek().map(|&(_, next)| next)) {
+            return None;
+        }
+        points += counted(line);
+    }
+    None
 }
 
 /// A row's cells, split at the pipes that are neither escaped nor in a code span.
@@ -537,17 +625,21 @@ fn closes_fence(content: &str, mark: char, length: usize) -> bool {
 }
 
 fn is_break(content: &str) -> bool {
-    let marks: Vec<char> = content.chars().filter(|&c| !c.is_whitespace()).collect();
-    let Some(&first) = marks.first() else {
-        return false;
-    };
-    let same = marks.iter().all(|&c| c == first);
-    same && (first == '='
-        && content
+    let mut marks = content.chars().filter(|c| !c.is_whitespace());
+    match marks.next() {
+        Some('=') => content
             .trim_end_matches(char::is_whitespace)
             .chars()
-            .all(|c| c == '=')
-        || matches!(first, '-' | '*' | '_') && marks.len() >= 3)
+            .all(|c| c == '='),
+        Some(first @ ('-' | '*' | '_')) => {
+            let mut count = 1;
+            marks.all(|c| {
+                count += 1;
+                c == first
+            }) && count >= 3
+        }
+        _ => false,
+    }
 }
 
 fn is_reference(content: &str) -> bool {
@@ -565,6 +657,15 @@ fn is_reference(content: &str) -> bool {
 fn marker<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(prefix)?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
+}
+
+/// The text after a heading's marker, one to six `#` and then whitespace or the line's end.
+fn heading(line: &str) -> Option<&str> {
+    let hashes = run_of(line, '#');
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    marker(line, &line[..hashes])
 }
 
 fn list_marker(line: &str) -> Option<&str> {
@@ -610,10 +711,7 @@ fn strip_blocks(mut line: &str) -> &str {
             quoted = false;
             continue;
         }
-        let hashes = run_of(line, '#');
-        if (1..=6).contains(&hashes)
-            && let Some(rest) = marker(line, &line[..hashes])
-        {
+        if let Some(rest) = heading(line) {
             let rest = rest.trim_end_matches(char::is_whitespace);
             let kept = rest.trim_end_matches('#');
             return if kept.is_empty() || kept.ends_with(char::is_whitespace) {
@@ -1010,12 +1108,27 @@ mod tests {
     }
 
     #[test]
+    fn looks_for_an_underline_no_further_than_its_bound() {
+        let underline = |body: &str| {
+            let mut rest = lines(body).enumerate().peekable();
+            let (_, first) = rest.next().unwrap();
+            setext_underline(first, rest)
+        };
+        assert_eq!(underline("word\nword\n===\n"), Some(2));
+        assert_eq!(
+            underline(&format!("{}===\n", "word\n".repeat(100_000))),
+            None
+        );
+    }
+
+    #[test]
     fn reads_untidy_markup_within_the_limit_and_without_panicking() {
         #[rustfmt::skip]
         let pieces = [
             "|", "\\", "`", "=", "==", "&", "#", ";", "[", "]", "^", ">", "-", "---", ":", "\n", "\r\n",
             "!", "*", "_", "~", "x", "1", " ", "    ", "\t", "[^1]", "[^1]:", "[!n]", "k: ", "| a |", "|-|",
-            "&#x20;", "&amp;", "\u{2028}", "é", "\u{1F600}", "\u{feff}",
+            "&#x20;", "&amp;", "\u{2028}", "é", "\u{1F600}", "\u{feff}", "# ", "===", "- ", "1. ", "2. ",
+            "```", "\n\n", "\r",
         ];
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         let mut draw = |bound: usize| {
