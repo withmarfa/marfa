@@ -83,12 +83,22 @@ const FLOOR: Duration = Duration::from_millis(10);
 
 type TurnEnds = Arc<Mutex<Option<Instant>>>;
 
+/// A turn that was taken: when it was due to end, and when it was set to.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub struct Taken {
+    pub due: Instant,
+    pub ends: Instant,
+}
+
 /// A queue of password turns.
 struct Line {
     lane: Arc<Semaphore>,
     places: Option<Arc<Semaphore>>,
     /// When the last turn ended, in a line that takes one at a time.
     turn_ends: Option<TurnEnds>,
+    #[cfg(test)]
+    taken: Arc<Mutex<Vec<Taken>>>,
 }
 
 impl Line {
@@ -97,6 +107,8 @@ impl Line {
             lane: Arc::new(Semaphore::new(AT_ONCE)),
             places: None,
             turn_ends: None,
+            #[cfg(test)]
+            taken: Arc::default(),
         }
     }
 
@@ -105,6 +117,8 @@ impl Line {
             lane: Arc::new(Semaphore::new(OPEN_AT_ONCE)),
             places: Some(Arc::new(Semaphore::new(OPEN_PLACES))),
             turn_ends: Some(TurnEnds::default()),
+            #[cfg(test)]
+            taken: Arc::default(),
         }
     }
 
@@ -151,9 +165,13 @@ impl Line {
         W: Future<Output = Result<T>> + Send + 'static,
     {
         let turn_ends = self.turn_ends.clone();
+        #[cfg(test)]
+        let taken = self.taken.clone();
         tokio::spawn(async move {
             let done = work.await;
             let ends = due.max(Instant::now());
+            #[cfg(test)]
+            taken.lock().unwrap().push(Taken { due, ends });
             if let Some(turn_ends) = &turn_ends {
                 *turn_ends.lock().unwrap_or_else(PoisonError::into_inner) = Some(ends);
             }
@@ -203,6 +221,30 @@ impl Drop for StandIn {
                 held.remove(&self.key);
             }
         }
+    }
+}
+
+/// Every turn an attempt at one username can wait for outside the owner's queue, none of which
+/// begins until `release`.
+#[cfg(test)]
+pub struct HeldTurns {
+    open: Arc<Line>,
+    own: StandIn,
+    held: Vec<OwnedSemaphorePermit>,
+}
+
+#[cfg(test)]
+impl HeldTurns {
+    pub fn release(&mut self) {
+        self.held.clear();
+    }
+
+    /// The turns taken since they were held, in the order they were due.
+    pub fn taken(&self) -> Vec<Taken> {
+        let mut taken = self.open.taken.lock().unwrap().clone();
+        taken.extend(self.own.line.taken.lock().unwrap().iter());
+        taken.sort_by_key(|turn| turn.due);
+        taken
     }
 }
 
@@ -331,6 +373,25 @@ impl Passwords {
     #[cfg(test)]
     pub fn turn_budget(&self) -> Duration {
         self.budget()
+    }
+
+    /// How long each check seen lately held its turn, oldest first.
+    #[cfg(test)]
+    pub fn recent_checks(&self) -> Vec<Duration> {
+        self.recent.lock().unwrap().iter().copied().collect()
+    }
+
+    #[cfg(test)]
+    pub async fn hold_turns(&self, username: &str) -> HeldTurns {
+        let open = self.open.clone();
+        let own = StandIn::take(&self.stand_ins, username);
+        let mut held = Vec::new();
+        for line in [&open, &own.line] {
+            let all = u32::try_from(line.lane.available_permits()).unwrap();
+            held.push(line.lane.clone().acquire_many_owned(all).await.unwrap());
+            line.taken.lock().unwrap().clear();
+        }
+        HeldTurns { open, own, held }
     }
 
     /// Missing hashes still require a password check to hide account existence.
