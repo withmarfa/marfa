@@ -31,7 +31,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Update the server",
-        description: "Use to update the server to the newest release found. The first call only previews: it names the release, says what happens and gives a confirm token. Show the person and ask; only if they agree, call again with the confirm. A confirmation works once, for this credential only, and only for the release it named. The server restarts, and every connection drops. Refused, with the step to take on its host, where the server cannot update itself.",
+        description: "Use to update the server to the newest release found. The first call only previews: it names the release, says what happens and gives a confirm token. Show the person and ask; only if they agree, call again with the confirm. A confirmation works once, for this credential only, and only for the release it named. The server restarts, and every connection drops. Refused, with the step to take on its host, where the server cannot update itself or keeps the record of an earlier update.",
         input: json!({
             "type": "object",
             "properties": {

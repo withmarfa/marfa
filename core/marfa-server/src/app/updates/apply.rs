@@ -63,7 +63,7 @@ impl From<String> for Stopped {
 }
 
 impl Stopped {
-    /// Keeps this as how `job`'s update ended, unless that would replace an earlier update's.
+    /// Keeps this as how the update to `release` ended, unless that would replace an earlier update's.
     pub fn keep(&self, record: &Folder, at: &str, release: &str, attempt: &str) {
         if !self.record_kept {
             pending::end(
