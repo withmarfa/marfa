@@ -186,23 +186,32 @@ fn the_next_start_accepts(dir: &Path, whole: &Whole, kill: &str) {
     assert_eq!(tables, whole.tables, "after a kill {kill}");
 }
 
-// The kills are split between two tests, so that each ends within the time a
-// test may take on a slow runner. Each takes every other kill, so both reach
-// across the whole of what the start writes before its schema is in the file.
+// The kills are split between four tests, so that each ends well within the time a test may
+// take on a slow runner.
 #[test]
-fn a_kill_during_the_first_start_leaves_a_database_the_next_start_accepts_whole() {
-    kills_during_the_first_start((0..KILLS).step_by(2));
+fn a_kill_in_the_first_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(0);
 }
 
 #[test]
-fn a_kill_between_those_leaves_a_database_the_next_start_accepts_whole() {
-    kills_during_the_first_start((1..KILLS).step_by(2));
+fn a_kill_in_the_second_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(1);
 }
 
-fn kills_during_the_first_start(kills: impl Iterator<Item = u64>) {
+#[test]
+fn a_kill_in_the_third_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(2);
+}
+
+#[test]
+fn a_kill_in_the_last_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
+    kills_in_a_quarter(3);
+}
+
+fn kills_in_a_quarter(quarter: u64) {
     let whole = whole_start();
     let mut inside_the_schema = 0;
-    for kill in kills {
+    for kill in quarter * KILLS / 4..(quarter + 1) * KILLS / 4 {
         let dir = TempDir::new().unwrap();
         // The log that commits the schema is longer than the file it becomes, so every one of
         // these limits is reached.

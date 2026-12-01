@@ -83,7 +83,7 @@ const FLOOR: Duration = Duration::from_millis(10);
 
 type TurnEnds = Arc<Mutex<Option<Instant>>>;
 
-/// A turn that was taken: when it was due to end, and when it was set to.
+/// A turn that was taken: when it was due to end, and when it ends, later if its work ran over.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub struct Taken {
