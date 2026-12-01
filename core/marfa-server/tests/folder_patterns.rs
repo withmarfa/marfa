@@ -1,7 +1,7 @@
 //! A folder's pattern lists are judged before the write queues, so a slow or refused list holds up no other write.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -149,19 +149,76 @@ async fn a_refused_list_is_answered_while_the_writer_is_busy() {
     busy.await.unwrap().unwrap();
 }
 
+/// The CPU time this thread has used, which a busy machine or a slow disk adds nothing to,
+/// as they do to elapsed time.
+fn thread_cpu() -> Duration {
+    let mut used = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `clock_gettime` writes one `timespec` through a pointer that outlives the call.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut used) };
+    assert_eq!(read, 0);
+    Duration::new(
+        used.tv_sec.try_into().unwrap(),
+        used.tv_nsec.try_into().unwrap(),
+    )
+}
+
+/// The most CPU the writer has spent between two of its jobs since the last look.
+struct WriterCost(Arc<Mutex<Duration>>);
+
+impl WriterCost {
+    async fn watch(app: &App) -> WriterCost {
+        let longest = Arc::new(Mutex::new(Duration::ZERO));
+        let (kept, mut last) = (longest.clone(), None);
+        app.db
+            .watch_writes(Box::new(move |_| {
+                let now = thread_cpu();
+                if let Some(before) = last.replace(now) {
+                    let mut longest = kept.lock().unwrap();
+                    *longest = longest.max(now - before);
+                }
+            }))
+            .await;
+        WriterCost(longest)
+    }
+
+    async fn take(&self, app: &App) -> Duration {
+        // The watcher runs after a job has answered, and before the next one starts.
+        app.db.write(Write::own(), |_| Ok(())).await.unwrap();
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
 #[tokio::test]
 async fn a_folder_write_with_lists_at_the_bound_does_not_hold_up_another_write() {
     let instance = Instance::start().await;
     let key = instance.key().await;
     let lists = heaviest();
-    let compile = (0..3)
-        .map(|_| {
-            let started = Instant::now();
-            marfa_rules::folder::check_patterns(&lists, &[]).unwrap();
-            started.elapsed()
-        })
-        .min()
-        .unwrap();
+    let writer = WriterCost::watch(&instance.app).await;
+
+    // What the writer would be held for if it compiled the lists, which also shows the measure
+    // sees it.
+    let mut compiling = Duration::MAX;
+    for _ in 0..3 {
+        writer.take(&instance.app).await;
+        let lists = lists.clone();
+        instance
+            .app
+            .db
+            .write(Write::own(), move |_| {
+                marfa_rules::folder::check_patterns(&lists, &[]).unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        compiling = compiling.min(writer.take(&instance.app).await);
+    }
+    assert!(
+        compiling > Duration::from_millis(20),
+        "compiling the lists in the writer cost it {compiling:?}, too little to tell apart"
+    );
 
     let writes: Vec<_> = (0..4)
         .map(|n| {
@@ -177,26 +234,26 @@ async fn a_folder_write_with_lists_at_the_bound_does_not_hold_up_another_write()
         })
         .collect();
 
-    let mut longest = Duration::ZERO;
-    let mut last = Instant::now();
+    // The writes run on this one runtime thread, so a compile on it shows in one turn here.
+    let mut longest_turn = Duration::ZERO;
+    let mut last = thread_cpu();
     while writes.iter().any(|write| !write.is_finished()) {
-        instance
-            .app
-            .db
-            .write(Write::own(), |_| Ok(()))
-            .await
-            .unwrap();
-        longest = longest.max(last.elapsed());
-        last = Instant::now();
         tokio::time::sleep(Duration::from_millis(1)).await;
-        last = last.max(Instant::now());
+        let now = thread_cpu();
+        longest_turn = longest_turn.max(now - last);
+        last = now;
     }
     for write in writes {
         let done = write.await.unwrap();
         assert_eq!(done.status, StatusCode::CREATED, "{}", done.text);
     }
+    let longest_job = writer.take(&instance.app).await;
     assert!(
-        longest < compile,
-        "an unrelated write waited {longest:?}, and compiling the lists takes {compile:?}"
+        longest_job < compiling / 2,
+        "a folder write held the writer for {longest_job:?}, and compiling the lists takes {compiling:?}"
+    );
+    assert!(
+        longest_turn < compiling / 2,
+        "a folder write held the runtime for {longest_turn:?}, and compiling the lists takes {compiling:?}"
     );
 }
