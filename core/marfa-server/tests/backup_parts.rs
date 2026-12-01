@@ -2139,3 +2139,219 @@ async fn a_backup_asked_for_during_a_restore_says_a_restore_is_running() {
     );
     assert_eq!(restore.await.unwrap(), StatusCode::OK);
 }
+
+/// Two backups to an object store a day apart: one part only the first names, and the parts the
+/// second names.
+struct TwoBackups {
+    place: Place,
+    origin: Instance,
+    older: String,
+    latest: BTreeMap<String, u64>,
+}
+
+impl TwoBackups {
+    async fn taken() -> TwoBackups {
+        let place = Place::bucket().await;
+        let origin = Instance::start(&place).await;
+        let id = origin.id();
+        origin.app.clock.pause(true);
+        let mut backed_up = Vec::new();
+        for title in ["before the first backup", "before the second backup"] {
+            origin.item("core.note", json!({ "title": title })).await;
+            let answer = origin.back_up().await;
+            let name = answer["backup"]["name"].as_str().unwrap();
+            backed_up.push(named(&place.manifest(&id, name)));
+            origin.app.clock.advance(DAY_MS).unwrap();
+        }
+        let latest: BTreeMap<String, u64> = backed_up
+            .pop()
+            .unwrap()
+            .into_iter()
+            .map(|(_, sha256, size)| (sha256, size))
+            .collect();
+        let older = backed_up
+            .pop()
+            .unwrap()
+            .into_iter()
+            .find(|(entry, sha256, _)| entry == "items.ndjson.gz" && !latest.contains_key(sha256))
+            .map(|(_, sha256, _)| sha256)
+            .unwrap();
+        TwoBackups {
+            place,
+            origin,
+            older,
+            latest,
+        }
+    }
+
+    fn store(&self) -> &FakeS3 {
+        let Place::Bucket(store) = &self.place else {
+            unreachable!()
+        };
+        store
+    }
+
+    fn key(&self, sha256: &str) -> String {
+        Place::key(
+            "backup-parts",
+            &self.origin.id(),
+            &format!("{sha256}.ndjson.gz"),
+        )
+    }
+
+    /// A part the latest backup names, and its size.
+    fn shared(&self) -> (String, u64) {
+        let (sha256, size) = self.latest.iter().next_back().unwrap();
+        (sha256.clone(), *size)
+    }
+
+    /// Takes another backup of the unchanged instance and answers the bytes it sent.
+    async fn sent(&self) -> u64 {
+        self.origin.app.clock.advance(1000).unwrap();
+        self.origin.back_up().await["sent_bytes"].as_u64().unwrap()
+    }
+
+    async fn damaged(&self) -> u64 {
+        self.origin.backups_health().await["damaged_parts"]
+            .as_u64()
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_part_in_an_archived_class_is_found_without_reading_it_and_stored_again() {
+    let two = TwoBackups::taken().await;
+    let (shared, size) = two.shared();
+    let (older, shared) = (two.key(&two.older), two.key(&shared));
+    assert_eq!(two.sent().await, 0);
+    assert_eq!(two.damaged().await, 0);
+
+    // A temporarily restored object keeps its class, and its `GET` answers until it expires.
+    two.store().set_class(&older, Some("GLACIER"));
+    two.store().set_class(&shared, Some("DEEP_ARCHIVE"));
+    let reads = |key: &str| two.store().requests(&Method::GET, key);
+    let writes = |key: &str| two.store().requests(&Method::PUT, key);
+    let before = (
+        reads(&older),
+        reads(&shared),
+        writes(&older),
+        writes(&shared),
+    );
+    assert_eq!(two.sent().await, size);
+    assert_eq!((reads(&older), reads(&shared)), (before.0, before.1));
+    assert_eq!((writes(&older), writes(&shared)), (before.2, before.3 + 1));
+    assert_eq!(two.damaged().await, 1);
+    assert_eq!(two.origin.backups_health().await["status"], "failing");
+    assert!(
+        two.origin
+            .backup_concerns()
+            .await
+            .contains(&"parts_damaged".to_string())
+    );
+
+    // Moved back to a class that reads at once, under the ETag it had, it is read and held.
+    two.store().set_class(&older, Some("STANDARD"));
+    assert_eq!(two.sent().await, 0);
+    assert_eq!(two.damaged().await, 0);
+}
+
+#[tokio::test]
+async fn a_part_in_an_intelligent_tiering_archive_tier_is_found_by_its_head() {
+    let two = TwoBackups::taken().await;
+    let (shared, size) = two.shared();
+    let (older, shared) = (two.key(&two.older), two.key(&shared));
+    two.store().set_class(&older, Some("INTELLIGENT_TIERING"));
+    two.store().set_class(&shared, Some("INTELLIGENT_TIERING"));
+    let heads = two.store().requests(&Method::HEAD, &shared);
+    assert_eq!(two.sent().await, 0);
+    assert_eq!(two.damaged().await, 0);
+    assert_eq!(two.store().requests(&Method::HEAD, &shared), heads + 1);
+
+    two.store().set_tier(&older, Some("DEEP_ARCHIVE_ACCESS"));
+    two.store().set_tier(&shared, Some("ARCHIVE_ACCESS"));
+    let reads = two.store().requests(&Method::GET, &shared);
+    assert_eq!(two.sent().await, size);
+    assert_eq!(two.store().requests(&Method::GET, &shared), reads);
+    assert_eq!(two.damaged().await, 1);
+}
+
+#[tokio::test]
+async fn a_part_in_a_class_that_reads_at_once_or_in_no_named_class_is_held_as_before() {
+    let two = TwoBackups::taken().await;
+    let (shared, size) = two.shared();
+    let shared = two.key(&shared);
+    for class in [
+        Some("STANDARD_IA"),
+        Some("ONEZONE_IA"),
+        Some("GLACIER_IR"),
+        Some("REDUCED_REDUNDANCY"),
+        Some("A_CLASS_NOT_YET_NAMED"),
+        None,
+    ] {
+        two.store().set_class(&shared, class);
+        let heads = two.store().requests(&Method::HEAD, &shared);
+        assert_eq!(two.sent().await, 0, "{class:?}");
+        assert_eq!(two.damaged().await, 0, "{class:?}");
+        assert_eq!(
+            two.store().requests(&Method::HEAD, &shared),
+            heads,
+            "{class:?}"
+        );
+    }
+    two.store().set_class(&shared, Some("GLACIER"));
+    assert_eq!(two.sent().await, size);
+}
+
+#[tokio::test]
+async fn a_head_that_fails_or_does_not_answer_counts_no_part_damaged_and_fails_the_backup_that_names_it()
+ {
+    let two = TwoBackups::taken().await;
+    let (shared, _) = two.shared();
+    let (older, shared) = (two.key(&two.older), two.key(&shared));
+    two.store().set_class(&older, Some("INTELLIGENT_TIERING"));
+    two.store().fail_heads(&older, Some(StatusCode::FORBIDDEN));
+    assert_eq!(two.sent().await, 0, "a part the backup does not name");
+    assert!(two.store().requests(&Method::HEAD, &older) > 0);
+    assert_eq!(two.damaged().await, 0);
+
+    two.store().set_class(&shared, Some("INTELLIGENT_TIERING"));
+    two.origin
+        .app
+        .faults
+        .set("store-check-deadline", Some("500"))
+        .unwrap();
+    for status in [
+        Some(StatusCode::FORBIDDEN),
+        Some(StatusCode::SERVICE_UNAVAILABLE),
+        None,
+    ] {
+        two.store().answer_heads();
+        two.store().fail_heads(&shared, status);
+        let writes = two.store().requests(&Method::PUT, &shared);
+        two.origin.app.clock.advance(1000).unwrap();
+        let refused = two.origin.local(Method::POST, "/backups", None).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{status:?}: {}",
+            refused.body
+        );
+        assert_eq!(refused.body["error"]["code"], "blob_store_unavailable");
+        assert_eq!(two.store().requests(&Method::PUT, &shared), writes);
+        assert_eq!(two.damaged().await, 0, "{status:?}");
+    }
+    two.store().answer_heads();
+    assert_eq!(two.sent().await, 0);
+}
+
+#[tokio::test]
+async fn parts_past_the_first_page_of_a_listing_are_found_in_their_class() {
+    let two = TwoBackups::taken().await;
+    two.store().page_listings(1);
+    assert_eq!(two.sent().await, 0);
+    for sha256 in two.latest.keys() {
+        two.store().set_class(&two.key(sha256), Some("GLACIER"));
+    }
+    assert!(two.latest.len() > 1);
+    assert_eq!(two.sent().await, two.latest.values().sum::<u64>());
+}

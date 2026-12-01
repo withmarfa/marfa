@@ -55,6 +55,8 @@ marfa-rules.workspace = true
 marfa-telemetry.workspace = true
 matchit = "0.8"
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
+# The version object_store reads listings with.
+quick-xml = { version = "0.41", features = ["serialize"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs", "metrics"] }
 opentelemetry-http = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-json", "trace", "logs", "metrics"] }

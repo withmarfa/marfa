@@ -13,6 +13,7 @@ pub mod restore;
 mod room;
 mod rows;
 pub mod s3;
+pub mod storage_class;
 pub mod store;
 pub mod upkeep;
 

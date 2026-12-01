@@ -11,7 +11,8 @@ use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::{AmazonS3, AmazonS3Builder};
-use object_store::client::{HttpError, HttpErrorKind};
+use object_store::client::{HttpError, HttpErrorKind, ReqwestConnector};
+use object_store::list::{PaginatedListOptions, PaginatedListStore};
 use object_store::path::Path;
 use object_store::signer::Signer;
 use object_store::{
@@ -23,6 +24,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::hash::Hash;
+use super::storage_class::{Class, Classed, Classes, InArchiveTier};
 use super::store::Answer;
 use crate::app::faults::Faults;
 use crate::app::outbound::store::{Guarded, METADATA_ENDPOINT, PublicOnly, Refused};
@@ -409,13 +411,15 @@ impl S3 {
                     .with_timeout_disabled()
                     .with_connect_timeout(connect_timeout),
             );
-        if !settings.private_allowed {
-            builder = builder.with_http_connector(PublicOnly {
+        builder = if settings.private_allowed {
+            builder.with_http_connector(Classed(ReqwestConnector::default()))
+        } else {
+            builder.with_http_connector(Classed(PublicOnly {
                 connect_timeout,
                 faults: faults.clone(),
                 guarded: guarded.clone(),
-            });
-        }
+            }))
+        };
         if let Some(endpoint) = &settings.endpoint {
             builder = builder
                 .with_endpoint(if settings.path_style {
@@ -717,24 +721,57 @@ impl S3 {
         }
     }
 
-    /// The objects directly under `folder`, by name within it, with their sizes and ETags.
-    pub async fn list_in(&self, folder: &str) -> io::Result<Vec<(String, u64, Option<String>)>> {
+    /// The objects directly under `folder`, by name within it, with their sizes, ETags and
+    /// classes.
+    pub async fn list_in(
+        &self,
+        folder: &str,
+    ) -> io::Result<Vec<(String, u64, Option<String>, Class)>> {
         let under = self.path_of(folder);
-        let listed = self
-            .client
-            .list_with_delimiter(Some(&under))
-            .await
-            .map_err(failed)?;
-        Ok(listed
-            .objects
-            .into_iter()
-            .filter_map(|meta| {
+        let prefix = format!("{under}/");
+        let (mut found, mut token) = (Vec::new(), None);
+        loop {
+            let options = PaginatedListOptions {
+                delimiter: Some("/".into()),
+                page_token: token,
+                ..PaginatedListOptions::default()
+            };
+            let page = self
+                .client
+                .list_paginated(Some(&prefix), options)
+                .await
+                .map_err(failed)?;
+            // Read page by page: merged, the answers would keep only the last page's classes.
+            let classes = page.result.extensions.get::<Classes>();
+            found.extend(page.result.objects.into_iter().filter_map(|meta| {
                 let mut parts = meta.location.prefix_match(&under)?;
                 let name = parts.next()?.as_ref().to_string();
                 let tag = meta.e_tag.as_deref().map(etag);
-                parts.next().is_none().then_some((name, meta.size, tag))
-            })
-            .collect())
+                let class = classes.map(|classes| classes.of(&name)).unwrap_or_default();
+                parts
+                    .next()
+                    .is_none()
+                    .then_some((name, meta.size, tag, class))
+            }));
+            token = page.page_token;
+            if token.is_none() {
+                return Ok(found);
+            }
+        }
+    }
+
+    /// Whether the object at `key` is in an archive tier, as a `HEAD` of it says; `None` where
+    /// the store holds none.
+    pub async fn in_archive_tier(&self, key: &str) -> io::Result<Option<bool>> {
+        let options = GetOptions {
+            head: true,
+            ..GetOptions::default()
+        };
+        match self.client.get_opts(&self.path_of(key), options).await {
+            Ok(found) => Ok(Some(found.extensions.get::<InArchiveTier>().is_some())),
+            Err(error) if is_missing(&error) => Ok(None),
+            Err(error) => Err(failed(error)),
+        }
     }
 
     /// Every object at any depth under `folder`, by the path segments within it, with its size.

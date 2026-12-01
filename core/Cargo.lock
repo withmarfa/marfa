@@ -2881,6 +2881,7 @@ dependencies = [
  "opentelemetry_sdk",
  "p256",
  "proptest",
+ "quick-xml 0.41.0",
  "rcgen",
  "reqwest",
  "rusqlite",

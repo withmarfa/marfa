@@ -1124,6 +1124,46 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 **Tests:** `compliance/backup-part-reads.test.ts › answers 503 blob_store_unavailable and counts no part damaged where the read answers AccessDenied or SlowDown or does not answer, and backs up once it answers`.
 
+### `instance/backup-part-in-archive`
+
+Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, then the server MUST store that part there again.
+
+**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A temporarily restored object keeps its class and counts as archived, since its copy goes again. An Intelligent-Tiering object is listed in one class whatever its tier.
+
+**Tests:** `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`, `› takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
+
+### `instance/backup-part-in-archive-unread`
+
+Where `object_store_bucket` is set, when the server takes a backup, the server MUST NOT read the bytes of a part that the object store keeps archived under `instance/backup-part-in-archive`.
+
+**Reason:** the listing, or a `HEAD`, already says that no read would answer, and a store bills what is read.
+
+**Tests:** `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`, `› takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
+
+### `instance/backup-part-class-read-at-once`
+
+Where `object_store_bucket` is set, if the object store lists a part in any storage class but `GLACIER`, `DEEP_ARCHIVE` or `INTELLIGENT_TIERING`, or in none, then the server MUST NOT store that part again because of its class.
+
+**Reason:** `STANDARD`, `STANDARD_IA`, `ONEZONE_IA` and `GLACIER_IR` read at once, many S3-compatible stores name no class or their own, and a read of a part that is archived after all answers so (`instance/backup-part-archived`).
+
+**Tests:** `compliance/backup-part-reads.test.ts › takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
+
+### `instance/backup-part-head-fails`
+
+Where `object_store_bucket` is set, if the object store answers the `HEAD` the server makes of a part that a backup it takes names, listed in `INTELLIGENT_TIERING`, with any error but a missing object, or does not answer in time, then the server MUST answer `POST /backups` with `503 blob_store_unavailable`.
+
+**Reason:** the server cannot tell whether that part reads, so it neither claims a backup that restores nor stores the part as damaged.
+
+**Tests:** `compliance/backup-part-reads.test.ts › answers 503 blob_store_unavailable and counts no part damaged where the HEAD of an Intelligent-Tiering part is refused or does not answer, and backs up once it answers`.
+
+### `instance/backup-part-head-damage-none`
+
+Where `object_store_bucket` is set, if the object store answers the `HEAD` the server makes of a part listed in `INTELLIGENT_TIERING` with any error but a missing object, or does not answer in time, then the server MUST NOT count the part as damaged.
+
+**Reason:** the failure is the store's, as in `instance/backup-part-read-damage-none`.
+
+**Tests:** `compliance/backup-part-reads.test.ts › answers 503 blob_store_unavailable and counts no part damaged where the HEAD of an Intelligent-Tiering part is refused or does not answer, and backs up once it answers`.
+
 ### `instance/backup-folder-part-rehashed`
 
 Where `backup_path` is set, when the server takes a backup, the server MUST read and hash the parts in `<backup_path>/backup-parts/<instance id>/` that it last stored or hashed 7 days or more before, oldest first, until their listed sizes reach 536870912 bytes, and always the oldest one, but for a part that backup's clean-up finds no backup names.
@@ -1286,11 +1326,11 @@ Where `backup_interval_seconds` is above 0, while the copy record holds no copy 
 
 ### `instance/backup-health-parts-damaged`
 
-Where `object_store_bucket` or `backup_path` is set, while a part under `<root>/backup-parts/<instance id>/`, where `<root>` is `<object_store_prefix>` or `<backup_path>`, that the server found holding bytes other than those whose SHA-256 its name gives, or in a backup folder that answers could not read, or in an object store whose answer to the read of it is the error code `InvalidObjectState`, is named by a backup it keeps, and the server has neither stored that part again nor found it whole since, the server MUST answer `GET /health` with `backups.status` `failing` and an overall `status` no better than `degraded`.
+Where `object_store_bucket` or `backup_path` is set, while a part under `<root>/backup-parts/<instance id>/`, where `<root>` is `<object_store_prefix>` or `<backup_path>`, that the server found holding bytes other than those whose SHA-256 its name gives, or in a backup folder that answers could not read, or in an object store whose answer to the read of it is the error code `InvalidObjectState`, or that the object store kept archived under `instance/backup-part-in-archive`, is named by a backup it keeps, and the server has neither stored that part again nor found it whole since, the server MUST answer `GET /health` with `backups.status` `failing` and an overall `status` no better than `degraded`.
 
-**Reason:** a restore of a backup that names such a part is refused. The server finds a part damaged when a restore of one of its own backups reads it, and when a backup checks each part a backup it keeps names, as `instance/backup-part-stored-again` and `instance/backup-folder-part-rehashed` say.
+**Reason:** a restore of a backup that names such a part is refused. The server finds a part damaged when a restore of one of its own backups reads it, and when a backup checks each part a backup it keeps names, as `instance/backup-part-stored-again`, `instance/backup-part-in-archive` and `instance/backup-folder-part-rehashed` say. An instance nothing changes in takes no scheduled backup (`instance/backup-unchanged`), so a part archived meanwhile is found by the next backup that runs.
 
-**Tests:** `compliance/backup-parts.test.ts › says in health and attention that a part is damaged once a restore of its own backup finds it altered, until a backup stores the part again`, `› hashes a due folder part only an older backup names while a manifest does not read, and counts a part it cannot read as damaged, storing it again where a backup names it`.
+**Tests:** `compliance/backup-parts.test.ts › says in health and attention that a part is damaged once a restore of its own backup finds it altered, until a backup stores the part again`, `› hashes a due folder part only an older backup names while a manifest does not read, and counts a part it cannot read as damaged, storing it again where a backup names it`, `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`.
 
 ### `instance/backup-health-damaged-count`
 

@@ -45,6 +45,10 @@ pub struct Object {
     metadata: Vec<(String, String)>,
     /// Another for each write, as a store's ETag changes when an object is written again.
     etag: String,
+    /// The class a listing gives it; none where the store names none.
+    class: Option<String>,
+    /// The Intelligent-Tiering archive tier a `HEAD` of it answers.
+    tier: Option<String>,
 }
 
 #[derive(Default)]
@@ -74,6 +78,10 @@ struct Held {
     uploads: HashMap<String, Upload>,
     next_upload: u64,
     writes: u64,
+    /// The most keys one listing answers, where a store pages them smaller than asked.
+    page: Option<usize>,
+    /// Every `HEAD` of the key answers with this status, or never answers.
+    failing_heads: Vec<(String, Option<StatusCode>)>,
 }
 
 impl Held {
@@ -83,6 +91,8 @@ impl Held {
             bytes,
             metadata,
             etag: format!("\"w{}\"", self.writes),
+            class: Some("STANDARD".to_string()),
+            tier: None,
         }
     }
 }
@@ -241,8 +251,9 @@ fn percent_decoded(raw: &str, in_query: bool) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// Every object of `bucket` under `prefix`, in one page, but for those `omitted` leaves out.
-fn listing(held: &mut Held, bucket: &str, prefix: &str) -> Response {
+/// The objects of `bucket` under `prefix` after the key `after` names, as many as one page holds,
+/// but for those `omitted` leaves out.
+fn listing(held: &mut Held, bucket: &str, prefix: &str, after: Option<String>) -> Response {
     let under = format!("{bucket}/{prefix}");
     let left_out = match held.omitted.take() {
         Some((left_out, times)) => {
@@ -260,15 +271,34 @@ fn listing(held: &mut Held, bucket: &str, prefix: &str) -> Response {
         .filter(|(key, _)| left_out.as_ref().is_none_or(|out| !key.starts_with(out)))
         .collect();
     keys.sort_by(|a, b| a.0.cmp(b.0));
+    keys.retain(|(key, _)| after.as_ref().is_none_or(|after| *key > after));
+    let page = held.page.unwrap_or(1000);
+    let next = (keys.len() > page).then(|| keys[page - 1].0.clone());
+    keys.truncate(page);
+    let more = next.map_or_else(
+        || "<IsTruncated>false</IsTruncated>".to_string(),
+        |next| {
+            let token = next.bytes().map(|byte| format!("{byte:02x}")).collect::<String>();
+            format!(
+                "<IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>"
+            )
+        },
+    );
     let contents: String = keys
         .iter()
         .map(|(key, object)| {
             format!(
                 "<Contents><Key>{}</Key><LastModified>2026-11-02T10:00:00.000Z</LastModified>\
-                 <ETag>{}</ETag><Size>{}</Size><StorageClass>STANDARD</StorageClass></Contents>",
+                 <ETag>{}</ETag><Size>{}</Size>{}</Contents>",
                 &key[bucket.len() + 1..],
                 object.etag,
-                object.bytes.len()
+                object.bytes.len(),
+                object
+                    .class
+                    .as_ref()
+                    .map_or_else(String::new, |class| format!(
+                        "<StorageClass>{class}</StorageClass>"
+                    ))
             )
         })
         .collect();
@@ -276,8 +306,8 @@ fn listing(held: &mut Held, bucket: &str, prefix: &str) -> Response {
         .header(header::CONTENT_TYPE, "application/xml")
         .body(Body::from(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>{}</Name>\
-             <Prefix>{prefix}</Prefix><KeyCount>{}</KeyCount><MaxKeys>1000</MaxKeys>\
-             <IsTruncated>false</IsTruncated>{contents}</ListBucketResult>",
+             <Prefix>{prefix}</Prefix><KeyCount>{}</KeyCount><MaxKeys>{page}</MaxKeys>\
+             {more}{contents}</ListBucketResult>",
             bucket.trim_start_matches('/'),
             keys.len()
         )))
@@ -379,7 +409,13 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
     if method == Method::GET
         && let Some(prefix) = listed_prefix(request.uri().query().unwrap_or(""))
     {
-        return listing(&mut held.lock().unwrap(), &key, &prefix);
+        let after = query_value(&query, "continuation-token").and_then(|token| {
+            let bytes = (0..token.len() / 2)
+                .map(|at| u8::from_str_radix(&token[at * 2..at * 2 + 2], 16).ok())
+                .collect::<Option<Vec<u8>>>()?;
+            String::from_utf8(bytes).ok()
+        });
+        return listing(&mut held.lock().unwrap(), &key, &prefix, after);
     }
     match method {
         Method::PUT => {
@@ -426,6 +462,24 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                     )))
                     .unwrap();
             }
+            let failing_head = held
+                .lock()
+                .unwrap()
+                .failing_heads
+                .iter()
+                .find(|(at, _)| *at == key)
+                .cloned();
+            if method == Method::HEAD
+                && let Some((_, status)) = failing_head
+            {
+                let Some(status) = status else {
+                    return std::future::pending().await;
+                };
+                return Response::builder()
+                    .status(status)
+                    .body(Body::empty())
+                    .unwrap();
+            }
             let found = {
                 let held = &mut *held.lock().unwrap();
                 if method == Method::GET
@@ -443,6 +497,8 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                 bytes: object,
                 metadata,
                 etag,
+                tier,
+                ..
             } = object;
             let size = object.len();
             let mut builder = Response::builder()
@@ -452,6 +508,9 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                 if mode != Mode::StripMetadata {
                     builder = builder.header(name, value);
                 }
+            }
+            if let Some(tier) = tier {
+                builder = builder.header("x-amz-archive-status", tier);
             }
             if method == Method::HEAD {
                 if mode == Mode::SwapAfterHead {
@@ -655,6 +714,38 @@ impl FakeS3 {
     /// Leaves every object whose key starts with `prefix` out of the next `times` listings.
     pub fn omit_from_listings(&self, prefix: &str, times: u32) {
         self.held.lock().unwrap().omitted = Some((prefix.to_string(), times));
+    }
+
+    /// Moves the object at `key` to the storage class `class`, or to a listing that names none,
+    /// as a lifecycle rule moves it: under the ETag it has.
+    pub fn set_class(&self, key: &str, class: Option<&str>) {
+        let held = &mut *self.held.lock().unwrap();
+        held.objects.get_mut(key).unwrap().class = class.map(str::to_string);
+    }
+
+    /// Moves the object at `key` to the Intelligent-Tiering archive tier `tier`, or back.
+    pub fn set_tier(&self, key: &str, tier: Option<&str>) {
+        let held = &mut *self.held.lock().unwrap();
+        held.objects.get_mut(key).unwrap().tier = tier.map(str::to_string);
+    }
+
+    /// Pages every listing by `page` keys.
+    pub fn page_listings(&self, page: usize) {
+        self.held.lock().unwrap().page = Some(page);
+    }
+
+    /// Answers every `HEAD` of `key` with `status`, or never answers one where there is none.
+    pub fn fail_heads(&self, key: &str, status: Option<StatusCode>) {
+        self.held
+            .lock()
+            .unwrap()
+            .failing_heads
+            .push((key.to_string(), status));
+    }
+
+    /// Answers every `HEAD` again after `fail_heads`.
+    pub fn answer_heads(&self) {
+        self.held.lock().unwrap().failing_heads.clear();
     }
 
     /// How many requests of `method` reached the object at `key`.

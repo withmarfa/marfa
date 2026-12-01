@@ -25,6 +25,7 @@ use super::archive::{self, MANIFEST, Out, Parted};
 use super::blobs::folder::{self as backup_folder, Area, Folder};
 use super::blobs::restore::{Named, Readable};
 use super::blobs::s3::S3;
+use super::blobs::storage_class::Class;
 use super::blobs::store::{ByteStream, Store};
 use super::blobs::upkeep::{Replicated, object_store_said, replicate_one, said_by_address};
 use super::blobs::{Attached, Blob, Hash, Kept, Retry, Wanted, folder_shortfall, unsettled};
@@ -93,6 +94,7 @@ pub(super) struct Stored {
     size: u64,
     /// The ETag an object store lists it with, or the stamp a backup folder gives it.
     tag: Option<String>,
+    class: Class,
 }
 
 /// What the database records of backups.
@@ -607,13 +609,13 @@ impl Destination {
         )
     }
 
-    /// The files directly in `instance`'s folder of `area`, by name, with each one's size and the
-    /// ETag an object store or the stamp a backup folder lists it with.
+    /// The files directly in `instance`'s folder of `area`, by name, with each one's size, the
+    /// ETag an object store or the stamp a backup folder lists it with, and its class.
     async fn listed(
         &self,
         area: Area,
         instance: &str,
-    ) -> std::io::Result<Vec<(String, u64, Option<String>)>> {
+    ) -> std::io::Result<Vec<(String, u64, Option<String>, Class)>> {
         match self {
             Destination::Bucket(bucket) => {
                 let own = format!("{}/{instance}", area.name());
@@ -624,7 +626,7 @@ impl Destination {
                 let listed = blocking(move || folder.list_in(area, &instance)).await?;
                 Ok(listed
                     .into_iter()
-                    .map(|(name, size, stamp)| (name, size, Some(stamp)))
+                    .map(|(name, size, stamp)| (name, size, Some(stamp), Class::AtOnce))
                     .collect())
             }
         }
@@ -636,7 +638,7 @@ impl Destination {
             .listed(area, instance)
             .await?
             .into_iter()
-            .map(|(name, size, _)| (name, size))
+            .map(|(name, size, ..)| (name, size))
             .collect())
     }
 
@@ -646,10 +648,29 @@ impl Destination {
             .listed(Area::Parts, instance)
             .await?
             .into_iter()
-            .filter_map(|(name, size, tag)| {
-                Some((parts::parse(&name)?.to_string(), Stored { size, tag }))
+            .filter_map(|(name, size, tag, class)| {
+                let sha256 = parts::parse(&name)?.to_string();
+                Some((sha256, Stored { size, tag, class }))
             })
             .collect())
+    }
+
+    /// Whether the store keeps the part `name` of `instance`, listed in `class`, where no read
+    /// answers until it is restored; `None` where it holds none. It waits at most `limit`.
+    async fn archived(
+        &self,
+        instance: &str,
+        name: &str,
+        class: Class,
+        limit: Duration,
+    ) -> std::io::Result<Option<bool>> {
+        match (self, class) {
+            (Destination::Bucket(bucket), Class::Tiered) => {
+                let key = key_of(Area::Parts, instance, name);
+                super::blobs::store::within(limit, bucket.in_archive_tier(&key)).await
+            }
+            _ => Ok(Some(class == Class::Archived)),
+        }
     }
 
     /// Every backup in an instance's folder, as its folder and name, and its size.
