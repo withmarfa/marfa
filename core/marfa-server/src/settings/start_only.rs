@@ -110,7 +110,7 @@ pub const DECLARED: &[Declared] = &[
     ),
     hook(
         "MARFA_TEST_NO_LOCKS",
-        "A folder under which every file and folder the server locks answers as on a file system that takes no locks.",
+        "A folder under which every file and folder the server locks, except an update's lock beside the programs, answers as on a file system that takes no locks.",
     ),
     hook(
         "MARFA_TEST_NETWORK_SHARE",

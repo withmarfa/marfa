@@ -874,8 +874,7 @@ it(
     host = "api.github.com";
     feed.on("connection", counted);
     try {
-      // Set before the stand-in, so no lookup of the name leaves this machine. The name
-      // is judged at the first address and reached at the second.
+      // Set first, so no real lookup is made; `a>b` is judged at a and reached at b.
       await install.server.setFault(
         "resolve:api.github.com=93.184.216.34>127.0.0.1",
       );

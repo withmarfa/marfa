@@ -706,7 +706,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
       const refused = toolError(unlocked.answer);
       expect(refused.code).toBe("conflict");
       expect(refused.message).toContain(unlocked.claim);
-      expect(refused.confirm).toBeUndefined();
+      expect(unlocked.answer.body.confirm).toBeUndefined();
     },
     2 * FRESH_SERVER_TIMEOUT_MS,
   );

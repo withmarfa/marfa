@@ -101,7 +101,7 @@ pub enum ReleaseFeed {
     Public,
     /// A build with test hooks asks nobody until a fault names an address.
     Nowhere,
-    /// The address a fault names, which may be on this machine.
+    /// The address a fault names, which may be on this machine unless it is on a host of GitHub's.
     At(String),
 }
 

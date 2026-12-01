@@ -27,11 +27,6 @@ import {
 } from "../../utils/object-store-proxy.js";
 import { clientsFor, ownObjectStore } from "../../utils/own-blob-server.js";
 
-/**
- * A backup run whose read of a part the object store answers with an error.
- * The server reaches the run's store through a proxy of the fixture's own,
- * which answers that read as the case says and passes every other request on.
- */
 const DAY_MS = 24 * 3_600_000;
 
 interface Arranged {
@@ -56,10 +51,7 @@ afterAll(async () => {
   await proxy?.close();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/**
- * Writes the object again with the same bytes as a multipart upload, which
- * gives it another ETag, so the next backup reads it.
- */
+/** The same bytes as a multipart upload: a new ETag, so the next backup reads them. */
 async function rewritten(key: string, body: Uint8Array): Promise<void> {
   const client = new S3Client({
     region: process.env.MARFA_OBJECT_STORE_REGION!,
@@ -176,8 +168,7 @@ describe("a backup run whose read of a part the object store will not give", () 
       expect(
         failedReads(keys, since).some((p) => p.endsWith(shared.name)),
       ).toBe(true);
-      // The shared part is stored again, and the older one, which this backup
-      // does not name, is not.
+      // This backup does not name the older part.
       expect(run.data.sent_bytes).toBe(shared.size);
       const puts = proxy
         .requests()
@@ -225,8 +216,7 @@ describe("a backup run whose read of a part the object store will not give", () 
         ).not.toContain("parts_damaged");
       }
 
-      // The witness: with the reads answered, the same run completes and finds
-      // both parts whole.
+      // The witness: with the reads answered, the same run completes.
       proxy.pass();
       const run = await ownerOf(server).runBackup();
       expect(run.status, JSON.stringify(run.error)).toBe(200);

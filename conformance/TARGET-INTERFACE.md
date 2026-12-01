@@ -626,10 +626,11 @@ before its control socket listens, so no fault reaches either. `up` and
 `--env MARFA_TEST_NETWORK_SHARE=<folder>`, each an absolute path, to boot the
 target with that folder, and everything under it, as on another file system for
 that boot alone, with the hooks on. Under the first, every lock the target tries
-on a file or folder there fails as on a file system that takes no locks. Under
-the second, the target finds a folder there to be on a network file system,
-`nfs`. Each is refused unless the hooks are on. A fixture uses them for what a
-backup or blob folder on a network share gives, which CI's disks cannot.
+on a file or folder there, except an update's lock beside the programs, fails as
+on a file system that takes no locks. Under the second, the target finds a
+folder there to be on a network file system, `nfs`. Each is refused unless the
+hooks are on. A fixture uses them for what a backup or blob folder on such a
+file system gives, which CI's disks cannot.
 
 ## Faults
 
