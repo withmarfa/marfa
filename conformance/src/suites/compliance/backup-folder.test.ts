@@ -460,6 +460,92 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   }
 
+  /** A server whose backup folder is set through `/config`, so it can be removed again. */
+  async function withFolderSet(
+    label: string,
+    body: (server: FreshServer, root: string, area: string) => Promise<void>,
+  ): Promise<void> {
+    const root = tempFolder(`marfa-${label}-`);
+    const server = await bootFreshServer(label, {
+      MARFA_OBJECT_STORE_BUCKET: "",
+      MARFA_BACKUP_INTERVAL_SECONDS: "0",
+    });
+    try {
+      const area = join(root, "files", await instanceIdOf(server));
+      await named(server, root, area);
+      await body(server, root, area);
+    } finally {
+      await server.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  /** Names `path` as `backup_path` and waits until the stores in use follow. */
+  async function named(
+    server: FreshServer,
+    path: string,
+    area: string,
+  ): Promise<void> {
+    const { operator, local } = clientsFor(server);
+    const set = await local.patchConfig({ backup_path: path });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await waitFor("the stores in use to follow backup_path", async () => {
+      const stores = (await operator.listBlobStores()).data.data;
+      const attached = stores.some(
+        (store) => store.locator === area && store.detached_at === null,
+      );
+      return attached === (path !== "") ? true : undefined;
+    });
+  }
+
+  /** Takes a backup and holds it with a part half written; `taken` answers once released. */
+  async function heldInABackup(server: FreshServer) {
+    await server.setFault("hold:backup:put");
+    const taken = ownerOf(server).runBackup();
+    await server.waitForHold("hold:backup:put");
+    return { taken };
+  }
+
+  async function takenByAnother(area: string): Promise<void> {
+    await expect(lockHeldOn(area)).rejects.toThrow("the lock was not taken");
+  }
+
+  it("keeps another process off its files folder until a backup ends, though backup_path was removed while it was written", async () => {
+    await withFolderSet("backup-removed-held", async (server, root, area) => {
+      // The witness: the server holds the folder before the backup.
+      await takenByAnother(area);
+      const { taken } = await heldInABackup(server);
+      await named(server, "", area);
+      await takenByAnother(area);
+
+      await server.clearFault();
+      const done = await taken;
+      expect(done.status, JSON.stringify(done.error)).toBe(200);
+      expect(
+        readdirSync(join(root, "backups", done.data.backup.instance_id)),
+      ).toContain(done.data.backup.name);
+      const other = await lockHeldOn(area);
+      await other.release();
+    });
+  });
+
+  it("takes its folder into use again when backup_path names it while a backup begun there is still being written", async () => {
+    await withFolderSet("backup-named-again", async (server, root, area) => {
+      const { taken } = await heldInABackup(server);
+      await named(server, "", area);
+      await named(server, root, area);
+      expect((await health(server)).backups.store_error).toBeNull();
+      await takenByAnother(area);
+
+      await server.clearFault();
+      const done = await taken;
+      expect(done.status, JSON.stringify(done.error)).toBe(200);
+      const next = await ownerOf(server).runBackup();
+      expect(next.status, JSON.stringify(next.error)).toBe(200);
+      await takenByAnother(area);
+    });
+  });
+
   function copyIn(root: string, instance: string, hash: string): string {
     const hex = hash.replace(/^sha256:/, "");
     return join(root, "files", instance, hex.slice(0, 4), hex);

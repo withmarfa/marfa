@@ -834,6 +834,22 @@ Where `backup_path` is set, when the server runs a backup, the server MUST first
 
 **Tests:** `compliance/backup-folder.test.ts › leaves no file a listing reads as a backup when a run fails partway or its process ends, and clears what it left at the next run`.
 
+### `instance/backup-folder-lock-until-end`
+
+Where the file system takes file locks, while a backup the server began to write in a backup folder has not ended, the server MUST hold the lock of that folder's `files/<instance id>/`, even once `backup_path` names another folder or none.
+
+**Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The server lets the folder go once the backup ends, whether it was put, failed or was given up.
+
+**Tests:** `compliance/backup-folder.test.ts › keeps another process off its files folder until a backup ends, though backup_path was removed while it was written`.
+
+### `instance/backup-folder-named-again`
+
+If `backup_path` names a folder again while a backup the server began to write there has not ended, then the server MUST take that folder into use.
+
+**Reason:** the lock the backup holds is the server's own, so no other server has the folder open.
+
+**Tests:** `compliance/backup-folder.test.ts › takes its folder into use again when backup_path names it while a backup begun there is still being written`.
+
 ### `instance/backup-folder-not-made`
 
 Where `backup_path` is set, the server MUST NOT create the folder it names.
