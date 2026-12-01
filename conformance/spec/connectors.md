@@ -638,6 +638,14 @@ If a caller sends `POST /connectors/{id}/access-token` naming an ID no connector
 
 **Tests:** `compliance/connector-access-token.test.ts › answers 403 forbidden to the owner, an app, the private socket and another connector's key, 401 to the host's key, 404 to an ID no connector has, and asks the provider nothing for them`.
 
+### `connectors/access-token-plugin-key`
+
+If a registration's own key is one no connector host minted and sends `POST /connectors/{id}/access-token`, then the server MUST answer `404 connector_not_found`.
+
+**Reason:** a plugin's sign-in belongs to the plugin's connector, and only a key a connector host minted for it speaks for the connector.
+
+**Tests:** `compliance/connector-older-registration.test.ts › answers 404 connector_not_found at the access token door, where a registration a host-minted key made answers 409 for want of a sign-in`.
+
 ### `connectors/access-token-revoked-key`
 
 If the key a registration was made under is revoked, then the server MUST answer its `POST /connectors/{id}/access-token` `401 unauthorized` and send the provider nothing.
