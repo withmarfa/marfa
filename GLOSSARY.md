@@ -42,11 +42,11 @@ Write American English. Where Marfa has no rule of its own, the API's names and 
 - **backrefs**: The edges that point at an item, listed by `GET /items/{id}/backrefs` and carried by an item read that asks for them. Never "inbound edges" or "reverse edges".
 - **extension**: A namespaced JSON object of metadata attached to an item by something other than the key that wrote the item, read and written per namespace. Not a blob and not a property.
 - **edge**: A directed relationship from one item to another, named by its **edge type**. `from_id` names its **from item**, the item it points from, and `to_id` its **to item**, the item it points to; together they are its two **ends**. An edge has properties and a version of its own. Never "source" or "target" for an end: a source is what wrote an item.
-- **reverse name**: The name an edge type may declare for its edges read from the to item, such as `child-of` for `parent-of`, used as a frontmatter key. Never "inverse". Not a reverse label.
+- **reverse name**: The name an edge type may declare for its edges read from the to item, such as `child-of` for `parent-of`, used as a frontmatter key and in item writes over MCP. Never "inverse". Not a reverse label.
 - **written from**: The end of an edge type whose file writes its edges in a directory, `from` or `to`, or `none` where no file does (`written_from`).
 - **label**: The heading a type, a field or an edge type shows for itself. An edge type's label heads the from end of its edges, such as `Children` on `parent-of`. Not the `id` and not a reverse name.
 - **plural**: The name of a list of a type's items, such as `People` for `core.entity.person`.
-- **reverse label**: The heading an edge type shows for the to end of its edges, such as `Parent` on `parent-of`. Not a reverse name, which is a frontmatter key.
+- **reverse label**: The heading an edge type shows for the to end of its edges, such as `Parent` on `parent-of`. Not a reverse name, which names the edge where it is written.
 - **excerpt**: A highlight, quote or clip that carries its own text and is taken from one item: the from item of an `excerpt-of` edge to that item. Not a mention.
 - **mention**: A link or embed in an item's text, or a system's own link from one item to another: a `references` edge, and nothing else. A passage taken from an item is an excerpt.
 - **part**: An item out of the bin that is the from item of an edge, to an item out of the bin, whose type's `cascade_on_delete` is `with-hosts`, such as `attached-to` or `comments-on`. The filter term `part eq true` selects parts.
