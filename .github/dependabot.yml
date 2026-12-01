@@ -54,7 +54,7 @@ updates:
     # every open version-update pull request from this entry rather than one
     # per group. A limit of one lets whichever group runs first starve the
     # other for as long as its pull request stays open.
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     labels:
       - "dependencies"
     ignore:
@@ -78,7 +78,7 @@ updates:
   # comment together. `/` covers the workflows only: a composite action under
   # `.github/actions/` is read through the glob. Each directory gets a pull
   # request of its own, so the limit is one per directory
-  # (`ci/dependabot.test.ts`).
+  # (`ci/actions-pinned.test.ts`).
   - package-ecosystem: "github-actions"
     directories:
       - "/"
@@ -96,9 +96,9 @@ updates:
   # entry never reads it. It has its own manifest and lockfile and needs its
   # own entry, and a `pnpm-workspace.yaml` of its own: Dependabot runs `pnpm
   # update -r` here, which without that file works in the root workspace and
-  # changes nothing in this folder (`ci/dependabot.test.ts`). A single group: a
-  # major is a separate pull request, so it can be read on its own and does not
-  # hold up the minor and patch updates.
+  # changes nothing in this folder (`ci/dependabot.test.ts`). Minor and patch
+  # updates share one group, and a major is a pull request of its own. Two can be
+  # open, so that an open major does not hold back the group.
   - package-ecosystem: "npm"
     directory: "/core/bindings/node"
     schedule:
@@ -136,9 +136,22 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
     labels:
       - "dependencies"
+    ignore:
+      # `matchit` is the router `axum` pins at one exact version, and the
+      # server's CORS preflight matches paths with it as `axum` does. It moves
+      # when `axum` does.
+      - dependency-name: "matchit"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # On macOS, `notify` 9 wakes each idle watch twice a second and holds
+      # file descriptors for it.
+      - dependency-name: "notify"
+        update-types:
+          - "version-update:semver-major"
   - package-ecosystem: "cargo"
     directory: "/core/bindings/swift"
     schedule:
@@ -169,4 +182,9 @@ updates:
       - dependency-name: "uniffi"
         update-types:
           - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # `notify` arrives through `marfa-core`; the `/core` entry says why it
+      # stays on 8.
+      - dependency-name: "notify"
+        update-types:
           - "version-update:semver-major"

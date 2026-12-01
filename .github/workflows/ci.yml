@@ -5,6 +5,10 @@ on:
     branches: [main]
   # A draft runs only the quick jobs; marking it ready for review runs the
   # rest, and so does every push after that. `Full CI` is the required check.
+  # A run Dependabot starts on a pull request is held: it skips the gate, so
+  # `Full CI` is never reported and the merge stays blocked. To run CI, push a
+  # commit to its branch, or run `gh pr ready --undo <n> && gh pr ready <n>`.
+  # A rerun stays held.
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -263,7 +267,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       # nextest kills a test past the budget in `core/.config/nextest.toml`.
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -345,7 +349,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       # nextest kills a test past the budget in `core/.config/nextest.toml`.
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -423,7 +427,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       # nextest kills a test past the budget in `core/.config/nextest.toml`.
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -452,7 +456,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20
       - name: Check the dependencies
@@ -1627,7 +1631,7 @@ jobs:
       # sets, so they stay in the tree while it builds, and the writer's own
       # folder is compared with them after.
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -1739,7 +1743,7 @@ jobs:
             exit 1
           fi
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -1780,8 +1784,10 @@ jobs:
   # failed job (a newer push replaced it) skips it, as it always has. Cancelled
   # slow jobs and the failed quick one make it fail, so a cancel cannot leave
   # it green. It waits for every job but `report-failure`, which only reports.
+  # A held run skips it, so `Full CI` is never reported and the merge stays
+  # blocked. GitHub leaves a skipped job's name expression unevaluated.
   gate:
-    name: ${{ github.event.pull_request.draft && 'Draft CI' || 'Full CI' }}
+    name: ${{ github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && 'Held CI' || (github.event.pull_request.draft && 'Draft CI' || 'Full CI') }}
     needs:
       [
         changes,
@@ -1816,7 +1822,7 @@ jobs:
         clients-freshness,
         core,
       ]
-    if: ${{ !cancelled() || contains(needs.*.result, 'failure') }}
+    if: ${{ !(github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') && (!cancelled() || contains(needs.*.result, 'failure')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
