@@ -1947,7 +1947,7 @@ export interface paths {
         put?: never;
         /**
          * Register a connector
-         * @description Registers your key as a connector and returns it. Repeating registration replaces its name, description and `read_only_types` and keeps its ID. A successor key inherits its own source's inbound endpoints and retained deliveries.
+         * @description Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.
          */
         post: operations["registerConnector"];
         delete?: never;
@@ -4792,6 +4792,23 @@ export interface components {
                 };
             };
         };
+        /** @description An error response. */
+        ForbiddenOrPluginInstallRequiredRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "forbidden" | "plugin_install_required";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
         /** @description What a bulk write did with each entry. */
         BulkResponse: {
             counts: components["schemas"]["BulkCounts"] & unknown;
@@ -6361,7 +6378,7 @@ export interface components {
                 };
             };
         };
-        /** @description A connector is a program outside Marfa that registers under an API key of its own, sends heartbeats and reports its runs. */
+        /** @description A connector is a program outside Marfa that runs a plugin's connector, registers under the key its connector host mints, sends heartbeats and reports its runs. */
         Connector: {
             /**
              * @description Unique identifier for the connector.
@@ -35341,7 +35358,10 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description - `forbidden`: your credential is an app's access token, not a key, or local authority. */
+            /**
+             * @description - `forbidden`: your credential is an app's access token, not a key, or local authority.
+             *     - `plugin_install_required`: no connector host minted your key for an installed plugin's connector. Install a plugin with a connector and run it under a connector host.
+             */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -35350,7 +35370,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                    "application/json": components["schemas"]["ForbiddenOrPluginInstallRequiredRefusal"];
                 };
             };
             /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */

@@ -3322,26 +3322,13 @@ marfa update start [OPTIONS]
 
 ## connectors
 
-Programs outside the server that register under a key of their own: registered, heard from, and reporting their runs. A key registers itself; `connectors.manage` sees every registration and may remove one.
+Programs outside the server that run a plugin's connector: heard from, and reporting their runs. The key a connector host mints for the plugin registers it; `connectors.manage` sees every registration and may remove one.
 
 ### marfa connectors
 
 ```text
 marfa connectors [OPTIONS] <COMMAND>
 ```
-
-### marfa connectors register
-
-Register the key this command runs under as a connector, or answer its registration if it has one: the key is the identity.
-
-```text
-marfa connectors register [OPTIONS] --name <NAME>
-```
-
-| Option | Description |
-| --- | --- |
-| `--name <NAME>` | What the connector is called. |
-| `--description <DESCRIPTION>` | What it does. |
 
 ### marfa connectors list
 

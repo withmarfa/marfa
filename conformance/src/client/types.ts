@@ -975,6 +975,8 @@ export interface TestContext {
   trackedWebhooks: TrackedResource[];
   /** Custom item types for cleanup, each with the credential that made it. */
   trackedTypes: TrackedResource[];
+  /** Plugins installed for a connector and the connector hosts that run them, for cleanup. */
+  trackedConnectors?: { plugin: string; host: string }[];
   client: unknown;
   /**
    * The client `cleanup` revokes keys with. Resolved from the environment

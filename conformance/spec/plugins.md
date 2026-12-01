@@ -324,19 +324,11 @@ If `POST /plugins` sends a bundle whose `connector.source` is the source of anot
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a second plugin with the same source, naming the plugin that holds it`.
 
-### `plugins/connector-source-registered`
-
-If `POST /plugins` sends a bundle whose `connector.source` a connector registration has as its source, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.connector_id` naming the registration.
-
-**Reason:** the owner removes the registration with `DELETE /connectors/{id}`, which keeps the source's state and agreements (`connectors/delete-keeps-state`) for the plugin's connector to take up.
-
-**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming its registration, and installs once the registration is gone`.
-
 ### `plugins/connector-source-key`
 
-If `POST /plugins` sends a bundle whose `connector.source` a live key holds as its own source or claims, no connector registration has that source, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.key_id` naming the oldest such key.
+If `POST /plugins` sends a bundle whose `connector.source` a live key holds as its own source or claims, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.key_id` naming the oldest such key.
 
-**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming its registration, and installs once the registration is gone`.
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming the key, and installs once the key is revoked`.
 
 ### `plugins/connector-source-same`
 
@@ -686,7 +678,7 @@ When the server mints a connector's key for its host, the server MUST give the k
 
 When the server mints a connector's key for its host, the server MUST revoke in the same write the key it minted for that connector before.
 
-**Reason:** the source is unique among live keys, and the new key registers itself as `connectors/register-successor` says.
+**Reason:** the source is unique among live keys, and the new key registers as `connectors/register-successor` says.
 
 **Tests:** `compliance/connector-hosts.test.ts › revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned`.
 
@@ -1516,7 +1508,7 @@ When a plugin's connector key reads or writes an item of one of its connector's 
 
 ### `plugins/reach-cascade`
 
-When a plugin's connector key moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
+When a connector key, which is a plugin's connector key or any key that holds a connector registration, moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
 
 **Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. The owner's items do not go with the connector's, whichever door it uses and whatever type they are. The server decides it on the items as they stand in the write that moves them.
 

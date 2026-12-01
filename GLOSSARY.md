@@ -177,7 +177,7 @@ Access is read the same way wherever a person sees it: on the pages where they a
 
 ### Connectors
 
-- **connector**: A program outside the server that has a connector registration, made under a key of its own (`POST /connectors`). A plugin's connector runs on a connector host and registers with the key its host mints for it. Connectors never run inside the server. An app or a script that acts with a key or through OAuth but has no registration is not a connector.
+- **connector**: A program outside the server that runs a plugin's connector and has a connector registration, made under the key its connector host minted for it (`POST /connectors`). Connectors never run inside the server. An app or a script that acts with a key or through OAuth but has no registration is not a connector.
 - **connector host**: One machine that runs connectors, which the owner makes with `POST /connector-hosts` and links once. Its own key reaches only its own doors, where it reads the connectors assigned to it, mints their keys and reports whether it started each one with the operating-system sandbox. Not a connector, and not the machine the server runs on.
 - **one-time link**: The link that gives a connector host its key: the instance's sign-in address, `/connect#` and a code that redeems once, within 15 minutes, at `POST /connector-hosts/redeem`. The server keeps only a digest of the code.
 - **hold**: The lock one process of a connector takes on its registration, under a name the process chose, and renews before it expires (`hold_expires_at`). As a verb, _hold_ stays ordinary English.

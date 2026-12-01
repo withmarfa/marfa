@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+#[allow(dead_code)]
+mod hosted_key;
+
 const ORIGIN: &str = "http://127.0.0.1:8600";
 const PROCESS: &str = "worker";
 
@@ -91,13 +94,10 @@ impl Instance {
 
     /// A registered connector that holds, has a run, a state and an agreement.
     async fn connector(&self) -> Connector {
-        let key = json!({
-            "label": "feed", "source": "feed", "permissions": [],
-            "type_permissions": { "*": "write" },
-        });
-        let minted = self.local(Method::POST, "/keys", Some(key)).await;
-        assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
-        let token = minted.body["key"].as_str().unwrap().to_string();
+        let changes = json!({ "type_permissions": { "*": "write" } });
+        let token = hosted_key::mint(&self.public, &self.control, "feed", changes)
+            .await
+            .key;
         let item = self.note(&token).await;
         let mut connector = Connector {
             id: String::new(),
@@ -368,12 +368,10 @@ async fn a_read_only_generation_that_is_not_an_integer_cannot_be_stored_and_an_a
         .unwrap();
     assert_eq!(kept, 7);
 
-    let key = json!({ "label": "other", "source": "other", "permissions": [] });
-    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
-    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
+    let minted = hosted_key::mint(&instance.public, &instance.control, "other", json!({})).await;
     let other = Connector {
         id: String::new(),
-        token: minted.body["key"].as_str().unwrap().to_string(),
+        token: minted.key,
         item: String::new(),
     };
     let registered = instance
@@ -511,4 +509,42 @@ async fn an_owner_session_cookie_reaches_no_connector_door_and_the_private_socke
         .call(&connector, Method::GET, "/connectors/{id}", None)
         .await;
     assert_eq!(witness.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_key_no_connector_host_minted_is_refused_a_registration_and_one_a_host_minted_registers()
+{
+    let instance = Instance::start().await;
+    let key = json!({ "label": "plain", "source": "plain", "permissions": [] });
+    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
+    let plain = Connector {
+        id: String::new(),
+        token: minted.body["key"].as_str().unwrap().to_string(),
+        item: String::new(),
+    };
+    let name = json!({ "name": "plain" });
+    let refused = instance
+        .call_bare(&plain, Method::POST, "/connectors", name.clone())
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(refused.body["error"]["code"], "plugin_install_required");
+    let listed = instance.local(Method::GET, "/connectors", None).await;
+    assert_eq!(listed.body["data"], json!([]), "{}", listed.body);
+
+    let hosted = hosted_key::mint(&instance.public, &instance.control, "hosted", json!({})).await;
+    let hosted = Connector {
+        id: String::new(),
+        token: hosted.key,
+        item: String::new(),
+    };
+    let first = instance
+        .call_bare(&hosted, Method::POST, "/connectors", name.clone())
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let again = instance
+        .call_bare(&hosted, Method::POST, "/connectors", name)
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["id"], first.body["id"]);
 }

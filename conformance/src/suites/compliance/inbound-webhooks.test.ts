@@ -16,6 +16,7 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { connectorFor, connectorOn } from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import {
@@ -53,12 +54,10 @@ interface Connector {
 
 /** A registration of its own: one per key, so one key per connector. */
 async function connector(label: string): Promise<Connector> {
-  const own = await createSecondClient(ctx, label);
-  const registered = await own.registerConnector({
-    name: `${ctx.runId} ${label}`,
+  const own = await connectorFor(ctx, label, {
+    register: { name: `${ctx.runId} ${label}` },
   });
-  expect(registered.status).toBe(201);
-  return { client: own, id: registered.data.id };
+  return { client: own.client, id: own.id };
 }
 
 async function endpoint(
@@ -319,23 +318,13 @@ describe("endpoints", () => {
       label: string,
       expiresAt?: string,
     ): Promise<{ keyId: string; own: MarfaClient; id: string }> => {
-      const minted = await client.createKey({
-        label: `${ctx.runId} ${label}`,
-        source: `${ctx.source}-${label}`,
-        default_tier: "library",
-        ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+      const minted = await connectorFor(ctx, label, {
+        register: { name: `${ctx.runId} ${label}` },
+        keyChanges: expiresAt === undefined ? {} : { expires_at: expiresAt },
       });
-      expect(minted.status).toBe(201);
-      const own = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
-      const registered = await own.registerConnector({
-        name: `${ctx.runId} ${label}`,
-      });
-      expect(registered.status).toBe(201);
       // The witness: while the key is live, the manager makes an endpoint.
-      expect(
-        (await manager.createInboundEndpoint(registered.data.id)).status,
-      ).toBe(201);
-      return { keyId: minted.data.id, own, id: registered.data.id };
+      expect((await manager.createInboundEndpoint(minted.id)).status).toBe(201);
+      return { keyId: minted.keyId, own: minted.client, id: minted.id };
     };
 
     const revoked = await registration("endpoint-key-revoked");
@@ -677,23 +666,11 @@ describe("the receiving door on an instance that names its limits", () => {
     target = server,
   ): Promise<Connector> {
     if (target === undefined) throw new Error("no server");
-    const minter = new MarfaClient({
-      baseUrl: target.apiUrl,
-      apiKey: target.workingKey,
-    });
-    const minted = await minter.createKey({
-      label,
+    const own = await connectorOn(target, label, {
+      register: { name: label },
       source: `inbound-limits-${label}`,
-      default_tier: "library",
     });
-    expect(minted.status).toBe(201);
-    const own = new MarfaClient({
-      baseUrl: target.apiUrl,
-      apiKey: minted.data.key,
-    });
-    const registered = await own.registerConnector({ name: label });
-    expect(registered.status).toBe(201);
-    return { client: own, id: registered.data.id };
+    return { client: own.client, id: own.id };
   }
 
   it("refuses while the backlog is full, and takes again once it drains", async () => {
@@ -1291,26 +1268,19 @@ describe("an address whose key has expired", () => {
     });
     const registered: { keyId: string; path: string }[] = [];
     for (const label of ["expiring", "revoked"]) {
-      const minted = await minter.createKey({
-        label,
+      const minted = await connectorOn(server!, label, {
+        register: { name: label },
         source: `inbound-key-${label}`,
-        default_tier: "library",
-        ...(label === "expiring"
-          ? { expires_at: new Date(clock.now() + HOUR_MS).toISOString() }
-          : {}),
+        keyChanges:
+          label === "expiring"
+            ? { expires_at: new Date(clock.now() + HOUR_MS).toISOString() }
+            : {},
       });
-      expect(minted.status).toBe(201);
-      const own = new MarfaClient({
-        baseUrl: server!.apiUrl,
-        apiKey: minted.data.key,
-      });
-      const connection = await own.registerConnector({ name: label });
-      expect(connection.status).toBe(201);
-      const made = await own.createInboundEndpoint(connection.data.id);
+      const made = await minted.client.createInboundEndpoint(minted.id);
       expect(made.status).toBe(201);
       // The witness that each address answers while its key is good.
       idOf(await send(server!.apiUrl, made.data.path, "live"));
-      registered.push({ keyId: minted.data.id, path: made.data.path });
+      registered.push({ keyId: minted.keyId, path: made.data.path });
     }
     const [expiring, revoked] = registered;
     if (expiring === undefined || revoked === undefined) {
@@ -1350,19 +1320,11 @@ describe("retained inbound capacity", () => {
     await server?.stop();
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
   async function own(label: string): Promise<Connector> {
-    const key = await minter.createKey({
-      label,
+    const held = await connectorOn(server!, label, {
+      register: { name: label },
       source: label,
-      default_tier: "library",
     });
-    expect(key.status).toBe(201);
-    const client = new MarfaClient({
-      baseUrl: server!.apiUrl,
-      apiKey: key.data.key,
-    });
-    const registration = await client.registerConnector({ name: label });
-    expect(registration.status).toBe(201);
-    return { client, id: registration.data.id };
+    return { client: held.client, id: held.id };
   }
   it("bounds handled zero-body receipts across live and retired endpoints of a registration", async () => {
     const owner = await own("retained-rows");

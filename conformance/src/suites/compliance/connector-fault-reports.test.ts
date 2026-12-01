@@ -5,6 +5,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   COLLECTOR_BUDGET_MS,
@@ -38,20 +39,8 @@ afterAll(async () => {
 
 /** A key registered as a connector under `name`. */
 async function connector(name: string): Promise<{ id: string; key: string }> {
-  const minted = await controlRequest(server.controlSocket, "/keys", {
-    method: "POST",
-    body: {
-      label: "connector",
-      source: `connector-${randomUUID()}`,
-      type_permissions: { "core.note": "read" },
-    },
-  });
-  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
-  const key = (minted.body as { key: string }).key;
-  const registered = await call(key, "/connectors", "POST", { name });
-  expect(registered.status).toBe(201);
-  const { id } = (await registered.json()) as { id: string };
-  return { id, key };
+  const made = await connectorOn(server, name);
+  return { id: made.id, key: made.key };
 }
 
 function call(

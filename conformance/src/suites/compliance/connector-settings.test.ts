@@ -670,10 +670,10 @@ describe("the connector's own settings", () => {
     expect(unknown.status).toBe(404);
     expect(unknown.error?.error.code).toBe("connector_not_found");
 
-    // A registration no plugin's connector made reads no plugin's settings.
+    // A key no plugin's connector made registers nothing, and reads no registration's settings.
     const local = ownerOf(origin);
     const alone = await local.createKey({
-      label: "a connector of its own",
+      label: "a key of its own",
       source: `alone-${fresh()}`,
       permissions: [],
     });
@@ -683,10 +683,14 @@ describe("the connector's own settings", () => {
       apiKey: alone.data.key!,
     });
     const registered = await standalone.registerConnector({ name: "Alone" });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const none = await standalone.readOwnConnectorSettings(registered.data.id);
-    expect(none.status).toBe(404);
-    expect(none.error?.error.code).toBe("connector_not_found");
+    expect(registered.status).toBe(403);
+    expect(registered.error?.error.code).toBe("plugin_install_required");
+    const none = await standalone.readOwnConnectorSettings(
+      connector.registration,
+    );
+    expect(none.status).toBe(403);
+    expect(none.error?.error.code).toBe("forbidden");
+    expect(JSON.stringify(none)).not.toContain(secret);
 
     // A fresh mint revokes the old key; the new one registers and reads.
     const next = await connectorKey(origin, host, name);

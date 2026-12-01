@@ -5,7 +5,6 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import {
   cleanup,
-  createSecondClient,
   createTestContext,
   getOwnerClient,
   trackEdge,
@@ -13,6 +12,7 @@ import {
   trackKey,
   trackType,
 } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import {
   approvedAppToken,
@@ -1086,12 +1086,8 @@ describe("a query key no door declares", () => {
     }
 
     // A sender's query string belongs to the sender: it is recorded, not read.
-    const owner = await createSecondClient(ctx, "inbound-query");
-    const registered = await owner.registerConnector({
-      name: `${ctx.runId} inbound query`,
-    });
-    expect(registered.status).toBe(201);
-    const endpoint = await owner.createInboundEndpoint(registered.data.id);
+    const owner = await connectorFor(ctx, "inbound-query");
+    const endpoint = await owner.client.createInboundEndpoint(owner.id);
     expect(endpoint.status).toBe(201);
     const sent = await fetch(`${apiUrl}${endpoint.data.path}?${STRAY}=1`, {
       method: "POST",

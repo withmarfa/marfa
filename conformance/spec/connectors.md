@@ -1,18 +1,34 @@
 # Connectors
 
-A connector is a program outside the server that has a connector registration: it registers under a key of its own, heartbeats, reports its runs, holds its registration so that one process at a time replaces its state or writes its agreements, and keeps what it needs to resume on the instance. The connector's own key is the key its registration was made under. An app or a script that acts with a key or through OAuth but has no registration is not a connector. A plugin's connector runs on a connector host and registers with the key its host mints for it, as `plugins.md` says.
+A connector is a program outside the server that has a connector registration: it registers under the key a connector host minted for an installed plugin's connector, heartbeats, reports its runs, holds its registration so that one process at a time replaces its state or writes its agreements, and keeps what it needs to resume on the instance. The connector's own key is the key its registration was made under. An app or a script that acts with a key or through OAuth but has no registration is not a connector. A plugin's connector runs on a connector host, which mints that key, as `plugins.md` says.
 
 The source-owned inbound endpoints a current registration exposes are `inbound-webhooks.md`'s. The error envelope and the codes are `errors.md`'s, and the settings named here are `instance.md`'s.
 
 ## Registering
 
-A registration belongs to one key, and a key holds one. Local authority and app tokens register nothing, and an owner's browser session reaches no door this chapter states.
+A registration belongs to one key, and a key holds one. Only the key a connector host minted for an installed plugin's connector registers. Local authority and app tokens register nothing, and an owner's browser session reaches no door this chapter states. `POST /connectors` judges the credential, the body, then whether a connector host minted the key.
 
 ### `connectors/register-created`
 
-When a working key that has no registration sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run`, `hold_expires_at` and `host_sandbox` as `plugins/host-sandbox-current` gives it.
+When the key a connector host minted for an installed plugin's connector, holding no registration, sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run`, `hold_expires_at` and `host_sandbox` as `plugins/host-sandbox-current` gives it.
 
 **Tests:** `compliance/connectors.test.ts › registers the key as a connector and lists it`.
+
+### `connectors/register-plugin-only`
+
+If a working key that no connector host minted for an installed plugin's connector sends `POST /connectors`, then the server MUST answer `403 plugin_install_required`.
+
+**Reason:** a connector is a plugin's connector, which the owner installs and assigns to a connector host, so a key made by hand has no plugin to register for. The server decides it on the key's standing in the write that registers, so a host's later mint, a removed plugin or a removed host leaves no key that registers.
+
+**Tests:** `compliance/connector-codes.test.ts › refuses a working key no connector host minted, and registers it once a host mints its plugin's key`.
+
+### `connectors/register-plugin-only-hint`
+
+When the server answers `403 plugin_install_required`, the server MUST say in the message that a connector registers only through a plugin install and a connector host.
+
+**Reason:** the connector's author reads the message, and it says how to fix the call.
+
+**Tests:** `compliance/connector-codes.test.ts › refuses a working key no connector host minted, and registers it once a host mints its plugin's key`.
 
 ### `connectors/register-key-and-source`
 
@@ -82,19 +98,19 @@ If the server refuses `POST /connectors`, then the server MUST NOT record a `con
 
 ### `connectors/register-repeat`
 
-When a key that already has a registration sends `POST /connectors`, the server MUST answer `200` with the `id` of that registration.
+When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST answer `200` with the `id` of that registration.
 
 **Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
 
 ### `connectors/register-repeat-sets`
 
-When a key that already has a registration sends `POST /connectors` with a `name` and a `description`, the server MUST replace the registration's name and description with them.
+When the key a connector host minted, holding a registration, sends `POST /connectors` with a `name` and a `description`, the server MUST replace the registration's name and description with them.
 
 **Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
 
 ### `connectors/register-repeat-no-description`
 
-When a key that already has a registration sends `POST /connectors` with no `description`, the server MUST clear the registration's description.
+When the key a connector host minted, holding a registration, sends `POST /connectors` with no `description`, the server MUST clear the registration's description.
 
 **Reason:** a repeat is the new registration in full, so an omitted description is not kept from the old one.
 
@@ -128,13 +144,13 @@ If `POST /connectors` names more than 1,000 entries in `read_only_types`, then t
 
 ### `connectors/read-only-types-repeat`
 
-When a key that already has a registration sends `POST /connectors` with `read_only_types`, the server MUST replace the registration's `read_only_types` with them.
+When the key a connector host minted, holding a registration, sends `POST /connectors` with `read_only_types`, the server MUST replace the registration's `read_only_types` with them.
 
 **Tests:** `compliance/connector-read-only.test.ts › stores the declared types, replaces them on a repeat and clears them when left out`.
 
 ### `connectors/read-only-types-cleared`
 
-When a key that already has a registration sends `POST /connectors` with no `read_only_types`, the server MUST answer the registration's `read_only_types` as `[]`.
+When the key a connector host minted, holding a registration, sends `POST /connectors` with no `read_only_types`, the server MUST answer the registration's `read_only_types` as `[]`.
 
 **Reason:** a repeat is the new registration in full, so a connector that stops holding a type read only says so by leaving it out.
 
@@ -142,13 +158,13 @@ When a key that already has a registration sends `POST /connectors` with no `rea
 
 ### `connectors/register-repeat-registered-at`
 
-When a key that already has a registration sends `POST /connectors`, the server MUST keep the registration's `registered_at`.
+When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST keep the registration's `registered_at`.
 
 **Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
 
 ### `connectors/register-repeat-updated-at`
 
-When a key that already has a registration sends `POST /connectors`, the server MUST set the registration's `updated_at` to the time on its own clock at the write.
+When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST set the registration's `updated_at` to the time on its own clock at the write.
 
 **Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `› stamps a repeat registration's updated_at with the server's clock at the write`.
 
@@ -166,7 +182,7 @@ When a key registers, whether it is the first time or a repeat, the server MUST 
 
 ### `connectors/register-successor`
 
-When a key minted under the source of a revoked key sends `POST /connectors`, the server MUST register it as a registration of its own, with an `id` and a `key_id` the revoked key's registration does not carry.
+When the key a connector host minted for a plugin's connector after the host revoked its earlier key sends `POST /connectors`, the server MUST register it as a registration of its own, with an `id` and a `key_id` the revoked key's registration does not carry.
 
 **Reason:** a source is unique among live keys only, and a registration belongs to its key, so a successor does not take the revoked key's registration over.
 
@@ -1407,6 +1423,14 @@ If local authority sends `POST /connectors` with a body the operation would refu
 If an app's access token sends `POST /connectors` with a body the operation would refuse, then the server MUST answer `403 forbidden`.
 
 **Tests:** `compliance/connector-session-token.test.ts › refuses an app's access token 403 before it reads the registration body`.
+
+### `connectors/order-body-before-plugin-only`
+
+If a working key that no connector host minted for an installed plugin's connector sends `POST /connectors` with a body the operation would refuse, then the server MUST answer `400`.
+
+**Reason:** the server judges the body before it asks whether a connector host minted the key, so `validation_error` and `missing_required_field` come before `plugin_install_required`.
+
+**Tests:** `compliance/connector-check-order.test.ts › answers a registration body it would refuse 400 before the 403 of a key no connector host minted`.
 
 ### `connectors/order-body-before-registration`
 

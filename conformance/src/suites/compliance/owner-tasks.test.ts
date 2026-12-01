@@ -8,6 +8,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
@@ -678,11 +679,19 @@ async function made(key: string, title: string, type = "core.note") {
   return (answer.body.item as { id: string }).id;
 }
 
-/** A connector the key registers, by its name. */
-async function registered(key: string, name: string): Promise<string> {
-  const answer = await call(key, "POST", "/connectors", { name });
-  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
-  return answer.body.id as string;
+/**
+ * A connector whose key also holds `connectors.manage`, which registers under
+ * the label or, with `register` false, not yet.
+ */
+async function connectorKey(
+  label: string,
+  register: false | undefined = undefined,
+): Promise<{ key: string; id: string }> {
+  const held = await connectorOn(server, label, {
+    register,
+    keyChanges: { permissions: ["connectors.manage"] },
+  });
+  return { key: held.key, id: held.id };
 }
 
 describe("the owner tasks at /mcp/admin", () => {
@@ -1111,8 +1120,8 @@ describe("the owner tasks at /mcp/admin", () => {
   });
 
   it("lists a connector with its runs and makes an endpoint for it, refusing as the API does", async () => {
-    const owner = await mint({ permissions: ["connectors.manage"] });
-    const id = await registered(owner.key, "Read through a tool");
+    const owner = await connectorKey("Read through a tool");
+    const id = owner.id;
     const reported = await call(owner.key, "POST", `/connectors/${id}/runs`, {
       outcome: "succeeded",
       started_at: "2026-01-01T00:00:00.000Z",
@@ -1171,8 +1180,8 @@ describe("the owner tasks at /mcp/admin", () => {
   });
 
   it("pages a connector's runs that do not fit one answer, each page continuing where the last stopped", async () => {
-    const owner = await mint({ permissions: ["connectors.manage"] });
-    const id = await registered(owner.key, "Runs paged through a tool");
+    const owner = await connectorKey("Runs paged through a tool");
+    const id = owner.id;
     const count = 24;
     for (let index = 0; index < count; index += 1) {
       const minute = String(index).padStart(2, "0");
@@ -1213,7 +1222,7 @@ describe("the owner tasks at /mcp/admin", () => {
   });
 
   it("answers a connector's metadata with its first page of runs only, so every page of a connector with many declared types stays within the budget", async () => {
-    const owner = await mint({ permissions: ["connectors.manage"] });
+    const owner = await connectorKey("Many declared types", false);
     const declared = Array.from(
       { length: 900 },
       (_, n) => `acme.declared.${"t".repeat(38)}${String(n).padStart(4, "0")}`,
@@ -1282,8 +1291,8 @@ describe("the owner tasks at /mcp/admin", () => {
     expect(seen).toEqual(expected);
     for (const size of sizes) expect(size).toBeLessThanOrEqual(40_000);
     // The witness: a connector that declares few types answers them all.
-    const other = await mint({ permissions: ["connectors.manage"] });
-    const small = await registered(other.key, "Few declared types");
+    const other = await connectorKey("Few declared types");
+    const small = other.id;
     const read = toolResult(
       await callTool(await admin(other.key), "marfa_connectors", { id: small }),
     ) as { connector: Record<string, unknown> };

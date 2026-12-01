@@ -3611,6 +3611,42 @@
         ],
         "description": "An error response."
       },
+      "ForbiddenOrPluginInstallRequiredRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "forbidden",
+                  "plugin_install_required"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "BulkResponse": {
         "type": "object",
         "properties": {
@@ -7464,7 +7500,7 @@
           "hold_expires_at",
           "host_sandbox"
         ],
-        "description": "A connector is a program outside Marfa that registers under an API key of its own, sends heartbeats and reports its runs."
+        "description": "A connector is a program outside Marfa that runs a plugin's connector, registers under the key its connector host mints, sends heartbeats and reports its runs."
       },
       "ConnectorRun": {
         "type": "object",
@@ -59265,7 +59301,7 @@
           "Connectors"
         ],
         "summary": "Register a connector",
-        "description": "Registers your key as a connector and returns it. Repeating registration replaces its name, description and `read_only_types` and keeps its ID. A successor key inherits its own source's inbound endpoints and retained deliveries.",
+        "description": "Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.",
         "security": [
           {
             "bearerAuth": []
@@ -59421,11 +59457,11 @@
             }
           },
           "403": {
-            "description": "- `forbidden`: your credential is an app's access token, not a key, or local authority.",
+            "description": "- `forbidden`: your credential is an app's access token, not a key, or local authority.\n- `plugin_install_required`: no connector host minted your key for an installed plugin's connector. Install a plugin with a connector and run it under a connector host.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                  "$ref": "#/components/schemas/ForbiddenOrPluginInstallRequiredRefusal"
                 }
               }
             },

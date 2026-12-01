@@ -12,14 +12,29 @@ import {
 import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import {
+  connectorFor,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
 let other: MarfaClient;
+let connector: RegisteredConnector;
+let reader: MarfaClient;
 
 beforeAll(async () => {
-  ({ ctx, client } = await createTestContext("compliance", "connectors"));
-  other = await createSecondClient(ctx, "other-connector");
+  ({ ctx, client: reader } = await createTestContext(
+    "compliance",
+    "connectors",
+  ));
+  connector = await connectorFor(ctx, "connector", {
+    register: false,
+    keyChanges: { type_permissions: { "*": "write" } },
+  });
+  client = connector.client;
+  other = (await connectorFor(ctx, "other-connector", { register: false }))
+    .client;
 });
 
 beforeEach(async () => {
@@ -117,8 +132,8 @@ describe("registration", () => {
     expect(created.data.description).toBe(
       "reads a mailbox on a person's behalf",
     );
-    expect(created.data.key_id).toBe(ctx.trackedKeys[0]);
-    expect(created.data.source).toBe(ctx.source);
+    expect(created.data.key_id).toBe(connector.keyId);
+    expect(created.data.source).toBe(connector.source);
     expect(created.data.registered_at).toMatch(ISO);
     expect(created.data.updated_at).toBe(created.data.registered_at);
     expect(created.data.last_heartbeat_at).toBeNull();
@@ -148,7 +163,9 @@ describe("registration", () => {
 
   it("refuses to register local authority", async () => {
     // The witness: the same door registers a working key.
-    const witness = await createSecondClient(ctx, "register-witness");
+    const witness = (
+      await connectorFor(ctx, "register-witness", { register: false })
+    ).client;
     const mine = await witness.registerConnector({
       name: `${ctx.runId} witness`,
     });
@@ -310,7 +327,7 @@ describe("registration", () => {
     }
     const listed = await client.listConnectors();
     expect(listed.data.data.map((row) => row.key_id)).not.toContain(
-      ctx.trackedKeys[0],
+      connector.keyId,
     );
   });
 
@@ -332,7 +349,7 @@ describe("registration", () => {
       Date.parse(first.data.updated_at),
     );
     const mine = (await client.listConnectors()).data.data.filter(
-      (row) => row.key_id === ctx.trackedKeys[0],
+      (row) => row.key_id === connector.keyId,
     );
     expect(mine).toHaveLength(1);
     expect((await client.deleteConnector(first.data.id)).status).toBe(200);
@@ -551,7 +568,9 @@ describe("registration", () => {
   });
 
   it("keeps a registration whose key was revoked, until the manager removes it", async () => {
-    const shortLived = await createSecondClient(ctx, "short-lived");
+    const shortLived = (
+      await connectorFor(ctx, "short-lived", { register: false })
+    ).client;
     const mine = await shortLived.registerConnector({
       name: `${ctx.runId} short-lived reader`,
     });
@@ -1066,7 +1085,7 @@ describe("heartbeats and runs", () => {
     });
     expect(run.status).toBe(201);
     expect((await client.deleteConnector(mine.data.id)).status).toBe(200);
-    const rows = await client.listAudit({ resource_id: mine.data.id });
+    const rows = await reader.listAudit({ resource_id: mine.data.id });
     expect(rows.status).toBe(200);
     const written = rows.data.data.map((row) => [
       row.action,

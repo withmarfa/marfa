@@ -116,6 +116,9 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
             .key()
             .ok_or_else(|| Refusal::internal("a registering caller holds no key"))?;
         let tx = unit.tx();
+        if super::connector_hosts::record_of_key(tx, &key.id)?.is_none() {
+            return Err(Refusal::plugin_install_required());
+        }
         let description = request.description.as_deref();
         let (id, created) = match store::by_key(tx, &key.id)? {
             Some(standing) => {

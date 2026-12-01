@@ -10,10 +10,10 @@ import {
 import { codeOf, openBody } from "../../utils/inbound-sender.js";
 import {
   cleanup,
-  createSecondClient,
   createTestContext,
   getManagementClient,
 } from "../../utils/setup.js";
+import { connectorFor, connectorOn } from "../../utils/registered-connector.js";
 
 /**
  * Requests that arrive together, held to the outcomes every ordering of them
@@ -40,18 +40,18 @@ const ROUNDS = 3;
 async function registered(
   label: string,
 ): Promise<{ client: MarfaClient; id: string }> {
-  const client = await createSecondClient(ctx, label);
-  const made = await client.registerConnector({
-    name: `${ctx.runId} ${label}`,
-  });
-  expect(made.status).toBe(201);
-  return { client, id: made.data.id };
+  const held = await connectorFor(ctx, label);
+  return { client: held.client, id: held.id };
 }
 
 describe("registrations and holds taken together", () => {
   it("answers one 201 and one 200, with one id, when a key registers twice at once", async () => {
     for (let round = 0; round < ROUNDS; round++) {
-      const own = await createSecondClient(ctx, `register-${String(round)}`);
+      const own = (
+        await connectorFor(ctx, `register-${String(round)}`, {
+          register: false,
+        })
+      ).client;
       const names = [`${ctx.runId} first`, `${ctx.runId} second`];
       const answers = await Promise.all(
         names.map((name) => own.registerConnector({ name })),
@@ -134,17 +134,12 @@ describe("registrations and holds taken together", () => {
 
 describe("receipts that complete together on an instance that caps its backlog", () => {
   let server: FreshServer;
-  let minter: MarfaClient;
   let serial = 0;
 
   beforeAll(async () => {
     server = await bootFreshServer("inbound-race", {
       MARFA_INBOUND_BACKLOG_DELIVERIES: "2",
       MARFA_INBOUND_BACKLOG_BYTES: "4",
-    });
-    minter = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: server.workingKey,
     });
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -159,21 +154,14 @@ describe("receipts that complete together on an instance that caps its backlog",
   }> {
     serial += 1;
     const label = `race-${String(serial)}`;
-    const minted = await minter.createKey({
-      label,
-      source: label,
-      default_tier: "library",
-    });
-    expect(minted.status).toBe(201);
-    const client = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: minted.data.key,
-    });
-    const registration = await client.registerConnector({ name: label });
-    expect(registration.status).toBe(201);
-    const made = await client.createInboundEndpoint(registration.data.id);
+    const connector = await connectorOn(server, label);
+    const made = await connector.client.createInboundEndpoint(connector.id);
     expect(made.status).toBe(201);
-    return { client, id: registration.data.id, path: made.data.path };
+    return {
+      client: connector.client,
+      id: connector.id,
+      path: made.data.path,
+    };
   }
 
   /** `count` bodies of `size` bytes, each begun and then all finished at

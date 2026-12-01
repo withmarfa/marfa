@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import type { InboundDeliveryRow } from "../../client/types.js";
 import {
@@ -90,24 +91,14 @@ interface World {
 async function world(duplicateHeader?: string): Promise<World> {
   serial += 1;
   const label = `retention-${String(serial)}`;
-  const minted = await minter().createKey({
-    label,
-    source: label,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  const current = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await current.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
+  const connector = await connectorOn(server, label);
+  const current = connector.client;
   const made = await current.createInboundEndpoint(
-    registered.data.id,
+    connector.id,
     duplicateHeader === undefined ? {} : { duplicate_header: duplicateHeader },
   );
   expect(made.status).toBe(201);
-  const id = registered.data.id;
+  const id = connector.id;
   const bodies = new Map<string, string>();
   const everything = async (): Promise<InboundDeliveryRow[]> => {
     const found: InboundDeliveryRow[] = [];

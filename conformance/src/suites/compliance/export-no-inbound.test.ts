@@ -11,11 +11,11 @@ import {
 } from "../../utils/archive.js";
 import {
   cleanup,
-  createSecondClient,
   createTestContext,
   getOwnerClient,
   trackKey,
 } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 
 /**
  * What an archive leaves out of a connector's inbound side: the endpoint, its
@@ -38,12 +38,9 @@ afterAll(async () => {
 
 describe("an archive of a source whose connector holds an inbound endpoint", () => {
   it("carries the connector's state and none of its endpoint, address or deliveries", async () => {
-    const owner: MarfaClient = await createSecondClient(ctx, "inbound");
-    const registered = await owner.registerConnector({
-      name: `${ctx.runId} inbound`,
-    });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const { id, source } = registered.data;
+    const connector = await connectorFor(ctx, "inbound");
+    const owner: MarfaClient = connector.client;
+    const { id, source } = connector;
 
     const process = "export-no-inbound";
     expect((await owner.takeConnectorHold(id, process)).status).toBe(200);

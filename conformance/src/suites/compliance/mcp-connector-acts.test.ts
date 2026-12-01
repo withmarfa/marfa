@@ -10,6 +10,10 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
+  connectorOn,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
+import {
   callTool,
   connectMcp,
   toolError,
@@ -78,27 +82,36 @@ interface Connector {
   id: string;
   source: string;
   keyId: string;
+  held: RegisteredConnector;
 }
 
-/** A registration under a key of its own; a second key on the same source takes the source over. */
-async function connector(
-  label: string,
-  source = `mcp-connector-source-${label}-${randomUUID()}`,
-): Promise<Connector> {
-  const key = await mint(label, source, {
-    default_tier: "library",
-    type_permissions: { "core.note": "read" },
+/** A registration under the key a connector host minted for a plugin of its own. */
+async function connector(label: string): Promise<Connector> {
+  const held = await connectorOn(server, label, {
+    register: { name: label },
+    keyChanges: { type_permissions: { "core.note": "read" } },
   });
-  const client = new MarfaClient({ baseUrl: server.apiUrl, apiKey: key.key });
-  const registered = await client.registerConnector({ name: label });
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-  return { client, id: registered.data.id, source, keyId: key.id };
+  return {
+    client: held.client,
+    id: held.id,
+    source: held.source,
+    keyId: held.keyId,
+    held,
+  };
 }
 
-/** A successor registration for the source, once the old registration's key is revoked. */
+/** A successor registration for the source: the host mints the plugin's key again, which revokes the old one. */
 async function takeOver(old: Connector, label: string): Promise<Connector> {
-  expect((await manager().revokeKey(old.keyId)).status).toBe(200);
-  return connector(label, old.source);
+  const next = await old.held.remint();
+  const registered = await next.client.registerConnector({ name: label });
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+  return {
+    client: next.client,
+    id: registered.data.id,
+    source: old.source,
+    keyId: next.keyId,
+    held: old.held,
+  };
 }
 
 async function endpoint(owner: Connector): Promise<InboundEndpointRow> {

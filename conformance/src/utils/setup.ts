@@ -514,6 +514,7 @@ export async function cleanup(ctx: TestContext): Promise<void> {
       "Webhook",
     ),
   );
+  outcomes.push(await removeTrackedConnectors(ctx));
   outcomes.push(
     await deleteAll(
       ctx.trackedEdgeTypes,
@@ -549,6 +550,36 @@ export async function cleanup(ctx: TestContext): Promise<void> {
           .join("; "),
     );
   }
+}
+
+/**
+ * Remove the plugins a file installed for its connectors, each of which revokes
+ * the key its host minted and removes its registration, and then their hosts.
+ * The plugins' types stay until the file's types are deleted.
+ */
+async function removeTrackedConnectors(
+  ctx: TestContext,
+): Promise<CleanupOutcome> {
+  const kind = "Plugin connector";
+  const held = ctx.trackedConnectors ?? [];
+  if (held.length === 0) return { kind, failed: 0, total: 0 };
+  const owner = getOwnerClient();
+  const plugins = await deleteAll(
+    held.map((one) => one.plugin),
+    (name) => owner.removePlugin(name),
+    kind,
+  );
+  const hosts = await deleteAll(
+    held.map((one) => one.host),
+    (id) => owner.removeConnectorHost(id),
+    "Connector host",
+  );
+  return {
+    kind,
+    failed: plugins.failed + hosts.failed,
+    total: plugins.total + hosts.total,
+    firstStatus: plugins.firstStatus ?? hosts.firstStatus,
+  };
 }
 
 /**

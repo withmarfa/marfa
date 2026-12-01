@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import type { InboundDeliveryRow } from "../../client/types.js";
 import {
@@ -53,23 +54,15 @@ async function register(
   server: FreshServer,
   label: string,
 ): Promise<Registration> {
-  const minted = await minterOf(server).createKey({
-    label,
-    source: label,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  const clientOf = () =>
-    new MarfaClient({ baseUrl: server.apiUrl, apiKey: minted.data.key });
-  const registered = await clientOf().registerConnector({ name: label });
-  expect(registered.status).toBe(201);
+  const connector = await connectorOn(server, label);
   return {
+    // A restarted server answers at another address.
     get client() {
-      return clientOf();
+      return new MarfaClient({ baseUrl: server.apiUrl, apiKey: connector.key });
     },
-    id: registered.data.id,
-    keyId: minted.data.id,
-    source: label,
+    id: connector.id,
+    keyId: connector.keyId,
+    source: connector.source,
   };
 }
 

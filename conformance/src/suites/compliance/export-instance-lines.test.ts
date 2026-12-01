@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  connectorOn,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import {
   archiveLines,
@@ -28,6 +32,7 @@ import {
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
+let connector: RegisteredConnector;
 
 beforeAll(async () => {
   server = await bootFreshServer("export-instance-lines", DISK_ONLY);
@@ -68,22 +73,33 @@ describe("the instance lines of an archive", () => {
       properties: { title: "agreed" },
     });
     expect(note.status, JSON.stringify(note.error)).toBe(201);
-    const connector = await working.registerConnector({ name: "export lines" });
-    expect(connector.status, JSON.stringify(connector.error)).toBe(201);
+    connector = await connectorOn(server, "export lines", {
+      keyChanges: { type_permissions: { "core.note": "write" } },
+    });
     const process = "export-lines";
-    const held = await working.takeConnectorHold(connector.data.id, process);
+    const held = await connector.client.takeConnectorHold(
+      connector.id,
+      process,
+    );
     expect(held.status, JSON.stringify(held.error)).toBe(200);
-    const state = await working.replaceConnectorState(connector.data.id, {
+    const state = await connector.client.replaceConnectorState(connector.id, {
       process,
       state: { cursor: "c1" },
     });
     expect(state.status, JSON.stringify(state.error)).toBe(200);
-    const agreed = await working.writeConnectorAgreements(connector.data.id, {
-      process,
-      set: [
-        { item_id: note.data.item.id, waiting: false, record: { etag: "e1" } },
-      ],
-    });
+    const agreed = await connector.client.writeConnectorAgreements(
+      connector.id,
+      {
+        process,
+        set: [
+          {
+            item_id: note.data.item.id,
+            waiting: false,
+            record: { etag: "e1" },
+          },
+        ],
+      },
+    );
     expect(agreed.status, JSON.stringify(agreed.error)).toBe(200);
 
     const hook = await operator.createWebhook({
@@ -102,11 +118,11 @@ describe("the instance lines of an archive", () => {
     expect(settings.map((one) => one.key)).not.toContain("addresses");
     expect(settings.map((one) => one.key)).not.toContain("sign_in_address");
     expect(lines.map((line) => line.connector_state)).toContainEqual({
-      source: connector.data.source,
+      source: connector.source,
       state: { cursor: "c1" },
     });
     expect(lines.map((line) => line.connector_agreement)).toContainEqual({
-      source: connector.data.source,
+      source: connector.source,
       item_id: note.data.item.id,
       waiting: false,
       record: { etag: "e1" },
@@ -172,15 +188,13 @@ describe("the instance lines of an archive", () => {
       properties: { title: "agreed, then cleared" },
     });
     expect(cleared.status, JSON.stringify(cleared.error)).toBe(201);
-    const listed = await working.listConnectors();
-    const connector = listed.data.data[0]!;
     const process = "export-lines";
     expect(
-      (await working.takeConnectorHold(connector.id, process)).status,
+      (await connector.client.takeConnectorHold(connector.id, process)).status,
     ).toBe(200);
     expect(
       (
-        await working.replaceConnectorState(connector.id, {
+        await connector.client.replaceConnectorState(connector.id, {
           process,
           state: { cursor: "archived" },
         })
@@ -188,7 +202,7 @@ describe("the instance lines of an archive", () => {
     ).toBe(200);
     expect(
       (
-        await working.writeConnectorAgreements(connector.id, {
+        await connector.client.writeConnectorAgreements(connector.id, {
           process,
           set: [
             {
@@ -218,10 +232,12 @@ describe("the instance lines of an archive", () => {
     expect(
       (await operator.patchConfig({ event_log_retention_days: 600 })).status,
     ).toBe(200);
-    expect((await working.deleteConnectorState(connector.id)).status).toBe(200);
+    expect(
+      (await connector.client.deleteConnectorState(connector.id)).status,
+    ).toBe(200);
     expect(
       (
-        await working.writeConnectorAgreements(connector.id, {
+        await connector.client.writeConnectorAgreements(connector.id, {
           process,
           set: [
             {
@@ -253,12 +269,12 @@ describe("the instance lines of an archive", () => {
         ?.value ?? (config.data as unknown as Record<string, unknown>)[key];
     expect(value("trash_retention_days")).toBe(45);
     expect(value("event_log_retention_days")).toBe(600);
-    const state = await working.getConnectorState(connector.id);
+    const state = await connector.client.getConnectorState(connector.id);
     expect(state.data.state).toEqual({ cursor: "archived" });
-    const agreed = await working.lookupConnectorAgreements(connector.id, [
-      note.data.item.id,
-      cleared.data.item.id,
-    ]);
+    const agreed = await connector.client.lookupConnectorAgreements(
+      connector.id,
+      [note.data.item.id, cleared.data.item.id],
+    );
     expect(JSON.stringify(agreed.data)).toContain('"etag":"b"');
     expect(JSON.stringify(agreed.data)).toContain('"etag":"c"');
     expect(JSON.stringify(agreed.data)).not.toContain('"etag":"a"');

@@ -5,12 +5,13 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { controlRequest } from "../../utils/control-request.js";
+import { connectorKeys } from "../../utils/registered-connector.js";
 
 let server: FreshServer;
 let key: string;
 let id: string;
 let keyId: string;
+let connectorKey: ReturnType<typeof connectorKeys>;
 const source = "interface-source";
 async function call(
   path: string,
@@ -29,14 +30,8 @@ async function call(
 }
 beforeAll(async () => {
   server = await bootFreshServer("connector-interfaces");
-  const minted = await call(
-    "/keys",
-    "POST",
-    { label: "connector", source },
-    server.workingKey,
-  );
-  expect(minted.status).toBe(201);
-  ({ key, id: keyId } = (await minted.json()) as { key: string; id: string });
+  connectorKey = connectorKeys(server, "interface");
+  ({ key, id: keyId } = await connectorKey(source));
   const registration = await call("/connectors", "POST", {
     name: "Feed reader",
   });
@@ -285,13 +280,8 @@ describe("connector interfaces", () => {
         (await call(`/keys/${keyId}`, "DELETE", undefined, server.workingKey))
           .status,
       ).toBe(200);
-      const minted = await controlRequest(server.controlSocket, "/keys", {
-        method: "POST",
-        body: { label: "successor", source },
-      });
-      expect(minted.status).toBe(201);
       const oldKey = key;
-      ({ key } = minted.body as { key: string });
+      ({ key } = await connectorKey(source));
       const successor = await call("/connectors", "POST", {
         name: "Successor",
       });
@@ -412,24 +402,16 @@ describe("connector interfaces", () => {
           number++;
           const label = `${ending} ${door}`;
           const source = `fence-${String(number)}`;
-          const minted = await call(
-            "/keys",
-            "POST",
-            {
-              label,
-              source,
-              ...(ending === "expired"
-                ? {
-                    expires_at: new Date(
-                      Date.now() + server.clockOffsetMs + 60 * 60_000,
-                    ).toISOString(),
-                  }
-                : {}),
-            },
-            server.workingKey,
-          );
-          expect(minted.status, label).toBe(201);
-          const owner = (await minted.json()) as { key: string; id: string };
+          const owner = await connectorKey(source, {
+            type_permissions: { "core.note": "read" },
+            ...(ending === "expired"
+              ? {
+                  expires_at: new Date(
+                    Date.now() + server.clockOffsetMs + 60 * 60_000,
+                  ).toISOString(),
+                }
+              : {}),
+          });
           const registered = await call(
             "/connectors",
             "POST",
@@ -509,12 +491,9 @@ describe("connector interfaces", () => {
 
           // What the source holds is what the key wrote before it ended. A
           // successor under the source reads it through its own registration.
-          const minting = await controlRequest(server.controlSocket, "/keys", {
-            method: "POST",
-            body: { label, source },
+          const successor = await connectorKey(source, {
+            type_permissions: { "core.note": "read" },
           });
-          expect(minting.status, label).toBe(201);
-          const successor = minting.body as { key: string; id: string };
           const successorRegistration = await call(
             "/connectors",
             "POST",

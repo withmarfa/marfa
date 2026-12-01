@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -12,6 +11,10 @@ import {
   idOf,
   send,
 } from "../../utils/inbound-sender.js";
+import {
+  connectorKeys,
+  connectorOn,
+} from "../../utils/registered-connector.js";
 import { waitFor } from "../../utils/wait.js";
 
 /**
@@ -24,7 +27,6 @@ const WINDOW_MS = 3_000;
 const MAX_BYTES = 64;
 
 let server: FreshServer;
-let minter: MarfaClient;
 let serial = 0;
 
 beforeAll(async () => {
@@ -33,10 +35,6 @@ beforeAll(async () => {
     MARFA_RATE_LIMIT_INBOUND_REQUESTS: String(REQUESTS),
     MARFA_RATE_LIMIT_WINDOW_SECONDS: String(WINDOW_MS / 1000),
     MARFA_INBOUND_MAX_BYTES: String(MAX_BYTES),
-  });
-  minter = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: server.workingKey,
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -47,21 +45,14 @@ afterAll(async () => {
 async function liveEndpoint() {
   serial += 1;
   const label = `rate-window-${String(serial)}`;
-  const minted = await minter.createKey({
-    label,
-    source: label,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  const client = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await client.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
-  const made = await client.createInboundEndpoint(registered.data.id);
+  const connector = await connectorOn(server, label);
+  const made = await connector.client.createInboundEndpoint(connector.id);
   expect(made.status).toBe(201);
-  return { client, connectorId: registered.data.id, endpoint: made.data };
+  return {
+    client: connector.client,
+    connectorId: connector.id,
+    endpoint: made.data,
+  };
 }
 
 describe("the inbound rate window", () => {
@@ -183,17 +174,12 @@ describe("the inbound rate window", () => {
 describe("the inbound rate window against the checks around it", () => {
   const BACKLOG = 1;
   let order: FreshServer;
-  let ordering: MarfaClient;
 
   beforeAll(async () => {
     order = await bootFreshServer("inbound-rate-order", {
       MARFA_RATE_LIMIT_ENABLED: "true",
       MARFA_RATE_LIMIT_INBOUND_REQUESTS: "2",
       MARFA_INBOUND_BACKLOG_DELIVERIES: String(BACKLOG),
-    });
-    ordering = new MarfaClient({
-      baseUrl: order.apiUrl,
-      apiKey: order.workingKey,
     });
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -204,19 +190,8 @@ describe("the inbound rate window against the checks around it", () => {
   async function registered(label: string) {
     serial += 1;
     const source = `${label}-${String(serial)}`;
-    const minted = await ordering.createKey({
-      label: source,
-      source,
-      default_tier: "library",
-    });
-    expect(minted.status).toBe(201);
-    const client = new MarfaClient({
-      baseUrl: order.apiUrl,
-      apiKey: minted.data.key,
-    });
-    const connector = await client.registerConnector({ name: source });
-    expect(connector.status).toBe(201);
-    return { client, id: connector.data.id };
+    const connector = await connectorOn(order, source);
+    return { client: connector.client, id: connector.id };
   }
 
   it("answers an address no live endpoint holds 404 before the rate window", async () => {
@@ -277,21 +252,9 @@ describe("the inbound rate window across a successor key", () => {
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
   it("keeps the endpoint's window when a successor key takes its source over", async () => {
-    const operator = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: server.managementKey,
-    });
     const source = "rate-takeover";
-    const first = await operator.createKey({
-      label: source,
-      source,
-      default_tier: "library",
-    });
-    expect(first.status).toBe(201);
-    const old = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: first.data.key,
-    });
+    const keys = connectorKeys(server, source);
+    const old = (await keys(source)).client;
     const registered = await old.registerConnector({ name: source });
     expect(registered.status).toBe(201);
     const made = await old.createInboundEndpoint(registered.data.id);
@@ -300,17 +263,8 @@ describe("the inbound rate window across a successor key", () => {
       idOf(await send(server.apiUrl, made.data.path, "x"));
     }
 
-    expect((await operator.revokeKey(first.data.id)).status).toBe(200);
-    const second = await operator.createKey({
-      label: `${source}-successor`,
-      source,
-      default_tier: "library",
-    });
-    expect(second.status).toBe(201);
-    const successor = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: second.data.key,
-    });
+    // The host's next mint revokes the first key.
+    const successor = (await keys(source)).client;
     expect((await successor.registerConnector({ name: source })).status).toBe(
       201,
     );

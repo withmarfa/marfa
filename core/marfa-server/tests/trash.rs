@@ -356,3 +356,90 @@ async fn a_part_detached_while_its_host_is_purged_is_purged_and_counted_in_its_o
     assert_eq!(answer["purged"], json!(2), "{answer}");
     assert_eq!(instance.count("SELECT count(*) FROM items"), 0);
 }
+
+impl Instance {
+    /// An item's state, or `gone` once it is purged.
+    async fn state_of(&self, id: &str) -> String {
+        let read = self
+            .call(Method::GET, &format!("/items/{id}?state=any"), None)
+            .await;
+        match read.status {
+            StatusCode::NOT_FOUND => "gone".to_string(),
+            _ => read.landed(StatusCode::OK)["item"]["state"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        }
+    }
+}
+
+/// What a key's trash and purge of its item does to the owner's comment on it: the key writes
+/// only `user.ticket`, so it cannot write the comment, a `core.note`.
+async fn comment_after_key_trash_and_purge(registered: bool) -> (String, bool) {
+    let instance = Instance::start().await;
+    let declared = json!({ "id": "user.ticket", "fields": { "title": { "type": "string" } } });
+    instance
+        .local(Method::POST, "/types", Some(declared))
+        .await
+        .landed(StatusCode::CREATED);
+    let key = json!({
+        "label": "legacy",
+        "source": "legacy",
+        "permissions": ["items.purge"],
+        "type_permissions": { "user.ticket": "write" },
+    });
+    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
+    let minted = minted.landed(StatusCode::CREATED);
+    let key_id = minted["id"].as_str().unwrap().to_string();
+    let token = minted["key"].as_str().unwrap().to_string();
+    if registered {
+        rusqlite::Connection::open(instance.dir.path().join("marfa.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO connectors (id, key_id, source, name, read_only_types, \
+                 registered_at, updated_at) VALUES ('before', ?1, 'legacy', 'legacy', '[]', \
+                 '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+                [&key_id],
+            )
+            .unwrap();
+    }
+    let as_key = async |method: Method, path: String, body: Option<Value>| {
+        send(instance.public.clone(), Some(&token), method, &path, body).await
+    };
+    let ticket = as_key(
+        Method::POST,
+        "/items".into(),
+        Some(json!({ "type": "user.ticket", "properties": { "title": "t" } })),
+    )
+    .await;
+    let ticket = ticket.landed(StatusCode::CREATED)["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let comment = instance.note(&[]).await;
+    instance.edge(&comment, &ticket, "comments-on").await;
+
+    as_key(Method::DELETE, format!("/items/{ticket}"), None)
+        .await
+        .landed(StatusCode::OK);
+    let after_trash = instance.state_of(&comment).await;
+    as_key(Method::POST, format!("/items/{ticket}/purge"), None)
+        .await
+        .landed(StatusCode::OK);
+    let kept = instance.state_of(&comment).await != "gone";
+    (after_trash, kept)
+}
+
+#[tokio::test]
+async fn a_key_holding_a_registration_made_before_the_change_leaves_the_owners_comment_where_it_is()
+{
+    // The witness: the same key without a registration carries the comment into the bin and
+    // purges it with its item.
+    let (trashed, kept) = comment_after_key_trash_and_purge(false).await;
+    assert_eq!(trashed, "trashed");
+    assert!(!kept);
+
+    let (trashed, kept) = comment_after_key_trash_and_purge(true).await;
+    assert_eq!(trashed, "active");
+    assert!(kept);
+}

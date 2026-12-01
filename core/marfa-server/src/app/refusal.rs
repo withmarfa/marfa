@@ -63,6 +63,7 @@ codes! {
     CoreTypeImmutable = "core_type_immutable", 403;
     EdgeTypeNotPermitted = "edge_type_not_permitted", 403;
     Forbidden = "forbidden", 403;
+    PluginInstallRequired = "plugin_install_required", 403;
     TypeNotPermitted = "type_not_permitted", 403;
     KeyNotFound = "key_not_found", 404;
     BackupNotFound = "backup_not_found", 404;
@@ -270,6 +271,15 @@ impl Refusal {
         Refusal::new(
             Code::AppSignInRequired,
             "Only a person signed in to an app, or the private local command, can do this.",
+        )
+    }
+
+    /// `403` for a key that registers a connector when no connector host minted it for a plugin.
+    pub fn plugin_install_required() -> Refusal {
+        Refusal::new(
+            Code::PluginInstallRequired,
+            "A connector registers only through a plugin install: install a plugin with a connector, \
+             assign it to a connector host, and register with the key that host mints for it.",
         )
     }
 

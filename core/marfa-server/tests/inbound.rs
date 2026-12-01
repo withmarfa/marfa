@@ -18,6 +18,9 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
+#[allow(dead_code)]
+mod hosted_key;
+
 const ORIGIN: &str = "http://127.0.0.1:8600";
 
 /// A body that sends its bytes and then waits for ever, telling `asked_again` when it is asked for a frame after them.
@@ -92,17 +95,11 @@ impl Instance {
 
     /// A source of its own with one address, which it answers.
     async fn source(&self, label: &str) -> String {
-        let key = json!({ "label": label, "source": label, "permissions": [],
-            "type_permissions": { "*": "write" } });
-        let asked = Request::builder()
-            .method(Method::POST)
-            .uri("/keys")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(key.to_string()))
-            .unwrap();
-        let (status, minted) = json_of(&self.control, asked).await;
-        assert_eq!(status, StatusCode::CREATED, "{minted}");
-        let token = minted["key"].as_str().unwrap();
+        let changes = json!({ "type_permissions": { "*": "write" } });
+        let token = hosted_key::mint(&self.public, &self.control, label, changes)
+            .await
+            .key;
+        let token = token.as_str();
         let door = |uri: &str, body: Value| {
             Request::builder()
                 .method(Method::POST)

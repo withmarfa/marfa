@@ -1,3 +1,4 @@
+import { connectorOn } from "../../utils/registered-connector.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { v7 as uuidv7 } from "uuid";
@@ -567,24 +568,14 @@ describe("what an item holds binds a marfa_purge confirmation", () => {
   });
 
   it("refuses a confirmation when a connector wrote an agreement on the item while it was in the trash", async () => {
-    const minted = await owner().createKey({
-      label: "mcp-purge-connector",
-      source: `mcp-purge-connector-${randomUUID()}`,
-      default_tier: "library",
+    const held = await connectorOn(server, "mcp-purge", {
+      keyChanges: { type_permissions: { "*": "write" } },
     });
-    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-    const connector = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: minted.data.key,
-    });
-    const registered = await connector.registerConnector({
-      name: `mcp-purge ${randomUUID()}`,
-    });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const registration = registered.data.id;
+    const connector = held.client;
+    const registration = held.id;
     const process = randomUUID();
-    const held = await connector.takeConnectorHold(registration, process);
-    expect(held.status, JSON.stringify(held.error)).toBe(200);
+    const hold = await connector.takeConnectorHold(registration, process);
+    expect(hold.status, JSON.stringify(hold.error)).toBe(200);
 
     const id = await note("agreed on in the trash");
     await trash(id);

@@ -3,7 +3,6 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import {
-  createSecondClient,
   createTestContext,
   getManagementClient,
   trackItem,
@@ -11,6 +10,7 @@ import {
   trackType,
   cleanup,
 } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import { servedDocument } from "../../utils/openapi.js";
 import { localFetch } from "../../utils/control-request.js";
@@ -356,12 +356,8 @@ describe("a door that does not take its body as JSON", () => {
   it("takes a delivery to an inbound address sent under text/plain, which a JSON door refuses when sent that way", async () => {
     await expectRefusedAsNotJson();
 
-    const owner = await createSecondClient(ctx, "inbound-owner");
-    const registered = await owner.registerConnector({
-      name: `${ctx.runId} inbound`,
-    });
-    expect(registered.status).toBe(201);
-    const endpoint = await owner.createInboundEndpoint(registered.data.id, {});
+    const owner = await connectorFor(ctx, "inbound-owner");
+    const endpoint = await owner.client.createInboundEndpoint(owner.id, {});
     expect(endpoint.status).toBe(201);
 
     const res = await fetch(`${apiUrl}${endpoint.data.path}`, {

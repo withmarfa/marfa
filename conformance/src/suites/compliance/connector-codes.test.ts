@@ -8,6 +8,10 @@ import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { publishedOperations } from "../../utils/openapi.js";
 import {
+  connectorFor,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
+import {
   cleanup,
   createSecondClient,
   createTestContext,
@@ -46,25 +50,13 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-interface Owner {
-  client: MarfaClient;
-  id: string;
-  keyId: string;
-  source: string;
-}
+type Owner = RegisteredConnector;
 
 async function owner(label: string): Promise<Owner> {
-  const own = await createSecondClient(ctx, label);
-  const registered = await own.registerConnector({
-    name: `${ctx.runId} ${label}`,
+  return connectorFor(ctx, label, {
+    register: { name: `${ctx.runId} ${label}` },
+    keyChanges: { type_permissions: { "*": "write" } },
   });
-  expect(registered.status).toBe(201);
-  return {
-    client: own,
-    id: registered.data.id,
-    keyId: registered.data.key_id,
-    source: registered.data.source,
-  };
 }
 
 const at = () => new Date().toISOString();
@@ -226,17 +218,9 @@ describe("a revoked key", () => {
     // agreement as they were left.
     const endpoints = await operator().listInboundEndpoints(own.id);
     expect(endpoints.data.data.map((row) => row.retired_at)).toEqual([null]);
-    const successor = await getOwnerClient().createKey({
-      label: `${own.source}-successor`,
-      source: own.source,
-      default_tier: "library",
-    });
-    expect(successor.status).toBe(201);
-    trackKey(ctx, successor.data.id);
-    const next = new MarfaClient({
-      baseUrl: apiUrl,
-      apiKey: successor.data.key,
-    });
+    const successor = await own.remint();
+    trackKey(ctx, successor.keyId);
+    const next = successor.client;
     const successorRegistration = await next.registerConnector({
       name: `${ctx.runId} successor`,
     });
@@ -428,8 +412,9 @@ describe("what the server stamps", () => {
 
 describe("a registration that was refused", () => {
   it("leaves nothing behind when local authority, a name or a description is refused", async () => {
-    const own = await createSecondClient(ctx, "refused");
-    const keyId = (await own.getCurrentKey()).data.id;
+    const registering = await connectorFor(ctx, "refused", { register: false });
+    const own = registering.client;
+    const keyId = registering.keyId;
     const ownerId = (
       await getOwnerClient().rawRequest<{ owner_id: string }>(
         "/_control/setup/status",
@@ -493,6 +478,58 @@ describe("a registration that was refused", () => {
     expect(
       (await operator().listConnectors()).data.data.map((row) => row.key_id),
     ).toContain(keyId);
+  });
+});
+
+describe("a registration made with a key no connector host minted", () => {
+  it("refuses a working key no connector host minted, and registers it once a host mints its plugin's key", async () => {
+    const plain = await createSecondClient(ctx, "plain");
+    const plainKeyId = (await plain.getCurrentKey()).data.id;
+    const since = at();
+    const registrations = async (keyId: string) =>
+      (await operator().listConnectors()).data.data.filter(
+        (row) => row.key_id === keyId,
+      );
+    const audited = async (keyId: string): Promise<AuditEntry[]> => {
+      const page = await client.listAudit({
+        action: "connector.register",
+        created_after: since,
+        limit: 200,
+      });
+      expect(page.status).toBe(200);
+      return page.data.data.filter((row) => row.key_id === keyId);
+    };
+
+    const refused = await plain.registerConnector({
+      name: `${ctx.runId} plain`,
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.code).toBe("plugin_install_required");
+    expect(refused.error?.error.message).toContain("plugin install");
+    expect(refused.error?.error.message).toContain("connector host");
+    expect(await registrations(plainKeyId)).toEqual([]);
+    expect(await audited(plainKeyId)).toEqual([]);
+
+    // The witness: the key a host minted for a plugin's connector registers
+    // on the same server, so the refusal above is of the key and not of the
+    // door, and a registration and its audit entry are what a refusal leaves
+    // out.
+    const minted = await connectorFor(ctx, "plain-witness", {
+      register: false,
+    });
+    const taken = await minted.client.registerConnector({
+      name: `${ctx.runId} plain witness`,
+    });
+    expect(taken.status).toBe(201);
+    expect(await registrations(minted.keyId)).toHaveLength(1);
+    expect(await audited(minted.keyId)).toHaveLength(1);
+
+    // Another try by the plain key is refused the same way.
+    const again = await plain.registerConnector({
+      name: `${ctx.runId} plain again`,
+    });
+    expect(again.status).toBe(403);
+    expect(await registrations(plainKeyId)).toEqual([]);
   });
 });
 
@@ -590,7 +627,11 @@ describe("a body field no operation declares", () => {
       // The registration door is the one a key with none reaches.
       const caller =
         door.path === "/connectors"
-          ? await createSecondClient(ctx, "undeclared-register")
+          ? (
+              await connectorFor(ctx, "undeclared-register", {
+                register: false,
+              })
+            ).client
           : own.client;
       const call = (body: Record<string, unknown>) =>
         caller.rawRequest<unknown>(door.path, { method: door.method, body });

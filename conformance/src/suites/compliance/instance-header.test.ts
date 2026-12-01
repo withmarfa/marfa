@@ -4,12 +4,8 @@ import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
-import {
-  cleanup,
-  createSecondClient,
-  createTestContext,
-  trackItem,
-} from "../../utils/setup.js";
+import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 import { publishedOperations } from "../../utils/openapi.js";
 
 const HEADER = "X-Marfa-Instance-Id";
@@ -376,12 +372,8 @@ describe("a write that names an instance", () => {
     expect(elsewhere.status).toBe(unnamed.status);
     expect(elsewhere.headers.get("X-Error-Code")).not.toBe("instance_changed");
 
-    const sender = await createSecondClient(ctx, "inbound");
-    const registered = await sender.registerConnector({
-      name: `${ctx.runId} instance header`,
-    });
-    expect(registered.status).toBe(201);
-    const endpoint = await sender.createInboundEndpoint(registered.data.id, {});
+    const sender = await connectorFor(ctx, "inbound");
+    const endpoint = await sender.client.createInboundEndpoint(sender.id, {});
     expect(endpoint.status).toBe(201);
     const delivered = await deliver(endpoint.data.path, [HEADER, OTHER]);
     expect(delivered, "an inbound delivery naming another instance").toBe(202);

@@ -17,6 +17,10 @@ import {
   trackView,
   trackWebhook,
 } from "../../utils/setup.js";
+import {
+  connectorFor,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import { pageDoors, servedDocument } from "../../utils/openapi.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
@@ -52,7 +56,7 @@ let apiUrl: string;
 let ctx: TestContext;
 let receiver: Receiver;
 const extra: TestContext[] = [];
-const connectors: string[] = [];
+let registered: RegisteredConnector | undefined;
 const isolated: FreshServer[] = [];
 const appVendors: string[] = [];
 
@@ -72,10 +76,17 @@ afterAll(async () => {
   }
   await receiver.close();
   for (const server of isolated) await server.stop();
-  for (const id of connectors) await client.deleteConnector(id);
   for (const own of extra) await cleanup(own);
   await cleanup(ctx);
 });
+
+/** One registration for the doors that list a connector's rows: one per key. */
+async function connector(): Promise<RegisteredConnector> {
+  registered ??= await connectorFor(ctx, "full-last-page", {
+    keyChanges: { type_permissions: { "*": "write" } },
+  });
+  return registered;
+}
 
 function answered<T>(response: {
   ok: boolean;
@@ -444,14 +455,11 @@ const seeds: Record<string, () => Promise<Read>> = {
       answered(await client.listWebhookDeliveries(hook.id, page)) as Page;
   },
   "GET /connectors/{id}/runs": async () => {
-    const connector = answered(
-      await client.registerConnector({ name: `full-last-page ${ctx.runId}` }),
-    );
-    connectors.push(connector.id);
+    const own = await connector();
     const now = Date.now();
     for (let i = 0; i < LIMIT; i++) {
       answered(
-        await client.reportConnectorRun({
+        await own.client.reportConnectorRun({
           outcome: "succeeded",
           started_at: new Date(now - 2_000).toISOString(),
           finished_at: new Date(now - 1_000).toISOString(),
@@ -460,15 +468,11 @@ const seeds: Record<string, () => Promise<Read>> = {
       );
     }
     return async (page) =>
-      answered(await client.listConnectorRuns(connector.id, page)) as Page;
+      answered(await own.client.listConnectorRuns(own.id, page)) as Page;
   },
   "GET /connectors/{id}/deliveries": async () => {
-    // The same key's registration as the runs seed's: one per key.
-    const connector = answered(
-      await client.registerConnector({ name: `full-last-page ${ctx.runId}` }),
-    );
-    if (!connectors.includes(connector.id)) connectors.push(connector.id);
-    const endpoint = answered(await client.createInboundEndpoint(connector.id));
+    const own = await connector();
+    const endpoint = answered(await own.client.createInboundEndpoint(own.id));
     for (let i = 0; i < LIMIT; i++) {
       const sent = await fetch(`${apiUrl}${endpoint.path}`, {
         method: "POST",
@@ -477,26 +481,20 @@ const seeds: Record<string, () => Promise<Read>> = {
       expect(sent.status).toBe(202);
     }
     return async (page) =>
-      answered(await client.listInboundDeliveries(connector.id, page)) as Page;
+      answered(await own.client.listInboundDeliveries(own.id, page)) as Page;
   },
   "GET /connectors/{id}/agreements": async () => {
-    // The same key's registration as the runs seed's: one per key.
-    const connector = answered(
-      await client.registerConnector({ name: `full-last-page ${ctx.runId}` }),
-    );
-    if (!connectors.includes(connector.id)) connectors.push(connector.id);
+    const own = await connector();
     const rows = await notes(LIMIT, "agreement");
-    answered(await client.takeConnectorHold(connector.id, "full-last-page"));
+    answered(await own.client.takeConnectorHold(own.id, "full-last-page"));
     answered(
-      await client.writeConnectorAgreements(connector.id, {
+      await own.client.writeConnectorAgreements(own.id, {
         process: "full-last-page",
         set: rows.map((item_id) => ({ item_id, waiting: true, record: {} })),
       }),
     );
     return async (page) =>
-      answered(
-        await client.listConnectorAgreements(connector.id, page),
-      ) as Page;
+      answered(await own.client.listConnectorAgreements(own.id, page)) as Page;
   },
 };
 

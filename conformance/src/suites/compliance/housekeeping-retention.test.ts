@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
@@ -134,21 +135,9 @@ async function written(
   expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
   expect((await writer.deleteItem(binned.data.item.id)).ok).toBe(true);
 
-  const minted = await writer.createKey({
-    label: `${label}-sender`,
-    source: `${label}-sender`,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  const connectorClient = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await connectorClient.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
-  const endpoint = await connectorClient.createInboundEndpoint(
-    registered.data.id,
-  );
+  const sender = await connectorOn(server, `${label}-sender`);
+  const connectorClient = sender.client;
+  const endpoint = await connectorClient.createInboundEndpoint(sender.id);
   expect(endpoint.status).toBe(201);
   const handled = idOf(
     await send(server.apiUrl, endpoint.data.path, "handled"),
@@ -156,10 +145,10 @@ async function written(
   const pending = idOf(
     await send(server.apiUrl, endpoint.data.path, "pending"),
   );
-  const marked = await connectorClient.markInboundDeliveriesHandled(
-    registered.data.id,
-    { ids: [handled], outcome: "processed" },
-  );
+  const marked = await connectorClient.markInboundDeliveriesHandled(sender.id, {
+    ids: [handled],
+    outcome: "processed",
+  });
   expect(marked.status).toBe(200);
 
   const records: Records = {
@@ -168,8 +157,8 @@ async function written(
     binned: binned.data.item.id,
     notes,
     eventIds: [],
-    connector: registered.data.id,
-    senderKey: minted.data.key,
+    connector: sender.id,
+    senderKey: sender.key,
     deliveries: { handled, pending },
   };
   const all = await eventsFrom(records, "0", signal);

@@ -150,7 +150,6 @@ pub const OPERATIONS: &[Operation] = &[
     reached("confirmClock", "housekeeping confirm-clock"),
     reached("getUpdate", "update status"),
     reached("startUpdate", "update start"),
-    reached("registerConnector", "connectors register"),
     reached("listConnectors", "connectors list"),
     reached("getConnector", "connectors get"),
     reached("deleteConnector", "connectors delete"),
@@ -216,6 +215,10 @@ pub const NO_COMMAND: &[(&str, &str)] = &[
     (
         "authorizeApp",
         "an app opens it in a person's browser; `login` signs in with a device code",
+    ),
+    (
+        "registerConnector",
+        "only the key a connector host minted for a plugin's connector registers, which the connector holds",
     ),
     (
         "redeemConnectorHostLink",

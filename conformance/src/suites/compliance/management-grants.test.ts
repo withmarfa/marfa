@@ -6,6 +6,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
 let server: FreshServer;
@@ -69,12 +70,9 @@ it("instance.maintain grants maintenance to keys and apps without granting repor
 });
 
 it("connectors.manage grants administration to keys and apps without connector identity", async () => {
-  const registered = await working.registerConnector({
-    name: "management witness",
-  });
-  expect(registered.status).toBe(201);
-  let id = registered.data.id;
-  expect((await working.sendConnectorHeartbeat()).status).toBe(200);
+  const connector = await connectorOn(server, "management witness");
+  let id = connector.id;
+  expect((await connector.client.sendConnectorHeartbeat()).status).toBe(200);
   // A key is not this connector's own key, and an app's token is no key, so
   // each is refused its heartbeat.
   for (const manager of await callers("connectors.manage")) {
@@ -94,11 +92,7 @@ it("connectors.manage grants administration to keys and apps without connector i
       (await manager.takeConnectorHold(id, crypto.randomUUID())).status,
     ).toBe(403);
     expect((await manager.deleteConnector(id)).status).toBe(200);
-    const renewed = await working.registerConnector({
-      name: "management witness",
-    });
-    expect(renewed.status).toBe(201);
-    id = renewed.data.id;
+    id = (await connector.register()).id;
   }
 });
 

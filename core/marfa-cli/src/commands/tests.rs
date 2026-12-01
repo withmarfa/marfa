@@ -1676,20 +1676,7 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
 }
 
 #[test]
-fn a_connector_registers_under_its_name_and_reports_a_run_whole() {
-    let registered = connectors::register_request("mail", Some("reads a mailbox"));
-    assert_eq!(registered.method, Method::Post);
-    assert_eq!(registered.path(), "/connectors");
-    assert_eq!(
-        registered.body,
-        Body::Json(json!({ "name": "mail", "description": "reads a mailbox" }))
-    );
-    assert_eq!(
-        connectors::register_request("mail", None).body,
-        Body::Json(json!({ "name": "mail" })),
-        "an absent description is absent, not null"
-    );
-
+fn a_connector_reports_a_run_whole() {
     let report = connectors::report_request(&connectors::ReportArgs {
         id: "c1".into(),
         outcome: connectors::Outcome::Failed,

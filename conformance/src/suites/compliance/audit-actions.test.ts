@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { connectorFor } from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import {
@@ -306,11 +307,8 @@ describe("the names of the audit log's actions", () => {
   });
 
   it("names the writes of a connector and of an upload with the action the table gives it", async () => {
-    const registered = await operator.registerConnector({
-      name: `audit-actions-${ctx.runId}`,
-    });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const id = registered.data.id;
+    const connector = await connectorFor(ctx, "audit-actions");
+    const id = connector.id;
     const endpoint = await operator.createInboundEndpoint(id);
     expect(endpoint.status, JSON.stringify(endpoint.error)).toBe(201);
     expect(
