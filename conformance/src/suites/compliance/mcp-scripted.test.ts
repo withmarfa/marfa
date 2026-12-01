@@ -556,6 +556,17 @@ describe("marfa_update", () => {
     };
     const parent = await save("core.task", { title: "a parent" });
     const child = await save("core.note", { body: "one" });
+    const control = await save("core.note", { body: "a control" });
+    toolResult(
+      await callTool(mcp, "marfa_update", {
+        id: control.id,
+        version: control.version,
+        add_edges: [{ edge_type: "child-of", to_id: parent.id }],
+      }),
+    );
+    expect((await owner().listItemBackrefs(control.id)).data.data).toHaveLength(
+      1,
+    );
     await server.setFault("hold:write=edge.create@1");
     const pending = callTool(mcp, "marfa_update", {
       id: child.id,
@@ -576,6 +587,111 @@ describe("marfa_update", () => {
       current: { id: child.id, version: child.version + 1 },
     });
     expect((await owner().listItemBackrefs(child.id)).data.data).toEqual([]);
+  });
+  it("adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write", async () => {
+    const save = async () => {
+      const made = await owner().createItem({
+        type: "core.note",
+        properties: { body: "one" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item;
+    };
+    for (const edgeType of ["attached-to", "has-attachment"]) {
+      const run = async (trash: boolean) => {
+        const [item, other] = [await save(), await save()];
+        await server.setFault("hold:write=edge.create@1");
+        const pending = callTool(mcp, "marfa_update", {
+          id: item.id,
+          version: item.version,
+          add_edges: [{ edge_type: edgeType, to_id: other.id }],
+        });
+        await server.waitForHold("hold:write");
+        if (trash) {
+          expect((await owner().deleteItem(item.id)).status).toBe(200);
+        }
+        await server.clearFault("hold:write");
+        const answer = await pending;
+        const edges = await Promise.all([
+          owner().listItemEdges(other.id),
+          owner().listItemBackrefs(other.id),
+        ]);
+        return {
+          answer,
+          state: (await owner().getItem(other.id)).data.item?.state,
+          edges: edges.flatMap((listed) => listed.data.data),
+        };
+      };
+      // The witness: the same held call adds the edge where the item stays.
+      const kept = await run(false);
+      expect(toolResult(kept.answer).state, edgeType).toBe("active");
+      expect(kept.edges, edgeType).toHaveLength(1);
+
+      const refused = await run(true);
+      expect(toolError(refused.answer), edgeType).toMatchObject({
+        code: "item_not_found",
+        failed_step: `add_edge ${edgeType}`,
+        applied: [],
+      });
+      expect(refused.edges, edgeType).toEqual([]);
+      expect(refused.state, edgeType).toBe("active");
+    }
+  });
+  it("answers version_conflict when the item changes and the edge goes between the call's read and its removal", async () => {
+    const save = async (type: string, properties: Record<string, unknown>) => {
+      const made = await owner().createItem({ type, properties });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item;
+    };
+    for (const edgeType of ["parent-of", "child-of"]) {
+      const run = async (change: boolean) => {
+        const item = await save("core.note", { body: "one" });
+        const other = await save("core.task", { title: "the other end" });
+        const [from, to] =
+          edgeType === "parent-of" ? [item, other] : [other, item];
+        const linked = await owner().createEdge({
+          from_id: from.id,
+          to_id: to.id,
+          edge_type: "parent-of",
+        });
+        expect(linked.status, JSON.stringify(linked.error)).toBe(201);
+        await server.setFault("hold:write=edge.delete@1");
+        const pending = callTool(mcp, "marfa_update", {
+          id: item.id,
+          version: item.version,
+          remove_edges: [{ edge_type: edgeType, to_id: other.id }],
+        });
+        await server.waitForHold("hold:write");
+        if (change) {
+          const moved = await owner().updateItem(item.id, {
+            version: item.version,
+            properties: { body: "two" },
+          });
+          expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+        }
+        expect((await owner().deleteEdge(linked.data.edge.id)).status).toBe(
+          200,
+        );
+        await server.clearFault("hold:write");
+        return { item, error: toolError(await pending) };
+      };
+      // The witness: where only the edge went, the edge is what is missing.
+      const gone = await run(false);
+      expect(gone.error, edgeType).toMatchObject({
+        code: "edge_not_found",
+        failed_step: `remove_edge ${edgeType}`,
+        applied: [],
+      });
+      expect(gone.error, edgeType).not.toHaveProperty("current");
+
+      const { item, error } = await run(true);
+      expect(error, edgeType).toMatchObject({
+        code: "version_conflict",
+        failed_step: `remove_edge ${edgeType}`,
+        applied: [],
+        current: { id: item.id, version: item.version + 1 },
+      });
+    }
   });
   it("refuses the state step when the item is trashed between the call's read and its state write", async () => {
     const made = await owner().createItem({

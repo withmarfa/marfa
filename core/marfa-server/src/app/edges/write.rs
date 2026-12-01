@@ -204,6 +204,26 @@ pub(crate) fn judge_restored_ends(
     Ok(())
 }
 
+/// What the checks on the item at one end of an edge read of it.
+#[derive(Clone, Copy)]
+pub(crate) struct Endpoint<'a> {
+    pub id: &'a str,
+    pub type_id: &'a str,
+    pub source: &'a str,
+    pub state: &'a str,
+}
+
+impl<'a> From<&'a Item> for Endpoint<'a> {
+    fn from(item: &'a Item) -> Self {
+        Endpoint {
+            id: &item.id,
+            type_id: &item.type_id,
+            source: &item.source,
+            state: &item.state,
+        }
+    }
+}
+
 struct Stands<'a> {
     kind: &'a EdgeType,
     from: &'a Item,
@@ -248,18 +268,20 @@ impl<'c> Writing<'_, '_, 'c> {
             .find(|kind| kind.reverse_name.as_deref() == Some(name))
     }
 
-    /// The to item of an edge written by its reverse name, as the writer holds it.
-    fn held_to_end(&self, id: &str, version: i64) -> Result<()> {
-        let row = items::row(self.tx(), id)?
-            .filter(|row| self.caller().may_read_item(&row.type_id, &row.source))
-            .ok_or_else(|| to_missing(id))?;
-        items::require_version(&row, Some(version))
+    fn readable_item(&self, id: &str) -> Result<Option<Item>> {
+        Ok(items::row(self.tx(), id)?
+            .filter(|row| self.caller().may_read_item(&row.type_id, &row.source)))
     }
 
     fn link(&self, named: Named, by: By) -> Result<Wrote> {
         let (from_id, to_id, edge_type, from_version) = match self.reverse_of(&named.name) {
             Some(kind) => {
-                self.held_to_end(&named.item_id, named.version)?;
+                // An item keeps its version as it goes to the bin.
+                let to = self
+                    .readable_item(&named.item_id)?
+                    .filter(|row| row.state != "trashed")
+                    .ok_or_else(|| to_missing(&named.item_id))?;
+                items::require_version(&to, Some(named.version))?;
                 (named.other_id, named.item_id, kind.id.clone(), None)
             }
             None => (
@@ -284,6 +306,13 @@ impl<'c> Writing<'_, '_, 'c> {
 
     fn unlink(&self, named: &Named) -> Result<Wrote> {
         let reverse = self.reverse_of(&named.name);
+        let item = self
+            .readable_item(&named.item_id)?
+            .ok_or_else(|| match reverse {
+                Some(_) => to_missing(&named.item_id),
+                None => from_missing(&named.item_id),
+            })?;
+        items::require_version(&item, Some(named.version))?;
         let (from_id, to_id, edge_type) = match reverse {
             Some(kind) => (&named.other_id, &named.item_id, kind.id.as_str()),
             None => (&named.item_id, &named.other_id, named.name.as_str()),
@@ -302,16 +331,9 @@ impl<'c> Writing<'_, '_, 'c> {
                 refusal
             }
         })?;
-        let from_version = match reverse {
-            Some(_) => {
-                self.held_to_end(&named.item_id, named.version)?;
-                None
-            }
-            None => Some(named.version),
-        };
         self.delete(Delete {
             id: held.id,
-            from_version,
+            from_version: None,
         })
     }
 
@@ -364,18 +386,14 @@ impl<'c> Writing<'_, '_, 'c> {
     pub(super) fn row_as_from(&self, id: &str) -> Result<Item> {
         self.note(Need::Reach);
         self.caller().require_reach()?;
-        items::row(self.tx(), id)?
-            .filter(|row| {
-                row.state != "trashed" && self.caller().may_read_item(&row.type_id, &row.source)
-            })
+        self.readable_item(id)?
+            .filter(|row| row.state != "trashed")
             .ok_or_else(|| from_missing(id))
     }
 
     /// A row in the bin takes only a part arriving late.
     fn row_as_to(&self, kind: &EdgeType, id: &str) -> Result<Item> {
-        let row = items::row(self.tx(), id)?
-            .filter(|row| self.caller().may_read_item(&row.type_id, &row.source))
-            .ok_or_else(|| to_missing(id))?;
+        let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
         let parts = OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts;
         if row.state == "trashed" && !parts {
             return Err(to_missing(id));
@@ -466,19 +484,18 @@ impl<'c> Writing<'_, '_, 'c> {
         }
         self.judge_properties(kind, properties, by)?;
         let to = self.row_as_to(kind, to_id)?;
-        self.judge_cascade(kind, &to)?;
-        self.judge_ends(kind, from, &to)
+        self.judge_cascade(kind, (&to).into())?;
+        self.judge_ends(kind, from, (&to).into())
     }
 
     /// An edge that cascades asks for write on its to item's type.
-    fn judge_cascade(&self, kind: &EdgeType, to: &Item) -> Result<()> {
+    fn judge_cascade(&self, kind: &EdgeType, to: Endpoint<'_>) -> Result<()> {
         if OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::Cascade {
             self.note(Need::CascadeTo {
-                name: to.type_id.clone(),
-                under: Some(to.source.clone()),
+                name: to.type_id.to_string(),
+                under: Some(to.source.to_string()),
             });
-            self.caller()
-                .require_cascade_onto(&to.type_id, &to.source)?;
+            self.caller().require_cascade_onto(to.type_id, to.source)?;
         }
         Ok(())
     }
@@ -528,13 +545,13 @@ impl<'c> Writing<'_, '_, 'c> {
         Ok(())
     }
 
-    fn judge_ends(&self, kind: &EdgeType, from: (&str, &str), to: &Item) -> Result<()> {
+    fn judge_ends(&self, kind: &EdgeType, from: (&str, &str), to: Endpoint<'_>) -> Result<()> {
         let (from_id, from_type) = from;
         if !admitted(self.catalog, &kind.from_type_constraints, from_type) {
             return Err(constraint(edges::refused_end(kind, End::From, from_type)));
         }
-        if !admitted(self.catalog, &kind.to_type_constraints, &to.type_id) {
-            return Err(constraint(edges::refused_end(kind, End::To, &to.type_id)));
+        if !admitted(self.catalog, &kind.to_type_constraints, to.type_id) {
+            return Err(constraint(edges::refused_end(kind, End::To, to.type_id)));
         }
         if kind.id == FOLDER_EDGE && to.type_id == FOLDER_TYPE && to.state == "revoked" {
             return Err(Refusal::new(
@@ -542,7 +559,7 @@ impl<'c> Writing<'_, '_, 'c> {
                 format!("Folder {} is revoked and takes no new placement", to.id),
             )
             .with_detail("edge_type", kind.id.as_str())
-            .with_detail("to_id", to.id.as_str())
+            .with_detail("to_id", to.id)
             .with_detail("constraint", "revoked"));
         }
         if kind.flat && admitted(self.catalog, &kind.to_type_constraints, from_type) {
@@ -1161,10 +1178,11 @@ fn once(targets: &[String]) -> Vec<&String> {
         .collect()
 }
 
-/// Asks across every inline edge in the order of `POST /edges`, up to the checks on held edges.
+/// Asks across every edge `inline` adds in the order of `POST /edges`, up to the checks on held
+/// edges. An edge that stands asks only for write on its type and a read of its other end.
 pub(crate) fn inline_gates(
     writing: &Writing<'_, '_, '_>,
-    from: (&str, &str),
+    item: Endpoint<'_>,
     inline: &Inline,
 ) -> Result<()> {
     let (forward, reverse) = by_direction(writing, inline);
@@ -1183,19 +1201,28 @@ pub(crate) fn inline_gates(
             }
         }
     }
+    let mut incoming = Vec::new();
+    for (_, kind, others) in &reverse {
+        // A caller that may not read the edge type is answered as if no edge stood.
+        let visible = writing.caller().may_read_edge_type(&kind.id);
+        for other in once(others).into_iter().filter(|other| **other != item.id) {
+            if visible && rows::by_triple(writing.tx(), other, item.id, &kind.id)?.is_some() {
+                writing
+                    .readable_item(other)?
+                    .ok_or_else(|| from_missing(other))?;
+            } else {
+                incoming.push((*kind, writing.row_as_from(other)?));
+            }
+        }
+    }
+    for (_, from) in &incoming {
+        writing.require_row_write(from)?;
+    }
     for (edge_type, _) in &forward {
         writing.require_edge_write(edge_type)?;
     }
-    for (_, kind, others) in &reverse {
+    for (_, kind, _) in &reverse {
         writing.require_edge_write(&kind.id)?;
-        for other in *others {
-            if rows::by_triple(writing.tx(), other, from.0, &kind.id)?.is_some()
-                && !items::row(writing.tx(), other)?
-                    .is_some_and(|row| writing.caller().may_read_item(&row.type_id, &row.source))
-            {
-                return Err(from_missing(other));
-            }
-        }
     }
     let mut named = Vec::new();
     for (edge_type, targets) in forward {
@@ -1206,14 +1233,19 @@ pub(crate) fn inline_gates(
             .catalog
             .edge_kind(edge_type)
             .ok_or_else(|| unknown_kind(edge_type))?;
-        let held = rows::leaving(writing.tx(), from.0, edge_type)?;
+        let held = rows::leaving(writing.tx(), item.id, edge_type)?;
         let (new, kept): (Vec<&String>, Vec<&String>) = once(targets)
             .into_iter()
             .partition(|to| !held.iter().any(|edge| edge.to_id == **to));
         named.push((kind, new, kept));
     }
     for (kind, new, _) in &named {
-        if new.iter().any(|to| **to == from.0) {
+        if new.iter().any(|to| **to == item.id) {
+            return Err(self_loop(kind));
+        }
+    }
+    for (_, kind, others) in &reverse {
+        if others.iter().any(|other| other == item.id) {
             return Err(self_loop(kind));
         }
     }
@@ -1221,6 +1253,9 @@ pub(crate) fn inline_gates(
         if !new.is_empty() {
             writing.judge_properties(kind, &Map::new(), By::Inline)?;
         }
+    }
+    for (kind, _) in &incoming {
+        writing.judge_properties(kind, &Map::new(), By::Inline)?;
     }
     let mut ends = Vec::new();
     for (kind, new, kept) in &named {
@@ -1236,8 +1271,12 @@ pub(crate) fn inline_gates(
         }
     }
     for (kind, to) in &ends {
-        writing.judge_cascade(kind, to)?;
-        writing.judge_ends(kind, from, to)?;
+        writing.judge_cascade(kind, to.into())?;
+        writing.judge_ends(kind, (item.id, item.type_id), to.into())?;
+    }
+    for (kind, from) in &incoming {
+        writing.judge_cascade(kind, item)?;
+        writing.judge_ends(kind, (&from.id, &from.type_id), item)?;
     }
     Ok(())
 }

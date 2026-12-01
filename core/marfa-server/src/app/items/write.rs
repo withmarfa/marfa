@@ -1350,7 +1350,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let rules = &self.catalog.rules;
         let id = put.id.unwrap_or_else(|| Uuid::now_v7().to_string());
         if let Some(inline) = &put.edges {
-            edges::inline_gates(&self.edge_writing(), (&id, &put.type_id), inline)?;
+            let item = edges::Endpoint {
+                id: &id,
+                type_id: &put.type_id,
+                source,
+                state: put.state.as_deref().unwrap_or("active"),
+            };
+            edges::inline_gates(&self.edge_writing(), item, inline)?;
         }
         if let Some(properties) = &put.properties {
             refuse_undeclared(self.caller(), &self.catalog, &put.type_id, properties, None)?;
@@ -1552,7 +1558,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             refuse_undeclared(self.caller(), &self.catalog, resulting, properties, None)?;
         }
         if let Some(inline) = &writing.edges {
-            edges::inline_gates(&self.edge_writing(), (&row.id, resulting), inline)?;
+            let item = edges::Endpoint {
+                type_id: resulting,
+                ..row.into()
+            };
+            edges::inline_gates(&self.edge_writing(), item, inline)?;
         }
         if writing.exact
             && conflict::precondition(row.version, writing.version, true) == Precondition::Refused

@@ -538,17 +538,45 @@ When a `marfa_create` call or a `marfa_bulk_save` entry names in `edges` the rev
 
 ### `mcp/reverse-name-rules`
 
-If `POST /edges` would refuse the edge that a reverse name in an MCP item write stands for, then the server MUST refuse it with the same error code.
+If an MCP item write would add an edge by a reverse name, and `POST /edges` would refuse that edge with the item as the write leaves it, then the server MUST refuse it with the same error code.
 
-**Reason:** a reverse name is another way to name an edge, so what the credential may write, the edge map judged on the edge type's ID, and every rule of the edge type hold as they do for the ID.
+**Reason:** a reverse name is another way to name an edge, so what the credential may write, the edge map judged on the edge type's ID, and every rule of the edge type hold as they do for the ID. An edge that already stands is not one that an item's `edges` would add (`mcp/bulk-edges-unchanged`).
 
 **Tests:** `compliance/mcp-item-edges.test.ts › asks of the item named what POST /edges asks of a from item, and saves nothing it refuses`, `› saves nothing when the item named is missing or in the trash`, `› saves nothing for a second parent, a self-edge or a cycle`, `› refuses what the credential may not write on the item named`.
+
+### `mcp/reverse-name-order`
+
+When a `marfa_create` call or a `marfa_bulk_save` entry would add an edge by a reverse name and meets more than one refusal, the server MUST give the first in the order of `edges/create-order` for the item as the write leaves it, with the item's `version` and its invalid `properties` refused after the answers on a malformed id, the from item, write on its type, write on the edge type, a self-loop, the edge's `properties`, write on the to item's type and an endpoint type, and before those on a duplicate triple, cardinality and a cycle.
+
+**Reason:** the first group reads only the edge and its two ends, as `edges/inline-order` does for an edge named by its type's ID. The second reads the edges the item holds.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › asks for the item named and write on its type before write on the edge type`, `› answers what reads only the edge and its ends before the item's version and properties, and the rest after`.
+
+### `mcp/reverse-name-hidden`
+
+If a `marfa_create` call or a `marfa_bulk_save` entry names by a reverse name an item the credential may not read, then the server MUST answer exactly as for an id no item holds, `item_not_found` with the message `Edge from item not found: <id>`, whether or not the edge stands and whatever the `version` and `properties` sent.
+
+**Reason:** the answer does not disclose which hidden item an edge to the saved item runs from.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › answers a hidden parent, another hidden item and a missing one alike, whatever else the entry breaks`.
+
+### `mcp/reverse-name-edge-hidden`
+
+If a `marfa_bulk_save` entry names the reverse name of an edge type the credential may not read, then the server MUST give the same answer whether or not the edge stands.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › asks for the item named and write on its type before write on the edge type`.
 
 ### `mcp/update-reverse-name`
 
 When a `marfa_update` call names a reverse name as the `edge_type` of an `add_edges` or `remove_edges` entry, the server MUST add or remove the edge of that type from the entry's `to_id` to the item.
 
 **Tests:** `compliance/mcp-item-edges.test.ts › adds and removes the edge from the item named, naming the step as the call did`.
+
+### `mcp/update-reverse-order`
+
+While the item a `marfa_update` call changes is out of the trash and at the version the call holds, when an edge the call would add by a reverse name meets more than one of the answers of `edges/create-order`, the server MUST give the first in that order.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › asks for the item named and write on its type before write on the edge type`.
 
 ### `mcp/update-edge-step-name`
 
@@ -606,9 +634,11 @@ When a `marfa_bulk_save` entry lands on a saved item and names a reverse name in
 
 ### `mcp/bulk-edges-unchanged`
 
-If every edge a `marfa_bulk_save` entry names by a reverse name already stands, and the entry would change nothing else on the saved item it lands on, then the server MUST report it `skipped` with `reason` `unchanged`.
+If every edge a `marfa_bulk_save` entry names by a reverse name already stands, from an item the credential may read and of an edge type it may write, and the entry would change nothing else on the saved item it lands on, then the server MUST report it `skipped` with `reason` `unchanged`.
 
-**Tests:** `compliance/mcp-item-edges.test.ts › replaces an item's edges of a type listed and only adds those of a reverse name`.
+**Reason:** an edge that stands is not written, so it takes no write on its from item's type. One from an item the credential may not read is refused (`mcp/reverse-name-hidden`).
+
+**Tests:** `compliance/mcp-item-edges.test.ts › replaces an item's edges of a type listed and only adds those of a reverse name`, `› skips an entry whose edge stands from an item the credential may only read, and refuses a new one`.
 
 ### `mcp/bulk-reverse-quiet`
 
@@ -656,7 +686,15 @@ If the item's version changes after a `marfa_update` call reads it and before on
 
 **Reason:** each write names the version the call read or the one its own previous write left, so the agent's change never lands on a change it has not seen. An edge named by a reverse name runs from another item, and is held to the version of the item the call changes.
 
-**Tests:** `compliance/mcp-scripted.test.ts › tags nothing when the item changes between the call's read and its tag write`, `› writes no edge of a reverse name when the item changes between the call's read and its edge write`.
+**Tests:** `compliance/mcp-scripted.test.ts › tags nothing when the item changes between the call's read and its tag write`, `› writes no edge of a reverse name when the item changes between the call's read and its edge write`, `› answers version_conflict when the item changes and the edge goes between the call's read and its removal`.
+
+### `mcp/update-trashed-mid-call`
+
+If the item goes to the trash after a `marfa_update` call reads it and before one of the call's `add_edges` steps, then the server MUST refuse that step and every later one, and answer a tool error with code `item_not_found` that names the refused step in `failed_step` and the steps already written in `applied`.
+
+**Reason:** a move to the trash keeps the item's version, so the version cannot stop the step. An edge such as `attached-to` takes a to item in the trash, which would put the part added in the trash too.
+
+**Tests:** `compliance/mcp-scripted.test.ts › adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write`.
 
 ### `mcp/update-from-required`
 

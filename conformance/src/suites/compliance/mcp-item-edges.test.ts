@@ -6,6 +6,7 @@ import type { TestContext } from "../../client/types.js";
 import {
   cleanup,
   createTestContext,
+  trackEdgeType,
   trackItem,
   trackKey,
 } from "../../utils/setup.js";
@@ -149,14 +150,15 @@ interface Entry {
   outcome: string;
   id?: string;
   reason?: string;
-  error?: { code: string };
+  error?: { code: string; details?: Record<string, unknown> };
 }
 
 async function bulk(
   items: Record<string, unknown>[],
   options: Record<string, unknown> = {},
+  as: McpConnection = mcp,
 ) {
-  const answer = await callTool(mcp, "marfa_bulk_save", { items, ...options });
+  const answer = await callTool(as, "marfa_bulk_save", { items, ...options });
   const results = (answer.body.results ?? []) as Entry[];
   for (const entry of results) {
     if (entry.id !== undefined) trackItem(ctx, entry.id);
@@ -382,6 +384,229 @@ describe("marfa_bulk_save edges", () => {
       error: { code: "edge_constraint_violation" },
     });
     expect(await sourcesOf(id, "parent-of")).toEqual([parent.id]);
+  });
+});
+
+describe("the order an item write asks a reverse name's refusals in", () => {
+  /** Saves an item through `as` and returns a function that upserts it again. */
+  async function saved(as: McpConnection) {
+    const sourceId = `s-${randomUUID()}`;
+    const send = async (extra: Record<string, unknown> = {}) => {
+      const { results } = await bulk(
+        [entry("kept", { source_id: sourceId, ...extra })],
+        { mode: "upsert", atomic: false },
+        as,
+      );
+      return results[0]!;
+    };
+    return { id: (await send()).id!, send };
+  }
+
+  const invalid = { properties: { body: 7 } };
+  const stale = { version: 99 };
+
+  it("answers a hidden parent, another hidden item and a missing one alike, whatever else the entry breaks", async () => {
+    const [parent, other] = [await task(), await task()];
+    const blind = await connectScoped(
+      "leak-blind",
+      { "core.note": "write" },
+      { "parent-of": "write" },
+    );
+    const ungranted = await connectScoped(
+      "leak-ungranted",
+      { "core.note": "write" },
+      { "in-collection": "write" },
+    );
+    try {
+      for (const as of [blind, ungranted]) {
+        const { id, send } = await saved(as);
+        await link(parent.id, "parent-of", id);
+        // The witness: each fault is refused as its own where no edge is named.
+        expect((await send(invalid)).error?.code).toBe("invalid_properties");
+        expect((await send(stale)).error?.code).toBe("ancestor_unavailable");
+
+        for (const fault of [{}, invalid, stale, { ...invalid, ...stale }]) {
+          for (const named of [parent.id, other.id, uuidv7()]) {
+            const refused = await send({
+              ...fault,
+              edges: { "child-of": [named] },
+            });
+            expect(refused, JSON.stringify(fault)).toMatchObject({
+              outcome: "errored",
+              error: {
+                code: "item_not_found",
+                message: `Edge from item not found: ${named}`,
+              },
+            });
+          }
+        }
+        expect(await sourcesOf(id, "parent-of")).toEqual([parent.id]);
+      }
+    } finally {
+      await Promise.all([blind.close(), ungranted.close()]);
+    }
+  });
+
+  it("asks for the item named and write on its type before write on the edge type", async () => {
+    const [parent, other, trashed] = [await task(), await task(), await task()];
+    expect((await client.deleteItem(trashed.id)).status).toBe(200);
+    const bookmark = await save("core.bookmark", {
+      url: `https://example.com/${randomUUID()}`,
+    });
+    const as = await connectScoped(
+      "order-ungranted",
+      { "core.note": "write", "core.task": "read" },
+      { "in-collection": "write" },
+    );
+    const writes = await connectScoped(
+      "order-writes",
+      { "core.note": "write", "core.task": "write" },
+      { "in-collection": "write" },
+    );
+    try {
+      for (const missing of [bookmark.id, trashed.id, uuidv7()]) {
+        expect(
+          (await refusedCreate({ "child-of": [missing] }, as)).code,
+          missing,
+        ).toBe("item_not_found");
+      }
+      expect((await refusedCreate({ "child-of": [parent.id] }, as)).code).toBe(
+        "type_not_permitted",
+      );
+      // The witness: with write on the type, the edge type is what is refused.
+      expect(
+        (await refusedCreate({ "child-of": [parent.id] }, writes)).code,
+      ).toBe("edge_type_not_permitted");
+
+      const note = await save();
+      const updated = async (on: McpConnection, to_id: string) =>
+        toolError(
+          await callTool(on, "marfa_update", {
+            ...note,
+            add_edges: [{ edge_type: "child-of", to_id }],
+          }),
+        ).code;
+      expect(await updated(as, bookmark.id)).toBe("item_not_found");
+      expect(await updated(as, parent.id)).toBe("type_not_permitted");
+      expect(await updated(writes, parent.id)).toBe("edge_type_not_permitted");
+
+      // A key that can't read the edge type isn't told which item is the parent.
+      const { id, send } = await saved(as);
+      await link(parent.id, "parent-of", id);
+      for (const named of [parent.id, other.id]) {
+        expect(
+          (await send({ edges: { "child-of": [named] } })).error?.code,
+        ).toBe("type_not_permitted");
+      }
+    } finally {
+      await Promise.all([as.close(), writes.close()]);
+    }
+  });
+
+  it("answers what reads only the edge and its ends before the item's version and properties, and the rest after", async () => {
+    const reverseOf = async (
+      label: string,
+      rest: Record<string, unknown>,
+    ): Promise<string> => {
+      const id = `mock.mcp-${label}.${ctx.runId}-${randomUUID().slice(0, 8)}`;
+      const made = await client.registerEdgeType({
+        id,
+        label: "Test edge type",
+        cardinality: "many-to-many",
+        reverse_name: `${id}-reverse`,
+        ...rest,
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      trackEdgeType(ctx, id);
+      return `${id}-reverse`;
+    };
+    const required = await reverseOf("required", {
+      property_schema: { score: { type: "number", required: true } },
+    });
+    const fromTask = await reverseOf("from-task", {
+      from_type_constraints: ["core.task"],
+    });
+    const [parent, other, trashed, note] = [
+      await task(),
+      await task(),
+      await task(),
+      await save(),
+    ];
+    expect((await client.deleteItem(trashed.id)).status).toBe(200);
+    const readsTasks = await connectScoped(
+      "order-reads-tasks",
+      { "core.note": "write", "core.task": "read" },
+      { "parent-of": "write" },
+    );
+    try {
+      const { id, send } = await saved(mcp);
+      const code = async (extra: Record<string, unknown>) =>
+        (await send(extra)).error?.code;
+      for (const fault of [invalid, stale]) {
+        const told = JSON.stringify(fault);
+        for (const missing of [uuidv7(), trashed.id]) {
+          const edges = { "child-of": [missing] };
+          expect(await code({ ...fault, edges }), told).toBe("item_not_found");
+        }
+        expect(
+          await code({ ...fault, edges: { "child-of": [id] } }),
+          told,
+        ).toBe("edge_cycle");
+        expect(
+          (await send({ ...fault, edges: { [required]: [note.id] } })).error,
+          told,
+        ).toMatchObject({
+          code: "invalid_properties",
+          details: { edge_type: required.replace(/-reverse$/, "") },
+        });
+        expect(
+          await code({ ...fault, edges: { [fromTask]: [note.id] } }),
+          told,
+        ).toBe("edge_constraint_violation");
+      }
+      expect(await code({ edges: { [required]: [uuidv7()] } })).toBe(
+        "item_not_found",
+      );
+
+      const reader = await saved(readsTasks);
+      for (const fault of [invalid, stale]) {
+        const edges = { "child-of": [other.id] };
+        expect((await reader.send({ ...fault, edges })).error?.code).toBe(
+          "type_not_permitted",
+        );
+      }
+
+      // What reads the edges held waits for the version and the properties.
+      await link(parent.id, "parent-of", id);
+      const second = { edges: { "child-of": [other.id] } };
+      expect(await code({ ...invalid, ...second })).toBe("invalid_properties");
+      expect(await code({ ...stale, ...second })).toBe("ancestor_unavailable");
+      expect(await code(second)).toBe("edge_constraint_violation");
+    } finally {
+      await readsTasks.close();
+    }
+  });
+
+  it("skips an entry whose edge stands from an item the credential may only read, and refuses a new one", async () => {
+    const [parent, other] = [await task(), await task()];
+    const readsParent = await connectScoped(
+      "standing-reads-parent",
+      { "core.note": "write", "core.task": "read" },
+      { "parent-of": "write" },
+    );
+    try {
+      const { id, send } = await saved(readsParent);
+      await link(parent.id, "parent-of", id);
+      expect(await send({ edges: { "child-of": [parent.id] } })).toMatchObject({
+        outcome: "skipped",
+        reason: "unchanged",
+      });
+      expect(
+        (await send({ edges: { "child-of": [other.id] } })).error?.code,
+      ).toBe("type_not_permitted");
+    } finally {
+      await readsParent.close();
+    }
   });
 });
 
