@@ -1194,6 +1194,16 @@
       "preview": "Buy milk after"
     },
     {
+      "description": "keeps an item numbered 2 above a line of hyphens",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "2. Buy eggs\n---\nafter"
+      },
+      "name": "Titled",
+      "preview": "Buy eggs after"
+    },
+    {
       "description": "ends a paragraph at a heading, so the text above it stays",
       "type": "core.note",
       "properties": {
