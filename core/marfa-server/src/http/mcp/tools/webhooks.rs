@@ -1,4 +1,4 @@
-//! Listing, creating, changing and deleting webhooks through MCP.
+//! Listing, creating, changing and deleting webhooks, and replacing a webhook's secret, through MCP.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use crate::app::access::Caller;
 use crate::app::mcp::confirm;
 use crate::app::mcp::webhook::{self, Confirmed, Plan, Request};
 use crate::app::refusal::Refusal;
-use crate::app::webhooks::{self as hooks, Subscription, Update};
+use crate::app::webhooks::{self as hooks, ReplaceSecret, Subscription, Update};
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
 
 pub const LIST_NAME: &str = "marfa_webhooks";
@@ -45,12 +45,12 @@ pub fn manage_definition() -> Definition {
     Definition {
         name: MANAGE_NAME,
         title: "Make, change or delete a webhook",
-        description: "Use to have Marfa post events, such as new items, to a web address, or to change or delete such a webhook. Making one, or changing where one posts or what it sends, first previews what would leave Marfa: show the person, and call again with the same arguments and confirm. A confirmation works once. Making one returns the secret that signs each delivery, once. Pausing, resuming or deleting one takes one call.",
+        description: "Use to have Marfa post events, such as new items, to a web address, or to change or delete such a webhook, or replace the secret that signs its deliveries. Making one, or changing where one posts or what it sends, first previews what would leave Marfa: show the person, and call again with the same arguments and confirm. A confirmation works once. Making one, or replacing its secret, returns that secret once. Pausing, resuming, replacing the secret or deleting takes one call.",
         input: json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["make", "change", "delete"] },
-                "id": { "type": "string", "minLength": 1, "description": "The webhook to change or delete." },
+                "action": { "type": "string", "enum": ["make", "change", "replace_secret", "delete"] },
+                "id": { "type": "string", "minLength": 1, "description": "The webhook to change or delete, or whose secret to replace." },
                 "url": { "type": "string", "minLength": 1,
                     "description": "A public http or https address. Required to make one." },
                 "events": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
@@ -120,7 +120,7 @@ fn body_of(arguments: &Map<String, Value>, names: &[&str]) -> Map<String, Value>
     body
 }
 
-/// A webhook as the tools show it: the secret only when the webhook was just made.
+/// A webhook as the tools show it: the secret only when it was just made.
 fn view(subscription: &Subscription, secret_shown: bool) -> Value {
     let mut shown = hooks::answer(subscription, secret_shown);
     if !secret_shown {
@@ -249,6 +249,19 @@ pub async fn manage(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
     if action == "delete" {
         hooks::delete(app, caller, id.clone()).await?;
         return Ok(json!({ "deleted": id }));
+    }
+    if action == "replace_secret" {
+        if arguments
+            .keys()
+            .any(|name| !matches!(name.as_str(), "action" | "id"))
+        {
+            return Err(Stop::invalid("Replacing a secret takes only the id."));
+        }
+        let replaced = hooks::replace_secret(app, caller, id, ReplaceSecret::default()).await?;
+        return Ok(json!({
+            "webhook": replaced,
+            "next": "Give the secret to whoever receives the deliveries now: Marfa never shows it again, and signs with it from now on.",
+        }));
     }
     let named = ["url", "events", "type_filter"]
         .iter()

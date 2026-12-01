@@ -284,6 +284,10 @@ const REFUSES_LOCAL: &[(&str, &str)] = &[
         "a subscription belongs to its maker",
     ),
     (
+        "POST /webhooks/{id}/secret",
+        "a subscription belongs to its maker",
+    ),
+    (
         "DELETE /webhooks/{id}",
         "a subscription belongs to its maker",
     ),

@@ -1098,11 +1098,11 @@ When a credential holding both `webhooks.manage` and `keys.manage` sends `DELETE
 
 ### `events/webhook-owner-no-change`
 
-If a credential holding both `webhooks.manage` and `keys.manage` sends `PATCH /webhooks/{id}` or a redelivery for a subscription another key or app registered, then the server MUST answer `403 forbidden`.
+If a credential holding both `webhooks.manage` and `keys.manage` sends `PATCH /webhooks/{id}`, `POST /webhooks/{id}/secret` or a redelivery for a subscription another key or app registered, then the server MUST answer `403 forbidden`.
 
-**Reason:** a change or a redelivery sends events to an address under the maker's credential, so only the maker makes one. The owner ends a subscription instead of changing it.
+**Reason:** a change or a redelivery sends events to an address under the maker's credential, and a secret says who can check them, so only the maker makes one. The owner ends a subscription instead of changing it.
 
-**Tests:** `compliance/webhooks-owner-reach.test.ts › is refused an update and a redelivery of another maker's subscription with 403 forbidden, leaving it as it was`.
+**Tests:** `compliance/webhooks-owner-reach.test.ts › is refused an update and a redelivery of another maker's subscription with 403 forbidden, leaving it as it was`, `compliance/webhook-secret.test.ts › lets only the subscription's maker replace its secret`.
 
 ### `events/webhook-direct-read`
 
@@ -1134,11 +1134,11 @@ When private local authority requests redelivery, the server MUST apply the same
 
 ### `events/webhook-direct-mutations`
 
-When private local authority sends a subscription create or update, the server MUST refuse it with `401 unauthorized`.
+When private local authority sends a subscription create, update or secret replacement, the server MUST refuse it with `401 unauthorized`.
 
 **Reason:** a subscription sends events under the credential that registered it, and local authority is no credential.
 
-**Tests:** `compliance/webhooks-owner.test.ts › reads every maker through local authority while ordinary keys stay isolated`, `compliance/webhooks-owner-reach.test.ts › deletes any maker's subscription through local authority, and still refuses a create and an update`.
+**Tests:** `compliance/webhooks-owner.test.ts › reads every maker through local authority while ordinary keys stay isolated`, `compliance/webhooks-owner-reach.test.ts › deletes any maker's subscription through local authority, and still refuses a create and an update`, `compliance/webhook-secret.test.ts › lets only the subscription's maker replace its secret`.
 
 ### `events/webhook-direct-delete`
 
@@ -1160,17 +1160,17 @@ When the server creates a subscription, the server MUST answer it at `version` 1
 
 ### `events/webhook-version-advance`
 
-When a write changes a subscription's `url`, `events`, `type_filter` or `active`, the server MUST advance its `version` by 1, once however many of them the write changes.
+When a write changes a subscription's `url`, `events`, `type_filter`, `active` or `secret`, the server MUST advance its `version` by 1, once however many of them the write changes.
 
 **Reason:** the version stands for what an owner configures, so an app that read it can tell that another app changed the subscription since. A type move that rewrites a `type_filter` is such a write.
 
-**Tests:** `compliance/webhook-delivery.test.ts › starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome`, `compliance/type-move.test.ts › rewrites the folders, views and webhooks that name the type once every item has moved`.
+**Tests:** `compliance/webhook-delivery.test.ts › starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome`, `compliance/type-move.test.ts › rewrites the folders, views and webhooks that name the type once every item has moved`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-steady`
 
-If a write to a subscription changes none of its `url`, `events`, `type_filter` and `active`, then the server MUST leave its `version` and `updated_at` as they were.
+If a write to a subscription changes none of its `url`, `events`, `type_filter`, `active` and `secret`, then the server MUST leave its `version` and `updated_at` as they were.
 
-**Tests:** `compliance/webhook-delivery.test.ts › starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome`.
+**Tests:** `compliance/webhook-delivery.test.ts › starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-delivery`
 
@@ -1182,35 +1182,35 @@ When the server records the outcome of a delivery, the server MUST leave its sub
 
 ### `events/webhook-version-conflict`
 
-If `PATCH /webhooks/{id}` names a `version` other than the subscription's current one, then the server MUST answer `409 version_conflict` with `details.version` the current version.
+If `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names a `version` other than the subscription's current one, then the server MUST answer `409 version_conflict` with `details.version` the current version.
 
 **Reason:** the app that sent it read the subscription before another write changed it, and applying its change would overwrite that write unseen. The app reads the subscription again and sends its change over what it holds now.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-refused`
 
-If `PATCH /webhooks/{id}` is refused with `409 version_conflict`, then the server MUST leave the subscription, its pending deliveries and the audit log as they were.
+If `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` is refused with `409 version_conflict`, then the server MUST leave the subscription, its secret, its pending deliveries and the audit log as they were.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-current`
 
-When `PATCH /webhooks/{id}` names the subscription's current `version`, the server MUST apply the change as one that names none.
+When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names the subscription's current `version`, the server MUST apply the change as one that names none.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-unchecked`
 
-When `PATCH /webhooks/{id}` names no `version`, the server MUST apply the change whatever the subscription's version.
+When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names no `version`, the server MUST apply the change whatever the subscription's version.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhooks.test.ts › updates the url, events, type filter and active flag in place`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhooks.test.ts › updates the url, events, type filter and active flag in place`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-invalid`
 
-If `PATCH /webhooks/{id}` names a `version` that is not a whole number from 1 to 9007199254740991, then the server MUST answer `400 validation_error`.
+If `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names a `version` that is not a whole number from 1 to 9007199254740991, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-whole`
 
@@ -1354,6 +1354,78 @@ When a subscription has a `type_filter`, the server MUST NOT hold the edge event
 
 **Tests:** `compliance/webhook-delivery.test.ts › delivers an edge event under a type_filter that selects neither of its items`.
 
+## Replacing a subscription's secret
+
+`POST /webhooks/{id}/secret` gives a subscription a new signing secret and keeps everything else it holds. It takes no `Idempotency-Key`, and the answer is the only one that carries the secret. A caller that loses the answer replaces the secret again. A caller that names its own secret holds it before it asks.
+
+### `events/webhook-secret-replace`
+
+When the key or app that registered a subscription sends `POST /webhooks/{id}/secret`, the server MUST replace the subscription's secret.
+
+**Reason:** without it, a secret that has leaked is dealt with only by deleting the subscription, which takes its pending deliveries and its history with it. Who may replace a secret is who may change the subscription (`events/webhook-owner-only`, `events/webhook-owner-no-change`, `events/webhook-direct-mutations`).
+
+**Tests:** `compliance/webhook-secret.test.ts › replaces the secret, answers the new one once and signs what is sent afterwards with it`, `› lets only the subscription's maker replace its secret`.
+
+### `events/webhook-secret-replace-shown`
+
+When the server answers `POST /webhooks/{id}/secret` with `200`, the server MUST answer the subscription with its new `secret` in plaintext.
+
+**Tests:** `compliance/webhook-secret.test.ts › replaces the secret, answers the new one once and signs what is sent afterwards with it`.
+
+### `events/webhook-secret-replace-generated`
+
+When `POST /webhooks/{id}/secret` names no `secret`, the server MUST generate one of 64 hexadecimal characters.
+
+**Tests:** `compliance/webhook-secret.test.ts › replaces the secret, answers the new one once and signs what is sent afterwards with it`.
+
+### `events/webhook-secret-replace-supplied`
+
+When `POST /webhooks/{id}/secret` names a `secret` of at least 32 characters, the server MUST make it the subscription's secret.
+
+**Reason:** a receiver that accepts two secrets for a while can be given the new one before Marfa signs with it.
+
+**Tests:** `compliance/webhook-secret.test.ts › uses a secret the caller names, refuses one shorter than 32 characters and keeps the old one`.
+
+### `events/webhook-secret-replace-short`
+
+If `POST /webhooks/{id}/secret` names a `secret` shorter than 32 characters, the empty string included, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/webhook-secret.test.ts › uses a secret the caller names, refuses one shorter than 32 characters and keeps the old one`.
+
+### `events/webhook-secret-replace-keeps`
+
+When the server replaces a subscription's secret, the server MUST leave its `url`, `events`, `type_filter`, `active`, pending deliveries and delivery log as they were.
+
+**Reason:** the receiver is the same, and what was queued for it is still owed. An inactive subscription's secret is replaced the same way and it stays inactive.
+
+**Tests:** `compliance/webhook-secret.test.ts › keeps the subscription's configuration, pending deliveries and history, inactive or not`.
+
+### `events/webhook-secret-replace-concurrent`
+
+When the server answers two replacements of one subscription's secret, the server MUST sign what it sends afterwards with the secret of the answer that carries the higher `version`.
+
+**Reason:** both callers are answered a secret, and only one of the two holds. The version says which.
+
+**Tests:** `compliance/webhook-secret.test.ts › holds one secret after two replacements at once, and each answer names its version`.
+
+### `events/webhook-secret-replace-deleted`
+
+If `POST /webhooks/{id}/secret` names a subscription that has been deleted, then the server MUST answer `404 webhook_not_found`.
+
+**Tests:** `compliance/webhook-secret.test.ts › answers 404 for a replacement on a deleted subscription`.
+
+### `events/webhook-secret-replace-audit`
+
+When the server accepts a replacement of a subscription's secret, the server MUST record a `webhook.secret.replace` entry with `resource_type` `webhook` and the subscription's id as `resource_id`.
+
+**Tests:** `compliance/webhook-secret.test.ts › records the replacement in the audit log, with no secret there or in an event`.
+
+### `events/webhook-secret-kept-out`
+
+The server MUST NOT put a subscription's secret in an audit entry or an event.
+
+**Tests:** `compliance/webhook-secret.test.ts › records the replacement in the audit log, with no secret there or in an event`.
+
 ## Who may use a subscription
 
 ### `events/webhook-needs-permission`
@@ -1376,11 +1448,11 @@ When a credential holding `webhooks.manage` registers a subscription, the server
 
 ### `events/webhook-owner-only`
 
-When a key or app request from a credential that does not hold `keys.manage` names a subscription that neither the requesting key nor the requesting app's grant registered, the server MUST answer `404 webhook_not_found` on `GET`, `PATCH`, `DELETE` and the delivery log.
+When a key or app request from a credential that does not hold `keys.manage` names a subscription that neither the requesting key nor the requesting app's grant registered, the server MUST answer `404 webhook_not_found` on `GET`, `PATCH`, `DELETE`, the secret replacement and the delivery log.
 
 **Reason:** to another credential the subscription is an id nobody holds.
 
-**Tests:** `compliance/webhooks.test.ts › answers a subscription another credential registered as an unknown id on every door`, `compliance/webhooks-owner-reach.test.ts › keeps a webhooks.manage key to its own subscriptions, answering 404 on another's`.
+**Tests:** `compliance/webhooks.test.ts › answers a subscription another credential registered as an unknown id on every door`, `compliance/webhooks-owner-reach.test.ts › keeps a webhooks.manage key to its own subscriptions, answering 404 on another's`, `compliance/webhook-secret.test.ts › lets only the subscription's maker replace its secret`.
 
 ### `events/webhook-redeliver-owner-only`
 
@@ -1501,6 +1573,14 @@ The server MUST carry in a delivery's body the payload of the stream frame for t
 The server MUST carry in a delivery an `X-Marfa-Signature` header of the form `t=<unix seconds>,v1=<hex sha256>`, where `v1` is the HMAC-SHA-256 of `<t>.<raw body>` under the subscription's secret.
 
 **Tests:** `compliance/webhooks.test.ts › delivers a matching event to the URL with a verifiable signature`, `compliance/edge-events.test.ts › delivers edge.created and edge.deleted to a webhook with a valid signature`.
+
+### `events/delivery-secret-current`
+
+The server MUST sign each delivery request with the secret the subscription holds once the server's connection to the receiver is ready.
+
+**Reason:** every attempt after a replacement is signed with the new secret, retries and redeliveries of older events included, and so is one whose receiver was still being looked up or connected to when the secret was replaced. A request the server had handed to the connection by then is in flight: it carries the secret it was signed with and is not recalled, and its retry carries the new one. An `attention.raised` sent from memory is signed with the secret of the last state the server read.
+
+**Tests:** `compliance/webhook-secret.test.ts › signs a request not yet handed to the connection with the new secret, and sends none under the old one`, `› leaves a request already sent as it was signed, and signs its retry and a redelivery with the new secret`.
 
 ### `events/delivery-signature-time`
 
@@ -2244,6 +2324,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `webhook.create`             | A webhook is created.                                                           | `settings`     |
 | `webhook.update`             | A webhook is changed.                                                           | `settings`     |
 | `webhook.delete`             | A webhook is deleted.                                                           | `settings`     |
+| `webhook.secret.replace`     | A webhook's signing secret is replaced.                                         | `settings`     |
 | `webhook.delivery.redeliver` | A failed delivery is queued again.                                              | `settings`     |
 | `connector.register`         | A connector is registered.                                                      | `settings`     |
 | `connector.delete`           | A connector is deleted.                                                         | `settings`     |

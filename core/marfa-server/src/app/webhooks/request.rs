@@ -25,6 +25,7 @@ pub const EVENTS: [&str; 12] = [
 
 pub const CREATE_FIELDS: [&str; 4] = ["url", "events", "type_filter", "secret"];
 pub const UPDATE_FIELDS: [&str; 5] = ["url", "events", "type_filter", "active", "version"];
+pub const REPLACE_SECRET_FIELDS: [&str; 2] = ["secret", "version"];
 
 const SECRET_CHARS: usize = 32;
 
@@ -50,6 +51,13 @@ pub struct Update {
     pub type_filter: Option<Option<String>>,
     pub active: Option<bool>,
     /// The version the caller read; a change is refused when the subscription has moved on.
+    pub version: Option<i64>,
+}
+
+#[derive(Default)]
+pub struct ReplaceSecret {
+    pub secret: Option<String>,
+    /// As [`Update::version`].
     pub version: Option<i64>,
 }
 
@@ -159,6 +167,21 @@ impl Create {
     }
 }
 
+fn version_of(value: &Value) -> Result<i64> {
+    whole_of(value)
+        .filter(|version| *version >= 1)
+        .ok_or_else(|| invalid("version", whole_range("version", 1)))
+}
+
+impl ReplaceSecret {
+    pub fn from_body(body: &Map<String, Value>) -> Result<ReplaceSecret> {
+        Ok(ReplaceSecret {
+            secret: body.get("secret").map(secret_of).transpose()?,
+            version: body.get("version").map(version_of).transpose()?,
+        })
+    }
+}
+
 impl Update {
     pub fn from_body(body: &Map<String, Value>) -> Result<Update> {
         let active = match body.get("active") {
@@ -166,14 +189,7 @@ impl Update {
             Some(Value::Bool(active)) => Some(*active),
             Some(_) => return Err(invalid("active", "active is true or false.")),
         };
-        let version = match body.get("version") {
-            None => None,
-            Some(value) => Some(
-                whole_of(value)
-                    .filter(|version| *version >= 1)
-                    .ok_or_else(|| invalid("version", whole_range("version", 1)))?,
-            ),
-        };
+        let version = body.get("version").map(version_of).transpose()?;
         Ok(Update {
             url: body.get("url").map(url_of).transpose()?,
             events: body.get("events").map(events_of).transpose()?,

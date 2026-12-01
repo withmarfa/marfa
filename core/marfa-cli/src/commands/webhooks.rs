@@ -11,7 +11,7 @@ use crate::remote::request::Request;
 /// Outbound subscriptions that send an instance's events out.
 /// Keys and apps need `webhooks.manage` and reach their own subscriptions. With
 /// `keys.manage` too, list, get, deliveries and delete reach every subscription,
-/// and with --socket, every command but create and update does.
+/// and with --socket, every command but create, update and replace-secret does.
 #[derive(Debug, Subcommand)]
 pub enum WebhooksCommand {
     /// Register a subscription. The secret is answered once, in plaintext.
@@ -29,6 +29,13 @@ pub enum WebhooksCommand {
     },
     /// Change a subscription's URL, events, type filter or whether it is active.
     Update(WebhookUpdateArgs),
+    /// Replace a subscription's signing secret. The new one is answered once.
+    ///
+    /// Deliveries sent from then on are signed with it, retries included, and
+    /// what is pending is kept. The secret leads the output on a line of its
+    /// own, and with `--json` it is the `secret` field. A secret given with
+    /// `--secret` is not printed back. If you lose the answer, replace it again.
+    ReplaceSecret(WebhookReplaceSecretArgs),
     /// Remove a subscription.
     Delete {
         /// The webhook id.
@@ -73,6 +80,24 @@ impl std::fmt::Debug for WebhookCreateArgs {
             .field("delivery_url", &self.delivery_url)
             .field("events", &self.events)
             .field("type_filter", &self.type_filter)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default, Args)]
+pub struct WebhookReplaceSecretArgs {
+    /// The webhook id.
+    pub id: String,
+    /// The secret to sign deliveries with. Omitted, the server mints one.
+    #[arg(long)]
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for WebhookReplaceSecretArgs {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WebhookReplaceSecretArgs")
+            .field("id", &self.id)
             .finish_non_exhaustive()
     }
 }
@@ -133,6 +158,14 @@ pub fn update_request(args: &WebhookUpdateArgs) -> Request {
     Request::patch(&["webhooks", &args.id]).json(Value::Object(body))
 }
 
+pub fn replace_secret_request(args: &WebhookReplaceSecretArgs) -> Request {
+    let mut body = Map::new();
+    insert_opt(&mut body, "secret", args.secret.clone());
+    Request::post(&["webhooks", &args.id, "secret"])
+        .json(Value::Object(body))
+        .minting()
+}
+
 pub fn delete_request(id: &str) -> Request {
     Request::delete(&["webhooks", id])
 }
@@ -153,6 +186,7 @@ pub fn run(command: WebhooksCommand, remote: &Remote, out: &Printer) -> Result<(
         WebhooksCommand::List => list_request(),
         WebhooksCommand::Get { id } => get_request(id),
         WebhooksCommand::Update(args) => update_request(args),
+        WebhooksCommand::ReplaceSecret(args) => replace_secret_request(args),
         WebhooksCommand::Delete { id } => delete_request(id),
         WebhooksCommand::Deliveries { id, page } => deliveries_request(id, page),
         WebhooksCommand::Redeliver { id, delivery_id } => redeliver_request(id, delivery_id),
@@ -169,6 +203,9 @@ pub fn run(command: WebhooksCommand, remote: &Remote, out: &Printer) -> Result<(
                 printable(text("url"))
             )
         }),
+        WebhooksCommand::ReplaceSecret(args) => {
+            out.report(&answer, |answer| replaced_text(answer, args))
+        }
         WebhooksCommand::Delete { id } => out.report(&answer, |_| format!("removed webhook {id}")),
         WebhooksCommand::List if !out.json => out.line(&listed_text(&answer)),
         _ => out.value(&answer),
@@ -249,6 +286,24 @@ fn created_text(answer: &Value, args: &WebhookCreateArgs) -> String {
     access::indented(&first, &lines)
 }
 
+/// As [`created_text`] shows a new secret.
+fn replaced_text(answer: &Value, args: &WebhookReplaceSecretArgs) -> String {
+    let field = |name: &str| answer.get(name).and_then(Value::as_str).unwrap_or("");
+    let named = format!(
+        "webhook {} ({})",
+        printable(field("id")),
+        printable(field("url"))
+    );
+    if args.secret.is_some() {
+        format!("{named}; deliveries are now signed with the secret you gave")
+    } else {
+        format!(
+            "{}\n{named}; the new signing secret is shown once, keep it now",
+            printable(field("secret"))
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +355,24 @@ mod tests {
         let text = created_text(&created(), &args);
         assert!(!text.contains("whsec_PLAINTEXT"), "{text}");
         assert!(text.contains("the secret you gave"), "{text}");
+    }
+
+    #[test]
+    fn a_replaced_secret_leads_on_its_own_line_unless_the_caller_gave_it() {
+        let minted = replaced_text(&created(), &WebhookReplaceSecretArgs::default());
+        assert_eq!(
+            minted,
+            "whsec_PLAINTEXT\nwebhook wh_1 (https://receiver.example/hook); the new signing secret is shown once, keep it now"
+        );
+        let args = WebhookReplaceSecretArgs {
+            id: "wh_1".into(),
+            secret: Some("whsec_PLAINTEXT".into()),
+        };
+        let given = replaced_text(&created(), &args);
+        assert!(!given.contains("whsec_PLAINTEXT"), "{given}");
+        let shown = format!("{args:?}");
+        assert!(!shown.contains("whsec_PLAINTEXT"), "{shown}");
+        assert!(shown.contains("wh_1"), "{shown}");
     }
 
     #[test]

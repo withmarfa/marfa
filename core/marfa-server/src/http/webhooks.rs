@@ -10,7 +10,9 @@ use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::webhooks::{self, CREATE_FIELDS, Create, UPDATE_FIELDS, Update};
+use crate::app::webhooks::{
+    self, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
+};
 
 pub async fn create(
     State(app): State<Arc<App>>,
@@ -60,6 +62,20 @@ pub async fn update(
     let request = Update::from_body(&body.object(&UPDATE_FIELDS).await?)?;
     let updated = webhooks::update(&app, &caller, id, request).await?;
     Ok(json_answer(StatusCode::OK, &updated))
+}
+
+pub async fn replace_secret(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    caller.webhook_maker()?;
+    query::only(&uri, &[])?;
+    let request = ReplaceSecret::from_body(&body.object(&REPLACE_SECRET_FIELDS).await?)?;
+    let replaced = webhooks::replace_secret(&app, &caller, id, request).await?;
+    Ok(json_answer(StatusCode::OK, &replaced))
 }
 
 pub async fn delete(

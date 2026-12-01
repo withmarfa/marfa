@@ -132,6 +132,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("listWebhooks", "webhooks list"),
     reached("getWebhook", "webhooks get"),
     reached("updateWebhook", "webhooks update"),
+    reached("replaceWebhookSecret", "webhooks replace-secret"),
     reached("deleteWebhook", "webhooks delete"),
     reached("listWebhookDeliveries", "webhooks deliveries"),
     reached("redeliverWebhookDelivery", "webhooks redeliver"),

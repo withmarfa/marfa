@@ -1210,6 +1210,7 @@ const invocations: Record<string, () => string[]> = {
   "webhooks list": () => [],
   "webhooks get": () => [ID],
   "webhooks update": () => ["--inactive", ID],
+  "webhooks replace-secret": () => [ID],
   "webhooks delete": () => [ID],
   "webhooks deliveries": () => [ID],
   "webhooks redeliver": () => [ID, ID],
@@ -2730,6 +2731,39 @@ describe("every command holds the server to the contract", () => {
     expect(server.requests[0]?.headers.authorization).toBe(`Bearer ${KEY}`);
   });
 
+  it("replaces a webhook's secret with an encoded id, naming a secret only when given one", async () => {
+    const path = "/webhooks/webhook%20id/secret";
+    for (const [flags, body] of [
+      [[], {}],
+      [["--secret", "s".repeat(32)], { secret: "s".repeat(32) }],
+    ] as const) {
+      server = await ScriptedServer.start();
+      server.answer("POST", path, {
+        kind: "json",
+        status: 200,
+        body: { id: "webhook id", url: "https://example.com", secret: "new" },
+      });
+      const outcome = await marfa([
+        "--json",
+        "--url",
+        server.url,
+        "--key",
+        KEY,
+        "webhooks",
+        "replace-secret",
+        "webhook id",
+        ...flags,
+      ]);
+      expect(outcome.code, outcome.stderr).toBe(0);
+      expect(JSON.parse(outcome.stdout)).toMatchObject({ secret: "new" });
+      const posted = server.requests.filter((sent) => sent.method === "POST");
+      expect(posted.map((sent) => sent.target)).toEqual([path]);
+      expect(JSON.parse(posted[0]!.body)).toEqual(body);
+      await server.stop();
+      server = undefined;
+    }
+  });
+
   it("sends no mint to a server whose root names another contract, or none", async () => {
     // The root's header decides, whatever its body says, so the only
     // request is the root's; the witness is the same mint sent on to a
@@ -2737,6 +2771,8 @@ describe("every command holds the server to the contract", () => {
     const mints: Record<string, string[]> = {
       "keys create": invocations["keys create"]?.() ?? [],
       "webhooks create": invocations["webhooks create"]?.() ?? [],
+      "webhooks replace-secret":
+        invocations["webhooks replace-secret"]?.() ?? [],
     };
     for (const [command, argv] of Object.entries(mints)) {
       for (const header of [String(builtFor + 1), null, BUILT_FOR]) {

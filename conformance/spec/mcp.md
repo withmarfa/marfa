@@ -1950,7 +1950,7 @@ If a `marfa_manage_key` call with `action: "narrow"` names `owner_key` or `sourc
 
 ## Managing a webhook
 
-`marfa_manage_webhook` makes, changes and deletes webhooks. Making a webhook, or changing its `url`, `events` or `type_filter`, takes two calls, as `marfa_delete` trashes: a preview of where the webhook would post and what it would send, with a `confirm` token, and a call with that token. A token is refused, as `marfa_delete`'s is, when five minutes have passed, and a token to make a webhook is refused once the credential has registered a webhook, the one it confirmed included, or one it registered has been deleted, since the preview. A new webhook starts active. Pausing, resuming or deleting a webhook takes one call.
+`marfa_manage_webhook` makes, changes and deletes webhooks, and replaces a webhook's signing secret. Making a webhook, or changing its `url`, `events` or `type_filter`, takes two calls, as `marfa_delete` trashes: a preview of where the webhook would post and what it would send, with a `confirm` token, and a call with that token. A token is refused, as `marfa_delete`'s is, when five minutes have passed, and a token to make a webhook is refused once the credential has registered a webhook, the one it confirmed included, or one it registered has been deleted, since the preview. A new webhook starts active. Pausing, resuming or deleting a webhook, or replacing its secret, takes one call.
 
 ### `mcp/webhook-preview`
 
@@ -1990,11 +1990,25 @@ If a `marfa_manage_webhook` call carries a `confirm` token a preview gave anothe
 
 ### `mcp/webhook-one-step`
 
-When `marfa_manage_webhook` is called to delete a webhook, or to change only whether it is active, the server MUST make the change without a `confirm` token.
+When `marfa_manage_webhook` is called to delete a webhook, to change only whether it is active, or to replace its secret, the server MUST make the change without a `confirm` token.
 
-**Reason:** neither sends anything to an address, or of a kind, that the person has not already agreed to.
+**Reason:** none sends anything to an address, or of a kind, that the person has not already agreed to.
 
-**Tests:** `compliance/mcp.test.ts › pauses and deletes a webhook in one call`.
+**Tests:** `compliance/mcp.test.ts › pauses and deletes a webhook in one call`, `› replaces a webhook's secret in one call, answering the new one`.
+
+### `mcp/webhook-secret-replaced`
+
+When `marfa_manage_webhook` is called with `action` `replace_secret`, the server MUST answer the webhook with its new `secret` in plaintext.
+
+**Reason:** as on making one, the answer is the only place the secret is ever shown, and the person gives it to whoever receives the deliveries.
+
+**Tests:** `compliance/mcp.test.ts › replaces a webhook's secret in one call, answering the new one`.
+
+### `mcp/webhook-secret-alone`
+
+If a `marfa_manage_webhook` call with `action` `replace_secret` names `url`, `events`, `type_filter`, `active` or `confirm`, then the server MUST refuse it with the tool error code `validation_error`, leaving the secret as it was.
+
+**Tests:** `compliance/mcp.test.ts › replaces a webhook's secret in one call, answering the new one`.
 
 ## Saving a file
 

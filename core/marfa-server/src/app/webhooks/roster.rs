@@ -114,10 +114,7 @@ async fn send_queued(app: Arc<App>, mut waiting: mpsc::Receiver<(Value, Handed)>
             },
             () = stopped(&mut stopping) => return,
         };
-        let committed = *app.db.commits().borrow();
-        let mut read_after = app.webhooks.roster.read_after.subscribe();
-        let caught_up = read_after.wait_for(|count| *count >= committed);
-        let _ = tokio::time::timeout(CATCH_UP, caught_up).await;
+        caught_up(&app).await;
         let listeners = app.webhooks.roster.listeners.load_full();
         if listeners.is_empty() {
             tracing::info!("An attention entry was not sent from memory: no webhook could hear it");
@@ -146,6 +143,14 @@ async fn send_queued(app: Arc<App>, mut waiting: mpsc::Receiver<(Value, Handed)>
     }
 }
 
+/// Waits for the list to follow what has been committed by now.
+async fn caught_up(app: &App) {
+    let committed = *app.db.commits().borrow();
+    let mut read_after = app.webhooks.roster.read_after.subscribe();
+    let caught_up = read_after.wait_for(|count| *count >= committed);
+    let _ = tokio::time::timeout(CATCH_UP, caught_up).await;
+}
+
 enum Tried {
     Delivered,
     Again,
@@ -172,24 +177,29 @@ async fn deliver(app: Arc<App>, listener: Listener, attention: Value) -> bool {
     false
 }
 
-/// Whether the listener stands as it was when the attempt began: still in the list the last
-/// committed state gave, with the same address and secret, and its key not past its expiry.
-fn stands(app: &App, listener: &Listener) -> bool {
+/// The listener as the list now holds it, where it stands as it did when the attempt began: the
+/// same maker and address and its key not past its expiry. Its secret may have been replaced.
+fn standing(app: &App, listener: &Listener) -> Option<Listener> {
     let now_ms = app.clock.now_ms();
-    listener.expires_at.is_none_or(|end| end.ms() > now_ms)
-        && app
-            .webhooks
-            .roster
-            .listeners
-            .load()
-            .iter()
-            .any(|held| held == listener)
+    if listener.expires_at.is_some_and(|end| end.ms() <= now_ms) {
+        return None;
+    }
+    let listeners = app.webhooks.roster.listeners.load();
+    let held = listeners
+        .iter()
+        .find(|held| held.webhook_id == listener.webhook_id)?;
+    let unchanged = Listener {
+        secret: held.secret.clone(),
+        ..listener.clone()
+    };
+    (*held == unchanged).then(|| held.clone())
 }
 
 async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &str) -> Tried {
-    if !stands(app, listener) {
+    caught_up(app).await;
+    let Some(signing) = standing(app, listener) else {
         return Tried::Given;
-    }
+    };
     let Ok(url) = Url::parse(&listener.url) else {
         return Tried::Given;
     };
@@ -216,7 +226,7 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
         return Tried::Given;
     };
     let Ok(signed) = signature(
-        &listener.secret,
+        &signing.secret,
         app.clock.now_ms().div_euclid(1_000),
         &printed,
     ) else {
@@ -230,11 +240,14 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
         headers: &headers,
         body: String::from_utf8_lossy(&printed).into_owned(),
     };
+    let signing = &signing;
     let check = || async move {
-        if stands(app, listener) {
-            Ok(())
-        } else {
-            Err(())
+        caught_up(app).await;
+        match standing(app, listener) {
+            Some(now) if now.secret == signing.secret => Ok(()),
+            // The next attempt signs with the secret that replaced it.
+            Some(_) => Err(Tried::Again),
+            None => Err(Tried::Given),
         }
     };
     match outbound::post(&url, &targets, outgoing, ATTEMPT_BOUND, check).await {
@@ -244,7 +257,7 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
             _ => Tried::Given,
         },
         Ok(Outcome::Unreachable | Outcome::TimedOut) => Tried::Again,
-        Err(()) => Tried::Given,
+        Err(refused) => refused,
     }
 }
 
@@ -255,6 +268,7 @@ mod tests {
     use super::super::started;
     use super::*;
     use crate::app::access::Maker;
+    use crate::db::Write;
 
     /// Counts how often a told entry was handed to a send, and how often it was dropped unsent.
     #[derive(Clone, Default)]
@@ -356,5 +370,70 @@ mod tests {
         let counts = Counts::default();
         tell(&app, entry(), counts.told());
         assert_eq!(counts.settled().await, (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_replaced_secret_signs_the_attempts_that_follow() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (_dir, app) = started().await;
+        let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", receiver.local_addr().unwrap());
+        app.db
+            .write(Write::own(), |tx| {
+                Ok(tx.execute(
+                    "INSERT INTO settings (key, value) VALUES ('allow_private_addresses', 'true')",
+                    [],
+                )?)
+            })
+            .await
+            .unwrap();
+        let rows = app.db.read(crate::app::stored::rows).await.unwrap();
+        app.settings.apply_stored(&rows);
+        let held = Listener {
+            webhook_id: "w".into(),
+            maker: Maker::Key("k".into()),
+            url,
+            secret: "the old secret".into(),
+            expires_at: None,
+        };
+        let replaced = Listener {
+            secret: "the new secret".into(),
+            ..held.clone()
+        };
+        app.webhooks
+            .roster
+            .listeners
+            .store(Arc::new(vec![replaced]));
+        app.webhooks.roster.read_after.send_replace(u64::MAX);
+        let served = tokio::spawn(async move {
+            let (mut stream, _) = receiver.accept().await.unwrap();
+            let mut seen = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !seen.ends_with(b"}") {
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                seen.extend_from_slice(&chunk[..read]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8(seen).unwrap()
+        });
+        // An attempt that began before the replacement, as a retry does.
+        let tried = once(&app, &held, &entry(), "delivery").await;
+        assert!(matches!(tried, Tried::Delivered));
+        let request = served.await.unwrap();
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let signed = head
+            .lines()
+            .find_map(|line| line.strip_prefix("x-marfa-signature: "))
+            .unwrap();
+        let at: i64 = signed[2..signed.find(',').unwrap()].parse().unwrap();
+        assert_eq!(
+            signed,
+            signature("the new secret", at, body.as_bytes()).unwrap()
+        );
     }
 }
