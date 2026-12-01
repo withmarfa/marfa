@@ -168,6 +168,22 @@ If a newer release is available and the server cannot update itself, then the se
 
 **Tests:** `compliance/updates.test.ts › refuses an update on a server that cannot update itself with the step to take on its host, and changes nothing`.
 
+### `updates/start-record-kept`
+
+If a newer release is available, the server can update itself, and it keeps the record of an earlier update that moved or was moving its programs, then the server MUST answer `POST /update` with `409 update_unavailable`, name the release that update was moving to in `details.release` and the step to take in `details.step`, and change nothing.
+
+**Reason:** an update that could not put the old release back keeps its record and says how to recover in the last update, which another start would replace. The refusal records no `instance.update.started`.
+
+**Tests:** `cli/server-run-updates.test.ts › refuses another start while an ended update's record is kept, before and after a restart, and keeps what it said`, `› refuses another start while an update has not settled, and records no start`.
+
+### `updates/start-record-unread`
+
+If a newer release is available, the server can update itself, and the record of an earlier update does not read, then the server MUST answer `POST /update` with `409 update_unavailable`, name the step to take in `details.step`, and change nothing.
+
+**Reason:** a record that does not read may be one that says how to recover.
+
+**Tests:** `cli/server-run-updates.test.ts › refuses a start over an update record it cannot read, and starts once the owner follows the step`, `› refuses a start over an outcome it cannot read, and the step it gives puts the update back on trial without putting the old release back`.
+
 ### `updates/start-current-access`
 
 If the credential that sent `POST /update` has been narrowed so that it no longer holds `instance.maintain` when the server decides whether the update starts, then the server MUST answer `403 forbidden` and start no update.
@@ -210,11 +226,63 @@ When the server is to replace its programs with a release's, the server MUST fir
 
 **Tests:** `compliance/updates-swap.test.ts › swaps in a release that passes every check, keeping the old server and staging the new marfa, and ends to start it`, `› leaves the programs as they were when the download does not match the release's checksum`, `› leaves the programs as they were when a new program reports another release`, `› leaves the programs as they were when a new program will not run`, `› leaves the programs as they were when the new server refuses the database`, `› leaves the programs as they were when the new marfa will not run the install`.
 
+### `updates/swap-proof-first`
+
+When the server is to replace its programs with a release's, the server MUST download the release's archive only after a proof of origin that GitHub holds for the downloaded checksum file has passed `updates/swap-proof-signed` and `updates/swap-proof-signer` and names that checksum file.
+
+**Reason:** the checksum file comes from the same release as the archive, so it shows that a download is whole and says nothing about who made it.
+
+**Tests:** `compliance/updates-swap.test.ts › swaps in a release that passes every check, keeping the old server and staging the new marfa, and ends to start it`, `› refuses an update whose release has no proof of origin, before it downloads the archive`.
+
+### `updates/swap-proof-signed`
+
+When the server judges a release's proof of origin, the server MUST accept it only as a Sigstore bundle whose signing certificate, signed time, transparency log entry and signature over its statement all verify against the Sigstore public-good trust root the server was built with.
+
+**Reason:** GitHub's answer is not proof by itself. The server fetches no trust root, so a new one arrives in a newer release, and an owner whose server is too old to know Sigstore's current keys installs the release with the install script.
+
+**Tests:** `compliance/updates-swap.test.ts › verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover`.
+
+### `updates/swap-proof-signer`
+
+When the server judges a release's proof of origin, the server MUST accept it only where its certificate names GitHub Actions' identity provider, Marfa's repository and its owner by GitHub's numbers for them, the workflow `.github/workflows/release.yml` on the tag `refs/tags/v<version>` of the release being installed, a `push` event and a runner GitHub hosts, and its statement is SLSA provenance v1.
+
+**Reason:** a signature says only that someone signed. These say that Marfa's release workflow did, for this release and no other.
+
+**Tests:** `compliance/updates-swap.test.ts › refuses an update whose proof is not of Marfa's release workflow on the release's tag`.
+
+### `updates/swap-proof-subjects`
+
+When the server judges a release's proof of origin, the server MUST accept it only where its statement names both the release's checksum file, with the digest of the downloaded checksum file, and the release's archive for the server's platform, with the digest of the downloaded archive.
+
+**Reason:** a checksum file replaced along with an archive matches that archive and no proof.
+
+**Tests:** `compliance/updates-swap.test.ts › refuses a replaced archive though the replacement checksum file matches it`.
+
+### `updates/swap-proof-one`
+
+When GitHub answers more than one proof of origin, the server MUST accept the release if any one of them passes.
+
+**Tests:** `compliance/updates-swap.test.ts › refuses an update whose proof is not of Marfa's release workflow on the release's tag`.
+
+### `updates/swap-proof-refused`
+
+If no proof of origin passes, or GitHub's answer about it cannot be fetched, does not read, is larger than 4 MiB or does not carry the bundle itself, then the server MUST NOT unpack or run anything of the release.
+
+**Tests:** `compliance/updates-swap.test.ts › refuses an update whose release has no proof of origin, before it downloads the archive`, `› refuses an update whose proof is not of Marfa's release workflow on the release's tag`, `› refuses a replaced archive though the replacement checksum file matches it`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
+
+### `updates/swap-proof-host`
+
+When the server asks for a release's proof of origin, the server MUST ask only `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:<digest>?per_page=100`, where `<digest>` is the downloaded checksum file's, and follow a redirect only to another address on `https://api.github.com`.
+
+**Reason:** the request carries nothing about the instance, and an update reaches no host it did not already reach.
+
+**Tests:** `compliance/updates-swap.test.ts › swaps in a release that passes every check, keeping the old server and staging the new marfa, and ends to start it`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
+
 ### `updates/swap-refused-unchanged`
 
-If a download fails, its checksum does not match, a new program will not run or reports another release, the new `marfa` will not run the install, the new server will not accept the settings or open the database, or the disk has too little room, then the server MUST leave the running programs as they were and report why in the last update.
+If a download fails, its checksum does not match, its proof of origin does not pass, a new program will not run or reports another release, the new `marfa` will not run the install, the new server will not accept the settings or open the database, or the disk has too little room, then the server MUST leave the running programs as they were and report why in the last update.
 
-**Tests:** `compliance/updates-swap.test.ts › leaves the programs as they were when the download does not match the release's checksum`, `› leaves the programs as they were when a new program reports another release`, `› leaves the programs as they were when a new program will not run`, `› leaves the programs as they were when the new server refuses the database`, `› leaves the programs as they were when the new marfa will not run the install`, `› leaves the programs as they were when the download fails or the disk has too little room`.
+**Tests:** `compliance/updates-swap.test.ts › leaves the programs as they were when the download does not match the release's checksum`, `› leaves the programs as they were when a new program reports another release`, `› leaves the programs as they were when a new program will not run`, `› leaves the programs as they were when the new server refuses the database`, `› leaves the programs as they were when the new marfa will not run the install`, `› leaves the programs as they were when the download fails or the disk has too little room`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
 
 ### `updates/swap-hosts`
 
@@ -256,9 +324,9 @@ When the server replaces its programs with a release's, the server MUST leave th
 
 ### `updates/swap-waits-for-settle`
 
-If an update starts while an earlier update of the same programs has not settled, then the server MUST leave the programs as they are and report why in the last update.
+If an update starts while another server that uses the same programs is updating them or has swapped in a release that has not settled, then the server MUST leave the programs as they are and report why in the last update.
 
-**Reason:** two installs can share one folder of programs, and a second swap would leave neither able to put its old release back.
+**Reason:** two installs can share one folder of programs, and a second swap would leave neither able to put its old release back. A server refuses the start itself while the record it keeps is its own (`updates/start-record-kept`).
 
 **Tests:** `compliance/updates-swap.test.ts › leaves the programs alone while an earlier update of them has not settled, and says why`.
 

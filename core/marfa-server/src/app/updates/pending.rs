@@ -20,6 +20,80 @@ pub fn record_of(database: &DatabasePath) -> Option<Folder> {
     database.file().map(|file| Folder::beside(&file))
 }
 
+/// The record of an earlier swap that is still kept, or cannot be read. No update starts over it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub release: Option<String>,
+    pub step: String,
+    what: String,
+}
+
+impl Kept {
+    pub fn words(&self) -> String {
+        format!("{}, so no update starts. {}", self.what, self.step)
+    }
+}
+
+/// What a server that runs `running`, from `programs`, finds kept, if anything. It blocks.
+pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
+    let restart = "restart this server's service";
+    let pending = match record.pending() {
+        Ok(None) => return None,
+        Ok(Some(pending)) => pending,
+        Err(error) => {
+            // Nothing settles a swap whose record is gone, so its waiting `marfa` goes too.
+            let waiting = next_marfa(programs);
+            let leftover = if waiting.exists() {
+                format!(
+                    " and, unless another server using these programs has an update that has not settled, {}",
+                    waiting.display()
+                )
+            } else {
+                String::new()
+            };
+            return Some(Kept {
+                release: None,
+                step: format!(
+                    "On this server's host, check that `marfa` and `marfa-server` report the same release, and if they differ, install the release `marfa-server` reports. Then remove {}{leftover}, and {restart}.",
+                    record.path().join("pending.json").display()
+                ),
+                what: format!("The record of an earlier update could not be read ({error})"),
+            });
+        }
+    };
+    let to = &pending.to;
+    let (what, step) = match record.last() {
+        Ok(Some(last)) if last.ends(&pending) => (
+            format!("The update to release {to} ended and its record is kept"),
+            if running == to {
+                format!(
+                    "Install release {to} on this server's host, then {restart}. If you have done both, wait for the update to settle."
+                )
+            } else {
+                format!("On this server's host, {restart}.")
+            },
+        ),
+        Ok(_) => (
+            format!("The update to release {to} has not settled yet"),
+            format!("Wait for it to settle. If it does not, {restart} on its host."),
+        ),
+        Err(error) => (
+            format!(
+                "The record of the update to release {to} is kept, and how it ended could not be read ({error})"
+            ),
+            format!(
+                "On this server's host, remove {}, then {restart}.",
+                record.path().join("last.json").display()
+            ),
+        ),
+    };
+    Some(Kept {
+        release: Some(pending.to),
+        step,
+        what,
+    })
+}
+
 /// Keeps how an update ended; a record that cannot be written is logged, since the update has
 /// already ended either way.
 pub fn end(
@@ -118,9 +192,8 @@ pub fn settle(
         );
         return Settled::Nothing;
     }
-    let reinstall = format!(
-        "Install release {to} on this host, then run `marfa server upgrade` for this server."
-    );
+    let reinstall =
+        format!("Install release {to} on this host, then restart this server's service.");
     if let Some(cannot) = cannot_put_back(&pending) {
         let kept_marfa = keep_old_marfa();
         end(
@@ -411,6 +484,75 @@ mod tests {
             "{reason}"
         );
         assert!(case.record.pending().unwrap().is_some());
+    }
+
+    #[test]
+    fn the_step_over_an_ended_update_depends_on_the_release_the_server_runs() {
+        let case = Case::new("step");
+        case.record
+            .end(
+                AT,
+                Outcome::Failed,
+                "0.0.75",
+                Some("finish by hand".into()),
+                Some("attempt"),
+            )
+            .unwrap();
+        for (running, ends) in [
+            (
+                "0.0.75",
+                "then restart this server's service. If you have done both, wait for the update to settle.",
+            ),
+            (
+                "0.0.74",
+                "On this server's host, restart this server's service.",
+            ),
+        ] {
+            let step = kept(&case.record, &case.bin(), running).unwrap().step;
+            assert!(step.ends_with(ends), "{running}: {step}");
+            assert!(!step.contains("upgrade"), "{running}: {step}");
+        }
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_names_what_to_remove_and_restarts_the_service() {
+        let case = Case::new("unreadable");
+        let folder = case.record.path();
+        fs::write(folder.join("last.json"), "not a record").unwrap();
+        let step = kept(&case.record, &case.bin(), "0.0.75").unwrap().step;
+        assert_eq!(
+            step,
+            format!(
+                "On this server's host, remove {}, then restart this server's service.",
+                folder.join("last.json").display()
+            )
+        );
+
+        fs::write(folder.join("pending.json"), "not a record").unwrap();
+        let kept = kept(&case.record, &case.bin(), "0.0.75").unwrap();
+        assert_eq!(kept.release, None);
+        assert!(
+            kept.step
+                .contains("install the release `marfa-server` reports")
+                && kept.step.ends_with("and restart this server's service."),
+            "{}",
+            kept.step
+        );
+        let waiting = next_marfa(&case.bin());
+        assert!(
+            kept.step.contains(&waiting.display().to_string())
+                && kept.step.ends_with("and restart this server's service."),
+            "a waiting marfa is named: {}",
+            kept.step
+        );
+
+        fs::remove_file(&waiting).unwrap();
+        let tidy = kept_over(&case).unwrap().step;
+        assert!(!tidy.contains(".marfa.next"), "{tidy}");
+    }
+
+    fn kept_over(case: &Case) -> Option<Kept> {
+        kept(&case.record, &case.bin(), "0.0.75")
     }
 
     #[test]

@@ -3177,7 +3177,9 @@ marfa update status [OPTIONS]
 
 ### marfa update start
 
-Have the server update itself to the newest release it found, where it runs as the service `marfa server install` set up. Elsewhere it changes nothing and says the step to take on the host. Requires `instance.maintain`.
+Have the server update itself to the newest release it found, where it runs as the service `marfa server install` set up. Elsewhere it changes nothing and says the step to take on the host. It also changes nothing while the server keeps the record of an earlier update, and names that release and the step. Requires `instance.maintain`.
+
+Before anything it downloaded runs, the server checks GitHub's proof that Marfa's release workflow made the release. When the proof is missing or does not hold, the update ends with nothing changed, and `marfa update status` gives the reason in `last`.
 
 A release opens the database of any earlier release from 0.0.86 on, except one that 0.0.88 wrote, and upgrades it in place. When the database holds rows, the release first keeps a copy beside it as `marfa.db.before-upgrade`. The server asks the newer release first, and when it cannot open the database, the update ends with nothing changed: the server stays on its release, and `marfa update status` gives the reason in `last`. The way to move is then to export, make a new install of the newer release and restore the archive there.
 

@@ -18,6 +18,7 @@ import { expect, onTestFinished } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import { controlRequest } from "./control-request.js";
 import { QUIET_SCHEDULE } from "./moved-clock.js";
+import { proofPath, standInProof } from "./release-proof.js";
 import { groupAlive, signalGroup, waitUntilGone } from "./server-process.js";
 import { TEST_OWNER } from "./target.js";
 import { onCleanup, removeTempFolder, tempFolder } from "./temp-folder.js";
@@ -72,6 +73,13 @@ export interface Supervised {
   programs: string;
   database: string;
   client: MarfaClient;
+  /** Where the server answers, and the key `client` sends. */
+  apiUrl: string;
+  apiKey: string;
+  /** Has GitHub's stand-in name `release`, whose files it does not serve, as the newest. */
+  announce(release: string): void;
+  /** The release check, asked of the stand-in by the server that now runs. */
+  check(): Promise<void>;
   /** The service `marfa server install` left running, under the old release. */
   service: Started;
   /** `marfa server run`, as the service manager would start it. */
@@ -250,6 +258,7 @@ async function github(root: string, newServer: string, newMarfa: string) {
   const sums = `marfa-${NEW_RELEASE}-checksums.txt`;
 
   let origin = "";
+  let announced = NEW_RELEASE;
   const send = (response: ServerResponse, status: number, body: unknown) => {
     response.writeHead(status);
     response.end(body);
@@ -257,27 +266,31 @@ async function github(root: string, newServer: string, newMarfa: string) {
   const feed = createServer((request, response) => {
     const path = request.url ?? "";
     if (path === "/latest") {
+      const at = `/withmarfa/marfa/releases/download/v${announced}`;
+      const asset = (file: string, size: number) => {
+        const named = file.replace(NEW_RELEASE, announced);
+        return {
+          name: named,
+          browser_download_url: `${origin}${at}/${named}`,
+          size,
+        };
+      };
       send(
         response,
         200,
         JSON.stringify({
-          tag_name: `v${NEW_RELEASE}`,
+          tag_name: `v${announced}`,
           draft: false,
           prerelease: false,
           published_at: "2026-11-16T09:30:00Z",
-          assets: [
-            {
-              name,
-              browser_download_url: `${origin}${downloads}/${name}`,
-              size: archive.length,
-            },
-            {
-              name: sums,
-              browser_download_url: `${origin}${downloads}/${sums}`,
-              size: checksums.length,
-            },
-          ],
+          assets: [asset(name, archive.length), asset(sums, checksums.length)],
         }),
+      );
+    } else if (path === proofPath(checksums)) {
+      send(
+        response,
+        200,
+        standInProof(NEW_RELEASE, { [sums]: checksums, [name]: archive }),
       );
     } else if (path === `${downloads}/${sums}`) {
       send(response, 200, checksums);
@@ -291,6 +304,9 @@ async function github(root: string, newServer: string, newMarfa: string) {
   origin = `http://127.0.0.1:${(feed.address() as AddressInfo).port}`;
   return {
     latest: `${origin}/latest`,
+    announce: (release: string) => {
+      announced = release;
+    },
     close: () =>
       new Promise<void>((done) => {
         feed.closeAllConnections();
@@ -340,6 +356,7 @@ export async function supervised(
   const started = join(state, "starts");
   const behaviorFile = join(state, "behavior");
 
+  const port = await freePort();
   const newServer = `#!/bin/sh
 record='${recordFolder}'
 case "$1" in
@@ -371,13 +388,19 @@ exit 64
 case "$*" in
 --version) echo 'marfa ${NEW_RELEASE}' ;;
 *--check) exit 0 ;;
-"server run "*) exec "$(dirname "$0")/marfa-server" ;;
+"server run --dir "*)
+  while IFS= read -r line; do
+    case "$line" in [A-Z]*=*) export "$line" ;; esac
+  done < "$4/marfa.env"
+  export MARFA_PORT=${port} MARFA_LISTEN_HOST=127.0.0.1
+  export MARFA_DATABASE_PATH="$4/data/marfa.db" MARFA_BLOB_PATH="$4/data/blobs"
+  export MARFA_CONTROL_SOCKET="$4/data/control/marfa.sock" MARFA_INSTALL_DIR="$4"
+  exec "$(dirname "$0")/marfa-server" ;;
 *) exit 64 ;;
 esac
 `;
   const feed = await github(root, newServer, newMarfa);
 
-  const port = await freePort();
   const groups: number[] = [];
   const runs: Started[] = [];
   // For a run that is interrupted before the test finishes.
@@ -507,7 +530,7 @@ esac
     body: {
       label: "management",
       source: "management",
-      permissions: ["instance.read", "instance.maintain"],
+      permissions: ["instance.read", "instance.maintain", "audit.read"],
     },
   });
   expect(key.status, JSON.stringify(key.body)).toBe(201);
@@ -538,6 +561,12 @@ esac
       : [];
   const behave = (behavior: Behavior) =>
     writeFileSync(behaviorFile, `${behavior}\n`);
+  const check = async () => {
+    await setFault(`release-feed=${feed.latest}`);
+    await setFault("release-proof=stand-in");
+    const checked = await client.runHousekeeping("release-check");
+    expect(checked.status, JSON.stringify(checked.error)).toBe(200);
+  };
 
   const nextDigest = {
     marfa: createHash("sha256").update(newMarfa).digest("hex"),
@@ -555,6 +584,10 @@ esac
     programs,
     database,
     client,
+    apiUrl: `http://127.0.0.1:${port}`,
+    apiKey: key.body.key as string,
+    announce: feed.announce,
+    check,
     service,
     run,
     healthy,
@@ -565,9 +598,7 @@ esac
     next: nextDigest,
     async swap(behavior) {
       behave(behavior);
-      await setFault(`release-feed=${feed.latest}`);
-      const checked = await client.runHousekeeping("release-check");
-      expect(checked.status, JSON.stringify(checked.error)).toBe(200);
+      await check();
       const read = await client.getUpdate();
       expect(read.data.method, JSON.stringify(read.data)).toBe("server");
       expect(read.data.latest?.release).toBe(NEW_RELEASE);

@@ -67,6 +67,8 @@ rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# No default features: no TUF client and nothing that reaches a network.
+sigstore-verify = { version = "0.17", default-features = false, features = ["aws-lc-rs"] }
 subtle = "2.6"
 tar = { version = "0.4", default-features = false }
 thiserror.workspace = true

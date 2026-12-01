@@ -15,9 +15,13 @@ use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
+use super::origin;
 use super::release::DOWNLOADS;
-use crate::app::faults::{Faults, ReleaseFeed};
+use crate::app::faults::{Faults, ReleaseFeed, ReleaseProof};
 use crate::app::outbound::{self, Asker, Pinned, Reach};
+
+/// GitHub's API, where the release check and a release's proof of origin are asked.
+const API: &str = "https://api.github.com";
 
 /// GitHub's address for the latest release.
 pub const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
@@ -45,7 +49,7 @@ pub struct Hosts {
     then: &'static [&'static str],
 }
 
-/// GitHub's answer about its latest release.
+/// GitHub's answers about releases.
 pub const CHECK_HOSTS: Hosts = Hosts {
     first: &["api.github.com"],
     then: &["api.github.com"],
@@ -125,6 +129,17 @@ impl Feed {
         }
     }
 
+    pub fn api(&self) -> String {
+        self.stand_in
+            .as_ref()
+            .map_or_else(|| API.to_string(), url::Origin::ascii_serialization)
+    }
+
+    /// What a release's proof is checked against.
+    pub fn release_proof(&self) -> ReleaseProof {
+        self.faults.release_proof()
+    }
+
     pub fn downloads(&self) -> String {
         self.stand_in
             .as_ref()
@@ -176,6 +191,7 @@ impl Feed {
         &self,
         start: &Url,
         accept: &str,
+        api_version: Option<&str>,
         time: Duration,
         hosts: &Hosts,
     ) -> Result<Response<ureq::Body>, Failed> {
@@ -205,18 +221,20 @@ impl Feed {
                 DefaultConnector::default(),
                 Pinned(self.resolved(&url)?),
             );
-            let response = agent
+            let mut request = agent
                 .get(url.as_str())
                 .header(header::ACCEPT, accept)
-                .header(header::ACCEPT_ENCODING, "identity")
-                .call()
-                .map_err(|error| match error {
-                    ureq::Error::Timeout(_) => Failed::TimedOut,
-                    ureq::Error::BadUri(_)
-                    | ureq::Error::Http(_)
-                    | ureq::Error::RequireHttpsOnly(_) => Failed::Unaddressable,
-                    _ => Failed::Unreachable,
-                })?;
+                .header(header::ACCEPT_ENCODING, "identity");
+            if let Some(version) = api_version {
+                request = request.header("x-github-api-version", version);
+            }
+            let response = request.call().map_err(|error| match error {
+                ureq::Error::Timeout(_) => Failed::TimedOut,
+                ureq::Error::BadUri(_)
+                | ureq::Error::Http(_)
+                | ureq::Error::RequireHttpsOnly(_) => Failed::Unaddressable,
+                _ => Failed::Unreachable,
+            })?;
             match response.status().as_u16() {
                 200..=299 => return Ok(response),
                 301 | 302 | 303 | 307 | 308 => {
@@ -248,7 +266,30 @@ impl Feed {
         time: Duration,
         hosts: &Hosts,
     ) -> Result<Vec<u8>, Failed> {
-        let mut response = self.open(url, "application/vnd.github+json", time, hosts)?;
+        self.read(url, None, limit, time, hosts)
+    }
+
+    /// A release's proof of origin, asked of the one version of GitHub's API that carries it.
+    pub fn proof(
+        &self,
+        url: &Url,
+        limit: u64,
+        time: Duration,
+        hosts: &Hosts,
+    ) -> Result<Vec<u8>, Failed> {
+        self.read(url, Some(origin::API_VERSION), limit, time, hosts)
+    }
+
+    fn read(
+        &self,
+        url: &Url,
+        api_version: Option<&str>,
+        limit: u64,
+        time: Duration,
+        hosts: &Hosts,
+    ) -> Result<Vec<u8>, Failed> {
+        let mut response =
+            self.open(url, "application/vnd.github+json", api_version, time, hosts)?;
         if Feed::declared(&response).is_some_and(|length| length > limit) {
             return Err(Failed::TooLarge);
         }
@@ -267,7 +308,8 @@ impl Feed {
 
     /// Writes a release's file to `to`, removing it if the download fails; gives the SHA-256 as hex.
     pub fn file(&self, url: &Url, to: &Path, limit: u64, time: Duration) -> Result<String, Failed> {
-        let mut response = self.open(url, "application/octet-stream", time, &RELEASE_HOSTS)?;
+        let mut response =
+            self.open(url, "application/octet-stream", None, time, &RELEASE_HOSTS)?;
         if Feed::declared(&response).is_some_and(|length| length > limit) {
             return Err(Failed::TooLarge);
         }

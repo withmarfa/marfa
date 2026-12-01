@@ -10,11 +10,14 @@ use marfa_rules::update_record::Ran;
 
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::feed::{Feed, RELEASE_HOSTS};
+use super::origin;
 use super::pending::{
-    self, ASK_LIMIT, CONNECTOR, Folder, MARFA, PROGRAMS, Pending, SERVER, run_within, sync_folder,
+    self, ASK_LIMIT, CONNECTOR, Folder, MARFA, Outcome, PROGRAMS, Pending, SERVER, run_within,
+    sync_folder,
 };
 use super::release::{self, Asset};
 use crate::db::volume;
@@ -40,6 +43,39 @@ pub struct Job {
     pub record: Folder,
     /// Tells this swap's outcome from that of an earlier swap to the same release.
     pub attempt: String,
+}
+
+/// Why a swap did not go ahead.
+#[derive(Debug)]
+pub struct Stopped {
+    pub reason: String,
+    /// An earlier swap's record is kept, so the last outcome is that swap's and stays.
+    record_kept: bool,
+}
+
+impl From<String> for Stopped {
+    fn from(reason: String) -> Stopped {
+        Stopped {
+            reason,
+            record_kept: false,
+        }
+    }
+}
+
+impl Stopped {
+    /// Keeps this as how the update to `release` ended, unless that would replace an earlier update's.
+    pub fn keep(&self, record: &Folder, at: &str, release: &str, attempt: &str) {
+        if !self.record_kept {
+            pending::end(
+                record,
+                at,
+                Outcome::Failed,
+                release,
+                Some(self.reason.clone()),
+                Some(attempt),
+            );
+        }
+    }
 }
 
 pub const FETCHING: &str = "fetching";
@@ -268,7 +304,14 @@ pub(super) fn swap(staging: &Path, job: &Job, schema: Option<u32>) -> Result<(),
 
 /// The lock held from unpacking to the swap: one update at a time moves these programs, and
 /// none while another has swapped them and not settled.
-pub(super) fn claim(job: &Job) -> Result<File, String> {
+pub(super) fn claim(job: &Job) -> Result<File, Stopped> {
+    // Ahead of the lock, so that no other refusal replaces what the record's update said.
+    if let Some(kept) = pending::kept(&job.record, &job.programs, &job.from) {
+        return Err(Stopped {
+            reason: kept.words(),
+            record_kept: true,
+        });
+    }
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -285,17 +328,8 @@ pub(super) fn claim(job: &Job) -> Result<File, String> {
         return Err(format!(
             "Another update of the programs in {} is under way.",
             job.programs.display()
-        ));
-    }
-    match job.record.pending() {
-        Ok(None) => {}
-        Ok(Some(pending)) => {
-            return Err(format!(
-                "The update to release {} has not settled yet.",
-                pending.to
-            ));
-        }
-        Err(error) => return Err(format!("The update's record could not be read: {error}.")),
+        )
+        .into());
     }
     let next = pending::next_marfa(&job.programs);
     if next.exists() {
@@ -303,7 +337,8 @@ pub(super) fn claim(job: &Job) -> Result<File, String> {
             "Another server using the programs in {} has swapped in a release that has not settled. If no server using them is updating, remove {}.",
             job.programs.display(),
             next.display()
-        ));
+        )
+        .into());
     }
     Ok(lock)
 }
@@ -335,7 +370,7 @@ pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
 }
 
 /// Blocks on file and network I/O.
-pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), String> {
+pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), Stopped> {
     let _claim = claim(job)?;
     clear_staging(&job.programs)?;
     let staging = job.programs.join(format!("{STAGING}{}", job.version));
@@ -353,7 +388,7 @@ pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), S
         swap(&staging, job, schema)
     });
     let _ = fs::remove_dir_all(&staging);
-    done
+    done.map_err(Stopped::from)
 }
 
 fn prepare(
@@ -399,6 +434,9 @@ fn prepare(
                 failed.words()
             )
         })?;
+    let sums_digest = hex::encode(Sha256::digest(&sums));
+    // Ahead of the archive: an unproven release is refused before it is downloaded.
+    let vouched = origin::vouch(feed, &job.version, &sums_digest)?;
     let downloaded = feed
         .file(&archive_at, &archive, job.archive.bytes, DOWNLOAD_TIME)
         .map_err(|failed| {
@@ -417,6 +455,7 @@ fn prepare(
             job.version
         ));
     }
+    vouched.covers(&job.archive_name, &downloaded)?;
     unpack(&archive, staging)?;
     prove(staging, job)
 }

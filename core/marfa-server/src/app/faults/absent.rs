@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{Lie, ReleaseFeed, Resolved, SignInProvider, Volume};
+use super::{Lie, ReleaseFeed, ReleaseProof, Resolved, SignInProvider, Volume};
 use crate::db::Pulse;
 
 #[derive(Debug)]
@@ -67,6 +67,10 @@ impl Faults {
 
     pub const fn release_feed(&self) -> ReleaseFeed {
         ReleaseFeed::Public
+    }
+
+    pub const fn release_proof(&self) -> ReleaseProof {
+        ReleaseProof::Sigstore
     }
 
     pub fn sign_in_provider(&self) -> SignInProvider {

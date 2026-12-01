@@ -59,6 +59,7 @@ skip-tree = [
     { crate = "ring", reason = "pins getrandom 0.2" },
     { crate = "yaml-rust2", reason = "pins an older encoding_rs" },
     { crate = "image", reason = "pins its own miniz_oxide" },
+    { crate = "sigstore-verify", reason = "pins jiff 0.2, which it reads instants with and looks no zone up in" },
 ]
 
 # Zone rules come only from the database jiff bundles, never from the host.

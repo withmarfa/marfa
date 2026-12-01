@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use super::super::blobs::Hash;
 use super::super::{attention, housekeeping};
 use super::{
-    ARCHIVE_LINE_LANE, DEVICE_OWNER_INSTANCE_LANE, Lie, ReleaseFeed, Resolved, SignInProvider,
-    TYPE_DEFINITION, Volume,
+    ARCHIVE_LINE_LANE, DEVICE_OWNER_INSTANCE_LANE, Lie, ReleaseFeed, ReleaseProof, Resolved,
+    SignInProvider, TYPE_DEFINITION, Volume,
 };
 use crate::db::Pulse;
 
@@ -32,6 +32,8 @@ const UNFOLD_DEADLINE: &str = "unfold-deadline";
 const FREE_UNKNOWN: u64 = u64::MAX;
 const STORE_CHECK_DEADLINE: &str = "store-check-deadline";
 const RELEASE_FEED: &str = "release-feed";
+const RELEASE_PROOF: &str = "release-proof";
+const STAND_IN: &str = "stand-in";
 const SIGN_IN_PROVIDER: &str = "sign-in-provider";
 const SIGN_IN_DEADLINE: &str = "sign-in-deadline";
 const LOSE_BLOB: &str = "lose:blob";
@@ -509,11 +511,18 @@ fn judge(name: &str, arg: Option<&str>) -> Result<(Option<Aim>, Option<u64>), St
                 ))
             }
         }
+        RELEASE_PROOF if rest.is_empty() => {
+            if arg == Some(STAND_IN) {
+                Ok((None, None))
+            } else {
+                Err(format!("{RELEASE_PROOF} takes {STAND_IN}"))
+            }
+        }
         _ => Err(
             "a fault is named hold:<point>, fail:<point>, refuse:<point>, release:<point>, \
              deadline:<job>, unfold-deadline, free:<volume>, size:<volume>, resolve:<host>, trust:<host>, limit:<lane>, \
              unreadable:<stored>, lose:blob, damage:blob, damage:blob-unreadable, \
-             store-check-deadline, hide:event, hide:webhook-position, release-feed, sign-in-provider \
+             store-check-deadline, hide:event, hide:webhook-position, release-feed, release-proof, sign-in-provider \
              or sign-in-deadline"
                 .to_string(),
         ),
@@ -870,6 +879,15 @@ impl Faults {
             .find(|fault| fault.name == RELEASE_FEED)
             .and_then(|fault| fault.arg.clone())
             .map_or(ReleaseFeed::Nowhere, ReleaseFeed::At)
+    }
+
+    pub fn release_proof(&self) -> ReleaseProof {
+        let stand_in = self.armed().iter().any(|fault| fault.name == RELEASE_PROOF);
+        if stand_in {
+            ReleaseProof::StandIn
+        } else {
+            ReleaseProof::Sigstore
+        }
     }
 
     pub fn sign_in_provider(&self) -> SignInProvider {
