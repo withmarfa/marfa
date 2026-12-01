@@ -2212,7 +2212,7 @@ Where the consent screen or the device approval page offers an admin level, the 
 
 **Reason:** Custom starts from the powers Full Access gives, so a person who opens it turns off what they do not want.
 
-**Tests:** `compliance/approval-screens.test.ts › offers the permissions a request names as one admin level at Full Access, each row starting at Allow, on both pages`.
+**Tests:** `compliance/approval-screens.test.ts › offers the permissions a request names as one admin level at Full Access, each row starting at Allow, on both pages`, `› shows Make keys and Manage every key as two choices, and in the summary of the request, on both pages`.
 
 ### `keys-and-oauth/approval-admin-none`
 
