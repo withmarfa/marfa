@@ -1182,6 +1182,46 @@
       },
       "name": "Titled",
       "preview": "After"
+    },
+    {
+      "description": "keeps a list item above a line of hyphens",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "- Buy milk\n---\nafter"
+      },
+      "name": "Titled",
+      "preview": "Buy milk after"
+    },
+    {
+      "description": "ends a paragraph at a heading, so the text above it stays",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Intro\n## Sub\n===\nmore"
+      },
+      "name": "Titled",
+      "preview": "Intro Sub more"
+    },
+    {
+      "description": "ends a paragraph at an indented fence, so the text above it stays",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Intro\n    ```\ncode\n===\n```"
+      },
+      "name": "Titled",
+      "preview": "Intro code ==="
+    },
+    {
+      "description": "ends a paragraph at a footnote definition, so the text above it stays",
+      "type": "core.note",
+      "properties": {
+        "title": "Titled",
+        "body": "Intro\n[^1]: note\n===\nText"
+      },
+      "name": "Titled",
+      "preview": "Intro Text"
     }
   ],
   "parts": [
