@@ -121,6 +121,8 @@ pub(crate) fn queue_edge(
     draft: &EdgeDraft,
     after: &[String],
 ) -> Result<QueuedWrite> {
+    // Ahead of the checks, which find no item in the bin.
+    store::refuse_removing(tx, &draft.from_id)?;
     refuse_unqueueable_edge(tx, draft)?;
     let id = draft
         .id
@@ -168,14 +170,15 @@ fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<Q
         )));
     }
     let edit = &ends_moved(&held, edit);
+    // Queued under the old source, the write also becomes one from the new,
+    // refused ahead of the checks, which find no item in the bin.
+    if let Some(source) = &edit.from_id {
+        store::refuse_removing(tx, source)?;
+    }
     refuse_edge_move(tx, &held, edit)?;
     marfa_rules::integers::refuse_in_value(&edit.properties)?;
     if edit.is_empty() {
         return Ok(None);
-    }
-    // Queued under the old source, the write also becomes one from the new.
-    if let Some(source) = &edit.from_id {
-        store::refuse_removing(tx, source)?;
     }
     let payload = edit.payload(base)?;
     let mut depends_on = store::untaken_create_for_edge(tx, id)?;
