@@ -25,8 +25,60 @@ pub fn open_dir(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// The folders a test-hooks server is told to treat as being on another kind of file system.
+#[cfg(feature = "test-hooks")]
+pub mod stated {
+    use std::fs::File;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    static NO_LOCKS: OnceLock<PathBuf> = OnceLock::new();
+    static NETWORK_SHARE: OnceLock<PathBuf> = OnceLock::new();
+
+    pub fn set(no_locks: Option<&Path>, network_share: Option<&Path>) {
+        for (held, named) in [(&NO_LOCKS, no_locks), (&NETWORK_SHARE, network_share)] {
+            if let Some(named) = named {
+                let _ = held.set(named.to_path_buf());
+            }
+        }
+    }
+
+    pub(crate) fn takes_no_locks(file: &File) -> bool {
+        within(file, NO_LOCKS.get())
+    }
+
+    pub(super) fn on_a_network_share(file: &File) -> bool {
+        within(file, NETWORK_SHARE.get())
+    }
+
+    /// Resolved at each look: the folder may be made after the server starts.
+    fn within(file: &File, root: Option<&PathBuf>) -> bool {
+        let Some(root) = root.and_then(|root| root.canonicalize().ok()) else {
+            return false;
+        };
+        path_of(file).is_some_and(|path| path.starts_with(root))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn path_of(file: &File) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt as _;
+        let name = rustix::fs::getpath(file).ok()?;
+        Some(std::ffi::OsString::from_vec(name.into_bytes()).into())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn path_of(file: &File) -> Option<PathBuf> {
+        use std::os::fd::AsRawFd as _;
+        std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+    }
+}
+
 /// Why a folder's locks may not reach every server that could open it, where they may not.
 pub fn shared(dir: &File) -> Option<String> {
+    #[cfg(feature = "test-hooks")]
+    if stated::on_a_network_share(dir) {
+        return Some("nfs".into());
+    }
     let found = rustix::fs::fstatfs(dir).ok()?;
     shared_by(&found)
 }

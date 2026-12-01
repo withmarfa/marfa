@@ -1381,3 +1381,90 @@ describe("where backups may go", () => {
     }
   });
 });
+
+describe("a backup folder on a file system that takes no locks, or on a network share", () => {
+  const PENDING = ".marfa-store.pending";
+
+  /** A server on a backup folder of its own, with the folder's `MARFA_TEST_*` set to it. */
+  async function onFolder(
+    label: string,
+    setting: "MARFA_TEST_NO_LOCKS" | "MARFA_TEST_NETWORK_SHARE" | undefined,
+  ): Promise<{ server: FreshServer; root: string; area: string }> {
+    const root = tempFolder(`marfa-${label}-`);
+    const server = await bootFreshServer(label, {
+      ...FOLDER_ONLY,
+      MARFA_BACKUP_PATH: root,
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+      ...(setting ? { [setting]: root } : {}),
+    });
+    others.push(server);
+    await afterFirstScheduledBackup(server);
+    const area = join(root, "files", await instanceIdOf(server));
+    return { server, root, area };
+  }
+
+  const concern = async (server: FreshServer, reference: string) =>
+    (await backupConcerns(server)).filter(
+      (entry) => entry.reference === reference,
+    );
+
+  it("starts on a backup folder whose file system takes no locks and lists it as unlocked in attention naming its files area, where a server whose folder takes locks lists no such entry", async () => {
+    const locked = await onFolder("backup-folder-locks", undefined);
+    expect(await concern(locked.server, "folder_unlocked")).toEqual([]);
+
+    const unlocked = await onFolder(
+      "backup-folder-no-locks",
+      "MARFA_TEST_NO_LOCKS",
+    );
+    // Again over the files area the first start made.
+    await unlocked.server.restart();
+    expect((await health(unlocked.server)).status).toBeDefined();
+    const listed = await concern(unlocked.server, "folder_unlocked");
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.description).toContain(unlocked.area);
+  });
+
+  it("keeps the claim of an adopt for another store in a files folder that takes no locks and lists it in attention naming the claim's file, where a server whose folder takes locks removes it", async () => {
+    /** Leaves a files folder with no marker and the claim of a store no record names. */
+    const claimedByAnother = async (
+      made: Awaited<ReturnType<typeof onFolder>>,
+    ) => {
+      const claim = randomUUID();
+      await made.server.restart({
+        whileStopped: () => {
+          rmSync(join(made.area, ".marfa-store"));
+          writeFileSync(join(made.area, PENDING), claim);
+        },
+      });
+      return claim;
+    };
+
+    const locked = await onFolder("backup-folder-claim-locks", undefined);
+    await claimedByAnother(locked);
+    expect(existsSync(join(locked.area, PENDING))).toBe(false);
+    expect(await concern(locked.server, "folder_claim_kept")).toEqual([]);
+
+    const unlocked = await onFolder(
+      "backup-folder-claim-no-locks",
+      "MARFA_TEST_NO_LOCKS",
+    );
+    const claim = await claimedByAnother(unlocked);
+    expect(readFileSync(join(unlocked.area, PENDING), "utf8")).toBe(claim);
+    const listed = await concern(unlocked.server, "folder_claim_kept");
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.description).toContain(join(unlocked.area, PENDING));
+  });
+
+  it("lists a backup folder on a network file system as shared in attention naming its files area, where a server whose folder is on a local one lists no such entry", async () => {
+    const local = await onFolder("backup-folder-local", undefined);
+    expect(await concern(local.server, "folder_shared")).toEqual([]);
+
+    const shared = await onFolder(
+      "backup-folder-shared",
+      "MARFA_TEST_NETWORK_SHARE",
+    );
+    const listed = await concern(shared.server, "folder_shared");
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.description).toContain(shared.area);
+  });
+});

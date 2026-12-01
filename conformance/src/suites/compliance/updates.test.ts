@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { controlRequest } from "../../utils/control-request.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bootFreshServer,
@@ -132,6 +133,15 @@ afterAll(async () => {
   await new Promise((resolve) => feed?.close(resolve));
 }, FRESH_SERVER_TIMEOUT_MS);
 
+async function allowPrivateAddresses(target: FreshServer): Promise<void> {
+  const written = await controlRequest(target.controlSocket, "/config", {
+    method: "PATCH",
+    body: { allow_private_addresses: true },
+  });
+  expect(written.status, JSON.stringify(written.body)).toBe(200);
+  expect(written.body).toMatchObject({ allow_private_addresses: true });
+}
+
 async function pointAtFeed(): Promise<void> {
   const { port } = feed.address() as AddressInfo;
   await server.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
@@ -181,6 +191,67 @@ it(
       );
       expect(asked).toBe(before + 2);
     } finally {
+      await fresh.stop();
+    }
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "asks GitHub's host for a release only at a public address, though allow_private_addresses is true, and reaches it where the name resolves to a public one",
+  async () => {
+    // A server of its own, since the resolver fault and the stored check are the instance's.
+    const fresh = await bootFreshServer("updates-public", QUIET_SCHEDULE);
+    let connections = 0;
+    const counted = () => {
+      connections += 1;
+    };
+    feed.on("connection", counted);
+    try {
+      const own = new MarfaClient({
+        baseUrl: fresh.apiUrl,
+        apiKey: fresh.managementKey,
+      });
+      await allowPrivateAddresses(fresh);
+      const { port } = feed.address() as AddressInfo;
+      const githubs = `http://api.github.com:${port}`;
+      const version = await newer();
+      reply = {
+        status: 200,
+        body: release(
+          version,
+          {},
+          (v, name) =>
+            `${githubs}/withmarfa/marfa/releases/download/v${v}/${name}`,
+        ),
+      };
+      // Set first, so no real lookup is made; `a>b` is judged at a and reached at b.
+      await fresh.setFault("resolve:api.github.com=93.184.216.34>127.0.0.1");
+      await fresh.setFault(`release-feed=${githubs}/latest`);
+
+      paths = [];
+      expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+        "succeeded",
+      );
+      const found = await own.getUpdate();
+      expect(found.data.check_error).toBeNull();
+      expect(found.data.latest?.release).toBe(version);
+      expect(paths).toEqual(["/latest"]);
+      expect(connections).toBeGreaterThan(0);
+
+      await fresh.setFault("resolve:api.github.com=127.0.0.1");
+      paths = [];
+      connections = 0;
+      expect((await own.runHousekeeping("release-check")).data.outcome).toBe(
+        "succeeded",
+      );
+      const refused = await own.getUpdate();
+      expect(refused.data.check_error?.message).toContain("not public");
+      expect(refused.data.checked_at).toBe(found.data.checked_at);
+      expect(connections).toBe(0);
+      expect(paths).toEqual([]);
+    } finally {
+      feed.off("connection", counted);
       await fresh.stop();
     }
   },

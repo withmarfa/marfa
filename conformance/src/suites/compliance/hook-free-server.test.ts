@@ -238,6 +238,25 @@ describe("a server built without test hooks", () => {
     expect((await fetch(`${hooked.apiUrl}/health`)).status).toBe(200);
   });
 
+  it("refuses a folder with no locks and a folder on a network share, naming each setting", async () => {
+    for (const name of ["MARFA_TEST_NO_LOCKS", "MARFA_TEST_NETWORK_SHARE"]) {
+      const refused = start(folder("marfa-hf-data-"), { [name]: "/nowhere" });
+      const code = await within(
+        EXIT_BUDGET_MS,
+        "the server exited",
+        refused.exit,
+      );
+      expect(code, name).not.toBe(0);
+      expect(refused.output()).toContain(name);
+      expect(refused.output()).not.toContain("Marfa server listening");
+    }
+
+    // The witness: the same program, without them, starts.
+    const plain = start(folder("marfa-hf-data-"));
+    await listening(plain);
+    await stop(plain);
+  });
+
   it("names the contract of its document at the root, in the document it serves and in a header, as a release build does", async () => {
     const committed = JSON.parse(
       readFileSync(resolve(process.cwd(), "../openapi.json"), "utf8"),

@@ -493,6 +493,34 @@ describe("a blob folder that returns to a server started without it", () => {
   );
 });
 
+describe("a blob folder on a network share", () => {
+  it("answers blob storage as degraded naming the network file system, where a server whose blob folder is local answers it as ok", async () => {
+    const blobStorage = async (setting: Record<string, string>) => {
+      const folder = tempFolder("marfa-shared-blobs-");
+      removals.push(folder);
+      const server = await bootFreshServer("one-server-shared", {
+        ...DISK_ONLY,
+        MARFA_BLOB_PATH: folder,
+        ...(setting.share ? { MARFA_TEST_NETWORK_SHARE: folder } : {}),
+      });
+      try {
+        const { body } = await controlRequest(server.controlSocket, "/health");
+        const { components } = body as {
+          components: Record<string, { status: string; error?: string }>;
+        };
+        return components.blob_storage!;
+      } finally {
+        await server.stop();
+      }
+    };
+
+    expect((await blobStorage({})).status).toBe("ok");
+    const shared = await blobStorage({ share: "yes" });
+    expect(shared.status).toBe("degraded");
+    expect(shared.error).toContain("network file system (nfs)");
+  });
+});
+
 describe("a database another program has open", () => {
   it("is not refused while another program has the database open, and opens it", async () => {
     const dir = tempFolder("marfa-in-use-");
