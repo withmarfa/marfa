@@ -309,6 +309,8 @@ impl Registry {
         // missing the other's entry.
         let lock = open_lock(&directory, &name.with_extension("lock"))
             .map_err(|error| self.failed("lock", &error))?;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-registry-lock:{}", self.path.display()));
         lock.lock().map_err(|error| self.failed("lock", &error))?;
         Ok((directory, name, lock))
     }

@@ -3,7 +3,8 @@
 
 use super::health::tests::aged;
 use super::tests::{
-    FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, watched_notes, watched_notes_in,
+    FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
+    watched_notes, watched_notes_in,
 };
 use super::watched;
 use super::*;
@@ -595,75 +596,85 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
     assert!(captured < 6, "took the metadata of {captured} files");
 }
 
+/// A directory of more files than a pass names.
 #[test]
-fn the_look_at_an_unwatched_directory_of_any_size_reads_it_and_no_more_of_the_folder() {
+fn the_look_at_an_unwatched_directory_of_300_files_reads_it_and_no_more_of_the_folder() {
+    look_at_unwatched_beneath(300);
+}
+
+/// A directory of more files than a quick pass looks at.
+#[test]
+fn the_look_at_an_unwatched_directory_of_1100_files_reads_it_and_no_more_of_the_folder() {
+    look_at_unwatched_beneath(1100);
+}
+
+fn look_at_unwatched_beneath(beneath: usize) {
+    // The fixtures are thousands of commits, and nothing here is about what a stop keeps.
+    let _unsynced = unsynced_fixtures();
+    let mut all = names(40);
+    all.extend((0..beneath).map(|at| format!("sub/f{at:04}.md")));
+    let (dir, folder, _server, mut passes) = watched(&all);
     // A manual clock another test sets would make the look due.
     let _alone = crate::clock::alone();
-    // More than a pass names, and more than a quick pass looks at.
-    for beneath in [300, 1100] {
-        let mut all = names(40);
-        all.extend((0..beneath).map(|at| format!("sub/f{at:04}.md")));
-        let (dir, folder, _server, mut passes) = watched(&all);
-        let (mut listening, _refused, failed) = listening_refusing_sub(&folder);
-        assert_eq!(failed, 1);
-        let mut telling = watch::Telling::default();
-        let before = read_hash(&folder, "sub/f0007.md");
+    let (mut listening, _refused, failed) = listening_refusing_sub(&folder);
+    assert_eq!(failed, 1);
+    let mut telling = watch::Telling::default();
+    let before = read_hash(&folder, "sub/f0007.md");
 
-        let captured = edit_then_pass(
-            (dir.path(), &folder),
-            &mut passes,
-            (&mut listening, &mut telling),
-            "sub/f0007.md",
-        );
-        let after = read_hash(&folder, "sub/f0007.md");
-        assert_ne!(
-            before, after,
-            "{beneath} beneath: the look took no note of the edit"
-        );
-        assert!(
-            (beneath..beneath + 6).contains(&captured),
-            "{beneath} beneath: the look took the metadata of {captured} files, not the unwatched directory's alone"
-        );
-        assert!(
-            telling.unwatched_due.is_some(),
-            "{beneath} beneath: no look is scheduled"
-        );
+    let captured = edit_then_pass(
+        (dir.path(), &folder),
+        &mut passes,
+        (&mut listening, &mut telling),
+        "sub/f0007.md",
+    );
+    let after = read_hash(&folder, "sub/f0007.md");
+    assert_ne!(
+        before, after,
+        "{beneath} beneath: the look took no note of the edit"
+    );
+    assert!(
+        (beneath..beneath + 6).contains(&captured),
+        "{beneath} beneath: the look took the metadata of {captured} files, not the unwatched directory's alone"
+    );
+    assert!(
+        telling.unwatched_due.is_some(),
+        "{beneath} beneath: no look is scheduled"
+    );
 
-        // Before the next look is due, a pass an unrelated event drives walks
-        // nothing of the folder.
-        for _ in 0..3 {
-            passes.run(&folder, false).unwrap();
-        }
-        let captured = edit_then_pass(
-            (dir.path(), &folder),
-            &mut passes,
-            (&mut listening, &mut telling),
-            "sub/f0007.md",
-        );
-        assert!(
-            captured < 6,
-            "{beneath} beneath: an unrelated pass took {captured} files"
-        );
-        assert_eq!(after, read_hash(&folder, "sub/f0007.md"));
-
-        // Due again, the look finds the edit made since.
-        look_is_due(&mut telling);
-        let captured = edit_then_pass(
-            (dir.path(), &folder),
-            &mut passes,
-            (&mut listening, &mut telling),
-            "sub/f0007.md",
-        );
-        assert_ne!(
-            after,
-            read_hash(&folder, "sub/f0007.md"),
-            "{beneath} beneath: due, no edit found"
-        );
-        assert!(
-            (beneath..beneath + 6).contains(&captured),
-            "{beneath} beneath: the look took {captured} files"
-        );
+    // Before the next look is due, a pass an unrelated event drives walks
+    // nothing of the folder.
+    for _ in 0..3 {
+        passes.run(&folder, false).unwrap();
     }
+    let captured = edit_then_pass(
+        (dir.path(), &folder),
+        &mut passes,
+        (&mut listening, &mut telling),
+        "sub/f0007.md",
+    );
+    assert!(
+        captured < 6,
+        "{beneath} beneath: an unrelated pass took {captured} files"
+    );
+    assert_eq!(after, read_hash(&folder, "sub/f0007.md"));
+
+    // Due again, the look finds the edit made since.
+    look_is_due(&mut telling);
+    let captured = edit_then_pass(
+        (dir.path(), &folder),
+        &mut passes,
+        (&mut listening, &mut telling),
+        "sub/f0007.md",
+    );
+    assert_ne!(
+        after,
+        read_hash(&folder, "sub/f0007.md"),
+        "{beneath} beneath: due, no edit found"
+    );
+    assert!(
+        (beneath..beneath + 6).contains(&captured),
+        "{beneath} beneath: the look took {captured} files"
+    );
 }
 
 #[test]
