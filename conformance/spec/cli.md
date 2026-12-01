@@ -328,9 +328,25 @@ If the server refuses a command with `details`, then the CLI MUST carry `details
 
 ### `cli/command-address-change-flag`
 
-If a person runs `config update` or `config replace` with `--confirm-address-change`, then the CLI MUST send `confirm_sign_in_address_change` set to `true` with the body.
+If a person runs `config set`, `config update` or `config replace` with `--confirm-address-change`, then the CLI MUST send `confirm_sign_in_address_change` set to `true` with the body.
 
 **Reason:** the server holds a sign-in address change until it is confirmed, and a person confirms it by naming the flag after reading what the change does.
+
+**Tests:** `cli/owner-commands.test.ts › holds a sign-in address change until its flag confirms it, and tells a key a person is the way`.
+
+### `cli/command-address-change-hint`
+
+If the server refuses `config set`, `config update` or `config replace` `409 sign_in_address_change_unconfirmed`, then the CLI MUST tell a person to run the command again with `--confirm-address-change`.
+
+**Reason:** the server names a body field, which a person at a terminal has no way to send by itself.
+
+**Tests:** `cli/owner-commands.test.ts › holds a sign-in address change until its flag confirms it, and tells a key a person is the way`.
+
+### `cli/command-address-check-hint`
+
+If the server refuses a command `409 sign_in_address_check_failed`, then the CLI MUST tell a person that `config update` or `config replace` skips the check with `--skip-sign-in-address-check`.
+
+**Reason:** `config set` reaches the same check and has no flag to skip it.
 
 **Tests:** `cli/owner-commands.test.ts › holds a sign-in address change until its flag confirms it, and tells a key a person is the way`.
 
@@ -384,11 +400,19 @@ If the server of an install answers `/health` with `backups.status` `off` and `b
 
 ### `cli/command-server-status-backup-setting`
 
-If the server of an install answers `/health` with `backups.reason` `no_backup_destination`, then the CLI MUST name in `marfa server status` `backup_path`, `object_store_bucket` and `marfa config update`.
+If the server of an install answers `/health` with `backups.reason` `no_backup_destination`, then the CLI MUST name in `marfa server status` `marfa login --fresh-sign-in`, `marfa config set backup_path <folder>` and `object_store_bucket`.
 
-**Reason:** a person needs to know which setting to set and the command that sets it.
+**Reason:** a person needs to know which setting to set and how to set it, from any machine signed in to the server. A change of destination takes a recent sign-in (`keys-and-oauth/step-up-recent`).
 
 **Tests:** `cli/server-status.test.ts › says no backups are kept, and how to set one, when the server has no destination`.
+
+### `cli/command-server-status-failing-backups`
+
+If the server of an install answers `/health` with `backups.status` `failing`, then the CLI MUST name `marfa attention` in `marfa server status`.
+
+**Reason:** the attention list says why, and any app or key with `instance.read` reads it.
+
+**Tests:** `cli/server-status.test.ts › points failing backups at marfa attention, with no private socket`.
 
 ### `cli/command-server-status-says-backups-off`
 
@@ -1868,7 +1892,7 @@ A plugin's source folder holds `plugin.json` (its identity, with no version), `t
 
 ### `cli/plugins-install-file`
 
-When `marfa plugins install` is given a path to a file that holds one JSON object, the CLI MUST send the file's bytes unchanged as the body of `POST /plugins` and print the server's answer.
+When `marfa plugins install` is given a path, not written as a plugin's name, to a file that holds one JSON object, the CLI MUST send the file's bytes unchanged as the body of `POST /plugins` and print the server's answer.
 
 **Reason:** a new install or update records the file's SHA-256 as its `fingerprint` (`plugins/install-fingerprint`). Submitting the installed version returns its existing fingerprint (`plugins/update-same-version`).
 
@@ -1884,17 +1908,33 @@ When `marfa plugins mapping set` is given a file that holds, as JSON or as YAML,
 
 ### `cli/plugins-install-folder`
 
-When `marfa plugins install` is given a source folder, the CLI MUST send to `POST /plugins` the bytes of the bundle `marfa plugins bundle` writes from it, at the version `--version` names or `0.0.0` without it, and print their SHA-256 on standard error.
+When `marfa plugins install` is given the path of a source folder, not written as a plugin's name, the CLI MUST send to `POST /plugins` the bytes of the bundle `marfa plugins bundle` writes from it, at the version `--version` names or `0.0.0` without it, and print their SHA-256 on standard error.
 
-**Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`.
+**Tests:** `cli/plugins.test.ts › installs a plugin from a bundle file and from a source folder, and lists, reads and removes it`, `› installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
 
 ### `cli/plugins-install-name`
 
-When `marfa plugins install` is given a plugin's name that is no path on the machine, the CLI MUST read `plugins.json` and then the bundle it lists for that name from the release `MARFA_PLUGINS_URL` names, or the latest release of the plugins repository without it, sending no credential, and send the bundle's bytes as read to `POST /plugins`.
+When `marfa plugins install` is given an argument written as a plugin's name (lowercase words and numbers joined by hyphens, starting with a letter, at most 64 characters), the CLI MUST read `plugins.json` and then the bundle it lists for that name from the release `MARFA_PLUGINS_URL` names, or the latest release of the plugins repository without it, whatever the working folder holds, sending no credential, and send the bundle's bytes as read to `POST /plugins`.
 
-**Reason:** the CLI fetches the release so the server needs no outbound connection. A new install or update records the SHA-256 from `plugins.json` as its fingerprint.
+**Reason:** what a name installs never depends on the folder the command runs in. The CLI fetches the release so the server needs no outbound connection. A new install or update records the SHA-256 from `plugins.json` as its fingerprint.
 
-**Tests:** `cli/plugins.test.ts › installs a plugin by name from a release's index, checking its SHA-256, and sends no credential`.
+**Tests:** `cli/plugins.test.ts › installs a plugin by name from a release's index, checking its SHA-256, and sends no credential`, `› installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+
+### `cli/plugins-install-name-version`
+
+If `marfa plugins install` is given `--version` with an argument written as a plugin's name, then the CLI MUST exit 2 with `usage`, naming `./<name>` as the way to give a folder, and send nothing.
+
+**Reason:** `--version` builds a source folder, so a person who gives it with a bare name meant a folder.
+
+**Tests:** `cli/plugins.test.ts › installs a name from the release though a folder of that name is beside it, and installs the folder as ./name`.
+
+### `cli/plugins-install-unlisted-local`
+
+If the release lists no plugin of the name given to `marfa plugins install` while the working folder holds a file or folder of that name, then the CLI MUST name `./<name>` as the way to install it.
+
+**Reason:** a person who meant what is beside them has no other sign of how to say so.
+
+**Tests:** `cli/plugins.test.ts › says how to name a local folder when the release lists no plugin of that name`.
 
 ### `cli/plugins-address-credential`
 
