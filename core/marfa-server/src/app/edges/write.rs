@@ -74,8 +74,7 @@ pub struct Delete {
     pub from_version: Option<i64>,
 }
 
-/// An edge named from one of its ends, by the edge type's ID from the from item or by its reverse
-/// name from the to item.
+/// An edge as the item at one end names it: by its type's ID, or by its reverse name.
 pub struct Named {
     pub item_id: String,
     pub other_id: String,
@@ -1132,8 +1131,7 @@ pub(crate) fn touching(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Vec<E
 #[derive(Debug, Default)]
 pub struct Inline {
     pub listed: Vec<(String, Vec<String>)>,
-    /// Whether a name may be an edge type's reverse name, whose edges run from the items listed and
-    /// are only ever added.
+    /// Whether a name may be a reverse name, whose edges are only ever added.
     pub reverse_names: bool,
 }
 
@@ -1244,8 +1242,7 @@ pub(crate) fn inline_gates(
     Ok(())
 }
 
-/// What `inline` would change: first among the edges from the item, where it leaves one out or
-/// names one not held, then among the edges to it that a reverse name adds.
+/// Whether `inline` would change the edges from the item, and whether it would add any to it.
 pub(crate) fn inline_differs(
     writing: &Writing<'_, '_, '_>,
     item_id: &str,
