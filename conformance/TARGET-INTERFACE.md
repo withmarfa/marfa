@@ -345,6 +345,11 @@ stays because that thing is what it checks.
   writes to the `writer_origin` key. The binding cannot simulate that failure
   or report the origin stored for each queued write, so the fixture reads
   the key and queue directly.
+- `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
+  stores published releases wrote, into a device's store file, and reads that
+  file's version, store id and queue before and after the device opens it. No
+  command can make an earlier release's store, and the dumps are frozen so that
+  the fixture holds a build to what a release wrote.
 - `device/binding-reading-handle-writes-nothing.test.ts` compares the store
   file and its write-ahead log before and after the last connection closes.
   It opens a writable SQLite connection as a control. The binding exposes

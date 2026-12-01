@@ -4404,13 +4404,13 @@ When a device opens as a writer a store that records an earlier schema version t
 
 **Reason:** from 0.1, a build opens every store an earlier build of 0.1 or later made, so an app that updates itself never strands the writes its store holds. A store an earlier build made before that version is refused (`device/wrong-schema`), and replaced or removed.
 
-**Tests:** waiting on #3065.
+**Tests:** `device/store-upgrade.test.ts › upgrades in place the store release %s wrote, before it reads it`.
 
 ### `device/schema-upgrade-keeps-queue`
 
 When a device upgrades a store, a device MUST keep every write its queue holds, with its id, idempotency key, kind, body, base version and verdict.
 
-**Tests:** waiting on #3065.
+**Tests:** `device/store-upgrade.test.ts › keeps every write the store release %s wrote holds, as it held it`.
 
 ### `device/schema-version-names-kinds`
 
