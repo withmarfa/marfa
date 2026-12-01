@@ -160,15 +160,14 @@ pub(super) fn held_under_key() -> String {
     )
 }
 
-/// Refuses a create that can land on an item a trash or a purge has out: a
+/// Refuses a create that can land on an item a trash or a purge names: a
 /// held row under its key, in the bin or not, and under any source where its
-/// own is not known. A hold on every item refuses every such create.
+/// own is not known. A hold on every item is left to `enqueue`.
 pub(crate) fn refuse_removing_under_key(
     conn: &Connection,
     source_id: &str,
     source: Option<&str>,
 ) -> Result<(), CoreError> {
-    refuse_removing(conn, EVERY_ITEM)?;
     let row: Option<String> = conn
         .prepare_cached(&held_under_key())?
         .query_row(params![source_id, source], |row| row.get(0))

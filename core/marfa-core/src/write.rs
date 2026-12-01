@@ -149,6 +149,9 @@ pub(crate) fn queue_create(
         (Some(source), Some(source_id)) => store::item_under_key(tx, source, source_id)?,
         _ => None,
     };
+    if let Some(held) = &target {
+        store::refuse_removing(tx, &held.id)?;
+    }
     // The create can land on any row under the key, one in the bin included.
     if let Some(source_id) = &draft.source_id {
         store::refuse_removing_under_key(tx, source_id, key_source.as_deref())?;

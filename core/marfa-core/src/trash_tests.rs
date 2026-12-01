@@ -1367,3 +1367,19 @@ fn every_write_to_a_held_item_the_copy_does_not_hold_is_refused_as_being_removed
         );
     }
 }
+
+#[test]
+fn a_keyed_create_refused_by_a_hold_on_every_item_names_an_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = copy(None, dir.path(), &["a"]);
+    let on_a = keyed(&core, "a");
+    let own = "018f0000-0000-7000-8000-000000000002";
+    let on_none = crate::Draft {
+        id: Some(own.into()),
+        source_id: Some("a-key-no-item-holds".into()),
+        ..on_a.clone()
+    };
+    let _held = hold(&core, &[store::EVERY_ITEM]);
+    being_removed(core.create_item(&on_a), "a");
+    being_removed(core.create_item(&on_none), own);
+}
