@@ -461,3 +461,32 @@ async fn a_proof_given_only_as_a_link_is_not_followed() {
     assert!(why.contains("does not carry"), "{why}");
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_that_cannot_be_reached_or_never_comes_is_refused() {
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let faults = Arc::new(Faults::default());
+    let latest = format!("http://127.0.0.1:{closed}/latest");
+    faults.set("release-feed", Some(&latest)).unwrap();
+    let why = asked_of(faults).await.unwrap_err();
+    assert!(why.contains("could not be reached"), "{why}");
+
+    // A host that takes the connection and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/proof", silent.local_addr().unwrap());
+    let faults = Arc::new(Faults::default());
+    faults.set("release-feed", Some(&address)).unwrap();
+    let feed = Feed::new(faults);
+    let url = Url::parse(&address).unwrap();
+    let waited = tokio::task::spawn_blocking(move || {
+        feed.proof(&url, 1024, Duration::from_millis(200), &CHECK_HOSTS)
+    })
+    .await
+    .unwrap();
+    assert_eq!(waited, Err(Failed::TimedOut));
+    drop(silent);
+}
