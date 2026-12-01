@@ -42,8 +42,7 @@ pub struct TrashTaken {
 /// A trash the server accepted.
 #[napi(object)]
 pub struct TrashReport {
-    /// The copy shows the trash: every item it holds that the trash took,
-    /// listed or not, is in the bin, or as a later event left it.
+    /// The copy has taken the server's events through the trash.
     pub settled: bool,
     /// Why the copy has not caught up yet, where `settled` is false.
     pub behind: Option<String>,
@@ -202,9 +201,7 @@ impl MarfaCore {
         })
     }
 
-    /// Never queued: the digest binds the request to the previewed state. A
-    /// write to an item it holds throws the code `item_being_removed` until
-    /// it resolves.
+    /// Never queued: the digest binds the request to the previewed state.
     #[napi]
     pub fn trash_items(&self, preview: TrashPreview) -> AsyncTask<TrashItems> {
         AsyncTask::new(TrashItems {
@@ -214,8 +211,7 @@ impl MarfaCore {
         })
     }
 
-    /// Destroys an item in the bin on the server at once, never queued, at
-    /// `version` or else the version the copy holds.
+    /// Never queued: sent at `version`, or else the version the copy holds.
     #[napi]
     pub fn purge_item(&self, id: String, version: Option<i64>) -> AsyncTask<PurgeItem> {
         AsyncTask::new(PurgeItem {

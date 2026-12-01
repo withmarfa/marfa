@@ -3733,8 +3733,7 @@ pub mod test_controls {
         })
     }
 
-    /// A folder's settings change, which the module offers no other way, so
-    /// that a fixture can send one while a removal holds the folder.
+    /// A folder's settings change, which the module offers no other way.
     #[napi(namespace = "testHooks")]
     pub fn change_folder(
         env: napi::Env,

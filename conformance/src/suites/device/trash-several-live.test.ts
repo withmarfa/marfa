@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -70,9 +71,11 @@ async function beneath(parent: string, child: string): Promise<void> {
 }
 
 async function hydrated(label: string): Promise<BindingDevice> {
+  // A source is one key's alone, and a retried test mints again.
+  const source = `${ctx.source}-${label}-${randomUUID()}`;
   const minted = await client.createKey({
-    label: `${ctx.source}-${label}`,
-    source: `${ctx.source}-${label}`,
+    label: source,
+    source,
     default_tier: "library",
     permissions: [],
     type_permissions: { "core.note": "write" },

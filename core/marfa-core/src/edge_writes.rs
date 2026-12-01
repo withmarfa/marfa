@@ -121,7 +121,7 @@ pub(crate) fn queue_edge(
     draft: &EdgeDraft,
     after: &[String],
 ) -> Result<QueuedWrite> {
-    // Ahead of the checks, which find no item in the bin.
+    // Before the checks, which skip an item in the bin.
     store::refuse_removing(tx, &draft.from_id)?;
     refuse_unqueueable_edge(tx, draft)?;
     let id = draft
@@ -170,8 +170,7 @@ fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<Q
         )));
     }
     let edit = &ends_moved(&held, edit);
-    // Queued under the old source, the write also becomes one from the new,
-    // refused ahead of the checks, which find no item in the bin.
+    // The edit writes to the new source too, which the checks may skip.
     if let Some(source) = &edit.from_id {
         store::refuse_removing(tx, source)?;
     }

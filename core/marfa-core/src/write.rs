@@ -149,9 +149,7 @@ pub(crate) fn queue_create(
         (Some(source), Some(source_id)) => store::item_under_key(tx, source, source_id)?,
         _ => None,
     };
-    // The create lands on a row under the key, one in the bin included, under
-    // an ID the queue does not name. Where the key's source is not known, it
-    // may be any row under the key.
+    // The create can land on any row under the key, one in the bin included.
     if let Some(source_id) = &draft.source_id {
         for row in store::rows_under_key(tx, source_id, key_source.as_deref(), None)? {
             store::refuse_removing(tx, &row)?;
@@ -396,8 +394,7 @@ pub(crate) fn queue_update(
 ) -> Result<QueuedWrite> {
     refuse_invalid_names(&[], &edit.properties)?;
     marfa_rules::validation::cleared_names(&edit.clear_properties, &edit.properties)?;
-    // Ahead of the lookup, which finds no item in the bin, where one being
-    // purged is.
+    // Before the lookup, which skips an item in the bin, as a purged one is.
     store::refuse_removing(tx, id)?;
     let Some(held) = store::item_by_id(tx, id)? else {
         return Err(CoreError::NotFound {

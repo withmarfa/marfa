@@ -556,12 +556,12 @@ const verdicts = async (device: BindingDevice) =>
 
 /** A create under `id`'s natural key, left in `state`. */
 async function waitingCreate(
-  held_: Copy,
+  started: Copy,
   id: string,
   source: string | undefined,
   state: Waiting,
 ) {
-  const { server, device } = held_;
+  const { server, device } = started;
   server.answer("POST", "/items/lookup", answers.lookup([]));
   const create = await value(
     device.createItem({
@@ -571,7 +571,7 @@ async function waitingCreate(
       properties: { title: "keyed", body: "keyed" },
     }),
   );
-  await settleAs(held_, state, "POST", "/items");
+  await settleAs(started, state, "POST", "/items");
   expect(await verdicts(device)).toEqual([state]);
   return create;
 }
@@ -580,9 +580,9 @@ describe("a trash while writes wait", () => {
   type Arrange = (copy: Copy) => Promise<void>;
   const editLeft =
     (state: Waiting): Arrange =>
-    async (held_) => {
-      await value(edit(held_.device, NAMED));
-      await settleAs(held_, state, "PATCH", `/items/${NAMED}`);
+    async (started) => {
+      await value(edit(started.device, NAMED));
+      await settleAs(started, state, "PATCH", `/items/${NAMED}`);
     };
 
   const HELD_UP: Array<[string, string | undefined, Arrange]> = [
@@ -619,9 +619,9 @@ describe("a trash while writes wait", () => {
       const before = await queued(device);
       expect(before.map((write) => write.verdict?.verdict)).toEqual([verdict]);
 
-      const refusal_ = await refused(device.trashItems(preview));
-      expect(refusal_.code, refusal_.raw).toBe("invalid");
-      expect(refusal_.raw).toContain(before[0]!.id);
+      const why = await refused(device.trashItems(preview));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(before[0]!.id);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -638,19 +638,19 @@ describe("a trash while writes wait", () => {
   it.each(CREATES)(
     "refuses a trash over a waiting create under the natural key of %s",
     async (_what, id, source, state) => {
-      const held_ = await copy("trash-create");
-      const { server, device, script } = held_;
+      const started = await copy("trash-create");
+      const { server, device, script } = started;
       const preview = await value(device.previewTrash([NAMED]));
       // The witness: with nothing waiting, this trash is sent.
       script.trash = PLAN_CHANGED;
       await refused(device.trashItems(preview));
       expect(sent(server, "/items/trash")).toBe(1);
 
-      const create = await waitingCreate(held_, id, source, state);
+      const create = await waitingCreate(started, id, source, state);
       const before = await queued(device);
-      const refusal_ = await refused(device.trashItems(preview));
-      expect(refusal_.code, refusal_.raw).toBe("invalid");
-      expect(refusal_.raw).toContain(create.id);
+      const why = await refused(device.trashItems(preview));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(create.id);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -660,22 +660,22 @@ describe("a trash while writes wait", () => {
   it.each(STATES)(
     "refuses a trash whose preview cut what it takes over another item's %s write",
     async (state) => {
-      const held_ = await copy("trash-waiting-cut");
-      const { server, device, script } = held_;
+      const started = await copy("trash-waiting-cut");
+      const { server, device, script } = started;
       script.trash = PLAN_CHANGED;
       const write = await value(edit(device, OTHER));
-      await settleAs(held_, state, "PATCH", `/items/${OTHER}`);
+      await settleAs(started, state, "PATCH", `/items/${OTHER}`);
       expect(await verdicts(device)).toEqual([state]);
       // The witness: a preview that lists all it takes leaves this write be.
       await refused(device.trashItems(previewOf([NAMED], [TAKEN])));
       expect(sent(server, "/items/trash")).toBe(1);
       const before = await queued(device);
 
-      const refusal_ = await refused(
+      const why = await refused(
         device.trashItems(previewOf([NAMED], [TAKEN], true)),
       );
-      expect(refusal_.code, refusal_.raw).toBe("invalid");
-      expect(refusal_.raw).toContain(write.id);
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(write.id);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -692,19 +692,19 @@ describe("a purge while a create under the item's natural key waits", () => {
   it.each(PURGE_CREATES)(
     "refuses a purge over a create under the item's natural key that is %s",
     async (_how, source, state) => {
-      const held_ = await copy("purge-waiting-create");
-      const { server, device, script } = held_;
+      const started = await copy("purge-waiting-create");
+      const { server, device, script } = started;
       // The witness: with nothing waiting, this purge is sent.
       script.purge = refusal(409, "version_conflict", "The item moved");
       await refused(device.purgeItem(BINNED));
       const purges = () => sent(server, `/items/${BINNED}/purge`);
       expect(purges()).toBe(1);
 
-      const create = await waitingCreate(held_, BINNED, source, state);
+      const create = await waitingCreate(started, BINNED, source, state);
       const before = await queued(device);
-      const refusal_ = await refused(device.purgeItem(BINNED));
-      expect(refusal_.code, refusal_.raw).toBe("invalid");
-      expect(refusal_.raw).toContain(create.id);
+      const why = await refused(device.purgeItem(BINNED));
+      expect(why.code, why.raw).toBe("invalid");
+      expect(why.raw).toContain(create.id);
       expect(purges()).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -745,9 +745,9 @@ async function held(
 
 describe("a removal holds its items until it returns", () => {
   it("refuses every write to an item a trash names or takes, until the trash returns", async () => {
-    const held_ = await copy("trash-holds");
-    const { server, device } = held_;
-    const trash = await held(held_, "trash");
+    const started = await copy("trash-holds");
+    const { server, device } = started;
+    const trash = await held(started, "trash");
 
     for (const id of [NAMED, TAKEN]) {
       for (const [what, write] of WRITES) {
@@ -766,9 +766,9 @@ describe("a removal holds its items until it returns", () => {
   });
 
   it("refuses every write to an item a purge has out, until the purge returns", async () => {
-    const held_ = await copy("purge-holds");
-    const { server, device } = held_;
-    const purge = await held(held_, "purge");
+    const started = await copy("purge-holds");
+    const { server, device } = started;
+    const purge = await held(started, "purge");
 
     for (const [what, write] of [...NEVER_BIN_WRITES, ...BIN_WRITES]) {
       await expectBeingRemoved(write(device, BINNED), what, BINNED);
@@ -779,16 +779,16 @@ describe("a removal holds its items until it returns", () => {
 
     await purge.release();
     for (const [what, write] of NEVER_BIN_WRITES) {
-      const refusal_ = await refused<unknown>(write(device, BINNED));
-      expect(refusal_.local, what).toBe("item_not_found");
+      const why = await refused<unknown>(write(device, BINNED));
+      expect(why.local, what).toBe("item_not_found");
     }
     await expectTaken(device, server, BINNED, BIN_WRITES);
   });
 
   it("refuses a write to any item, and a create naming an ID or a natural key, while a trash that cut what it takes is out", async () => {
-    const held_ = await copy("trash-cut");
-    const { server, device } = held_;
-    const trash = await held(held_, "trash", previewOf([NAMED], [], true));
+    const started = await copy("trash-cut");
+    const { server, device } = started;
+    const trash = await held(started, "trash", previewOf([NAMED], [], true));
     const named = () =>
       device.createItem({
         type: "core.note",
@@ -835,9 +835,9 @@ describe("a removal holds its items until it returns", () => {
   it.each(["trash", "purge"] as const)(
     "refuses a second trash or purge of an item a %s holds, sending nothing",
     async (removal) => {
-      const held_ = await copy(`held-again-${removal}`);
-      const { server, device } = held_;
-      const first = await held(held_, removal);
+      const started = await copy(`held-again-${removal}`);
+      const { server, device } = started;
+      const first = await held(started, removal);
       const item = removal === "trash" ? NAMED : BINNED;
       const posts = () => sent(server, /^\/items\/(trash|[^/]+\/purge)$/);
       const before = posts();
@@ -860,8 +860,8 @@ describe("a removal holds its items until it returns", () => {
   it.each(["trash", "purge"] as const)(
     "refuses to release a write to an item a %s holds, leaving it as it was",
     async (removal) => {
-      const held_ = await copy(`release-held-${removal}`);
-      const { server, device, script } = held_;
+      const started = await copy(`release-held-${removal}`);
+      const { server, device, script } = started;
       const item = NAMED;
       // Refused unsent, for a create the server refused, so each can be
       // released and none keeps the removal from being asked.
@@ -932,7 +932,7 @@ describe("a removal holds its items until it returns", () => {
         await value(device.catchUp());
         expect(await binned(device)).toContain(item);
       }
-      const first = await held(held_, removal, undefined, item);
+      const first = await held(started, removal, undefined, item);
       for (const id of releasable) {
         await expectBeingRemoved(device.release(id), "a release");
       }
