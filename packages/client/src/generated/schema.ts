@@ -11545,7 +11545,7 @@ export interface operations {
     getItem: {
         parameters: {
             query?: {
-                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`. */
+                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`. */
                 include?: string;
                 /** @description Read the item only if it is in one of these lifecycle states: one state or a comma-separated list, such as `active,trashed`. Send `any` on its own for every state, the trash included. Without it, you get an item in any state but `trashed`. */
                 state?: string;

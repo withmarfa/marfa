@@ -18437,10 +18437,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`."
+              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`."
             },
             "required": false,
-            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`.",
+            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`.",
             "name": "include",
             "in": "query"
           },
