@@ -126,6 +126,13 @@ pub fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {
     rows::to_types(tx, edge_type)
 }
 
+/// Whether any edge is of an edge type under the `app.<vendor>` namespace `vendor`, registered or not.
+pub fn holds_type_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<bool> {
+    rows::holds_type_under(tx, vendor, |type_id| {
+        crate::app::vendors::vendor_of(type_id) == Some(vendor)
+    })
+}
+
 /// An edge, its two ends, and the digests it names that lend.
 pub struct Ended {
     pub edge: Edge,

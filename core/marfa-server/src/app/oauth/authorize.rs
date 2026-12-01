@@ -566,7 +566,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
                 choosable: &choosable,
             };
             Ok(Screen::Offered(Box::new(
-                offer::build(&client, &request).named(&catalog),
+                offer::build(&client, &request).named(tx, &catalog)?,
             )))
         })
         .await
@@ -645,7 +645,7 @@ pub async fn decide(
             }
             Decision::Changed => {
                 store::note_offered(unit.tx(), &client.id, unit.instant)?;
-                let offer = offer::build(&client, &request).named(&catalog);
+                let offer = offer::build(&client, &request).named(unit.tx(), &catalog)?;
                 return Ok(Decided::Changed(Box::new(offer)));
             }
         };

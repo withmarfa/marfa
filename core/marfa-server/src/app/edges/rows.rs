@@ -152,6 +152,28 @@ pub(super) fn count_of_type(tx: &Transaction<'_>, edge_type: &str) -> Result<i64
         .query_row([edge_type], |row| row.get(0))?)
 }
 
+/// Whether an edge's type id starts `{prefix}.` and `wanted` accepts it, one index probe a type tried.
+pub(super) fn holds_type_under(
+    tx: &Transaction<'_>,
+    prefix: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<bool> {
+    let upper = format!("{prefix}/");
+    let mut after = format!("{prefix}.");
+    let mut statement = tx.prepare_cached(
+        "SELECT MIN(edge_type) FROM edges WHERE edge_type > ?1 AND edge_type < ?2",
+    )?;
+    while let Some(next) =
+        statement.query_row([&after, &upper], |row| row.get::<_, Option<String>>(0))?
+    {
+        if wanted(&next) {
+            return Ok(true);
+        }
+        after = next;
+    }
+    Ok(false)
+}
+
 pub(super) fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT i.type FROM edges e JOIN items i ON i.id = e.to_id \
@@ -1134,6 +1156,45 @@ mod tests {
             .take(page.limit as usize)
             .map(|r| r.id.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_vendor_holds_an_edge_of_a_type_whether_or_not_it_is_registered() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        let tx = conn.transaction().unwrap();
+        for (seq, kind) in [
+            (1, "references"),
+            (2, "app.kept.owns"),
+            (3, "app.near2.owns"),
+            (4, "app.deep.a.b"),
+        ] {
+            tx.execute(
+                "INSERT INTO edges (seq, id, from_id, to_id, edge_type, properties, version, \
+                 created_at, updated_at) \
+                 VALUES (?1, printf('edge-%d', ?1), 'a', 'b', ?2, jsonb('{}'), 1, '', '')",
+                params![seq, kind],
+            )
+            .unwrap();
+        }
+        let vendor = |name: &str| {
+            holds_type_under(&tx, name, |id| {
+                crate::app::vendors::vendor_of(id) == Some(name)
+            })
+            .unwrap()
+        };
+        assert!(
+            vendor("app.kept"),
+            "the witness: an edge is of a type there"
+        );
+        assert!(vendor("app.near2"));
+        assert!(!vendor("app.near"), "a longer vendor name is not under it");
+        assert!(
+            !vendor("app.deep"),
+            "a deeper id is not a type of the vendor"
+        );
+        assert!(!vendor("app.none"));
     }
 
     #[test]

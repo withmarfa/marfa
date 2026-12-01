@@ -315,7 +315,7 @@ pub async fn screen(
                 choosable: &choosable,
             };
             Ok(Ok(Box::new(
-                offer::build(&client, &request).named(&catalog),
+                offer::build(&client, &request).named(tx, &catalog)?,
             )))
         })
         .await
@@ -399,7 +399,7 @@ pub async fn answer(
             }
             Decision::Changed => {
                 store::note_offered(tx, &client.id, now)?;
-                let offer = offer::build(&client, &request).named(&catalog);
+                let offer = offer::build(&client, &request).named(tx, &catalog)?;
                 return Ok(Answer::Changed(Box::new(offer)));
             }
         };

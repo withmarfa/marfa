@@ -352,6 +352,13 @@ impl<'a> FromIterator<&'a str> for ScopeSet {
     }
 }
 
+/// A vendor namespace with no type registered under it, on the item or the edge axis.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unregistered<'p> {
+    Types(&'p str),
+    Edges(&'p str),
+}
+
 /// Read at call time, so a type registered while the server runs is grantable with no restart.
 #[derive(Clone, Debug, Default)]
 pub struct Registries {
@@ -377,20 +384,23 @@ impl Registries {
         )
     }
 
-    /// Whether `pattern` is a vendor's wildcard, on either axis, with nothing registered under it.
-    pub fn nothing_under_vendor(&self, pattern: &str) -> bool {
-        let (registered, own) = match pattern.strip_prefix("edge.") {
-            Some(own) => (&self.edge_types, own),
-            None => (&self.types, pattern),
+    /// The vendor `pattern` is the wildcard of, on either axis, when no type of that axis is
+    /// registered under it.
+    pub fn unregistered_vendor<'p>(&self, pattern: &'p str) -> Option<Unregistered<'p>> {
+        let (registered, own, edge) = match pattern.strip_prefix("edge.") {
+            Some(own) => (&self.edge_types, own, true),
+            None => (&self.types, pattern, false),
         };
-        own.strip_suffix(".*")
-            .filter(|vendor| is_vendor(vendor))
-            .is_some_and(|vendor| {
-                !registered.iter().any(|id| {
-                    id.strip_prefix(vendor)
-                        .is_some_and(|rest| rest.starts_with('.'))
-                })
-            })
+        let vendor = own.strip_suffix(".*").filter(|vendor| is_vendor(vendor))?;
+        let any = registered.iter().any(|id| {
+            id.strip_prefix(vendor)
+                .is_some_and(|rest| rest.starts_with('.'))
+        });
+        match (any, edge) {
+            (true, _) => None,
+            (false, true) => Some(Unregistered::Edges(vendor)),
+            (false, false) => Some(Unregistered::Types(vendor)),
+        }
     }
 
     pub fn allowed(&self) -> ScopeSet {
@@ -1029,6 +1039,35 @@ mod tests {
         for literal in published.literals() {
             let scope = Scope::parse(literal).unwrap_or_else(|| panic!("{literal} did not parse"));
             assert_eq!(&scope.literal(), literal);
+        }
+    }
+
+    #[test]
+    fn a_vendor_wildcard_is_unregistered_per_axis() {
+        let registries = Registries::new(["app.acme.widget"], ["app.other.owns"]);
+        assert_eq!(registries.unregistered_vendor("app.acme.*"), None);
+        assert_eq!(
+            registries.unregistered_vendor("edge.app.acme.*"),
+            Some(Unregistered::Edges("app.acme"))
+        );
+        assert_eq!(registries.unregistered_vendor("edge.app.other.*"), None);
+        assert_eq!(
+            registries.unregistered_vendor("app.other.*"),
+            Some(Unregistered::Types("app.other"))
+        );
+        for no_vendor in [
+            "app.*",
+            "*",
+            "core.*",
+            "app.acme.widget",
+            "edge.*",
+            "common.*",
+        ] {
+            assert_eq!(
+                registries.unregistered_vendor(no_vendor),
+                None,
+                "{no_vendor}"
+            );
         }
     }
 

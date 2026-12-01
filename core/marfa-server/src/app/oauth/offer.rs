@@ -3,19 +3,22 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rusqlite::Transaction;
 use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::metadata_document::is_url;
 use super::redirect::{shown_destination, web_origins};
-use super::scope::Registries;
 use super::scope::{
     OFFLINE_ACCESS, Scope, ScopeSet, Verb, chosen_within, covers, needs_recent_sign_in,
     with_named_reads,
 };
+use super::scope::{Registries, Unregistered};
 use super::store::Client;
 use crate::app::access::{Level, Permission};
 use crate::app::catalog::Catalog;
+use crate::app::refusal::Result;
+use crate::app::{edges, items};
 
 const CHOOSE_TYPES: &str = "choose-types:";
 const TYPES_FIELD: &str = "types:";
@@ -78,7 +81,7 @@ pub struct LevelRow {
     pub label: Option<String>,
     pub description: Option<String>,
     pub covers: Vec<String>,
-    /// A vendor's wildcard with nothing registered under it.
+    /// A vendor's wildcard with no registered type, and no item or edge of a type, under it.
     pub nothing_there: bool,
     /// Its choices read Allow and Don't Allow rather than levels.
     pub yes_or_no: bool,
@@ -460,21 +463,26 @@ fn registry_label(
 }
 
 impl Offer {
-    pub fn named(mut self, catalog: &Catalog) -> Offer {
+    pub fn named(mut self, tx: &Transaction<'_>, catalog: &Catalog) -> Result<Offer> {
         let registries = Registries::of(catalog);
         let choosable = registries.choosable_types();
         let label_of = |id: &str| registry_label(catalog, Reach::Type, id).0;
         fn fill(
             row: &mut LevelRow,
+            tx: &Transaction<'_>,
             catalog: &Catalog,
             registries: &Registries,
             choosable: &[&str],
             label_of: &dyn Fn(&str) -> Option<String>,
-        ) {
+        ) -> Result<()> {
             let (label, description) = registry_label(catalog, row.reach, &row.pattern);
             row.label = label;
             row.description = description;
-            row.nothing_there = registries.nothing_under_vendor(&row.pattern);
+            row.nothing_there = match registries.unregistered_vendor(&row.pattern) {
+                None => false,
+                Some(Unregistered::Types(vendor)) => !items::holds_type_under_vendor(tx, vendor)?,
+                Some(Unregistered::Edges(vendor)) => !edges::holds_type_under_vendor(tx, vendor)?,
+            };
             if row.reach == Reach::Type
                 && row.pattern != "*"
                 && let Some(root) = row.pattern.strip_suffix(".*")
@@ -487,7 +495,7 @@ impl Offer {
                     .collect();
             }
             for one in &mut row.types {
-                fill(one, catalog, registries, choosable, label_of);
+                fill(one, tx, catalog, registries, choosable, label_of)?;
             }
             // Shipped types first, then the rest, each by name.
             row.types.sort_by_cached_key(|one| {
@@ -497,14 +505,15 @@ impl Offer {
                     one.pattern.clone(),
                 )
             });
+            Ok(())
         }
         for row in self.data.iter_mut().chain(self.profile.iter_mut()) {
-            fill(row, catalog, &registries, &choosable, &label_of);
+            fill(row, tx, catalog, &registries, &choosable, &label_of)?;
         }
         for one in &mut self.held {
             one.label = registry_label(catalog, one.reach, &one.pattern).0;
         }
-        self
+        Ok(self)
     }
 }
 

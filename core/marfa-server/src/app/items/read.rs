@@ -894,6 +894,13 @@ pub fn types_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec<Stri
         .collect())
 }
 
+/// Whether any item holds a type under the `app.<vendor>` namespace `vendor`, registered or not.
+pub fn holds_type_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<bool> {
+    rows::holds_type_under(tx, vendor, |type_id| {
+        crate::app::vendors::vendor_of(type_id) == Some(vendor)
+    })
+}
+
 /// How many items of each of `types` stand in each state.
 pub fn counts_of_types(
     tx: &Transaction<'_>,

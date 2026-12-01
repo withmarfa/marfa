@@ -851,7 +851,7 @@ describe("an app's own type namespace", () => {
     }
   });
 
-  it("is offered and granted for a vendor no type sits under, on both axes, says nothing is kept there, and publishes no such scope", async () => {
+  it("is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope", async () => {
     const scope = "app.nsempty.*:write edge.app.nsempty.*:read";
     const app = await registerApp(server, NOTES);
     const proof = pkce();
@@ -919,6 +919,129 @@ describe("an app's own type namespace", () => {
       ),
     );
     expect(consent.searchParams.get("scope")).toBe(`${NOTES} app.fine.*:write`);
+  });
+
+  it("does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them", async () => {
+    const working = {
+      "content-type": "application/json",
+      authorization: `Bearer ${server.workingKey}`,
+    };
+    const post = async (path: string, body: unknown) => {
+      const made = await fetch(`${server.apiUrl}${path}`, {
+        method: "POST",
+        headers: working,
+        body: JSON.stringify(body),
+      });
+      const parsed = (await made.json()) as {
+        item?: { id: string };
+        edge?: { id: string };
+        id?: string;
+      };
+      return {
+        status: made.status,
+        id: parsed.item?.id ?? parsed.edge?.id ?? parsed.id ?? "",
+      };
+    };
+    const forceDelete = async (path: string) => {
+      const gone = await fetch(`${server.apiUrl}${path}?force=true`, {
+        method: "DELETE",
+        headers: working,
+      });
+      await gone.body?.cancel();
+      expect(gone.status, path).toBe(200);
+    };
+    const readWith = async (access: string, path: string) => {
+      const read = await fetch(`${server.apiUrl}${path}`, {
+        headers: { authorization: `Bearer ${access}` },
+      });
+      await read.body?.cancel();
+      return read.status;
+    };
+    const text = async (scope: string) => {
+      const app = await registerApp(server, scope);
+      const proof = pkce();
+      const consent = await consentScreen(
+        authorizeQuery(app.clientId, scope, proof),
+      );
+      const page = visibleText(
+        await (await fetch(consent, { headers: { cookie } })).text(),
+      );
+      const sent = await decide(
+        server,
+        origin,
+        cookie,
+        consent,
+        true,
+        scope.split(" "),
+      );
+      const exchanged = await token(server, {
+        grant_type: "authorization_code",
+        code: sent?.searchParams.get("code") ?? "",
+        redirect_uri: CALLBACK,
+        code_verifier: proof.verifier,
+        client_id: app.clientId,
+      });
+      expect(exchanged.body.scope, JSON.stringify(exchanged.body)).toBe(scope);
+      return { page, access: exchanged.body.access_token! };
+    };
+    const nothing = "Nothing is kept there yet";
+
+    // Items are kept under the vendor after its only type is force-deleted.
+    await registerType("app.nskeptitems.widget");
+    const item = await post("/items", {
+      type: "app.nskeptitems.widget",
+      properties: { title: "kept" },
+    });
+    expect(item.status).toBe(201);
+    expect(item.id).not.toBe("");
+    await forceDelete("/types/app.nskeptitems.widget");
+    const scope = "app.nskeptitems.*:read edge.app.nskeptitems.*:read";
+    const items = await text(scope);
+    expect(items.page).toContain(
+      "Read what the nskeptitems app keeps for itself",
+    );
+    expect(items.page).toContain(
+      "Read the links later kept under app.nskeptitems, whoever keeps them",
+    );
+    expect(items.page.split(nothing).length - 1).toBe(1);
+    expect(await readWith(items.access, `/items/${item.id}`)).toBe(200);
+
+    // Links are kept under the vendor after its only edge type is force-deleted.
+    const ends: string[] = [];
+    for (const title of ["from", "to"]) {
+      const note = await post("/items", {
+        type: "core.note",
+        properties: { body: title },
+      });
+      expect(note.status).toBe(201);
+      ends.push(note.id);
+    }
+    const edgeType = await post("/edge-types", {
+      id: "app.nskeptedges.owns",
+      label: "Owns",
+      cardinality: "many-to-many",
+      cascade_on_delete: "cascade",
+    });
+    expect(edgeType.status).toBe(201);
+    const edge = await post("/edges", {
+      from_id: ends[0],
+      to_id: ends[1],
+      edge_type: "app.nskeptedges.owns",
+    });
+    expect(edge.status).toBe(201);
+    expect(edge.id).not.toBe("");
+    await forceDelete("/edge-types/app.nskeptedges.owns");
+    const edges = await text(
+      "core.note:read app.nskeptedges.*:read edge.app.nskeptedges.*:read",
+    );
+    expect(edges.page).toContain(
+      "Read what is later kept under app.nskeptedges, whoever keeps it",
+    );
+    expect(edges.page).not.toContain(
+      "the links later kept under app.nskeptedges",
+    );
+    expect(edges.page.split(nothing).length - 1).toBe(1);
+    expect(await readWith(edges.access, `/edges/${edge.id}`)).toBe(200);
   });
 
   it("titles the rows for every app's data and for one vendor's data on the consent screen", async () => {

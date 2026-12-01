@@ -1796,7 +1796,7 @@ When an authorization request names a read or write of `app.<vendor>.*` or `edge
 
 **Reason:** An app reaches another app's vendor only through a grant that names it (`keys-and-oauth/app-vendor-explicit-grant`), asks for that vendor once rather than for each type or for `app.*`, and can ask before anything is kept there. The person's approval is what lets it in.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`, `› is offered and granted for another vendor's namespace to an app registered for none, or for another's`, `› is offered and granted for a vendor no type sits under, on both axes, says nothing is kept there, and publishes no such scope`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`, `› is offered and granted for another vendor's namespace to an app registered for none, or for another's`, `› is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
 
 ### `keys-and-oauth/app-vendor-reach`
 
@@ -1816,7 +1816,7 @@ The server MUST NOT list a scope naming an `app.<vendor>` namespace in the `scop
 
 **Reason:** The metadata takes no credential, and which apps an instance holds is the owner's own.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor no type sits under, on both axes, says nothing is kept there, and publishes no such scope`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
 
 ### `keys-and-oauth/app-vendor-grant-no-hold`
 
@@ -1848,19 +1848,27 @@ When the consent screen offers `app.*` or `app.<vendor>.*`, the server MUST titl
 
 ### `keys-and-oauth/approval-app-row-reach`
 
-When the consent screen offers `app.*`, or `app.<vendor>.*` where a type is registered under `app.<vendor>.`, the server MUST describe the row as what other apps keep for themselves for `app.*`, and as what the `<vendor>` app keeps for itself for `app.<vendor>.*`, each read for a read and read and changed for a write.
+When the consent screen offers `app.*`, or `app.<vendor>.*` where a type is registered under `app.<vendor>.` or an item holds one, the server MUST describe the row as what other apps keep for themselves for `app.*`, and as what the `<vendor>` app keeps for itself for `app.<vendor>.*`, each read for a read and read and changed for a write.
 
 **Reason:** a grant that names another app's vendor reaches what that app keeps for itself, which the owner cannot otherwise tell from the row's title.
 
-**Tests:** `compliance/oauth-authorize.test.ts › titles the rows for every app's data and for one vendor's data on the consent screen`.
+**Tests:** `compliance/oauth-authorize.test.ts › titles the rows for every app's data and for one vendor's data on the consent screen`, `› does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them`.
 
 ### `keys-and-oauth/approval-app-row-empty`
 
-When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and nothing is registered under `app.<vendor>.` on that scope's side, types or edge types, the server MUST describe the row as what is later kept there, whoever keeps it, with nothing kept there yet.
+When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and nothing is kept under `app.<vendor>.` on that scope's side, the server MUST describe the row as what is later kept there, whoever keeps it, with nothing kept there yet.
 
-**Reason:** no app may be there yet, and the grant covers what is kept there later by any app or by the owner.
+**Reason:** no app may be there yet, and the grant covers what is kept there later by any app or by the owner. On the side of types, something is kept when a type is registered under the vendor or an item holds one; on the side of edge types, when an edge type is registered under it or an edge is of one.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor no type sits under, on both axes, says nothing is kept there, and publishes no such scope`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
+
+### `keys-and-oauth/approval-app-row-kept`
+
+When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and an item holds a type, or an edge is of an edge type, under `app.<vendor>.` that the registry no longer holds, such as after a forced delete, the server MUST NOT say that nothing is kept there on the row of that side.
+
+**Reason:** approving the scope gives the app those items or links at once, so a page that says nothing is kept would say what it never checked.
+
+**Tests:** `compliance/oauth-authorize.test.ts › does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them`.
 
 ### `keys-and-oauth/authorize-narrowed-types`
 
