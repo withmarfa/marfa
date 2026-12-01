@@ -524,7 +524,7 @@ fn ends_paragraph(line: &str, next: Option<&str>) -> bool {
         || table_header(strip_blocks(content), next).is_some()
 }
 
-/// The index of the line that underlines the paragraph `first` opens. It looks no further than `SETEXT_POINTS`, so a long paragraph is not read to its end.
+/// The index of the line that underlines the paragraph `first` opens, looking no further than `SETEXT_POINTS`.
 fn setext_underline(first: &str, mut rest: Peekable<Enumerate<Lines>>) -> Option<usize> {
     let content = unindented(first)?;
     let next = rest.peek().map(|&(_, next)| next);

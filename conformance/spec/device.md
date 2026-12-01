@@ -5240,7 +5240,7 @@ When computing a preview, a device MUST leave out every heading that comes befor
 
 When looking for the headings `device/item-preview-headings` leaves out, a device MUST read a paragraph and the underline after it as one setext heading, as CommonMark reads them, where an underline is a line of only `=` or only `-` characters, indented at most three spaces and followed only by spaces and tabs, a table and a footnote definition end a paragraph, as does a fence or a `#` heading at any indentation, and HTML is paragraph text like any other.
 
-**Reason:** CommonMark tells an underline from a thematic break, which follows a blank line, a quote or a list item, and from a table's delimiter row, which holds pipes. So text, an empty line and `---` keep the text, while `---` directly under a line of text makes that line a heading.
+**Reason:** CommonMark reads `---` after a blank line, a quote or a list item as a thematic break, not an underline, and a table's delimiter row holds pipes. So text, an empty line and `---` keep the text, while `---` directly under a line of text makes that line a heading.
 
 **Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
 
