@@ -548,3 +548,166 @@ async fn a_key_no_connector_host_minted_is_refused_a_registration_and_one_a_host
     assert_eq!(again.status, StatusCode::OK, "{}", again.body);
     assert_eq!(again.body["id"], first.body["id"]);
 }
+
+/// A registration a key no host minted made, as one made before registration needed a host's key.
+fn insert_older_registration(instance: &Instance, id: &str, key_id: &str, source: &str) {
+    instance
+        .db()
+        .execute(
+            "INSERT INTO connectors (id, key_id, source, name, read_only_types, \
+             registered_at, updated_at) VALUES (?1, ?2, ?3, 'older', '[]', \
+             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            rusqlite::params![id, key_id, source],
+        )
+        .unwrap();
+}
+
+/// A key no host minted, revoked, with a registration of `source` left behind.
+async fn revoked_key_with_registration(instance: &Instance, source: &str, id: &str) -> String {
+    let key = json!({ "label": source, "source": source, "permissions": [] });
+    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
+    let key_id = minted.body["id"].as_str().unwrap().to_string();
+    let path = format!("/keys/{key_id}");
+    let revoked = instance.local(Method::DELETE, &path, None).await;
+    assert!(revoked.status.is_success(), "{}", revoked.body);
+    insert_older_registration(instance, id, &key_id, source);
+    key_id
+}
+
+#[tokio::test]
+async fn removing_a_plugin_deletes_the_registrations_a_host_minted_key_made_and_keeps_an_older_one()
+{
+    let instance = Instance::start().await;
+    revoked_key_with_registration(&instance, "shared", "older").await;
+    let hosted = hosted_key::mint(&instance.public, &instance.control, "shared", json!({})).await;
+    let made = Connector {
+        id: String::new(),
+        token: hosted.key,
+        item: String::new(),
+    };
+    let registered = instance
+        .call_bare(
+            &made,
+            Method::POST,
+            "/connectors",
+            json!({ "name": "feed" }),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    let hosted_id = registered.body["id"].as_str().unwrap().to_string();
+    let listed = instance.local(Method::GET, "/connectors", None).await;
+    let ids: Vec<&str> = listed.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2, "both registrations exist: {}", listed.body);
+
+    let path = format!("/plugins/{}", hosted.plugin);
+    let removed = instance.local(Method::DELETE, &path, None).await;
+    assert!(removed.status.is_success(), "{}", removed.body);
+    assert_eq!(
+        removed.body["removed"]["connector"]["registrations"],
+        json!([hosted_id]),
+        "{}",
+        removed.body
+    );
+    let after = instance.local(Method::GET, "/connectors", None).await;
+    let left: Vec<&str> = after.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(left, ["older"], "{}", after.body);
+}
+
+#[tokio::test]
+async fn a_registration_whose_own_key_no_host_minted_is_not_found_at_the_access_token_door() {
+    let instance = Instance::start().await;
+    let key = json!({ "label": "plain", "source": "plain", "permissions": [] });
+    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
+    let key_id = minted.body["id"].as_str().unwrap().to_string();
+    insert_older_registration(&instance, "older", &key_id, "plain");
+    let plain = Connector {
+        id: "older".to_string(),
+        token: minted.body["key"].as_str().unwrap().to_string(),
+        item: String::new(),
+    };
+    let refused = instance
+        .call(&plain, Method::POST, "/connectors/{id}/access-token", None)
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.body);
+    assert_eq!(refused.body["error"]["code"], "connector_not_found");
+
+    let hosted = hosted_key::mint(&instance.public, &instance.control, "hosted", json!({})).await;
+    let mut made = Connector {
+        id: String::new(),
+        token: hosted.key,
+        item: String::new(),
+    };
+    let registered = instance
+        .call_bare(
+            &made,
+            Method::POST,
+            "/connectors",
+            json!({ "name": "feed" }),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    made.id = registered.body["id"].as_str().unwrap().to_string();
+    let witness = instance
+        .call(&made, Method::POST, "/connectors/{id}/access-token", None)
+        .await;
+    assert_eq!(witness.status, StatusCode::CONFLICT, "{}", witness.body);
+    assert_eq!(
+        witness.body["error"]["code"],
+        "connector_sign_in_not_declared"
+    );
+}
+
+#[tokio::test]
+async fn a_source_only_an_older_registration_holds_is_left_to_keys_manage() {
+    let instance = Instance::start().await;
+    revoked_key_with_registration(&instance, "older-source", "older").await;
+    let minter = instance
+        .local(
+            Method::POST,
+            "/keys",
+            Some(json!({ "label": "minter", "source": "minter", "permissions": ["keys.mint"] })),
+        )
+        .await;
+    assert_eq!(minter.status, StatusCode::CREATED, "{}", minter.body);
+    let minter = Connector {
+        id: String::new(),
+        token: minter.body["key"].as_str().unwrap().to_string(),
+        item: String::new(),
+    };
+    let named = |source: &str| json!({ "label": source, "source": source, "permissions": [] });
+    let refused = instance
+        .call_bare(&minter, Method::POST, "/keys", named("older-source"))
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(
+        refused.body["error"]["details"]["required_scope"],
+        "keys.manage"
+    );
+    assert_eq!(refused.body["error"]["details"]["source"], "older-source");
+    let free = instance
+        .call_bare(&minter, Method::POST, "/keys", named("never-used"))
+        .await;
+    assert_eq!(free.status, StatusCode::CREATED, "{}", free.body);
+}

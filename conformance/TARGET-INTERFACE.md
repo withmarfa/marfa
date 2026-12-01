@@ -110,6 +110,11 @@ stays because that thing is what it checks.
   does not read, as does every test that calls its `failsClosed` or
   `readsNothing`. Installing, saving a mapping and a restore each refuse one,
   and no fault stores one.
+- `compliance/connector-older-registration.test.ts` inserts a row into the
+  connector registrations table, with the key a plain mint made, as a server
+  wrote it before a connector needed a key a connector host minted. No door
+  registers a connector under any other key now, and the file asks what the
+  server does with such a registration over HTTP.
 - `compliance/database-file.test.ts` reads, copies or damages the database
   file and the files beside it: a stop that moves the log into the file, a copy
   taken file by file under a read transaction, credential rows removed, a file

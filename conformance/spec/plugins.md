@@ -432,9 +432,17 @@ When the server removes a plugin with a connector, the server MUST revoke the ke
 
 ### `plugins/remove-connector-registration`
 
-When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration whose source is the connector's, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
+When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration of the connector's source that a key a connector host minted made, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
+
+### `plugins/remove-connector-keeps-older`
+
+When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs, its hold and its inbound endpoints.
+
+**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`.
+
+**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
 
 ### `plugins/remove-connector-keeps`
 

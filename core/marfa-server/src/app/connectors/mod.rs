@@ -257,18 +257,11 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
     Ok(runs)
 }
 
-/// The registrations whose source is `source`, newest first.
-pub(crate) fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
-    Ok(store::newest_first(tx)?
-        .into_iter()
-        .filter(|registration| registration.source == source)
-        .collect())
-}
-
-/// Deletes every registration of `source` as `DELETE /connectors/{id}` deletes one.
-pub(crate) fn remove_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
+/// Deletes the registrations of `source` that a key a connector host minted made, as
+/// `DELETE /connectors/{id}` deletes one. A registration an older key made stays.
+pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
     let mut removed = Vec::new();
-    for registration in of_source(unit.tx(), source)? {
+    for registration in store::hosted_of_source(unit.tx(), source)? {
         store::delete(unit.tx(), &registration.id)?;
         unit.audit_also(
             DELETED,
