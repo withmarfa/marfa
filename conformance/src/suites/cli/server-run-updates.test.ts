@@ -1,0 +1,716 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, expect, it } from "vitest";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
+import { ON_MACOS } from "../../utils/platform.js";
+import { loadDump, OLD_SCHEMA } from "../../utils/release-dump.js";
+import {
+  NEW_RELEASE,
+  OLD_RELEASE,
+  supervised,
+  type Supervised,
+} from "../../utils/supervised-install.js";
+import { tuning, QUIET_TUNING } from "../../utils/tuning.js";
+
+/**
+ * The trial of a new release after its swap: what the real `marfa server run`
+ * counts, times and puts back, and what the new release's server settles. The
+ * limits of 10 minutes and 2 hours are shortened through the variables a debug
+ * build of `marfa` reads (`TARGET-INTERFACE.md`, "The command line's time
+ * limits").
+ */
+
+/** What a program replaced with another release reports. */
+const REPORTS_OTHER = "8.8.8";
+/** An old server that will not open the database. */
+const REFUSES = `#!/bin/sh
+echo 'this release will not open the database' >&2
+exit 78
+`;
+
+interface Pending {
+  starts: number;
+}
+
+interface Last {
+  outcome: string;
+  release: string;
+  reason: string | null;
+  finished_at: string;
+}
+
+const starts = (install: Supervised) =>
+  install.record<Pending>("pending.json")?.starts ?? null;
+
+const last = (install: Supervised) => install.record<Last>("last.json");
+
+const next = (install: Supervised) => join(install.programs, ".marfa.next");
+
+function userVersion(install: Supervised): number {
+  return withInstanceDatabase(install.database, (db) => {
+    const row = db.prepare("PRAGMA user_version").get();
+    return (row as { user_version: number }).user_version;
+  });
+}
+
+function setUserVersion(install: Supervised, version: number): void {
+  withInstanceDatabase(install.database, (db) => {
+    db.exec(`PRAGMA user_version = ${String(version)}`);
+  });
+}
+
+/** Puts a database an earlier release wrote in the instance's place. */
+function loadEarlierDatabase(install: Supervised): void {
+  for (const suffix of ["", "-wal", "-shm"]) {
+    rmSync(`${install.database}${suffix}`, { force: true });
+  }
+  loadDump(install.database);
+}
+
+function expectOldPrograms(install: Supervised): void {
+  expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+    install.before.server,
+  );
+  expect(install.digest(join(install.programs, "marfa"))).toBe(
+    install.before.marfa,
+  );
+  expect(existsSync(next(install))).toBe(false);
+}
+
+function expectNewPrograms(install: Supervised): void {
+  expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+    install.next.server,
+  );
+  expect(install.digest(join(install.programs, "marfa"))).toBe(
+    install.next.marfa,
+  );
+  expect(existsSync(next(install))).toBe(false);
+}
+
+/** Starts the service once, and expects it to end with `status`. */
+async function endsWith(
+  install: Supervised,
+  status: number,
+  env: Record<string, string> = {},
+) {
+  const run = install.run({ env });
+  expect(await run.exited, run.said()).toBe(status);
+  return run;
+}
+
+/** The old release runs again and says how the update ended. */
+async function expectOldRuns(install: Supervised, outcome: string) {
+  const run = install.run();
+  await install.healthy();
+  const read = await install.client.getUpdate();
+  expect(read.data.release).toBe(OLD_RELEASE);
+  expect(read.data.progress).toEqual({ state: "idle", release: null });
+  expect(read.data.last).toMatchObject({ outcome, release: NEW_RELEASE });
+  return run;
+}
+
+async function progress(install: Supervised) {
+  return (await install.client.getUpdate()).data.progress;
+}
+
+async function outcome(install: Supervised, expected: string): Promise<Last> {
+  await expect
+    .poll(() => last(install)?.outcome, { timeout: 60_000, interval: 100 })
+    .toBe(expected);
+  return last(install)!;
+}
+
+const modes = (...paths: string[]) =>
+  paths.map((path) => (statSync(path).mode & 0o777).toString(8));
+
+describe("the new release's server settles the update", () => {
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "settles an update as succeeded once the new release has stayed up, putting the new marfa in place",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      expect(await progress(install)).toEqual({ state: "idle", release: null });
+      await install.swap("serve");
+
+      const began = Date.now();
+      const limit = 45_000;
+      const run = install.run({
+        env: { MARFA_TEST_TRIAL_LIMIT_MS: String(limit) },
+      });
+      await install.healthy();
+      const settling = (await install.client.getUpdate()).data;
+      expect(settling.release).toBe(NEW_RELEASE);
+      expect(settling.progress).toEqual({
+        state: "settling",
+        release: NEW_RELEASE,
+      });
+      expect(install.digest(join(install.programs, "marfa"))).toBe(
+        install.before.marfa,
+      );
+      expect(existsSync(next(install))).toBe(true);
+
+      expect((await outcome(install, "succeeded")).release).toBe(NEW_RELEASE);
+      expect(Date.now() - began).toBeGreaterThanOrEqual(20_000);
+      expectNewPrograms(install);
+      for (const name of ["marfa", "marfa-server"]) {
+        const asked = spawnSync(join(install.programs, name), ["--version"], {
+          encoding: "utf8",
+        });
+        expect(asked.stdout.trim()).toBe(`${name} ${NEW_RELEASE}`);
+      }
+      expect(install.record("pending.json")).toBeNull();
+      expect(await progress(install)).toEqual({ state: "idle", release: null });
+
+      // A start that settled is not ended when its limit passes.
+      await sleep(Math.max(0, began + limit + 3_000 - Date.now()));
+      expect(run.running(), run.said()).toBe(true);
+      await install.healthy();
+    },
+  );
+
+  it("marks that the database upgrade began before it changes the database, and that it ended", async () => {
+    const install = await supervised({
+      settings: tuning(...QUIET_TUNING, "write_wait_ms=60000"),
+    });
+    await install.swap("serve");
+    loadEarlierDatabase(install);
+    expect(install.record("upgrade.json")).toBeNull();
+
+    // While this holds the write lock, the server cannot change the database.
+    const holder = new DatabaseSync(install.database);
+    try {
+      holder.exec("BEGIN IMMEDIATE");
+      install.run();
+      await expect
+        .poll(() => install.record("upgrade.json"), { timeout: 60_000 })
+        .toBe("began");
+      expect(holder.prepare("PRAGMA user_version").get()).toEqual({
+        user_version: OLD_SCHEMA,
+      });
+      holder.exec("ROLLBACK");
+    } finally {
+      holder.close();
+    }
+    await expect
+      .poll(() => install.record("upgrade.json"), {
+        timeout: 60_000,
+        interval: 50,
+      })
+      .toBe("ended");
+    expect(userVersion(install)).toBeGreaterThan(OLD_SCHEMA);
+  });
+
+  it("puts the old release back when the server program no longer reports the new release at the settle", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    const run = install.run();
+    await install.healthy();
+    install.replace(
+      "marfa-server",
+      `#!/bin/sh\necho 'marfa-server ${REPORTS_OTHER}'\n`,
+    );
+    expect(await run.exited, run.said()).toBe(75);
+    expect(last(install)?.reason).toContain(
+      `marfa-server reports 'marfa-server ${REPORTS_OTHER}'`,
+    );
+    expectOldPrograms(install);
+  });
+
+  it("puts the old release back when a program does not report the new release, and answers that it is restarting into the old one", async () => {
+    const install = await supervised();
+    const reader = await install.itemReader();
+    await install.swap("serve");
+    // The new `marfa` answers only when told, which holds the settle open.
+    const answer = join(install.root, "answer");
+    const asked = join(install.root, "marfa-asked");
+    install.replace(
+      ".marfa.next",
+      `#!/bin/sh
+echo "$0" >> '${asked}'
+while [ ! -e '${answer}' ]; do sleep 0.05; done
+echo 'marfa ${REPORTS_OTHER}'
+`,
+    );
+    const run = install.run();
+    await install.healthy();
+    await expect
+      .poll(() => existsSync(asked), { timeout: 60_000, interval: 50 })
+      .toBe(true);
+
+    // The server reads the database from four connections. With each held, a
+    // read of the update waits, and is answered while the server is stopping,
+    // which clears the hold.
+    await install.setFault("hold:read-hydration");
+    const held = Array.from({ length: 4 }, () => reader());
+    await expect
+      .poll(() => install.waitingAt("hold:read-hydration"), {
+        timeout: 60_000,
+        interval: 50,
+      })
+      .toBe(4);
+    const reading = install.client.getUpdate();
+    await sleep(1_000);
+    writeFileSync(answer, "");
+    const read = await reading;
+    expect(read.data.progress).toEqual({
+      state: "restarting",
+      release: OLD_RELEASE,
+    });
+    await Promise.all(held);
+
+    expect(await run.exited, run.said()).toBe(75);
+    expect(readFileSync(asked, "utf8")).toContain(
+      `${join(install.programs, "marfa")}\n`,
+    );
+    const ended = last(install)!;
+    expect(ended).toMatchObject({
+      outcome: "rolled_back",
+      release: NEW_RELEASE,
+    });
+    expect(ended.reason).toContain(`marfa reports 'marfa ${REPORTS_OTHER}'`);
+    expect(ended.reason).toContain(
+      `marfa-server reports 'marfa-server ${NEW_RELEASE}'`,
+    );
+    expect(ended.reason).toContain(`release ${OLD_RELEASE} was put back`);
+    expectOldPrograms(install);
+    await expectOldRuns(install, "rolled_back");
+  });
+
+  it("ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    const asked = join(install.root, "marfa-asked");
+    install.replace(
+      ".marfa.next",
+      `#!/bin/sh
+echo "$0" >> '${asked}'
+echo 'marfa ${REPORTS_OTHER}'
+`,
+    );
+    install.replace(".marfa-server.previous", REFUSES);
+    const run = install.run();
+    await install.healthy();
+    expect(await progress(install)).toEqual({
+      state: "settling",
+      release: NEW_RELEASE,
+    });
+
+    const ended = await outcome(install, "failed");
+    expect(ended.reason).toContain(`release ${OLD_RELEASE} cannot be put back`);
+    expect(ended.reason).toContain(
+      `Install release ${NEW_RELEASE} on this host`,
+    );
+    // The new `marfa` was put in place, did not report the release, and gave
+    // way to the old one again.
+    expect(readFileSync(asked, "utf8")).toContain(
+      `${join(install.programs, "marfa")}\n`,
+    );
+    expect(install.digest(join(install.programs, "marfa"))).toBe(
+      install.before.marfa,
+    );
+    expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+      install.next.server,
+    );
+    expect(install.record("pending.json")).not.toBeNull();
+    expect(await progress(install)).toEqual({ state: "idle", release: null });
+    expect(run.running(), run.said()).toBe(true);
+  });
+
+  it("reports a half-swapped update as failed with the step for the host when the new marfa is gone and the database has changed", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    rmSync(next(install));
+    // The server asks an old release that opens the database at another schema.
+    install.replace(
+      ".marfa-server.previous",
+      `#!/bin/sh
+echo '{"schema":1,"standing":"current"}'
+`,
+    );
+    install.run();
+    const ended = await outcome(install, "failed");
+    expect(ended.reason).toContain("changed the database's schema");
+    expect(ended.reason).toContain(
+      `Install release ${NEW_RELEASE} on this host`,
+    );
+    expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+      install.next.server,
+    );
+    await install.healthy();
+    expect(await progress(install)).toEqual({ state: "idle", release: null });
+  });
+
+  it("keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back", async () => {
+    const install = await supervised();
+    await install.swap("exit 78");
+    const schema = userVersion(install);
+    // The old release will not open a database a newer one wrote, and a folder
+    // where the old `marfa` is kept aside stops the new one taking its place.
+    setUserVersion(install, schema + 1);
+    mkdirSync(join(install.programs, ".marfa.previous", "in-the-way"), {
+      recursive: true,
+    });
+    await endsWith(install, 75);
+
+    const ended = last(install)!;
+    expect(ended).toMatchObject({ outcome: "failed", release: NEW_RELEASE });
+    expect(ended.reason).toContain("marfa could not be put in place");
+    expect(ended.reason).toContain(
+      `Install release ${NEW_RELEASE} on this host`,
+    );
+    expect(starts(install)).toBe(1);
+    expect(install.digest(join(install.programs, "marfa"))).toBe(
+      install.before.marfa,
+    );
+
+    install.behave("exit 3");
+    await endsWith(install, 3);
+    await endsWith(install, 3);
+    expect(starts(install), "no later start is counted").toBe(1);
+
+    // Now the old server could open the database again, so that only the
+    // update's having ended keeps the settle from putting it back.
+    setUserVersion(install, schema);
+    install.behave("serve");
+    const run = install.run();
+    await install.healthy();
+    const read = (await install.client.getUpdate()).data;
+    expect(read.release).toBe(NEW_RELEASE);
+    expect(read.progress).toEqual({ state: "idle", release: null });
+    expect(read.last).toMatchObject({ outcome: "failed" });
+    await expect
+      .poll(() => install.log(), { timeout: 60_000, interval: 200 })
+      .toContain("programs are still not all in place");
+    expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+      install.next.server,
+    );
+    expect(
+      install.digest(join(install.programs, ".marfa-server.previous")),
+    ).toBe(install.before.server);
+    expect(last(install)).toEqual(ended);
+    expect(starts(install)).toBe(1);
+    expect(run.running(), run.said()).toBe(true);
+  });
+});
+
+describe("marfa server run counts and times the starts of a new release", () => {
+  it("counts a start of the new release before it runs any program of it", async () => {
+    const install = await supervised();
+    await install.swap("exit 1");
+    expect(starts(install)).toBe(0);
+    await endsWith(install, 75);
+    const [first] = install.asked();
+    expect(JSON.parse(first!.slice("asked ".length))).toMatchObject({
+      starts: 1,
+    });
+  });
+
+  it("ends with status 75 without running the new release when it cannot count the start", async () => {
+    const install = await supervised();
+    await install.swap("exit 1");
+    const record = join(install.dir, "data", "update");
+    chmodSync(record, 0o500);
+    const run = await endsWith(install, 75);
+    expect(run.said()).toContain("could not be counted");
+    expect(install.asked()).toEqual([]);
+    expect(install.starts()).toEqual([]);
+    expect(starts(install)).toBe(0);
+
+    chmodSync(record, 0o700);
+    await endsWith(install, 75);
+    expect(install.asked()).not.toEqual([]);
+    expect(install.starts()).toEqual(["start"]);
+    expect(starts(install)).toBe(1);
+  });
+
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "waits 30 seconds for the last server of the install to let go, and counts and puts back nothing while it holds on",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("exit 1");
+      // Each of the three locks alone is waited for. A run that waits for
+      // nothing counts its start and ends well within these 3 seconds.
+      const soon = { MARFA_TEST_LET_GO_MS: "3000" };
+      for (const lock of ["database", "blobs", "socket"] as const) {
+        const holder = await install.lingeringServer(lock);
+        const run = await endsWith(install, 75, soon);
+        expect(run.said(), lock).toContain("still holds");
+        expect(starts(install), lock).toBe(0);
+        expect(install.asked(), lock).toEqual([]);
+        holder.signal("SIGTERM");
+        await holder.exited;
+      }
+
+      const lingering = await install.lingeringServer();
+
+      const began = Date.now();
+      const refused = await endsWith(install, 75);
+      expect(Date.now() - began).toBeGreaterThanOrEqual(30_000);
+      expect(refused.said()).toContain("still holds");
+      expect(refused.said()).toContain("after 30 seconds");
+      expect(starts(install)).toBe(0);
+      expect(install.asked()).toEqual([]);
+      lingering.signal("SIGTERM");
+      await lingering.exited;
+
+      // Two starts that end, so that the next would put the old release back.
+      await endsWith(install, 75);
+      await endsWith(install, 75);
+      expect(starts(install)).toBe(2);
+      const again = await install.lingeringServer();
+      const held = await endsWith(install, 75, soon);
+      expect(held.said()).toContain("still holds");
+      expect(starts(install)).toBe(2);
+      expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+        install.next.server,
+      );
+      expect(last(install)).toBeNull();
+
+      again.signal("SIGTERM");
+      await again.exited;
+      await endsWith(install, 75);
+      expect(last(install)?.outcome).toBe("rolled_back");
+      expectOldPrograms(install);
+    },
+  );
+
+  it("ends a start that has not settled within its limit, keeps it counted, and names the limit when it puts the old release back", async () => {
+    const install = await supervised();
+    await install.swap("hang");
+    const env = { MARFA_TEST_TRIAL_LIMIT_MS: "5000" };
+    const why = "did not settle within 5 seconds of starting";
+    for (const round of [1, 2]) {
+      const run = await endsWith(install, 75, env);
+      expect(run.said()).toContain(why);
+      expect(starts(install)).toBe(round);
+      expect(install.starts()).toHaveLength(round);
+    }
+    await endsWith(install, 75, env);
+    const ended = last(install)!;
+    expect(ended.outcome).toBe("rolled_back");
+    expect(ended.reason).toContain("ended 2 times before it settled");
+    expect(ended.reason).toContain(why);
+    expectOldPrograms(install);
+  });
+
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("upgrade-hang");
+      const began = Date.now();
+      const upgrading = await endsWith(install, 75, {
+        MARFA_TEST_TRIAL_LIMIT_MS: "3000",
+        MARFA_TEST_UPGRADE_LIMIT_MS: "6000",
+      });
+      expect(Date.now() - began).toBeGreaterThanOrEqual(6_000);
+      expect(upgrading.said()).toContain(
+        "did not finish upgrading the database within 6 seconds",
+      );
+      expect(starts(install)).toBe(1);
+
+      install.forgetAsked();
+      install.behave("upgrade-then-hang 7");
+      const again = Date.now();
+      const upgraded = await endsWith(install, 75, {
+        MARFA_TEST_TRIAL_LIMIT_MS: "4000",
+        MARFA_TEST_UPGRADE_LIMIT_MS: "60000",
+      });
+      // The 7 s upgrade ran past the start's limit without being ended for it,
+      // and the start then had the whole limit again.
+      expect(Date.now() - again).toBeGreaterThanOrEqual(7_000 + 4_000);
+      expect(install.starts()).toEqual(["start", "upgraded"]);
+      const why = "did not settle within 4 seconds of upgrading the database";
+      expect(upgraded.said()).toContain(why);
+      expect(starts(install)).toBe(2);
+
+      await endsWith(install, 75);
+      expect(last(install)?.outcome).toBe("rolled_back");
+      expect(last(install)?.reason).toContain(why);
+    },
+  );
+
+  it("ends with status 75 when the new release ends before it settles, whatever its status, and puts the old release back after two such starts", async () => {
+    const install = await supervised();
+    await install.swap("exit 0");
+    const first = await endsWith(install, 75);
+    expect(first.said()).toContain("ended before it settled (exit status 0)");
+    install.behave("exit 1");
+    const second = await endsWith(install, 75);
+    expect(second.said()).toContain("ended before it settled (exit status 1)");
+    expect(starts(install)).toBe(2);
+    expect(last(install)).toBeNull();
+
+    await endsWith(install, 75);
+    expect(install.starts(), "the new release is not run again").toHaveLength(
+      2,
+    );
+    expect(last(install)).toMatchObject({
+      outcome: "rolled_back",
+      release: NEW_RELEASE,
+    });
+    expectOldPrograms(install);
+    await expectOldRuns(install, "rolled_back");
+  });
+
+  it("does not count a start that a stop asked of the service ended", async () => {
+    const install = await supervised();
+    await install.swap("hang");
+    const run = install.run();
+    await expect
+      .poll(() => install.starts(), { timeout: 60_000, interval: 50 })
+      .toEqual(["start"]);
+    expect(starts(install)).toBe(1);
+    run.signal("SIGTERM");
+    expect(await run.exited, run.said()).toBe(0);
+    expect(starts(install)).toBe(0);
+    expect(last(install)).toBeNull();
+  });
+
+  it("puts the old release back at once when the new release ends with status 78", async () => {
+    const install = await supervised();
+    await install.swap("exit 78");
+    await endsWith(install, 75);
+    expect(install.starts()).toHaveLength(1);
+    const ended = last(install)!;
+    expect(ended.outcome).toBe("rolled_back");
+    expect(ended.reason).toContain("exit status 78");
+    expect(install.record("pending.json")).toBeNull();
+    expectOldPrograms(install);
+    await expectOldRuns(install, "rolled_back");
+  });
+
+  it("ends the update as failed and keeps the new release whole when the old release will not open the database", async () => {
+    const install = await supervised();
+    await install.swap("exit 78");
+    setUserVersion(install, userVersion(install) + 1);
+    await endsWith(install, 75);
+    const ended = last(install)!;
+    expect(ended).toMatchObject({ outcome: "failed", release: NEW_RELEASE });
+    expect(ended.reason).toContain(
+      `release ${OLD_RELEASE} cannot be put back: release ${OLD_RELEASE} will not open the database`,
+    );
+    expectNewPrograms(install);
+    expect(install.record("pending.json")).toBeNull();
+  });
+
+  it("ends the update as failed and keeps the new release whole when the database's schema has changed since the swap", async () => {
+    const install = await supervised();
+    await install.swap("exit 78");
+    loadEarlierDatabase(install);
+    await endsWith(install, 75);
+    const ended = last(install)!;
+    expect(ended.outcome).toBe("failed");
+    expect(ended.reason).toMatch(
+      new RegExp(`changed the database's schema from \\d+ to ${OLD_SCHEMA}`),
+    );
+    expectNewPrograms(install);
+  });
+
+  it(
+    "ends the update as failed and runs the new release again when the old server cannot be moved back into place",
+    ON_MACOS,
+    async () => {
+      const install = await supervised();
+      await install.swap("exit 1");
+      await endsWith(install, 75);
+      await endsWith(install, 75);
+      const server = join(install.programs, "marfa-server");
+      expect(spawnSync("chflags", ["uchg", server]).status).toBe(0);
+      try {
+        await endsWith(install, 75);
+      } finally {
+        spawnSync("chflags", ["nouchg", server]);
+      }
+      const ended = last(install)!;
+      expect(ended.outcome).toBe("failed");
+      expect(ended.reason).toContain(
+        `release ${OLD_RELEASE} could not be put back:`,
+      );
+      expectNewPrograms(install);
+      expect(install.record("pending.json")).toBeNull();
+      // The next start of the service runs the new release.
+      install.behave("exit 3");
+      await endsWith(install, 3);
+      expect(install.starts()).toHaveLength(3);
+    },
+  );
+});
+
+describe("what marfa makes under a umask that opens it to the group", () => {
+  /** The folder the run's own shell made, which shows the umask was in force. */
+  const witness = (install: Supervised) => join(install.root, "witness");
+
+  it("makes the data folder, the update folder and the files of the update's record private to its account", async () => {
+    const install = await supervised();
+    await install.swap("exit 1");
+    const record = join(install.dir, "data", "update");
+    const counted = install.run({ umask: "002" });
+    expect(await counted.exited, counted.said()).toBe(75);
+    expect(modes(witness(install))).toEqual(["775"]);
+    expect(modes(join(record, "pending.json"))).toEqual(["600"]);
+    install.behave("exit 78");
+    const ended = install.run({ umask: "002" });
+    expect(await ended.exited, ended.said()).toBe(75);
+    expect(modes(join(record, "last.json"))).toEqual(["600"]);
+
+    // With no data folder, `run` makes it and the folder of the record.
+    const data = join(install.dir, "data");
+    renameSync(data, join(install.root, "data-kept"));
+    install.run({ umask: "002" });
+    await install.healthy();
+    expect(modes(data, record, join(record, "supervisor.lock"))).toEqual([
+      "700",
+      "700",
+      "600",
+    ]);
+  });
+
+  it(
+    "gives what marfa server run creates without a mode of its own no bits for group or others",
+    ON_MACOS,
+    async () => {
+      const install = await supervised();
+      install.service.signal("SIGTERM");
+      expect(await install.service.exited).toBe(0);
+      const logs = join(install.home, "Library", "Logs", "Marfa");
+      rmSync(logs, { recursive: true });
+      install.run({ umask: "002" });
+      await install.healthy();
+      expect(modes(witness(install))).toEqual(["775"]);
+      // The log's folder is what `run` makes with no mode of its own.
+      expect(modes(logs)).toEqual(["700"]);
+    },
+  );
+
+  it("makes each folder above the install folder writable by its own account alone", async () => {
+    const install = await supervised({
+      dir: ["srv", "apps", "marfa"],
+      umask: "002",
+    });
+    expect(modes(witness(install))).toEqual(["775"]);
+    const above = join(install.root, "srv");
+    expect(modes(above, join(above, "apps"), install.dir)).toEqual([
+      "755",
+      "755",
+      "700",
+    ]);
+  });
+});

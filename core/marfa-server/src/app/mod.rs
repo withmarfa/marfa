@@ -73,7 +73,7 @@ use crate::db::migrate::MIGRATIONS;
 use crate::db::{Db, Lock, Options, Write};
 use crate::failure::Failure;
 use crate::private_files::Kept;
-use crate::settings::{Accepted, DatabasePath, Settings};
+use crate::settings::{Accepted, DatabasePath, Settings, Start};
 use crate::telemetry::Telemetry;
 use addresses::Addresses;
 use auth::password::Passwords;
@@ -203,9 +203,10 @@ impl App {
             database: database_lock,
             blobs: blob_lock,
         } = held;
+        let release = release_of(&start).to_string();
         let db = tokio::task::spawn_blocking(move || {
             let options = Options {
-                upgrade_marks: updates::upgrade_marks(&options.path),
+                upgrade_marks: updates::upgrade_marks(&options.path, &release),
                 ..options
             };
             Db::open(&options, database_lock, opening)
@@ -374,18 +375,17 @@ impl App {
     }
 
     /// The release the server names and judges a plugin's `marfa` by.
-    #[cfg(feature = "test-hooks")]
     pub fn release(&self) -> &str {
-        self.settings
-            .start
-            .release
-            .as_deref()
-            .unwrap_or(instance::VERSION)
+        release_of(&self.settings.start)
     }
+}
 
-    #[cfg(not(feature = "test-hooks"))]
-    #[allow(clippy::unused_self, reason = "the same call as a test-hooks build's")]
-    pub fn release(&self) -> &str {
-        instance::VERSION
-    }
+#[cfg(feature = "test-hooks")]
+fn release_of(start: &Start) -> &str {
+    start.release.as_deref().unwrap_or(instance::VERSION)
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn release_of(_: &Start) -> &str {
+    instance::VERSION
 }

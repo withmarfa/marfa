@@ -406,6 +406,11 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^conformance\/src\/suites\/compliance\/hook-free-server\.test\.ts$/,
     ["workspace", "conformance-offline", ...SERVER_SHARDS, RELEASE],
   ],
+  // `cli/server-run-updates.test.ts` reads this dump by path too.
+  [
+    /^conformance\/src\/suites\/compliance\/fixtures\/database-v0\.0\.90\.sql$/,
+    ["workspace", "conformance-offline", ...CONTRACT_SHARDS],
+  ],
   [
     /^conformance\/src\/suites\/(compliance|correctness|sync)\//,
     ["workspace", "conformance-offline", ...SERVER_SHARDS],
