@@ -1168,6 +1168,31 @@ fn record_columns(record: &Value) -> Cols {
             ],
         );
     }
+    if record.get("last_seen_at").is_some()
+        && record.get("linked").is_some()
+        && let Some(connectors) = record.get("connectors").and_then(Value::as_array)
+    {
+        let linked = record.get("linked") == Some(&Value::Bool(true));
+        let looked = record.get("last_seen_at").and_then(Value::as_str);
+        let plugins: Vec<&str> = connectors
+            .iter()
+            .map(|held| field(held, "plugin"))
+            .collect();
+        return Cols::new(
+            &["id", "name", "linked", "last looked", "connectors"],
+            vec![
+                owned("id"),
+                owned("name"),
+                if linked { "yes" } else { "no" }.to_string(),
+                looked.unwrap_or("never").to_string(),
+                if plugins.is_empty() {
+                    "none".to_string()
+                } else {
+                    plugins.join(", ")
+                },
+            ],
+        );
+    }
     if record.get("connector_id").is_some() && record.get("outcome").is_some() {
         return Cols::new(
             &["id", "outcome", "finished", "note"],
@@ -2192,6 +2217,37 @@ pub(crate) mod tests {
             "id  source  name     last run   finished              note          host sandbox\n\
              c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited  unreported\n\
              c2  linear  Tickets  never run                                      unreported"
+        );
+    }
+
+    #[test]
+    fn a_connector_host_shows_its_name_link_last_look_and_connectors() {
+        let text = describe(&json!({
+            "data": [
+                {
+                    "id": "h1", "name": "Studio", "linked": true, "link_expires_at": null,
+                    "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                    "last_seen_at": "2026-01-02T00:00:00Z",
+                    "connectors": [
+                        {"plugin": "github", "version": "1.0.0", "key_minted": true},
+                        {"plugin": "rss", "version": "1.0.0", "key_minted": false},
+                    ],
+                },
+                {
+                    "id": "h2", "name": "Spare\u{1b}[2J", "linked": false,
+                    "link_expires_at": "2026-01-01T00:10:00Z",
+                    "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                    "last_seen_at": null, "connectors": [],
+                },
+            ],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "id  name            linked  last looked           connectors\n\
+             h1  Studio          yes     2026-01-02T00:00:00Z  github, rss\n\
+             h2  Spare\\u{1b}[2J  no      never                 none"
         );
     }
 

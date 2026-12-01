@@ -96,6 +96,49 @@ describe("connector hosts from the terminal", () => {
     expect((await owner.getConnectorHost(id!)).status).toBe(404);
   });
 
+  it("lists each host's name, whether it is linked, when it last looked and its connectors", async () => {
+    await removeEveryHost();
+    const idle = `Idle ${fresh()}`;
+    expect((await cli.run(["hosts", "add", idle])).code).toBe(0);
+    const busy = `Busy ${fresh()}`;
+    const added = await cli.run(["--json", "hosts", "add", busy]);
+    expect(added.code, added.stderr).toBe(0);
+    const { link } = JSON.parse(added.stdout) as { link: string };
+    const redeemed = await owner.redeemConnectorLink({
+      code: link.split("#")[1],
+    });
+    expect(redeemed.status).toBe(201);
+    const host = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: redeemed.data.key as string,
+    });
+    expect((await host.connectorHostSelf()).status).toBe(200);
+    const plugin = `listed-${fresh()}`;
+    const installed = await cli.run([
+      "plugins",
+      "install",
+      bundleFile(plugin),
+      "--host",
+      busy,
+    ]);
+    expect(installed.code, installed.stderr).toBe(0);
+
+    const [first, second] = (await owner.listConnectorHosts()).data.data;
+    const table = await cli.run(["hosts", "list"]);
+    expect(table.code, table.stderr).toBe(0);
+    expect(
+      table.stdout
+        .trimEnd()
+        .split("\n")
+        .map((line) => line.split(/ {2,}/)),
+    ).toEqual([
+      ["id", "name", "linked", "last looked", "connectors"],
+      [first!.id, idle, "no", "never", "none"],
+      [second!.id, busy, "yes", second!.last_seen_at, plugin],
+    ]);
+    expect((await cli.run(["plugins", "remove", plugin])).code).toBe(0);
+  });
+
   it("installs a plugin with a connector onto a host with --host, and names the one host it could use without it", async () => {
     await removeEveryHost();
     const only = `Only ${fresh()}`;
