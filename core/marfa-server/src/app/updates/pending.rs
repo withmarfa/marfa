@@ -45,7 +45,7 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
             let waiting = next_marfa(programs);
             let leftover = if waiting.exists() {
                 format!(
-                    " and {}, which an unfinished swap left (keep it if another server using these programs is updating)",
+                    " and, unless another server using these programs has an update that has not settled, {}",
                     waiting.display()
                 )
             } else {

@@ -1035,7 +1035,7 @@ async fn start_on(
     super::begin_on_writer(
         owner.clone(),
         |owner: &Starting| &owner.db,
-        |owner: &Starting| owner.updates.set(State::Idle),
+        |owner: &Starting| owner.updates.undo_begin(),
         move |tx, begun| {
             if !inside.updates.begin("9.9.9") {
                 return Ok(Ok(None));
