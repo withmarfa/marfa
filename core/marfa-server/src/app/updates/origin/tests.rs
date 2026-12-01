@@ -1,5 +1,4 @@
-//! The production verifier and trust root over the proof GitHub holds for release 0.0.121,
-//! recorded as its API answered, with the checksum file that release published.
+//! The production verifier over the proof GitHub recorded for release 0.0.121.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

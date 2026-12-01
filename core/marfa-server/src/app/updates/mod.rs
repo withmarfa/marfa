@@ -101,6 +101,15 @@ impl Updates {
         true
     }
 
+    /// Undoes this call's `begin`. Starts run one at a time, so a state still `Fetching` is this
+    /// call's; one that has moved on, such as to `Restarting`, is left as it is.
+    fn undo_begin(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*state, State::Fetching { .. }) {
+            *state = State::Idle;
+        }
+    }
+
     fn stage(&self, stage: &'static str) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let State::Fetching { version, .. } = &*state {
@@ -349,7 +358,7 @@ where
     let decided = begin_on_writer(
         app.clone(),
         |app: &App| &app.db,
-        |app: &App| app.updates.set(State::Idle),
+        |app: &App| app.updates.undo_begin(),
         move |tx, begun: &Begun| {
             let at = deciding.clock.stamp();
             let caller = caller.current(tx, &at)?;
@@ -366,7 +375,11 @@ where
             let job = decide(&deciding, latest)?;
             // An update under way is joined: its own swap keeps a record before it ends.
             let began = begin_over(&deciding.updates, &job.version, || {
-                refuse_over(pending::kept(&job.record, &named(&deciding)?.to_string()))
+                refuse_over(pending::kept(
+                    &job.record,
+                    &job.programs,
+                    &named(&deciding)?.to_string(),
+                ))
             })?;
             if !began {
                 return Ok(Ok(None));
@@ -394,8 +407,7 @@ where
     }
 }
 
-/// Begins the update, then asks `refuse` about the record kept; a refusal leaves the state idle,
-/// so no start joins an update that will not run. `false` when an update is already under way.
+/// `false` when an update is already under way; the caller joins it without asking `refuse`.
 fn begin_over(
     updates: &Updates,
     version: &str,
@@ -404,7 +416,7 @@ fn begin_over(
     if !updates.begin(version) {
         return Ok(false);
     }
-    refuse().inspect_err(|_| updates.set(State::Idle))?;
+    refuse().inspect_err(|_| updates.undo_begin())?;
     Ok(true)
 }
 
@@ -479,8 +491,8 @@ pub async fn offer(app: &App) -> Result<String> {
     };
     let job = decide(app, newest(app, kept)?)?;
     if app.updates.state() == State::Idle {
-        let (record, running) = (job.record, named(app)?.to_string());
-        let kept = tokio::task::spawn_blocking(move || pending::kept(&record, &running))
+        let (record, programs, running) = (job.record, job.programs, named(app)?.to_string());
+        let kept = tokio::task::spawn_blocking(move || pending::kept(&record, &programs, &running))
             .await
             .map_err(|_| Refusal::internal("the update's record did not read"))?;
         refuse_over(kept)?;

@@ -1133,3 +1133,20 @@ fn a_start_the_kept_record_refuses_leaves_the_update_idle_and_a_start_under_way_
     );
     assert!(matches!(updates.state(), State::Fetching { .. }));
 }
+
+#[test]
+fn a_refusal_leaves_a_restart_that_began_while_it_read_the_record_as_it_is() {
+    let updates = Updates::new(&DatabasePath::Memory);
+    let refused = super::begin_over(&updates, "9.9.9", || {
+        updates.after_settle(Settled::PutBack("0.0.74".into()));
+        Err(crate::app::refusal::Refusal::internal("a record is kept"))
+    });
+    assert!(refused.is_err());
+    assert_eq!(
+        updates.state(),
+        State::Restarting {
+            version: "0.0.74".into()
+        },
+        "the server is ending, so no start may be taken in"
+    );
+}

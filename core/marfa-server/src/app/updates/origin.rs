@@ -21,7 +21,7 @@ const MOST_PROOFS: usize = 100;
 const PROOF_TIME: Duration = Duration::from_secs(60);
 const MOST_REASON: usize = 400;
 
-/// The one workflow run, of one repository, that may have made a release's files.
+/// The one workflow, of one repository, whose run may have made a release's files.
 pub struct Signer {
     pub issuer: &'static str,
     pub repository: &'static str,

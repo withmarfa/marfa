@@ -306,7 +306,7 @@ pub(super) fn swap(staging: &Path, job: &Job, schema: Option<u32>) -> Result<(),
 /// none while another has swapped them and not settled.
 pub(super) fn claim(job: &Job) -> Result<File, Stopped> {
     // Ahead of the lock, so that no other refusal replaces what the record's update said.
-    if let Some(kept) = pending::kept(&job.record, &job.from) {
+    if let Some(kept) = pending::kept(&job.record, &job.programs, &job.from) {
         return Err(Stopped {
             reason: kept.words(),
             record_kept: true,

@@ -34,17 +34,27 @@ impl Kept {
     }
 }
 
-/// What a server that runs `running` finds kept, if anything. It blocks.
-pub fn kept(record: &Folder, running: &str) -> Option<Kept> {
+/// What a server that runs `running`, from `programs`, finds kept, if anything. It blocks.
+pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     let restart = "restart this server's service";
     let pending = match record.pending() {
         Ok(None) => return None,
         Ok(Some(pending)) => pending,
         Err(error) => {
+            // Nothing settles a swap whose record is gone, so its waiting `marfa` goes too.
+            let waiting = next_marfa(programs);
+            let leftover = if waiting.exists() {
+                format!(
+                    " and {}, which an unfinished swap left (keep it if another server using these programs is updating)",
+                    waiting.display()
+                )
+            } else {
+                String::new()
+            };
             return Some(Kept {
                 release: None,
                 step: format!(
-                    "On this server's host, check that `marfa` and `marfa-server` report the same release, and if they differ, install the release `marfa-server` reports. Then remove {}, and {restart}.",
+                    "On this server's host, check that `marfa` and `marfa-server` report the same release, and if they differ, install the release `marfa-server` reports. Then remove {}{leftover}, and {restart}.",
                     record.path().join("pending.json").display()
                 ),
                 what: format!("The record of an earlier update could not be read ({error})"),
@@ -56,7 +66,9 @@ pub fn kept(record: &Folder, running: &str) -> Option<Kept> {
         Ok(Some(last)) if last.ends(&pending) => (
             format!("The update to release {to} ended and its record is kept"),
             if running == to {
-                format!("Install release {to} on this server's host, then {restart}.")
+                format!(
+                    "Install release {to} on this server's host, then {restart}. If you have done both, wait for the update to settle."
+                )
             } else {
                 format!("On this server's host, {restart}.")
             },
@@ -475,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn the_step_over_a_kept_record_ends_in_a_restart_the_server_settles_on() {
+    fn the_step_over_an_ended_update_depends_on_the_release_the_server_runs() {
         let case = Case::new("step");
         case.record
             .end(
@@ -486,13 +498,18 @@ mod tests {
                 Some("attempt"),
             )
             .unwrap();
-        for running in ["0.0.75", "0.0.74"] {
-            let step = kept(&case.record, running).unwrap().step;
-            assert!(
-                step.ends_with("restart this server's service.")
-                    || step.ends_with("restart this server's service on its host."),
-                "{running}: {step}"
-            );
+        for (running, ends) in [
+            (
+                "0.0.75",
+                "then restart this server's service. If you have done both, wait for the update to settle.",
+            ),
+            (
+                "0.0.74",
+                "On this server's host, restart this server's service.",
+            ),
+        ] {
+            let step = kept(&case.record, &case.bin(), running).unwrap().step;
+            assert!(step.ends_with(ends), "{running}: {step}");
             assert!(!step.contains("upgrade"), "{running}: {step}");
         }
     }
@@ -502,7 +519,7 @@ mod tests {
         let case = Case::new("unreadable");
         let folder = case.record.path();
         fs::write(folder.join("last.json"), "not a record").unwrap();
-        let step = kept(&case.record, "0.0.75").unwrap().step;
+        let step = kept(&case.record, &case.bin(), "0.0.75").unwrap().step;
         assert_eq!(
             step,
             format!(
@@ -512,7 +529,7 @@ mod tests {
         );
 
         fs::write(folder.join("pending.json"), "not a record").unwrap();
-        let kept = kept(&case.record, "0.0.75").unwrap();
+        let kept = kept(&case.record, &case.bin(), "0.0.75").unwrap();
         assert_eq!(kept.release, None);
         assert!(
             kept.step
@@ -521,6 +538,21 @@ mod tests {
             "{}",
             kept.step
         );
+        let waiting = next_marfa(&case.bin());
+        assert!(
+            kept.step.contains(&waiting.display().to_string())
+                && kept.step.ends_with("and restart this server's service."),
+            "a waiting marfa is named: {}",
+            kept.step
+        );
+
+        fs::remove_file(&waiting).unwrap();
+        let tidy = kept_over(&case).unwrap().step;
+        assert!(!tidy.contains(".marfa.next"), "{tidy}");
+    }
+
+    fn kept_over(case: &Case) -> Option<Kept> {
+        kept(&case.record, &case.bin(), "0.0.75")
     }
 
     #[test]

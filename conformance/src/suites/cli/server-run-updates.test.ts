@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -246,7 +247,9 @@ echo '{"schema":1,"standing":"current"}'
     await install.check();
     await refusedWhole();
     expect(ended.reason).toContain(`Install release ${NEW_RELEASE}`);
-    expect(error.details.step).toMatch(/then restart this server's service\.$/);
+    expect(error.details.step).toMatch(
+      /then restart this server's service\. If you have done both, wait for the update to settle\.$/,
+    );
 
     // The witness: the owner follows the step, and the same start is taken.
     second.signal("SIGTERM");
@@ -300,12 +303,15 @@ echo '{"schema":1,"standing":"current"}'
     const folder = join(install.dir, "data", "update");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(folder, "pending.json"), "not a record");
+    // The swap that kept the record had not finished: its `marfa` still waits.
+    copyFileSync(join(install.programs, "marfa"), next(install));
     await install.check();
     const before = await startsAudited(install);
 
     const error = await refusedStart(install);
     expect(error.details.release).toBeUndefined();
     expect(error.details.step).toContain(join(folder, "pending.json"));
+    expect(error.details.step).toContain(next(install));
     expect(error.details.step).toContain(
       "install the release `marfa-server` reports",
     );
@@ -320,6 +326,7 @@ echo '{"schema":1,"standing":"current"}'
     install.service.signal("SIGTERM");
     await install.service.exited;
     rmSync(join(folder, "pending.json"));
+    rmSync(next(install));
     const restarted = install.run();
     await install.healthy();
     await install.check();
