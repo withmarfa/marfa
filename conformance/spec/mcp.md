@@ -562,7 +562,7 @@ If a `marfa_create` call or a `marfa_bulk_save` entry would create an item of a 
 
 ### `mcp/reverse-name-hidden`
 
-If a `marfa_create` call or a `marfa_bulk_save` entry that would create an item or change a saved one out of the trash names by a reverse name an item the credential may not read, and every id in its `edges` is well formed, then the server MUST refuse that item's write exactly as for an id no item holds, with code `item_not_found` and the message `Edge from item not found: <id>` for the first such id, whether or not the edge stands and whatever valid `version` value or `properties` object it sends.
+If a `marfa_create` call or a `marfa_bulk_save` entry that would create an item or change a saved one out of the trash names by a reverse name an item the credential may not read, and every id in its `edges` is well formed, then the server MUST refuse that item's write exactly as for an id no item holds, with code `item_not_found` and the message `Edge from item not found: <id>`, whether or not the edge stands and whatever valid `version` value or `properties` object it sends, where `<id>` is the first id a reverse name lists, other than the saved item's own, that no item the credential may read holds, or whose item is in the trash and from which no edge of that type that the credential may read stands.
 
 **Reason:** the answer does not disclose which hidden item an edge to the saved item runs from. An atomic `marfa_bulk_save` call carries that refusal as `mcp/bulk-edge-refused-atomic` says.
 
