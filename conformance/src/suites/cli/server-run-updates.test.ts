@@ -185,7 +185,9 @@ describe("a start while an earlier update's record is kept", () => {
   it("refuses another start while an ended update's record is kept, before and after a restart, and keeps what it said", async () => {
     const install = await supervised();
     await install.swap("serve");
-    rmSync(next(install));
+    // The new marfa the owner will install, as the step says.
+    const newMarfa = join(install.root, "new-marfa");
+    renameSync(next(install), newMarfa);
     // The server asks an old release that opens the database at another schema.
     install.replace(
       ".marfa-server.previous",
@@ -239,14 +241,27 @@ echo '{"schema":1,"standing":"current"}'
 
     first.signal("SIGTERM");
     await first.exited;
-    install.run();
+    const second = install.run();
     await install.healthy();
     await install.check();
     await refusedWhole();
     expect(ended.reason).toContain(`Install release ${NEW_RELEASE}`);
+    expect(error.details.step).toMatch(/then restart this server's service\.$/);
 
-    // The witness: with the record gone, the same start is taken.
-    rmSync(join(install.dir, "data", "update", "pending.json"));
+    // The witness: the owner follows the step, and the same start is taken.
+    second.signal("SIGTERM");
+    await second.exited;
+    renameSync(newMarfa, join(install.programs, "marfa"));
+    install.run();
+    await install.healthy();
+    await expect
+      .poll(() => install.record("pending.json"), {
+        timeout: 60_000,
+        interval: 100,
+      })
+      .toBeNull();
+    expect(last(install)?.outcome).toBe("succeeded");
+    await install.check();
     const begun = await install.client.startUpdate();
     expect(begun.status, JSON.stringify(begun.error)).toBe(202);
     expect(await startsAudited(install)).toBe(before + 1);
@@ -280,7 +295,7 @@ echo '{"schema":1,"standing":"current"}'
     expect(await startsAudited(install)).toBe(before + 1);
   });
 
-  it("refuses a start over an update record it cannot read, and starts once the record is gone", async () => {
+  it("refuses a start over an update record it cannot read, and starts once the owner follows the step", async () => {
     const install = await supervised();
     const folder = join(install.dir, "data", "update");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -291,18 +306,70 @@ echo '{"schema":1,"standing":"current"}'
     const error = await refusedStart(install);
     expect(error.details.release).toBeUndefined();
     expect(error.details.step).toContain(join(folder, "pending.json"));
+    expect(error.details.step).toContain(
+      "install the release `marfa-server` reports",
+    );
+    expect(error.details.step).toMatch(/restart this server's service\.$/);
     expect(install.record("last.json")).toBeNull();
     expect(await startsAudited(install)).toBe(before);
     expect(install.digest(join(install.programs, "marfa-server"))).toBe(
       install.before.server,
     );
 
-    // The witness: with the record gone, the same start is taken.
+    // The witness: the owner follows the step, and the same start is taken.
+    install.service.signal("SIGTERM");
+    await install.service.exited;
     rmSync(join(folder, "pending.json"));
+    const restarted = install.run();
+    await install.healthy();
+    await install.check();
     const begun = await install.client.startUpdate();
     expect(begun.status, JSON.stringify(begun.error)).toBe(202);
     expect(await startsAudited(install)).toBe(before + 1);
-    expect(await install.service.exited, install.service.said()).toBe(75);
+    expect(await restarted.exited, restarted.said()).toBe(75);
+  });
+
+  it("refuses a start over an outcome it cannot read, and the step it gives puts the update back on trial without putting the old release back", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    rmSync(next(install));
+    // The old release opens the database at another schema, so it cannot be put back.
+    install.replace(
+      ".marfa-server.previous",
+      `#!/bin/sh
+echo '{"schema":1,"standing":"current"}'
+`,
+    );
+    const folder = join(install.dir, "data", "update");
+    writeFileSync(join(folder, "last.json"), "not a record");
+    const first = install.run();
+    await install.healthy();
+    install.announce(LATER_RELEASE);
+    await install.check();
+    const before = await startsAudited(install);
+
+    const error = await refusedStart(install);
+    expect(error.details.release).toBe(NEW_RELEASE);
+    expect(error.details.step).toBe(
+      `On this server's host, remove ${join(folder, "last.json")}, then restart this server's service.`,
+    );
+    expect(await startsAudited(install)).toBe(before);
+
+    // The witness: the owner follows the step, and the update reads again.
+    first.signal("SIGTERM");
+    await first.exited;
+    rmSync(join(folder, "last.json"));
+    install.run();
+    await install.healthy();
+    expect((await outcome(install, "failed")).release).toBe(NEW_RELEASE);
+    expect(install.record("pending.json")).not.toBeNull();
+    expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+      install.next.server,
+    );
+    expect(last(install)?.reason).toContain("cannot be put back");
+    const again = await refusedStart(install);
+    expect(again.details.step).toContain(`Install release ${NEW_RELEASE}`);
+    expect(await startsAudited(install)).toBe(before);
   });
 });
 

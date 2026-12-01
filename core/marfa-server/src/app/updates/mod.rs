@@ -365,10 +365,10 @@ where
             }
             let job = decide(&deciding, latest)?;
             // An update under way is joined: its own swap keeps a record before it ends.
-            if deciding.updates.state() == State::Idle {
-                refuse_over(pending::kept(&job.record, &named(&deciding)?.to_string()))?;
-            }
-            if !deciding.updates.begin(&job.version) {
+            let began = begin_over(&deciding.updates, &job.version, || {
+                refuse_over(pending::kept(&job.record, &named(&deciding)?.to_string()))
+            })?;
+            if !began {
                 return Ok(Ok(None));
             }
             begun.mark();
@@ -392,6 +392,20 @@ where
         Ok(()) => Ok(Started::Running(status(app).await?)),
         Err(stopped) => Ok(Started::Stopped(stopped)),
     }
+}
+
+/// Begins the update, then asks `refuse` about the record kept; a refusal leaves the state idle,
+/// so no start joins an update that will not run. `false` when an update is already under way.
+fn begin_over(
+    updates: &Updates,
+    version: &str,
+    refuse: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if !updates.begin(version) {
+        return Ok(false);
+    }
+    refuse().inspect_err(|_| updates.set(State::Idle))?;
+    Ok(true)
 }
 
 /// If the write fails after marking this, the update must return to idle.

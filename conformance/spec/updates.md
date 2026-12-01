@@ -170,7 +170,7 @@ If a newer release is available and the server cannot update itself, then the se
 
 ### `updates/start-record-kept`
 
-If a newer release is available, the server can update itself, and it keeps the record of an earlier update that moved or was moving its programs, then the server MUST answer `POST /update` with `409 update_unavailable`, name that release in `details.release` and the step to take in `details.step`, and change nothing.
+If a newer release is available, the server can update itself, and it keeps the record of an earlier update that moved or was moving its programs, then the server MUST answer `POST /update` with `409 update_unavailable`, name the release that update was moving to in `details.release` and the step to take in `details.step`, and change nothing.
 
 **Reason:** an update that could not put the old release back keeps its record and says how to recover in the last update, which another start would replace. The refusal records no `instance.update.started`.
 
@@ -182,7 +182,7 @@ If a newer release is available, the server can update itself, and the record of
 
 **Reason:** a record that does not read may be one that says how to recover.
 
-**Tests:** `cli/server-run-updates.test.ts › refuses a start over an update record it cannot read, and starts once the record is gone`.
+**Tests:** `cli/server-run-updates.test.ts › refuses a start over an update record it cannot read, and starts once the owner follows the step`, `› refuses a start over an outcome it cannot read, and the step it gives puts the update back on trial without putting the old release back`.
 
 ### `updates/start-current-access`
 
@@ -272,7 +272,7 @@ If no proof of origin passes, or GitHub's answer about it cannot be fetched, doe
 
 ### `updates/swap-proof-host`
 
-When the server asks for a release's proof of origin, the server MUST ask only `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:<digest>`, where `<digest>` is the downloaded checksum file's, and follow a redirect only to another address on `https://api.github.com`.
+When the server asks for a release's proof of origin, the server MUST ask only `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:<digest>?per_page=100`, where `<digest>` is the downloaded checksum file's, and follow a redirect only to another address on `https://api.github.com`.
 
 **Reason:** the request carries nothing about the instance, and an update reaches no host it did not already reach.
 

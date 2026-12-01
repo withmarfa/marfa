@@ -47506,8 +47506,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `update_not_ready`: no release newer than the running one has been found, or the release check is off.
-             *     - `update_unavailable`: this server can't update itself, or keeps the record of an earlier update, named in `details.release`. `details.step` says what to do on its host, and nothing was changed.
+             * @description - `update_not_ready`: no newer release has been found, or the check is off.
+             *     - `update_unavailable`: this server can't update itself, or keeps the record of an earlier update. When that record can be read, `details.release` names the release that update was moving to. `details.step` says what to do on its host.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written.
              */
             409: {

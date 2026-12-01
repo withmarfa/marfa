@@ -484,7 +484,7 @@ impl Install {
                 pending,
                 Outcome::Failed,
                 format!(
-                    "{why}, and release {to}'s marfa could not be put in place: {error}. Release {from}'s marfa goes on starting release {to}'s server. Install release {to} on this host, then run `marfa server upgrade` for this server."
+                    "{why}, and release {to}'s marfa could not be put in place: {error}. Release {from}'s marfa goes on starting release {to}'s server. Install release {to} on this host, then restart this server's service."
                 ),
             ),
         }

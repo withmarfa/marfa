@@ -1,8 +1,4 @@
-//! GitHub's proof that Marfa's release workflow built a release's files. The release's own
-//! checksums say a download is whole, and only this says who made it.
-//!
-//! GitHub takes attestations from anyone who may write to the repository, so nothing it answers
-//! counts until the signature and the signer are verified here.
+//! GitHub's proof that Marfa's release workflow built a release's files.
 
 use std::time::Duration;
 
@@ -17,8 +13,7 @@ use super::feed::{CHECK_HOSTS, Failed, Feed};
 use super::release;
 use crate::app::faults::ReleaseProof;
 
-/// Later versions of GitHub's API leave the proof out of the answer and link to a host that an
-/// update may not use.
+/// The version of GitHub's API that carries the proof in its answer.
 pub const API_VERSION: &str = "2022-11-28";
 
 const MAX_ANSWER_BYTES: u64 = 4 << 20;
@@ -26,8 +21,7 @@ const MOST_PROOFS: usize = 100;
 const PROOF_TIME: Duration = Duration::from_secs(60);
 const MOST_REASON: usize = 400;
 
-/// Who may have made a release's files: the run of one workflow file of one repository, named by
-/// GitHub's own numbers for it, on a tag named for the release.
+/// The one workflow run, of one repository, that may have made a release's files.
 pub struct Signer {
     pub issuer: &'static str,
     pub repository: &'static str,
@@ -149,8 +143,7 @@ fn unproven(version: &str) -> String {
     )
 }
 
-/// Asks GitHub for the proofs of the checksum file with this digest, and verifies them. Blocks
-/// on network I/O.
+/// Asks GitHub for the proofs of the checksum file with this digest and verifies them. Blocks.
 pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String> {
     let unfetched = |why: String| {
         format!(
@@ -250,8 +243,7 @@ fn signed(
     }
 }
 
-/// Verifies the certificate chain to Sigstore's root, its transparency log entry and signed
-/// time, the signature over the statement, and that the log entry is this signature's.
+/// Verifies the certificate chain, the log entry and the signature over the statement.
 fn sigstore(
     bundle: Value,
     signer: &Signer,
@@ -261,7 +253,7 @@ fn sigstore(
     let bundle: Bundle = serde_json::from_value(bundle)
         .map_err(|error| format!("it is not a Sigstore bundle ({error})"))?;
     let logged = &bundle.verification_material.tlog_entries;
-    // `sigstore-verify` asks only one entry for a proof, and checks no entry that carries none.
+    // Only one entry is checked for a proof, so every entry must carry one.
     if logged.is_empty() || logged.iter().any(|entry| entry.inclusion_proof.is_none()) {
         return Err("it does not prove its entry in a transparency log".to_string());
     }
@@ -311,8 +303,7 @@ fn sigstore(
     Ok((claims, statement))
 }
 
-/// A test's proof: the claims and the statement as stated, with no signature. The policy that
-/// judges them is the one a real proof is held to.
+/// A test's proof with no signature, judged by the policy a real proof meets.
 #[cfg(feature = "test-hooks")]
 fn stand_in(bundle: Value) -> Result<(Claims, Statement), String> {
     #[derive(Deserialize)]

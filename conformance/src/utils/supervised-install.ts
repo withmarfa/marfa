@@ -356,6 +356,7 @@ export async function supervised(
   const started = join(state, "starts");
   const behaviorFile = join(state, "behavior");
 
+  const port = await freePort();
   const newServer = `#!/bin/sh
 record='${recordFolder}'
 case "$1" in
@@ -387,13 +388,19 @@ exit 64
 case "$*" in
 --version) echo 'marfa ${NEW_RELEASE}' ;;
 *--check) exit 0 ;;
-"server run "*) exec "$(dirname "$0")/marfa-server" ;;
+"server run --dir "*)
+  while IFS= read -r line; do
+    case "$line" in [A-Z]*=*) export "$line" ;; esac
+  done < "$4/marfa.env"
+  export MARFA_PORT=${port} MARFA_LISTEN_HOST=127.0.0.1
+  export MARFA_DATABASE_PATH="$4/data/marfa.db" MARFA_BLOB_PATH="$4/data/blobs"
+  export MARFA_CONTROL_SOCKET="$4/data/control/marfa.sock" MARFA_INSTALL_DIR="$4"
+  exec "$(dirname "$0")/marfa-server" ;;
 *) exit 64 ;;
 esac
 `;
   const feed = await github(root, newServer, newMarfa);
 
-  const port = await freePort();
   const groups: number[] = [];
   const runs: Started[] = [];
   // For a run that is interrupted before the test finishes.

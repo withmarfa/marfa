@@ -98,8 +98,7 @@ const CHECKS: &str = "[ \"$2 $3 $5\" = 'run --dir --check' ] && [ -d \"$4\" ] ||
 
 const OPENS: &str = "echo '{\"schema\":1,\"standing\":\"current\"}'";
 
-/// A stand-in's proof, as Marfa's release run on `version` would state it: it names the
-/// checksum file and the archive with the digests of these bytes.
+/// A stand-in's proof as the release run on `version` would state it, naming these bytes.
 fn proof(version: &str, sums: &[u8], archive: (&str, &[u8])) -> Vec<u8> {
     let run = format!(
         "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v{version}"
@@ -1114,4 +1113,23 @@ async fn a_put_back_reads_as_restarting_and_names_the_release_it_goes_back_to() 
     tokio::time::timeout(std::time::Duration::from_secs(1), updates.restart_wanted())
         .await
         .expect("the server is asked to end");
+}
+
+#[test]
+fn a_start_the_kept_record_refuses_leaves_the_update_idle_and_a_start_under_way_is_joined() {
+    let updates = Updates::new(&DatabasePath::Memory);
+    let refusal = |_: ()| crate::app::refusal::Refusal::internal("a record is kept");
+
+    let refused = super::begin_over(&updates, "9.9.9", || Err(refusal(())));
+    assert!(refused.is_err());
+    assert_eq!(updates.state(), State::Idle, "no later start joins it");
+
+    assert!(super::begin_over(&updates, "9.9.9", || Ok(())).unwrap());
+    assert!(matches!(updates.state(), State::Fetching { .. }));
+    let joined = super::begin_over(&updates, "9.9.9", || Err(refusal(())));
+    assert!(
+        !joined.unwrap(),
+        "an update under way is joined without asking the record"
+    );
+    assert!(matches!(updates.state(), State::Fetching { .. }));
 }
