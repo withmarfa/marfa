@@ -1369,14 +1369,12 @@ impl Folder {
             }) = &mut claim
                 && bound.writes.placement_refused()
             {
-                self.place_created_document(
-                    item_id,
-                    &file.key,
-                    &file.document(),
-                    edge_types,
-                    &withheld,
-                    &mut bound.writes,
-                )?;
+                // A file item's bytes are no document, and carry no form.
+                let form = match bound.blob {
+                    Some(_) => None,
+                    None => self.form_for(item_id, &file.document(), edge_types)?,
+                };
+                self.place_created(item_id, &file.key, form, &withheld, &mut bound.writes)?;
                 state::bind(&*self.core.conn()?, bound)?;
             }
             match claim {
@@ -1385,6 +1383,18 @@ impl Folder {
                     unsettled.insert(file.key.clone());
                 }
                 None => {
+                    // The item could be made, but not its state, default
+                    // edges or placement, which are writes of their own.
+                    if let Err(error) = self.core.refuse_removing(crate::store::EVERY_ITEM) {
+                        report.flagged.push(Flagged {
+                            path: file.key.clone(),
+                            flag: "waiting",
+                            reason: error.to_string(),
+                            item: None,
+                        });
+                        unsettled.insert(file.key.clone());
+                        continue;
+                    }
                     if self.queue_create(
                         file,
                         (settings, embedded.contains(&file.key)),

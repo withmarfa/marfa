@@ -83,10 +83,27 @@ fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> R
     )
 }
 
-/// An edge the copy could not take is refused: no event about it would
-/// reach the copy, so it would sit there as written for good. So is one the
-/// server would refuse for what the copy holds.
+/// Refuses what `refuse_edge_move` does, and an edit to an edge that starts,
+/// or would start, from an item a removal holds. An edit that changes nothing
+/// writes to no item.
+fn refuse_unqueueable_edit(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> Result<()> {
+    if edit.is_empty() {
+        return Ok(());
+    }
+    // Before the checks, which skip an item in the bin.
+    for source in edit.from_id.iter().chain([&held.from_id]) {
+        store::refuse_removing(conn, source)?;
+    }
+    refuse_edge_move(conn, held, edit)
+}
+
+/// An edge from an item a removal holds is refused, and so is one the copy
+/// could not take: no event about it would reach the copy, so it would sit
+/// there as written for good. So is one the server would refuse for what the
+/// copy holds.
 fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
+    // Before the checks, which skip an item in the bin.
+    store::refuse_removing(conn, &draft.from_id)?;
     if let Some(id) = &draft.id {
         marfa_rules::validation::id("id", id)?;
     }
@@ -121,8 +138,6 @@ pub(crate) fn queue_edge(
     draft: &EdgeDraft,
     after: &[String],
 ) -> Result<QueuedWrite> {
-    // Before the checks, which skip an item in the bin.
-    store::refuse_removing(tx, &draft.from_id)?;
     refuse_unqueueable_edge(tx, draft)?;
     let id = draft
         .id
@@ -170,11 +185,7 @@ fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<Q
         )));
     }
     let edit = &ends_moved(&held, edit);
-    // The edit writes to the new source too, which the checks may skip.
-    if let Some(source) = &edit.from_id {
-        store::refuse_removing(tx, source)?;
-    }
-    refuse_edge_move(tx, &held, edit)?;
+    refuse_unqueueable_edit(tx, &held, edit)?;
     marfa_rules::integers::refuse_in_value(&edit.properties)?;
     if edit.is_empty() {
         return Ok(None);
@@ -377,7 +388,7 @@ impl Core {
                 ..EdgeEdit::default()
             },
         };
-        refuse_edge_move(&conn, &held, &ends_moved(&held, &edit))
+        refuse_unqueueable_edit(&conn, &held, &ends_moved(&held, &edit))
     }
 
     pub fn delete_edge(&self, id: &str) -> Result<QueuedWrite> {

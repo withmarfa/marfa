@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::CoreError;
 
@@ -18,6 +18,9 @@ pub(crate) const ITEM_BEING_REMOVED: &str = "item_being_removed";
 /// How a store helper reads the holds: through the connection it writes
 /// with, so under that connection's lock.
 const HELD_BY: &str = "marfa_removing";
+
+/// The ids held, as a JSON array, read as `HELD_BY` is.
+const HELD_IDS: &str = "marfa_removing_ids";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Removing {
@@ -56,6 +59,11 @@ impl Removals {
         conn.create_scalar_function(HELD_BY, 1, FunctionFlags::SQLITE_UTF8, move |context| {
             let id: String = context.get(0)?;
             Ok(removals.holder(&id).map(Removing::as_str))
+        })?;
+        let removals = Arc::clone(self);
+        conn.create_scalar_function(HELD_IDS, 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            let held = removals.held();
+            Ok(serde_json::Value::from_iter(held.keys().cloned()).to_string())
         })?;
         Ok(())
     }
@@ -137,6 +145,36 @@ pub(crate) fn refuse_removing(conn: &Connection, item: &str) -> Result<(), CoreE
     match by.as_deref() {
         Some("purge") => Err(being_removed(item, Removing::Purge)),
         Some(_) => Err(being_removed(item, Removing::Trash)),
+        None => Ok(()),
+    }
+}
+
+/// The held rows under a natural key. Each held id is looked up by its own
+/// index, as nothing indexes a natural key.
+pub(super) fn held_under_key() -> String {
+    format!(
+        "SELECT items.id FROM json_each({HELD_IDS}()) AS held
+           CROSS JOIN items ON items.id = held.value
+          WHERE items.source_id = ?1 AND (?2 IS NULL OR items.source = ?2)
+          LIMIT 1"
+    )
+}
+
+/// Refuses a create that can land on an item a trash or a purge has out: a
+/// held row under its key, in the bin or not, and under any source where its
+/// own is not known. A hold on every item refuses every such create.
+pub(crate) fn refuse_removing_under_key(
+    conn: &Connection,
+    source_id: &str,
+    source: Option<&str>,
+) -> Result<(), CoreError> {
+    refuse_removing(conn, EVERY_ITEM)?;
+    let row: Option<String> = conn
+        .prepare_cached(&held_under_key())?
+        .query_row(params![source_id, source], |row| row.get(0))
+        .optional()?;
+    match row {
+        Some(row) => refuse_removing(conn, &row),
         None => Ok(()),
     }
 }

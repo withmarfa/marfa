@@ -2809,6 +2809,13 @@ fn local_admission_refusal(error: &CoreError) -> bool {
         || matches!(error, CoreError::UnknownType { .. })
 }
 
+/// Whether a trash or a purge now out at the server is all that refused the
+/// write, which is taken once that is answered.
+fn removal_holds(error: &CoreError) -> bool {
+    matches!(error, CoreError::Validation { code, server: None, .. }
+        if code == crate::store::ITEM_BEING_REMOVED)
+}
+
 fn state_conflict(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, server: None, .. } if code == "state_conflict")
 }
@@ -3240,6 +3247,11 @@ impl Folder {
                     properties: body["properties"].as_object().cloned().unwrap_or_default(),
                     id: None,
                 });
+                // Left for a later drain, as the move still asks for it.
+                if made_again.as_ref().is_err_and(removal_holds) {
+                    at += 1;
+                    continue;
+                }
                 changed = true;
                 match made_again {
                     // Held as the server's refusal of the move would hold it.
@@ -9917,6 +9929,201 @@ mod tests {
         assert_eq!(edges_to(&folder, SHELF), 2);
     }
 
+    fn hold_for(
+        folder: &Folder,
+        id: &str,
+        by: crate::store::Removing,
+    ) -> crate::store::HeldRemoving {
+        let conn = folder.core.conn().unwrap();
+        folder
+            .core
+            .hold_removing(&conn, vec![id.to_string()], by)
+            .unwrap()
+    }
+
+    fn queued_between(folder: &Folder, from: &str, to: &str) -> usize {
+        folder
+            .core
+            .queue()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                row.kind == WriteKind::CreateEdge
+                    && row.item_id.as_deref() == Some(from)
+                    && row.to_id.as_deref() == Some(to)
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_new_file_whose_default_parent_a_removal_holds_is_one_item_and_gets_its_edge_after() {
+        use crate::store::Removing;
+        for (parent, by) in [
+            (BINNED_SHELF, Removing::Purge),
+            (SHELF, Removing::Trash),
+            (SHELF, Removing::Purge),
+        ] {
+            let (dir, folder) = folder_beside_shelves(serde_json::json!({
+                "query": {},
+                "defaults": { "edges": { "parent-of": [parent] } }
+            }));
+            let paths = ["a.md", "archive.bin"];
+            std::fs::write(dir.path().join("a.md"), "a note\n").unwrap();
+            std::fs::write(dir.path().join("archive.bin"), [0x80_u8, 0x81, 0x82]).unwrap();
+
+            let held = hold_for(&folder, parent, by);
+            for pass in 0..3 {
+                let report = folder
+                    .scan()
+                    .unwrap_or_else(|error| panic!("{parent} {by:?} {pass}: {error}"));
+                assert_eq!(report.created, if pass == 0 { 2 } else { 0 }, "{report:?}");
+                assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2, "{pass}");
+                for path in paths {
+                    let refused = default_refusals(&folder, path);
+                    assert_eq!(refused.len(), 1, "{path}");
+                    assert!(
+                        refused[0].reason.contains("item_being_removed"),
+                        "{refused:?}"
+                    );
+                    assert_eq!(
+                        status_of_file(&folder, path).flag,
+                        Some("default_edge_refused")
+                    );
+                    assert_eq!(
+                        queued_between(&folder, parent, &item_of(&folder, path)),
+                        0,
+                        "{path}"
+                    );
+                }
+            }
+
+            drop(held);
+            if parent == BINNED_SHELF {
+                // The purge was refused and the shelf restored.
+                put_shelf(&folder, "active");
+            }
+            for _ in 0..2 {
+                assert_eq!(folder.scan().unwrap().created, 0);
+                assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2);
+                for path in paths {
+                    assert!(default_refusals(&folder, path).is_empty(), "{path}");
+                    assert_eq!(status_of_file(&folder, path).flag, None, "{path}");
+                    assert_eq!(
+                        queued_between(&folder, parent, &item_of(&folder, path)),
+                        1,
+                        "{path}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_file_waits_while_a_trash_holds_every_item_and_is_then_one_item() {
+        let (dir, folder) = folder_beside_shelves(serde_json::json!({
+            "query": { "types": ["core.note", "core.file"], "state": ["active", "archived"] },
+            "defaults": { "edges": { "parent-of": [SHELF] } }
+        }));
+        let paths = ["a.md", "archive.bin"];
+        std::fs::write(
+            dir.path().join("a.md"),
+            "---\nstate: archived\n---\na note\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("archive.bin"), [0x80_u8, 0x81, 0x82]).unwrap();
+
+        let held = hold_for(
+            &folder,
+            crate::store::EVERY_ITEM,
+            crate::store::Removing::Trash,
+        );
+        for _ in 0..3 {
+            let report = folder.scan().unwrap();
+            assert_eq!(report.created, 0, "{report:?}");
+            for path in paths {
+                let waiting = flagged_at(&report, path, "waiting");
+                assert_eq!(waiting.len(), 1, "{path}: {report:?}");
+                assert!(waiting[0].contains("item_being_removed"), "{waiting:?}");
+            }
+            assert!(folder.core.queue().unwrap().is_empty());
+        }
+
+        drop(held);
+        let report = folder.scan_watching(false, Duration::ZERO).unwrap();
+        assert_eq!(report.created, 2, "{report:?}");
+        assert_eq!(folder.scan().unwrap().created, 0);
+        assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2);
+        assert_eq!(queued_kinds(&folder, WriteKind::TransitionItem), 1);
+        for path in paths {
+            let item = item_of(&folder, path);
+            assert!(default_refusals(&folder, path).is_empty(), "{path}");
+            assert_eq!(queued_between(&folder, SHELF, &item), 1, "{path}");
+            assert_eq!(queued_between(&folder, &item, FOLDER_ID), 1, "{path}");
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_new_file_is_one_item_where_a_removal_holds_it_before_its_first_writes() {
+        for (name, point, bytes, refusals) in [
+            (
+                "new.md",
+                "folder-initial-archive:new.md",
+                &b"---\nstate: archived\n---\nmy words\n"[..],
+                3,
+            ),
+            (
+                "new.bin",
+                "folder-file-made:new.bin",
+                &[0x80_u8, 0x81, 0x82][..],
+                2,
+            ),
+        ] {
+            let (dir, folder) = folder_beside_shelves(serde_json::json!({
+                "query": {},
+                "defaults": { "edges": { "in-collection": [SHELF] } }
+            }));
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let held = std::sync::Mutex::new(None);
+            let first = scan_while_held(&folder, point, || {
+                *held.lock().unwrap() = Some(hold_for(
+                    &folder,
+                    crate::store::EVERY_ITEM,
+                    crate::store::Removing::Trash,
+                ));
+            })
+            .unwrap();
+            assert_eq!(first.created, 1, "{name}");
+            let id = item_of(&folder, name);
+            assert_eq!(folder.scan().unwrap().created, 0, "{name}");
+            assert_eq!(queued_kinds(&folder, WriteKind::CreateEdge), 0, "{name}");
+            let refused = state::bound_at(&folder.core.conn().unwrap(), name)
+                .unwrap()
+                .unwrap()
+                .writes
+                .refused;
+            assert_eq!(refused.len(), refusals, "{name}: {refused:?}");
+            assert!(
+                refused
+                    .iter()
+                    .all(|refused| refused.reason.contains("item_being_removed")),
+                "{name}: {refused:?}"
+            );
+
+            drop(held.into_inner().unwrap());
+            for _ in 0..2 {
+                assert_eq!(folder.scan().unwrap().created, 0, "{name}");
+                assert_eq!(item_of(&folder, name), id);
+                assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 1, "{name}");
+                assert_eq!(queued_between(&folder, &id, SHELF), 1, "{name}");
+                assert_eq!(queued_between(&folder, &id, FOLDER_ID), 1, "{name}");
+                assert_eq!(queued_kinds(&folder, WriteKind::CreateEdge), 2, "{name}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+        }
+    }
+
     #[test]
     fn a_refused_default_edge_is_cleared_by_a_line_in_the_file_or_by_defaults_that_stop_naming_it()
     {
@@ -10544,11 +10751,13 @@ mod tests {
         assert_eq!(queued_kinds(&folder, WriteKind::DeleteEdge), 1);
     }
 
-    #[test]
-    fn an_edge_remade_after_its_move_found_it_gone_is_held_where_the_copy_refuses_it() {
-        const NOTE: &str = "01a00000-0000-7000-8000-0000000000e1";
-        const FIRST: &str = "01a00000-0000-7000-8000-0000000000e2";
-        const SECOND: &str = "01a00000-0000-7000-8000-0000000000e3";
+    const NOTE: &str = "01a00000-0000-7000-8000-0000000000e1";
+    const FIRST: &str = "01a00000-0000-7000-8000-0000000000e2";
+    const SECOND: &str = "01a00000-0000-7000-8000-0000000000e3";
+
+    /// A note whose file moved its `in-thread` edge to `SECOND`, answered
+    /// that another machine deleted the edge first, and the move's write.
+    fn move_that_found_its_edge_gone() -> (ScannedDir, Folder, crate::model::QueuedWrite) {
         let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
         let held = |id: &str, title: &str, state: &str| {
             let mut item = crate::store::testing::note(id, title, "", "2026-01-01T00:00:00Z");
@@ -10587,8 +10796,6 @@ mod tests {
                 row.kind == WriteKind::UpdateEdge && row.edge_id.as_deref() == Some("threaded")
             })
             .expect("the move is queued");
-        // Another machine deleted the edge before the move reached it, and
-        // the item the line names went to the bin since.
         folder
             .core
             .conn()
@@ -10598,7 +10805,21 @@ mod tests {
                 [&moved.id],
             )
             .unwrap();
-        held(SECOND, "second", "trashed");
+        (dir, folder, moved)
+    }
+
+    #[test]
+    fn an_edge_remade_after_its_move_found_it_gone_is_held_where_the_copy_refuses_it() {
+        let (_dir, folder, moved) = move_that_found_its_edge_gone();
+        let mut second = crate::store::testing::note(SECOND, "second", "", "2026-01-01T00:00:00Z");
+        second.state = "trashed".into();
+        crate::store::put_server_item(
+            &folder.core.conn().unwrap(),
+            &second,
+            None,
+            &marfa_rules::catalog::Catalog::empty(),
+        )
+        .unwrap();
 
         assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 0);
         let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
@@ -10629,6 +10850,42 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("{bound:?}"));
         assert!(refused.reason.contains("item_not_found"), "{refused:?}");
+    }
+
+    #[test]
+    fn an_edge_remade_after_its_move_found_it_gone_waits_while_a_removal_holds_its_source() {
+        use crate::store::Removing;
+        for (state, by) in [("active", Removing::Trash), ("trashed", Removing::Purge)] {
+            let (dir, folder, moved) = move_that_found_its_edge_gone();
+            let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+            set_item_state(&folder, NOTE, state);
+            let held = hold_for(&folder, NOTE, by);
+            let remade = |folder: &Folder| queued_between(folder, NOTE, SECOND);
+            for _ in 0..2 {
+                assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 0);
+                folder.hold_refused().unwrap();
+                let writes = state::bound_at(&folder.core.conn().unwrap(), "a.md")
+                    .unwrap()
+                    .unwrap()
+                    .writes;
+                assert!(
+                    writes.queued.iter().any(|queued| queued.id == moved.id),
+                    "{state}: {writes:?}"
+                );
+                assert!(writes.refused.is_empty(), "{state}: {writes:?}");
+                assert_eq!(remade(&folder), 0);
+            }
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+                text
+            );
+
+            drop(held);
+            set_item_state(&folder, NOTE, "active");
+            assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 1);
+            assert_eq!(remade(&folder), 1, "{state}");
+            assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 0);
+        }
     }
 
     /// An image's id, where it is placed, the bytes its item holds and the

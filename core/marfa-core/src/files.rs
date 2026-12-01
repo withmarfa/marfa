@@ -283,6 +283,7 @@ impl Core {
         {
             let conn = self.conn()?;
             let completeness = store::refuse_unless_writable(&conn)?;
+            store::refuse_removing(&conn, id)?;
             if !store::item_held(&conn, id)? {
                 store::refuse_unless_held(completeness)?;
             }

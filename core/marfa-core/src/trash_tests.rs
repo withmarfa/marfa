@@ -1228,3 +1228,142 @@ fn an_accepted_trash_whose_log_stalls_returns_not_settled_and_a_catch_up_settles
     core.catch_up().unwrap();
     assert_eq!(state_of(&core, "a"), Some((ItemState::Trashed, 2)));
 }
+
+#[test]
+fn an_edge_write_and_its_check_are_refused_alike_while_a_removal_holds_its_source() {
+    for (state, by) in [
+        ("active", store::Removing::Trash),
+        ("trashed", store::Removing::Purge),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = copy(None, dir.path(), &["a", "b", "c", "d"]);
+        edge_from_b(&core);
+        let from_a = store::testing::wire_edge("from-a", "a", "c", "test-edge");
+        store::upsert_edge(&core.conn().unwrap(), &from_a).unwrap();
+        if state == "trashed" {
+            in_the_bin(&core, "a");
+        }
+        let draft = crate::EdgeDraft {
+            from_id: "a".into(),
+            to_id: "d".into(),
+            edge_type: "test-edge".into(),
+            ..Default::default()
+        };
+        let onto_a = crate::EdgeEdit {
+            from_id: Some("a".into()),
+            base_version: Some(1),
+            ..Default::default()
+        };
+        let target = crate::EdgeEdit {
+            to_id: Some("d".into()),
+            base_version: Some(1),
+            ..Default::default()
+        };
+        let refusals = || {
+            [
+                core.check_edge(&draft),
+                core.create_edge(&draft).map(drop),
+                core.check_edge_move("edge", crate::End::From, "a"),
+                core.update_edge("edge", &onto_a).map(drop),
+                core.check_edge_move("from-a", crate::End::To, "d"),
+                core.update_edge("from-a", &target).map(drop),
+            ]
+        };
+        let held = {
+            let conn = core.conn().unwrap();
+            core.hold_removing(&conn, vec!["a".into()], by).unwrap()
+        };
+        for refusal in refusals() {
+            refused_as_being_removed(refusal);
+        }
+        assert_eq!(queue_len(&core), 0);
+        // A move that changes nothing writes nothing, so nothing refuses it.
+        core.check_edge_move("from-a", crate::End::To, "c").unwrap();
+        // The witness: once the removal returns, none is refused for it.
+        drop(held);
+        for refusal in refusals() {
+            if let Err(CoreError::Validation { code, .. }) = refusal {
+                assert_ne!(code, "item_being_removed", "{state}");
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_the_target_of_an_edge_from_a_binned_item_a_purge_holds_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = copy(None, dir.path(), &["a", "b", "c", "d"]);
+    edge_from_b(&core);
+    let edge = store::testing::wire_edge("from-a", "a", "c", "test-edge");
+    store::upsert_edge(&core.conn().unwrap(), &edge).unwrap();
+    let edit = crate::EdgeEdit {
+        to_id: Some("d".into()),
+        base_version: Some(1),
+        ..Default::default()
+    };
+    // The witness: the type lets the target move.
+    assert!(core.update_edge("from-a", &edit).unwrap().is_some());
+    clear_queue(&core);
+    store::upsert_edge(&core.conn().unwrap(), &edge).unwrap();
+    in_the_bin(&core, "a");
+    {
+        let conn = core.conn().unwrap();
+        let _held = core
+            .hold_removing(&conn, vec!["a".into()], store::Removing::Purge)
+            .unwrap();
+        drop(conn);
+        being_removed(core.update_edge("from-a", &edit).map(Option::unwrap), "a");
+    }
+    assert_eq!(queue_len(&core), 0);
+}
+
+#[test]
+fn every_write_to_a_held_item_the_copy_does_not_hold_is_refused_as_being_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = copy(None, dir.path(), &["b"]);
+    let tags = crate::TagsWrite {
+        tags: vec!["t".into()],
+    };
+    let writes = || -> Vec<(&str, crate::Result<()>)> {
+        vec![
+            ("edit", core.update_item("a", &edit()).map(drop)),
+            ("add a tag", core.add_tag("a", "t").map(drop)),
+            ("remove a tag", core.remove_tag("a", "t").map(drop)),
+            ("replace tags", core.replace_tags("a", &tags).map(drop)),
+            (
+                "write an extension",
+                core.write_extension("a", "n", "{}", None).map(drop),
+            ),
+            (
+                "delete an extension",
+                core.delete_extension("a", "n", None).map(drop),
+            ),
+            ("trash", core.delete_item("a").map(drop)),
+            (
+                "archive",
+                core.transition_item_from("a", ItemState::Archived, None)
+                    .map(drop),
+            ),
+            ("write rows", core.write_rows("a", "t", &[]).map(drop)),
+            ("undo rows", core.undo_rows("a", "t", "batch").map(drop)),
+        ]
+    };
+    let held = hold(&core, &["a"]);
+    for (what, refusal) in writes() {
+        match refusal {
+            Err(CoreError::Validation { code, .. }) => {
+                assert_eq!(code, "item_being_removed", "{what}");
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+    assert_eq!(queue_len(&core), 0);
+    // The witness: once the removal returns, the copy says it holds no such row.
+    drop(held);
+    for (what, refusal) in writes() {
+        assert!(
+            matches!(&refusal, Err(CoreError::NotFound { code, .. }) if code == "item_not_found"),
+            "{what}: {refusal:?}"
+        );
+    }
+}

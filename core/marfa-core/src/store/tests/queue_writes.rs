@@ -708,3 +708,20 @@ fn named_writes_are_found_through_the_index_on_their_id() {
         "{plan}"
     );
 }
+
+#[test]
+fn a_held_row_under_a_key_is_looked_up_from_the_ids_held_not_the_copy() {
+    let conn = conn();
+    let plan = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", held_under_key()))
+        .unwrap()
+        .query_map(["key", "source"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .map(|detail| detail.unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        plan[0].contains("SCAN held")
+            && plan[1].contains("SEARCH items USING INDEX sqlite_autoindex_items"),
+        "{plan:?}"
+    );
+}

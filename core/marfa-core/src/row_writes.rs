@@ -278,6 +278,7 @@ fn refuse_unheld(
     completeness: crate::model::Completeness,
     item: &str,
 ) -> Result<()> {
+    store::refuse_removing(conn, item)?;
     if !store::item_held(conn, item)? {
         store::refuse_unless_held(completeness)?;
         return Err(CoreError::NotFound {

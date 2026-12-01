@@ -3,7 +3,8 @@ use super::{
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
     Retitle, Scanned, Settings, Value, blank, bytes_of, bytes_type, carries_frontmatter, document,
     executable, fields, identity, local_admission_refusal, local_properties_refusal,
-    local_refusal_reason, name_of, names, placement, pull, state, state_conflict, title_of,
+    local_refusal_reason, name_of, names, placement, pull, removal_holds, state, state_conflict,
+    title_of,
 };
 
 fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
@@ -410,7 +411,7 @@ impl Folder {
                     line: None,
                     default: false,
                 }),
-                Err(error) if state_conflict(&error) => {
+                Err(error) if state_conflict(&error) || removal_holds(&error) => {
                     record_refused_state(file, ItemState::Archived, &error, &mut writes, flagged);
                 }
                 Err(error) => return Err(error),
@@ -426,14 +427,8 @@ impl Folder {
             flagged,
         )?
         .add_to(&mut writes);
-        self.place_created_document(
-            &item_id,
-            &file.key,
-            &document,
-            edge_types,
-            withheld,
-            &mut writes,
-        )?;
+        let form = self.form_for(&item_id, &document, edge_types)?;
+        self.place_created(&item_id, &file.key, form, withheld, &mut writes)?;
         self.bind_scanned(
             file,
             &item_id,
@@ -448,20 +443,22 @@ impl Folder {
         Ok(true)
     }
 
-    pub(super) fn place_created_document(
+    /// Places a new item. Where a removal holds it, or it left the copy's
+    /// live rows before its first writes, the placement is recorded as still
+    /// to make, so that its file can be bound.
+    pub(super) fn place_created(
         &self,
         item_id: &str,
         path: &str,
-        document: &document::Document,
-        edge_types: &EdgeTypes,
+        form: Option<Value>,
         withheld: &placement::Withheld,
         writes: &mut state::Writes,
     ) -> Result<()> {
-        let form = self.form_for(item_id, document, edge_types)?;
         match self.place_with(item_id, path, form, withheld) {
             Err(error)
-                if (writes.refused_state().is_some() || writes.placement_refused())
-                    && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
+                if removal_holds(&error)
+                    || (writes.refused_state().is_some() || writes.placement_refused())
+                        && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
             {
                 writes.keep_refused(state::Refused {
                     change: state::Change::InitialPlacement,
@@ -522,9 +519,11 @@ impl Folder {
             ..Kept::default()
         };
         self.record_made_outside(&item_id, ItemState::Active, settings)?;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-file-made:{}", file.key));
         self.queue_default_edges(&file.key, &item_id, settings, None, flagged)?
             .add_to(&mut kept.writes);
-        self.place(&item_id, &file.key, withheld)?;
+        self.place_created(&item_id, &file.key, None, withheld, &mut kept.writes)?;
         self.bind_scanned(file, &item_id, Default::default(), Vec::new(), kept)
     }
 

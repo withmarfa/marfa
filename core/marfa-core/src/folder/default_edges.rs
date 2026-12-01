@@ -4,7 +4,7 @@
 
 use super::{
     Flagged, Folder, Map, Result, Settings, Value, local_admission_refusal, local_refusal_reason,
-    state,
+    removal_holds, state,
 };
 use marfa_rules::catalog::End;
 
@@ -145,7 +145,8 @@ impl Folder {
     }
 
     /// The id of the write that makes the edge, or the copy's reason for
-    /// refusing it.
+    /// refusing it. A removal's hold is one: an error would end the scan
+    /// before the new item's file is bound, and the next would make another.
     fn make_default_edge(
         &self,
         item_id: &str,
@@ -161,7 +162,9 @@ impl Folder {
             edge_type: line.edge_type.clone(),
             ..Default::default()
         }) {
-            Err(error) if local_admission_refusal(&error) => Ok(Err(local_refusal_reason(&error))),
+            Err(error) if local_admission_refusal(&error) || removal_holds(&error) => {
+                Ok(Err(local_refusal_reason(&error)))
+            }
             Err(error) => Err(error),
             Ok(queued) => Ok(Ok(queued.id)),
         }
