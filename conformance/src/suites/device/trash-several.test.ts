@@ -850,7 +850,7 @@ describe("a removal holds its items until it returns", () => {
       }
       expect(posts()).toBe(before);
 
-      // The witness: once it returns, both are sent.
+      // The witness: once it returns, the trash is sent.
       await first.release();
       await value(device.trashItems(previewOf([OTHER], [item])));
       expect(posts()).toBe(before + 1);
