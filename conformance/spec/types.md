@@ -1402,6 +1402,22 @@ If a replacement would leave a type inheriting from it with a `display_hints` or
 
 **Tests:** `compliance/type-evolution.test.ts › refuses removing a field a subtype's display hints or merge policy name, naming both`.
 
+### `types/numbers-by-value`
+
+When the server decides whether two type definitions give the same number, the server MUST decide by the number's exact value, however each definition writes it.
+
+**Reason:** a read writes a stored `5.0` as `5`, so a client that sends back what it read would be refused for a change it did not make. This holds for a replacement (`types/evolve-schema-change`), a retype (`tables/retype-schema-change`), a subtype that restates what it inherits (`types/child-shape`, `tables/inherit-restated`) and an archive (`archive/restore-type-conflict`).
+
+**Tests:** `compliance/type-number-forms.test.ts › is unchanged however it is written, to a key without schema.write`, `› lets a subtype restate an inherited list or table that writes it another way`, `› lets a parent gain a list its subtype already writes another way`, `› lets a key without schema.write retype an item between tables that write it another way`, `› does not make an archived type differ from the one the instance holds`.
+
+### `types/numbers-form-kept`
+
+When a replacement of a type gives a number the value the stored definition gives at the same place, the server MUST keep the number as the stored definition writes it.
+
+**Reason:** a replacement that changes no value then leaves what is stored, and so the type's `revision`, as it was (`types/revision-equal`).
+
+**Tests:** `compliance/type-number-forms.test.ts › keeps its stored form when a replacement writes the same value, so the revision stays`.
+
 ## Evolving a type without schema.write
 
 A connector's key holds `metadata.types:write` and not `schema.write`, so that a leaked key cannot remove its types.

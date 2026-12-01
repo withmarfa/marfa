@@ -9,6 +9,7 @@ use yaml_rust2::{Event, Yaml, YamlEmitter, YamlLoader};
 use crate::body::text::links;
 use crate::error::CoreError;
 use marfa_rules::integers;
+pub(super) use marfa_rules::number::same_value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
@@ -263,40 +264,6 @@ pub fn read_body(text: &str) -> Document {
         body: text.to_string(),
         links: links(text),
         unreadable: None,
-    }
-}
-
-pub(super) fn same_value(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(a), Value::Number(b)) => {
-            if a == b {
-                return true;
-            }
-            let integer = |n: &serde_json::Number| {
-                n.as_i64()
-                    .map(i128::from)
-                    .or_else(|| n.as_u64().map(i128::from))
-            };
-            let integral_float = |n: &serde_json::Number| {
-                n.as_f64()
-                    .filter(|f| f.is_finite() && f.fract() == 0.0)
-                    .map(|f| f as i128)
-            };
-            match (integer(a), integer(b)) {
-                (Some(a), None) => Some(a) == integral_float(b),
-                (None, Some(b)) => integral_float(a) == Some(b),
-                _ => false,
-            }
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, a)| b.get(key).is_some_and(|b| same_value(a, b)))
-        }
-        _ => left == right,
     }
 }
 

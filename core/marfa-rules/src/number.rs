@@ -53,6 +53,66 @@ pub fn text(value: f64) -> String {
     format!("{sign}{body}")
 }
 
+/// Whether two JSON values are equal, a number by its exact value however it was written.
+pub fn same_value(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => {
+            if a == b {
+                return true;
+            }
+            let integer = |n: &serde_json::Number| {
+                n.as_i64()
+                    .map(i128::from)
+                    .or_else(|| n.as_u64().map(i128::from))
+            };
+            let integral_float = |n: &serde_json::Number| {
+                n.as_f64()
+                    .filter(|f| f.is_finite() && f.fract() == 0.0)
+                    .map(|f| f as i128)
+            };
+            match (integer(a), integer(b)) {
+                (Some(a), None) => Some(a) == integral_float(b),
+                (None, Some(b)) => integral_float(a) == Some(b),
+                _ => false,
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => same_object(a, b),
+        _ => left == right,
+    }
+}
+
+/// [`same_value`] for two objects, in any order of names.
+pub fn same_object(left: &Map<String, Value>, right: &Map<String, Value>) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .all(|(name, a)| right.get(name).is_some_and(|b| same_value(a, b)))
+}
+
+/// Rewrites each number in `next` that has the value `held` has at the same place as `held` writes it.
+pub fn keep_forms(next: &mut Map<String, Value>, held: &Map<String, Value>) {
+    for (name, value) in next {
+        if let Some(held) = held.get(name) {
+            keep_form(value, held);
+        }
+    }
+}
+
+fn keep_form(next: &mut Value, held: &Value) {
+    match (next, held) {
+        (Value::Object(next), Value::Object(held)) => keep_forms(next, held),
+        (Value::Array(next), Value::Array(held)) => next
+            .iter_mut()
+            .zip(held)
+            .for_each(|(next, held)| keep_form(next, held)),
+        (next @ Value::Number(_), held) if same_value(next, held) => next.clone_from(held),
+        _ => {}
+    }
+}
+
 /// A JSON value with every number written as [`text`] writes it, and every object's names in the order they were written.
 pub fn json(value: &Value) -> String {
     render(value)
@@ -183,6 +243,56 @@ mod tests {
             assert_eq!(text(value), written);
             assert_eq!(written.parse::<f64>().unwrap().abs(), value.abs());
         }
+    }
+
+    fn parsed(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn a_number_is_the_same_by_its_exact_value_at_any_depth() {
+        for (left, right) in [
+            ("5", "5.0"),
+            ("1.5", "15e-1"),
+            ("-0.0", "0"),
+            ("-5", "-5.0"),
+            ("9007199254740992", "9007199254740992.0"),
+            ("18446744073709551615", "18446744073709551615"),
+            (
+                r#"{"a":[5.0,{"b":1.5}],"c":0}"#,
+                r#"{"c":-0.0,"a":[5,{"b":15e-1}]}"#,
+            ),
+        ] {
+            assert!(same_value(&parsed(left), &parsed(right)), "{left} {right}");
+            assert!(same_value(&parsed(right), &parsed(left)), "{right} {left}");
+        }
+        for (left, right) in [
+            ("5", "5.5"),
+            ("5", "6.0"),
+            ("9007199254740993", "9007199254740992.0"),
+            ("9007199254740993", "9007199254740992"),
+            ("18446744073709551615", "18446744073709551616.0"),
+            ("-9223372036854775808", "9223372036854775808.0"),
+            ("5", r#""5""#),
+            ("1", "true"),
+            ("0", "null"),
+            ("[5]", "[5,5]"),
+            (r#"{"a":5}"#, r#"{"a":5,"b":5}"#),
+        ] {
+            assert!(!same_value(&parsed(left), &parsed(right)), "{left} {right}");
+            assert!(!same_value(&parsed(right), &parsed(left)), "{right} {left}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_held_form_of_each_number_that_has_the_held_value() {
+        let held = parsed(r#"{"a":5.0,"b":[{"c":1.5e0}],"d":5.0,"e":"5"}"#);
+        let mut next = parsed(r#"{"a":5,"b":[{"c":15e-1},2],"d":6,"e":5,"f":7}"#);
+        keep_forms(next.as_object_mut().unwrap(), held.as_object().unwrap());
+        assert_eq!(
+            next.to_string(),
+            r#"{"a":5.0,"b":[{"c":1.5},2],"d":6,"e":5,"f":7}"#
+        );
     }
 
     #[test]

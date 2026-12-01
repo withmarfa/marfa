@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::registry::Ancestry;
 use super::{Obj, Registry, as_obj, describe, number, required, text};
+use crate::number::same_value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Conflict {
@@ -32,35 +33,22 @@ const SHAPE_ATTRIBUTES: [&str; 6] = [
 
 fn same(one: Option<&Value>, other: Option<&Value>) -> bool {
     match (one, other) {
-        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
+        (Some(one), Some(other)) => same_value(one, other),
         _ => one == other,
     }
 }
 
-pub(super) fn entry_members_key(members: Option<&Value>) -> String {
-    match members {
-        None => String::new(),
-        Some(Value::Object(members)) => {
-            let mut entries: Vec<(&String, Value)> = members
-                .iter()
-                .map(|(name, member)| {
-                    let mut rest = member.as_object().cloned().unwrap_or_default();
-                    rest.remove("label");
-                    rest.remove("description");
-                    (name, Value::Object(rest))
-                })
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(b.0));
-            Value::Array(
-                entries
-                    .into_iter()
-                    .map(|(name, rest)| Value::Array(vec![Value::String(name.clone()), rest]))
-                    .collect(),
-            )
-            .to_string()
+fn entry_shapes(members: Option<&Value>) -> Option<Value> {
+    let mut members = members?.clone();
+    if let Value::Object(members) = &mut members {
+        for member in members.values_mut() {
+            if let Value::Object(member) = member {
+                member.remove("label");
+                member.remove("description");
+            }
         }
-        Some(other) => format!("\0{other}"),
     }
+    Some(members)
 }
 
 fn enum_key(values: Option<&Value>) -> Option<String> {
@@ -124,9 +112,10 @@ fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
             });
         }
     }
-    if entry_members_key(child.get("items_fields"))
-        != entry_members_key(ancestor.get("items_fields"))
-    {
+    if !same(
+        entry_shapes(child.get("items_fields")).as_ref(),
+        entry_shapes(ancestor.get("items_fields")).as_ref(),
+    ) {
         return Some(Conflict {
             attribute: "items_fields",
             expected: format!("items_fields {}", describe(ancestor.get("items_fields"))),
