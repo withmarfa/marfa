@@ -126,14 +126,14 @@ impl Updates {
 }
 
 /// Where this start marks an upgrade of the database: only a server that `marfa server run`
-/// started for an update to this release that has not settled. It blocks.
-pub fn upgrade_marks(database: &DatabasePath) -> Option<Folder> {
+/// started for an update to `release`, this one, that has not settled. It blocks.
+pub fn upgrade_marks(database: &DatabasePath, release: &str) -> Option<Folder> {
     if !matches!(install::detect(), Install::Service { .. }) {
         return None;
     }
     let record = pending::record_of(database)?;
     match record.pending() {
-        Ok(Some(pending)) if pending.to == Version::running().to_string() => Some(record),
+        Ok(Some(pending)) if pending.to == release => Some(record),
         _ => None,
     }
 }
@@ -178,7 +178,7 @@ pub fn settle_when_up(app: &Arc<App>) {
             return;
         }
         let mut stopping = app.stopping();
-        let running = Version::running().to_string();
+        let running = app.release().to_string();
         let mut wait = SETTLE_AFTER;
         loop {
             tokio::select! {
