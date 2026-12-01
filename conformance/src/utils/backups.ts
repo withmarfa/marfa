@@ -7,8 +7,9 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { MarfaClient } from "../client/api.js";
 import { tar } from "./archive.js";
 import { controlRequest } from "./control-request.js";
@@ -272,4 +273,23 @@ export async function healthDetail(server: FreshServer): Promise<{
     throw new Error(`/health answered ${String(answer.status)}`);
   }
   return answer.data;
+}
+
+/** Every file under `root`, gunzipped where it is gzip, as text. */
+export function textUnder(root: string): string {
+  const texts: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      const bytes = readFileSync(path);
+      const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
+      texts.push((gzip ? gunzipSync(bytes) : bytes).toString("utf8"));
+    }
+  };
+  walk(root);
+  return texts.join("\n");
 }

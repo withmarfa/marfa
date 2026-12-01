@@ -3,7 +3,7 @@ import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { listEntries } from "../../utils/archive.js";
-import { attentionOf, ownerOf } from "../../utils/backups.js";
+import { attentionOf, ownerOf, textUnder } from "../../utils/backups.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -35,6 +35,7 @@ import {
   registerApp,
   signIn,
 } from "../../utils/signed-in.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 
 /**
  * A plugin's connector that signed in asks its own registration for an access
@@ -49,6 +50,13 @@ let owner: MarfaClient;
 let host: LinkedHost;
 let provider: Provider;
 let issuer: string;
+
+/** Backups go to a folder, so no object store may be set. */
+const DISK = {
+  MARFA_OBJECT_STORE_BUCKET: "",
+  MARFA_OBJECT_STORE_SECRET_ACCESS_KEY: "",
+  MARFA_BACKUP_INTERVAL_SECONDS: "0",
+};
 
 const SCOPES = ["https://www.googleapis.com/auth/drive.readonly", "openid"];
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
@@ -104,7 +112,7 @@ const grants: Answer[] = [];
 
 beforeAll(async () => {
   [server, provider] = await Promise.all([
-    bootFreshServer("connector-access-token"),
+    bootFreshServer("connector-access-token", DISK),
     runProvider(),
   ]);
   provider.answer = (asked) => {
@@ -1004,6 +1012,21 @@ describe("what is never shown", () => {
     ).toBe(true);
     const log = await serverOutput(server.stateDir);
 
+    const folder = tempFolder("marfa-access-token-backups-");
+    const local = ownerOf(server);
+    const pointed = await local.patchConfig({ backup_path: folder });
+    expect(pointed.status, JSON.stringify(pointed.error)).toBe(200);
+    let backup = "";
+    try {
+      const run = await local.runBackup();
+      expect(run.status, JSON.stringify(run.error)).toBe(200);
+      backup = textUnder(folder);
+    } finally {
+      await local.patchConfig({ backup_path: null });
+    }
+    // The witness: the backup carries the plugin.
+    expect(backup).toContain(connector.name);
+
     const hidden = { access, written, rotated };
     for (const [what, value] of Object.entries(hidden)) {
       for (const [index, shown] of seen.entries()) {
@@ -1014,6 +1037,7 @@ describe("what is never shown", () => {
       }
       expect(text.includes(value), `${what} in the archive`).toBe(false);
       expect(log.includes(value), `${what} in the log`).toBe(false);
+      expect(backup.includes(value), `${what} in the backup`).toBe(false);
     }
     // The witness: the connector's own key reads the refresh token a refresh stored.
     expect(await tokenSetting(connector)).toBe(rotated);

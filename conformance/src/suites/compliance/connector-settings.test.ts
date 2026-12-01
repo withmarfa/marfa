@@ -1,8 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { v7 as uuidv7 } from "uuid";
@@ -15,7 +14,7 @@ import {
   ndjson,
   tar,
 } from "../../utils/archive.js";
-import { attentionOf, ownerOf } from "../../utils/backups.js";
+import { attentionOf, ownerOf, textUnder } from "../../utils/backups.js";
 import {
   approvedAppToken,
   bootFreshServer,
@@ -180,25 +179,6 @@ function errorPaths(answer: { error?: { error: { details?: unknown } } }) {
   const errors = (answer.error?.error.details as { errors?: unknown[] })
     ?.errors as { path: string }[] | undefined;
   return (errors ?? []).map((held) => held.path);
-}
-
-/** Every file under `root`, gunzipped where it is gzip, as text. */
-function filesUnder(root: string): string {
-  const texts: string[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) {
-        walk(path);
-        continue;
-      }
-      const bytes = readFileSync(path);
-      const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
-      texts.push((gzip ? gunzipSync(bytes) : bytes).toString("utf8"));
-    }
-  };
-  walk(root);
-  return texts.join("\n");
 }
 
 function databasePages(server: FreshServer): string {
@@ -835,7 +815,7 @@ describe("a connector's secret", () => {
     try {
       const run = await local.runBackup();
       expect(run.status, JSON.stringify(run.error)).toBe(200);
-      const backup = filesUnder(folder);
+      const backup = textUnder(folder);
       expect(backup).toContain(visible);
       for (const held of secrets) expect(backup).not.toContain(held);
     } finally {
