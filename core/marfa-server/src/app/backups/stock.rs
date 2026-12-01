@@ -305,6 +305,8 @@ impl Stock {
             .parts_in(&app.instance_id)
             .await
             .map_err(|error| destination.unreachable(what, &error))?;
+        // A listing shows no tier change in Intelligent-Tiering, so each such part is asked again.
+        self.seen.retain(|_, (_, class, _)| *class != Class::Tiered);
         Ok(())
     }
 

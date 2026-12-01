@@ -2265,7 +2265,8 @@ async fn a_part_in_an_intelligent_tiering_archive_tier_is_found_by_its_head() {
     let heads = two.store().requests(&Method::HEAD, &shared);
     assert_eq!(two.sent().await, 0);
     assert_eq!(two.damaged().await, 0);
-    assert_eq!(two.store().requests(&Method::HEAD, &shared), heads + 1);
+    // Asked once to find the parts and again for the final check, which a tier change may follow.
+    assert_eq!(two.store().requests(&Method::HEAD, &shared), heads + 2);
 
     two.store().set_tier(&older, Some("DEEP_ARCHIVE_ACCESS"));
     two.store().set_tier(&shared, Some("ARCHIVE_ACCESS"));
@@ -2386,9 +2387,28 @@ async fn a_listing_that_gives_the_same_continuation_token_again_fails_the_backup
 
 #[tokio::test]
 async fn a_part_archived_while_a_backup_is_taken_fails_it_and_counts_as_damaged() {
+    archived_while_a_backup_is_taken(false, |store, key| store.set_class(key, Some("GLACIER")))
+        .await;
+}
+
+#[tokio::test]
+async fn a_part_in_intelligent_tiering_that_moves_to_an_archive_tier_during_a_backup_fails_it() {
+    // Listed in one class whatever its tier, so only a new HEAD shows the move.
+    archived_while_a_backup_is_taken(true, |store, key| {
+        store.set_tier(key, Some("ARCHIVE_ACCESS"));
+    })
+    .await;
+}
+
+async fn archived_while_a_backup_is_taken(tiered: bool, archive: impl Fn(&FakeS3, &str)) {
     let two = TwoBackups::taken().await;
     let parts: Vec<String> = two.latest.keys().map(|sha256| two.key(sha256)).collect();
     let store = two.store().clone();
+    if tiered {
+        for key in &parts {
+            store.set_class(key, Some("INTELLIGENT_TIERING"));
+        }
+    }
     let origin = Arc::new(two.origin);
     origin.app.faults.set("hold:backup:put", None).unwrap();
     origin.app.clock.advance(1000).unwrap();
@@ -2404,7 +2424,7 @@ async fn a_part_archived_while_a_backup_is_taken_fails_it_and_counts_as_damaged(
     })
     .await;
     for key in &parts {
-        store.set_class(key, Some("GLACIER"));
+        archive(&store, key);
     }
     origin.app.faults.clear(None);
 

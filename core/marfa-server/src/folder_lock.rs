@@ -174,6 +174,21 @@ pub fn as_removed<T>(run: impl FnOnce() -> T) -> T {
     ran
 }
 
+#[cfg(test)]
+thread_local! {
+    static CHECK_DELAY: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Runs `run` with every `check` on this thread taking `delay` first, as a hung share does.
+#[cfg(test)]
+pub fn with_slow_check<T>(delay: std::time::Duration, run: impl FnOnce() -> T) -> T {
+    CHECK_DELAY.set(delay);
+    let ran = run();
+    CHECK_DELAY.set(std::time::Duration::ZERO);
+    ran
+}
+
 /// A folder whose own descriptor is locked, before its lock file is taken.
 #[derive(Debug)]
 pub struct DirLocked {
@@ -329,6 +344,8 @@ impl Held {
     /// record locks. A lock file removed or replaced on a local file system is made again
     /// under the folder's lock. It blocks.
     pub fn check(&self, path: &Path) -> Standing {
+        #[cfg(test)]
+        std::thread::sleep(CHECK_DELAY.get());
         let Ok(own) = rustix::fs::fstat(&self.dir) else {
             return Standing::Moved { gone: true };
         };
@@ -381,6 +398,29 @@ impl Held {
             *note = Some(mended);
         }
         Standing::Kept
+    }
+
+    /// Whether the locks this holds are still its own, taken again on the same descriptors. A
+    /// lock a file server dropped is taken again only if no other server took it meanwhile;
+    /// one still held is kept, and a refusal changes nothing. It does not wait.
+    pub fn relocked(&self) -> bool {
+        self.lock.as_ref().is_none_or(|lock| {
+            let file = lock.file.lock().unwrap_or_else(PoisonError::into_inner);
+            (!lock.locked || server_lock::try_lock(&self.dir).is_ok())
+                && server_lock::try_lock(&file).is_ok()
+        })
+    }
+
+    /// Lets go of every lock this holds, as a file server does when a share drops.
+    #[cfg(test)]
+    pub fn release_locks(&self) {
+        if let Some(lock) = &self.lock {
+            let file = lock.file.lock().unwrap_or_else(PoisonError::into_inner);
+            file.unlock().unwrap();
+            if lock.locked {
+                self.dir.unlock().unwrap();
+            }
+        }
     }
 
     /// Whether `dir` is the same folder as this one.

@@ -126,7 +126,7 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
 
-**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and runs no backup there (`instance/backup-folder-lock-lost-run`) until the folder it took is back, and the owner learns why the copies and backups wait.
+**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until the folder it took is back, and the owner learns why the copies and backups wait.
 
 **Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`.
 
@@ -844,9 +844,9 @@ Where the file system takes file locks, while a backup the server began to write
 
 ### `instance/backup-folder-lock-lost-run`
 
-Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when the server runs a backup, the server MUST fail the run without writing its manifest.
+Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when the server runs a backup that `instance/backup-unchanged` does not skip, the server MUST fail the run without writing its manifest.
 
-**Reason:** the folder may be another server's, which could find a manifest it did not write, naming files that folder does not hold. This holds when no file is left to copy, and when the folder changes while the backup is written.
+**Reason:** the folder may be another server's, which could find a manifest it did not write, naming files that folder does not hold. This holds when no file is left to copy, and when the folder changes while the backup is written. A run that `instance/backup-unchanged` skips writes nothing to the destination, so it does not fail.
 
 **Tests:** `compliance/backup-folder.test.ts › fails a backup and writes no manifest while another folder is in the files folder's place though no file is left to copy, and puts one once that folder is back`.
 

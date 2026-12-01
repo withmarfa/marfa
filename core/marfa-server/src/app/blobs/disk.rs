@@ -61,7 +61,12 @@ impl Area {
     pub fn kept(&self, root: &Path) -> io::Result<()> {
         match self.folder.check(root) {
             Standing::Kept => Ok(()),
-            Standing::Moved { .. } => Err(io::Error::other(moved(root))),
+            Standing::Moved { gone: false } => Err(io::Error::other(moved(root))),
+            Standing::Moved { gone: true } => Err(io::Error::other(format!(
+                "the folder at {} went away while the server held it, so nothing more is written \
+                 under that lock",
+                root.display()
+            ))),
             Standing::Lost(why) => Err(io::Error::other(lost(root, &why))),
         }
     }
@@ -769,8 +774,14 @@ impl Disk {
             return Err(Disk::unreachable());
         }
         // The folder refuses a second lock while work under way holds the one the store dropped.
-        let dropped = self.dropped().upgrade().filter(|area| {
-            !promoting && area.folder.is(&dir) && area.folder.check(&self.root) == Standing::Kept
+        // The mutex is let go before the folder is looked at: a share that hangs must not hold
+        // up `let_go`.
+        let dropped = self.dropped().upgrade();
+        let dropped = dropped.filter(|area| {
+            !promoting
+                && area.folder.relocked()
+                && area.folder.is(&dir)
+                && area.folder.check(&self.root) == Standing::Kept
         });
         let area = if let Some(area) = dropped {
             if self.place == Place::Blobs {
@@ -1321,7 +1332,7 @@ mod tests {
     const NO_LOCKS: [i32; 3] = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOLCK];
 
     /// A files area held by a backup that then reads as removed, as a share that dropped does,
-    /// and was found so. Answers the store, the held lock and the folders.
+    /// and was found so.
     fn dropped_while_held() -> (TempDir, Disk, Arc<Area>) {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("files");
@@ -1339,6 +1350,56 @@ mod tests {
         let (_parent, disk, held) = dropped_while_held();
         let again = disk.hold().unwrap();
         assert!(Arc::ptr_eq(&held, &again));
+    }
+
+    #[test]
+    fn a_folder_back_after_its_lock_was_released_and_taken_by_another_server_is_refused() {
+        let (parent, disk, held) = dropped_while_held();
+        held.folder.release_locks();
+        let other = Disk::open(&parent.path().join("files"), Place::BackupFiles, None).unwrap();
+        let refused = disk.hold().unwrap_err();
+        assert!(!refused.to_string().is_empty());
+        assert!(other.hold().is_ok(), "the other server lost the folder");
+    }
+
+    #[test]
+    fn a_held_folder_that_went_away_is_refused_as_gone_and_one_replaced_as_another_folder() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        fs::rename(&root, parent.path().join("away")).unwrap();
+        fs::create_dir(&root).unwrap();
+        let gone = folder_lock::as_removed(|| held.kept(&root).unwrap_err().to_string());
+        assert!(
+            gone.contains("went away while the server held it"),
+            "{gone}"
+        );
+        let replaced = held.kept(&root).unwrap_err().to_string();
+        assert!(
+            replaced.contains("is not the one the server took"),
+            "{replaced}"
+        );
+    }
+
+    #[test]
+    fn a_slow_check_of_a_dropped_folder_does_not_hold_up_letting_it_go() {
+        let (_parent, disk, _held) = dropped_while_held();
+        let disk = Arc::new(disk);
+        let taking = {
+            let disk = disk.clone();
+            std::thread::spawn(move || {
+                folder_lock::with_slow_check(std::time::Duration::from_secs(3), || {
+                    let _ = disk.hold();
+                });
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let began = std::time::Instant::now();
+        let _ = disk.let_go();
+        let took = began.elapsed();
+        taking.join().unwrap();
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
     }
 
     #[test]

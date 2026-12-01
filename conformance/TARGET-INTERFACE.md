@@ -317,10 +317,12 @@ stays because that thing is what it checks.
   there while the server is stopped, then reads the claim's file. Only an adopt
   by another server leaves such a claim.
 - `compliance/backup-folder.test.ts`, "lists in attention a files folder put
-  in place of the one the server took" and "makes a removed lock file in the
-  files folder again", move the files folder away while the server runs and
-  put a folder holding its marker at the path, or remove its lock file. No
-  door or fault does either, and the folder's identity is the subject.
+  in place of the one the server took", "fails a backup and writes no manifest
+  while another folder is in the files folder's place" and "makes a removed
+  lock file in the files folder again", move the files folder away while the
+  server runs and put a folder holding its marker at the path, or remove its
+  lock file. No door or fault does either, and the folder's identity is the
+  subject.
   "gives the files folder the store an adopt recorded once its disk is back"
   moves the files folder away while the server is stopped and back while it
   runs, and reads the adopt's claim in it, because only a disk that goes away
