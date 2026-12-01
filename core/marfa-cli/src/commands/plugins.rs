@@ -144,7 +144,7 @@ pub struct PreviewArgs {
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// A plugin's name, a `.plugin.json` bundle, or a source folder.
+    /// A plugin's name, or the path of a `.plugin.json` bundle or a source folder. A name is read from the release even beside a folder of that name, so give such a folder as `./tickets`.
     #[arg(value_name = "NAME_OR_PATH")]
     pub source: String,
     /// The version a source folder is built at, such as `1.4.0`. A folder installs at `0.0.0` without it.
@@ -901,8 +901,18 @@ fn write_json(path: &Path, value: &Value) -> Result<(), CliError> {
         .map_err(|error| CliError::Invalid(format!("cannot write {}: {error}", path.display())))
 }
 
-/// The bytes to install: a source folder built, a bundle file read, or a name fetched.
+/// The bytes to install: a name fetched, a source folder built, or a bundle file read.
 fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
+    // A name means the release whatever the working folder holds.
+    if plugin::is_name(&args.source) {
+        if args.version.is_some() {
+            return Err(CliError::Usage(format!(
+                "--version builds a source folder, and a release's bundle carries its own version. {} is read as a plugin's name: give a folder of that name as ./{}",
+                args.source, args.source
+            )));
+        }
+        return Release::from_environment()?.fetch(&args.source);
+    }
     let path = Path::new(&args.source);
     match std::fs::metadata(path) {
         Ok(held) if held.is_dir() => {
@@ -919,14 +929,6 @@ fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
             "--version builds a source folder, and a bundle carries its own version".into(),
         )),
         Ok(_) => read_bundle(path),
-        Err(_) if plugin::is_name(&args.source) => {
-            if args.version.is_some() {
-                return Err(CliError::Usage(
-                    "--version builds a source folder, and a release's bundle carries its own version".into(),
-                ));
-            }
-            Release::from_environment()?.fetch(&args.source)
-        }
         Err(error) => Err(CliError::Usage(format!(
             "{} is neither a plugin's name nor a file or folder this command can read: {error}",
             args.source
@@ -1263,8 +1265,26 @@ impl Release {
         let listed = self.get(plugin::INDEX)?;
         let index: Value = serde_json::from_slice(&listed)
             .map_err(|error| self.unreachable(format!("{} is not JSON: {error}", plugin::INDEX)))?;
-        let (file, digest) =
-            plugin::index_lookup(&index, name).map_err(|why| self.unreachable(why))?;
+        let (file, digest) = plugin::index_lookup(&index, name).map_err(|why| {
+            let unlisted = index["plugins"].as_array().is_some_and(|entries| {
+                entries
+                    .iter()
+                    .all(|entry| entry["name"].as_str() != Some(name))
+            });
+            if unlisted && std::fs::metadata(name).is_ok() {
+                self.unreachable(format!(
+                    "{why}. To install what is here under that name, give it as ./{name}"
+                ))
+            } else {
+                self.unreachable(why)
+            }
+        })?;
+        if let Ok(held) = std::fs::metadata(name) {
+            let kind = if held.is_dir() { "folder" } else { "file" };
+            crate::errln!(
+                "Installing {name} from the release; give the {kind} here as ./{name} to install it."
+            );
+        }
         crate::errln!("reading {}/{file}", self.base);
         let bytes = self.get(file)?;
         let found = hex::encode(Sha256::digest(&bytes));

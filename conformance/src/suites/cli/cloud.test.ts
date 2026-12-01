@@ -679,4 +679,46 @@ describe("cloud unlink", () => {
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
+
+  it(
+    "says to unlink again when the address to put back does not answer",
+    async () => {
+      const r = await rig("cli-cloud-put-back-unreachable");
+      const move = (address: string) =>
+        r.local.json([
+          "config",
+          "update",
+          "--body",
+          JSON.stringify({ sign_in_address: address }),
+          "--confirm-address-change",
+          "--skip-sign-in-address-check",
+        ]);
+      await move("https://gone.example");
+      const run = link(r.local, ["--confirm-address-change"]);
+      await run.record(0);
+      r.cloud.approve();
+      const made = await run.record(1);
+      expect(await run.closed).toBe(0);
+      expect(made.sign_in_address.state).toBe("moved");
+
+      const unreachable = await r.local.run([
+        "cloud",
+        "unlink",
+        "--confirm-address-change",
+      ]);
+      expect(unreachable.code).toBe(1);
+      expect(unreachable.stderr).toContain("sign_in_address_check_failed");
+      expect(unreachable.stderr).toContain("run `marfa cloud unlink` again");
+      expect((await r.status()).state).toBe("linked");
+      expect(await r.address()).toBe(made.address);
+
+      await move("https://moved.example");
+      expect((await r.status()).state).toBe("linked");
+      const again = await r.local.run(["cloud", "unlink"]);
+      expect(again.code, again.stderr).toBe(0);
+      expect((await r.status()).state).toBe("not_linked");
+      expect(await r.address()).toBe("https://moved.example");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 });

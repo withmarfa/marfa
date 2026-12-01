@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -307,6 +307,104 @@ describe("plugins from the terminal", () => {
         expect(asked.headers.authorization).toBeUndefined();
         expect(asked.headers.cookie).toBeUndefined();
       }
+    } finally {
+      served.server.close();
+    }
+  });
+
+  it("installs a name from the release though a folder of that name is beside it, and installs the folder as ./name", async () => {
+    const name = `${root}-beside`;
+    const id = `${root}.beside-thing`;
+    trackType(c.ctx, id);
+    const here = dirname(sourceFolder(name, id));
+    const bundle = JSON.stringify(bundleOf(name, id, "3.0.0"));
+    const served = await release({
+      "plugins.json": JSON.stringify({
+        format: 1,
+        plugins: [
+          {
+            ...manifest(name),
+            version: "3.0.0",
+            has_connector: false,
+            bundle: `${name}.plugin.json`,
+            sha256: sha256(bundle),
+          },
+        ],
+      }),
+      [`${name}.plugin.json`]: bundle,
+    });
+    const cli = c.cli.withEnv({ MARFA_PLUGINS_URL: served.url });
+    try {
+      const named = await cli.run(["--json", "plugins", "install", name], {
+        cwd: here,
+      });
+      expect(named.code, named.stderr).toBe(0);
+      expect((JSON.parse(named.stdout) as Plugin).fingerprint).toBe(
+        sha256(bundle),
+      );
+      expect(named.stderr).toContain(
+        `Installing ${name} from the release; give the folder here as ./${name} to install it.`,
+      );
+
+      const versioned = await cli.run(
+        ["plugins", "install", name, "--version", "3.1.0"],
+        { cwd: here },
+      );
+      expect(versioned.code, versioned.stdout).toBe(2);
+      expect(versioned.stderr).toContain(`./${name}`);
+      // The two requests of the install above, and none for the refusal.
+      expect(served.asked).toHaveLength(2);
+
+      const folder = await cli.run(
+        ["--json", "plugins", "install", `./${name}`, "--version", "3.1.0"],
+        { cwd: here },
+      );
+      expect(folder.code, folder.stderr).toBe(0);
+      expect((JSON.parse(folder.stdout) as Plugin).version).toBe("3.1.0");
+
+      expect((await c.cli.run(["plugins", "remove", name])).code).toBe(0);
+      const beside = tempFolder("marfa-plugin-file-");
+      writeFileSync(join(beside, name), "not a bundle");
+      const overFile = await cli.run(["plugins", "install", name], {
+        cwd: beside,
+      });
+      expect(overFile.code, overFile.stderr).toBe(0);
+      expect(overFile.stderr).toContain(
+        `Installing ${name} from the release; give the file here as ./${name} to install it.`,
+      );
+
+      expect((await c.cli.run(["plugins", "remove", name])).code).toBe(0);
+      const alone = await cli.run(["plugins", "install", name], {
+        cwd: tempFolder("marfa-plugin-empty-"),
+      });
+      expect(alone.code, alone.stderr).toBe(0);
+      expect(alone.stderr).not.toContain(`./${name}`);
+    } finally {
+      served.server.close();
+      await c.cli.run(["plugins", "remove", name]);
+    }
+  });
+
+  it("says how to name a local folder when the release lists no plugin of that name", async () => {
+    const name = `${root}-unlisted`;
+    const here = dirname(sourceFolder(name, `${root}.unlisted-thing`));
+    const served = await release({
+      "plugins.json": JSON.stringify({ format: 1, plugins: [] }),
+    });
+    const cli = c.cli.withEnv({ MARFA_PLUGINS_URL: served.url });
+    try {
+      const refused = await cli.run(["plugins", "install", name], {
+        cwd: here,
+      });
+      expect(refused.code, refused.stdout).toBe(3);
+      expect(refused.stderr).toContain(`lists no plugin named ${name}`);
+      expect(refused.stderr).toContain(`./${name}`);
+
+      const absent = await cli.run(["plugins", "install", name], {
+        cwd: tempFolder("marfa-plugin-empty-"),
+      });
+      expect(absent.code, absent.stdout).toBe(3);
+      expect(absent.stderr).not.toContain(`./${name}`);
     } finally {
       served.server.close();
     }

@@ -692,7 +692,7 @@ impl Folder {
             && effective_properties.iter().all(|(field, value)| {
                 held.properties
                     .get(field)
-                    .is_some_and(|held| document::same_value(value, held))
+                    .is_some_and(|held| marfa_rules::number::same_value(value, held))
             });
         // A save that changes nothing the item holds, a reformatting or only
         // the id or version line, sends nothing.

@@ -378,7 +378,7 @@ pub(super) fn keep_equivalent(
     let existing = presentation(before, edge_types);
     for (name, value) in before {
         if match (wanted.get(name), existing.get(name)) {
-            (Some(a), Some(b)) => super::document::same_value(a, b),
+            (Some(a), Some(b)) => marfa_rules::number::same_value(a, b),
             (None, None) => true,
             _ => false,
         } {

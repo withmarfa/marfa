@@ -162,6 +162,30 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
   ]);
   expect(stored.sign_in_address).toBeUndefined();
 
+  const heldSet = await local.run([
+    "config",
+    "set",
+    "sign_in_address",
+    address,
+  ]);
+  expect(heldSet.code).toBe(1);
+  expect(heldSet.stderr).toContain("sign_in_address_change_unconfirmed");
+  expect(heldSet.stderr).toContain("--confirm-address-change");
+  // Confirmed, it reaches the server's check, which only `config update` and
+  // `config replace` can skip.
+  const uncheckedSet = await local.run([
+    "config",
+    "set",
+    "sign_in_address",
+    address,
+    "--confirm-address-change",
+  ]);
+  expect(uncheckedSet.code).toBe(1);
+  expect(uncheckedSet.stderr).toContain("sign_in_address_check_failed");
+  expect(uncheckedSet.stderr).toContain("`config update`");
+  expect(uncheckedSet.stderr).toContain("`config replace`");
+  expect(uncheckedSet.stderr).toContain("`--skip-sign-in-address-check`");
+
   // The address answers nothing, so the server's check refuses the move.
   const unchecked = await local.run([
     "config",
@@ -187,6 +211,40 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
     "--skip-sign-in-address-check",
   ]);
   expect(moved.sign_in_address).toBe(address);
+});
+
+it("holds an unset of the sign-in address until its flag confirms it", async () => {
+  const address = "https://moved.example";
+  const stored = async () =>
+    (await local.json<{ sign_in_address?: string }>(["config", "get"]))
+      .sign_in_address;
+  // The default address has to be listed, or the unset is refused before it is held.
+  const own = `http://localhost:${new URL(server.apiUrl).port}`;
+  await local.json([
+    "config",
+    "update",
+    "--body",
+    JSON.stringify({ sign_in_address: address, addresses: [address, own] }),
+    "--confirm-address-change",
+    "--skip-sign-in-address-check",
+  ]);
+  expect(await stored()).toBe(address);
+
+  const held = await local.run(["config", "unset", "sign_in_address"]);
+  expect(held.code).toBe(1);
+  expect(held.stderr).toContain("sign_in_address_change_unconfirmed");
+  expect(held.stderr).toContain("--confirm-address-change");
+  expect(held.stderr).not.toContain("confirm_sign_in_address_change");
+  expect(await stored()).toBe(address);
+
+  const confirmed = await local.run([
+    "config",
+    "unset",
+    "sign_in_address",
+    "--confirm-address-change",
+  ]);
+  expect(confirmed.code, confirmed.stderr).toBe(0);
+  expect(await stored()).toBeUndefined();
 });
 
 /** Whether `password` signs the owner in at the sign-in page now. */

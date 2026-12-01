@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::tables::{OWN_COLUMNS, OWN_TABLE};
 use super::{Obj, as_obj};
+use crate::number::same_value;
 
 // Server access rules check guidance changes separately.
 const GUIDANCE: &str = "guidance";
@@ -57,10 +58,9 @@ fn column_shape_of(column: &Value) -> Value {
 fn column_changes(was: &Obj, is: &Obj, prefix: &str) -> Vec<String> {
     let mut needs = Vec::new();
     for (column, definition) in was {
-        if is
-            .get(column)
-            .is_none_or(|changed| column_shape_of(definition) != column_shape_of(changed))
-        {
+        if is.get(column).is_none_or(|changed| {
+            !same_value(&column_shape_of(definition), &column_shape_of(changed))
+        }) {
             needs.push(format!("{prefix}{column}"));
         }
     }

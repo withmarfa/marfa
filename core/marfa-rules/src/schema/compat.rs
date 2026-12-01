@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::registry::Ancestry;
 use super::{Obj, Registry, as_obj, describe, number, required, text};
+use crate::number::same_value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Conflict {
@@ -21,59 +22,34 @@ pub struct ShapeConflict {
     pub declared: String,
 }
 
-const SHAPE_ATTRIBUTES: [&str; 6] = [
+const SHAPE_ATTRIBUTES: [&str; 7] = [
     "type",
     "format",
     "items_type",
     "searchable",
     "max_length",
     "max_items",
+    "enum_values",
 ];
 
 fn same(one: Option<&Value>, other: Option<&Value>) -> bool {
     match (one, other) {
-        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
+        (Some(one), Some(other)) => same_value(one, other),
         _ => one == other,
     }
 }
 
-pub(super) fn entry_members_key(members: Option<&Value>) -> String {
-    match members {
-        None => String::new(),
-        Some(Value::Object(members)) => {
-            let mut entries: Vec<(&String, Value)> = members
-                .iter()
-                .map(|(name, member)| {
-                    let mut rest = member.as_object().cloned().unwrap_or_default();
-                    rest.remove("label");
-                    rest.remove("description");
-                    (name, Value::Object(rest))
-                })
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(b.0));
-            Value::Array(
-                entries
-                    .into_iter()
-                    .map(|(name, rest)| Value::Array(vec![Value::String(name.clone()), rest]))
-                    .collect(),
-            )
-            .to_string()
+fn entry_shapes(members: Option<&Value>) -> Option<Value> {
+    let mut members = members?.clone();
+    if let Value::Object(members) = &mut members {
+        for member in members.values_mut() {
+            if let Value::Object(member) = member {
+                member.remove("label");
+                member.remove("description");
+            }
         }
-        Some(other) => format!("\0{other}"),
     }
-}
-
-fn enum_key(values: Option<&Value>) -> Option<String> {
-    match values? {
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join("|"),
-        ),
-        other => Some(format!("\0{other}")),
-    }
+    Some(members)
 }
 
 fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
@@ -85,13 +61,6 @@ fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
                 actual: format!("{attribute} {}", describe(child.get(attribute))),
             });
         }
-    }
-    if enum_key(child.get("enum_values")) != enum_key(ancestor.get("enum_values")) {
-        return Some(Conflict {
-            attribute: "enum_values",
-            expected: format!("enum_values {}", describe(ancestor.get("enum_values"))),
-            actual: format!("enum_values {}", describe(child.get("enum_values"))),
-        });
     }
     for bound in ["minimum", "maximum"] {
         let Some(inherited) = number(ancestor.get(bound)) else {
@@ -124,9 +93,10 @@ fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
             });
         }
     }
-    if entry_members_key(child.get("items_fields"))
-        != entry_members_key(ancestor.get("items_fields"))
-    {
+    if !same(
+        entry_shapes(child.get("items_fields")).as_ref(),
+        entry_shapes(ancestor.get("items_fields")).as_ref(),
+    ) {
         return Some(Conflict {
             attribute: "items_fields",
             expected: format!("items_fields {}", describe(ancestor.get("items_fields"))),
@@ -171,4 +141,34 @@ pub fn stored_shape_conflicts(schema: &Obj, registry: &Registry) -> Vec<ShapeCon
         .flatten()
         .filter_map(|(name, def)| Some((name.as_str(), def.as_object()?)));
     inherited_shape_conflicts(own, &registry.ancestry(parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conflicts(inherited: &str, declared: &str) -> bool {
+        let field = |values: &str| -> Obj {
+            let text = format!(r#"{{"type":"array","items_type":"enum","enum_values":{values}}}"#);
+            serde_json::from_str(&text).unwrap()
+        };
+        describe_shape_conflict(&field(declared), &field(inherited)).is_some()
+    }
+
+    #[test]
+    fn an_enum_value_that_is_a_number_is_compared_as_a_read_writes_it() {
+        assert!(!conflicts("[5.0]", "[5]"));
+        assert!(!conflicts(
+            "[1.2345678901234567e18]",
+            "[1234567890123456800]"
+        ));
+        assert!(conflicts("[5]", "[6]"));
+    }
+
+    #[test]
+    fn enum_values_are_compared_one_by_one() {
+        assert!(!conflicts(r#"["a","b"]"#, r#"["a","b"]"#));
+        assert!(conflicts(r#"["a","b"]"#, r#"["a|b"]"#));
+        assert!(conflicts(r#"["a|b"]"#, r#"["a","b"]"#));
+    }
 }

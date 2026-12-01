@@ -51,10 +51,7 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
         ),
         CliError::Refused {
             status: 409, code, ..
-        } if code == "sign_in_address_check_failed" => Some(
-            "Nothing was changed. Check the address, and that it reaches this server. For a host that answers only once the address has moved, run the same command on the server's private local command (`--socket`) with `--skip-sign-in-address-check`."
-                .into(),
-        ),
+        } if code == "sign_in_address_check_failed" => Some(check_failed(aim)),
         CliError::Refused {
             status: 409,
             code,
@@ -130,6 +127,18 @@ fn needs_person(aim: &Aim) -> String {
     }
 }
 
+fn check_failed(aim: &Aim) -> String {
+    let mut text = String::from(
+        "Nothing was changed. Check the address, and that it reaches this server. For a host that answers only once the address has moved, run `config update` or `config replace` on the server's private local command (`--socket`) with `--skip-sign-in-address-check`.",
+    );
+    if aim.command == "marfa cloud unlink" {
+        text.push_str(
+            " That leaves the link in place, so run `marfa cloud unlink` again once the address has moved.",
+        );
+    }
+    text
+}
+
 fn confirm_address(aim: &Aim, details: Option<&Value>) -> String {
     let sentences: Vec<&str> = details
         .and_then(|details| details.get("consequences"))
@@ -148,7 +157,7 @@ fn confirm_address(aim: &Aim, details: Option<&Value>) -> String {
     }
     if matches!(
         aim.command.as_str(),
-        "marfa config update" | "marfa config replace"
+        "marfa config set" | "marfa config unset" | "marfa config update" | "marfa config replace"
     ) {
         text.push_str("\nRun it again with --confirm-address-change to make the change.");
     } else if aim.command == "marfa cloud link" {

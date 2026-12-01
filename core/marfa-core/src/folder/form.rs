@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tree_sitter::Node;
 
-use super::document::{self, Document, same_value};
+use super::document::{self, Document};
 use super::edge_types::EdgeTypes;
 use super::placement::{self, PLACEMENT_EDGE, Withheld};
 use super::{BoundFiles, Folder, Scanned, fields, preserve, state};
@@ -16,6 +16,7 @@ use crate::body::embed::carries_frontmatter;
 use crate::body::resolve::Names;
 use crate::model::{EdgeEdit, WriteKind};
 use marfa_rules::catalog::Catalog;
+use marfa_rules::number::same_value;
 
 /// The placement property that holds a file's form.
 pub(super) const FORM_PROPERTY: &str = "form";

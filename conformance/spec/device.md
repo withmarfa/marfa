@@ -5178,7 +5178,7 @@ If a catch-up fails after it changed the catalog the copy holds, then a device M
 
 ## An item's name and preview
 
-An app shows an item in a list by a name and a line of preview text. Whitespace, a line end and a control character are as `types.md` defines them under its item names, and the Markdown rules below also decide the name taken from a body (`types/item-name-markdown`). The cases are in `conformance/fixtures/item-display.json`, which the server's names are held to as well.
+An app shows an item in a list by a name and a line of preview text. Whitespace, a line end and a control character are as `types.md` defines them under its item names, and the Markdown rules from `device/item-preview-frontmatter` through `device/item-preview-unclosed` also decide the name taken from a body (`types/item-name-markdown`). The cases are in `conformance/fixtures/item-display.json`, which the server's names are held to as well.
 
 ### `device/item-name`
 
@@ -5198,7 +5198,7 @@ When an app asks a device for the name of an item and names the item's id, a dev
 
 ### `device/item-preview-part`
 
-When a device names an item by `device/item-name-part`, a device MUST compute its preview from every line of the property `device/item-preview-field` names.
+When a device names an item by `device/item-name-part`, a device MUST compute its preview from the property `device/item-preview-field` names, leaving out no line as the one the name was taken from.
 
 **Reason:** the part's name is not taken from its body, so no line of the body is already shown.
 
@@ -5216,7 +5216,7 @@ When no name candidate produces nonblank text, a device MUST answer that the ite
 
 When an app asks a device for an item's preview, a device MUST compute it from the string under the type's effective `display_hints.body_field`, or under `body` where no type in its chain declares one.
 
-**Reason:** The server answers no preview. Its item summaries at `GET /items/summaries` leave item content out by design (`search-and-filters/owner-summaries-projection`).
+**Reason:** The server's item summaries at `GET /items/summaries` answer no preview, because they leave item content out by design (`search-and-filters/owner-summaries-projection`).
 
 **Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
 
@@ -5228,11 +5228,35 @@ If an item's name is taken from the property its preview is computed from, then 
 
 **Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
 
+### `device/item-preview-headings`
+
+When computing a preview, a device MUST leave out every heading that comes before the first line to give the preview text, a line `device/item-preview-after-name` leaves out giving none, where a heading is a line outside a fence, front matter and a footnote definition that either begins, after any leading whitespace, with one to six `#` followed by whitespace or the line's end, or belongs to a setext heading (`device/item-preview-setext`) whose first line does not begin with a quote or list marker.
+
+**Reason:** A heading at the start labels what follows, so a preview that began with it would spend its line on a title or a label such as `Summary` rather than on the item's text. A `#` after a quote or list marker does not begin its line, a heading after the first text is part of that text, and a body of headings alone has no preview (`device/item-preview-none`).
+
+**Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
+
+### `device/item-preview-setext`
+
+When looking for the headings `device/item-preview-headings` leaves out, a device MUST read a paragraph and the underline after it as one setext heading, as CommonMark reads them except that, after a blank line or a list marker alone on its line, it does not read an indented line as part of a list item, where an underline is a line of only `=` or only `-` characters, indented at most three spaces and followed only by spaces and tabs, a table and a footnote definition end a paragraph, as does a fence or a `#` heading at any indentation, and HTML is paragraph text like any other.
+
+**Reason:** CommonMark reads `---` after a blank line, a quote or a list item as a thematic break, not an underline, and a table's delimiter row holds pipes. So text, an empty line and `---` keep the text, while `---` directly under a line of text makes that line a heading.
+
+**Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
+
+### `device/item-preview-setext-long`
+
+If the lines above a setext underline hold more than 1,000 code points, their line ends not counted, then a device MUST NOT read them as a setext heading when computing a preview.
+
+**Reason:** A device does not read a long paragraph to its end to learn whether an underline closes it. CommonMark sets no such bound.
+
+**Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
+
 ### `device/item-preview-frontmatter`
 
 When computing a preview of a text whose first line holds only `---`, whose second line is not empty and of which a later line holds only `---`, a device MUST leave out every line up to and including the first such later line, a leading U+FEFF not counting as part of the first line, where each line between them that is not blank and does not begin with a space or a tab is a comment (it begins with `#`), a list item (`-` then a space or the line's end) or a key line (a key that is not empty, then a colon, then a space or the line's end).
 
-**Reason:** Front matter holds a note's properties, which a reader does not read as text. An opening `---` followed by an empty line, one that no later `---` closes, or one whose lines up to the next `---` include a line that reads as no property, as `Meeting notes` between two `---` lines, is a thematic break, so its lines are read by the rules below and a person's text is shown.
+**Reason:** Front matter holds a note's properties, which a reader does not read as text. An opening `---` followed by an empty line, one that no later `---` closes, or one whose lines up to the next `---` include a line that reads as no property, as `Meeting notes` between two `---` lines, opens no front matter, so its lines are read like any others and are not left out as properties.
 
 **Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
 
