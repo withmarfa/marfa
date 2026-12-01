@@ -20,6 +20,8 @@ pub const NAME: &str = "marfa_create";
 
 const ATTACHED_TO: &str = "attached-to";
 
+pub(super) const EDGES: &str = "Edges, as edge type to item IDs, such as {\"in-collection\": [\"<id>\"]}. An edge type runs from the item saved to those; its reverse name, such as child-of, from those to it.";
+
 pub fn definition() -> Definition {
     Definition {
         name: NAME,
@@ -36,7 +38,7 @@ pub fn definition() -> Definition {
                     "description": "Tags to add." },
                 "edges": { "type": "object",
                     "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                    "description": "Edges from the new item, as edge type to target item IDs, such as {\"in-collection\": [\"<id>\"]}." },
+                    "description": EDGES },
                 "tier": { "type": "string", "enum": ["library", "feed"],
                     "description": "`library` for something the person keeps; the credential's default when left out." },
                 "occurred_at": { "type": "string",
@@ -255,7 +257,8 @@ pub async fn run(
             sent.insert(name.into(), value.clone());
         }
     }
-    let put = put_from(sent, || exact)?;
+    let mut put = put_from(sent, || exact)?;
+    put.allow_reverse_names();
     let done = write::run(app, caller, None, Change::Put(Box::new(put))).await?;
     let created = parsed(&done.body)?;
     let item = created.get("item").cloned().unwrap_or(Value::Null);

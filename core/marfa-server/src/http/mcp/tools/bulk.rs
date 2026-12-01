@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::{Definition, parsed};
+use super::{Definition, create, parsed};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::bulk;
@@ -28,6 +28,9 @@ pub fn definition() -> Definition {
             "version": { "type": "integer",
                 "description": "The version you read, to update an item only if it is unchanged." },
             "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "edges": { "type": "object",
+                "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "description": format!("{} On a saved item, upsert replaces the edges of each type listed and only adds by a reverse name.", create::EDGES) },
             "tier": { "type": "string", "enum": ["library", "feed"] },
             "occurred_at": { "type": "string" },
         },
@@ -89,7 +92,10 @@ pub async fn run(
             page.insert(name.into(), value.clone());
         }
     }
-    let asked = asked_from(page, || exact)?;
+    let mut asked = asked_from(page, || exact)?;
+    for entry in asked.entries.iter_mut().flatten() {
+        entry.put.allow_reverse_names();
+    }
     let answer = parsed(&bulk::write(app, caller, asked).await?)?;
     let counts = answer.get("counts").cloned().unwrap_or(Value::Null);
     let results = match answer.get("results") {

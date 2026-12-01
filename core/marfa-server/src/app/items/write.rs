@@ -65,6 +65,14 @@ pub struct Put {
     pub edges: Option<Inline>,
 }
 
+impl Put {
+    pub fn allow_reverse_names(&mut self) {
+        if let Some(edges) = &mut self.edges {
+            edges.reverse_names = true;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Settle {
     #[default]
@@ -1491,10 +1499,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let Some(inline) = &writing.edges else {
             return Ok(Landing::Unchanged(resolution));
         };
-        if !edges::inline_differs(&self.edge_writing(), &row.id, inline)? {
+        let (outbound, inbound) = edges::inline_differs(&self.edge_writing(), &row.id, inline)?;
+        if !outbound && !inbound {
             return Ok(Landing::Unchanged(resolution));
         }
-        self.announce("item.updated", row)?;
+        // An edge to the item is its from item's, so adding one leaves the item as it was.
+        if outbound {
+            self.announce("item.updated", row)?;
+        }
         let item = self.with_inline(row.clone(), Some(inline))?;
         Ok(Landing::Edges(item, resolution))
     }
@@ -1565,7 +1577,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             folders::judge(&settled.properties, &self.catalog)?;
         }
         if resulting != row.type_id {
-            let replaced = writing.edges.as_deref().unwrap_or_default();
+            let replaced = writing
+                .edges
+                .as_ref()
+                .map(|edges| edges.listed.as_slice())
+                .unwrap_or_default();
             edges::judge_retype(&self.edge_writing(), row, &resulting, replaced)?;
             instance::raise_reach(self.unit.tx())?;
             rows::retype_marks(self.unit.tx(), &row.id, &resulting)?;

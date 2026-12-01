@@ -548,6 +548,35 @@ describe("marfa_update", () => {
     });
     expect((await owner().getItem(id)).data.metadata.tags).toEqual([]);
   });
+  it("writes no edge of a reverse name when the item changes between the call's read and its edge write", async () => {
+    const save = async (type: string, properties: Record<string, unknown>) => {
+      const made = await owner().createItem({ type, properties });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item;
+    };
+    const parent = await save("core.task", { title: "a parent" });
+    const child = await save("core.note", { body: "one" });
+    await server.setFault("hold:write=edge.create@1");
+    const pending = callTool(mcp, "marfa_update", {
+      id: child.id,
+      version: child.version,
+      add_edges: [{ edge_type: "child-of", to_id: parent.id }],
+    });
+    await server.waitForHold("hold:write");
+    const moved = await owner().updateItem(child.id, {
+      version: child.version,
+      properties: { body: "two" },
+    });
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    await server.clearFault("hold:write");
+    expect(toolError(await pending)).toMatchObject({
+      code: "version_conflict",
+      failed_step: "add_edge child-of",
+      applied: [],
+      current: { id: child.id, version: child.version + 1 },
+    });
+    expect((await owner().listItemBackrefs(child.id)).data.data).toEqual([]);
+  });
   it("refuses the state step when the item is trashed between the call's read and its state write", async () => {
     const made = await owner().createItem({
       type: "core.note",

@@ -294,10 +294,12 @@ pub(super) fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
     let Value::Object(listed) = sent else {
         return Err(invalid_field("edges", "edges must be an object."));
     };
-    let mut inline = Vec::with_capacity(listed.len());
+    let mut inline = Inline::default();
     for (edge_type, targets) in listed {
         let field = format!("edges.{edge_type}");
-        inline.push((edge_type.clone(), strings_of(targets, &field)?));
+        inline
+            .listed
+            .push((edge_type.clone(), strings_of(targets, &field)?));
     }
     Ok(Some(inline))
 }
@@ -458,7 +460,7 @@ pub(super) fn update_from(
     let edges = edges_of(&sent)?;
     if properties.is_none()
         && clear.is_empty()
-        && edges.as_ref().is_none_or(Vec::is_empty)
+        && edges.as_ref().is_none_or(|edges| edges.listed.is_empty())
         && tier.is_none()
         && occurred.is_none()
         && source_id.is_none()

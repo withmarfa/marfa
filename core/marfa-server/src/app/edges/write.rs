@@ -74,10 +74,22 @@ pub struct Delete {
     pub from_version: Option<i64>,
 }
 
+/// An edge named from one of its ends, by the edge type's ID from the from item or by its reverse
+/// name from the to item.
+pub struct Named {
+    pub item_id: String,
+    pub other_id: String,
+    pub name: String,
+    /// The version the writer holds of `item_id`, whichever end it is.
+    pub version: i64,
+}
+
 pub enum Op {
     Create(Create),
     Update(Update),
     Delete(Delete),
+    Link(Named),
+    Unlink(Named),
 }
 
 pub enum Wrote {
@@ -227,6 +239,83 @@ impl<'a, 't, 'c> Writing<'a, 't, 'c> {
 }
 
 impl<'c> Writing<'_, '_, 'c> {
+    /// The edge type `name` is the reverse name of. An edge type's ID wins over a reverse name.
+    fn reverse_of(&self, name: &str) -> Option<&EdgeType> {
+        if self.catalog.edge_kind(name).is_some() {
+            return None;
+        }
+        self.catalog
+            .edge_kinds()
+            .find(|kind| kind.reverse_name.as_deref() == Some(name))
+    }
+
+    /// The to item of an edge written by its reverse name, as the writer holds it.
+    fn held_to_end(&self, id: &str, version: i64) -> Result<()> {
+        let row = items::row(self.tx(), id)?
+            .filter(|row| self.caller().may_read_item(&row.type_id, &row.source))
+            .ok_or_else(|| to_missing(id))?;
+        items::require_version(&row, Some(version))
+    }
+
+    fn link(&self, named: Named, by: By) -> Result<Wrote> {
+        let (from_id, to_id, edge_type, from_version) = match self.reverse_of(&named.name) {
+            Some(kind) => {
+                self.held_to_end(&named.item_id, named.version)?;
+                (named.other_id, named.item_id, kind.id.clone(), None)
+            }
+            None => (
+                named.item_id,
+                named.other_id,
+                named.name,
+                Some(named.version),
+            ),
+        };
+        self.create(
+            Create {
+                id: None,
+                from_id,
+                to_id,
+                edge_type,
+                properties: Map::new(),
+                from_version,
+            },
+            by,
+        )
+    }
+
+    fn unlink(&self, named: &Named) -> Result<Wrote> {
+        let reverse = self.reverse_of(&named.name);
+        let (from_id, to_id, edge_type) = match reverse {
+            Some(kind) => (&named.other_id, &named.item_id, kind.id.as_str()),
+            None => (&named.item_id, &named.other_id, named.name.as_str()),
+        };
+        let missing = || {
+            Refusal::new(
+                Code::EdgeNotFound,
+                format!("The item has no {} edge to {}.", named.name, named.other_id),
+            )
+        };
+        let held = rows::by_triple(self.tx(), from_id, to_id, edge_type)?.ok_or_else(missing)?;
+        self.readable(&held.id).map_err(|refusal| {
+            if refusal.code == Code::EdgeNotFound {
+                missing()
+            } else {
+                refusal
+            }
+        })?;
+        let from_version = match reverse {
+            Some(_) => {
+                self.held_to_end(&named.item_id, named.version)?;
+                None
+            }
+            None => Some(named.version),
+        };
+        self.delete(Delete {
+            id: held.id,
+            from_version,
+        })
+    }
+
     fn caller(&self) -> &Caller {
         &self.unit.caller
     }
@@ -959,6 +1048,8 @@ pub async fn run(app: &App, caller: &Caller, claim: Option<Claim>, op: Op) -> Re
         Op::Create(_) => "edge.create",
         Op::Update(_) => "edge.update",
         Op::Delete(_) => "edge.delete",
+        Op::Link(_) => "edge.create",
+        Op::Unlink(_) => "edge.delete",
     };
     app.write(caller, action, move |unit| {
         let catalog = catalog::current(&cache, unit.tx(), Reading::Pending)?;
@@ -994,6 +1085,8 @@ pub fn write(writing: &Writing<'_, '_, '_>, op: Op, by: By) -> Result<Wrote> {
         Op::Create(create) => writing.create(create, by),
         Op::Update(update) => writing.update(update),
         Op::Delete(delete) => writing.delete(delete),
+        Op::Link(named) => writing.link(named, by),
+        Op::Unlink(named) => writing.unlink(&named),
     }
 }
 
@@ -1035,7 +1128,32 @@ pub(crate) fn touching(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Vec<E
     rows::touching(tx, id)
 }
 
-pub type Inline = Vec<(String, Vec<String>)>;
+/// The edges an item write names, as each name with the items at the other end.
+#[derive(Debug, Default)]
+pub struct Inline {
+    pub listed: Vec<(String, Vec<String>)>,
+    /// Whether a name may be an edge type's reverse name, whose edges run from the items listed and
+    /// are only ever added.
+    pub reverse_names: bool,
+}
+
+type Forward<'i> = (&'i String, &'i Vec<String>);
+type Reverse<'i, 'k> = (&'i String, &'k EdgeType, &'i Vec<String>);
+
+fn by_direction<'i, 'k>(
+    writing: &'k Writing<'_, '_, '_>,
+    inline: &'i Inline,
+) -> (Vec<Forward<'i>>, Vec<Reverse<'i, 'k>>) {
+    let mut forward = Vec::new();
+    let mut reverse = Vec::new();
+    for (name, others) in &inline.listed {
+        match writing.reverse_of(name).filter(|_| inline.reverse_names) {
+            Some(kind) => reverse.push((name, kind, others)),
+            None => forward.push((name, others)),
+        }
+    }
+    (forward, reverse)
+}
 
 fn once(targets: &[String]) -> Vec<&String> {
     let mut seen = HashSet::new();
@@ -1051,21 +1169,38 @@ pub(crate) fn inline_gates(
     from: (&str, &str),
     inline: &Inline,
 ) -> Result<()> {
-    for (edge_type, targets) in inline {
-        for to in targets {
-            if validation::id("to_id", to).is_err() {
+    let (forward, reverse) = by_direction(writing, inline);
+    for (name, others) in &inline.listed {
+        for other in others {
+            if validation::id("id", other).is_err() {
+                let end = if reverse.iter().any(|(held, ..)| *held == name) {
+                    "from"
+                } else {
+                    "to"
+                };
                 return Err(Refusal::new(
                     Code::InvalidId,
-                    format!("Invalid to id in edges.{edge_type}: {to}"),
+                    format!("Invalid {end} id in edges.{name}: {other}"),
                 ));
             }
         }
     }
-    for (edge_type, _) in inline {
+    for (edge_type, _) in &forward {
         writing.require_edge_write(edge_type)?;
     }
+    for (_, kind, others) in &reverse {
+        writing.require_edge_write(&kind.id)?;
+        for other in *others {
+            if rows::by_triple(writing.tx(), other, from.0, &kind.id)?.is_some()
+                && !items::row(writing.tx(), other)?
+                    .is_some_and(|row| writing.caller().may_read_item(&row.type_id, &row.source))
+            {
+                return Err(from_missing(other));
+            }
+        }
+    }
     let mut named = Vec::new();
-    for (edge_type, targets) in inline {
+    for (edge_type, targets) in forward {
         if targets.is_empty() {
             continue;
         }
@@ -1109,23 +1244,30 @@ pub(crate) fn inline_gates(
     Ok(())
 }
 
-/// Whether `inline` leaves out an edge the item holds or names one it does not.
+/// What `inline` would change: first among the edges from the item, where it leaves one out or
+/// names one not held, then among the edges to it that a reverse name adds.
 pub(crate) fn inline_differs(
     writing: &Writing<'_, '_, '_>,
-    from_id: &str,
+    item_id: &str,
     inline: &Inline,
-) -> Result<bool> {
-    for (edge_type, targets) in inline {
-        let held = rows::leaving(writing.tx(), from_id, edge_type)?;
+) -> Result<(bool, bool)> {
+    let (forward, reverse) = by_direction(writing, inline);
+    let mut outbound = false;
+    for (edge_type, targets) in forward {
+        let held = rows::leaving(writing.tx(), item_id, edge_type)?;
         let leaves = held.iter().any(|edge| !targets.contains(&edge.to_id));
         let adds = targets
             .iter()
             .any(|to| !held.iter().any(|edge| edge.to_id == *to));
-        if leaves || adds {
-            return Ok(true);
+        outbound |= leaves || adds;
+    }
+    let mut inbound = false;
+    for (_, kind, others) in reverse {
+        for other in others {
+            inbound |= rows::by_triple(writing.tx(), other, item_id, &kind.id)?.is_none();
         }
     }
-    Ok(false)
+    Ok((outbound, inbound))
 }
 
 /// The edges `inline` replaces are judged only after the old ones go, so a replaced edge counts for
@@ -1135,8 +1277,9 @@ pub(crate) fn inline_replace(
     from: &Item,
     inline: &Inline,
 ) -> Result<()> {
+    let (forward, reverse) = by_direction(writing, inline);
     let mut wanted = Vec::new();
-    for (edge_type, targets) in inline {
+    for (edge_type, targets) in forward {
         let held = rows::leaving(writing.tx(), &from.id, edge_type)?;
         for edge in &held {
             if !targets.contains(&edge.to_id) {
@@ -1164,6 +1307,24 @@ pub(crate) fn inline_replace(
             },
             By::Inline,
         )?;
+    }
+    for (_, kind, others) in reverse {
+        for other in once(others) {
+            if rows::by_triple(writing.tx(), other, &from.id, &kind.id)?.is_some() {
+                continue;
+            }
+            writing.create(
+                Create {
+                    id: None,
+                    from_id: other.clone(),
+                    to_id: from.id.clone(),
+                    edge_type: kind.id.clone(),
+                    properties: Map::new(),
+                    from_version: None,
+                },
+                By::Caller,
+            )?;
+        }
     }
     for (edge_type, to) in wanted {
         let binned = items::row(writing.tx(), &from.id)?.is_none_or(|row| row.state == "trashed");

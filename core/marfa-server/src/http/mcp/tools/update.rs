@@ -8,8 +8,7 @@ use serde_json::{Map, Value, json};
 use super::{Definition, item_id, parsed, text, texts};
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::edges::write::{Create, Delete, Op};
-use crate::app::edges::{ItemListing, Reach};
+use crate::app::edges::write::{Named, Op};
 use crate::app::items::write::{self, Change, Settle};
 use crate::app::items::{self, Detail, Door, state_moved};
 use crate::app::refusal::{Code, Refusal};
@@ -21,7 +20,6 @@ pub const NAME: &str = "marfa_update";
 /// How many pages of an item's history a stale answer reads for its base.
 const HISTORY_PAGES: usize = 10;
 const HISTORY_PAGE_SIZE: i64 = 200;
-const EDGE_PAGE_SIZE: i64 = 500;
 
 pub fn definition() -> Definition {
     let edge = json!({
@@ -53,8 +51,9 @@ pub fn definition() -> Definition {
                 "occurred_at": { "type": "string", "description": "The item's own time (RFC 3339)." },
                 "add_tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
                 "remove_tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                "add_edges": { "type": "array", "items": edge, "description": "Edges to add from this item." },
-                "remove_edges": { "type": "array", "items": edge, "description": "Edges to remove from this item." },
+                "add_edges": { "type": "array", "items": edge,
+                    "description": "Edges to add, from this item to to_id. With a reverse name as edge_type, such as child-of, the edge runs from to_id to this item." },
+                "remove_edges": { "type": "array", "items": edge, "description": "Edges to remove, named as in add_edges." },
                 "state": { "type": "string", "enum": ["active", "archived"],
                     "description": "`archived` archives the item; `active` brings it back from the archive or the trash. Send `from` with it. An item in the trash takes no other change until restored." },
                 "from": { "type": "string", "enum": ["active", "archived", "trashed"],
@@ -300,55 +299,6 @@ async fn stale_answer(
     }
 }
 
-/// The edge of the item's `edge_type` to `to_id`, from its outgoing edges.
-async fn find_edge(
-    app: &Arc<App>,
-    caller: &Caller,
-    id: &str,
-    edge_type: &str,
-    to_id: &str,
-) -> Result<Option<String>, Refusal> {
-    let mut cursor: Option<String> = None;
-    loop {
-        let page = items_edges(app, caller, id, edge_type, cursor.clone()).await?;
-        if let Some(found) = page
-            .get("data")
-            .and_then(Value::as_array)
-            .and_then(|data| {
-                data.iter()
-                    .find(|edge| edge.get("to_id").and_then(Value::as_str) == Some(to_id))
-            })
-            .and_then(|edge| edge.get("id").and_then(Value::as_str))
-        {
-            return Ok(Some(found.to_string()));
-        }
-        cursor = page
-            .get("next_cursor")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        if cursor.is_none() {
-            return Ok(None);
-        }
-    }
-}
-
-async fn items_edges(
-    app: &Arc<App>,
-    caller: &Caller,
-    id: &str,
-    edge_type: &str,
-    cursor: Option<String>,
-) -> Result<Value, Refusal> {
-    let listing = ItemListing {
-        edge_types: vec![edge_type.to_string()],
-        cursor,
-        limit: EDGE_PAGE_SIZE,
-    };
-    let text =
-        crate::app::edges::of_item(app, caller, id.to_string(), Reach::Outbound, listing).await?;
-    serde_json::from_str(&text).map_err(|_| Refusal::internal("an edge listing did not read"))
-}
-
 /// Whether the call asks only to bring the item back to `active`.
 fn restore_only(arguments: &Map<String, Value>) -> bool {
     arguments.get("state").and_then(Value::as_str) == Some("active")
@@ -476,45 +426,26 @@ pub async fn run(
         applied.push("properties".into());
     }
 
-    for edge in &add_edges {
-        let step = format!("add_edge {}", edge.edge_type);
-        let op = Op::Create(Create {
-            id: None,
-            from_id: id.clone(),
-            to_id: edge.to_id.clone(),
-            edge_type: edge.edge_type.clone(),
-            properties: Map::new(),
-            from_version: Some(version),
-        });
-        crate::app::edges::write::run(app, caller, None, op)
-            .await
-            .map_err(|refusal| stop_at(step, &applied, refusal))?;
-        applied.push(format!("add_edge {} {}", edge.edge_type, edge.to_id));
-    }
-
-    for edge in &remove_edges {
-        let step = format!("remove_edge {}", edge.edge_type);
-        let found = find_edge(app, caller, &id, &edge.edge_type, &edge.to_id)
-            .await
-            .map_err(|refusal| stop_at(step.clone(), &applied, refusal))?;
-        let Some(edge_id) = found else {
-            return Err(stop_at(
-                step,
-                &applied,
-                Refusal::new(
-                    Code::EdgeNotFound,
-                    format!("The item has no {} edge to {}.", edge.edge_type, edge.to_id),
-                ),
-            ));
+    let edge_steps = add_edges
+        .iter()
+        .map(|edge| ("add_edge", edge))
+        .chain(remove_edges.iter().map(|edge| ("remove_edge", edge)));
+    for (act, edge) in edge_steps {
+        let named = Named {
+            item_id: id.clone(),
+            other_id: edge.to_id.clone(),
+            name: edge.edge_type.clone(),
+            version,
         };
-        let op = Op::Delete(Delete {
-            id: edge_id,
-            from_version: Some(version),
-        });
+        let op = if act == "add_edge" {
+            Op::Link(named)
+        } else {
+            Op::Unlink(named)
+        };
         crate::app::edges::write::run(app, caller, None, op)
             .await
-            .map_err(|refusal| stop_at(step, &applied, refusal))?;
-        applied.push(format!("remove_edge {} {}", edge.edge_type, edge.to_id));
+            .map_err(|refusal| stop_at(format!("{act} {}", edge.edge_type), &applied, refusal))?;
+        applied.push(format!("{act} {} {}", edge.edge_type, edge.to_id));
     }
 
     if let Some((wanted, from)) =

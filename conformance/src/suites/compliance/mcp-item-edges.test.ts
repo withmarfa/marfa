@@ -1,0 +1,481 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
+import { MarfaClient } from "../../client/api.js";
+import type { TestContext } from "../../client/types.js";
+import {
+  cleanup,
+  createTestContext,
+  trackItem,
+  trackKey,
+} from "../../utils/setup.js";
+import {
+  callTool,
+  connectMcp,
+  toolError,
+  toolResult,
+  type McpConnection,
+} from "../../utils/mcp.js";
+
+/** The edges an item write over MCP carries, by edge type ID and by reverse name. */
+
+let ctx: TestContext;
+let client: MarfaClient;
+let apiUrl: string;
+let mcp: McpConnection;
+
+beforeAll(async () => {
+  let apiKey: string;
+  ({ ctx, client, apiUrl, apiKey } = await createTestContext(
+    "compliance",
+    "mcp-item-edges",
+  ));
+  mcp = await connectMcp(apiUrl, apiKey, "2026-07-28", "/mcp/schema");
+});
+
+afterAll(async () => {
+  await mcp?.close();
+  await cleanup(ctx);
+});
+
+interface Made {
+  id: string;
+  version: number;
+}
+
+async function save(
+  type = "core.note",
+  properties: Record<string, unknown> = { body: "kept" },
+): Promise<Made> {
+  const made = await client.createItem({ type, properties });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  trackItem(ctx, made.data.item.id);
+  return { id: made.data.item.id, version: made.data.item.version };
+}
+
+const task = (): Promise<Made> => save("core.task", { title: "a parent" });
+
+async function link(from: string, type: string, to: string): Promise<void> {
+  const made = await client.createEdge({
+    from_id: from,
+    to_id: to,
+    edge_type: type,
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+}
+
+/** The from items of the edges of `type` that reach `id`, sorted. */
+async function sourcesOf(id: string, type: string): Promise<string[]> {
+  const listed = await client.listItemBackrefs(id, { edge_type: type });
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((edge) => edge.from_id).sort();
+}
+
+async function targetsOf(id: string, type: string): Promise<string[]> {
+  const listed = await client.listItemEdges(id, { edge_type: type });
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((edge) => edge.to_id).sort();
+}
+
+/** Every item that holds `mark` as its body, the trashed ones too. */
+async function savedAs(mark: string): Promise<string[]> {
+  const listed = await client.listItems({
+    state: "any",
+    filter: `properties.body eq "${mark}"`,
+    limit: 50,
+  });
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((item) => item.id);
+}
+
+async function create(
+  edges: Record<string, string[]>,
+  as: McpConnection = mcp,
+  extra: Record<string, unknown> = {},
+) {
+  const mark = `mark-${randomUUID()}`;
+  const answer = await callTool(as, "marfa_create", {
+    type: "core.note",
+    properties: { body: mark },
+    edges,
+    ...extra,
+  });
+  if (!answer.isError) trackItem(ctx, answer.body.id as string);
+  return { answer, mark };
+}
+
+async function created(
+  edges: Record<string, string[]>,
+  as: McpConnection = mcp,
+): Promise<Made> {
+  const { answer } = await create(edges, as);
+  const result = toolResult(answer);
+  return { id: result.id as string, version: result.version as number };
+}
+
+/** What a refused create answered, having shown that it saved nothing. */
+async function refusedCreate(
+  edges: Record<string, string[]>,
+  as: McpConnection = mcp,
+  extra: Record<string, unknown> = {},
+) {
+  const { answer, mark } = await create(edges, as, extra);
+  const error = toolError(answer);
+  expect(await savedAs(mark)).toEqual([]);
+  return error;
+}
+
+async function connectScoped(
+  label: string,
+  types: Record<string, "read" | "write">,
+  edges: Record<string, "read" | "write">,
+): Promise<McpConnection> {
+  const minted = await client.createKey({
+    label: `${ctx.source}-${label}`,
+    source: `${ctx.source}-${label}`,
+    type_permissions: types,
+    edge_permissions: edges,
+    permissions: [],
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  trackKey(ctx, minted.data.id);
+  return connectMcp(apiUrl, minted.data.key, "2026-07-28", "/mcp/schema");
+}
+
+interface Entry {
+  index: number;
+  outcome: string;
+  id?: string;
+  reason?: string;
+  error?: { code: string };
+}
+
+async function bulk(
+  items: Record<string, unknown>[],
+  options: Record<string, unknown> = {},
+) {
+  const answer = await callTool(mcp, "marfa_bulk_save", { items, ...options });
+  const results = (answer.body.results ?? []) as Entry[];
+  for (const entry of results) {
+    if (entry.id !== undefined) trackItem(ctx, entry.id);
+  }
+  return { answer, results };
+}
+
+const entry = (
+  mark: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  type: "core.note",
+  properties: { body: mark },
+  ...extra,
+});
+
+describe("marfa_create with a reverse name", () => {
+  it("writes the edge from each item named to the item saved", async () => {
+    const parent = await task();
+    const part = await save();
+    const note = await created({
+      "child-of": [parent.id, parent.id],
+      "has-attachment": [part.id],
+    });
+    expect(await sourcesOf(note.id, "parent-of")).toEqual([parent.id]);
+    expect(await sourcesOf(note.id, "attached-to")).toEqual([part.id]);
+    expect(await targetsOf(note.id, "parent-of")).toEqual([]);
+  });
+
+  it("asks of the item named what POST /edges asks of a from item, and saves nothing it refuses", async () => {
+    const parent = await task();
+    const readsParent = await connectScoped(
+      "reads-parent",
+      { "core.note": "write", "core.task": "read" },
+      { "parent-of": "write" },
+    );
+    const noGrant = await connectScoped(
+      "no-grant",
+      { "core.note": "write", "core.task": "write" },
+      { "in-collection": "write" },
+    );
+    const blind = await connectScoped(
+      "blind",
+      { "core.note": "write" },
+      { "parent-of": "write" },
+    );
+    const full = await connectScoped(
+      "full",
+      { "core.note": "write", "core.task": "write" },
+      { "parent-of": "write" },
+    );
+    try {
+      const edges = { "child-of": [parent.id] };
+      expect((await refusedCreate(edges, readsParent)).code).toBe(
+        "type_not_permitted",
+      );
+      expect(await refusedCreate(edges, noGrant)).toMatchObject({
+        code: "edge_type_not_permitted",
+        details: { edge_type: "parent-of" },
+      });
+      expect((await refusedCreate(edges, blind)).code).toBe("item_not_found");
+      const note = await created(edges, full);
+      expect(await sourcesOf(note.id, "parent-of")).toEqual([parent.id]);
+    } finally {
+      await Promise.all(
+        [readsParent, noGrant, blind, full].map((held) => held.close()),
+      );
+    }
+  });
+
+  it("saves nothing when the item named is missing or in the trash", async () => {
+    const trashed = await task();
+    expect((await client.deleteItem(trashed.id)).status).toBe(200);
+    for (const parent of [uuidv7(), trashed.id]) {
+      expect(
+        (await refusedCreate({ "child-of": [parent] })).code,
+        parent,
+      ).toBe("item_not_found");
+    }
+  });
+
+  it("saves nothing for a second parent, a self-edge or a cycle", async () => {
+    const first = await task();
+    const second = await task();
+    expect(
+      await refusedCreate({ "child-of": [first.id, second.id] }),
+    ).toMatchObject({
+      code: "edge_constraint_violation",
+      details: { edge_type: "parent-of" },
+    });
+    const id = uuidv7();
+    expect(
+      (await refusedCreate({ "child-of": [id] }, mcp, { id })).code,
+    ).toBe("edge_cycle");
+    expect(
+      (
+        await refusedCreate({
+          "parent-of": [first.id],
+          "child-of": [first.id],
+        })
+      ).code,
+    ).toBe("edge_cycle");
+    expect(await sourcesOf(first.id, "parent-of")).toEqual([]);
+  });
+});
+
+describe("marfa_bulk_save edges", () => {
+  it("writes each entry's edges, by edge type and by reverse name", async () => {
+    const parent = await task();
+    const collection = await save("core.collection", { title: "a list" });
+    const { answer, results } = await bulk([
+      entry(`m-${randomUUID()}`, {
+        edges: { "in-collection": [collection.id] },
+      }),
+      entry(`m-${randomUUID()}`, { edges: { "child-of": [parent.id] } }),
+    ]);
+    toolResult(answer);
+    const [listed, child] = results.map((result) => result.id ?? "");
+    expect(await targetsOf(listed!, "in-collection")).toEqual([collection.id]);
+    expect(await sourcesOf(child!, "parent-of")).toEqual([parent.id]);
+  });
+
+  it("reports an entry whose edge is refused and saves the others where atomic is false", async () => {
+    const parent = await task();
+    const good = `m-${randomUUID()}`;
+    const bad = `m-${randomUUID()}`;
+    const worse = `m-${randomUUID()}`;
+    const { answer, results } = await bulk(
+      [
+        entry(good, { edges: { "child-of": [parent.id] } }),
+        entry(bad, { edges: { "child-of": [uuidv7()] } }),
+        entry(worse, { edges: { "in-collection": [uuidv7()] } }),
+      ],
+      { atomic: false },
+    );
+    toolResult(answer);
+    expect(results.map((result) => result.outcome)).toEqual([
+      "created",
+      "errored",
+      "errored",
+    ]);
+    expect(results[1]?.error?.code).toBe("item_not_found");
+    expect(await savedAs(good)).toHaveLength(1);
+    expect(await savedAs(bad)).toEqual([]);
+    expect(await savedAs(worse)).toEqual([]);
+  });
+
+  it("saves no entry when an entry's edge is refused and atomic is left out", async () => {
+    const parent = await task();
+    const good = `m-${randomUUID()}`;
+    const items = [
+      entry(good, { edges: { "child-of": [parent.id] } }),
+      entry(`m-${randomUUID()}`, { edges: { "child-of": [uuidv7()] } }),
+    ];
+    const error = toolError((await bulk(items)).answer);
+    expect(error).toMatchObject({
+      code: "bulk_atomic_rollback",
+      details: { index: 1, code: "item_not_found" },
+    });
+    expect(await savedAs(good)).toEqual([]);
+    expect(await targetsOf(parent.id, "parent-of")).toEqual([]);
+  });
+
+  it("replaces an item's edges of a type listed and only adds those of a reverse name", async () => {
+    const sourceId = `s-${randomUUID()}`;
+    const mark = `m-${randomUUID()}`;
+    const [oldList, newList, parent, other] = [
+      await save("core.collection", { title: "old" }),
+      await save("core.collection", { title: "new" }),
+      await task(),
+      await task(),
+    ];
+    const [held, added, unwanted] = [await save(), await save(), await save()];
+    const send = (
+      edges: Record<string, string[]>,
+      options: Record<string, unknown> = {},
+    ) =>
+      bulk([entry(mark, { source_id: sourceId, edges })], {
+        mode: "upsert",
+        atomic: false,
+        ...options,
+      });
+
+    const first = await send({
+      "in-collection": [oldList.id],
+      "has-attachment": [held.id],
+    });
+    const id = first.results[0]?.id ?? "";
+    await link(added.id, "attached-to", id);
+
+    const skipped = await send(
+      { "has-attachment": [unwanted.id] },
+      { mode: "create_only" },
+    );
+    expect(skipped.results[0]?.outcome).toBe("skipped");
+    expect(await sourcesOf(id, "attached-to")).toEqual(
+      [held.id, added.id].sort(),
+    );
+
+    const standing = await send({ "has-attachment": [held.id] });
+    expect(standing.results[0]).toMatchObject({
+      outcome: "skipped",
+      reason: "unchanged",
+    });
+
+    const moved = await send({
+      "in-collection": [newList.id],
+      "has-attachment": [unwanted.id],
+      "child-of": [parent.id],
+    });
+    expect(moved.results[0]?.outcome).toBe("updated");
+    expect(await targetsOf(id, "in-collection")).toEqual([newList.id]);
+    expect(await sourcesOf(id, "attached-to")).toEqual(
+      [held.id, added.id, unwanted.id].sort(),
+    );
+
+    const none = await send({ "has-attachment": [], "child-of": [] });
+    expect(none.results[0]?.outcome).toBe("skipped");
+    expect(await sourcesOf(id, "attached-to")).toHaveLength(3);
+
+    const refused = await send({ "child-of": [other.id] });
+    expect(refused.results[0]).toMatchObject({
+      outcome: "errored",
+      error: { code: "edge_constraint_violation" },
+    });
+    expect(await sourcesOf(id, "parent-of")).toEqual([parent.id]);
+  });
+});
+
+describe("marfa_update with a reverse name", () => {
+  it("adds and removes the edge from the item named, naming the step as the call did", async () => {
+    const parent = await task();
+    const note = await save();
+    const ref = { edge_type: "child-of", to_id: parent.id };
+    const added = toolResult(
+      await callTool(mcp, "marfa_update", { ...note, add_edges: [ref] }),
+    );
+    expect(added.applied).toEqual([`add_edge child-of ${parent.id}`]);
+    expect(await sourcesOf(note.id, "parent-of")).toEqual([parent.id]);
+
+    const removed = toolResult(
+      await callTool(mcp, "marfa_update", { ...note, remove_edges: [ref] }),
+    );
+    expect(removed.applied).toEqual([`remove_edge child-of ${parent.id}`]);
+    expect(await sourcesOf(note.id, "parent-of")).toEqual([]);
+
+    const gone = toolError(
+      await callTool(mcp, "marfa_update", { ...note, remove_edges: [ref] }),
+    );
+    expect(gone).toMatchObject({
+      code: "edge_not_found",
+      failed_step: "remove_edge child-of",
+      applied: [],
+    });
+  });
+
+  it("refuses what the credential may not write on the item named", async () => {
+    const parent = await task();
+    const note = await save();
+    const readsParent = await connectScoped(
+      "update-reads-parent",
+      { "core.note": "write", "core.task": "read" },
+      { "parent-of": "write" },
+    );
+    try {
+      const ref = { edge_type: "child-of", to_id: parent.id };
+      expect(
+        toolError(
+          await callTool(readsParent, "marfa_update", {
+            ...note,
+            add_edges: [ref],
+          }),
+        ),
+      ).toMatchObject({
+        code: "type_not_permitted",
+        failed_step: "add_edge child-of",
+      });
+      expect(await sourcesOf(note.id, "parent-of")).toEqual([]);
+
+      await link(parent.id, "parent-of", note.id);
+      expect(
+        toolError(
+          await callTool(readsParent, "marfa_update", {
+            ...note,
+            remove_edges: [ref],
+          }),
+        ).code,
+      ).toBe("type_not_permitted");
+      expect(await sourcesOf(note.id, "parent-of")).toEqual([parent.id]);
+    } finally {
+      await readsParent.close();
+    }
+  });
+});
+
+describe("a reverse name at the item operations", () => {
+  it("is refused by POST /items, POST /items/bulk and PATCH /items/{id}", async () => {
+    const parent = await task();
+    const note = await save();
+    const mark = `m-${randomUUID()}`;
+    const edges = { "child-of": [parent.id] };
+    const posted = await client.createItem({
+      type: "core.note",
+      properties: { body: mark },
+      edges,
+    });
+    expect([posted.status, posted.error?.error.code]).toEqual([
+      404,
+      "edge_type_not_found",
+    ]);
+    const paged = await client.bulkItems({
+      atomic: false,
+      items: [{ type: "core.note", properties: { body: mark }, edges }],
+    });
+    expect(paged.data.results[0]?.error?.code).toBe("edge_type_not_found");
+    const patched = await client.updateItem(note.id, {
+      version: note.version,
+      edges,
+    });
+    expect(patched.error?.error.code).toBe("edge_type_not_found");
+    expect(await savedAs(mark)).toEqual([]);
+    expect(await sourcesOf(note.id, "parent-of")).toEqual([]);
+  });
+});
