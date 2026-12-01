@@ -472,6 +472,37 @@ fn one_thing() -> Offer {
     }
 }
 
+/// An app that asks for a vendor's namespace with nothing kept there yet, and for another app's.
+fn asking_for_vendors() -> Offer {
+    let mut empty = level_row(
+        Reach::Type,
+        "app.acme.*",
+        None,
+        &[
+            (Level::Read, "app.acme.*:read"),
+            (Level::Write, "app.acme.*:write"),
+        ],
+        Level::None,
+    );
+    empty.nothing_there = true;
+    Offer {
+        data: vec![
+            empty,
+            level_row(
+                Reach::Type,
+                "app.*",
+                None,
+                &[(Level::Read, "app.*:read"), (Level::Write, "app.*:write")],
+                Level::None,
+            ),
+        ],
+        profile: Vec::new(),
+        admin: None,
+        mechanisms: Vec::new(),
+        ..offer()
+    }
+}
+
 /// A web app that asks for links and the owner's email.
 fn only_some_things() -> Offer {
     Offer {
@@ -1301,6 +1332,12 @@ fn states() -> Vec<State> {
             "allow-one-thing",
             "An app asking for one thing",
             consent_page(one_thing()),
+        ),
+        State::new(
+            None,
+            "allow-vendors",
+            "An app asking for a vendor with nothing kept yet, and for other apps' data",
+            consent_page(asking_for_vendors()),
         ),
         State::new(
             None,
