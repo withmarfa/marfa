@@ -44,7 +44,8 @@ impl Said {
                     "No backups are kept: this server has nowhere to put them. Sign in with \
                      `marfa login --fresh-sign-in`, then run \
                      `marfa config set backup_path <folder>`, naming {folder}. For an object \
-                     store, set object_store_bucket the same way, then its access key and secret. \
+                     store, set object_store_bucket the same way, with object_store_endpoint for \
+                     a store other than Amazon S3, and set object_store_secret_access_key last. \
                      `marfa docs run/back-up-and-restore` has the steps."
                 ))
             }
