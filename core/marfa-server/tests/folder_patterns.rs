@@ -149,8 +149,7 @@ async fn a_refused_list_is_answered_while_the_writer_is_busy() {
     busy.await.unwrap().unwrap();
 }
 
-/// The CPU time this thread has used, which a busy machine or a slow disk adds nothing to,
-/// as they do to elapsed time.
+/// This thread's CPU time, which, unlike elapsed time, does not count waiting.
 fn thread_cpu() -> Duration {
     let mut used = libc::timespec {
         tv_sec: 0,
@@ -165,7 +164,7 @@ fn thread_cpu() -> Duration {
     )
 }
 
-/// The most CPU the writer has spent between two of its jobs since the last look.
+/// The most CPU the writer has spent on one job since the last look.
 struct WriterCost(Arc<Mutex<Duration>>);
 
 impl WriterCost {
@@ -198,8 +197,7 @@ async fn a_folder_write_with_lists_at_the_bound_does_not_hold_up_another_write()
     let lists = heaviest();
     let writer = WriterCost::watch(&instance.app).await;
 
-    // What the writer would be held for if it compiled the lists, which also shows the measure
-    // sees it.
+    // What compiling in the writer would cost it, which also shows the measure sees it.
     let mut compiling = Duration::MAX;
     for _ in 0..3 {
         writer.take(&instance.app).await;

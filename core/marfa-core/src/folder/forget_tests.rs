@@ -38,8 +38,7 @@ fn remembers(folder: &Folder, dirs: &[&Path]) {
 #[cfg(debug_assertions)]
 const AT_THE_WATCH: &str = "folder-handover-wait";
 
-/// Makes `change` on a thread of its own once a forget has stopped at `point`, then lets
-/// the forget go on, so the change never lands before the forget is waiting.
+/// Makes `change` once a forget has stopped at `point`, then lets the forget go on.
 #[cfg(debug_assertions)]
 fn once_waiting_at(
     point: String,
@@ -1030,14 +1029,6 @@ fn a_store_moved_out_of_its_state_directory_while_the_forget_waits_is_left_as_it
     ]);
     let shown = Folder::remembering(other.path()).unwrap();
     drop(a);
-    let lock = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(registry.path().with_extension("lock"))
-        .unwrap();
-    lock.lock().unwrap();
     let state = from.path().join(STATE_DIR);
     let park = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let (state_at, park_at) = (state.clone(), park.path().to_path_buf());
@@ -1048,7 +1039,6 @@ fn a_store_moved_out_of_its_state_directory_while_the_forget_waits_is_left_as_it
                 std::fs::rename(state_at.join(name), park_at.join(name)).unwrap();
             }
         }
-        drop(lock);
     });
     let forgotten = Folder::forget_remembered(&shown).unwrap();
     mover.join().unwrap();

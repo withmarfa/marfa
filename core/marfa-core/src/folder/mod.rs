@@ -4025,8 +4025,7 @@ mod tests {
         }
     }
 
-    /// Until dropped, the folders this thread's fixtures open commit without waiting for
-    /// the disk, so only for a test that asserts nothing about what survives a stop.
+    /// This thread's fixtures skip disk syncs until dropped: not for a test of what a stop keeps.
     pub(super) fn unsynced_fixtures() -> Unsynced {
         UNSYNCED.set(true);
         Unsynced(())
