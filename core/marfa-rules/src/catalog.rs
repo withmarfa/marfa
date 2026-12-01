@@ -185,7 +185,7 @@ pub struct ItemType {
     /// The plugin that installed the type; `None` for any other origin.
     pub plugin: Option<TypePlugin>,
     /// Whether a person can create items of the type, as the listing says. `true` where a
-    /// catalog says nothing, and never for a `system.*` type.
+    /// catalog says nothing, and never for a hidden type (`system.*` and `app.*`).
     pub creatable: bool,
 }
 
@@ -318,6 +318,8 @@ pub fn declaration(
     }
     refuse_declared_provenance(id, row)?;
     let mut row = row.clone();
+    // Only a server's listing says what a person can create.
+    row.remove("creatable");
     match row.get("fields") {
         None => {
             row.insert("fields".into(), Value::Object(Map::new()));
@@ -843,7 +845,7 @@ pub fn resolve_item_type(
             .map(|days| days as i64),
         origin,
         plugin,
-        creatable: !crate::folder::is_system(id)
+        creatable: !crate::folder::is_hidden(id)
             && own.get("creatable").and_then(Value::as_bool) != Some(false),
     }))
 }

@@ -531,8 +531,9 @@ pub struct ItemType {
     pub origin: TypeOrigin,
     /// The plugin that installed the type, absent for any other origin.
     pub plugin: Option<TypePlugin>,
-    /// Whether a person can create items of the type. `false` for a `system.*` type and for one
-    /// connectors hold read only; it says nothing of what this credential may write.
+    /// Whether a person can create items of the type. `false` for a `system.*` or `app.*` type and
+    /// for one connectors hold read only; it restricts no write and says nothing of what this
+    /// credential may write.
     pub creatable: bool,
 }
 

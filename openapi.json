@@ -109,7 +109,7 @@
           },
           "count": {
             "type": "integer",
-            "description": "How many edges of the type you can read. Only with `include=counts`, only for an edge type you can read, and only if your type permissions reach a type."
+            "description": "How many edges of the type you can read. Only with `include=counts`, only for an edge type you can read, and only if your type permissions or mapping reach a type."
           }
         },
         "required": [
@@ -4803,7 +4803,7 @@
               },
               "creatable": {
                 "type": "boolean",
-                "description": "`true` if a person can create items of the type: `false` for a `system.*` type, and for a type connectors hold read only. It says nothing of what your permissions let you write."
+                "description": "`true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write."
               }
             },
             "required": [
@@ -5198,7 +5198,7 @@
               },
               "creatable": {
                 "type": "boolean",
-                "description": "`true` if a person can create items of the type: `false` for a `system.*` type, and for a type connectors hold read only. It says nothing of what your permissions let you write."
+                "description": "`true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write."
               }
             },
             "required": [
@@ -5489,7 +5489,7 @@
           },
           "creatable": {
             "type": "boolean",
-            "description": "Taken so you can send a type back as you read it. Marfa works `creatable` out itself and stores nothing you send."
+            "description": "Taken so you can send a type back as you read it. Marfa works `creatable` out itself and reads the definition as if you sent none."
           }
         },
         "required": [
@@ -6404,7 +6404,8 @@
           "edge_types": [
             {
               "id": "references",
-              "access": "write"
+              "access": "write",
+              "count": 12
             }
           ],
           "tags": [
@@ -6499,12 +6500,13 @@
           },
           "count": {
             "type": "integer",
-            "description": "How many edges of the type you can read. Absent if your type permissions reach no type."
+            "description": "How many edges of the type you can read."
           }
         },
         "required": [
           "id",
-          "access"
+          "access",
+          "count"
         ],
         "description": "An edge type your edge permissions cover, and at which level."
       },
@@ -74690,11 +74692,13 @@
                     {
                       "id": "about",
                       "description": "Says that an item is about another item, such as a note about a book.",
-                      "access": "write"
+                      "access": "write",
+                      "count": 3
                     },
                     {
                       "id": "acme.deal-contact",
-                      "access": "write"
+                      "access": "write",
+                      "count": 0
                     }
                   ],
                   "tags": [

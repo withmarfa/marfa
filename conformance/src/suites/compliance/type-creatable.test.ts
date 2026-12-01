@@ -148,6 +148,92 @@ describe("creatable", () => {
     expect(await creatable(type)).toBe(false);
   });
 
+  it("answers false for a one-way type beside a key that writes it by * alone, unless that key lists it, and true beside one that names it", async () => {
+    const type = await registered();
+    const oneWay = await connector([type]);
+    const every = await connector(["*"]);
+    await declare(oneWay.client, [type]);
+    await declare(every.client, []);
+    expect(await creatable(type)).toBe(false);
+
+    // The witness: the same second registration, writing the type by name.
+    for (const named of [type, "user.*"]) {
+      const narrowed = await local(server).updateKey(every.id, {
+        type_permissions: { "*": "write", [named]: "write" },
+      });
+      expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+      expect(await creatable(type), named).toBe(true);
+    }
+
+    const widened = await local(server).updateKey(every.id, {
+      type_permissions: { "*": "write" },
+    });
+    expect(widened.status, JSON.stringify(widened.error)).toBe(200);
+    const revoked = await local(server).revokeKey(oneWay.id);
+    expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
+    // Nobody names the type now, and `*` alone lists nothing.
+    expect(await creatable(type)).toBe(true);
+    await declare(every.client, [type]);
+    expect(await creatable(type)).toBe(false);
+    const gone = await local(server).revokeKey(every.id);
+    expect(gone.status, JSON.stringify(gone.error)).toBe(200);
+  });
+
+  it("answers false for every app.* type, with no connector near it", async () => {
+    const part = fresh();
+    const id = `app.creatable${part}.state`;
+    const made = await owner.registerType({
+      id,
+      creatable: true,
+      fields: { title: { type: "string" } },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    expect(made.data.creatable).toBe(false);
+    expect(await creatable(id)).toBe(false);
+    // The witness: the same definition outside `app.`.
+    expect(await creatable(await registered())).toBe(true);
+  });
+
+  it("takes an item of a type that is not creatable from a key that may write it", async () => {
+    const oneWay = await registered();
+    const hidden = `app.creatable${fresh()}.state`;
+    const made = await owner.registerType({
+      id: hidden,
+      fields: { title: { type: "string" } },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const key = await connector([oneWay]);
+    await declare(key.client, [oneWay]);
+    for (const type of [oneWay, hidden]) {
+      expect(await creatable(type), type).toBe(false);
+      const written = await owner.createItem({
+        type,
+        properties: { title: "made by a person" },
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(201);
+    }
+  });
+
+  it("normalizes a type written back with its creatable as one without, and still refuses a key no type has", async () => {
+    const id = await registered();
+    const normalize = (more: Record<string, unknown>) =>
+      owner.rawRequest("/types/normalize", {
+        method: "POST",
+        body: { id, fields: { title: { type: "string" } }, ...more },
+      });
+    const without = await normalize({});
+    expect(without.status, JSON.stringify(without.error)).toBe(200);
+    await expectMatchesSchema("POST", "/types/normalize", 200, without.data);
+    for (const creatable of [true, false]) {
+      const answered = await normalize({ creatable });
+      expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+      expect(answered.data).toEqual(without.data);
+    }
+    const refused = await normalize({ createable: true });
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("invalid_schema");
+  });
+
   it("answers true once the only registration's key has expired", async () => {
     const type = await registered();
     const expiring = await connector([type], {

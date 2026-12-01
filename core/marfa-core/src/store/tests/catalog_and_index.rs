@@ -467,6 +467,23 @@ fn a_replacement_says_whether_nothing_only_unindexed_members_or_more_changed() {
 }
 
 #[test]
+fn a_stored_declaration_that_names_creatable_does_not_decide_it() {
+    let local = crate::store::open_in_memory().unwrap();
+    declare_type(
+        &local,
+        "acme.stored",
+        r#"{"id":"acme.stored","fields":{},"creatable":false}"#,
+    )
+    .unwrap();
+    hold_local_catalog(&local).unwrap();
+    assert!(
+        crate::catalog::item_type(&local, "acme.stored")
+            .unwrap()
+            .creatable
+    );
+}
+
+#[test]
 fn the_index_holds_tags_in_byte_order_whatever_order_they_were_written_in() {
     let conn = conn();
     let note = note("n1", "Hello", "world", "2026-01-01T00:00:00Z");

@@ -232,6 +232,17 @@ describe("a copy no server has been named for", () => {
     ).toMatchObject({ origin: "registered", plugin: null });
   });
 
+  it("reads a declared app type as not creatable whatever the declaration says, and keeps no creatable of it", async () => {
+    const device = await offline("save-declared-creatable");
+    value(await device.declareTypes([{ ...RECIPE, creatable: true }]));
+    expect(value(await device.itemType(RECIPE.id)).creatable).toBe(false);
+    // The witness: a type the same copy answers as creatable.
+    expect(value(await device.itemType("core.note")).creatable).toBe(true);
+    const held = value(await device.declaredTypes());
+    expect(held.map((type) => type.id)).toEqual([RECIPE.id]);
+    expect(held[0]).not.toHaveProperty("creatable");
+  });
+
   it("holds the app's latest declarations alone", async () => {
     const device = await offline("save-declared-set");
     value(await device.declareTypes([RECIPE]));

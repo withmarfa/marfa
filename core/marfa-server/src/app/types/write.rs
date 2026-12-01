@@ -11,8 +11,8 @@ use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
 use super::{
-    chain_refusal, check_id, completed, invalid_id, missing_field, presented, require_reach,
-    revision_of, schema_refusal,
+    CREATABLE, chain_refusal, check_id, completed, invalid_id, missing_field, presented,
+    require_reach, revision_of, schema_refusal,
 };
 use crate::app::App;
 use crate::app::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
@@ -23,9 +23,6 @@ use crate::app::oauth::scope::Registries;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::tables;
 use crate::app::unit::Unit;
-
-/// Answered by every read of a type and never stored, so a write that names it drops it.
-const CREATABLE: &str = "creatable";
 
 pub(super) fn not_found(id: &str) -> Refusal {
     Refusal::new(Code::TypeNotFound, format!("Type \"{id}\" not found"))

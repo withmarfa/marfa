@@ -90,7 +90,8 @@ impl Core {
     }
 
     /// The types the app declared, by id, with the empty `fields` and the
-    /// `version` a registration needs filled in where the app left them out.
+    /// `version` a registration needs filled in where the app left them out,
+    /// and without `creatable`, which only a server says.
     pub fn declared_types(&self) -> Result<Vec<Value>> {
         let conn = self.conn()?;
         store::declared_type_rows(&conn)?

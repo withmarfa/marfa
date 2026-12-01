@@ -3,7 +3,9 @@ use marfa_rules::schema::{
 };
 use serde_json::{Value, json};
 
-use super::{chain_refusal, check_id, completed, presented, schema_refusal, unreadable_refusal};
+use super::{
+    CREATABLE, chain_refusal, check_id, completed, presented, schema_refusal, unreadable_refusal,
+};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::catalog::{self, Catalog, Snapshot, provenance_json};
@@ -96,7 +98,8 @@ pub async fn get(app: &App, id: String) -> Result<Value> {
         .await
 }
 
-pub async fn normalize(app: &App, body: Obj) -> Result<Value> {
+pub async fn normalize(app: &App, mut body: Obj) -> Result<Value> {
+    body.remove(CREATABLE);
     if let Some(id) = body.get("id").and_then(Value::as_str) {
         check_id(id, "id")?;
     }

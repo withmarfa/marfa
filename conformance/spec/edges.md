@@ -292,11 +292,11 @@ If `GET /edges` carries no credential, then the server MUST answer `401`.
 
 ### `edges/list-no-type`
 
-If a credential whose type map reaches no type sends `GET /edges`, `GET /edges/{id}`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs` or `POST /edges/bulk`, then the server MUST answer `403 type_not_permitted`, whether or not the id names an edge or an item, and on an empty page of `POST /edges/bulk` too.
+If a credential whose type map and mapping reach no type sends `GET /edges`, `GET /edges/{id}`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs` or `POST /edges/bulk`, then the server MUST answer `403 type_not_permitted`, whether or not the id names an edge or an item, and on an empty page of `POST /edges/bulk` too.
 
 **Reason:** a credential that reaches no type is not one with nothing to see, and an empty `200` would say the wrong one of the two (`keys-and-oauth/permissions-no-content`).
 
-**Tests:** `compliance/key-management.test.ts › management permissions do not grant content access`, `compliance/unreadable-items.test.ts › a key reaching no type is refused a single item, whatever the id names`.
+**Tests:** `compliance/key-management.test.ts › management permissions do not grant content access`, `compliance/unreadable-items.test.ts › a key reaching no type is refused a single item, whatever the id names`, `compliance/edge-type-counts.test.ts › lists and counts the edges of its own items with an empty type map`.
 
 ### `edges/list-bin`
 
@@ -1570,11 +1570,11 @@ When a credential sends `GET /edge-types`, the server MUST answer `data` with th
 
 ### `edges/types-counts`
 
-When a credential whose type map reaches a type sends `GET /edge-types?include=counts`, the server MUST give each edge type the credential's edge map lets it read a `count` equal to the number of edges that paging `GET /edges?edge_type=<id>` to its end, with no other filter, answers the credential at the same moment.
+When a credential whose type map or mapping reaches a type sends `GET /edge-types?include=counts`, the server MUST give each edge type the credential's edge map lets it read a `count` equal to the number of edges that paging `GET /edges?edge_type=<id>` to its end, with no other filter, answers the credential at the same moment.
 
 **Reason:** an app shows how much each edge type is used without paging every edge. The count follows the listing, so it takes in the edges of items in the bin (`edges/list-bin`) and leaves out an edge whose from item the credential cannot read.
 
-**Tests:** `compliance/edge-type-counts.test.ts › counts for each edge type the edges a full paging of the listing answers the same credential, the bin's included`.
+**Tests:** `compliance/edge-type-counts.test.ts › counts for each edge type the edges a full paging of the listing answers the same credential, the bin's included`, `compliance/edge-type-counts.test.ts › lists and counts the edges of its own items with an empty type map`.
 
 ### `edges/types-counts-unreadable`
 
@@ -1584,7 +1584,7 @@ When a credential sends `GET /edge-types?include=counts`, the server MUST NOT gi
 
 ### `edges/types-counts-no-type`
 
-If a credential whose type map reaches no type sends `GET /edge-types?include=counts`, then the server MUST answer the list with no `count`.
+If a credential whose type map and mapping reach no type sends `GET /edge-types?include=counts`, then the server MUST answer the list with no `count`.
 
 **Reason:** its edge listing is refused (`edges/list-no-type`), so there is no number to give, while the registry stays open to it (`types/registry-open`).
 

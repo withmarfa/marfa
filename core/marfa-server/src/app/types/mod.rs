@@ -23,6 +23,9 @@ use super::catalog::{Catalog, Provenance, provenance_json};
 use super::connectors::ReadOnly;
 use super::refusal::{Code, Refusal, Result};
 
+/// Answered by every read of a type and never stored, so a body that names it drops it.
+const CREATABLE: &str = "creatable";
+
 pub(super) fn issues_json(issues: &[Issue]) -> Vec<Value> {
     issues.iter().map(Issue::to_json).collect()
 }
@@ -172,7 +175,7 @@ pub(crate) fn revision_of(
 /// whether it is `creatable`, which no `revision` covers, and its `revision`.
 fn completed(mut answer: Value, catalog: &Catalog, read_only: &ReadOnly, id: &str) -> Value {
     if let Value::Object(members) = &mut answer {
-        members.insert("creatable".into(), read_only.creatable(id).into());
+        members.insert(CREATABLE.into(), read_only.creatable(id).into());
         if let Some(revision) = revision_of(&catalog.types, id, catalog.provenance.get(id)) {
             members.insert("revision".into(), Value::String(revision));
         }

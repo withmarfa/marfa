@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use arc_swap::ArcSwap;
 use rusqlite::{OptionalExtension, Transaction};
@@ -11,6 +11,24 @@ use crate::app::clock::Stamp;
 use crate::app::keys;
 use crate::app::mapping;
 use crate::app::refusal::{Refusal, Result};
+
+const UNREAD_KEY: &str = "A connector's key has a stored value that does not read";
+
+static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Logs once per key, however often the registry is read again.
+fn report_unread(key_id: &str) {
+    let first = REPORTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key_id.to_string());
+    if first {
+        tracing::error!(
+            key_id,
+            "{UNREAD_KEY}, so it counts toward no type's creatable and reads of its sources' items are refused"
+        );
+    }
+}
 
 #[derive(Clone, Copy)]
 enum End {
@@ -55,6 +73,7 @@ impl Registry {
                 Ok(Some(key)) => key,
                 Ok(None) => continue,
                 Err(refused) if refused.unread => {
+                    report_unread(&key_id);
                     for source in keys::reach_of_unrevoked(tx, &key_id)? {
                         holdings.entry(source).or_default().push(Holding {
                             end: End::Unread,
@@ -77,7 +96,13 @@ impl Registry {
                 .collect();
             let end = match key.expires_at.as_deref() {
                 None => End::Never,
-                Some(at) => Stamp::parsed(at).map_or(End::Unread, |at| End::At(at.ms())),
+                Some(at) => match Stamp::parsed(at) {
+                    Some(at) => End::At(at.ms()),
+                    None => {
+                        report_unread(&key_id);
+                        End::Unread
+                    }
+                },
             };
             registrations.push(Registration {
                 end,
@@ -130,27 +155,31 @@ pub struct ReadOnly {
 }
 
 impl ReadOnly {
-    /// A key whose row or end does not read signs nothing in, so it counts as no registration.
+    /// A bare `*` names no type, so it carries none back; a key that does not read signs nothing in.
     pub fn creatable(&self, type_id: &str) -> bool {
-        if marfa_rules::folder::is_system(type_id) {
+        if marfa_rules::folder::is_hidden(type_id) {
             return false;
         }
         if Catalog::ships(type_id) {
             return true;
         }
-        let mut writers = self
-            .registry
-            .registrations
-            .iter()
-            .filter(|registration| match registration.end {
+        let mut held = false;
+        for registration in &self.registry.registrations {
+            let live = match registration.end {
                 End::Never => true,
                 End::At(until) => until > self.now,
                 End::Unread => false,
-            })
-            .filter(|registration| Axis::Type.level(&registration.map, type_id) == Level::Write)
-            .peekable();
-        writers.peek().is_none()
-            || writers.any(|registration| !registration.declared.contains(type_id))
+            };
+            if !live || Axis::Type.level(&registration.map, type_id) != Level::Write {
+                continue;
+            }
+            if registration.declared.contains(type_id) {
+                held = true;
+            } else if registration.map.writes_by_name(type_id) {
+                return true;
+            }
+        }
+        !held
     }
 
     /// Refuses only a source a key reaches whose stored row does not read.
@@ -272,6 +301,48 @@ mod tests {
         };
         assert!(!writing(End::Never).creatable("rss.entry"));
         assert!(writing(End::Unread).creatable("rss.entry"));
+    }
+
+    #[test]
+    fn a_key_row_that_does_not_read_is_reported_once_and_leaves_its_type_creatable() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO api_keys (id, hash, label, source, permissions, type_permissions, \
+             edge_permissions, extension_permissions, metadata_permissions, \
+             profile_permissions, created_at) VALUES ('damaged', 'h', 'feeds', 'feeds', '[]', \
+             '{\"user.entry\":\"write\"}', '{}', '{}', '{}', '{}', '2026-01-01T00:00:00.000Z');
+             INSERT INTO connectors (id, key_id, source, name, read_only_types, registered_at, \
+             updated_at) VALUES ('c', 'damaged', 'feeds', 'feeds', '[\"user.entry\"]', \
+             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+        let capture = crate::log::Capture::start();
+        let mut creatable = || {
+            let tx = db.transaction().unwrap();
+            ReadOnly {
+                registry: Arc::new(Registry::load(&tx, 1).unwrap()),
+                now: NOW,
+            }
+            .creatable("user.entry")
+        };
+        // Witness: the row reads, and its registration holds the type.
+        assert!(!creatable());
+        db.execute("UPDATE api_keys SET expires_at = 'soon'", [])
+            .unwrap();
+        let mut creatable = || {
+            let tx = db.transaction().unwrap();
+            ReadOnly {
+                registry: Arc::new(Registry::load(&tx, 2).unwrap()),
+                now: NOW,
+            }
+            .creatable("user.entry")
+        };
+        assert!(creatable());
+        assert!(creatable());
+        let log = capture.log();
+        assert_eq!(log.matches(UNREAD_KEY).count(), 1, "{log}");
+        assert!(log.contains("damaged"), "{log}");
     }
 
     #[test]

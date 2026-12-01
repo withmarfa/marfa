@@ -216,7 +216,7 @@ export function wireType(
       default: "last_writer_wins",
     },
     own_roles: [],
-    creatable: options.creatable ?? !id.startsWith("system."),
+    creatable: options.creatable ?? !/^(system|app)\./.test(id),
     provenance:
       options.provenance ??
       (shipped

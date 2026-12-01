@@ -613,13 +613,14 @@ describe("The type catalog a working copy holds", () => {
     harness = await startHarness("catalog-creatable");
     const { server, device } = harness;
     let creatable = false;
-    // A catalog that says nothing, and a system type a catalog calls creatable.
+    // A catalog that says nothing, and hidden types a catalog calls creatable.
     const { creatable: _silent, ...silent } = wireType("acme.silent");
     const types = () =>
       typeCatalog([
         wireType("acme.fed", { creatable }),
         silent,
         wireType("system.odd", { creatable: true }),
+        wireType("app.odd.state", { creatable: true }),
       ]);
     scriptHydration(server, {
       head: "1",
@@ -635,6 +636,7 @@ describe("The type catalog a working copy holds", () => {
     expect(await read("acme.fed")).toBe(false);
     expect(await read("acme.silent")).toBe(true);
     expect(await read("system.odd")).toBe(false);
+    expect(await read("app.odd.state")).toBe(false);
 
     const held = value(await device.status(), "the state report");
     creatable = true;

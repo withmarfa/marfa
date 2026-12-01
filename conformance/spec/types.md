@@ -598,13 +598,13 @@ When a credential reads a type through `GET /types/{id}` or `GET /types`, or a w
 
 **Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers creatable on a registration and a replacement, and takes a type written back with it, storing none of it`.
 
-### `types/creatable-system`
+### `types/creatable-hidden`
 
-The server MUST answer `creatable` `false` for every `system.*` type.
+The server MUST answer `creatable` `false` for every `system.*` and `app.*` type.
 
-**Reason:** no item operation writes one (`items/system-types`).
+**Reason:** both are hidden from ordinary listings: no item operation writes a `system.*` type (`items/system-types`), and an `app.*` type is an app's own machinery, which a person does not create.
 
-**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`.
+**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers false for every app.* type, with no connector near it`.
 
 ### `types/creatable-shipped`
 
@@ -616,27 +616,27 @@ The server MUST answer `creatable` `true` for every type Marfa ships outside the
 
 ### `types/creatable-read-only`
 
-While at least one live connector registration has a key whose type map grants `write` on a type Marfa does not ship, and every such registration lists the type in `read_only_types`, the server MUST answer `creatable` `false` for it.
+While at least one live connector registration whose key's type map grants `write` on a type Marfa does not ship, other than an `app.*` type, lists it in `read_only_types`, and every live connector registration whose key's type map grants `write` on it by an entry other than a bare `*` lists it too, the server MUST answer `creatable` `false` for it.
 
 **Reason:** no connector takes what a person creates there to the service the type's items come from.
 
-**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers true while a registration that writes the type carries it back, and false again once that key no longer writes it`, `compliance/type-creatable.test.ts › answers true when the only registration that lists a type has a key that may not write it`.
+**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers true while a registration that writes the type carries it back, and false again once that key no longer writes it`, `compliance/type-creatable.test.ts › answers true when the only registration that lists a type has a key that may not write it`, `compliance/type-creatable.test.ts › answers false for a one-way type beside a key that writes it by * alone, unless that key lists it, and true beside one that names it`.
 
 ### `types/creatable-no-writer`
 
-While no live connector registration has a key whose type map grants `write` on a type Marfa does not ship, the server MUST answer `creatable` `true` for it.
+While no live connector registration whose key's type map grants `write` on a type Marfa does not ship, other than an `app.*` type, either lists it in `read_only_types` or has that `write` by an entry other than a bare `*`, the server MUST answer `creatable` `true` for it.
 
-**Reason:** a type a connector reaches only through its plugin's mapping (`items/read-only-mapped`) is the owner's own, which a one-way mapping must not close to them.
+**Reason:** a type a connector reaches only through its plugin's mapping (`items/read-only-mapped`) is the owner's own, which a one-way mapping must not close to them, and a key that writes every type by `*` says nothing of any one of them.
 
-**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers true when the only registration that lists a type has a key that may not write it`, `compliance/type-creatable.test.ts › answers true once the only registration's key has expired`, `compliance/type-creatable.test.ts › answers true for a type a connector reaches only through its plugin's mapping`.
+**Tests:** `compliance/type-creatable.test.ts › answers false for a type only read-only connectors write, to every credential, and true again once the declaration or the key goes`, `compliance/type-creatable.test.ts › answers true when the only registration that lists a type has a key that may not write it`, `compliance/type-creatable.test.ts › answers true once the only registration's key has expired`, `compliance/type-creatable.test.ts › answers true for a type a connector reaches only through its plugin's mapping`, `compliance/type-creatable.test.ts › answers false for a one-way type beside a key that writes it by * alone, unless that key lists it, and true beside one that names it`.
 
 ### `types/creatable-carried-back`
 
-While a live connector registration whose key's type map grants `write` on a type Marfa does not ship does not list it in `read_only_types`, the server MUST answer `creatable` `true` for it.
+While a live connector registration whose key's type map grants `write` on a type Marfa does not ship, other than an `app.*` type, by an entry other than a bare `*` does not list it in `read_only_types`, the server MUST answer `creatable` `true` for it.
 
-**Reason:** a connector that carries a type back takes what a person creates there.
+**Reason:** a connector whose key names the type and does not hold it read only takes what a person creates there. A key that writes it by a bare `*` alone writes every type, so one such registration must not open every one-way type.
 
-**Tests:** `compliance/type-creatable.test.ts › answers true while a registration that writes the type carries it back, and false again once that key no longer writes it`.
+**Tests:** `compliance/type-creatable.test.ts › answers true while a registration that writes the type carries it back, and false again once that key no longer writes it`, `compliance/type-creatable.test.ts › answers false for a one-way type beside a key that writes it by * alone, unless that key lists it, and true beside one that names it`.
 
 ### `types/creatable-current`
 
@@ -662,11 +662,19 @@ When only a type's `creatable` changes, the server MUST NOT change the type's `r
 
 ### `types/creatable-write-back`
 
-If `POST /types` or `PUT /types/{id}` names `creatable`, then the server MUST judge and store the definition as if the body carried none.
+If `POST /types`, `PUT /types/{id}` or `POST /types/normalize` names `creatable`, then the server MUST read the definition as if the body carried none.
 
-**Reason:** a client writes back a type as it read it.
+**Reason:** a client sends back a type as it read it, and a device compares what an app declares with what the instance holds (`device/declared-type-replaced`).
 
-**Tests:** `compliance/type-creatable.test.ts › answers creatable on a registration and a replacement, and takes a type written back with it, storing none of it`.
+**Tests:** `compliance/type-creatable.test.ts › answers creatable on a registration and a replacement, and takes a type written back with it, storing none of it`, `compliance/type-creatable.test.ts › normalizes a type written back with its creatable as one without, and still refuses a key no type has`.
+
+### `types/creatable-advisory`
+
+The server MUST NOT refuse a write of an item for its type's `creatable`.
+
+**Reason:** `creatable` says what a New menu offers. What a key may write is decided by its permissions, and a connector, an app or a script writes types a person does not create.
+
+**Tests:** `compliance/type-creatable.test.ts › takes an item of a type that is not creatable from a key that may write it`.
 
 ## Inheritance
 
@@ -836,11 +844,11 @@ Where a type names `enum_values` on a field whose `type` is neither `enum` nor a
 
 ### `types/unknown-key`
 
-If `POST /types` or `PUT /types/{id}` names a key the type schema does not define, at the top level (where both take the `creatable` a read of the type answers, and `PUT /types/{id}` also takes its `provenance`, `ancestor_guidance` and `revision`), in a field definition (which takes only `type`, `label`, `description`, `required`, `enum_values`, `status_values`, `items_type`, `items_fields`, `format`, `searchable`, `max_length`, `max_items`, `minimum` and `maximum`), in a member of `items_fields` (which takes only `type`, `label`, `description`, `required`, `enum_values`, `format`, `max_length`, `minimum` and `maximum`), or in `display_hints`, `version_policy`, `merge_policy` or `retention_policy`, then the server MUST answer `400 invalid_schema` with `details.errors` naming the path of each such key.
+If `POST /types`, `PUT /types/{id}` or `POST /types/normalize` names a key the type schema does not define, at the top level (where all three take the `creatable` a read of the type answers, and `PUT /types/{id}` also takes its `provenance`, `ancestor_guidance` and `revision`), in a field definition (which takes only `type`, `label`, `description`, `required`, `enum_values`, `status_values`, `items_type`, `items_fields`, `format`, `searchable`, `max_length`, `max_items`, `minimum` and `maximum`), in a member of `items_fields` (which takes only `type`, `label`, `description`, `required`, `enum_values`, `format`, `max_length`, `minimum` and `maximum`), or in `display_hints`, `version_policy`, `merge_policy` or `retention_policy`, then the server MUST answer `400 invalid_schema` with `details.errors` naming the path of each such key.
 
 **Reason:** a key the server ignored would let a misspelled rule, or an `exclusiveMinimum` on an `integer` field, register as though it held, and the type would then accept what its author meant it to refuse.
 
-**Tests:** `compliance/types.test.ts › refuses a key the type schema does not define, at the top level, in a field and in a block, naming each path`, `› refuses a key the type schema does not define on a replacement, and keeps the type as it was`.
+**Tests:** `compliance/types.test.ts › refuses a key the type schema does not define, at the top level, in a field and in a block, naming each path`, `› refuses a key the type schema does not define on a replacement, and keeps the type as it was`, `compliance/type-creatable.test.ts › normalizes a type written back with its creatable as one without, and still refuses a key no type has`.
 
 ### `types/compatible-with-removed`
 

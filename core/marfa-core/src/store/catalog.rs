@@ -131,6 +131,8 @@ fn local_catalog(conn: &Connection) -> Result<(Vec<WireType>, Vec<Value>), CoreE
         )?;
         // The server records an app's declaration as a registered type.
         if let Value::Object(row) = &mut declared {
+            // A copy's store may hold a declaration that names it.
+            row.remove("creatable");
             row.insert(
                 "provenance".into(),
                 serde_json::json!({ "origin": "registered", "plugin": null }),
