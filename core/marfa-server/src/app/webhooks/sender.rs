@@ -1,4 +1,4 @@
-//! Wakes on commits, clock changes and delivery deadlines.
+//! Wakes on other writers' commits, clock changes, delivery deadlines and its own retries.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +33,8 @@ const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 /// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
+/// The wait before the first retry of a failed read or write; each failure after it doubles the wait, to `HELD_BACK`.
+const FIRST_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub struct Webhooks {
@@ -109,6 +111,18 @@ struct Sender {
     /// The count of lookup slots given back that every waiting delivery has been checked against.
     seen_released: u64,
     reported: Option<(Gap, Option<i64>)>,
+    /// Passes and reads in a row that ended in a failure.
+    failures: u32,
+    /// When to try again if nothing else wakes the sender first.
+    retry: Option<Instant>,
+}
+
+/// What a round of scheduling passes came to.
+#[derive(Default)]
+struct Scheduled {
+    /// The commits its own writes added to the count.
+    commits: u64,
+    failed: bool,
 }
 
 impl Sender {
@@ -124,6 +138,8 @@ impl Sender {
             released: outbound::deliveries_released(),
             seen_released: 0,
             reported: None,
+            failures: 0,
+            retry: None,
         }
     }
 
@@ -134,25 +150,29 @@ impl Sender {
     async fn run(mut self) {
         let mut moves = self.app.clock.moves();
         while !self.stopping() {
-            self.commits.borrow_and_update();
             moves.borrow_and_update();
             tokio::select! {
                 biased;
                 () = stopped(&mut self.stopping) => break,
                 () = self.app.faults.hold(HOLD_WEBHOOK_SCHEDULE, None) => {}
             }
-            self.schedule().await;
+            // What is counted by now, the reads below see.
+            let seen = *self.commits.borrow_and_update();
+            let scheduled = self.schedule().await;
             if self.stopping() {
                 break;
             }
-            let next = self.fill().await;
-            let rest = self.rest(next);
+            let filled = self.fill().await;
+            self.pace(scheduled.failed || filled.is_err());
+            let rest = self.rest(filled.unwrap_or_default());
+            // A count past this holds a commit that is not the sender's own.
+            let own = seen.saturating_add(scheduled.commits);
             tokio::select! {
                 () = stopped(&mut self.stopping) => break,
                 Some(joined) = self.flying.join_next_with_id(), if !self.flying.is_empty() => {
                     self.landed(joined);
                 }
-                changed = self.commits.changed() => if changed.is_err() { break },
+                open = counted_past(&mut self.commits, own) => if !open { break },
                 changed = moves.changed() => if changed.is_err() { break },
                 () = given_back(&mut self.released, self.seen_released), if self.deferred.any_waiting() => {
                     self.seen_released = *self.released.borrow();
@@ -165,7 +185,8 @@ impl Sender {
     }
 
     /// Queues what the log holds past the sender's place, a page a write.
-    async fn schedule(&mut self) {
+    async fn schedule(&mut self) -> Scheduled {
+        let mut scheduled = Scheduled::default();
         let mut synced = false;
         while !self.stopping() {
             let faults = self.app.faults.clone();
@@ -178,15 +199,14 @@ impl Sender {
                 Ok(true) => {}
                 Ok(false) => {
                     self.reported = None;
-                    return;
+                    return scheduled;
                 }
                 Err(refused) => {
                     tracing::warn!(error = %refused, "The webhook sender could not read its place");
-                    return;
+                    scheduled.failed = true;
+                    return scheduled;
                 }
             }
-            // The pass sees every commit counted so far, and its own commit wakes nothing.
-            let before = *self.commits.borrow_and_update();
             let app = self.app.clone();
             // Only a pass that may queue a delivery is synced: a sent delivery keeps its ids.
             let write = if synced {
@@ -194,10 +214,10 @@ impl Sender {
             } else {
                 Write::own().unsynced()
             };
-            let passed = self
+            let (passed, counted) = self
                 .app
                 .db
-                .write(write, move |tx| {
+                .write_counted(write, move |tx| {
                     if !write.sync && store::any_active(tx)? {
                         return Ok(None);
                     }
@@ -228,9 +248,7 @@ impl Sender {
                     .map(Some)
                 })
                 .await;
-            if *self.commits.borrow() == before.wrapping_add(1) {
-                self.commits.borrow_and_update();
-            }
+            scheduled.commits += u64::from(counted);
             let Some(passed) = passed.transpose() else {
                 synced = true;
                 continue;
@@ -239,25 +257,41 @@ impl Sender {
                 Ok(Pass::More) => {}
                 Ok(Pass::Caught) => {
                     self.reported = None;
-                    return;
+                    return scheduled;
                 }
                 Ok(Pass::Stuck { gap, at }) => {
                     if self.reported != Some((gap, at)) {
                         self.reported = Some((gap, at));
                         report(&self.app, gap);
                     }
-                    return;
+                    return scheduled;
                 }
                 Err(refused) => {
                     tracing::warn!(error = %refused, "A webhook scheduling pass did not finish");
-                    return;
+                    scheduled.failed = true;
+                    return scheduled;
                 }
             }
         }
+        scheduled
     }
 
-    /// Starts what has fallen due, and answers when the next delivery not under way falls due.
-    async fn fill(&mut self) -> Option<i64> {
+    /// Sets the retry a failure is owed, afresh each time, so one that has passed is never kept.
+    fn pace(&mut self, failed: bool) {
+        if failed {
+            let doubled = 2_u32.saturating_pow(self.failures);
+            let wait = FIRST_RETRY.saturating_mul(doubled).min(HELD_BACK);
+            self.failures = self.failures.saturating_add(1);
+            self.retry = Some(Instant::now() + wait);
+        } else {
+            self.failures = 0;
+            self.retry = None;
+        }
+    }
+
+    /// Starts what has fallen due, and answers when the next delivery not under way falls due,
+    /// unless what is due could not be read.
+    async fn fill(&mut self) -> Result<Option<i64>> {
         let now = Instant::now();
         self.held_back.retain(|_, until| *until > now);
         self.deferred.expire(now);
@@ -301,7 +335,7 @@ impl Sender {
             Ok(read) => read,
             Err(refused) => {
                 tracing::warn!(error = %refused, "The webhook sender could not read what is due");
-                return None;
+                return Err(refused);
             }
         };
         for store::Due { id, maker } in due {
@@ -310,7 +344,7 @@ impl Sender {
             let handle = self.flying.spawn(attempt);
             self.busy.insert(handle.id(), Attempt { id, maker });
         }
-        next
+        Ok(next)
     }
 
     fn landed(
@@ -366,7 +400,10 @@ impl Sender {
             .deferred
             .next_limit()
             .map(|limit| limit.saturating_duration_since(Instant::now()));
-        [held, due, limit].into_iter().flatten().min()
+        let retry = self
+            .retry
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        [held, due, limit, retry].into_iter().flatten().min()
     }
 
     /// Lets the attempts under way record what they met, unless the stop's wait runs out first.
@@ -390,6 +427,11 @@ impl Sender {
 
 async fn stopped(raised: &mut watch::Receiver<bool>) {
     let _ = raised.wait_for(|raised| *raised).await;
+}
+
+/// Answers once more than `past` commits are counted, and `false` if no more ever will be.
+async fn counted_past(commits: &mut watch::Receiver<u64>, past: u64) -> bool {
+    commits.wait_for(|count| *count > past).await.is_ok()
 }
 
 async fn given_back(released: &mut watch::Receiver<u64>, seen: u64) {
@@ -434,8 +476,184 @@ mod tests {
     use std::time::Instant;
 
     use super::super::deferred::LIMIT;
+    use super::super::send::tests::{STANDING, seeded, stored};
     use super::super::started;
     use super::*;
+    use crate::app::refusal::Refusal;
+
+    /// How long a wake that is not held back may take.
+    const PROMPT: Duration = Duration::from_secs(2);
+    /// Long enough for a first retry and several after it, and for a spin to show.
+    const WINDOW: Duration = Duration::from_millis(1_500);
+
+    /// A logged event no webhook is sent, so a pass has only the sender's place to move.
+    const LOG_AN_EVENT: &str = "INSERT INTO event_log (event_type, item_id, type, source, at, \
+         payload, fanout) VALUES ('item.created', 'i', 'core.note', 'test', \
+         '2026-01-01T00:00:00.000Z', '{}', 0)";
+
+    /// SQLite takes the statements and then rejects the commit, which no fault of ours does.
+    const FAIL_THE_COMMIT: &str = "CREATE TABLE commit_parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE commit_child (
+             parent INTEGER REFERENCES commit_parent (id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER commit_fails AFTER UPDATE ON webhook_position
+             BEGIN INSERT INTO commit_child VALUES (1); END;";
+
+    /// Fails the write that would move the sender to the first event, and no later one.
+    const FAIL_THE_FIRST_MOVE: &str = "CREATE TRIGGER move_fails BEFORE UPDATE ON \
+         webhook_position WHEN new.event_id = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END";
+
+    async fn run_sql(app: &App, sql: &'static str) {
+        app.db
+            .write(Write::own(), move |tx| Ok(tx.execute_batch(sql)?))
+            .await
+            .unwrap();
+    }
+
+    /// The commit count, once nothing the start left running still moves it.
+    async fn quiet(app: &App) -> u64 {
+        let commits = app.db.commits();
+        loop {
+            let before = *commits.borrow();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if *commits.borrow() == before {
+                return before;
+            }
+        }
+    }
+
+    async fn reaches(app: &App, event: i64) {
+        tokio::time::timeout(PROMPT, async {
+            while app.db.read(store::position).await.unwrap() != Some(event) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the sender was woken");
+    }
+
+    /// Holds the writer until `release` is sent, then gives it up without a commit.
+    async fn held_writer(app: &Arc<App>) -> std::sync::mpsc::Sender<()> {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let (started, holding) = tokio::sync::oneshot::channel();
+        let app = app.clone();
+        tokio::spawn(async move {
+            app.db
+                .write(Write::own(), move |_| {
+                    let _ = started.send(());
+                    let _ = gate.recv();
+                    Err::<(), _>(Refusal::internal("held"))
+                })
+                .await
+        });
+        holding.await.unwrap();
+        release
+    }
+
+    /// Queues another writer's event behind the sender's own write, then lets both run.
+    async fn log_behind_the_senders_pass(app: &Arc<App>, mut sender: Sender) {
+        run_sql(app, LOG_AN_EVENT).await;
+        quiet(app).await;
+        let release = held_writer(app).await;
+        sender.commits.borrow_and_update();
+        tokio::spawn(sender.run());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let other = app.clone();
+        let other = tokio::spawn(async move { run_sql(&other, LOG_AN_EVENT).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.send(()).unwrap();
+        // The runtime has one thread, so the sender sees nothing until both writes are done.
+        std::thread::sleep(Duration::from_millis(200));
+        other.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pass_whose_commit_fails_is_retried_without_spinning() {
+        let (_dir, app) = started().await;
+        run_sql(&app, FAIL_THE_COMMIT).await;
+        run_sql(&app, LOG_AN_EVENT).await;
+        let before = quiet(&app).await;
+        tokio::spawn(Sender::new(app.clone()).run());
+        tokio::time::sleep(WINDOW).await;
+        // Only the sender writes meanwhile, and a rejected commit is counted too.
+        let passes = *app.db.commits().borrow() - before;
+        assert!((3..=8).contains(&passes), "{passes} passes");
+        assert_eq!(app.db.read(store::position).await.unwrap(), Some(0));
+        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        reaches(&app, 1).await;
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
+    async fn a_read_that_fails_once_the_wait_is_over_waits_again() {
+        let (_dir, app) = started().await;
+        run_sql(&app, FAIL_THE_COMMIT).await;
+        run_sql(&app, LOG_AN_EVENT).await;
+        let before = quiet(&app).await;
+        let mut commits = app.db.commits();
+        tokio::spawn(Sender::new(app.clone()).run());
+        commits.wait_for(|count| *count > before).await.unwrap();
+        app.faults.set("refuse:read", None).unwrap();
+        tokio::time::sleep(WINDOW).await;
+        let refused = app.faults.list()[0].fired;
+        assert!((3..=16).contains(&refused), "{refused} reads");
+        app.faults.clear(None);
+        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        reaches(&app, 1).await;
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
+    async fn another_writers_commit_wakes_a_sender_whose_own_write_failed() {
+        let (_dir, app) = started().await;
+        run_sql(&app, FAIL_THE_FIRST_MOVE).await;
+        let mut sender = Sender::new(app.clone());
+        // Its retry is now the longest there is, so only the other commit can wake it in time.
+        sender.failures = 20;
+        log_behind_the_senders_pass(&app, sender).await;
+        reaches(&app, 2).await;
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
+    async fn a_delivery_another_writer_makes_due_is_not_held_back_by_a_retry() {
+        let (_dir, app) = started().await;
+        seeded(&app, STANDING, true).await;
+        run_sql(
+            &app,
+            "UPDATE webhook_deliveries SET due_at = '2099-01-01T00:00:00.000Z'",
+        )
+        .await;
+        run_sql(&app, FAIL_THE_FIRST_MOVE).await;
+        run_sql(&app, LOG_AN_EVENT).await;
+        let before = quiet(&app).await;
+        let mut sender = Sender::new(app.clone());
+        sender.failures = 20;
+        tokio::spawn(sender.run());
+        assert_eq!(quiet(&app).await, before + 1, "the pass has failed");
+        assert_eq!(stored(&app, "d1").await.status, store::Status::Pending);
+        run_sql(
+            &app,
+            "UPDATE webhook_deliveries SET due_at = '2026-01-01T00:00:00.000Z' WHERE id = 'd1'",
+        )
+        .await;
+        tokio::time::timeout(PROMPT, async {
+            // The receiver's address is not public, so an attempt settles it without connecting.
+            while stored(&app, "d1").await.status != store::Status::Failed {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the due delivery was attempted");
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
+    async fn another_writers_commit_wakes_a_sender_whose_own_write_succeeded() {
+        let (_dir, app) = started().await;
+        log_behind_the_senders_pass(&app, Sender::new(app.clone())).await;
+        reaches(&app, 2).await;
+        app.webhooks.stop();
+    }
 
     #[tokio::test]
     async fn a_delivery_that_changed_after_connecting_starts_no_wait_for_a_slot() {

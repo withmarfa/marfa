@@ -386,7 +386,7 @@ fn done(ready: Box<Ready>, outcome: Outcome) -> Sending {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use rusqlite::params;
 
     use super::super::started;
@@ -481,10 +481,10 @@ mod tests {
         assert_eq!(signed, format!("t=1700000000,v1={expected}"));
     }
 
-    const STANDING: &str = "2099-01-01T00:00:00.000Z";
+    pub const STANDING: &str = "2099-01-01T00:00:00.000Z";
 
     /// A key, a subscription and `d1` and `d2` of it, both pending and due.
-    async fn seeded(app: &App, expires_at: &'static str, active: bool) {
+    pub async fn seeded(app: &App, expires_at: &'static str, active: bool) {
         app.db
             .write(Write::own(), move |tx| {
                 tx.execute(
@@ -519,7 +519,7 @@ mod tests {
             .unwrap();
     }
 
-    async fn stored(app: &App, id: &'static str) -> store::Delivery {
+    pub async fn stored(app: &App, id: &'static str) -> store::Delivery {
         app.db
             .read(move |tx| store::delivery(tx, "hook", id))
             .await
