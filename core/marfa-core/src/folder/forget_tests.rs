@@ -34,6 +34,39 @@ fn remembers(folder: &Folder, dirs: &[&Path]) {
     .unwrap();
 }
 
+/// Where a forget waits for the watch that holds a folder to let it go.
+#[cfg(debug_assertions)]
+const AT_THE_WATCH: &str = "folder-handover-wait";
+
+/// Makes `change` on a thread of its own once a forget has stopped at `point`, then lets
+/// the forget go on, so the change never lands before the forget is waiting.
+#[cfg(debug_assertions)]
+fn once_waiting_at(
+    point: String,
+    change: impl FnOnce() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    struct Release(String);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            crate::fault::release(&self.0);
+        }
+    }
+    crate::fault::arm(&point);
+    std::thread::spawn(move || {
+        let point = Release(point);
+        let hung = std::time::Instant::now() + Duration::from_secs(60);
+        while crate::fault::waiting(&point.0) == 0 {
+            assert!(
+                std::time::Instant::now() < hung,
+                "the forget never stopped at {}",
+                point.0
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        change();
+    })
+}
+
 /// `a` remembers `other`, whose directory is gone, and holds `held.txt`.
 fn holding_for_a_gone_folder(ids: [&str; 2]) -> (tempfile::TempDir, Folder, tempfile::TempDir) {
     let (from, a, other) = remembering(ids);
@@ -440,6 +473,7 @@ fn a_folder_whose_store_was_replaced_is_compared_before_any_write() {
 
 /// The directory listed while the forget waits for a watch to let a folder
 /// go is a folder every pass finds again, so the folder is left whole.
+#[cfg(debug_assertions)]
 #[test]
 fn a_directory_listed_while_the_forget_waits_changes_nothing() {
     let (registry, _guard) = registry::tests::own_registry();
@@ -451,8 +485,7 @@ fn a_directory_listed_while_the_forget_waits_changes_nothing() {
     assert!(!shown.listed);
     let target = other.path().to_path_buf();
     let registry_at = registry.clone();
-    let holder = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
+    let holder = once_waiting_at(AT_THE_WATCH.into(), move || {
         list_raw(
             &registry_at,
             Registered {
@@ -692,6 +725,7 @@ fn held_in(dir: &Path) -> Vec<String> {
 
 /// A volume that comes back while the forget waits for a watch may hold the
 /// moved file, so the directory is looked at again as the folder is changed.
+#[cfg(debug_assertions)]
 #[test]
 fn a_directory_filled_while_the_forget_waits_is_not_forgotten() {
     let (_, _registry) = registry::tests::own_registry();
@@ -701,8 +735,7 @@ fn a_directory_filled_while_the_forget_waits_is_not_forgotten() {
     ]);
     let shown = Folder::remembering(other.path()).unwrap();
     let target = other.path().to_path_buf();
-    let holder = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
+    let holder = once_waiting_at(AT_THE_WATCH.into(), move || {
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("held.txt"), "held.txt words\n").unwrap();
         drop(a);
@@ -729,6 +762,7 @@ fn a_directory_filled_while_the_forget_waits_is_not_forgotten() {
 
 /// An entry recording no root, listed at an empty mount point, is a folder
 /// whose volume is not mounted: listed as written, it releases no hold.
+#[cfg(debug_assertions)]
 #[test]
 fn a_directory_listed_at_an_empty_mount_point_while_the_forget_waits_changes_nothing() {
     let (registry, _guard) = registry::tests::own_registry();
@@ -741,8 +775,7 @@ fn a_directory_listed_at_an_empty_mount_point_while_the_forget_waits_changes_not
     std::fs::create_dir(other.path()).unwrap();
     let target = other.path().to_path_buf();
     let registry_at = registry.clone();
-    let holder = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
+    let holder = once_waiting_at(AT_THE_WATCH.into(), move || {
         list_raw(
             &registry_at,
             Registered {
@@ -768,6 +801,7 @@ fn a_directory_listed_at_an_empty_mount_point_while_the_forget_waits_changes_not
 
 /// A folder moved while the forget waits, with a copy of it listed at its
 /// old path, is neither the folder listed nor the one shown.
+#[cfg(debug_assertions)]
 #[test]
 fn a_folder_replaced_at_its_listed_path_while_the_forget_waits_is_left_as_it_was() {
     let (registry, _guard) = registry::tests::own_registry();
@@ -779,8 +813,7 @@ fn a_folder_replaced_at_its_listed_path_while_the_forget_waits_is_left_as_it_was
     let park = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let moved = park.path().join("moved");
     let (old, moved_to, registry_at) = (from.path().to_path_buf(), moved.clone(), registry.clone());
-    let holder = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
+    let holder = once_waiting_at(AT_THE_WATCH.into(), move || {
         std::fs::rename(&old, &moved_to).unwrap();
         std::fs::create_dir_all(old.join(STATE_DIR)).unwrap();
         let copy = old.join(STATE_DIR).join("core.sqlite");
@@ -987,6 +1020,7 @@ fn forgetting_one_directory_a_hold_waits_on_keeps_it_held_on_the_other() {
 
 /// A store moved out of its state directory while the forget waits for the
 /// registry is not the folder's store any longer, so nothing in it changes.
+#[cfg(debug_assertions)]
 #[test]
 fn a_store_moved_out_of_its_state_directory_while_the_forget_waits_is_left_as_it_was() {
     let (registry, _guard) = registry::tests::own_registry();
@@ -1007,8 +1041,8 @@ fn a_store_moved_out_of_its_state_directory_while_the_forget_waits_is_left_as_it
     let state = from.path().join(STATE_DIR);
     let park = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let (state_at, park_at) = (state.clone(), park.path().to_path_buf());
-    let mover = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
+    let at_the_lock = format!("folder-registry-lock:{}", registry.path().display());
+    let mover = once_waiting_at(at_the_lock, move || {
         for name in ["core.sqlite", "core.sqlite-wal", "core.sqlite-shm"] {
             if state_at.join(name).exists() {
                 std::fs::rename(state_at.join(name), park_at.join(name)).unwrap();
