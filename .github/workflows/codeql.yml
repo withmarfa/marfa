@@ -8,7 +8,8 @@ name: CodeQL
 # other agent folders, which ESLint also reads, is analyzed. CodeQL is
 # not a required check, so a run that never starts leaves no check pending.
 # A draft pull request is analyzed once it is marked ready for review, and on
-# every push after that. Rust, which takes 11 to 17 minutes, is analyzed on a
+# every push after that. A run Dependabot starts on a pull request is held, as
+# `ci.yml` describes. Rust, which takes 11 to 17 minutes, is analyzed on a
 # push to `main` and in the weekly run, not on a pull request. The matrix holds
 # no Rust entry there, so a pull request shows no skipped job for it. The
 # weekly run analyzes the whole tree.
@@ -53,7 +54,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !(github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

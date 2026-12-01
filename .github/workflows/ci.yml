@@ -5,6 +5,9 @@ on:
     branches: [main]
   # A draft runs only the quick jobs; marking it ready for review runs the
   # rest, and so does every push after that. `Full CI` is the required check.
+  # A run Dependabot starts on a pull request is held: no job is run for it
+  # and `Full CI` stays expected. To run CI, push a commit to its branch, or run
+  # `gh pr ready --undo <n> && gh pr ready <n>`. A rerun stays held.
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -1780,8 +1783,9 @@ jobs:
   # failed job (a newer push replaced it) skips it, as it always has. Cancelled
   # slow jobs and the failed quick one make it fail, so a cancel cannot leave
   # it green. It waits for every job but `report-failure`, which only reports.
+  # On a held run it is named `Held CI` and skipped, so `Full CI` stays expected.
   gate:
-    name: ${{ github.event.pull_request.draft && 'Draft CI' || 'Full CI' }}
+    name: ${{ github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && 'Held CI' || (github.event.pull_request.draft && 'Draft CI' || 'Full CI') }}
     needs:
       [
         changes,
@@ -1816,7 +1820,7 @@ jobs:
         clients-freshness,
         core,
       ]
-    if: ${{ !cancelled() || contains(needs.*.result, 'failure') }}
+    if: ${{ !(github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') && (!cancelled() || contains(needs.*.result, 'failure')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

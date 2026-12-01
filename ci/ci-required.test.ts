@@ -1869,8 +1869,11 @@ describe("CodeQL", () => {
     expect(on.schedule?.[0]?.cron).toMatch(/^\d{1,2} \d{1,2} \* \* [0-6]$/);
   });
 
-  it("analyzes a draft only once it is marked ready for review", () => {
-    expect(jobs.analyze?.if).toBe("${{ !github.event.pull_request.draft }}");
+  const analyzes =
+    "${{ !(github.event_name == 'pull_request' && github.actor == 'dependabot[bot]') && !github.event.pull_request.draft }}";
+
+  it("analyzes a draft only once it is marked ready for review, and nothing on a run Dependabot starts on a pull request", () => {
+    expect(jobs.analyze?.if).toBe(analyzes);
   });
 
   it("analyzes Rust on a push and in the weekly run, and not on a pull request, which gets no Rust job at all", () => {
@@ -1898,7 +1901,7 @@ describe("CodeQL", () => {
     // No job is skipped on a pull request, so none shows a name for a language
     // it does not analyze.
     expect(job).not.toHaveProperty("strategy.matrix.exclude");
-    expect(jobs.analyze?.if).toBe("${{ !github.event.pull_request.draft }}");
+    expect(jobs.analyze?.if).toBe(analyzes);
     // Each language is analyzed under its own category.
     const analyze = job.steps.find((step) => step.with?.category);
     expect(analyze?.with?.category).toBe("/language:${{ matrix.language }}");
@@ -2721,6 +2724,7 @@ process.stdout.write(fs.readFileSync(file("response")));
       env: {
         ...process.env,
         PATH: `${fake}:${process.env.PATH ?? ""}`,
+        GITHUB_ACTOR: "a-person",
         GITHUB_EVENT_NAME: event,
         GITHUB_EVENT_PATH: eventPath,
         GITHUB_OUTPUT: output,
@@ -3025,6 +3029,37 @@ process.stdout.write(fs.readFileSync(file("response")));
       "rust-contract-device": "false",
       full: "false",
     });
+  });
+
+  it("runs no job for a run Dependabot starts on a pull request", () => {
+    const pullRequest = (draft: boolean, actor: string) =>
+      run(
+        "pull_request",
+        {
+          pull_request: {
+            base: { sha: commits.docs },
+            head: { sha: commits.server },
+            draft,
+          },
+        },
+        { GITHUB_ACTOR: actor },
+      );
+    // The witness: the same change by a person runs jobs.
+    expect(pullRequest(false, "a-person")).toMatchObject({
+      "quick-checks": "true",
+      workspace: "true",
+      full: "true",
+    });
+    for (const draft of [false, true]) {
+      expect(pullRequest(draft, "dependabot[bot]")).toEqual({
+        ...every("false"),
+        full: "false",
+      });
+    }
+    // Only a pull request is held.
+    expect(
+      run("workflow_dispatch", {}, { GITHUB_ACTOR: "dependabot[bot]" }),
+    ).toMatchObject({ "quick-checks": "true", full: "true" });
   });
 
   it("does not hide code deleted by a rename into documentation", () => {

@@ -18,9 +18,12 @@
  * skipped run may pass only when the code it vouches for is code that passed.
  *
  * A draft pull request runs only the quick jobs, `DRAFT_JOBS`, and `full`
- * says whether the rest runs: it is `false` only for a draft. Marking the
- * pull request ready for review starts a run that does, and so does every
- * push after.
+ * says whether the rest runs: it is `false` for a draft and for a held run.
+ * Marking the pull request ready for review starts a run that does, and so
+ * does every push after.
+ *
+ * A run Dependabot starts on a pull request is held: every answer is `false`.
+ * A push to its branch, or marking it ready again, starts a run that is not.
  *
  * The Rust contract's shards are the one job that is a list. `SHARDS` holds
  * them, `rust-contract-server` and `rust-contract-device` say which group
@@ -977,6 +980,14 @@ export function forDraft(answer: Record<Job, boolean>): Record<Job, boolean> {
   ) as Record<Job, boolean>;
 }
 
+/** A held run's answer: nothing. */
+export function forHeld(): Record<Job, boolean> {
+  return Object.fromEntries(JOBS.map((job) => [job, false])) as Record<
+    Job,
+    boolean
+  >;
+}
+
 /**
  * What the nightly run does: only what needs a Mac, because every push to
  * `main` already runs the rest on Linux. The device and CLI fixtures drive
@@ -1293,8 +1304,13 @@ function forPush(event: PushEvent): Record<Job, boolean> {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let answer = classify([]);
   let draft = false;
+  const held =
+    process.env.GITHUB_EVENT_NAME === "pull_request" &&
+    process.env.GITHUB_ACTOR === "dependabot[bot]";
   try {
-    if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+    if (held) {
+      answer = forHeld();
+    } else if (process.env.GITHUB_EVENT_NAME === "pull_request") {
       const event = readEvent() as PullRequestEvent;
       draft = event.pull_request.draft === true;
       answer = classify(
@@ -1318,7 +1334,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   appendFileSync(
     process.env.GITHUB_OUTPUT ?? "",
     JOBS.map((job) => `${job}=${String(answer[job])}\n`).join("") +
-      `full=${String(!draft)}\n` +
+      `full=${String(!draft && !held)}\n` +
       `rust-shards=${JSON.stringify({ include: shards })}\n` +
       `rust-projects=${projectsOf(shards).join(",")}\n`,
   );

@@ -19,7 +19,7 @@ Keep a pull request in draft until it is whole. Pieces of work that belong toget
 
 ## Merge
 
-1. Mark it ready: `gh pr ready <number>`. This starts the full run, and the gate now reports as `Full CI`.
+1. Mark it ready: `gh pr ready <number>`. This starts the full run, and the gate now reports as `Full CI`. A pull request Dependabot opened is ready but held: run `gh pr ready --undo <number>`, then `gh pr ready <number>`, or push a commit to its branch.
 2. `CodeQL` is not a required check, so a merge does not wait for it. If the change is code, wait for `CodeQL` to finish green before the next step, except in the admin merges below. A change to documentation alone starts no CodeQL run.
 3. Set it to merge when the required checks pass: `gh pr merge <number> --squash --auto --delete-branch`. The required checks are `Full CI` and `Pull request description`.
 4. Watch the run with `gh pr checks <number> --watch`. If a job failed for a reason outside the change, such as a registry or a package mirror being down, rerun the failed jobs with `gh run rerun <run> --failed`. If a test failed and then passed on a rerun, that is a flaky test: say which test on the pull request, and open an issue for it if none exists.
