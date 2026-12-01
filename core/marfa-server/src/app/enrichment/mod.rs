@@ -155,7 +155,7 @@ pub(crate) fn reading_of(
         _ if record.being_read => waiting,
         _ if record.due && outlook.enabled => waiting,
         _ if record.due => not_read("disabled"),
-        _ if record.filled => not_read("filled"),
+        _ if record.filled => json!({ "state": "filled" }),
         "read" => json!({ "state": "read" }),
         // Waiting with no attempt left.
         "waiting" => not_read("failed"),

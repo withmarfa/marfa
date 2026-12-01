@@ -2797,9 +2797,10 @@
             "enum": [
               "waiting",
               "read",
+              "filled",
               "not_read"
             ],
-            "description": "`waiting`: Marfa will read the file. `read`: Marfa has read it, so with no `extracted_text` it found no text. `not_read`: Marfa won't read it as things stand."
+            "description": "`waiting`: Marfa has yet to come to the file. `read`: Marfa read it, so with no `extracted_text` it found no text. `filled`: the item already holds all a reading gives. `not_read`: Marfa won't read it as things stand."
           },
           "reason": {
             "type": "string",
@@ -2809,12 +2810,11 @@
               "over_limit",
               "ocr",
               "missing",
-              "filled",
               "failed",
               "disabled",
               "not_lent"
             ],
-            "description": "`unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `filled`: nothing to fill. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes."
+            "description": "With `not_read`. `unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes."
           },
           "limit": {
             "type": "string",
@@ -2897,7 +2897,7 @@
                 "$ref": "#/components/schemas/FileReading"
               },
               {
-                "description": "Whether Marfa read the file's bytes. Present with `include=reading`, for a file item whose `blob_ref` names bytes."
+                "description": "What became of the file's bytes. Present with `include=reading`, for a file item whose `blob_ref` names bytes."
               }
             ]
           }

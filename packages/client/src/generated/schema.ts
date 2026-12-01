@@ -4358,15 +4358,15 @@ export interface components {
         /** @description What became of the bytes a file item's `blob_ref` names. */
         FileReading: {
             /**
-             * @description `waiting`: Marfa will read the file. `read`: Marfa has read it, so with no `extracted_text` it found no text. `not_read`: Marfa won't read it as things stand.
+             * @description `waiting`: Marfa has yet to come to the file. `read`: Marfa read it, so with no `extracted_text` it found no text. `filled`: the item already holds all a reading gives. `not_read`: Marfa won't read it as things stand.
              * @enum {string}
              */
-            state: "waiting" | "read" | "not_read";
+            state: "waiting" | "read" | "filled" | "not_read";
             /**
-             * @description `unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `filled`: nothing to fill. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes.
+             * @description With `not_read`. `unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes.
              * @enum {string}
              */
-            reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "filled" | "failed" | "disabled" | "not_lent";
+            reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "failed" | "disabled" | "not_lent";
             /**
              * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises.
              * @enum {string}

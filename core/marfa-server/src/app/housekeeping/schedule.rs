@@ -78,15 +78,14 @@ pub fn readable(text: &str) -> bool {
     Stamp::parsed(text).is_some()
 }
 
-/// How long a request to run soon waits, so that a burst of writes makes one run.
-const WAKE_DELAY_MS: i64 = 5_000;
-
 #[derive(Clone, Debug)]
 pub struct Wanted {
     pub name: &'static str,
     pub interval_ms: i64,
     pub first_run_ms: i64,
     pub wakes_on_files: bool,
+    /// How long a request to run soon waits.
+    pub wake_ms: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,7 +160,7 @@ pub fn plan(rows: &[Row], wanted: &[Wanted], now_ms: i64) -> Vec<Step> {
         } else if row.wake_requested && row.running_since.is_none() {
             steps.push(Step::Wake {
                 name,
-                next_ms: now_ms.saturating_add(WAKE_DELAY_MS),
+                next_ms: now_ms.saturating_add(job.wake_ms),
             });
         }
     }
@@ -395,6 +394,7 @@ mod tests {
         interval_ms: 60_000,
         first_run_ms: 5_000,
         wakes_on_files: false,
+        wake_ms: 5_000,
     };
 
     fn planned(row: Row) -> Vec<Step> {
@@ -405,10 +405,9 @@ mod tests {
     fn a_new_job_comes_after_its_first_delay_inside_its_interval() {
         let at = |first_run_ms, interval_ms| {
             let job = Wanted {
-                name: "job",
                 interval_ms,
                 first_run_ms,
-                wakes_on_files: false,
+                ..JOB
             };
             plan(&[], &[job], NOW)
         };
@@ -460,7 +459,7 @@ mod tests {
             planned(asked(NOW + 30_000, false)),
             [Step::Wake {
                 name: "job",
-                next_ms: NOW + WAKE_DELAY_MS
+                next_ms: NOW + JOB.wake_ms
             }]
         );
         assert!(planned(asked(NOW + 30_000, true)).is_empty());

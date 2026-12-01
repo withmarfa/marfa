@@ -52,6 +52,8 @@ beforeAll(async () => {
     MARFA_ENRICHMENT_MAX_MEMORY_BYTES: String(64 * MIB),
   });
   clients();
+  // Every sweep below is run by hand, so the scheduler's first one is spent here.
+  await quiet(server, ["enrichment-sweep"]);
   const root = await client.root();
   expect(root.status).toBe(200);
   unread = root.data.unread_types;
@@ -66,10 +68,13 @@ async function restart(env: Record<string, string>): Promise<void> {
   clients();
 }
 
-/** Runs what the boot left due, so no run of the scheduler's meets the next. */
-async function settled(env: Record<string, string>): Promise<void> {
+/** Spends what earlier tests left in line, so the next run takes only what follows. */
+async function drained(env: Record<string, string>): Promise<void> {
   await restart(env);
-  await quiet(server, ["enrichment-sweep"]);
+  let left: unknown[];
+  do {
+    left = Object.values((await sweep()) as Record<string, number>);
+  } while (left.some((count) => count !== 0));
 }
 
 function chunk(name: string, data: Buffer): Buffer {
@@ -186,6 +191,7 @@ async function sweep() {
 
 const waiting = { state: "waiting" };
 const read = { state: "read" };
+const filled = { state: "filled" };
 const notRead = (reason: string, limit?: string) => ({
   state: "not_read",
   reason,
@@ -340,8 +346,6 @@ describe("what a file item says became of its bytes", () => {
   }, 240_000);
 
   it("says a file already holding what a reading gives was filled", async () => {
-    // A run of the scheduler's own would spend the attempts counted below.
-    await settled({});
     const given = { extracted_text: "the client's own words" };
     const holding = async (bytes: Uint8Array, mime: string) => {
       const hash = await upload(bytes, mime);
@@ -365,14 +369,30 @@ describe("what a file item says became of its bytes", () => {
 
     await sweep();
     expect(await reading(empty)).toEqual(read);
-    expect(await reading(locked)).toEqual(notRead("filled"));
-    expect(await reading(plain)).toEqual(notRead("filled"));
+    expect(await reading(locked)).toEqual(filled);
+    expect(await reading(plain)).toEqual(filled);
 
     // One failed attempt counts, then the client writes the text itself.
     expect(await reading(gaveUp)).toEqual(waiting);
+    expect((await asked(gaveUp)).reading).toEqual(waiting);
     await fill(gaveUp, given);
     await sweep();
-    expect(await reading(gaveUp)).toEqual(notRead("filled"));
+    expect(await reading(gaveUp)).toEqual(filled);
+    expect(await asked(gaveUp)).not.toHaveProperty("reading");
+  }, 240_000);
+
+  it("says filled of a file once read that has nothing left to give", async () => {
+    const id = await fileItem(
+      Buffer.from("read, then relabeled"),
+      "text/plain",
+    );
+    await sweep();
+    expect(await reading(id)).toEqual(read);
+
+    await fill(id, { mime_type: "text/markdown" });
+    expect(await reading(id)).toEqual(waiting);
+    await sweep();
+    expect(await reading(id)).toEqual(filled);
   }, 240_000);
 
   it("says a file of a type no build reads text from is unsupported", async () => {
@@ -422,7 +442,7 @@ describe("what a file item says became of its bytes", () => {
   }, 240_000);
 
   it("counts a picture whose text was skipped as skipped", async () => {
-    await settled({ MARFA_ENRICHMENT_OCR_ENABLED: "false" });
+    await drained({ MARFA_ENRICHMENT_OCR_ENABLED: "false" });
     const picture = await fileItem(
       blankPicture(201),
       "image/png",
@@ -447,7 +467,7 @@ describe("what a file item says became of its bytes", () => {
   it("says a file is not read while enrichment is off", async () => {
     const before = await fileItem(Buffer.from("read before"), "text/plain");
     await sweep();
-    await settled({ MARFA_ENRICHMENT_ENABLED: "false" });
+    await restart({ MARFA_ENRICHMENT_ENABLED: "false" });
     const after = await fileItem(Buffer.from("added while off"), "text/plain");
 
     expect(await reading(after)).toEqual(notRead("disabled"));
@@ -493,7 +513,7 @@ describe("what a file item says became of its bytes", () => {
   }, 120_000);
 
   it("says waiting while the last attempt is read, and failed once it is spent", async () => {
-    await settled({ MARFA_ENRICHMENT_MAX_ATTEMPTS: "1" });
+    await drained({ MARFA_ENRICHMENT_MAX_ATTEMPTS: "1" });
     const interrupted = await fileItem(
       Buffer.from("the server stops on this one"),
       "text/plain",

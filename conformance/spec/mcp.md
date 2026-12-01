@@ -508,17 +508,25 @@ If more items match a `marfa_find` call than it returns, then the server MUST an
 
 ### `mcp/get-reading`
 
-When `marfa_get` reads a file item whose `reading` has a `state` other than `read`, the server MUST carry in the item the `reading` that `GET /items/{id}` with `include=reading` answers.
+When `marfa_get` reads a file item whose `reading` has the `state` `waiting` or `not_read`, the server MUST carry in the item the `reading` that `GET /items/{id}` with `include=reading` answers.
 
-**Reason:** an agent learns that a file's text is not there without asking for it.
+**Reason:** an agent learns that a file's text may not be there without asking for it.
 
-**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`, `› says a file already holding what a reading gives was filled`.
 
 ### `mcp/get-reading-read`
 
 If a file item `marfa_get` reads has a `reading` with `state` `read`, then the server MUST NOT carry a `reading` in the item.
 
 **Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `mcp/get-reading-filled`
+
+If a file item `marfa_get` reads has a `reading` with `state` `filled`, then the server MUST NOT carry a `reading` in the item.
+
+**Reason:** the item holds everything a reading gives, so there is nothing for an agent to learn.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file already holding what a reading gives was filled`.
 
 ### `mcp/get-budget`
 
