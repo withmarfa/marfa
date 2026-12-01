@@ -20,8 +20,8 @@ use std::fs::File;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -204,11 +204,12 @@ impl Attached {
         self.wanted == *wanted && self.trouble.is_none()
     }
 
-    /// Lets another server take the backup folder this attachment opened.
-    fn let_go(&self) {
-        if let Some(folder) = &self.folder {
-            folder.let_go();
-        }
+    /// Lets another server take the backup folder this attachment opened, once what writes there
+    /// ends. Answers the lock that holds it until then.
+    fn let_go(&self) -> Weak<disk::Area> {
+        self.folder
+            .as_ref()
+            .map_or_else(Weak::new, |folder| folder.let_go())
     }
 
     /// What the stores record names attached beside the disk: each store's id, kind and locator.
@@ -266,6 +267,8 @@ pub struct Blobs {
     instance: String,
     /// The folders a backup folder must be outside of, each with what it is.
     kept: Vec<(&'static str, PathBuf)>,
+    /// The backup folders let go while something still writes in them.
+    lent: Arc<disk::Lent>,
     gate: Arc<Gate>,
     faults: Arc<Faults>,
     signer: link::Signer,
@@ -409,8 +412,9 @@ async fn attach(
     wanted: Wanted,
     instance: &str,
     kept: &[(&'static str, PathBuf)],
+    lent: &Arc<disk::Lent>,
 ) -> Attached {
-    match caught(taking(db, wanted.clone(), instance, kept)).await {
+    match caught(taking(db, wanted.clone(), instance, kept, lent)).await {
         Ok(attached) => attached,
         Err(_) => Attached::troubled(wanted, client_failed()),
     }
@@ -421,6 +425,7 @@ async fn taking(
     wanted: Wanted,
     instance: &str,
     kept: &[(&'static str, PathBuf)],
+    lent: &Arc<disk::Lent>,
 ) -> Attached {
     match &wanted {
         Wanted::Disk => Attached {
@@ -460,7 +465,7 @@ async fn taking(
                 })
                 .await
                 .map_err(started)??;
-                Folder::open(db, root, instance).await
+                Folder::open(db, root, instance, lent).await
             };
             match tokio::time::timeout(FOLDER_DEADLINE, taken).await {
                 Ok(Ok(opened)) => Attached {
@@ -567,13 +572,14 @@ impl Blobs {
                 .await
                 .map_err(started)?
         };
+        let lent = Arc::new(disk::Lent::default());
         let (attached, away) = match recorded {
             Some(id) => {
                 let attached = refilling(db, wanted, root).await?;
                 let away = attached.trouble.is_some().then_some(id);
                 (attached, away)
             }
-            None => (attach(db, wanted, instance, &kept).await, None),
+            None => (attach(db, wanted, instance, &kept, &lent).await, None),
         };
         if let Some(trouble) = &attached.trouble {
             tracing::error!("{trouble}");
@@ -603,6 +609,7 @@ impl Blobs {
             settings_doubted: AtomicU64::new(0),
             instance: instance.to_string(),
             kept,
+            lent,
             gate: Arc::new(Gate::default()),
             faults,
             signer,
@@ -1493,7 +1500,8 @@ impl App {
                 }
                 None => {
                     tried = Some(wanted.clone());
-                    let attached = attach(&self.db, wanted, &blobs.instance, &blobs.kept).await;
+                    let attached =
+                        attach(&self.db, wanted, &blobs.instance, &blobs.kept, &blobs.lent).await;
                     Arc::new(Attached { asks, ..attached })
                 }
             };
@@ -1525,7 +1533,7 @@ impl App {
                 Some(trouble) => tracing::error!("{trouble}"),
                 None => tracing::info!("The store beside the disk follows the settings"),
             }
-            old.let_go();
+            blobs.lent.keep(old.let_go());
         }
     }
 
@@ -2062,7 +2070,7 @@ mod tests {
     async fn a_store_client_that_fails_while_attaching_is_reported_trouble() {
         let db = database();
         let wanted = Wanted::Bucket(signed_settings(refused_region()));
-        let attached = attach(&db, wanted.clone(), "instance", &[]).await;
+        let attached = attach(&db, wanted.clone(), "instance", &[], &Arc::default()).await;
         assert!(attached.s3.is_none());
         assert_eq!(attached.wanted, wanted);
         let trouble = attached.trouble.unwrap();

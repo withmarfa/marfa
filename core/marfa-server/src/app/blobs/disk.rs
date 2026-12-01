@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 use sha2::{Digest, Sha256};
@@ -116,6 +116,30 @@ thread_local! {
 #[cfg(test)]
 fn between_lock_and_mode(run: impl FnOnce() + 'static) {
     BETWEEN_LOCK_AND_MODE.set(Some(Box::new(run)));
+}
+
+/// The files areas whose store was let go while work under way still held their lock. A store
+/// opened on one again shares that lock, which the folder would otherwise refuse it.
+#[derive(Debug, Default)]
+pub struct Lent(Mutex<Vec<Weak<Area>>>);
+
+impl Lent {
+    pub(super) fn keep(&self, area: Weak<Area>) {
+        let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lent.retain(|held| held.strong_count() > 0);
+        if area.strong_count() > 0 {
+            lent.push(area);
+        }
+    }
+
+    fn of(&self, dir: &File) -> Option<Arc<Area>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|area| area.folder.is(dir))
+    }
 }
 
 /// A folder the start did not find, taken once it is back, before the first write to it.
@@ -365,6 +389,20 @@ impl Disk {
         })
     }
 
+    /// The store of the files area `root` through the lock work under way still holds on it,
+    /// where it does. Nothing is changed: that work may be writing in `tmp`. It blocks.
+    pub fn shared_from(root: &Path, lent: &Lent) -> Option<Disk> {
+        let area = lent.of(&folder_lock::open_dir(root).ok()?)?;
+        let id = marker_in(area.dir(), root, Place::BackupFiles).ok()??;
+        Some(Disk {
+            id,
+            root: root.to_path_buf(),
+            place: Place::BackupFiles,
+            held: Mutex::new(Some(area)),
+            returning: Returning::default(),
+        })
+    }
+
     /// A store the server recorded at `root` whose folder is not there now; nothing is touched
     /// until a folder holding its marker is back, which the first write then locks.
     pub fn unmounted(id: String, root: PathBuf, place: Place) -> Disk {
@@ -506,14 +544,23 @@ impl Disk {
         &self.id
     }
 
-    /// Lets another server open the folder; a write already under way finishes first.
-    pub fn let_go(&self) {
+    /// Lets another server open the folder once the work under way that holds its lock ends.
+    /// Answers that lock, for a store opened on the folder before then to share.
+    pub fn let_go(&self) -> Weak<Area> {
         self.returning.let_go.store(true, Ordering::Release);
         self.returning.awaited.store(false, Ordering::Release);
-        self.held
+        let held = self
+            .held
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        held.as_ref().map(Arc::downgrade).unwrap_or_default()
+    }
+
+    /// The folder's lock, kept while the answer is, even once the store lets the folder go.
+    /// Refused where the store takes no write. It blocks.
+    pub fn hold(&self) -> io::Result<Arc<Area>> {
+        self.writable()
     }
 
     pub fn root(&self) -> &Path {

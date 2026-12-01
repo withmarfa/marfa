@@ -7,14 +7,14 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
 use futures_util::stream;
 use uuid::Uuid;
 
-use super::disk::{self, Disk, Place};
+use super::disk::{self, Disk, Lent, Place};
 use super::hash::Hash;
 use super::rows;
 use super::store::ByteStream;
@@ -28,6 +28,9 @@ pub const BACKUPS: &str = "backups";
 pub const PARTS: &str = "backup-parts";
 pub const FILES: &str = "files";
 const PARTIAL: &str = ".partial";
+
+/// The files area's lock, which keeps other servers out of the backup folder while it is kept.
+pub type Lock = Arc<disk::Area>;
 
 /// The two folders per instance a backup is written to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +63,8 @@ pub struct Folder {
     unsettled: Mutex<Option<disk::Claim>>,
     /// A temporary file staged before this is a leftover of a process that ended.
     started: SystemTime,
+    /// The lock a backup writing here holds, for its writes once the store lets the folder go.
+    writing: Mutex<Weak<disk::Area>>,
 }
 
 /// A timed-out claim outlives its caller and may share its area with a reopened folder.
@@ -319,7 +324,12 @@ impl Folder {
     /// A folder whose files area went away since the server recorded it, such as a disk that
     /// did not mount, is kept as it is, and each backup fails until it is back or the owner
     /// adopts the folder there now.
-    pub async fn open(db: &Db, root: &Path, instance: &str) -> Result<Folder, Failure> {
+    pub async fn open(
+        db: &Db,
+        root: &Path,
+        instance: &str,
+        lent: &Arc<Lent>,
+    ) -> Result<Folder, Failure> {
         let area = root.join(FILES).join(instance);
         let probed = area.clone();
         let (found, claim_key) = tokio::task::spawn_blocking(move || {
@@ -329,10 +339,13 @@ impl Folder {
         .map_err(started)??;
         let mut kept = None;
         let files = if found == disk::Found::Marked {
-            let opened = area.clone();
-            tokio::task::spawn_blocking(move || Disk::open(&opened, Place::BackupFiles, None))
-                .await
-                .map_err(started)??
+            let (opened, lent) = (area.clone(), lent.clone());
+            tokio::task::spawn_blocking(move || match Disk::shared_from(&opened, &lent) {
+                Some(shared) => Ok(shared),
+                None => Disk::open(&opened, Place::BackupFiles, None),
+            })
+            .await
+            .map_err(started)??
         } else {
             let locator = area.display().to_string();
             let recorded = db
@@ -396,6 +409,7 @@ impl Folder {
                 reason = "compared with files' modification times, which are the host's time"
             )]
             started: SystemTime::now(),
+            writing: Mutex::default(),
         })
     }
 
@@ -410,12 +424,34 @@ impl Folder {
             .clone()
     }
 
-    pub fn let_go(&self) {
+    pub fn let_go(&self) -> Weak<disk::Area> {
         self.unsettled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        self.files().let_go();
+        self.files().let_go()
+    }
+
+    /// Takes the folder for a backup: its lock is held, and its writes here go on, until the
+    /// answer is dropped, even once the destination changes. It blocks.
+    pub fn hold(&self) -> io::Result<Lock> {
+        let lock = self.files().hold()?;
+        *self.writing.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&lock);
+        Ok(lock)
+    }
+
+    /// The lock one write under `backups/` or `backup-parts/` is made under, which it keeps to
+    /// its end, since the caller may stop waiting for it first.
+    fn writing(&self) -> io::Result<Lock> {
+        let held = self
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade();
+        match held {
+            Some(lock) => Ok(lock),
+            None => self.files().hold(),
+        }
     }
 
     /// Whether the folder is the one the server took: its files area holds this store's marker,
@@ -762,6 +798,7 @@ impl Folder {
     /// blocks.
     pub fn delete(&self, area: Area, name: &str) -> io::Result<()> {
         self.checked()?;
+        let _lock = self.writing()?;
         let own = self.folder_of(area, &self.instance);
         match fs::remove_file(own.join(name)) {
             Ok(()) => File::open(&own)?.sync_all(),
@@ -775,6 +812,7 @@ impl Folder {
     /// the files area took no lock and another server may be writing it. It blocks.
     pub fn clear_leftovers(&self) -> io::Result<usize> {
         self.checked()?;
+        let _lock = self.writing()?;
         let files = self.files();
         let mut cleared = files.clear_tmp_before(self.started)?;
         if files.unlocked().is_some() {
@@ -790,6 +828,7 @@ impl Folder {
     /// above it inside the named folder. It blocks.
     fn partial(&self, area: Area, name: &str) -> io::Result<Partial> {
         self.checked()?;
+        let lock = self.writing()?;
         let above = self.root.join(area.name());
         make_inside(&above)?;
         let own = above.join(&self.instance);
@@ -805,6 +844,7 @@ impl Folder {
             path,
             file: Some(file),
             placed: false,
+            _lock: lock,
         })
     }
 }
@@ -900,6 +940,7 @@ struct Partial {
     path: PathBuf,
     file: Option<File>,
     placed: bool,
+    _lock: Lock,
 }
 
 impl Partial {
@@ -1013,6 +1054,7 @@ pub(crate) fn unmounted_at(root: &Path) -> Arc<Folder> {
         kept: Mutex::new(None),
         unsettled: Mutex::new(None),
         started: SystemTime::now(),
+        writing: Mutex::default(),
     })
 }
 
@@ -1048,6 +1090,7 @@ mod tests {
             kept: Mutex::new(None),
             unsettled: Mutex::new(None),
             started: SystemTime::now(),
+            writing: Mutex::default(),
         }
     }
 
@@ -1057,6 +1100,33 @@ mod tests {
             .map(|part| Ok(Bytes::from_static(part)))
             .collect();
         stream::iter(parts).boxed()
+    }
+
+    #[tokio::test]
+    async fn a_folder_let_go_stays_locked_until_its_backup_and_its_last_write_end() {
+        let dir = TempDir::new().unwrap();
+        let folder = Arc::new(opened(dir.path()));
+        let area = folder.area();
+        let write = |name: &str| {
+            write(
+                folder.clone(),
+                Area::Parts,
+                name.into(),
+                chunks(&[b"bytes"]),
+                Arc::new(Faults::default()),
+            )
+        };
+        let backup = folder.hold().unwrap();
+        folder.let_go();
+        // A write its caller stopped waiting for may still be going after the backup ends.
+        let unplaced = write("a").await.unwrap();
+        assert!(crate::app::blobs::lock_blobs(&area).is_err());
+        drop(backup);
+        assert!(crate::app::blobs::lock_blobs(&area).is_err());
+        drop(unplaced);
+        assert!(crate::app::blobs::lock_blobs(&area).is_ok());
+        assert!(write("b").await.is_err());
+        assert!(folder.delete(Area::Parts, "a").is_err());
     }
 
     #[tokio::test]

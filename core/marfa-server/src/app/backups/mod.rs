@@ -531,6 +531,18 @@ impl Destination {
         }
     }
 
+    /// The backup folder's lock, which a backup keeps until it ends. An object store has none.
+    async fn lock(&self) -> Result<Option<backup_folder::Lock>> {
+        let Destination::Folder(folder) = self else {
+            return Ok(None);
+        };
+        let held = folder.clone();
+        blocking(move || held.hold())
+            .await
+            .map(Some)
+            .map_err(|error| self.unreachable("taking the backup folder", &error))
+    }
+
     /// For an attachment of a named store, which is never a missing destination.
     fn required(attached: &Attached) -> Result<Destination> {
         Destination::of(attached).ok_or_else(|| match attached.trouble() {
@@ -1774,7 +1786,12 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
         return Ok(Outcome::Unchanged);
     }
     bring_replication_forward(app).await;
-    match put(app, &destination, asker.as_ref()).await {
+    // Kept to the end of the run, whatever the settings name by then.
+    let (_lock, taken) = match destination.lock().await {
+        Ok(lock) => (lock, put(app, &destination, asker.as_ref()).await),
+        Err(refused) => (None, Err(refused)),
+    };
+    match taken {
         Ok(Put {
             at,
             name,
@@ -3378,6 +3395,28 @@ mod tests {
             None,
             "a later backup that day does not thin it"
         );
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn a_cancelled_backup_lets_its_folder_go() {
+        let (_dir, folder, app) = backing_up_to_a_folder().await;
+        let area = folder
+            .path()
+            .join(backup_folder::FILES)
+            .join(&app.instance_id);
+        app.faults.set("hold:backup:put", None).unwrap();
+        let running = app.clone();
+        let taking = tokio::spawn(async move { back_up(&running, true, None).await.map(drop) });
+        while !app.faults.list().iter().any(|fault| fault.waiting > 0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        app.blobs.let_go();
+        assert!(crate::app::blobs::lock_blobs(&area).is_err());
+
+        taking.abort();
+        assert!(taking.await.unwrap_err().is_cancelled());
+        assert!(crate::app::blobs::lock_blobs(&area).is_ok());
     }
 
     #[test]
