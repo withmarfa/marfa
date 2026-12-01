@@ -4013,6 +4013,33 @@ mod tests {
         PEERS_WALKED.with(|walked| walked.replace(0))
     }
 
+    thread_local! {
+        static UNSYNCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) struct Unsynced(());
+
+    impl Drop for Unsynced {
+        fn drop(&mut self) {
+            UNSYNCED.set(false);
+        }
+    }
+
+    /// Until dropped, the folders this thread's fixtures open commit without waiting for
+    /// the disk, so only for a test that asserts nothing about what survives a stop.
+    pub(super) fn unsynced_fixtures() -> Unsynced {
+        UNSYNCED.set(true);
+        Unsynced(())
+    }
+
+    fn opened_for_fixture(folder: Folder) -> Folder {
+        if UNSYNCED.get() {
+            let conn = folder.core.conn().unwrap();
+            conn.execute_batch("PRAGMA synchronous = OFF").unwrap();
+        }
+        folder
+    }
+
     /// A folder over a fresh directory, with a copy that holds its settings.
     pub(super) fn scanned_folder() -> (ScannedDir, Folder) {
         scanned_folder_with(serde_json::json!({ "query": {} }), None)
@@ -4090,7 +4117,7 @@ mod tests {
         .unwrap();
         settings_file::bind(&core, id).unwrap();
         drop(core);
-        Folder::open(dir, None).unwrap()
+        opened_for_fixture(Folder::open(dir, None).unwrap())
     }
 
     /// Holds `settings` in the copy's folder row, and the slice they ask in
@@ -5522,14 +5549,16 @@ mod tests {
         let (dir, folder) = answered_notes_in(settings, names);
         drop(folder);
         let server = crate::scripted::Scripted::start();
-        let folder = Folder::open(
-            dir.path(),
-            Some(crate::Server {
-                url: server.url(),
-                key: "fixture".into(),
-            }),
-        )
-        .unwrap();
+        let folder = opened_for_fixture(
+            Folder::open(
+                dir.path(),
+                Some(crate::Server {
+                    url: server.url(),
+                    key: "fixture".into(),
+                }),
+            )
+            .unwrap(),
+        );
         let mut passes = watch::Passes::default();
         rendered();
         passes.run(&folder, true).unwrap();

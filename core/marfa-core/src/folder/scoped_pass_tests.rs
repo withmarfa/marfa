@@ -3,7 +3,8 @@
 
 use super::health::tests::aged;
 use super::tests::{
-    FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, watched_notes, watched_notes_in,
+    FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
+    watched_notes, watched_notes_in,
 };
 use super::watched;
 use super::*;
@@ -597,13 +598,15 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
 
 #[test]
 fn the_look_at_an_unwatched_directory_of_any_size_reads_it_and_no_more_of_the_folder() {
-    // A manual clock another test sets would make the look due.
-    let _alone = crate::clock::alone();
+    // The fixtures are thousands of commits, and nothing here is about what a stop keeps.
+    let _unsynced = unsynced_fixtures();
     // More than a pass names, and more than a quick pass looks at.
     for beneath in [300, 1100] {
         let mut all = names(40);
         all.extend((0..beneath).map(|at| format!("sub/f{at:04}.md")));
         let (dir, folder, _server, mut passes) = watched(&all);
+        // A manual clock another test sets would make the look due.
+        let _alone = crate::clock::alone();
         let (mut listening, _refused, failed) = listening_refusing_sub(&folder);
         assert_eq!(failed, 1);
         let mut telling = watch::Telling::default();
