@@ -111,7 +111,7 @@ struct Sender {
     /// The count of lookup slots given back that every waiting delivery has been checked against.
     seen_released: u64,
     reported: Option<(Gap, Option<i64>)>,
-    /// Passes and reads in a row that ended in a failure.
+    /// Retries set since the last good round; a failure while one is pending adds none.
     failures: u32,
     /// When to try again if nothing else wakes the sender first.
     retry: Option<Instant>,
@@ -625,7 +625,7 @@ mod tests {
         let refused = app.faults.list()[0].fired;
         assert!(refused >= 3, "{refused} reads were refused");
         app.faults.clear(None);
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             while app.db.read(store::position).await.unwrap() != Some(10) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

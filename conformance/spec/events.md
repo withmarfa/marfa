@@ -840,7 +840,7 @@ When the server sends an `attention.raised` from memory, the server MUST sign it
 
 When the server sends an `attention.raised` from memory, the server MUST sign each request with the secret its list of subscriptions holds once its connection to the receiver is ready.
 
-**Reason:** the list follows the last state the server committed, and a send first waits briefly for it to follow a commit already made. A replacement the list reads after the request was signed and before it is handed to the connection goes out under the new secret: the server signs again at once, up to four times in a row, and the signing again does not use one of the delivery's four attempts. A replacement the list has not yet read can still go out under the old secret.
+**Reason:** the list follows the last state the server committed, and a send first waits briefly for it to follow a commit already made. Once the connection is ready, the server reads the list again and hands the request to the connection with no wait between the two. If the list then holds a different secret than the one that signed the request, the server sends nothing and signs again at once, up to four times in a row, without using one of the delivery's four attempts. A fifth replacement in a row ends that attempt. A replacement the list reads after that check does not change or recall the request. Until the list reads a replacement, a request can still go out under the old secret.
 
 **Tests:** `compliance/attention-faults.test.ts › signs a fault sent from memory with the secret a replacement committed before the writes failed`.
 
