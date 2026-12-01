@@ -415,7 +415,16 @@ async fn refresh(
         ..
     } = signed;
     let sealer = app.settings.shared_sealer();
-    match judged(reply, refresh_token.expose()) {
+    // The life counts from the request, so a slow answer has spent some of it.
+    let verdict = match judged(reply, refresh_token.expose()) {
+        Judged::Granted(granted)
+            if began_ms + granted.life_ms - app.clock.now_ms() <= REUSE_MARGIN_MS =>
+        {
+            Judged::Failed(Failure::UnreadableAnswer)
+        }
+        other => other,
+    };
+    match verdict {
         Judged::Granted(granted) => {
             let Granted {
                 access_token,

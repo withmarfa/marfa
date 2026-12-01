@@ -712,9 +712,11 @@ While the wait that a `503 connector_sign_in_unavailable` named in `Retry-After`
 
 ### `connectors/access-token-life`
 
-If the provider answers a refresh with an `expires_in` that is not a number of seconds from 300 to 86400, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+If the provider answers a refresh with an `expires_in` that is not a number of seconds from 300 to 86400, or one that, counted from when the server sent the request, leaves five minutes or less when the answer arrives, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`.
+**Reason:** `connectors/access-token-answer` promises more than five minutes, and the server reuses a token only while it has more than five minutes left, so a token that arrives with less is of no use to the connector.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`, `› answers 503 unreadable_answer to an answer with five minutes or less of life left when it arrives, counted from when the server asked, and answers one with more`.
 
 ### `connectors/access-token-provider-text`
 

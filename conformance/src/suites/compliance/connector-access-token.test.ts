@@ -676,6 +676,57 @@ describe("a provider that does not give a token", () => {
     }
   });
 
+  it("answers 503 unreadable_answer to an answer with five minutes or less of life left when it arrives, counted from when the server asked, and answers one with more", async () => {
+    const answers: [string, number, number][] = [
+      ["a life of exactly five minutes", 300, 0],
+      ["a life that a slow answer spent", 302, 2500],
+    ];
+    for (const [what, seconds, delayMs] of answers) {
+      const connector = await signedIn("short");
+      refresh = () => {
+        const answer = { ...refreshed(), delayMs };
+        (answer.body as Record<string, unknown>).expires_in = seconds;
+        return answer;
+      };
+      try {
+        const failed = await connector.client.getConnectorAccessToken(
+          connector.id,
+        );
+        expect(failed.status, `${what}: ${JSON.stringify(failed.error)}`).toBe(
+          503,
+        );
+        expect(failed.error?.error.code).toBe("connector_sign_in_unavailable");
+        expect(
+          (failed.error?.error.details as { reason?: string }).reason,
+        ).toBe("unreadable_answer");
+        expect(JSON.stringify(failed.error)).not.toContain("access-");
+        expect(await tokenEntries(connector.name)).toEqual([]);
+      } finally {
+        restore();
+      }
+    }
+
+    // The witness: the same life without the delay is answered, with more than five minutes.
+    const connector = await signedIn("short-witness");
+    refresh = () => {
+      const answer = refreshed();
+      (answer.body as Record<string, unknown>).expires_in = 302;
+      return answer;
+    };
+    try {
+      const answered = await connector.client.getConnectorAccessToken(
+        connector.id,
+      );
+      expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+      expect(
+        Date.parse(answered.data.expires_at) -
+          (Date.now() + server.clockOffsetMs),
+      ).toBeGreaterThan(FIVE_MINUTES_MS);
+    } finally {
+      restore();
+    }
+  });
+
   it("answers 503 for a provider nothing answers at, and marks nothing", async () => {
     const connector = await signedIn("nowhere");
     await server.setFault("sign-in-provider=http://127.0.0.1:9");
