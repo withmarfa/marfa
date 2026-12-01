@@ -895,10 +895,7 @@ device is judged by the binding fixtures when it supplies what follows.
   module's methods.
 - **Trashing and purging.** `previewTrash(ids)`, `trashItems(preview)` and
   `purgeItem(id, version?)` each answer a promise, so that a fixture can write
-  while a trash or a purge is held at the server. The module has no call that
-  changes a folder's settings, so a debug build offers
-  `testHooks.changeFolder(core, id, changes, version)` for a fixture to send one
-  while a removal holds the folder.
+  while a trash or a purge is held at the server.
 - **Folders.** `Folders` provides `add`, `list`, `status`, `sync`,
   `confirmFirstSync`, `confirm`, `restore`, `remove`, `remembering`,
   `forgetRemembered`, and `watch`. Calls

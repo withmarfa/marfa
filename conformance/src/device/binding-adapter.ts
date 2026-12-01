@@ -828,24 +828,6 @@ export class BindingDevice {
     return this.call("purgeItem", id);
   }
 
-  /** A folder's settings change, which only the debug build offers. */
-  async changeFolder(
-    id: string,
-    changes: Record<string, unknown>,
-    version: number,
-  ): Promise<Outcome<null>> {
-    const reply = await this.request({
-      op: "change-folder",
-      handle: MAIN,
-      item: id,
-      changes,
-      version,
-    });
-    return reply.ok
-      ? { ok: true, value: null }
-      : { ok: false, refusal: refusalOf(reply.error) };
-  }
-
   withdraw(id: string): Call<string[]> {
     return this.call("withdraw", id);
   }

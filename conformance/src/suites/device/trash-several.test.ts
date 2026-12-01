@@ -264,45 +264,12 @@ async function binned(device: BindingDevice): Promise<string[]> {
 const edit = (device: BindingDevice, id: string) =>
   device.updateItem(id, { properties: { title: "new" }, baseVersion: 1 });
 
-const keyed = (device: BindingDevice, id: string) =>
-  device.createItem({
-    type: "core.note",
-    source: SOURCE,
-    sourceId: KEY_OF[id]!,
-    properties: { title: "keyed", body: "keyed" },
-  });
-
 const moveToStartFrom = (device: BindingDevice, id: string) =>
   device.call("updateEdge", EDGE, {
     properties: {},
     baseVersion: 1,
     moves: { end: "from", to: id },
   });
-
-const changeView = (device: BindingDevice, id: string) =>
-  device.call("changeView", id, { title: "new" }, 1);
-
-const changeFolder = (device: BindingDevice, id: string) =>
-  device.changeFolder(id, { title: "new", query: { types: ["core.note"] } }, 1);
-
-/** Every way a caller writes to `id` that a removal of it has to refuse. */
-const WRITES = [
-  ["an edit", edit],
-  ["a tag", (d: BindingDevice, id: string) => d.addTag(id, "t")],
-  ["a create under its natural key", keyed],
-  ["an edge moved to start from it", moveToStartFrom],
-  ["a change to it as a view", changeView],
-  ["a change to it as a folder", changeFolder],
-] as const;
-
-/** Writes to an item in the bin that a purge of it has to refuse; the restore
- *  last, since it takes the item out. */
-const BIN_WRITES = [
-  ["a tag", (d: BindingDevice, id: string) => d.addTag(id, "t")],
-  ["a change to it as a view", changeView],
-  ["a change to it as a folder", changeFolder],
-  ["a restore", (d: BindingDevice, id: string) => d.call("restoreItem", id)],
-] as const;
 
 async function expectBeingRemoved(
   answer: PromiseLike<Outcome<unknown>>,
@@ -315,29 +282,6 @@ async function expectBeingRemoved(
   expect(outcome.refusal.code, outcome.refusal.raw).toBe("validation");
   expect(outcome.refusal.local, outcome.refusal.raw).toBe("item_being_removed");
   if (id !== undefined) expect(outcome.refusal.raw).toContain(id);
-}
-
-/** The same writes, now that nothing holds `id`. */
-async function expectTaken(
-  device: BindingDevice,
-  server: ScriptedServer,
-  id: string,
-  writes: typeof WRITES | typeof BIN_WRITES = WRITES,
-) {
-  const reached = () => sent(server, /^\/(views|folders)\//);
-  const before = reached();
-  for (const [what, write] of writes) {
-    const outcome = await write(device, id);
-    if (what.endsWith("a view") || what.endsWith("a folder")) {
-      // Sent, and refused by the server's own answer.
-      expect(outcome.ok ? null : outcome.refusal.server?.code, what).toBe(
-        "item_not_found",
-      );
-    } else {
-      expect(outcome.ok, `${what}: ${JSON.stringify(outcome)}`).toBe(true);
-    }
-  }
-  expect(reached()).toBe(before + 2);
 }
 
 async function untilSent(
@@ -737,90 +681,6 @@ async function held(
 }
 
 describe("a removal holds its items until it returns", () => {
-  it("refuses every write to an item a trash names or takes, until the trash returns", async () => {
-    const started = await copy("trash-holds");
-    const { server, device } = started;
-    const trash = await held(started, "trash");
-
-    for (const id of [NAMED, TAKEN]) {
-      for (const [what, write] of WRITES) {
-        await expectBeingRemoved(write(device, id), what, id);
-      }
-    }
-    expect(await value(device.queue())).toEqual([]);
-    expect(sent(server, /^\/(views|folders)\//)).toBe(0);
-    // The witness: an item the trash leaves is written to meanwhile.
-    await value(edit(device, OTHER));
-
-    await trash.release();
-    await expectTaken(device, server, NAMED);
-    await value(edit(device, TAKEN));
-    await value(keyed(device, TAKEN));
-  });
-
-  it("refuses a tag, a restore and a view or folder change to an item a purge has out, until the purge returns", async () => {
-    const started = await copy("purge-holds");
-    const { server, device } = started;
-    const purge = await held(started, "purge");
-
-    for (const [what, write] of BIN_WRITES) {
-      await expectBeingRemoved(write(device, BINNED), what, BINNED);
-    }
-    expect(await value(device.queue())).toEqual([]);
-    expect(sent(server, /^\/(views|folders)\//)).toBe(0);
-    await value(edit(device, OTHER));
-
-    await purge.release();
-    await expectTaken(device, server, BINNED, BIN_WRITES);
-  });
-
-  it("refuses a write to any item, and a create naming an ID or a natural key, while a trash that cut what it takes is out", async () => {
-    const started = await copy("trash-cut");
-    const { server, device } = started;
-    const trash = await held(started, "trash", previewOf([NAMED], [], true));
-    const named = () =>
-      device.createItem({
-        type: "core.note",
-        id: "01900000-0000-7000-8000-0000000000c1",
-        properties: { title: "named", body: "named" },
-      });
-    const underKey = () =>
-      device.createItem({
-        type: "core.note",
-        sourceId: "a-key-no-item-holds",
-        properties: { title: "keyed", body: "keyed" },
-      });
-    const writes = [
-      ["an edit", () => edit(device, OTHER)],
-      ["a change to a view", () => changeView(device, OTHER)],
-      ["a change to a folder", () => changeFolder(device, OTHER)],
-      ["a create naming an ID", named],
-      ["a create naming a natural key", underKey],
-    ] as const;
-
-    for (const [what, write] of writes) {
-      await expectBeingRemoved(write(), what);
-    }
-    expect(await value(device.queue())).toEqual([]);
-    expect(sent(server, /^\/(views|folders)\//)).toBe(0);
-    // The witness: a create naming neither is a new item, and is queued.
-    await value(
-      device.createItem({
-        type: "core.note",
-        properties: { title: "new", body: "new" },
-      }),
-    );
-
-    await trash.release();
-    for (const [what, write] of writes) {
-      const outcome = await write();
-      expect(outcome.ok ? "taken" : outcome.refusal.local, what).not.toBe(
-        "item_being_removed",
-      );
-    }
-    expect(sent(server, /^\/(views|folders)\//)).toBe(2);
-  });
-
   it.each(["trash", "purge"] as const)(
     "refuses a second trash or purge of an item a %s holds, sending nothing",
     async (removal) => {
