@@ -3484,9 +3484,13 @@ mod tests {
         app.faults.set("hold:backup:put", None).unwrap();
         let running = app.clone();
         let taking = tokio::spawn(async move { back_up(&running, true, None).await.map(drop) });
-        while !app.faults.list().iter().any(|fault| fault.waiting > 0) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !app.faults.list().iter().any(|fault| fault.waiting > 0) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the backup never reached its hold");
         app.blobs.let_go();
         assert!(crate::app::blobs::lock_blobs(&area).is_err());
 

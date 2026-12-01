@@ -424,6 +424,8 @@ impl Folder {
             .clone()
     }
 
+    /// Lets another server take the folder once the backup under way ends. Answers the lock that
+    /// holds it until then, for a store opened on the same folder again to share.
     pub fn let_go(&self) -> Weak<disk::Area> {
         self.unsettled
             .lock()
@@ -442,7 +444,8 @@ impl Folder {
 
     /// The lock one write under `backups/` or `backup-parts/` is made under, which it keeps to
     /// its end, since the caller may stop waiting for it first. A backup's own lock is never
-    /// exchanged for another.
+    /// exchanged for another, and is checked first: the check proves that the folder at the path
+    /// is the one the lock was taken on, not that a network share still honors the lock.
     fn writing(&self) -> io::Result<Lock> {
         let held = self
             .writing

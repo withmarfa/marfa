@@ -333,13 +333,21 @@ fn locking(files: &Disk) -> Vec<Concern> {
     if files.reachable()
         && let Some(why) = files.unwritable()
     {
+        let (title, advice) = if files.held_by_its_backup() {
+            (
+                "The backup folder waits for a backup to end",
+                "The server copies to it again when that backup ends.",
+            )
+        } else {
+            (
+                "The backup folder is not this server's alone",
+                "Stop any other Marfa server that uses the backup folder, then restart this one.",
+            )
+        };
         found.push(backup(
             "folder_lock_lost",
-            "The backup folder is not this server's alone",
-            format!(
-                "The server stopped copying files to {folder}: {why}. Stop any other Marfa \
-                 server that uses the backup folder, then restart this one."
-            ),
+            title,
+            format!("The server stopped copying files to {folder}: {why}. {advice}"),
         ));
     }
     if let Some(fs) = files.shared() {

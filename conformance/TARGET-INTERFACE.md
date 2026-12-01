@@ -329,8 +329,12 @@ stays because that thing is what it checks.
   and returns does that.
   "says in health and attention that another server holds the folder" does the
   same, then holds the lock on the files folder from a process of its own, as a
-  second server on the folder does. No door or fault takes the lock of a
-  server that is not running.
+  second server on the folder does. "keeps another process off its files
+  folder until a backup ends" and "takes its folder into use again when
+  backup_path names it while a backup begun there is still being written" try
+  that lock from a process of their own, while a backup is held by a fault, and
+  after it ends. No door or fault takes the lock of a server that is not
+  running.
   "refuses a backup folder inside its data directory or its blob folder"
   builds the refused paths from the directory the database is in and from a blob
   folder it names at the start, because the claim is about where the server
