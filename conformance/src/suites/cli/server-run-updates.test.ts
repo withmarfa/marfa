@@ -254,6 +254,9 @@ echo 'marfa ${REPORTS_OTHER}'
       release: NEW_RELEASE,
     });
     expect(ended.reason).toContain(`marfa reports 'marfa ${REPORTS_OTHER}'`);
+    expect(ended.reason).toContain(
+      `marfa-server reports 'marfa-server ${NEW_RELEASE}'`,
+    );
     expect(ended.reason).toContain(`release ${OLD_RELEASE} was put back`);
     expectOldPrograms(install);
     await expectOldRuns(install, "rolled_back");
@@ -642,7 +645,8 @@ describe("what marfa makes under a umask that opens it to the group", () => {
       install.run({ umask: "002" });
       await install.healthy();
       expect(modes(witness(install))).toEqual(["775"]);
-      expect(modes(logs, join(logs, "marfa.log"))).toEqual(["700", "600"]);
+      // The log's folder is what `run` makes with no mode of its own.
+      expect(modes(logs)).toEqual(["700"]);
     },
   );
 

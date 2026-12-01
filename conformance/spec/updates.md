@@ -116,7 +116,7 @@ While the server runs the release an update moved it to and no outcome has been 
 
 **Reason:** the new release's programs are checked only once it has stayed up, and the owner sees that wait.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › settles an update as succeeded once the new release has stayed up, putting the new marfa in place`, `› ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back`.
 
 ### `updates/read-ended-not-settling`
 
@@ -124,7 +124,7 @@ When an update has ended with its record kept, the server MUST NOT answer `GET /
 
 **Reason:** the owner reads how it ended in `last`, and nothing is left to wait for.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back`, `› keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back`.
 
 ### `updates/available-newer`
 
@@ -272,7 +272,7 @@ When `marfa server run` starts the new release of an update that has not settled
 
 **Reason:** a release that hangs or ends before it says which release it is is still counted, so it cannot keep the old release from coming back.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › counts a start of the new release before it runs any program of it`.
 
 ### `updates/start-uncounted-not-run`
 
@@ -280,7 +280,7 @@ If the CLI cannot count a start of the new release in the update's record, then 
 
 **Reason:** a start that is not counted could fail again and again without the old release ever coming back.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends with status 75 without running the new release when it cannot count the start`.
 
 ### `updates/record-folder-private`
 
@@ -288,7 +288,7 @@ When `marfa server run` makes the install's data folder, the `update` folder in 
 
 **Reason:** a service manager may start `marfa server run` under a umask that opens new folders to the account's group, and the server refuses to start on a folder on the way to its database that another account can write to (`instance/files-way-guarded`).
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › makes the data folder, the update folder and the files of the update's record private to its account`.
 
 ### `updates/run-files-private`
 
@@ -296,7 +296,7 @@ When `marfa server run` creates a file or a folder without a mode of its own, th
 
 **Reason:** a service manager may start `marfa server run` under a umask that opens new files and folders to the account's group, and what the CLI makes in the install's folders is the owner's.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › gives what marfa server run creates without a mode of its own no bits for group or others`.
 
 ### `updates/install-parents-guarded`
 
@@ -304,7 +304,7 @@ When `marfa server install` makes a folder above the install folder, the CLI MUS
 
 **Reason:** the server refuses to start on a folder on the way to its database that another account can write to (`instance/files-way-guarded`), and a folder made under a umask that opens new folders to the account's group is one.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › makes each folder above the install folder writable by its own account alone`.
 
 ### `updates/start-waits-for-last-server`
 
@@ -312,7 +312,7 @@ If a server of the install still holds the lock on its database, its blob folder
 
 **Reason:** on macOS a server can outlive a `marfa server run` that was killed, and a start that fails on that server's locks is not the new release failing. The CLI waits for the lock first, because that server usually ends within seconds.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › waits 30 seconds for the last server of the install to let go, and counts and puts back nothing while it holds on`.
 
 ### `updates/start-unsettled-limit`
 
@@ -320,7 +320,7 @@ If a start of the new release is not upgrading the database and its update has n
 
 **Reason:** a release that hangs, or whose health never rises above `down`, does not end by itself, so the old release would never come back.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends a start that has not settled within its limit, keeps it counted, and names the limit when it puts the old release back`, `› times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end`.
 
 ### `updates/start-upgrade-limit`
 
@@ -328,7 +328,7 @@ If a start of the new release has spent 2 hours upgrading the database and the u
 
 **Reason:** an upgrade rewrites the database in one transaction that a stop undoes, so a large database on a slow disk must not be stopped while its upgrade makes progress, and an upgrade that hangs must still let the old release come back.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end`.
 
 ### `updates/upgrade-began-marked`
 
@@ -336,13 +336,13 @@ When a start of the new release of an update that has not settled begins to upgr
 
 **Reason:** `marfa server run` reads the mark to time the upgrade apart from the start.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › marks that the database upgrade began before it changes the database, and that it ended`.
 
 ### `updates/upgrade-ended-marked`
 
 When a start of the new release of an update that has not settled has committed its upgrade of the database, the server MUST write `ended` to the update's `upgrade.json`.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › marks that the database upgrade began before it changes the database, and that it ended`.
 
 ### `updates/rollback-names-limit`
 
@@ -350,7 +350,7 @@ If a time limit ended a start of the new release and the old release is then put
 
 **Reason:** an owner whose release was put back for its time sees why, and is not left to guess at a crash.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends a start that has not settled within its limit, keeps it counted, and names the limit when it puts the old release back`, `› times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end`.
 
 ### `updates/failed-start-restarts`
 
@@ -358,7 +358,7 @@ If a start of the new release ends before its update settles and no stop was ask
 
 **Reason:** launchd and systemd start a service again only after a failed exit, so a new release that exits with status 0 would otherwise leave the server down.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends with status 75 when the new release ends before it settles, whatever its status, and puts the old release back after two such starts`.
 
 ### `updates/clean-stop-not-counted`
 
@@ -366,7 +366,7 @@ If a stop asked of the service ends a start of the new release before its update
 
 **Reason:** a stop, or the machine shutting down, is not the new release failing.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › does not count a start that a stop asked of the service ended`.
 
 ### `updates/rollback`
 
@@ -374,7 +374,7 @@ If two starts of the new release have ended before its update settled and the ol
 
 **Reason:** a new release that cannot come up should not leave the owner with a server that is down.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends with status 75 when the new release ends before it settles, whatever its status, and puts the old release back after two such starts`.
 
 ### `updates/rollback-refused-at-once`
 
@@ -382,13 +382,13 @@ If the new release ends with status 78 before its update settles and the old ser
 
 **Reason:** status 78 says the release refused the database or the settings, which another start does not change.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › puts the old release back at once when the new release ends with status 78`.
 
 ### `updates/rollback-impossible`
 
 If the new release is to be put back and the old server will not open the database or the database's schema has changed since the swap, then the CLI MUST report the update as `failed`, saying why the old release cannot be put back.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends the update as failed and keeps the new release whole when the old release will not open the database`, `› ends the update as failed and keeps the new release whole when the database's schema has changed since the swap`.
 
 ### `updates/rollback-put-back-fails`
 
@@ -396,7 +396,7 @@ If the old `marfa-server` is to be put back and cannot be moved into place, then
 
 **Reason:** an install left with nothing it can start would leave the owner's server down.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends the update as failed and runs the new release again when the old server cannot be moved back into place`.
 
 ### `updates/rollback-impossible-whole`
 
@@ -404,7 +404,7 @@ If the new release is to be put back and the old server will not open the databa
 
 **Reason:** `marfa server run` refuses to start a `marfa-server` of another release, so a half-swapped install would not start again.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends the update as failed and keeps the new release whole when the old release will not open the database`, `› ends the update as failed and keeps the new release whole when the database's schema has changed since the swap`.
 
 ### `updates/forward-marfa-fails`
 
@@ -412,7 +412,7 @@ If the new release is to stay because the old one cannot be put back, and the ne
 
 **Reason:** the update has ended, and the server must still start until the owner installs the release whole.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back`.
 
 ### `updates/outcome-per-attempt`
 
@@ -430,13 +430,13 @@ When the new release has stayed up for 20 seconds, the server MUST put the new `
 
 **Reason:** the server's own release proves only that the server program was swapped.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › settles an update as succeeded once the new release has stayed up, putting the new marfa in place`, `› puts the old release back when a program does not report the new release, and answers that it is restarting into the old one`.
 
 ### `updates/settle-half-put-back`
 
 If the new release has stayed up for 20 seconds, a program in its folder does not report the new release, and the old server opens the database with the schema it had before the swap, then the server MUST put the old programs back and report the update as `rolled_back`, naming what each program reports.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › puts the old release back when a program does not report the new release, and answers that it is restarting into the old one`.
 
 ### `updates/settle-half-failed`
 
@@ -444,7 +444,7 @@ If the new release has stayed up for 20 seconds, a program in its folder does no
 
 **Reason:** the old release cannot run on a database it does not open, so the new release keeps running.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back`, `› reports a half-swapped update as failed with the step for the host when the new marfa is gone and the database has changed`.
 
 ### `updates/settle-half-failed-marfa`
 
@@ -452,7 +452,7 @@ If the new release has stayed up for 20 seconds, the old release cannot be put b
 
 **Reason:** the service's `marfa server run` starts the new server again after a restart, which a `marfa` that does not run cannot do.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back`.
 
 ### `updates/settle-after-ended`
 
@@ -460,10 +460,10 @@ If an update has already ended as `failed` with its record kept, then the server
 
 **Reason:** the update ended because the old release could not come back, and a put-back would leave a server that refuses the database.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back`.
 
 ### `updates/settle-restart-names-old`
 
 When the server ends to start the old programs it has put back, the server MUST answer `GET /update` with `progress.state` as `restarting` and `progress.release` as the release it is going back to.
 
-**Tests:** waiting on #3666.
+**Tests:** `cli/server-run-updates.test.ts › puts the old release back when a program does not report the new release, and answers that it is restarting into the old one`.

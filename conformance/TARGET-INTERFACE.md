@@ -490,6 +490,19 @@ name>` line) and on the names the server uses in the programs folder:
   `export-reserve`, `export-spool` and `upload-timing`), read it through the
   adapter's `scratch` command.
 
+- `cli/server-run-updates.test.ts` runs `marfa server run` over an install
+  `marfa server install` made behind stand-in service managers. It reads the
+  record of the update (`pending.json`, `upgrade.json`, `last.json`) and the
+  programs, replaces `.marfa.next` and `.marfa-server.previous` to leave a swap
+  half done or an old release that will not open the database, takes the record
+  folder's write bit or makes the server program immutable so that a start
+  cannot be counted or a program moved, and writes the database's schema
+  version, loads `fixtures/database-v0.0.90.sql` in its place or holds its write
+  lock. No door or fault makes an update stop in any of these states. The new
+  release's programs are shell scripts, and the one that stays up runs the build
+  under test as that release ("The release"), writing `upgrade.json` itself
+  where a case needs an upgrade that does not end.
+
 ## The env file
 
 `up` and `restart` write `<state>/env`, one `KEY=value` per line:
@@ -612,8 +625,11 @@ changes the release the target names as the root's `version`, the overview's
 `instance.version`, the metrics' `process.version`, the update status's
 `release` and the MCP `serverInfo` version, and the release a plugin's `marfa`
 and a newer update are judged against (an update must also be newer than the
-build). The build, its update record, its upgrade log, what it writes into an
-archive and what it sends are the target's own. It is refused unless the hooks
+build). It is also the release the target takes as its own when it settles an
+update, and when it marks the database upgrade of one, so that a fixture can
+run the build as the release an update moves to. The build, the release an
+update it starts moves from, its upgrade log, what it writes into an archive and
+what it sends are the target's own. It is refused unless the hooks
 are on. A fixture uses it to reach what only a release gives, such as the
 refusal of a plugin that needs a newer Marfa, since a development build takes
 any.
@@ -631,6 +647,16 @@ on a file system that takes no locks. Under the second, the target finds a
 folder there to be on a network file system, `nfs`. Each is refused unless the
 hooks are on. A fixture uses them for what a backup or blob folder on such a
 file system gives, which CI's disks cannot.
+
+## The command line's time limits
+
+A debug build of `marfa`, which the `device` and `cli` projects drive, reads
+`MARFA_TEST_TRIAL_LIMIT_MS`, `MARFA_TEST_UPGRADE_LIMIT_MS` and
+`MARFA_TEST_LET_GO_MS` in place of the 10 minutes `marfa server run` gives a
+start of a new release to settle, the 2 hours it gives that start's database
+upgrade and the 30 seconds it waits for the last server of the install. A
+release build reads none of them. A fixture that sets one tests the bound, not
+the figure it replaces. No fixture sets `MARFA_TEST_LET_GO_MS`.
 
 ## Faults
 
