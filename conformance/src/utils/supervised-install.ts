@@ -45,6 +45,9 @@ export type Behavior =
   | `upgrade-then-hang ${number}`
   | `exit ${number}`;
 
+/** A path of the install that its server locks while it runs. */
+export type Held = "database" | "blobs" | "socket";
+
 export interface Started {
   /** The exit status once the process has ended, or the signal that ended it. */
   exited: Promise<number | NodeJS.Signals>;
@@ -86,8 +89,11 @@ export interface Supervised {
    * that may read content.
    */
   itemReader(): Promise<() => Promise<unknown>>;
-  /** A server of the install that runs with no `marfa server run` over it. */
-  lingeringServer(): Promise<Started>;
+  /**
+   * A server of the install that runs with no `marfa server run` over it. With
+   * `holding`, only that one of the install's paths is its own to lock.
+   */
+  lingeringServer(holding?: Held): Promise<Started>;
   setFault(name: string): Promise<void>;
   waitingAt(name: string): Promise<number>;
   /** A file of the update's record, parsed, or `null` when it is not there. */
@@ -595,7 +601,11 @@ esac
       expect(item.status, JSON.stringify(item.error)).toBe(201);
       return () => content.getItem(item.data.item.id).catch(() => undefined);
     },
-    async lingeringServer() {
+    async lingeringServer(holding) {
+      const aside = join(root, `aside-${holding ?? "none"}`);
+      mkdirSync(aside, { recursive: true, mode: 0o700 });
+      const path = (name: Held, own: string, other: string) =>
+        holding === undefined || holding === name ? own : join(aside, other);
       const env = Object.fromEntries(
         readFileSync(join(dir, "marfa.env"), "utf8")
           .split("\n")
@@ -613,9 +623,9 @@ esac
           ...env,
           MARFA_PORT: String(port),
           MARFA_LISTEN_HOST: "127.0.0.1",
-          MARFA_DATABASE_PATH: database,
-          MARFA_BLOB_PATH: join(dir, "data", "blobs"),
-          MARFA_CONTROL_SOCKET: socket,
+          MARFA_DATABASE_PATH: path("database", database, "marfa.db"),
+          MARFA_BLOB_PATH: path("blobs", join(dir, "data", "blobs"), "blobs"),
+          MARFA_CONTROL_SOCKET: path("socket", socket, "s.sock"),
         },
         groups,
       );

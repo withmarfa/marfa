@@ -412,6 +412,21 @@ describe("marfa server run counts and times the starts of a new release", () => 
   it("waits 30 seconds for the last server of the install to let go, and counts and puts back nothing while it holds on", async () => {
     const install = await supervised();
     await install.swap("exit 1");
+    // Each of the three locks alone is waited for. A run that waits for
+    // nothing counts its start and ends well within these 3 seconds.
+    for (const lock of ["database", "blobs", "socket"] as const) {
+      const holder = await install.lingeringServer(lock);
+      const run = install.run();
+      await sleep(3_000);
+      expect(run.running(), `${lock}: ${run.said()}`).toBe(true);
+      expect(starts(install), lock).toBe(0);
+      expect(install.asked(), lock).toEqual([]);
+      run.signal("SIGTERM");
+      await run.exited;
+      holder.signal("SIGTERM");
+      await holder.exited;
+    }
+
     const lingering = await install.lingeringServer();
 
     const began = Date.now();

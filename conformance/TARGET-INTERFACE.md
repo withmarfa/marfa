@@ -498,10 +498,12 @@ name>` line) and on the names the server uses in the programs folder:
   folder's write bit or makes the server program immutable so that a start
   cannot be counted or a program moved, and writes the database's schema
   version, loads `fixtures/database-v0.0.90.sql` in its place or holds its write
-  lock. No door or fault makes an update stop in any of these states. The new
-  release's programs are shell scripts, and the one that stays up runs the build
-  under test as that release ("The release"), writing `upgrade.json` itself
-  where a case needs an upgrade that does not end.
+  lock. No door or fault makes an update stop in any of these states. It also
+  starts a copy of the server itself on some or all of the install's paths, as a
+  server that outlived its `marfa server run`. The new release's programs are
+  shell scripts, and the one that stays up runs the build under test as that
+  release ("The release"), writing `upgrade.json` itself where a case needs an
+  upgrade that does not end.
 
 ## The env file
 
