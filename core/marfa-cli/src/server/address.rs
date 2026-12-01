@@ -1,4 +1,4 @@
-//! The address people sign in at, which only the server's private socket changes.
+//! The sign-in address, as installing and claiming a server set it.
 
 use serde_json::{Value, json};
 

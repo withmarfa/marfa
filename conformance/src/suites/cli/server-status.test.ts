@@ -148,17 +148,33 @@ describe("marfa server status", () => {
     expect(got.code).toBe(0);
     expect(got.text).toContain("No backups are kept");
     for (const part of [
-      "backup_path",
+      "`marfa config set backup_path <folder>`",
       "object_store_bucket",
-      "config update",
+      "`marfa login --fresh-sign-in`",
     ]) {
       expect(got.text, part).toContain(part);
     }
+    expect(got.text).not.toContain("--socket");
     expect(got.report.backups).toMatchObject({
       status: "off",
       reason: "no_backup_destination",
       say: expect.stringContaining("No backups are kept"),
     });
+  });
+
+  it("points failing backups at marfa attention, with no private socket", async () => {
+    answer = {
+      status: 200,
+      body: JSON.stringify({
+        status: "degraded",
+        components: {},
+        backups: { status: "failing" },
+      }),
+    };
+    const got = await status();
+    expect(got.text).toContain("Backups are failing");
+    expect(got.text).toContain("`marfa attention`");
+    expect(got.text).not.toContain("--socket");
   });
 
   it("says scheduled backups are turned off, apart from having no destination", async () => {

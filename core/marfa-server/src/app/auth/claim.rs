@@ -253,8 +253,9 @@ pub async fn announce_at_start(app: &Arc<App>) -> Result<()> {
     {
         tracing::warn!(
             setting = "MARFA_CLAIM_ADDRESS",
-            "MARFA_CLAIM_ADDRESS is ignored: this instance has an owner, so its sign-in address \
-             changes only through PATCH /config on the private socket"
+            "MARFA_CLAIM_ADDRESS is ignored: this instance has an owner, who moves its sign-in \
+             address with `marfa config set sign_in_address <address> --confirm-address-change` \
+             after `marfa login --fresh-sign-in`"
         );
     }
     if let Some(notice) = claim_notice(app).await? {

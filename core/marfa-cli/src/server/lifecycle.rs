@@ -15,9 +15,9 @@ use super::prompt::Prompter;
 use super::run::{self, OWN, REFUSED_DATABASE};
 use super::service::{Control, Manager, Service};
 use super::{
-    Access, DirArgs, Folder, IMAGE, PrivateCommand, Runtime, StartArgs, State, Steps,
-    UninstallArgs, UpgradeArgs, checked_release, files, health_url, http_agent, launchd,
-    moved_only_by_upgrade, native, own_release, parse_release, shell_word, tailscale,
+    Access, DirArgs, Folder, IMAGE, Runtime, StartArgs, State, Steps, UninstallArgs, UpgradeArgs,
+    checked_release, files, health_url, http_agent, launchd, moved_only_by_upgrade, native,
+    own_release, parse_release, shell_word, tailscale,
 };
 use crate::error::CliError;
 use crate::output::Printer;
@@ -894,11 +894,10 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
     };
     let login = autostart_word(&state, at_boot, exists);
     let service_name = service.as_ref().map(|service| service.describe());
-    let private = PrivateCommand::of(&state, &folder);
     let backups_say = answered
         .as_ref()
         .and_then(|health| health.backups.as_ref())
-        .and_then(|backups| backups.words(state.runtime == Runtime::Docker, private.as_ref()));
+        .and_then(|backups| backups.words(state.runtime == Runtime::Docker));
     let report = json!({
         "dir": folder.dir,
         "name": state.name,

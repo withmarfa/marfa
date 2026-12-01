@@ -162,6 +162,30 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
   ]);
   expect(stored.sign_in_address).toBeUndefined();
 
+  const heldSet = await local.run([
+    "config",
+    "set",
+    "sign_in_address",
+    address,
+  ]);
+  expect(heldSet.code).toBe(1);
+  expect(heldSet.stderr).toContain("sign_in_address_change_unconfirmed");
+  expect(heldSet.stderr).toContain("--confirm-address-change");
+  // Confirmed, it reaches the server's check, which only `config update` and
+  // `config replace` can skip.
+  const uncheckedSet = await local.run([
+    "config",
+    "set",
+    "sign_in_address",
+    address,
+    "--confirm-address-change",
+  ]);
+  expect(uncheckedSet.code).toBe(1);
+  expect(uncheckedSet.stderr).toContain("sign_in_address_check_failed");
+  expect(uncheckedSet.stderr).toContain("`config update`");
+  expect(uncheckedSet.stderr).toContain("`config replace`");
+  expect(uncheckedSet.stderr).toContain("`--skip-sign-in-address-check`");
+
   // The address answers nothing, so the server's check refuses the move.
   const unchecked = await local.run([
     "config",
