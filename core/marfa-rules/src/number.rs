@@ -53,29 +53,10 @@ pub fn text(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// Whether two JSON values are equal, a number by its exact value however it was written.
+/// Whether two JSON values are equal, two numbers being equal when [`json`] writes them alike.
 pub fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Number(a), Value::Number(b)) => {
-            if a == b {
-                return true;
-            }
-            let integer = |n: &serde_json::Number| {
-                n.as_i64()
-                    .map(i128::from)
-                    .or_else(|| n.as_u64().map(i128::from))
-            };
-            let integral_float = |n: &serde_json::Number| {
-                n.as_f64()
-                    .filter(|f| f.is_finite() && f.fract() == 0.0)
-                    .map(|f| f as i128)
-            };
-            match (integer(a), integer(b)) {
-                (Some(a), None) => Some(a) == integral_float(b),
-                (None, Some(b)) => integral_float(a) == Some(b),
-                _ => false,
-            }
-        }
+        (Value::Number(a), Value::Number(b)) => a == b || render(a) == render(b),
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
         }
@@ -92,7 +73,7 @@ pub fn same_object(left: &Map<String, Value>, right: &Map<String, Value>) -> boo
             .all(|(name, a)| right.get(name).is_some_and(|b| same_value(a, b)))
 }
 
-/// Rewrites each number in `next` that has the value `held` has at the same place as `held` writes it.
+/// Rewrites each number in `next` that is the same as the one at its place in `held` as `held` writes it.
 pub fn keep_forms(next: &mut Map<String, Value>, held: &Map<String, Value>) {
     for (name, value) in next {
         if let Some(held) = held.get(name) {
@@ -250,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_the_same_by_its_exact_value_at_any_depth() {
+    fn a_number_is_the_same_when_a_read_writes_it_alike_at_any_depth() {
         for (left, right) in [
             ("5", "5.0"),
             ("1.5", "15e-1"),
@@ -258,6 +239,7 @@ mod tests {
             ("-5", "-5.0"),
             ("9007199254740992", "9007199254740992.0"),
             ("18446744073709551615", "18446744073709551615"),
+            ("1234567890123456800", "1.2345678901234567e18"),
             (
                 r#"{"a":[5.0,{"b":1.5}],"c":0}"#,
                 r#"{"c":-0.0,"a":[5,{"b":15e-1}]}"#,
@@ -271,6 +253,7 @@ mod tests {
             ("5", "6.0"),
             ("9007199254740993", "9007199254740992.0"),
             ("9007199254740993", "9007199254740992"),
+            ("1152921504606846976", "1152921504606846976.0"),
             ("18446744073709551615", "18446744073709551616.0"),
             ("-9223372036854775808", "9223372036854775808.0"),
             ("5", r#""5""#),

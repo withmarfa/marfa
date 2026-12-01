@@ -804,6 +804,15 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_number_beyond_i64_is_written_over_another_value() {
+        let original = read("---\na: 1\n---\n");
+        let mut front = original.front.clone();
+        front["a"] = Value::from(9_223_372_036_854_776_000_u64);
+        let output = write(&front, &original.body, Some(&original)).unwrap();
+        assert_eq!(output, "---\na: 9223372036854776000\n---\n");
+    }
+
+    #[test]
     fn flow_replacement_uses_surviving_separators() {
         for (yaml, desired) in [
             ("{a: 1}", serde_json::json!({"b": 2})),

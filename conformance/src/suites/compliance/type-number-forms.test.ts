@@ -15,9 +15,10 @@ import { editLineFile, itemsArchive } from "../../utils/archive.js";
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
+let apiKey: string;
 
 beforeAll(async () => {
-  ({ ctx, client, apiUrl } = await createTestContext(
+  ({ ctx, client, apiUrl, apiKey } = await createTestContext(
     "compliance",
     "type-number-forms",
   ));
@@ -123,6 +124,39 @@ describe("a number in a type definition", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
   });
 
+  it("is unchanged when sent back as a read writes it, past the whole numbers a float holds exactly", async () => {
+    const id = named("large");
+    const large = (maximum: string, added = "") =>
+      `{"id":"${id}","fields":{"w":{"type":"number","maximum":${maximum}}${added}}}`;
+    expect((await register(id, large("1.2345678901234567e18"))).status).toBe(
+      201,
+    );
+    // The text, since parsing it would hide how the number is written.
+    const read = await fetch(`${apiUrl}/types/${id}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(await read.text()).toContain(`"maximum":1234567890123456800`);
+    const connector = await key("large", { [id]: "write" }, true);
+    const added = `,"note":{"type":"string"}`;
+
+    const refused = await send(
+      connector,
+      "PUT",
+      `/types/${id}`,
+      large("1234567890123457000", added),
+    );
+    expect(refused.status, JSON.stringify(refused.error)).toBe(403);
+    expect(refused.error?.error.details?.changes).toEqual(["fields.w"]);
+
+    const taken = await send(
+      connector,
+      "PUT",
+      `/types/${id}`,
+      large("1234567890123456800", added),
+    );
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+  });
+
   it("keeps its stored form when a replacement writes the same value, so the revision stays", async () => {
     const id = named("kept");
     expect((await register(id, gauge(id, STORED))).status).toBe(201);
@@ -155,27 +189,35 @@ describe("a number in a type definition", () => {
       `"rows":{"type":"array","items_type":"object","items_fields":{"n":{"type":"number","maximum":${n}}}}`;
     const lines = (n: string) =>
       `"lines":{"columns":{"n":{"type":"number","maximum":${n}}}}`;
+    const sizes = (n: string) =>
+      `"sizes":{"type":"array","items_type":"enum","enum_values":[${n}]}`;
     const made = await register(
       parent,
-      `{"id":"${parent}","fields":{${rows("5.0")}},"tables":{${lines("5.0")}}}`,
+      `{"id":"${parent}","fields":{${rows("5.0")},${sizes("5.0")}},"tables":{${lines("5.0")}}}`,
     );
     expect(made.status, JSON.stringify(made.error)).toBe(201);
 
-    const child = (suffix: string, member: string, column: string) =>
+    const child = (
+      suffix: string,
+      member: string,
+      column: string,
+      size: string,
+    ) =>
       register(
         `${parent}.${suffix}`,
-        `{"id":"${parent}.${suffix}","parent":"${parent}","fields":{${rows(member)}},"tables":{${lines(column)}}}`,
+        `{"id":"${parent}.${suffix}","parent":"${parent}","fields":{${rows(member)},${sizes(size)}},"tables":{${lines(column)}}}`,
         parent,
       );
-    for (const [suffix, member, column] of [
-      ["member", "6", "5"],
-      ["column", "5", "6"],
+    for (const [suffix, member, column, size] of [
+      ["member", "6", "5", "5"],
+      ["column", "5", "6", "5"],
+      ["size", "5", "5", "6"],
     ] as const) {
-      const refused = await child(suffix, member, column);
+      const refused = await child(suffix, member, column, size);
       expect(refused.status, suffix).toBe(400);
       expect(refused.error?.error.code, suffix).toBe("inheritance_violation");
     }
-    const restated = await child("same", "5", "5");
+    const restated = await child("same", "5", "5", "5");
     expect(restated.status, JSON.stringify(restated.error)).toBe(201);
   });
 

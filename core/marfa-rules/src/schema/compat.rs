@@ -22,13 +22,14 @@ pub struct ShapeConflict {
     pub declared: String,
 }
 
-const SHAPE_ATTRIBUTES: [&str; 6] = [
+const SHAPE_ATTRIBUTES: [&str; 7] = [
     "type",
     "format",
     "items_type",
     "searchable",
     "max_length",
     "max_items",
+    "enum_values",
 ];
 
 fn same(one: Option<&Value>, other: Option<&Value>) -> bool {
@@ -51,19 +52,6 @@ fn entry_shapes(members: Option<&Value>) -> Option<Value> {
     Some(members)
 }
 
-fn enum_key(values: Option<&Value>) -> Option<String> {
-    match values? {
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join("|"),
-        ),
-        other => Some(format!("\0{other}")),
-    }
-}
-
 fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
     for attribute in SHAPE_ATTRIBUTES {
         if !same(child.get(attribute), ancestor.get(attribute)) {
@@ -73,13 +61,6 @@ fn describe_shape_conflict(child: &Obj, ancestor: &Obj) -> Option<Conflict> {
                 actual: format!("{attribute} {}", describe(child.get(attribute))),
             });
         }
-    }
-    if enum_key(child.get("enum_values")) != enum_key(ancestor.get("enum_values")) {
-        return Some(Conflict {
-            attribute: "enum_values",
-            expected: format!("enum_values {}", describe(ancestor.get("enum_values"))),
-            actual: format!("enum_values {}", describe(child.get("enum_values"))),
-        });
     }
     for bound in ["minimum", "maximum"] {
         let Some(inherited) = number(ancestor.get(bound)) else {
@@ -160,4 +141,34 @@ pub fn stored_shape_conflicts(schema: &Obj, registry: &Registry) -> Vec<ShapeCon
         .flatten()
         .filter_map(|(name, def)| Some((name.as_str(), def.as_object()?)));
     inherited_shape_conflicts(own, &registry.ancestry(parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conflicts(inherited: &str, declared: &str) -> bool {
+        let field = |values: &str| -> Obj {
+            let text = format!(r#"{{"type":"array","items_type":"enum","enum_values":{values}}}"#);
+            serde_json::from_str(&text).unwrap()
+        };
+        describe_shape_conflict(&field(declared), &field(inherited)).is_some()
+    }
+
+    #[test]
+    fn an_enum_value_that_is_a_number_is_compared_as_a_read_writes_it() {
+        assert!(!conflicts("[5.0]", "[5]"));
+        assert!(!conflicts(
+            "[1.2345678901234567e18]",
+            "[1234567890123456800]"
+        ));
+        assert!(conflicts("[5]", "[6]"));
+    }
+
+    #[test]
+    fn enum_values_are_compared_one_by_one() {
+        assert!(!conflicts(r#"["a","b"]"#, r#"["a","b"]"#));
+        assert!(conflicts(r#"["a","b"]"#, r#"["a|b"]"#));
+        assert!(conflicts(r#"["a|b"]"#, r#"["a","b"]"#));
+    }
 }
