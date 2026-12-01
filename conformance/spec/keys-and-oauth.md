@@ -2020,11 +2020,27 @@ When a browser session that signed in more than fifteen minutes ago accepts on t
 
 ### `keys-and-oauth/consent-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer the refusal `authentication/recent-refusal` states, whatever the request's `Accept`, and issue no code.
+If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer `403` with `X-Error-Code` `forbidden` and issue no code.
 
-**Reason:** A browser left signed in, or a copied cookie, cannot hand an app a write or a power over the instance without the password. The page recognises the refusal and asks the person to confirm it's them (`authentication/confirm-replaces`), then sends the approval once more.
+**Reason:** A browser left signed in, or a copied cookie, cannot hand an app a write or a power over the instance without the password.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission or a write, and a fresh session approves the same request`, `› refuses a browser that approves a request for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`.
+
+### `keys-and-oauth/consent-recent-json`
+
+If a request that `keys-and-oauth/consent-recent-needed` refuses does not ask for HTML as `errors/html-page` reads `Accept`, then the server MUST answer the refusal `authentication/recent-refusal` states.
+
+**Reason:** The consent screen's script sends such a request. It recognises the refusal, asks the person to confirm it's them (`authentication/confirm-replaces`) and sends the approval once more.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a browser that approves a request for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`.
+
+### `keys-and-oauth/consent-recent-page`
+
+If a request that `keys-and-oauth/consent-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link opens the sign-in form and, after a sign-in, returns the browser to the consent screen of the same authorization request.
+
+**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish. The server builds the link from the authorization request it has verified, so a `return_to` added to the posted request does not decide where the link returns.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › offers a form posted without script from an old sign-in a Sign In link that returns to the same request, which the owner then approves`.
 
 ### `keys-and-oauth/consent-recent-held`
 
@@ -3510,11 +3526,27 @@ When a browser session that signed in more than fifteen minutes ago approves a d
 
 ### `keys-and-oauth/device-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago approves a device code with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer the refusal `authentication/recent-refusal` states, whatever the request's `Accept`, and leave the code pending.
+If a browser session that signed in more than fifteen minutes ago approves a device code with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer `403` with `X-Error-Code` `forbidden` and leave the code pending.
 
 **Reason:** As on the authorization screen, a browser left signed in cannot hand a device a write or a power over the instance.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for a write, and a fresh session approves the same code`, `› refuses a browser that approves a device code for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`.
+
+### `keys-and-oauth/device-recent-json`
+
+If a request that `keys-and-oauth/device-recent-needed` refuses does not ask for HTML as `errors/html-page` reads `Accept`, then the server MUST answer the refusal `authentication/recent-refusal` states.
+
+**Reason:** As `keys-and-oauth/consent-recent-json`, for the device approval page.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a browser that approves a device code for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`.
+
+### `keys-and-oauth/device-recent-page`
+
+If a request that `keys-and-oauth/device-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link asks for the sign-in form with `prompt=login` and, after a sign-in, returns the browser to the check page of the same code.
+
+**Reason:** The check page comes first because a code is compared by the browser session that approves it.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › offers a device approval posted without script from an old sign-in a Sign In link that returns to the same code, which the owner then approves`.
 
 ### `keys-and-oauth/device-recent-held`
 

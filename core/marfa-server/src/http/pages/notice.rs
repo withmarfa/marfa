@@ -81,6 +81,17 @@ impl Notice {
         )
     }
 
+    /// `again` signs the person in and returns them to the approval they posted.
+    pub fn sign_in_to_allow(again: &str) -> Notice {
+        Notice::new(
+            StatusCode::FORBIDDEN,
+            "Sign in again",
+            "Allowing this needs a recent sign-in, so nothing was allowed. Sign in, then choose \
+             what to allow.",
+        )
+        .linked("Sign In", again)
+    }
+
     pub fn device_approved() -> Notice {
         Notice::new(
             StatusCode::OK,

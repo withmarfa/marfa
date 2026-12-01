@@ -44,6 +44,11 @@ fn sign_in_for(app: &App, link: &str, path: &str) -> String {
     format!("{}&{link}", sign_in_then(app, path))
 }
 
+/// Signs in and comes back to the consent screen `link` opened. `link` is a verified one.
+pub fn sign_in_to_consent(app: &App, link: &str) -> String {
+    sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"))
+}
+
 struct Asked {
     client_id: String,
     destination: Destination,
@@ -540,8 +545,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
         .and_then(Caller::session)
         .map(|session| session.owner_id.clone())
     else {
-        let back = format!("{CONSENT_PATH}?{query}");
-        return Ok(Screen::SignIn(sign_in_for(app, query, &back)));
+        return Ok(Screen::SignIn(sign_in_to_consent(app, query)));
     };
     let cache = app.catalog_handle();
     let now = app.clock.instant();
@@ -592,10 +596,9 @@ pub async fn decide(
         Err(_) => return Ok(Decided::Unverified),
     };
     let Some(owner) = owner else {
-        let back = format!("{CONSENT_PATH}?{link}");
-        return Ok(Decided::SignIn(sign_in_for(app, link, &back)));
+        return Ok(Decided::SignIn(sign_in_to_consent(app, link)));
     };
-    let again = sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"));
+    let again = sign_in_to_consent(app, link);
     let cache = app.catalog_handle();
     let shared = app.clone();
     app.write(owner, GRANT_WRITE, move |unit| {

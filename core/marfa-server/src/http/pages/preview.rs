@@ -1745,6 +1745,12 @@ fn states() -> Vec<State> {
         ),
         (
             None,
+            "notice-sign-in-to-allow",
+            "An approval posted without script after the sign-in aged",
+            Notice::sign_in_to_allow("/auth/sign-in"),
+        ),
+        (
+            None,
             "notice-sign-in-failed",
             "A connector's sign-in the service refused",
             Notice::connector_sign_in_failed(&Failure::TokenError("invalid_grant")),

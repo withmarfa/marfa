@@ -9,11 +9,16 @@ const ENTITIES: Record<string, string> = {
   "&lt;": "<",
   "&gt;": ">",
   "&quot;": '"',
-  "&#39;": "'",
 };
 
 export function decodeEntities(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITIES[m] ?? m);
+  return text.replace(
+    /&(?:#(\d+)|amp|lt|gt|quot);/g,
+    (m, code: string | undefined) =>
+      code === undefined
+        ? (ENTITIES[m] ?? m)
+        : String.fromCodePoint(Number(code)),
+  );
 }
 
 /** The text a person reads: tags and scripts gone, entities decoded, space collapsed. */
