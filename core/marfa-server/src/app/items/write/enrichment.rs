@@ -63,6 +63,14 @@ pub fn own_bytes(
     Ok(Some(OwnBytes { seq, hash, lends }))
 }
 
+/// The item's own `mime_type`, which stands over the blob's.
+pub fn own_mime(properties: &Map<String, Value>) -> Option<&str> {
+    properties
+        .get(MIME_TYPE)
+        .and_then(Value::as_str)
+        .filter(|mime| !mime.trim().is_empty())
+}
+
 /// Judged on the state the transaction holds, so that what is read is what the item names now.
 pub fn offer(tx: &Transaction<'_>, catalog: &Catalog, seq: i64, hash: &Hash) -> Result<Offer> {
     let Some(item) = rows::by_seq(tx, seq)? else {
@@ -86,11 +94,7 @@ pub fn offer(tx: &Transaction<'_>, catalog: &Catalog, seq: i64, hash: &Hash) -> 
     if !wanted {
         return Ok(Offer::Complete);
     }
-    let mime_type = properties
-        .get(MIME_TYPE)
-        .and_then(Value::as_str)
-        .filter(|mime| !mime.trim().is_empty())
-        .map(str::to_string);
+    let mime_type = own_mime(&properties).map(str::to_string);
     Ok(Offer::Reading(Offered {
         id: item.id,
         type_id: item.type_id,

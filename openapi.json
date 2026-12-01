@@ -2809,11 +2809,12 @@
               "over_limit",
               "ocr",
               "missing",
+              "filled",
               "failed",
               "disabled",
               "not_lent"
             ],
-            "description": "`unsupported`: no reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: `blob_ref`'s writer never showed they had the bytes."
+            "description": "`unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `filled`: nothing to fill. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes."
           },
           "limit": {
             "type": "string",

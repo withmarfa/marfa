@@ -136,6 +136,36 @@ async function reading(id: string): Promise<unknown> {
   return (await answer(id)).reading;
 }
 
+function wav(seconds: number): Buffer {
+  const samples = 8000 * seconds;
+  const bytes = Buffer.alloc(44 + samples, 0x80);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write("WAVEfmt ", 8, "ascii");
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(8000, 28);
+  bytes.writeUInt16LE(1, 32);
+  bytes.writeUInt16LE(8, 34);
+  bytes.write("data", 36, "ascii");
+  bytes.writeUInt32LE(samples, 40);
+  return bytes;
+}
+
+async function fill(
+  id: string,
+  properties: Record<string, unknown>,
+): Promise<void> {
+  const held = await client.getItem(id);
+  const changed = await client.rawRequest(`/items/${id}`, {
+    method: "PATCH",
+    body: { properties, version: held.data.item.version },
+  });
+  expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+}
+
 /** The item as `marfa_get` shows it to an agent. */
 async function asked(id: string): Promise<Record<string, unknown>> {
   const mcp = await connectMcp(server.apiUrl, server.workingKey);
@@ -260,6 +290,10 @@ describe("what a file item says became of its bytes", () => {
     );
     const large = await fileItem(Buffer.alloc(5 * MIB, "a"), "text/plain");
     const broken = await fileItem(Buffer.from("not a document"), DOCX_MIME);
+    const largePdf = await fileItem(
+      Buffer.alloc(5 * MIB, "p"),
+      "application/pdf",
+    );
     const lostBytes = Buffer.from("bytes the store loses");
     const lost = await fileItem(lostBytes, "text/plain");
     const lostHash = (await answer(lost)).item.properties.blob_ref as string;
@@ -276,6 +310,12 @@ describe("what a file item says became of its bytes", () => {
     );
     expect(await reading(inflates)).toEqual(notRead("over_limit", "inflated"));
     expect(await reading(large)).toEqual(notRead("over_limit", "blob"));
+    // No limit is named for a file the build has no reader for.
+    expect(await reading(largePdf)).toEqual(
+      unread.includes("application/pdf")
+        ? notRead("unsupported")
+        : notRead("over_limit", "blob"),
+    );
     expect(await reading(huge)).toEqual(
       unread.includes("image/png")
         ? notRead("ocr")
@@ -297,6 +337,88 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(locked)).not.toEqual(waiting);
     await sweep();
     expect(await reading(inflates)).toEqual(read);
+  }, 240_000);
+
+  it("says a file already holding what a reading gives was filled", async () => {
+    // A run of the scheduler's own would spend the attempts counted below.
+    await settled({});
+    const given = { extracted_text: "the client's own words" };
+    const holding = async (bytes: Uint8Array, mime: string) => {
+      const hash = await upload(bytes, mime);
+      const created = await client.createItem({
+        type: "core.file",
+        properties: { blob_ref: hash, mime_type: mime, ...given },
+      });
+      expect(created.status, JSON.stringify(created.error)).toBe(201);
+      return created.data.item.id;
+    };
+    const locked = await holding(
+      readFileSync(
+        fileURLToPath(new URL("./fixtures/encrypted.pdf", import.meta.url)),
+      ),
+      "application/pdf",
+    );
+    const plain = await holding(Buffer.from("never opened"), "text/plain");
+    const gaveUp = await fileItem(Buffer.from("not a document"), DOCX_MIME);
+    // The witness: the same sweep reads a file that holds nothing yet.
+    const empty = await fileItem(Buffer.from("opened"), "text/plain");
+
+    await sweep();
+    expect(await reading(empty)).toEqual(read);
+    expect(await reading(locked)).toEqual(notRead("filled"));
+    expect(await reading(plain)).toEqual(notRead("filled"));
+
+    // One failed attempt counts, then the client writes the text itself.
+    expect(await reading(gaveUp)).toEqual(waiting);
+    await fill(gaveUp, given);
+    await sweep();
+    expect(await reading(gaveUp)).toEqual(notRead("filled"));
+  }, 240_000);
+
+  it("says a file of a type no build reads text from is unsupported", async () => {
+    const sound = await fileItem(wav(1), "audio/wav", "core.file.audio");
+    const video = await fileItem(Buffer.from("no film"), "video/mp4");
+    const heic = await fileItem(Buffer.from("no heic"), "image/heic");
+    const avif = await fileItem(Buffer.from("no avif"), "image/avif");
+    const unknown = await fileItem(
+      Buffer.alloc(5 * MIB, "z"),
+      "application/zip",
+    );
+    const largeDrawing = await fileItem(
+      Buffer.alloc(5 * MIB, " "),
+      "image/svg+xml",
+    );
+    const filledDrawing = await fileItem(
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" id="filled"/>'),
+      "image/svg+xml",
+    );
+    await fill(filledDrawing, { extracted_text: "a drawing" });
+    // The item's mime_type is blank, so its blob's type stands.
+    const unnamed = await client.createItem({
+      type: "core.file",
+      properties: {
+        blob_ref: await upload(wav(2), "audio/wav"),
+        mime_type: " ",
+      },
+    });
+    expect(unnamed.status, JSON.stringify(unnamed.error)).toBe(201);
+    const all = [
+      sound,
+      video,
+      heic,
+      avif,
+      unknown,
+      largeDrawing,
+      filledDrawing,
+      unnamed.data.item.id,
+    ];
+    const unsupported = all.map(() => notRead("unsupported"));
+
+    expect(await Promise.all(all.map(reading))).toEqual(unsupported);
+    await sweep();
+    // The witness: the sweep did reach the sound, and took its length.
+    expect((await answer(sound)).item.properties.duration).toBe(1);
+    expect(await Promise.all(all.map(reading))).toEqual(unsupported);
   }, 240_000);
 
   it("counts a picture whose text was skipped as skipped", async () => {

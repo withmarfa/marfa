@@ -125,6 +125,7 @@ pub struct Record {
     pub being_read: bool,
     /// A run would read it, or bring back its skip.
     pub due: bool,
+    pub filled: bool,
 }
 
 pub fn record(
@@ -141,8 +142,8 @@ pub fn record(
     ]);
     Ok(tx
         .prepare_cached(&format!(
-            "SELECT state, reason, capped_by, {BEING_READ}, ({OFFERED}) OR ({BACK}) \
-             FROM enrichment_files WHERE item_seq = ?7 AND hash = ?8"
+            "SELECT state, reason, capped_by, {BEING_READ}, ({OFFERED}) OR ({BACK}), \
+             state = 'read' AND attempts = 0 FROM enrichment_files WHERE item_seq = ?7 AND hash = ?8"
         ))?
         .query_row(rusqlite::params_from_iter(bound), |row| {
             Ok(Record {
@@ -151,6 +152,7 @@ pub fn record(
                 limit: row.get(2)?,
                 being_read: row.get(3)?,
                 due: row.get(4)?,
+                filled: row.get(5)?,
             })
         })
         .optional()?)
@@ -207,12 +209,22 @@ pub fn drop_row(tx: &Transaction<'_>, seq: i64, hash: &str) -> Result<()> {
     Ok(())
 }
 
+/// Keeps at least one attempt, since a read file with none is one `filled` marked.
 pub fn read(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        "UPDATE enrichment_files SET state = 'read', reason = NULL, signature = '', \
-         capped_by = NULL, cap = NULL, refill = 0, updated_at = ?3 \
-         WHERE item_seq = ?1 AND hash = ?2",
-    )?
+    done(tx, seq, hash, "max(attempts, 1)", at)
+}
+
+/// The item needed no reading.
+pub fn filled(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
+    done(tx, seq, hash, "0", at)
+}
+
+fn done(tx: &Transaction<'_>, seq: i64, hash: &str, attempts: &str, at: &str) -> Result<()> {
+    tx.prepare_cached(&format!(
+        "UPDATE enrichment_files SET state = 'read', attempts = {attempts}, reason = NULL, \
+         signature = '', capped_by = NULL, cap = NULL, refill = 0, updated_at = ?3 \
+         WHERE item_seq = ?1 AND hash = ?2"
+    ))?
     .execute(params![seq, hash, at])?;
     Ok(())
 }

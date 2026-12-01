@@ -99,6 +99,26 @@ pub fn unread_types() -> Vec<&'static str> {
     }
 }
 
+/// Whether any build reads text from this type.
+pub fn has_text_reader(mime: &str) -> bool {
+    matches!(
+        Kind::of(mime),
+        Some(
+            Kind::Text
+                | Kind::Html { .. }
+                | Kind::Document(_)
+                | Kind::Sheet(_)
+                | Kind::Pdf
+                | Kind::Image { ocr: true }
+        )
+    )
+}
+
+/// Whether this build reads anything from this type: text, a size or a length.
+pub fn has_reader(mime: &str) -> bool {
+    Kind::of(mime).is_some_and(|kind| NATIVE || kind != Kind::Pdf)
+}
+
 /// Whether a file of this type is held whole in memory to be read.
 pub fn loads_whole_file(mime: &str) -> bool {
     Kind::of(mime).is_none_or(Kind::loads_whole_file)

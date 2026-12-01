@@ -131,6 +131,17 @@ impl Instance {
         found["item"].clone()
     }
 
+    async fn reading(&self, id: &str) -> Value {
+        let request = Request::builder()
+            .uri(format!("/items/{id}?include=reading"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .body(Body::empty())
+            .unwrap();
+        let (status, found) = send(&self.public, request).await;
+        assert_eq!(status, StatusCode::OK, "{found}");
+        found["reading"].clone()
+    }
+
     async fn change(&self, id: &str, properties: Value, clear: &[&str]) {
         let version = self.item(id).await["version"].clone();
         let request = Request::builder()
@@ -592,6 +603,50 @@ async fn reads_a_file_again_when_its_store_is_attached_again() {
     );
 }
 
+async fn records_a_large_file_no_reader_takes_as_unsupported() {
+    let one = Instance::start(&[("MARFA_ENRICHMENT_MAX_BLOB_BYTES", "10")]).await;
+    let id = one
+        .file(
+            b"more than ten bytes no reader takes",
+            "application/zip",
+            json!({}),
+        )
+        .await;
+    assert_eq!(one.sweep().await, counts(0, 1, 0));
+    let left = "SELECT count(*) FROM enrichment_files f JOIN items i ON i.seq = f.item_seq \
+                WHERE i.id = ?1 AND f.reason = 'unsupported' AND f.cap IS NULL";
+    assert_eq!(one.count(left, &id), 1);
+}
+
+async fn says_no_file_waits_for_a_run_that_ended_in_error() {
+    let one = Instance::start(&[]).await;
+    let id = one
+        .file(b"the unwritten ledger", "text/plain", json!({}))
+        .await;
+    one.database(OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .execute_batch(
+            "CREATE TRIGGER refuse_item_writes BEFORE UPDATE ON items \
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        )
+        .unwrap();
+    let ended = housekeeping::run_now(&one.app, &Caller::Server, SWEEP)
+        .await
+        .unwrap();
+    assert_eq!(ended.outcome, "failed", "{:?}", ended.result);
+    let (status, body) = one
+        .local(
+            Method::PATCH,
+            "/config",
+            json!({ "enrichment_enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        one.reading(&id).await,
+        json!({ "state": "not_read", "reason": "disabled" })
+    );
+}
+
 async fn waits_to_be_held(one: &Instance) {
     while one.app.faults.list()[0].waiting < 1 {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -938,6 +993,13 @@ fn main() {
     let trials = vec![
         trial("reads_text_and_announces_it", || {
             Box::pin(reads_text_and_announces_it())
+        }),
+        trial(
+            "records_a_large_file_no_reader_takes_as_unsupported",
+            || Box::pin(records_a_large_file_no_reader_takes_as_unsupported()),
+        ),
+        trial("says_no_file_waits_for_a_run_that_ended_in_error", || {
+            Box::pin(says_no_file_waits_for_a_run_that_ended_in_error())
         }),
         trial(
             "reads_a_new_file_soon_after_it_arrives_by_the_servers_clock",

@@ -4363,10 +4363,10 @@ export interface components {
              */
             state: "waiting" | "read" | "not_read";
             /**
-             * @description `unsupported`: no reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: `blob_ref`'s writer never showed they had the bytes.
+             * @description `unsupported`: no text reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `filled`: nothing to fill. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: writer never showed they had the bytes.
              * @enum {string}
              */
-            reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "failed" | "disabled" | "not_lent";
+            reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "filled" | "failed" | "disabled" | "not_lent";
             /**
              * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises.
              * @enum {string}

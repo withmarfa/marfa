@@ -350,7 +350,7 @@ If `include=reading` is asked of an item that is not a file item, then the serve
 
 ### `housekeeping/reading-waiting`
 
-While an `enrichment-sweep` run has yet to read a file item's bytes, and will, the server MUST answer the item's `reading` with `state` `waiting`.
+While an `enrichment-sweep` run has yet to read the bytes of a file item of a type of file some build reads text from, and will, the server MUST answer the item's `reading` with `state` `waiting`.
 
 **Reason:** a file that waits is not one the server has given up on, which includes a file a raised limit has just brought back.
 
@@ -358,13 +358,13 @@ While an `enrichment-sweep` run has yet to read a file item's bytes, and will, t
 
 ### `housekeeping/reading-last-attempt`
 
-While the `enrichment-sweep` job is making the last attempt `enrichment_max_attempts` allows at a file item's bytes it has neither read nor left, the server MUST answer the item's `reading` with `state` `waiting`.
+While the `enrichment-sweep` job is making the last attempt `enrichment_max_attempts` allows at the bytes of a file item of a type of file some build reads text from, which it has neither read nor left, the server MUST answer the item's `reading` with `state` `waiting`.
 
 **Tests:** `compliance/enrichment-reading.test.ts › says waiting while the last attempt is read, and failed once it is spent`.
 
 ### `housekeeping/reading-read`
 
-When the `enrichment-sweep` job has read a file item's bytes, the server MUST answer the item's `reading` with `state` `read`.
+When the `enrichment-sweep` job has read the bytes of a file item of a type of file some build reads text from, the server MUST answer the item's `reading` with `state` `read`.
 
 **Reason:** a file that is `read` and has no `extracted_text` held no text the server found.
 
@@ -372,19 +372,43 @@ When the `enrichment-sweep` job has read a file item's bytes, the server MUST an
 
 ### `housekeeping/reading-unsupported`
 
-If the server has no reader for the text of a file item's type of file, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+If a file item's `blob_ref` names bytes through a reference that lends them, and no build of the server reads text from their type of file, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
 
-**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`, `› counts a picture whose text was skipped as skipped`.
+**Reason:** sound, video, HEIC, AVIF, SVG and a type the server does not know have no text reader, so no run, setting or earlier record makes such a file read.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file of a type no build reads text from is unsupported`, `› names why a file was not read`, `› counts a picture whose text was skipped as skipped`.
+
+### `housekeeping/reading-blank-type`
+
+If a file item's `mime_type` is blank and no build of the server reads text from the type its bytes were uploaded as, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file of a type no build reads text from is unsupported`.
+
+### `housekeeping/reading-no-reader`
+
+If the `enrichment-sweep` job comes to read a file item's bytes and the server's build has no reader for their type of file, then the server MUST answer the item's `reading` as `not_read` with `reason` `unsupported`.
+
+**Reason:** no limit brings such a file back, so a large one is not said to be past one.
+
+**Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-filled`
+
+If a file item of a type of file some build reads text from already holds every field its type declares among `extracted_text`, `width`, `height` and `duration` when the `enrichment-sweep` job comes to it, then the server MUST answer the item's `reading` as `not_read` with `reason` `filled`.
+
+**Reason:** the server did not read such a file, such as a password-protected PDF whose text a client supplied, so `read` would say that it had.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file already holding what a reading gives was filled`.
 
 ### `housekeeping/reading-encrypted`
 
-Where the server reads PDF files, if a file item's PDF opens only with a password, then the server MUST answer the item's `reading` as `not_read` with `reason` `encrypted`.
+Where the server reads PDF files, if the `enrichment-sweep` job finds that a file item's PDF opens only with a password, then the server MUST answer the item's `reading` as `not_read` with `reason` `encrypted`.
 
 **Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
 
 ### `housekeeping/reading-over-limit`
 
-If the `enrichment-sweep` job leaves a file item's bytes for a limit, then the server MUST answer the item's `reading` as `not_read` with `reason` `over_limit` and the `limit` it met: `blob`, `inflated` or `memory` for the setting of that name, or `fixed` for a bound no setting raises.
+If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from for a limit, then the server MUST answer the item's `reading` as `not_read` with `reason` `over_limit` and the `limit` it met: `blob`, `inflated` or `memory` for the setting of that name, or `fixed` for a bound no setting raises.
 
 **Reason:** only raising the limit it names brings the file back.
 
@@ -392,19 +416,19 @@ If the `enrichment-sweep` job leaves a file item's bytes for a limit, then the s
 
 ### `housekeeping/reading-ocr`
 
-If a file item's text needs OCR and OCR is off or cannot run, then the server MUST answer the item's `reading` as `not_read` with `reason` `ocr`.
+If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from because their text needs OCR, and OCR is off or cannot run, then the server MUST answer the item's `reading` as `not_read` with `reason` `ocr`.
 
 **Tests:** `compliance/enrichment-reading.test.ts › counts a picture whose text was skipped as skipped`.
 
 ### `housekeeping/reading-missing`
 
-If the copy record names no copy of a file item's bytes in an attached store when the `enrichment-sweep` job comes to read them, then the server MUST answer the item's `reading` as `not_read` with `reason` `missing`.
+If the copy record names no copy of the bytes of a file item of a type of file some build reads text from in an attached store when the `enrichment-sweep` job comes to read them, then the server MUST answer the item's `reading` as `not_read` with `reason` `missing`.
 
 **Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
 
 ### `housekeeping/reading-failed`
 
-While the attempts `enrichment_max_attempts` allows at a file item's bytes are used up and the server has neither read nor left them, the server MUST answer the item's `reading` as `not_read` with `reason` `failed`.
+While the attempts `enrichment_max_attempts` allows at the bytes of a file item of a type of file some build reads text from are used up and the server has neither read nor left them, the server MUST answer the item's `reading` as `not_read` with `reason` `failed`.
 
 **Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`, `› says waiting while the last attempt is read, and failed once it is spent`.
 
@@ -424,7 +448,7 @@ If a file item's `blob_ref` names bytes through a reference that does not lend, 
 
 ### `housekeeping/enrichment-skip-counted`
 
-When the `enrichment-sweep` job writes the `width` and `height` of a picture whose text it leaves unread, the server MUST count the item as `skipped` in the run's result.
+When the `enrichment-sweep` job writes the `width` and `height` of a picture and leaves its `reading` as `not_read` with `reason` `unsupported`, `ocr` or `over_limit`, the server MUST count the item as `skipped` in the run's result.
 
 **Tests:** `compliance/enrichment-reading.test.ts › counts a picture whose text was skipped as skipped`.
 

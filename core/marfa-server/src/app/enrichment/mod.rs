@@ -17,7 +17,8 @@ use super::blobs::{Blob, CopyRecord, Hash, Opened};
 use super::catalog::{self, Catalog, Snapshot};
 use super::housekeeping::{Report, Run};
 use super::items::write::{
-    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, own_bytes, standing,
+    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, own_bytes, own_mime,
+    standing,
 };
 use super::items::{Item, parsed};
 use super::refusal::{Code, Refusal, Result};
@@ -124,11 +125,20 @@ pub(crate) fn reading_of(
     outlook: &Outlook,
 ) -> Result<Option<Value>> {
     let not_read = |reason: &str| json!({ "state": "not_read", "reason": reason });
-    let Some(own) = own_bytes(tx, catalog, item, &parsed(&item.properties)?)? else {
+    let properties = parsed(&item.properties)?;
+    let Some(own) = own_bytes(tx, catalog, item, &properties)? else {
         return Ok(None);
     };
     if !own.lends {
         return Ok(Some(not_read("not_lent")));
+    }
+    let mime = match own_mime(&properties) {
+        Some(mime) => Some(mime.to_string()),
+        None => App::blob_type(tx, &own.hash)?,
+    };
+    // A record can claim more than any reader does, so the type is judged over it.
+    if mime.is_some_and(|mime| !marfa_enrichment::has_text_reader(&mime)) {
+        return Ok(Some(not_read("unsupported")));
     }
     let Some(record) = queue::record(
         tx,
@@ -145,6 +155,7 @@ pub(crate) fn reading_of(
         _ if record.being_read => waiting,
         _ if record.due && outlook.enabled => waiting,
         _ if record.due => not_read("disabled"),
+        _ if record.filled => not_read("filled"),
         "read" => json!({ "state": "read" }),
         // Waiting with no attempt left.
         "waiting" => not_read("failed"),
@@ -329,7 +340,7 @@ async fn begin(app: &Arc<App>, seq: i64, hash: &Hash) -> Result<Begun> {
             }
             Offer::Binned => Begun::Nothing,
             Offer::Complete => {
-                queue::read(tx, seq, hash.as_str(), &unit.at)?;
+                queue::filled(tx, seq, hash.as_str(), &unit.at)?;
                 Begun::Nothing
             }
             Offer::Reading(offered) => {
@@ -573,6 +584,11 @@ async fn one(
         .mime_type
         .clone()
         .unwrap_or_else(|| blob.mime_type.clone());
+    // Before the size cap: no raised limit gives such a file a reader.
+    if !marfa_enrichment::has_reader(&mime) {
+        let fate = Fate::Skip(Why::Unsupported);
+        return counted(settle(app, plan, seq, &hash, &offered, fate).await);
+    }
     if marfa_enrichment::loads_whole_file(&mime) && blob.size_bytes > plan.max_blob_bytes {
         let fate = Fate::Skip(Why::OverLimit(Cap::Blob(plan.max_blob_bytes)));
         return counted(settle(app, plan, seq, &hash, &offered, fate).await);
@@ -609,7 +625,19 @@ pub async fn sweep(app: Arc<App>, run: Run) -> Result<Report> {
             again = true;
             break;
         }
-        if let Step::Counted(count) = one(&app, &plan, &mut outage, seq, &hash).await? {
+        let step = match one(&app, &plan, &mut outage, seq, &hash).await {
+            Ok(step) => step,
+            Err(refusal) => {
+                let released = app
+                    .write(&Caller::Server, ACTION, |unit| queue::release(unit.tx()))
+                    .await;
+                if let Err(unreleased) = released {
+                    tracing::warn!(?unreleased, "A file is still marked as being read");
+                }
+                return Err(refusal);
+            }
+        };
+        if let Step::Counted(count) = step {
             tally.add(count);
             progressed = true;
         }
@@ -814,6 +842,45 @@ mod tests {
             assert_eq!(hash == other, !matches!(began, Begun::Reading(_)));
         }
         assert_eq!(pick(&app, &plan).await.unwrap().0.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_file_whose_type_changed_and_changed_back_while_it_was_read_is_read() {
+        let (_dir, app) = started().await;
+        let plan = Plan::of(&app);
+        let (id, hash) = file(&app, b"relabeled while read").await;
+        let (files, _) = pick(&app, &plan).await.unwrap();
+        let (seq, _) = files[0].clone();
+        let offered = began(&app, seq, &hash).await;
+        for (version, mime) in [(1, "text/markdown"), (2, "text/plain")] {
+            let update = Update {
+                id: id.clone(),
+                properties: Some(map(json!({ "mime_type": mime }))),
+                version,
+                ..Update::default()
+            };
+            items::write::run(
+                &app,
+                &Caller::local(),
+                None,
+                Change::Update(Box::new(update)),
+            )
+            .await
+            .unwrap();
+        }
+        let text = read_text("relabeled while read");
+        store(&app, &plan, seq, &hash, &offered, text)
+            .await
+            .unwrap();
+        let include = Detail {
+            reading: true,
+            ..Detail::default()
+        };
+        let found = items::detail(&app, &Caller::local(), id, include, Door::Read)
+            .await
+            .unwrap();
+        let found: Value = serde_json::from_str(&found).unwrap();
+        assert_eq!(found["reading"], json!({ "state": "read" }));
     }
 
     #[tokio::test]

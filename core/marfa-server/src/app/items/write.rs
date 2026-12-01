@@ -415,7 +415,8 @@ pub fn apply(
 }
 
 pub(crate) use enrichment::{
-    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, own_bytes, standing,
+    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, own_bytes, own_mime,
+    standing,
 };
 
 /// A change the server makes to an item it keeps for itself. No door that
