@@ -2007,6 +2007,7 @@ export class MarfaClient {
       contract: number;
       features: string[];
       max_request_bytes: number;
+      unread_types: string[];
     }>
   > {
     return this.request<{
@@ -2017,6 +2018,7 @@ export class MarfaClient {
       contract: number;
       features: string[];
       max_request_bytes: number;
+      unread_types: string[];
     }>("/");
   }
 

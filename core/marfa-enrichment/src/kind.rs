@@ -1,5 +1,23 @@
 //! Which reader takes a file, by its MIME type.
 
+/// The type only the native PDF reader takes.
+const PDF: &str = "application/pdf";
+
+/// The images OCR reads text from, which are the types `image` decodes.
+const OCR_IMAGES: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/gif",
+];
+
+/// The types whose text only a build with the `native` feature reads.
+pub(crate) fn needs_native() -> impl Iterator<Item = &'static str> {
+    std::iter::once(PDF).chain(OCR_IMAGES)
+}
+
 /// The family of a spreadsheet, which decides how `calamine` opens it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sheet {
@@ -28,7 +46,7 @@ pub(crate) enum Kind {
     Document(Document),
     Sheet(Sheet),
     /// Any `image/*` type: the bytes, not the label, say which image it is. `ocr`
-    /// is whether OCR reads this type, which it does for the types `image` decodes.
+    /// is whether OCR reads this type.
     Image {
         ocr: bool,
     },
@@ -77,7 +95,7 @@ impl Kind {
                 Self::Document(Document::Odp)
             }
             "application/epub+zip" => Self::Document(Document::Epub),
-            "application/pdf" => Self::Pdf,
+            PDF => Self::Pdf,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             | "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
             | "application/vnd.ms-excel.sheet.macroenabled.12"
@@ -95,8 +113,7 @@ impl Kind {
             }
             "video/webm" | "audio/webm" | "video/x-matroska" | "audio/x-matroska"
             | "video/matroska" | "audio/matroska" => Self::Media { matroska: true },
-            "image/png" | "image/jpeg" | "image/webp" | "image/bmp" | "image/tiff"
-            | "image/gif" => Self::Image { ocr: true },
+            _ if OCR_IMAGES.contains(&bare.as_str()) => Self::Image { ocr: true },
             _ if bare.starts_with("image/") => Self::Image { ocr: false },
             // Anything else that is text to read: a person searches a source
             // file, a log or a data file by the words in it.

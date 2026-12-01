@@ -8,16 +8,18 @@ use std::time::Duration;
 use marfa_enrichment::{
     DEFAULT_OCR_LANGUAGES, Limit, NATIVE, OcrOptions, Options, Reading, Refusal as Unread,
 };
-use serde_json::json;
+use rusqlite::Transaction;
+use serde_json::{Value, json};
 
 use super::App;
 use super::access::Caller;
 use super::blobs::{Blob, CopyRecord, Hash, Opened};
-use super::catalog::{self, Snapshot};
+use super::catalog::{self, Catalog, Snapshot};
 use super::housekeeping::{Report, Run};
 use super::items::write::{
-    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, standing,
+    Enriched, Offer, Offered, Standing, Written, apply_enrichment, offer, own_bytes, standing,
 };
+use super::items::{Item, parsed};
 use super::refusal::{Code, Refusal, Result};
 use crate::settings::registry::{
     ENRICHMENT_ENABLED, ENRICHMENT_MAX_ATTEMPTS, ENRICHMENT_MAX_BLOB_BYTES,
@@ -96,6 +98,71 @@ impl Plan {
     }
 }
 
+/// What a record is judged by when it is read back.
+pub(crate) struct Outlook {
+    enabled: bool,
+    max_attempts: i64,
+    signatures: Signatures,
+}
+
+impl Outlook {
+    pub(crate) fn of(app: &App) -> Outlook {
+        let plan = Plan::of(app);
+        Outlook {
+            enabled: app.settings.live().get(ENRICHMENT_ENABLED),
+            max_attempts: plan.attempts(),
+            signatures: plan.signatures,
+        }
+    }
+}
+
+/// What became of a file item's bytes, or `None` for an item that is no file or names none.
+pub(crate) fn reading_of(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    item: &Item,
+    outlook: &Outlook,
+) -> Result<Option<Value>> {
+    let not_read = |reason: &str| json!({ "state": "not_read", "reason": reason });
+    let Some(own) = own_bytes(tx, catalog, item, &parsed(&item.properties)?)? else {
+        return Ok(None);
+    };
+    if !own.lends {
+        return Ok(Some(not_read("not_lent")));
+    }
+    let Some(record) = queue::record(
+        tx,
+        own.seq,
+        own.hash.as_str(),
+        outlook.max_attempts,
+        &outlook.signatures,
+    )?
+    else {
+        return Ok(None);
+    };
+    let waiting = json!({ "state": "waiting" });
+    Ok(Some(match record.state.as_str() {
+        _ if record.being_read => waiting,
+        _ if record.due && outlook.enabled => waiting,
+        _ if record.due => not_read("disabled"),
+        "read" => json!({ "state": "read" }),
+        // Waiting with no attempt left.
+        "waiting" => not_read("failed"),
+        _ => {
+            let mut skipped = json!({ "state": "not_read", "reason": record.reason });
+            if let Some(limit) = record.limit {
+                skipped["limit"] = limit.into();
+            }
+            skipped
+        }
+    }))
+}
+
+/// Settles what the last process was reading when it ended.
+pub(crate) fn release(tx: &Transaction<'_>) -> Result<()> {
+    queue::release(tx)
+}
+
 /// What becomes of a file once it has been read or refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fate {
@@ -164,12 +231,17 @@ fn judge(read: std::result::Result<Reading, Unread>, mime: &str, plan: &Plan) ->
     };
     let size = reading.dimensions.map(|size| (size.width, size.height));
     let text = (!reading.text.is_empty()).then_some(reading.text);
+    let image = marfa_enrichment::is_image(mime);
+    let ocr_takes = marfa_enrichment::ocr_applies(mime);
     let fate = if let Some(refusal) = &reading.text_refused {
         fate_of_refusal(refusal, plan)
-    } else if (marfa_enrichment::is_image(mime) && size.is_none() && text.is_none())
-        || (marfa_enrichment::ocr_applies(mime) && text.is_none() && !(plan.ocr && NATIVE))
-    {
+    } else if image && !ocr_takes {
+        Fate::Skip(Why::Unsupported)
+    } else if ocr_takes && text.is_none() && (!(plan.ocr && NATIVE) || (image && size.is_none())) {
         Fate::Skip(Why::Ocr)
+    } else if reading.cut_short && text.is_none() {
+        // Time ran out with nothing read, so the file is not known to hold no text.
+        Fate::Skip(Why::OverLimit(Cap::Fixed))
     } else {
         Fate::Read
     };
@@ -226,6 +298,8 @@ async fn pick(app: &Arc<App>, plan: &Plan) -> Result<(Vec<(i64, String)>, bool)>
     let limit = i64::try_from(plan.batch.saturating_add(1)).unwrap_or(i64::MAX);
     let mut files = app
         .write(&Caller::Server, ACTION, move |unit| {
+            // No run overlaps another, so nothing is being read as one starts.
+            queue::release(unit.tx())?;
             queue::requeue(unit.tx(), &signatures)?;
             queue::next(unit.tx(), attempts, limit)
         })
@@ -323,7 +397,7 @@ async fn store(
             return Ok(Count::None);
         }
         record(tx, fate, seq, &hash, &signatures, &unit.at)?;
-        Ok(if written == Written::Landed {
+        Ok(if fate == Fate::Read && written == Written::Landed {
             Count::Extracted
         } else {
             fate.count()
@@ -940,5 +1014,20 @@ mod tests {
         assert_eq!(none.fate, Fate::Skip(Why::Ocr));
         let plain = judge(Ok(reading("words")), "text/plain", &plan_with(false));
         assert_eq!(plain.fate, Fate::Read);
+    }
+
+    #[test]
+    fn a_reading_that_may_have_missed_text_is_not_called_read() {
+        let mut sized = reading("");
+        sized.dimensions = Some(marfa_enrichment::Dimensions {
+            width: 3,
+            height: 2,
+        });
+        let heic = judge(Ok(sized), "image/heic", &plan_with(true));
+        assert_eq!(heic.fate, Fate::Skip(Why::Unsupported));
+        let mut cut = reading("");
+        cut.cut_short = true;
+        let cut = judge(Ok(cut), "text/plain", &plan_with(true));
+        assert_eq!(cut.fate, Fate::Skip(Why::OverLimit(Cap::Fixed)));
     }
 }

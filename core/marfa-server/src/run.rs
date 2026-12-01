@@ -202,6 +202,13 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     if let Some(port) = port {
         tracing::info!("Marfa server listening on port {port}");
     }
+    let unread = marfa_enrichment::unread_types();
+    if !unread.is_empty() {
+        tracing::warn!(
+            types = unread.join(", "),
+            "This build has no PDF or picture reader, so it reads no text from these types"
+        );
+    }
     #[cfg(feature = "test-hooks")]
     if app.settings.start.test_hooks {
         tracing::warn!("Test hooks are on; this instance must hold no real data");

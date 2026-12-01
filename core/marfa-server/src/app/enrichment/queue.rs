@@ -1,6 +1,6 @@
 //! The `enrichment_files` table: which file items wait to be read, and what became of each.
 
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::app::refusal::Result;
 
@@ -80,6 +80,15 @@ impl Signatures {
     }
 }
 
+/// The mark that tells an attempt still being made from one that failed.
+const BEING_READ: &str = "(state = 'waiting' AND signature = 'reading')";
+
+/// Takes the mark off, leaving a skipped file's signature alone.
+const UNMARKED: &str = "signature = CASE state WHEN 'waiting' THEN '' ELSE signature END";
+
+/// A file the next run reads: waiting or offered again, with an attempt left.
+const OFFERED: &str = "(state = 'waiting' OR refill = 1) AND attempts < ?6";
+
 const BACK: &str = "state = 'skipped' AND ((reason = 'unsupported' AND signature <> ?1) \
      OR (reason = 'over_limit' AND cap < CASE capped_by WHEN 'blob' THEN ?2 \
          WHEN 'inflated' THEN ?3 WHEN 'memory' THEN ?4 ELSE -1 END) \
@@ -90,7 +99,7 @@ pub fn due(tx: &Transaction<'_>, max_attempts: i64, signatures: &Signatures) -> 
     Ok(tx
         .prepare_cached(&format!(
             "SELECT EXISTS (SELECT 1 FROM enrichment_files \
-             WHERE ((state = 'waiting' OR refill = 1) AND attempts < ?6) OR ({BACK}))"
+             WHERE ({OFFERED}) OR {BEING_READ} OR ({BACK}))"
         ))?
         .query_row(
             rusqlite::params_from_iter(signatures.bound().into_iter().chain([max_attempts.into()])),
@@ -105,6 +114,54 @@ pub fn requeue(tx: &Transaction<'_>, signatures: &Signatures) -> Result<()> {
          signature = '', capped_by = NULL, cap = NULL, refill = 0 WHERE {BACK}"
     ))?
     .execute(rusqlite::params_from_iter(signatures.bound()))?;
+    Ok(())
+}
+
+/// What one file's record says, judged by the settings as they stand.
+pub struct Record {
+    pub state: String,
+    pub reason: Option<String>,
+    pub limit: Option<String>,
+    pub being_read: bool,
+    /// A run would read it, or bring back its skip.
+    pub due: bool,
+}
+
+pub fn record(
+    tx: &Transaction<'_>,
+    seq: i64,
+    hash: &str,
+    max_attempts: i64,
+    signatures: &Signatures,
+) -> Result<Option<Record>> {
+    let bound = signatures.bound().into_iter().chain([
+        max_attempts.into(),
+        seq.into(),
+        hash.to_string().into(),
+    ]);
+    Ok(tx
+        .prepare_cached(&format!(
+            "SELECT state, reason, capped_by, {BEING_READ}, ({OFFERED}) OR ({BACK}) \
+             FROM enrichment_files WHERE item_seq = ?7 AND hash = ?8"
+        ))?
+        .query_row(rusqlite::params_from_iter(bound), |row| {
+            Ok(Record {
+                state: row.get(0)?,
+                reason: row.get(1)?,
+                limit: row.get(2)?,
+                being_read: row.get(3)?,
+                due: row.get(4)?,
+            })
+        })
+        .optional()?)
+}
+
+/// Called only while no file is being read: a mark left then is of an attempt that ended.
+pub fn release(tx: &Transaction<'_>) -> Result<()> {
+    tx.prepare_cached(&format!(
+        "UPDATE enrichment_files SET signature = '' WHERE {BEING_READ}"
+    ))?
+    .execute([])?;
     Ok(())
 }
 
@@ -126,7 +183,8 @@ pub fn next(tx: &Transaction<'_>, max_attempts: i64, limit: i64) -> Result<Vec<(
 /// Counted before the bytes are read, so that a file that ends the server is remembered.
 pub fn attempt(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
-        "UPDATE enrichment_files SET attempts = attempts + 1, updated_at = ?3 \
+        "UPDATE enrichment_files SET attempts = attempts + 1, updated_at = ?3, \
+         signature = CASE state WHEN 'waiting' THEN 'reading' ELSE signature END \
          WHERE item_seq = ?1 AND hash = ?2",
     )?
     .execute(params![seq, hash, at])?;
@@ -135,10 +193,10 @@ pub fn attempt(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<(
 
 /// A file that was not tried is not counted against, and goes to the back of the line.
 pub fn refund(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        "UPDATE enrichment_files SET attempts = max(attempts - 1, 0), updated_at = ?3 \
-         WHERE item_seq = ?1 AND hash = ?2",
-    )?
+    tx.prepare_cached(&format!(
+        "UPDATE enrichment_files SET attempts = max(attempts - 1, 0), updated_at = ?3, {UNMARKED} \
+         WHERE item_seq = ?1 AND hash = ?2"
+    ))?
     .execute(params![seq, hash, at])?;
     Ok(())
 }
@@ -193,9 +251,10 @@ pub fn skip(
 
 /// Moves a file to the back of the line without counting an attempt.
 pub fn defer(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
-    tx.prepare_cached(
-        "UPDATE enrichment_files SET updated_at = ?3 WHERE item_seq = ?1 AND hash = ?2",
-    )?
+    tx.prepare_cached(&format!(
+        "UPDATE enrichment_files SET updated_at = ?3, {UNMARKED} \
+         WHERE item_seq = ?1 AND hash = ?2"
+    ))?
     .execute(params![seq, hash, at])?;
     Ok(())
 }

@@ -1451,6 +1451,18 @@
             "type": "integer",
             "minimum": 1,
             "description": "The largest body, in bytes, the instance takes in an ordinary JSON request. A larger one is answered `413 request_too_large`. Bulk writes, blob uploads and a few other operations have their own limits."
+          },
+          "unread_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The MIME types this build reads no text from, because it has no PDF or picture reader. A picture among them still gets its size. Empty on a release build.",
+            "example": [
+              "application/pdf",
+              "image/png",
+              "image/jpeg"
+            ]
           }
         },
         "required": [
@@ -1459,7 +1471,8 @@
           "instance_id",
           "contract",
           "features",
-          "max_request_bytes"
+          "max_request_bytes",
+          "unread_types"
         ],
         "description": "An instance: its identity, build, contract version, features and request size."
       },
@@ -2776,6 +2789,48 @@
         ],
         "description": "An error response."
       },
+      "FileReading": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "read",
+              "not_read"
+            ],
+            "description": "`waiting`: Marfa will read the file. `read`: Marfa has read it, so with no `extracted_text` it found no text. `not_read`: Marfa won't read it as things stand."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unsupported",
+              "encrypted",
+              "over_limit",
+              "ocr",
+              "missing",
+              "failed",
+              "disabled",
+              "not_lent"
+            ],
+            "description": "`unsupported`: no reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: `blob_ref`'s writer never showed they had the bytes."
+          },
+          "limit": {
+            "type": "string",
+            "enum": [
+              "blob",
+              "inflated",
+              "memory",
+              "fixed"
+            ],
+            "description": "With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises."
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "description": "What became of the bytes a file item's `blob_ref` names."
+      },
       "ItemDetail": {
         "type": "object",
         "properties": {
@@ -2832,6 +2887,16 @@
               },
               {
                 "description": "The first page of the item's version snapshots you can read, oldest first, which `GET /items/{id}/versions` continues. Present with `include=versions`."
+              }
+            ]
+          },
+          "reading": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FileReading"
+              },
+              {
+                "description": "Whether Marfa read the file's bytes. Present with `include=reading`, for a file item whose `blob_ref` names bytes."
               }
             ]
           }
@@ -18372,10 +18437,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the other end of returned edges. `versions` adds the first page of readable snapshots, oldest first. `writer` adds the current version's `writer` and `state_writer`."
+              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`."
             },
             "required": false,
-            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the other end of returned edges. `versions` adds the first page of readable snapshots, oldest first. `writer` adds the current version's `writer` and `state_writer`.",
+            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`.",
             "name": "include",
             "in": "query"
           },
@@ -74548,7 +74613,11 @@
                     "metrics",
                     "restore"
                   ],
-                  "max_request_bytes": 1048576
+                  "max_request_bytes": 1048576,
+                  "unread_types": [
+                    "application/pdf",
+                    "image/png"
+                  ]
                 }
               }
             },

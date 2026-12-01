@@ -3778,6 +3778,15 @@ export interface components {
             features: string[];
             /** @description The largest body, in bytes, the instance takes in an ordinary JSON request. A larger one is answered `413 request_too_large`. Bulk writes, blob uploads and a few other operations have their own limits. */
             max_request_bytes: number;
+            /**
+             * @description The MIME types this build reads no text from, because it has no PDF or picture reader. A picture among them still gets its size. Empty on a release build.
+             * @example [
+             *       "application/pdf",
+             *       "image/png",
+             *       "image/jpeg"
+             *     ]
+             */
+            unread_types: string[];
         };
         /** @description An error response. */
         ValidationErrorRefusal: {
@@ -4346,6 +4355,24 @@ export interface components {
                 };
             };
         };
+        /** @description What became of the bytes a file item's `blob_ref` names. */
+        FileReading: {
+            /**
+             * @description `waiting`: Marfa will read the file. `read`: Marfa has read it, so with no `extracted_text` it found no text. `not_read`: Marfa won't read it as things stand.
+             * @enum {string}
+             */
+            state: "waiting" | "read" | "not_read";
+            /**
+             * @description `unsupported`: no reader. `encrypted`: password. `over_limit`: see `limit`. `ocr`: no OCR. `missing`: bytes gone. `failed`: no tries left. `disabled`: enrichment off. `not_lent`: `blob_ref`'s writer never showed they had the bytes.
+             * @enum {string}
+             */
+            reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "failed" | "disabled" | "not_lent";
+            /**
+             * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises.
+             * @enum {string}
+             */
+            limit?: "blob" | "inflated" | "memory" | "fixed";
+        };
         /** @description An item as `GET /items/{id}` returns it: the item, its metadata, and the extras `include` asks for. */
         ItemDetail: {
             item: components["schemas"]["Item"] & unknown;
@@ -4363,6 +4390,7 @@ export interface components {
             /** @description How many neighbors `neighbors` leaves out because you can't read their type. Present with `include=neighbors`. */
             neighbors_omitted?: number;
             versions?: components["schemas"]["VersionPage"] & unknown;
+            reading?: components["schemas"]["FileReading"] & unknown;
         };
         /** @description An error response. */
         InvalidIdOrValidationErrorRefusal: {
@@ -11517,7 +11545,7 @@ export interface operations {
     getItem: {
         parameters: {
             query?: {
-                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the other end of returned edges. `versions` adds the first page of readable snapshots, oldest first. `writer` adds the current version's `writer` and `state_writer`. */
+                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at the far end of edges. `reading` says what became of a file. `versions` adds the first readable snapshots. `writer` adds `writer` and `state_writer`. */
                 include?: string;
                 /** @description Read the item only if it is in one of these lifecycle states: one state or a comma-separated list, such as `active,trashed`. Send `any` on its own for every state, the trash included. Without it, you get an item in any state but `trashed`. */
                 state?: string;
@@ -43807,7 +43835,11 @@ export interface operations {
                      *         "metrics",
                      *         "restore"
                      *       ],
-                     *       "max_request_bytes": 1048576
+                     *       "max_request_bytes": 1048576,
+                     *       "unread_types": [
+                     *         "application/pdf",
+                     *         "image/png"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["InstanceDescription"];

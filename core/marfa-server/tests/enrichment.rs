@@ -774,7 +774,7 @@ async fn picture_item(one: &Instance, bytes: &[u8], mime: &str) -> String {
 async fn reads_a_picture_for_its_size_and_again_for_its_words_once_ocr_is_on() {
     let one = Instance::start(&[]).await;
     let id = picture_item(&one, SENTENCE, "image/png").await;
-    assert_eq!(one.sweep().await, counts(1, 0, 0));
+    assert_eq!(one.sweep().await, counts(0, 1, 0));
     let item = one.item(&id).await;
     assert!(item["properties"]["width"].as_u64().unwrap() > 0);
     assert!(item["properties"].get("extracted_text").is_none());
@@ -816,12 +816,12 @@ async fn counts_a_damaged_picture_when_ocr_is_on() {
 async fn fills_the_size_of_a_picture_left_for_its_words_when_the_size_is_cleared() {
     let one = Instance::start(&[]).await;
     let id = picture_item(&one, JPEG, "image/jpeg").await;
-    assert_eq!(one.sweep().await, counts(1, 0, 0));
+    assert_eq!(one.sweep().await, counts(0, 1, 0));
     assert!(one.item(&id).await["properties"]["width"].as_u64().unwrap() > 0);
     assert_eq!(one.sweep().await, counts(0, 0, 0));
     one.change(&id, json!({}), &["width"]).await;
     assert!(one.item(&id).await["properties"].get("width").is_none());
-    assert_eq!(one.sweep().await, counts(1, 0, 0));
+    assert_eq!(one.sweep().await, counts(0, 1, 0));
     assert!(one.item(&id).await["properties"]["width"].as_u64().unwrap() > 0);
     assert_eq!(one.sweep().await, counts(0, 0, 0));
     let left = "SELECT count(*) FROM enrichment_files f JOIN items i ON i.seq = f.item_seq \

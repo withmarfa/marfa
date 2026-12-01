@@ -21,6 +21,7 @@ use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::clock::Stamp;
 use crate::app::connectors::{ReadOnly, read_only};
 use crate::app::edges::{self, Reach};
+use crate::app::enrichment::{self, Outlook};
 use crate::app::faults::{Faults, HOLD_READ_HYDRATION, HOLD_READ_SNAPSHOT};
 use crate::app::housekeeping::DAY_MS;
 use crate::app::query::{self, Secret, States, bad_cursor, judge_type};
@@ -262,6 +263,7 @@ pub struct Detail {
     pub backrefs: bool,
     pub neighbors: bool,
     pub writer: bool,
+    pub reading: bool,
 }
 
 fn neighbors_of(read: &Reader<'_, '_>, far_ends: &[String]) -> Result<String> {
@@ -306,6 +308,7 @@ pub async fn detail(
     include: Detail,
     door: Door,
 ) -> Result<String> {
+    let outlook = include.reading.then(|| Outlook::of(app));
     reading(app, caller, move |read| {
         let states = match &door {
             Door::Get(states) => states.as_ref(),
@@ -362,8 +365,13 @@ pub async fn detail(
         if include.writer {
             item = read.with_writer(item, &row)?;
         }
+        let became = match &outlook {
+            Some(outlook) => enrichment::reading_of(read.tx, &read.catalog, &row, outlook)?,
+            None => None,
+        };
+        let became = became.map_or_else(String::new, |became| format!(",\"reading\":{became}"));
         Ok(format!(
-            "{{\"item\":{item},\"metadata\":{}{listed}{versions}{backrefs}{neighbors}}}",
+            "{{\"item\":{item},\"metadata\":{}{listed}{versions}{backrefs}{neighbors}{became}}}",
             metadata_for(read.tx, &row, &read.caller)?
         ))
     })
@@ -396,6 +404,8 @@ pub struct Many {
     pub edges: bool,
     pub hidden: bool,
     pub writer: bool,
+    /// Read by `bulk_get` alone: what became of a file item's bytes.
+    pub reading: bool,
 }
 
 pub async fn bulk_get(
@@ -404,6 +414,7 @@ pub async fn bulk_get(
     ids: Vec<String>,
     include: Many,
 ) -> Result<String> {
+    let outlook = include.reading.then(|| Outlook::of(app));
     reading(app, caller, move |read| {
         read.caller.require_reach()?;
         let mut seen = HashSet::new();
@@ -444,6 +455,11 @@ pub async fn bulk_get(
                 let held =
                     extensions_text(read.tx, row, |name| read.caller.may_read_extension(name))?;
                 text.push_str(&format!(",\"extensions\":{held}"));
+            }
+            if let Some(outlook) = &outlook
+                && let Some(became) = enrichment::reading_of(read.tx, &read.catalog, row, outlook)?
+            {
+                text.push_str(&format!(",\"reading\":{became}"));
             }
             text.push('}');
             if include.writer {

@@ -40,7 +40,8 @@ pub enum ItemsCommand {
     Get {
         /// The item id.
         id: String,
-        /// Extra to add to the item: `backrefs`, `neighbors` or `versions`; repeatable.
+        /// Extra to add to the item: `backrefs`, `neighbors`, `reading` (what
+        /// became of a file item's file), `versions` or `writer`; repeatable.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
     },

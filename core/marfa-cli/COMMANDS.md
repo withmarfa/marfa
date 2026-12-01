@@ -734,7 +734,7 @@ marfa items get [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--include <NAME>` | Extra to add to the item: `backrefs`, `neighbors` or `versions`; repeatable. |
+| `--include <NAME>` | Extra to add to the item: `backrefs`, `neighbors`, `reading` (what became of a file item's file), `versions` or `writer`; repeatable. |
 
 ### marfa items link
 

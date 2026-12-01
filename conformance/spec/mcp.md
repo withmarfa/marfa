@@ -532,6 +532,20 @@ If the items `marfa_get` reads do not fit within 40,000 characters with every fi
 
 **Tests:** `compliance/mcp.test.ts › leaves out the items that do not fit and names them`.
 
+### `mcp/get-reading`
+
+When `marfa_get` reads a file item whose `reading` has a `state` other than `read`, the server MUST carry in the item the `reading` that `GET /items/{id}` with `include=reading` answers.
+
+**Reason:** an agent learns that a file's text is not there without asking for it.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `mcp/get-reading-read`
+
+If a file item `marfa_get` reads has a `reading` with `state` `read`, then the server MUST NOT carry a `reading` in the item.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
 ## Saving edges with items
 
 `marfa_create` and each `marfa_bulk_save` entry take `edges`, each name with a list of item IDs, and `marfa_update` takes `add_edges` and `remove_edges`. A name is an edge type's ID, for edges that run from the item written, or its reverse name, such as `child-of` for `parent-of`, for edges that run to it.
