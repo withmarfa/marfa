@@ -108,6 +108,14 @@ pub const DECLARED: &[Declared] = &[
         "MARFA_TEST_TUNING",
         "Shortens timings and batches the server otherwise fixes, as comma-separated name=value pairs.",
     ),
+    hook(
+        "MARFA_TEST_NO_LOCKS",
+        "A folder under which every file and folder the server locks answers as on a file system that takes no locks.",
+    ),
+    hook(
+        "MARFA_TEST_NETWORK_SHARE",
+        "A folder the server treats, with everything under it, as on a network file system.",
+    ),
 ];
 
 /// One declared setting and whether the environment sets it.

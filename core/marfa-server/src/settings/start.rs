@@ -123,7 +123,7 @@ fn default_cloud_url() -> Address {
     Address::parse(DEFAULT_CLOUD_URL).expect("the default Cloud address reads")
 }
 
-/// A program run by the path it is given, with no search of `PATH`.
+/// Taken as given, with no search of `PATH` or of the working folder.
 fn absolute_path(text: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(text);
     path.is_absolute()
@@ -157,6 +157,12 @@ pub struct Fixed {
     /// The release a test-hooks server runs as, in place of the build's.
     #[cfg(feature = "test-hooks")]
     pub release: Option<String>,
+    /// A folder a test-hooks server treats as on a file system that takes no locks.
+    #[cfg(feature = "test-hooks")]
+    pub no_locks: Option<PathBuf>,
+    /// A folder a test-hooks server treats as on a network file system.
+    #[cfg(feature = "test-hooks")]
+    pub network_share: Option<PathBuf>,
     pub tuning: Tuning,
     pub max_connections: usize,
     pub max_connections_per_address: usize,
@@ -272,12 +278,14 @@ impl Reader<'_> {
 /// A server built without test hooks cannot run them, so it will not start asking for any.
 #[cfg(not(feature = "test-hooks"))]
 fn refuse_hooks(reader: &mut Reader) {
-    const NAMES: [&str; 5] = [
+    const NAMES: [&str; 7] = [
         "MARFA_TEST_HOOKS",
         "MARFA_TEST_CLOCK_OFFSET_MS",
         "MARFA_TEST_CONTRACT_VERSION",
         "MARFA_TEST_RELEASE",
         "MARFA_TEST_TUNING",
+        "MARFA_TEST_NO_LOCKS",
+        "MARFA_TEST_NETWORK_SHARE",
     ];
     for name in NAMES {
         let Some(text) = reader.environment.get(name) else {
@@ -336,6 +344,10 @@ impl Fixed {
                 .map(|release| release.to_string())
                 .ok_or_else(|| "must be a release such as 1.4.0".to_string())
         });
+        #[cfg(feature = "test-hooks")]
+        let no_locks = reader.take("MARFA_TEST_NO_LOCKS", absolute_path);
+        #[cfg(feature = "test-hooks")]
+        let network_share = reader.take("MARFA_TEST_NETWORK_SHARE", absolute_path);
         #[cfg(not(feature = "test-hooks"))]
         refuse_hooks(&mut reader);
         #[cfg(feature = "test-hooks")]
@@ -377,6 +389,10 @@ impl Fixed {
             contract_version,
             #[cfg(feature = "test-hooks")]
             release,
+            #[cfg(feature = "test-hooks")]
+            no_locks,
+            #[cfg(feature = "test-hooks")]
+            network_share,
             tuning,
             max_connections,
             max_connections_per_address,
@@ -401,11 +417,15 @@ impl Fixed {
             let contract = hooked("MARFA_TEST_CONTRACT_VERSION");
             let release = hooked("MARFA_TEST_RELEASE");
             let tuning = hooked("MARFA_TEST_TUNING");
+            let no_locks = hooked("MARFA_TEST_NO_LOCKS");
+            let network_share = hooked("MARFA_TEST_NETWORK_SHARE");
             for (name, value) in offset
                 .into_iter()
                 .chain(contract)
                 .chain(release)
                 .chain(tuning)
+                .chain(no_locks)
+                .chain(network_share)
             {
                 problems.push(rule::line(name, "needs MARFA_TEST_HOOKS to be true", value));
             }

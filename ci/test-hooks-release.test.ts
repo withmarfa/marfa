@@ -51,6 +51,8 @@ describe("the test hooks and what is released", () => {
       "MARFA_TEST_CLOCK_OFFSET_MS",
       "MARFA_TEST_CONTRACT_VERSION",
       "MARFA_TEST_RELEASE",
+      "MARFA_TEST_NO_LOCKS",
+      "MARFA_TEST_NETWORK_SHARE",
     ]) {
       const naming = namingFiles(name);
       // The witness: the scan finds the harness that sets the hooks, so an

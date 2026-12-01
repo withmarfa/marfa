@@ -206,7 +206,7 @@ Where the blob folder is on a network file system, the server MUST answer the `b
 
 **Reason:** the locks of a network file system may not reach a server on another machine, so only the owner can keep a second server off the folder.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/one-server.test.ts › answers blob storage as degraded naming the network file system, where a server whose blob folder is local answers it as ok`.
 
 ### `stores/unread-setting-folder-returns`
 

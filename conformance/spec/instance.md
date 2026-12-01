@@ -120,7 +120,7 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 **Reason:** a copy of this instance started on the same backup folder could remove the files this one is still copying there.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/backup-folder.test.ts › starts on a backup folder whose file system takes no locks and lists it as unlocked in attention naming its files area, where a server whose folder takes locks lists no such entry`.
 
 ### `instance/attention-backup-lock-lost`
 
@@ -144,7 +144,7 @@ Where `backup_path` is set and `<backup_path>/files/<instance id>/` is on a netw
 
 **Reason:** the locks of a network file system may not reach a server on another machine, so a copy of the instance started there could remove the files this one is still copying.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/backup-folder.test.ts › lists a backup folder on a network file system as shared in attention naming its files area, where a server whose folder is on a local one lists no such entry`.
 
 ### `instance/attention-backup-claim-kept`
 
@@ -152,7 +152,7 @@ Where `backup_path` is set, while `<backup_path>/files/<instance id>/` holds a c
 
 **Reason:** another server may be using the backup folder. The owner stops it, or removes the claim once no other server uses the folder.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/backup-folder.test.ts › keeps the claim of an adopt for another store in a files folder that takes no locks and lists it in attention naming the claim's file, where a server whose folder takes locks removes it`.
 
 ### `instance/attention-backup-parts-damaged`
 
@@ -946,7 +946,7 @@ Where the file system that holds `<backup_path>/files/<instance id>/` takes no f
 
 **Reason:** without a lock the server cannot tell the claim of its own adopt that did not finish from the claim of an adopt another server is running on the same folder. Removing the other server's claim would leave that server's record naming a folder that never takes its marker. So an adopt that recorded nothing keeps its own claim there, and an adopt does not write its claim over another. The owner learns of the claim under `instance/attention-backup-claim-kept`.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/backup-folder.test.ts › keeps the claim of an adopt for another store in a files folder that takes no locks and lists it in attention naming the claim's file, where a server whose folder takes locks removes it`.
 
 ### `instance/backup-folder-missing-unusable`
 
@@ -986,7 +986,7 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 **Reason:** the server serves without its backup folder, so it starts and tells the owner under `instance/attention-backup-unlocked`. A lock file there that belongs to another account, or has a second link, still refuses the start, since a copy of the instance may be using the folder.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/backup-folder.test.ts › starts on a backup folder whose file system takes no locks and lists it as unlocked in attention naming its files area, where a server whose folder takes locks lists no such entry`.
 
 ### `instance/backup-one-destination-refused`
 
@@ -2846,7 +2846,7 @@ When the configured private control socket path holds a file that is not a socke
 
 ## Test hooks
 
-A test hook is a route on the private control socket that moves the server's clock or sets a fault, or a setting that starts the server at another time or contract version. The conformance harness drives them through the target interface (`conformance/TARGET-INTERFACE.md`, "The adapter"). They exist only to test the server, so a release build does not contain them, and each rule here keeps them out of an instance that holds data.
+A test hook is a route on the private control socket that moves the server's clock or sets a fault, or a setting that starts the server at another time or contract version, or with a folder on another kind of file system. The conformance harness drives them through the target interface (`conformance/TARGET-INTERFACE.md`, "The adapter"). They exist only to test the server, so a release build does not contain them, and each rule here keeps them out of an instance that holds data.
 
 ### `instance/test-hooks-off`
 
@@ -2937,6 +2937,18 @@ Where test hooks are on and `MARFA_TEST_RELEASE` names a release, the server MUS
 Where test hooks are on and `MARFA_TEST_RELEASE` names a release, the server MUST read a published release as newer only if it is newer than that release and than the build's.
 
 **Tests:** `compliance/test-hooks.test.ts › names MARFA_TEST_RELEASE as the version everywhere the server names its release, and judges updates against it`.
+
+### `instance/test-no-locks-needs-hooks`
+
+If `MARFA_TEST_NO_LOCKS` is set and `MARFA_TEST_HOOKS` is not true when the server starts, then the server MUST refuse to start and name `MARFA_TEST_NO_LOCKS`.
+
+**Tests:** `compliance/test-hooks.test.ts › refuses a folder with no locks without MARFA_TEST_HOOKS, naming the setting`.
+
+### `instance/test-network-share-needs-hooks`
+
+If `MARFA_TEST_NETWORK_SHARE` is set and `MARFA_TEST_HOOKS` is not true when the server starts, then the server MUST refuse to start and name `MARFA_TEST_NETWORK_SHARE`.
+
+**Tests:** `compliance/test-hooks.test.ts › refuses a folder on a network share without MARFA_TEST_HOOKS, naming the setting`.
 
 ### `instance/test-faults-cleared-at-start`
 
@@ -4141,6 +4153,8 @@ The environment variables below are read once, when the server starts. Each is n
 | `MARFA_TEST_CONTRACT_VERSION`       | The build's contract version                         | Whole number, 0 to 1000000                                         | The contract version the server speaks instead of the build's, in the root's `contract`, the `X-Marfa-Contract` header and the document's `info.version`. Needs `MARFA_TEST_HOOKS`, so a harness can show what a change of contract does to what the server kept.                                                                                                                                                                                                                                                                   |
 | `MARFA_TEST_RELEASE`                | The build's release                                  | Three whole numbers joined by dots, such as `1.4.0`                | The release the server names as the root's `version`, the overview's `instance.version`, the metrics' `process.version`, the `release` of `GET /update` and the MCP `serverInfo` version, and judges a plugin's `marfa` and a newer update against, instead of the build's. Needs `MARFA_TEST_HOOKS`, so a harness can reach what only a release does.                                                                                                                                                                              |
 | `MARFA_TEST_TUNING`                 | None                                                 | Comma-separated `name=value` pairs                                 | Shortens a timing or a batch size the server fixes: `interval.<job>` or `interval.*` in milliseconds (neither reaches `backup`, whose interval is the stored `backup_interval_seconds`, and `interval.backup` is refused), `housekeeping_poll_ms`, `write_wait_ms`, `upload_idle_ms`, `blob_read_idle_ms`, `inbound_idle_ms` or `connector_hold_ms` in milliseconds, or `enrichment_batch`, `blob_replicate_batch`, `blob_replicate_batch_bytes`, `blob_integrity_batch` or `blob_integrity_batch_bytes`. Needs `MARFA_TEST_HOOKS`. |
+| `MARFA_TEST_NO_LOCKS`               | None                                                 | An absolute path                                                   | A folder under which every lock the server tries fails as on a file system that takes no locks. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `MARFA_TEST_NETWORK_SHARE`          | None                                                 | An absolute path                                                   | A folder the server finds, with everything under it, to be on a network file system. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `MARFA_MAX_CONNECTIONS`             | `1024`                                               | Whole number, 1 to 1000000                                         | The most connections the public listener, with the tunnel listener while a link to Marfa Cloud is linking or linked, holds open at once. The server lowers it at start where the open-file limit leaves too little room ("Open connections").                                                                                                                                                                                                                                                                                       |
 | `MARFA_MAX_CONNECTIONS_PER_ADDRESS` | `256`                                                | Whole number, 1 to 1000000                                         | The most connections the public listener holds open for one caller address, where the listener does not believe a forwarded address. An IPv6 address counts with the rest of its /64. A value above `MARFA_MAX_CONNECTIONS` has no effect.                                                                                                                                                                                                                                                                                          |
 | `MARFA_BLOB_PATH`                   | `./data/blobs`                                       | Any text                                                           | The folder of the disk store, where every upload lands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

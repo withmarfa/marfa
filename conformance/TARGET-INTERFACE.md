@@ -283,7 +283,8 @@ stays because that thing is what it checks.
   link, takes the right to write or read from its files folder, and reads and
   writes the store's marker there. The folder that an adopt confirms, and the
   marker it writes, are the subject, and no door or fault replaces a folder or
-  changes it between two calls.
+  changes it between two calls. "refuses a preview of a files folder that
+  takes no locks" removes the marker there and writes an adopt's claim.
 - `compliance/blob-store-rebuild.test.ts` moves the disk store's folder away
   before a restart. No door or fault removes a store's folder.
 - `compliance/one-server.test.ts` makes a second hard link to the database and
@@ -307,6 +308,10 @@ stays because that thing is what it checks.
   through a start, and "stores nothing in a blob folder put in place of the one the
   server took" moves the blob folder away while the server runs and puts a folder holding its marker
   at the path. No door or fault does either.
+- `compliance/backup-folder.test.ts`, "keeps the claim of an adopt for another
+  store", removes the marker from the files folder and writes an adopt's claim
+  there while the server is stopped, then reads the claim's file. Only an adopt
+  by another server leaves such a claim.
 - `compliance/backup-folder.test.ts`, "lists in attention a files folder put
   in place of the one the server took" and "makes a removed lock file in the
   files folder again", move the files folder away while the server runs and
@@ -607,6 +612,19 @@ archive and what it sends are the target's own. It is refused unless the hooks
 are on. A fixture uses it to reach what only a release gives, such as the
 refusal of a plugin that needs a newer Marfa, since a development build takes
 any.
+
+## The file system
+
+The target reads which file system a folder is on, and takes its locks there,
+before its control socket listens, so no fault reaches either. `up` and
+`restart` take `--env MARFA_TEST_NO_LOCKS=<folder>` and
+`--env MARFA_TEST_NETWORK_SHARE=<folder>`, each an absolute path, to boot the
+target with that folder, and everything under it, as on another file system for
+that boot alone, with the hooks on. Under the first, every lock the target tries
+on a file or folder there fails as on a file system that takes no locks. Under
+the second, the target finds a folder there to be on a network file system,
+`nfs`. Each is refused unless the hooks are on. A fixture uses them for what a
+backup or blob folder on a network share gives, which CI's disks cannot.
 
 ## Faults
 
