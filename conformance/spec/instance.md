@@ -1092,7 +1092,7 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 **Reason:** the code names the one object, which an object store has moved to an archived storage class, and not the store, which answers every other request. A backup run that failed on it would fail every run and never store the part again. No other code is taken this way (`instance/backup-part-read-fails`).
 
-**Tests:** waiting on #3629.
+**Tests:** `compliance/backup-part-reads.test.ts › completes the backup where the read answers InvalidObjectState, stores again the part the backup names, and says in health and attention that a part is damaged`.
 
 ### `instance/backup-part-read-fails`
 
@@ -1100,7 +1100,7 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 **Reason:** a refused credential, throttling, a network fault or a code the server does not know says the store cannot be used, not that the part is bad, so the run fails as the destination's error.
 
-**Tests:** waiting on #3629.
+**Tests:** `compliance/backup-part-reads.test.ts › answers 503 blob_store_unavailable and counts no part damaged where the read answers AccessDenied or SlowDown or does not answer, and backs up once it answers`.
 
 ### `instance/backup-part-read-damage-none`
 
@@ -1108,7 +1108,7 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 **Reason:** a part counted damaged on a refused credential would be stored again and reported to the owner as damage that the store's own fault caused.
 
-**Tests:** waiting on #3629.
+**Tests:** `compliance/backup-part-reads.test.ts › answers 503 blob_store_unavailable and counts no part damaged where the read answers AccessDenied or SlowDown or does not answer, and backs up once it answers`.
 
 ### `instance/backup-folder-part-rehashed`
 

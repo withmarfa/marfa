@@ -455,6 +455,11 @@ name>` line) and on the names the server uses in the programs folder:
 - `compliance/attention-events.test.ts` moves the backup folder away and back
   while the server runs, as a disk that goes away and returns does. No door or
   fault takes a folder from under a running server.
+- `compliance/backup-part-reads.test.ts` points a server's
+  `object_store_endpoint` at a pass-through of its own in front of the object
+  store, which fails the reads a case names, and writes two parts again in the
+  bucket so a backup reads them. No store refuses or throttles the read of one
+  object on request, and no door or fault makes the target's store do it.
 - `compliance/archive-line-cap.test.ts` and `compliance/backup-parts.test.ts`
   name a backup folder and list, read, write or remove the files the server
   keeps in it, to show that a refused backup leaves no file and that a backup
