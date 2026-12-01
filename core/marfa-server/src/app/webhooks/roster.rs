@@ -27,6 +27,10 @@ const WAITS: [Duration; 3] = [
     Duration::from_secs(40),
 ];
 
+/// How many times in a row one attempt signs again for a replaced secret before it counts as
+/// tried.
+const CHANGES: usize = 4;
+
 /// How long a send waits for the list to follow the last commit; a list that cannot be read
 /// in that time is used as it last stood.
 const CATCH_UP: Duration = Duration::from_secs(2);
@@ -155,23 +159,38 @@ enum Tried {
     Delivered,
     Again,
     Given,
+    /// The secret was replaced after the request was signed, and nothing was sent.
+    Changed,
 }
 
 /// One delivery, under one id, over a few attempts.
 async fn deliver(app: Arc<App>, listener: Listener, attention: Value) -> bool {
+    deliver_after(&app, &listener, &attention, &WAITS).await
+}
+
+async fn deliver_after(
+    app: &App,
+    listener: &Listener,
+    attention: &Value,
+    waits: &[Duration],
+) -> bool {
     let delivery_id = uuid::Uuid::now_v7().to_string();
     let mut stopping = app.stopping();
-    for attempt in 0..=WAITS.len() {
-        if let Some(wait) = attempt.checked_sub(1).and_then(|index| WAITS.get(index)) {
+    for attempt in 0..=waits.len() {
+        if let Some(wait) = attempt.checked_sub(1).and_then(|index| waits.get(index)) {
             tokio::select! {
                 () = tokio::time::sleep(*wait) => {}
                 () = stopped(&mut stopping) => return false,
             }
         }
-        match once(&app, &listener, &attention, &delivery_id).await {
-            Tried::Delivered => return true,
-            Tried::Given => return false,
-            Tried::Again => {}
+        let mut changes = 0;
+        loop {
+            match once(app, listener, attention, &delivery_id).await {
+                Tried::Delivered => return true,
+                Tried::Given => return false,
+                Tried::Changed if changes < CHANGES => changes += 1,
+                Tried::Again | Tried::Changed => break,
+            }
         }
     }
     false
@@ -241,12 +260,11 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
         body: String::from_utf8_lossy(&printed).into_owned(),
     };
     let signing = &signing;
+    // The list as it stands: a wait here would take from the bound the answer needs.
     let check = || async move {
-        caught_up(app).await;
         match standing(app, listener) {
             Some(now) if now.secret == signing.secret => Ok(()),
-            // The next attempt signs with the secret that replaced it.
-            Some(_) => Err(Tried::Again),
+            Some(_) => Err(Tried::Changed),
             None => Err(Tried::Given),
         }
     };
@@ -370,6 +388,147 @@ mod tests {
         let counts = Counts::default();
         tell(&app, entry(), counts.told());
         assert_eq!(counts.settled().await, (1, 0));
+    }
+
+    async fn allowed(app: &App) {
+        app.db
+            .write(Write::own(), |tx| {
+                Ok(tx.execute(
+                    "INSERT INTO settings (key, value) VALUES ('allow_private_addresses', 'true')",
+                    [],
+                )?)
+            })
+            .await
+            .unwrap();
+        let rows = app.db.read(crate::app::stored::rows).await.unwrap();
+        app.settings.apply_stored(&rows);
+    }
+
+    /// Answers each request read with the next status after `wait`, keeping what it read.
+    async fn answering(
+        listener: tokio::net::TcpListener,
+        statuses: Vec<u16>,
+        wait: Duration,
+        requests: Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut seen = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !seen.ends_with(b"}") {
+                match stream.read(&mut chunk).await {
+                    Ok(read) if read > 0 => seen.extend_from_slice(&chunk[..read]),
+                    _ => break,
+                }
+            }
+            if !seen.ends_with(b"}") {
+                continue;
+            }
+            let nth = {
+                let mut requests = requests.lock().unwrap();
+                requests.push(String::from_utf8_lossy(&seen).into_owned());
+                requests.len() - 1
+            };
+            let status = statuses.get(nth).copied().unwrap_or(204);
+            tokio::time::sleep(wait).await;
+            let _ = stream
+                .write_all(format!("HTTP/1.1 {status} X\r\ncontent-length: 0\r\n\r\n").as_bytes())
+                .await;
+        }
+    }
+
+    fn signed_with(request: &str, secret: &str) -> bool {
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let signed = head
+            .lines()
+            .find_map(|line| line.strip_prefix("x-marfa-signature: "))
+            .unwrap();
+        let at: i64 = signed[2..signed.find(',').unwrap()].parse().unwrap();
+        signed == signature(secret, at, body.as_bytes()).unwrap()
+    }
+
+    fn held(url: String) -> Listener {
+        Listener {
+            webhook_id: "w".into(),
+            maker: Maker::Key("k".into()),
+            url,
+            secret: "the old secret".into(),
+            expires_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_replaced_during_the_last_attempts_lookup_is_signed_again_at_once() {
+        let (_dir, app) = started().await;
+        allowed(&app).await;
+        let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = receiver.local_addr().unwrap().port();
+        let old = held(format!("http://localhost:{port}/hook"));
+        let new = Listener {
+            secret: "the new secret".into(),
+            ..old.clone()
+        };
+        app.webhooks
+            .roster
+            .listeners
+            .store(Arc::new(vec![old.clone()]));
+        app.webhooks.roster.read_after.send_replace(u64::MAX);
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn(answering(
+            receiver,
+            vec![503, 503, 503],
+            Duration::ZERO,
+            requests.clone(),
+        ));
+        let waits = [Duration::from_millis(400); 3];
+        let (sending_app, sending) = (app.clone(), old.clone());
+        let sending =
+            tokio::spawn(
+                async move { deliver_after(&sending_app, &sending, &entry(), &waits).await },
+            );
+        while requests.lock().unwrap().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The fourth attempt's lookup is held while the secret is replaced.
+        app.faults
+            .set("resolve:localhost", Some("stall:1000"))
+            .unwrap();
+        while app.faults.list()[0].fired == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        app.webhooks.roster.listeners.store(Arc::new(vec![new]));
+        app.faults.clear(None);
+        assert!(sending.await.unwrap(), "the last attempt was not lost");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(signed_with(&requests[3], "the new secret"));
+    }
+
+    #[tokio::test]
+    async fn a_delivery_the_receiver_takes_after_the_list_was_behind_is_not_sent_again() {
+        let (_dir, app) = started().await;
+        allowed(&app).await;
+        let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = held(format!("http://{}/hook", receiver.local_addr().unwrap()));
+        app.webhooks
+            .roster
+            .listeners
+            .store(Arc::new(vec![listener.clone()]));
+        // The list is behind the commits, so a wait for it runs its whole time; the receiver
+        // answers within the bound, but not within what is left of it after such a wait.
+        assert!(*app.db.commits().borrow() > 0);
+        app.webhooks.roster.read_after.send_replace(0);
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn(answering(
+            receiver,
+            vec![204],
+            ATTEMPT_BOUND - Duration::from_millis(1_500),
+            requests.clone(),
+        ));
+        let tried = once(&app, &listener, &entry(), "delivery").await;
+        assert!(matches!(tried, Tried::Delivered));
+        assert_eq!(requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

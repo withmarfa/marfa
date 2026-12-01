@@ -133,8 +133,7 @@ impl Lookup {
         }
     }
 
-    /// The one place a name is resolved and its addresses judged: unless `private_allowed`, one
-    /// that is not public refuses them all. It blocks unless the addresses are known.
+    /// Unless `private_allowed`, one address that is not public refuses them all. It may block.
     fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
         let targets = match self.known {
             Some(known) => known,
@@ -907,7 +906,7 @@ mod tests {
     #[tokio::test]
     async fn a_lookup_with_no_slot_free_is_not_made_and_a_scripted_one_needs_none() {
         let faults = Arc::new(Faults::default());
-        faults.set("resolve:slow.test", Some("stall:3500")).unwrap();
+        faults.set("resolve:slow.test", Some("stall:6000")).unwrap();
         faults
             .set("resolve:scripted.test", Some("93.184.216.34"))
             .unwrap();

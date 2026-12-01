@@ -241,7 +241,17 @@ describe("replacing a webhook's signing secret", () => {
         expect(refused.error?.error.code).toBe("validation_error");
       }
       expect((await replace(hook.id)).version).toBe(3);
-      expect((await replace(hook.id, { version: 3.0 })).version).toBe(4);
+      // JSON.stringify writes 3.0 as 3, so the number is written out.
+      const written = await as(makerKey).rawRequest<{ version: number }>(
+        `/webhooks/${hook.id}/secret`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: '{"version":3.0}',
+        },
+      );
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      expect(written.data.version).toBe(4);
     } finally {
       await remove(hook.id);
     }
@@ -300,7 +310,7 @@ describe("replacing a webhook's signing secret", () => {
     }
   });
 
-  it("signs a request not yet handed to the connection with the new secret, and sends none under the old one", async () => {
+  it("signs a request with a secret replaced before its check on the ready connection, and sends none under the old one", async () => {
     const receiver = await startReceiver();
     const hook = await subscribe(receiver.hookUrl("connected"));
     try {

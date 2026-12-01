@@ -212,8 +212,7 @@ impl Db {
         self.write_within(self.budget, None, write, None, job).await
     }
 
-    /// As `write`, answering too whether this write moved [`Db::commits`]: it moves them by one
-    /// once it reaches its commit, whether or not that commit lands.
+    /// As `write`, answering too whether it moved [`Db::commits`], as a commit that fails also does.
     pub async fn write_counted<T, F>(&self, write: Write, job: F) -> (Result<T>, bool)
     where
         T: Send + 'static,

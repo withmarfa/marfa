@@ -715,6 +715,52 @@ it(
 );
 
 it(
+  "signs a fault sent from memory with the secret a replacement committed before the writes failed",
+  // The fault it makes stays listed, so a second run would find none new.
+  { retry: 0 },
+  async () => {
+    const replaced = await subscribe(receiver, "replaced", [
+      "instance.read",
+      "webhooks.manage",
+    ]);
+    const replacement = await fetch(
+      `${server.apiUrl}/webhooks/${replaced.id}/secret`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${replaced.key.key}`,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      },
+    );
+    expect(replacement.status, await replacement.clone().text()).toBe(200);
+    const { secret } = (await replacement.json()) as { secret: string };
+    expect(secret).not.toBe(replaced.secret);
+
+    const reference = "database:DELETE /webhooks/{id}";
+    await server.setFault("refuse:write");
+    try {
+      const refused = await fetch(`${server.apiUrl}/webhooks/${replaced.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${replaced.key.key}` },
+      });
+      expect(refused.status).toBe(500);
+      const delivered = await receiver.waitFor(about(reference, "replaced"));
+      expectSignedBy(delivered, secret);
+      expect((await sentFromMemory(reference)).delivered).toBeGreaterThan(0);
+    } finally {
+      await server.clearFault("refuse:write");
+    }
+    const removed = await fetch(`${server.apiUrl}/webhooks/${replaced.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${replaced.key.key}` },
+    });
+    expect(removed.status).toBe(200);
+  },
+);
+
+it(
   "sends nothing from memory to a receiver whose address is not public",
   // A failed try leaves its fault listed, so a second run would find none new.
   { retry: 0 },

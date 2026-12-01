@@ -33,7 +33,7 @@ const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 /// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
-/// The wait before the first retry of a failed read or write; each failure after it doubles the wait, to `HELD_BACK`.
+/// The first wait after a failed read or write, which doubles up to `HELD_BACK`.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
@@ -276,17 +276,22 @@ impl Sender {
         scheduled
     }
 
-    /// Sets the retry a failure is owed, afresh each time, so one that has passed is never kept.
+    /// A failure owes a retry. One still pending stands, because a failure before it is due
+    /// comes from a round something else started early; one that has passed doubles the wait.
     fn pace(&mut self, failed: bool) {
-        if failed {
-            let doubled = 2_u32.saturating_pow(self.failures);
-            let wait = FIRST_RETRY.saturating_mul(doubled).min(HELD_BACK);
-            self.failures = self.failures.saturating_add(1);
-            self.retry = Some(Instant::now() + wait);
-        } else {
+        if !failed {
             self.failures = 0;
             self.retry = None;
+            return;
         }
+        let now = Instant::now();
+        if self.retry.is_some_and(|at| at > now) {
+            return;
+        }
+        let doubled = 2_u32.saturating_pow(self.failures);
+        let wait = FIRST_RETRY.saturating_mul(doubled).min(HELD_BACK);
+        self.failures = self.failures.saturating_add(1);
+        self.retry = Some(now + wait);
     }
 
     /// Starts what has fallen due, and answers when the next delivery not under way falls due,
@@ -584,6 +589,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failure_while_a_retry_is_pending_leaves_it_and_its_doubling_alone() {
+        let (_dir, app) = started().await;
+        let mut sender = Sender::new(app);
+        sender.pace(true);
+        let first = sender.retry.unwrap();
+        assert_eq!(sender.failures, 1);
+        // Rounds a commit or a finished attempt started early fail before the retry is due.
+        for _ in 0..10 {
+            sender.pace(true);
+        }
+        assert_eq!(sender.retry, Some(first));
+        assert_eq!(sender.failures, 1);
+        // The witness: a round that fails once the retry has passed doubles the wait.
+        sender.retry = Some(Instant::now() - Duration::from_millis(1));
+        sender.pace(true);
+        assert_eq!(sender.failures, 2);
+        assert!(sender.retry.unwrap() > Instant::now() + FIRST_RETRY);
+        sender.pace(false);
+        assert_eq!((sender.failures, sender.retry), (0, None));
+    }
+
+    #[tokio::test]
+    async fn a_sender_woken_by_commits_while_reads_fail_catches_up_soon_after_they_recover() {
+        let (_dir, app) = started().await;
+        run_sql(&app, LOG_AN_EVENT).await;
+        quiet(&app).await;
+        app.faults.set("refuse:read", None).unwrap();
+        tokio::spawn(Sender::new(app.clone()).run());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        for _ in 0..9 {
+            run_sql(&app, LOG_AN_EVENT).await;
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        let refused = app.faults.list()[0].fired;
+        assert!(refused >= 3, "{refused} reads were refused");
+        app.faults.clear(None);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while app.db.read(store::position).await.unwrap() != Some(10) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the retry was not pushed out by the commits that woke the sender");
+        app.webhooks.stop();
+    }
+
+    #[tokio::test]
     async fn a_read_that_fails_once_the_wait_is_over_waits_again() {
         let (_dir, app) = started().await;
         run_sql(&app, FAIL_THE_COMMIT).await;
@@ -626,9 +678,11 @@ mod tests {
         run_sql(&app, FAIL_THE_FIRST_MOVE).await;
         run_sql(&app, LOG_AN_EVENT).await;
         let before = quiet(&app).await;
+        let mut commits = app.db.commits();
         let mut sender = Sender::new(app.clone());
         sender.failures = 20;
         tokio::spawn(sender.run());
+        commits.wait_for(|count| *count > before).await.unwrap();
         assert_eq!(quiet(&app).await, before + 1, "the pass has failed");
         assert_eq!(stored(&app, "d1").await.status, store::Status::Pending);
         run_sql(

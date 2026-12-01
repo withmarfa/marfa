@@ -836,6 +836,14 @@ When the server sends an `attention.raised` from memory, the server MUST sign it
 
 **Tests:** `compliance/attention-faults.test.ts › sends a fault from memory while writes fail, signed, to each webhook that may read it and no other, and not again once writes land`.
 
+### `events/attention-memory-secret`
+
+When the server sends an `attention.raised` from memory, the server MUST sign each request with the secret its list of subscriptions holds once its connection to the receiver is ready.
+
+**Reason:** the list follows the last state the server committed, and a send first waits briefly for it to follow a commit already made. A replacement the list reads after the request was signed and before it is handed to the connection goes out under the new secret: the server signs again at once, up to four times in a row, and the signing again does not use one of the delivery's four attempts. A replacement the list has not yet read can still go out under the old secret.
+
+**Tests:** `compliance/attention-faults.test.ts › signs a fault sent from memory with the secret a replacement committed before the writes failed`.
+
 ### `events/attention-memory-unlisted`
 
 The server MUST NOT list a delivery it sent from memory in `GET /webhooks/{id}/deliveries`.
@@ -1036,7 +1044,7 @@ When the server answers `POST /webhooks` with `201`, the server MUST carry the s
 
 When the server answers a read or an update of a subscription, the server MUST redact its `secret` to `****` followed by its last four characters.
 
-**Reason:** the plaintext is shown once, on creation.
+**Reason:** the plaintext is shown once, in the answer to the create or replacement that set it.
 
 **Tests:** `compliance/webhooks.test.ts › registers a subscription and returns the secret once`, `compliance/webhook-delivery.test.ts › shows subscription configuration with maker identity on reads`.
 
@@ -1100,7 +1108,7 @@ When a credential holding both `webhooks.manage` and `keys.manage` sends `DELETE
 
 If a credential holding both `webhooks.manage` and `keys.manage` sends `PATCH /webhooks/{id}`, `POST /webhooks/{id}/secret` or a redelivery for a subscription another key or app registered, then the server MUST answer `403 forbidden`.
 
-**Reason:** a change or a redelivery sends events to an address under the maker's credential, and a secret says who can check them, so only the maker makes one. The owner ends a subscription instead of changing it.
+**Reason:** a change or a redelivery sends events to an address under the maker's credential, and a receiver that checks signatures refuses deliveries until its maker gives it the new secret, so only the maker makes one. The owner ends a subscription instead of changing it.
 
 **Tests:** `compliance/webhooks-owner-reach.test.ts › is refused an update and a redelivery of another maker's subscription with 403 forbidden, leaving it as it was`, `compliance/webhook-secret.test.ts › lets only the subscription's maker replace its secret`.
 
@@ -1214,11 +1222,11 @@ If `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names a `version` that
 
 ### `events/webhook-version-whole`
 
-When `PATCH /webhooks/{id}` names a `version` written as a whole number with a fraction of zero, such as `1.0`, the server MUST read it as that whole number.
+When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names a `version` written as a whole number with a fraction of zero, such as `1.0`, the server MUST read it as that whole number.
 
 **Reason:** items and edges read a version this way, and an app's JSON writer may emit a whole number with a fraction.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`.
+**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-update-undeclared-key`
 
@@ -1402,7 +1410,7 @@ When the server replaces a subscription's secret, the server MUST leave its `url
 
 ### `events/webhook-secret-replace-concurrent`
 
-When the server answers two replacements of one subscription's secret, the server MUST sign what it sends afterwards with the secret of the answer that carries the higher `version`.
+When the server has answered two replacements of one subscription's secret and no other replacement follows, the server MUST hold the secret of the answer that carries the higher `version`.
 
 **Reason:** both callers are answered a secret, and only one of the two holds. The version says which.
 
@@ -1576,11 +1584,11 @@ The server MUST carry in a delivery an `X-Marfa-Signature` header of the form `t
 
 ### `events/delivery-secret-current`
 
-The server MUST sign each delivery request with the secret the subscription holds once the server's connection to the receiver is ready.
+Where a delivery carries an event from the log, the server MUST sign each request with the secret it reads from committed state once its connection to the receiver is ready.
 
-**Reason:** every attempt after a replacement is signed with the new secret, retries and redeliveries of older events included, and so is one whose receiver was still being looked up or connected to when the secret was replaced. A request the server had handed to the connection by then is in flight: it carries the secret it was signed with and is not recalled, and its retry carries the new one. An `attention.raised` sent from memory is signed with the secret of the last state the server read.
+**Reason:** an attempt that reads the secret after a replacement commits uses the new one, retries and redeliveries of older events included. Nothing between that read and handing the request to the connection waits on the network. A replacement that commits after the read does not change or recall the request; its retry reads the secret again.
 
-**Tests:** `compliance/webhook-secret.test.ts › signs a request not yet handed to the connection with the new secret, and sends none under the old one`, `› leaves a request already sent as it was signed, and signs its retry and a redelivery with the new secret`.
+**Tests:** `compliance/webhook-secret.test.ts › signs a request with a secret replaced before its check on the ready connection, and sends none under the old one`, `› leaves a request already sent as it was signed, and signs its retry and a redelivery with the new secret`.
 
 ### `events/delivery-signature-time`
 
