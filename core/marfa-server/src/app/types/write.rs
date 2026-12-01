@@ -1,4 +1,5 @@
 use marfa_rules::grammar;
+use marfa_rules::number::{keep_forms, same_object};
 use marfa_rules::schema::{
     Early, Issue, OWN_TABLE_TYPE, Obj, Registry, descendant_depth, early_refusal, evolution_of,
     icon_issue, labelled, parent_chain_fault, read_back_free, resolve, validate_replacing_type,
@@ -323,6 +324,9 @@ async fn replacing(
             definition.remove("ancestor_guidance");
             definition.remove(CREATABLE);
             definition.insert("id".into(), Value::String(id.clone()));
+            if let Some(held) = stored {
+                keep_forms(&mut definition, held);
+            }
             let definition = Value::Object(definition);
             let judged = match stored {
                 Some(held) => validate_replacing_type(&definition, &catalog.types, held),
@@ -817,7 +821,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
             return Err(Refusal::validation(fault));
         }
         match catalog.types.get(&id) {
-            Some(held) if catalog.holds(&id) && *held == schema => plan.skipped += 1,
+            Some(held) if catalog.holds(&id) && same_object(held, &schema) => plan.skipped += 1,
             Some(_) if catalog.holds(&id) => plan.conflicts.push(id),
             _ => plan
                 .fresh

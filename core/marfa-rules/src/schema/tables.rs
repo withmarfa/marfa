@@ -9,6 +9,7 @@ use super::unread::{unread_column_keys, unread_table_keys};
 use super::{Issue, Obj, Registry, as_obj, describe, kind, names, text};
 use crate::catalog::api_name;
 use crate::grammar;
+use crate::number::same_object;
 
 pub const MAX_TABLES_PER_TYPE: usize = 32;
 pub const MAX_COLUMNS_PER_TABLE: usize = 64;
@@ -593,7 +594,10 @@ fn descendants_declare_no_own_table(descendants: &[&Obj], errors: &mut Vec<Issue
 }
 
 fn restates(name: &str, table: &Obj, held: &Obj) -> bool {
-    labelled_table(name, &normalize_table(table)) == labelled_table(name, &normalize_table(held))
+    same_object(
+        &labelled_table(name, &normalize_table(table)),
+        &labelled_table(name, &normalize_table(held)),
+    )
 }
 
 fn normalize_column(raw: &Obj) -> Obj {
