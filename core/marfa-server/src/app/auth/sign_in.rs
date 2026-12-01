@@ -1011,9 +1011,7 @@ mod tests {
         assert_eq!(refused.err().unwrap().code, Code::Unauthorized);
     }
 
-    /// Sends `n` attempts at `username` together while every turn they can wait for is held, so
-    /// that one answered then waited for none. The rest must then wait one turn each, one after
-    /// another. Gives how long each of those turns was.
+    /// Sends `n` attempts together with turns held, and gives the length of each turn taken.
     async fn together(app: &Arc<App>, username: &str, n: u8, first: u8) -> Duration {
         let places = app.passwords.open_places_left();
         let turn = app.passwords.turn_budget();

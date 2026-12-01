@@ -224,8 +224,7 @@ impl Drop for StandIn {
     }
 }
 
-/// Every turn an attempt at one username can wait for outside the owner's queue, none of which
-/// begins until `release`.
+/// The turns `username` can wait for outside the owner's queue, held until `release`.
 #[cfg(test)]
 pub struct HeldTurns {
     open: Arc<Line>,

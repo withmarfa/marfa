@@ -32,8 +32,7 @@ fn program(dir: &Path) -> Command {
     command
 }
 
-/// Has the kernel kill the program inside the first write that takes a file past `bytes`, so a
-/// kill lands at the same point of a start however fast the machine is.
+/// Has the kernel kill the program in the first write that takes a file past `bytes`.
 fn kill_at_a_file_of(command: &mut Command, bytes: u64) {
     let size = libc::rlimit {
         rlim_cur: bytes,
@@ -132,8 +131,7 @@ fn whole_start() -> Whole {
     Whole { tables, bytes }
 }
 
-/// Starts under a file size limit, and says whether it got as far as listening. One that did not
-/// was killed by the limit and by nothing else.
+/// Whether a start under a file size limit listened; if not, the limit alone ended it.
 fn starts_under(dir: &Path, limit: u64) -> bool {
     let mut command = program(dir);
     kill_at_a_file_of(&mut command, limit);
@@ -186,8 +184,7 @@ fn the_next_start_accepts(dir: &Path, whole: &Whole, kill: &str) {
     assert_eq!(tables, whole.tables, "after a kill {kill}");
 }
 
-// The kills are split between four tests, so that each ends well within the time a test may
-// take on a slow runner.
+// Four tests, so that each ends well within a test's time on a slow runner.
 #[test]
 fn a_kill_in_the_first_quarter_of_the_schemas_writes_leaves_a_database_the_next_start_accepts() {
     kills_in_a_quarter(0);
@@ -213,8 +210,7 @@ fn kills_in_a_quarter(quarter: u64) {
     let mut inside_the_schema = 0;
     for kill in quarter * KILLS / 4..(quarter + 1) * KILLS / 4 {
         let dir = TempDir::new().unwrap();
-        // The log that commits the schema is longer than the file it becomes, so every one of
-        // these limits is reached.
+        // The commit's log is longer than the file it becomes, so each limit is reached.
         let limit = whole.bytes * kill / KILLS;
         assert!(
             !starts_under(dir.path(), limit),
@@ -235,8 +231,7 @@ fn kills_in_a_quarter(quarter: u64) {
 fn a_kill_at_or_after_the_schemas_commit_leaves_a_database_the_next_start_accepts_whole() {
     let whole = whole_start();
 
-    // Halves in on the shortest limit a start gets through, so the last kills fall in the last
-    // writes that a limit can stop.
+    // Halve in on the shortest limit a start gets through, to kill in its last writes.
     let (mut killed, mut listened) = (whole.bytes, 4 * whole.bytes);
     while listened - killed > PAGE {
         let limit = killed + (listened - killed) / 2;
@@ -255,8 +250,7 @@ fn a_kill_at_or_after_the_schemas_commit_leaves_a_database_the_next_start_accept
         "no limit parted a killed start from one that listened"
     );
 
-    // No limit stops what follows the commit in a smaller file, so the server is watched, and
-    // killed once the checkpoint has begun to write the schema into the database file.
+    // A checkpoint writes no further than the log did, so no limit stops it: watch the file.
     for _ in 0..4 {
         let dir = TempDir::new().unwrap();
         let file = dir.path().join("marfa.db");
