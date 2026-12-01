@@ -54,15 +54,25 @@ export function signalGroup(group: number, name: NodeJS.Signals): void {
   }
 }
 
+/** A `SIGKILL` can end the leader while the server still holds its locks. */
+export function groupAlive(group: number): boolean {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /** Waits for the group to end; false when it is still there at `deadline`. */
 export async function waitUntilGone(
   group: number,
   deadline: number,
 ): Promise<boolean> {
-  while (processAlive(group) && Date.now() < deadline) {
+  while (groupAlive(group) && Date.now() < deadline) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 25));
   }
-  return !processAlive(group);
+  return !groupAlive(group);
 }
 
 /** What the supervisor recorded of the server's end, once the group is gone. */

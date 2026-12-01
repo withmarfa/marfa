@@ -106,11 +106,13 @@ import { authenticateOwner } from "../src/client/owner-session.js";
 import { silenceTelemetry } from "../../vitest.shared.js";
 import { FRESH_SERVER_LOGS } from "../src/utils/fresh-server.js";
 import {
+  groupAlive,
   groupOf,
   signalGroup,
   STOP_SIGNALS,
   stopWithSignal,
   type StopSignal,
+  waitUntilGone,
 } from "../src/utils/server-process.js";
 
 const HEALTH_BUDGET_MS = 180_000;
@@ -320,15 +322,6 @@ function readPid(pidFile: string): number | undefined {
   return Number.isInteger(pid) && pid > 0 ? pid : undefined;
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The tail of the server's output, with the one-time secret taken out: its
  * log (stdout) and, when it wrote any, what it printed to stderr.
@@ -521,7 +514,7 @@ async function startServer(args: BootOptions): Promise<Started> {
   const program = serverProgram();
   const p = paths(args.state);
   const existing = readPid(p.pid);
-  if (existing !== undefined && alive(existing)) {
+  if (existing !== undefined && groupAlive(existing)) {
     throw new Error(
       `a server is already running from ${args.state} (pid ${String(existing)}); run down first`,
     );
@@ -990,7 +983,7 @@ export async function stopServer(args: BootOptions): Promise<void> {
     console.log(`[marfa-server] no pid file at ${p.pid}; nothing to stop`);
     return;
   }
-  if (!alive(pid)) {
+  if (!groupAlive(pid)) {
     console.log(`[marfa-server] pid ${String(pid)} is not running`);
     rmSync(p.pid, { force: true });
     cleanupControlDirectory(args.state);
@@ -999,23 +992,14 @@ export async function stopServer(args: BootOptions): Promise<void> {
   // The server was spawned detached, so its pid is also its process group.
   // A group that is gone between the liveness check and the signal is the
   // outcome wanted, not a failure to stop.
-  try {
-    process.kill(-pid, "SIGTERM");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-  const deadline = Date.now() + SHUTDOWN_BUDGET_MS;
-  while (alive(pid) && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  if (alive(pid)) {
+  signalGroup(pid, "SIGTERM");
+  if (!(await waitUntilGone(pid, Date.now() + SHUTDOWN_BUDGET_MS))) {
     console.log(
       `[marfa-server] pid ${String(pid)} ignored SIGTERM; sending SIGKILL`,
     );
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    signalGroup(pid, "SIGKILL");
+    if (!(await waitUntilGone(pid, Date.now() + SHUTDOWN_BUDGET_MS))) {
+      throw new Error(`process group ${String(pid)} survived SIGKILL`);
     }
   }
   rmSync(p.pid, { force: true });
@@ -1140,7 +1124,7 @@ function printScratch(state: string): void {
 function status(args: Args): void {
   const p = paths(args.state);
   const pid = readPid(p.pid);
-  const running = pid !== undefined && alive(pid);
+  const running = pid !== undefined && groupAlive(pid);
   console.log(
     `[marfa-server] ${running ? `running (pid ${String(pid)})` : "not running"}; state at ${args.state}`,
   );
