@@ -111,6 +111,8 @@ struct State {
     last_failed_at: Option<String>,
     /// Whether the last failure was the destination not answering.
     last_error_in_store: bool,
+    /// The files the last run's backup was put without, as JSON.
+    lost: Option<String>,
 }
 
 /// The change count a backup taken in this snapshot holds.
@@ -126,7 +128,7 @@ fn state(tx: &Transaction<'_>) -> Result<State> {
     let found = tx
         .prepare_cached(
             "SELECT changes, backed_up, backed_up_version, last_backup, last_backup_at, failures, \
-             last_error, last_failed_at, last_error_in_store FROM backup_state WHERE id = 1",
+             last_error, last_failed_at, last_error_in_store, lost FROM backup_state WHERE id = 1",
         )?
         .query_row([], |row| {
             Ok(State {
@@ -139,20 +141,21 @@ fn state(tx: &Transaction<'_>) -> Result<State> {
                 last_error: row.get(6)?,
                 last_failed_at: row.get(7)?,
                 last_error_in_store: row.get(8)?,
+                lost: row.get(9)?,
             })
         })
         .optional()?;
     Ok(found.unwrap_or_default())
 }
 
-/// Records the backup put; one put without files it names counts as a failed run, with `without`.
+/// Records the backup put; one put without the files in `lost` counts as a failed run.
 fn record_put(
     tx: &Transaction<'_>,
     store: &str,
     changes: i64,
     name: &str,
     at: Stamp,
-    without: Option<&str>,
+    lost: &[String],
 ) -> Result<()> {
     tx.prepare_cached("UPDATE backups SET confirmed = 1 WHERE store_id = ?1 AND name = ?2")?
         .execute(params![store, name])?;
@@ -163,17 +166,22 @@ fn record_put(
          last_backup = ?2, last_backup_at = ?3",
         params![changes, name, at, archive::VERSION as i64],
     )?;
-    match without {
-        Some(message) => record_failure(tx, message, at, false),
+    match lost_message(name, lost) {
+        Some(message) => {
+            record_failure(tx, &message, at, false)?;
+            let named = serde_json::to_string(lost)
+                .map_err(|_| Refusal::internal("a backup's lost files did not print"))?;
+            tx.execute("UPDATE backup_state SET lost = ?1 WHERE id = 1", [named])?;
+        }
         None => {
             tx.execute(
                 "UPDATE backup_state SET failures = 0, last_error = NULL, last_failed_at = NULL, \
-                 last_error_in_store = 0 WHERE id = 1",
+                 last_error_in_store = 0, lost = NULL WHERE id = 1",
                 [],
             )?;
-            Ok(())
         }
     }
+    Ok(())
 }
 
 /// Records a failed run; `in_store` is whether the destination did not answer.
@@ -181,7 +189,8 @@ fn record_failure(tx: &Transaction<'_>, error: &str, at: Stamp, in_store: bool) 
     tx.execute(
         "INSERT INTO backup_state (id, failures, last_error, last_failed_at, last_error_in_store) \
          VALUES (1, 1, ?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
-         failures = failures + 1, last_error = ?1, last_failed_at = ?2, last_error_in_store = ?3",
+         failures = failures + 1, last_error = ?1, last_failed_at = ?2, last_error_in_store = ?3, \
+         lost = NULL",
         params![error, at, in_store],
     )?;
     Ok(())
@@ -463,7 +472,7 @@ fn forget_backups(tx: &Transaction<'_>, store: &str) -> Result<usize> {
         .execute([store])?;
     tx.execute(
         "UPDATE backup_state SET backed_up = NULL, backed_up_version = NULL, last_backup = NULL, \
-         last_backup_at = NULL WHERE id = 1",
+         last_backup_at = NULL, lost = NULL WHERE id = 1",
         [],
     )?;
     stock::forget_store(tx, store)?;
@@ -1781,6 +1790,33 @@ async fn refuse_if_gone(app: &App, store: String, name: String, asker: Caller) {
     }
 }
 
+/// Whether the last run leaves a scheduled run of an unchanged instance nothing to add: it put a
+/// whole backup, or one without files that no store gives whole yet. A run that put none is run
+/// again.
+async fn nothing_to_add(app: &App, held: &State) -> Result<bool> {
+    if held.failures == 0 {
+        return Ok(true);
+    }
+    let Some(lost) = &held.lost else {
+        return Ok(false);
+    };
+    let Ok(lost) = serde_json::from_str::<Vec<String>>(lost) else {
+        tracing::warn!("The files the last backup was put without do not read, so one is taken");
+        return Ok(false);
+    };
+    // Bytes that come back change nothing the database counts, so each file is asked for.
+    for hash in lost {
+        if let Ok(hash) = Hash::parse(&hash)
+            && app.readable(&hash).await? == Readable::Whole
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Puts a backup where backups go. A run that is not `forced`, which a scheduled one is not, puts
+/// none where nothing a backup holds changed since the last one put and `nothing_to_add` holds.
 async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<Outcome> {
     let destination = app.destination().await?;
     let Ok(_running) = app.backups.running.try_lock() else {
@@ -1800,7 +1836,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
         && held.backed_up_version == Some(archive::VERSION as i64)
         && newest.is_some()
         && newest == held.last_backup;
-    if !forced && held.failures == 0 && current {
+    if !forced && current && nothing_to_add(app, &held).await? {
         for name in &withdrawn {
             withdraw(app, &destination, name).await;
         }
@@ -1824,7 +1860,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
             mut stock,
         }) => {
             let store = destination.id();
-            let (recorded, without) = (name.clone(), lost_message(&name, &lost));
+            let (recorded, without) = (name.clone(), lost.clone());
             let (standing, now) = (asker.clone(), app.clock.stamp());
             let kept = app
                 .db
@@ -1835,7 +1871,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
                         refuse(tx, &store, &recorded)?;
                         return Ok(Err(refusal));
                     }
-                    record_put(tx, &store, changes, &recorded, at, without.as_deref())?;
+                    record_put(tx, &store, changes, &recorded, at, &without)?;
                     Ok(Ok(files_waiting(tx, &store, &recorded)?))
                 })
                 .await?;
@@ -2571,7 +2607,7 @@ mod tests {
         // The clock is put back before those 32 days; a new backup holds a file.
         let fresh = named(0);
         hold(&tx, BUCKET, &fresh, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &fresh, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &fresh, at(0), &[]).unwrap();
         let next = named(1);
         hold(&tx, BUCKET, &next, &[]).unwrap();
         listed.push(next);
@@ -2675,7 +2711,7 @@ mod tests {
         hold(&tx, BUCKET, &late, &files(&[&a])).unwrap();
         settled(&tx, &[], &[], at(1));
         hold(&tx, BUCKET, &next, &[]).unwrap();
-        record_put(&tx, BUCKET, 0, &next, at(1), None).unwrap();
+        record_put(&tx, BUCKET, 0, &next, at(1), &[]).unwrap();
         settled(&tx, &[&next], &[], at(1));
         assert_eq!(held_of(&tx, &[&a]), ['a']);
 
@@ -2696,7 +2732,7 @@ mod tests {
         let (kept, late) = (named(0), named(1));
 
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &late, &files(&[&b])).unwrap();
         refuse(&tx, BUCKET, &late).unwrap();
         for hour in 1..=OMISSIONS {
@@ -2726,7 +2762,7 @@ mod tests {
         let (first, second) = (named(0), named(1));
 
         hold(&tx, BUCKET, &first, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &first, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &first, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &second, &[]).unwrap();
         settled(&tx, &[&second], &[], at(1));
         assert_eq!(held_of(&tx, &[&a]), ['a']);
@@ -2768,7 +2804,7 @@ mod tests {
         let (kept, failed) = (named(0), named(1));
 
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &failed, &[]).unwrap();
         settled(&tx, &refs(&daily(1..=40)), &[], at(40 * 24));
 
@@ -3189,11 +3225,11 @@ mod tests {
         registered(&tx, &[&a, &b]);
         let (kept, late, newest) = (named(0), named(1), named(48));
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &late, &files(&[&a])).unwrap();
         refuse(&tx, BUCKET, &late).unwrap();
         hold(&tx, BUCKET, &newest, &files(&[&b])).unwrap();
-        record_put(&tx, BUCKET, 0, &newest, at(48), None).unwrap();
+        record_put(&tx, BUCKET, 0, &newest, at(48), &[]).unwrap();
         settled(&tx, &[&kept, &late, &newest], &[], at(48));
         let listing = || [late.clone(), newest.clone()].into_iter();
         let withdrawn = names(&[&late]);

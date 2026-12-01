@@ -155,6 +155,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') WHERE name = 'origin_socket')",
         ),
     },
+    Migration {
+        version: 22,
+        sql: include_str!("migrations/0022_backup_lost.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backup_state') WHERE name = 'lost')",
+        ),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

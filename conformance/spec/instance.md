@@ -836,7 +836,7 @@ Where `backup_path` is set, when the server runs a backup, the server MUST first
 
 ### `instance/backup-folder-lock-until-end`
 
-Where the file system takes file locks, while a backup the server began to write in a backup folder has not ended, the server MUST hold the lock of that folder's `files/<instance id>/`, even once `backup_path` names another folder or none.
+Where the file system takes file locks, while a backup the server began to write in a backup folder has not ended, the server MUST keep any other process from taking an exclusive lock on that folder's `files/<instance id>/`, even once `backup_path` names another folder or none.
 
 **Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The server lets the folder go once the backup ends, whether it was put, failed or was given up.
 
@@ -1144,7 +1144,7 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, then the server MUST store that part there again.
 
-**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A temporarily restored object keeps its class and counts as archived, since its copy goes again. An Intelligent-Tiering object is listed in one class whatever its tier.
+**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A temporarily restored object keeps its class and counts as archived, since the restored copy goes again.
 
 **Tests:** `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`, `› takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
 
@@ -1240,11 +1240,19 @@ Where `backup_interval_seconds` is 0, the server MUST NOT run a backup that no r
 
 ### `instance/backup-unchanged`
 
-When a scheduled backup run finds that nothing a backup holds has changed since the last backup the server put, the server MUST NOT put another.
+When a scheduled backup run finds that nothing a backup holds has changed since the last backup the server put, and that no backup run since has failed to put one, if no attached store gives whole the bytes of any file that backup names as `lost`, then the server MUST NOT put another.
 
-**Reason:** a backup costs a read of the whole database, and an instance that is not being written to has nothing new to keep.
+**Reason:** a backup costs a read of the whole database, and an instance that is not being written to has nothing new to keep. A backup put without a file no store can give holds everything the server has, so putting it again would add nothing.
 
-**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`.
+**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`, `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`.
+
+### `instance/backup-lost-file-back`
+
+When a scheduled backup run finds that an attached store gives whole the bytes of a file the last backup the server put names as `lost`, the server MUST put a backup.
+
+**Reason:** the same bytes uploaded again change nothing a backup counts as a change, so the file would otherwise stay out of every backup until something else was written.
+
+**Tests:** `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`.
 
 ### `instance/backup-setting-change`
 
@@ -1306,9 +1314,11 @@ While a backup run is under way, when a caller holding `backups.manage` sends `P
 
 ### `instance/backup-unreachable`
 
-If the object store or the backup folder does not take a backup, then the server MUST count the failed run and run again at the next interval.
+If the object store or the backup folder does not take a backup, so that the run puts none, then the server MUST count the failed run and run again at the next interval.
 
-**Tests:** `compliance/backup-faults.test.ts › counts a backup the object store cannot take, shows it in health, and clears it with the next backup that is put`, `› runs the next scheduled backup after a failed one when nothing has changed since the last backup put`, `compliance/backup-folder.test.ts › counts a run while the folder is gone as failed, makes no folder, and puts the next backup once it is back`.
+**Reason:** the run again puts a backup whether or not anything changed. A run that put a backup without a lost file is not such a failure (`instance/backup-unchanged`).
+
+**Tests:** `compliance/backup-faults.test.ts › counts a backup the object store cannot take, shows it in health, and clears it with the next backup that is put`, `› runs the next scheduled backup after a failed one when nothing has changed since the last backup put`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`, `compliance/backup-folder.test.ts › counts a run while the folder is gone as failed, makes no folder, and puts the next backup once it is back`.
 
 ### `instance/backup-health-failing`
 
@@ -1322,7 +1332,7 @@ While the last backup run failed, the server MUST answer `GET /health` with `bac
 
 While the last backup run put a backup that names a file as `lost`, the server MUST answer `GET /health` with `backups.status` `failing`.
 
-**Reason:** a lost file is a failure the owner learns of at once, and the run counts among `backups.failures`.
+**Reason:** a lost file is a failure the owner learns of at once, and the run counts among `backups.failures`. A scheduled run that puts nothing under `instance/backup-unchanged` leaves it said.
 
 **Tests:** `compliance/backup-folder.test.ts › puts a backup past a file no store can give, names it lost and in health, and a restore goes ahead without it`, `compliance/backup-faults.test.ts › puts the backup, names the file lost and in health, and clears health with the next backup that loses none`.
 
