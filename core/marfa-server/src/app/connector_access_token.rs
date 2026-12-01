@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
@@ -445,12 +445,7 @@ async fn refresh(
                     if !current.is_some_and(|(_, now)| now == standing) {
                         return Ok(false);
                     }
-                    tx.execute(
-                        "INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) \
-                         VALUES (?1, ?2, ?3) ON CONFLICT (plugin) DO UPDATE SET \
-                         reason = excluded.reason, refused_at = excluded.refused_at",
-                        params![plugin, word, unit.at],
-                    )?;
+                    sign_in::mark_refused(tx, &plugin, word, &unit.at)?;
                     unit.audit("plugin", &plugin, Some(json!({ "outcome": word })))?;
                     Ok(true)
                 })

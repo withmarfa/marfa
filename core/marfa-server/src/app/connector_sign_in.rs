@@ -500,6 +500,17 @@ pub(super) fn refusal(tx: &Transaction<'_>, plugin: &str) -> Result<Option<(Stri
         .optional()?)
 }
 
+/// Marks the plugin's sign-in as refused by the provider with `word`, until a sign-in finishes.
+pub(super) fn mark_refused(tx: &Transaction<'_>, plugin: &str, word: &str, at: &str) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (plugin) DO UPDATE SET reason = excluded.reason, \
+         refused_at = excluded.refused_at",
+    )?
+    .execute(params![plugin, word, at])?;
+    Ok(())
+}
+
 /// Each plugin whose sign-in the provider refused, with the outcome word, until a sign-in finishes.
 pub(crate) async fn refused(app: &App) -> Result<Vec<(String, String)>> {
     app.db
