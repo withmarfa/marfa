@@ -54,15 +54,48 @@ export function signalGroup(group: number, name: NodeJS.Signals): void {
   }
 }
 
+/** A `SIGKILL` can end the leader while the server still holds its locks. */
+export function groupAlive(group: number): boolean {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Whether the group a pid file names still holds the server. A file left behind
+ * can name another user's group, which answers `EPERM` for good; a group of
+ * ours answers it only while it ends.
+ */
+export async function recordedGroupAlive(
+  group: number,
+  deadline = Date.now() + 5_000,
+): Promise<boolean> {
+  for (;;) {
+    try {
+      process.kill(-group, 0);
+      return true;
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ESRCH") return false;
+      if (code !== "EPERM") throw error;
+      if (Date.now() >= deadline) return false;
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+  }
+}
+
 /** Waits for the group to end; false when it is still there at `deadline`. */
 export async function waitUntilGone(
   group: number,
   deadline: number,
 ): Promise<boolean> {
-  while (processAlive(group) && Date.now() < deadline) {
+  while (groupAlive(group) && Date.now() < deadline) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 25));
   }
-  return !processAlive(group);
+  return !groupAlive(group);
 }
 
 /** What the supervisor recorded of the server's end, once the group is gone. */
@@ -116,7 +149,7 @@ export async function stopWithSignal(
     signalGroup(group, "SIGKILL");
     killed = true;
     if (!(await waitUntilGone(group, Date.now() + STOP_GRACE_MS))) {
-      throw new Error(`process ${String(group)} survived SIGKILL`);
+      throw new Error(`process group ${String(group)} survived SIGKILL`);
     }
   }
   return readExit(state, signaledAt, killed);
