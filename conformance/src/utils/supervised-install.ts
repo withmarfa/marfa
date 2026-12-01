@@ -72,6 +72,13 @@ export interface Supervised {
   programs: string;
   database: string;
   client: MarfaClient;
+  /** Where the server answers, and the key `client` sends. */
+  apiUrl: string;
+  apiKey: string;
+  /** Has GitHub's stand-in name `release`, whose files it does not serve, as the newest. */
+  announce(release: string): void;
+  /** The release check, asked of the stand-in by the server that now runs. */
+  check(): Promise<void>;
   /** The service `marfa server install` left running, under the old release. */
   service: Started;
   /** `marfa server run`, as the service manager would start it. */
@@ -250,6 +257,7 @@ async function github(root: string, newServer: string, newMarfa: string) {
   const sums = `marfa-${NEW_RELEASE}-checksums.txt`;
 
   let origin = "";
+  let announced = NEW_RELEASE;
   const send = (response: ServerResponse, status: number, body: unknown) => {
     response.writeHead(status);
     response.end(body);
@@ -257,26 +265,24 @@ async function github(root: string, newServer: string, newMarfa: string) {
   const feed = createServer((request, response) => {
     const path = request.url ?? "";
     if (path === "/latest") {
+      const at = `/withmarfa/marfa/releases/download/v${announced}`;
+      const asset = (file: string, size: number) => {
+        const named = file.replace(NEW_RELEASE, announced);
+        return {
+          name: named,
+          browser_download_url: `${origin}${at}/${named}`,
+          size,
+        };
+      };
       send(
         response,
         200,
         JSON.stringify({
-          tag_name: `v${NEW_RELEASE}`,
+          tag_name: `v${announced}`,
           draft: false,
           prerelease: false,
           published_at: "2026-11-16T09:30:00Z",
-          assets: [
-            {
-              name,
-              browser_download_url: `${origin}${downloads}/${name}`,
-              size: archive.length,
-            },
-            {
-              name: sums,
-              browser_download_url: `${origin}${downloads}/${sums}`,
-              size: checksums.length,
-            },
-          ],
+          assets: [asset(name, archive.length), asset(sums, checksums.length)],
         }),
       );
     } else if (path === `${downloads}/${sums}`) {
@@ -291,6 +297,9 @@ async function github(root: string, newServer: string, newMarfa: string) {
   origin = `http://127.0.0.1:${(feed.address() as AddressInfo).port}`;
   return {
     latest: `${origin}/latest`,
+    announce: (release: string) => {
+      announced = release;
+    },
     close: () =>
       new Promise<void>((done) => {
         feed.closeAllConnections();
@@ -507,7 +516,7 @@ esac
     body: {
       label: "management",
       source: "management",
-      permissions: ["instance.read", "instance.maintain"],
+      permissions: ["instance.read", "instance.maintain", "audit.read"],
     },
   });
   expect(key.status, JSON.stringify(key.body)).toBe(201);
@@ -555,6 +564,14 @@ esac
     programs,
     database,
     client,
+    apiUrl: `http://127.0.0.1:${port}`,
+    apiKey: key.body.key as string,
+    announce: feed.announce,
+    async check() {
+      await setFault(`release-feed=${feed.latest}`);
+      const checked = await client.runHousekeeping("release-check");
+      expect(checked.status, JSON.stringify(checked.error)).toBe(200);
+    },
     service,
     run,
     healthy,
@@ -565,9 +582,7 @@ esac
     next: nextDigest,
     async swap(behavior) {
       behave(behavior);
-      await setFault(`release-feed=${feed.latest}`);
-      const checked = await client.runHousekeeping("release-check");
-      expect(checked.status, JSON.stringify(checked.error)).toBe(200);
+      await this.check();
       const read = await client.getUpdate();
       expect(read.data.method, JSON.stringify(read.data)).toBe("server");
       expect(read.data.latest?.release).toBe(NEW_RELEASE);

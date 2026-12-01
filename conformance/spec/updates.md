@@ -168,6 +168,22 @@ If a newer release is available and the server cannot update itself, then the se
 
 **Tests:** `compliance/updates.test.ts › refuses an update on a server that cannot update itself with the step to take on its host, and changes nothing`.
 
+### `updates/start-record-kept`
+
+If a newer release is available, the server can update itself, and it keeps the record of an earlier update that moved or was moving its programs, then the server MUST answer `POST /update` with `409 update_unavailable`, name that release in `details.release` and the step to take in `details.step`, and change nothing.
+
+**Reason:** an update that could not put the old release back keeps its record and says how to recover in the last update, which another start would replace. The refusal records no `instance.update.started`.
+
+**Tests:** `cli/server-run-updates.test.ts › refuses another start while an ended update's record is kept, before and after a restart, and keeps what it said`, `› refuses another start while an update has not settled, and records no start`.
+
+### `updates/start-record-unread`
+
+If a newer release is available, the server can update itself, and the record of an earlier update does not read, then the server MUST answer `POST /update` with `409 update_unavailable`, name the step to take in `details.step`, and change nothing.
+
+**Reason:** a record that does not read may be one that says how to recover.
+
+**Tests:** `cli/server-run-updates.test.ts › refuses a start over an update record it cannot read, and starts once the record is gone`.
+
 ### `updates/start-current-access`
 
 If the credential that sent `POST /update` has been narrowed so that it no longer holds `instance.maintain` when the server decides whether the update starts, then the server MUST answer `403 forbidden` and start no update.
@@ -256,9 +272,9 @@ When the server replaces its programs with a release's, the server MUST leave th
 
 ### `updates/swap-waits-for-settle`
 
-If an update starts while an earlier update of the same programs has not settled, then the server MUST leave the programs as they are and report why in the last update.
+If an update starts while another server that uses the same programs is updating them or has swapped in a release that has not settled, then the server MUST leave the programs as they are and report why in the last update.
 
-**Reason:** two installs can share one folder of programs, and a second swap would leave neither able to put its old release back.
+**Reason:** two installs can share one folder of programs, and a second swap would leave neither able to put its old release back. A server refuses the start itself while the record it keeps is its own (`updates/start-record-kept`).
 
 **Tests:** `compliance/updates-swap.test.ts › leaves the programs alone while an earlier update of them has not settled, and says why`.
 

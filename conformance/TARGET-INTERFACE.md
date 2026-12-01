@@ -504,7 +504,8 @@ name>` line) and on the names the server uses in the programs folder:
   cannot be counted or a program moved, puts a folder where the old `marfa` is
   kept aside so that the new one cannot take its place, moves the data folder
   away and removes the log folder so that `marfa server run` makes them again,
-  and writes the database's schema version, loads
+  writes bytes that do not read over
+  `pending.json`, and writes the database's schema version, loads
   `fixtures/database-v0.0.90.sql` in its place or holds its write lock. No door
   or fault makes an update stop in any of these states. It also
   starts a copy of the server itself on some or all of the install's paths, as a

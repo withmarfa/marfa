@@ -17,7 +17,8 @@ use sha2::{Digest, Sha256};
 use super::apply::{self, Job};
 use super::feed::Feed;
 use super::pending::{
-    self, CONNECTOR, Folder, MARFA, PROGRAMS, Pending, SERVER, Settled, next_marfa, previous_of,
+    self, CONNECTOR, Folder, MARFA, Outcome, PROGRAMS, Pending, SERVER, Settled, next_marfa,
+    previous_of,
 };
 use super::release::{Asset, archive_name};
 use super::{State, Updates, progress_of};
@@ -216,6 +217,7 @@ impl Case {
         tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
             .await
             .unwrap()
+            .map_err(|stopped| stopped.reason)
     }
 
     fn text(&self, name: &str) -> String {
@@ -812,6 +814,60 @@ async fn no_update_starts_while_another_holds_or_has_not_settled_the_programs() 
         new_program(SERVER),
         "the witness: with nothing in the way the same update runs"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_reaches_the_claim_over_a_kept_record_never_replaces_the_outcome() {
+    let case = Case::new("raced");
+    let job = case.release(&good(OPENS), None, None);
+    let record = case.record();
+    record
+        .keep_pending(&Pending {
+            from: "0.0.73".into(),
+            to: "0.0.74".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: case.bin(),
+            attempt: Some("earlier".into()),
+            limit_ended: None,
+        })
+        .unwrap();
+    let at = "2026-11-20T00:00:00.000Z";
+    record
+        .end(
+            at,
+            Outcome::Failed,
+            "0.0.74",
+            Some("finish by hand".into()),
+            Some("earlier"),
+        )
+        .unwrap();
+    let ended = record.last().unwrap();
+    // Another process holds the programs' lock too, which must not be what the start reports.
+    let lock = fs::File::create(case.bin().join(pending::LOCK)).unwrap();
+    lock.try_lock().unwrap();
+
+    let feed = Feed::new(case.faults.clone());
+    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(stopped.reason.contains("0.0.74"), "{}", stopped.reason);
+    stopped.keep(&record, at, "0.0.75", "later");
+    assert_eq!(record.last().unwrap(), ended);
+    drop(lock);
+
+    // The witness: with no record kept, what stops a start is written as the last update.
+    record.clear_pending().unwrap();
+    let job = case.release(&good(OPENS), Some(&"0".repeat(64)), None);
+    let feed = Feed::new(case.faults.clone());
+    let stopped = tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
+        .await
+        .unwrap()
+        .unwrap_err();
+    stopped.keep(&record, at, "0.0.75", "later");
+    assert_eq!(record.last().unwrap().unwrap().release, "0.0.75");
+    case.untouched();
 }
 
 #[test]

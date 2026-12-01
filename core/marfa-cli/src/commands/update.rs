@@ -13,7 +13,9 @@ pub enum UpdateCommand {
     Status,
     /// Have the server update itself to the newest release it found, where it
     /// runs as the service `marfa server install` set up. Elsewhere it changes
-    /// nothing and says the step to take on the host. Requires `instance.maintain`.
+    /// nothing and says the step to take on the host. It also changes nothing
+    /// while the server keeps the record of an earlier update, and names that
+    /// release and the step. Requires `instance.maintain`.
     ///
     /// A release opens the database of any earlier release from 0.0.86 on,
     /// except one that 0.0.88 wrote, and upgrades it in place. When the

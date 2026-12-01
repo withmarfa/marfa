@@ -30,7 +30,7 @@ use crate::failure::Failure;
 use crate::settings::DatabasePath;
 use feed::Feed;
 use install::Install;
-use pending::{Folder, Outcome, Settled};
+use pending::{Folder, Settled};
 use release::{Latest, Version};
 
 /// The exit status that asks a service manager to start the server again.
@@ -363,6 +363,10 @@ where
                 return Ok(Err(stopped));
             }
             let job = decide(&deciding, latest)?;
+            // An update under way is joined: its own swap keeps a record before it ends.
+            if deciding.updates.state() == State::Idle {
+                refuse_over(pending::kept(&job.record, &named(&deciding)?.to_string()))?;
+            }
             if !deciding.updates.begin(&job.version) {
                 return Ok(Ok(None));
             }
@@ -458,7 +462,28 @@ pub async fn offer(app: &App) -> Result<String> {
     } else {
         check::Kept::default()
     };
-    Ok(decide(app, newest(app, kept)?)?.version)
+    let job = decide(app, newest(app, kept)?)?;
+    if app.updates.state() == State::Idle {
+        let (record, running) = (job.record, named(app)?.to_string());
+        let kept = tokio::task::spawn_blocking(move || pending::kept(&record, &running))
+            .await
+            .map_err(|_| Refusal::internal("the update's record did not read"))?;
+        refuse_over(kept)?;
+    }
+    Ok(job.version)
+}
+
+/// A start over a kept record would replace how its update ended, which says how to recover.
+fn refuse_over(kept: Option<pending::Kept>) -> Result<()> {
+    let Some(kept) = kept else {
+        return Ok(());
+    };
+    let refusal = Refusal::new(Code::UpdateUnavailable, kept.words());
+    let refusal = refusal.with_detail("step", kept.step);
+    Err(match kept.release {
+        Some(release) => refusal.with_detail("release", release),
+        None => refusal,
+    })
 }
 
 fn decide(app: &App, latest: Latest) -> Result<apply::Job> {
@@ -513,25 +538,21 @@ async fn run(app: Arc<App>, job: apply::Job) {
         apply::run(&feed, &job, &|stage| stages.updates.stage(stage))
     })
     .await
-    .unwrap_or_else(|_| Err("The update stopped without an answer.".to_string()));
+    .unwrap_or_else(|_| Err("The update stopped without an answer.".to_string().into()));
     match done {
         Ok(()) => {
             tracing::info!("Release {version} is in place, and the server ends to start it");
             app.updates.set(State::Restarting { version });
             app.updates.restart.notify_one();
         }
-        Err(reason) => {
-            tracing::warn!("The update to release {version} did not go ahead: {reason}");
+        Err(stopped) => {
+            tracing::warn!(
+                "The update to release {version} did not go ahead: {}",
+                stopped.reason
+            );
             let at = app.clock.stamp();
             let _ = tokio::task::spawn_blocking(move || {
-                pending::end(
-                    &record,
-                    &at,
-                    Outcome::Failed,
-                    &version,
-                    Some(reason),
-                    Some(&attempt),
-                );
+                stopped.keep(&record, &at, &version, &attempt);
             })
             .await;
             app.updates.set(State::Idle);

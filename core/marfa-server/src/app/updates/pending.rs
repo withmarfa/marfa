@@ -20,6 +20,70 @@ pub fn record_of(database: &DatabasePath) -> Option<Folder> {
     database.file().map(|file| Folder::beside(&file))
 }
 
+/// The record of an earlier swap that is still kept, or cannot be read. No update starts over it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub release: Option<String>,
+    pub step: String,
+    what: String,
+}
+
+impl Kept {
+    pub fn words(&self) -> String {
+        format!("{}, so no update starts. {}", self.what, self.step)
+    }
+}
+
+/// What a server that runs `running` finds kept, if anything. It blocks.
+pub fn kept(record: &Folder, running: &str) -> Option<Kept> {
+    let remove = |file: &str| {
+        format!(
+            "On this server's host, check that `marfa` and `marfa-server` report the same release, remove {}, then restart the server's service.",
+            record.path().join(file).display()
+        )
+    };
+    let pending = match record.pending() {
+        Ok(None) => return None,
+        Ok(Some(pending)) => pending,
+        Err(error) => {
+            return Some(Kept {
+                release: None,
+                step: remove("pending.json"),
+                what: format!("The record of an earlier update could not be read ({error})"),
+            });
+        }
+    };
+    let to = &pending.to;
+    let (what, step) = match record.last() {
+        Ok(Some(last)) if last.ends(&pending) => (
+            format!("The update to release {to} ended and its record is kept"),
+            if running == to {
+                format!(
+                    "Install release {to} on this server's host, then run `marfa server upgrade` for this server."
+                )
+            } else {
+                "Restart this server's service on its host.".to_string()
+            },
+        ),
+        Ok(_) => (
+            format!("The update to release {to} has not settled yet"),
+            "Wait for it to settle. If it does not, restart this server's service on its host."
+                .to_string(),
+        ),
+        Err(error) => (
+            format!(
+                "The record of the update to release {to} is kept, and how it ended could not be read ({error})"
+            ),
+            remove("last.json"),
+        ),
+    };
+    Some(Kept {
+        release: Some(pending.to),
+        step,
+        what,
+    })
+}
+
 /// Keeps how an update ended; a record that cannot be written is logged, since the update has
 /// already ended either way.
 pub fn end(
