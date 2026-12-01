@@ -2048,7 +2048,7 @@ When a browser session that signed in more than fifteen minutes ago opens `/auth
 
 ## What the approval pages offer
 
-The consent screen at `/auth/consent` and the device approval page at `/auth/device/consent` are the two pages a person approves an app on. Their choices come from the request's scopes and from the consent the app already holds. Every choice is a form field named `scopes` whose value is a scope the request names, except the types chosen in place of all data or content, which are fields named `types` whose values are scopes that an all-data or content scope the request names covers, and the permissions, which are given by one admin level posted as `admin` and, under the level Custom, by fields named `powers` whose values are permissions the request names. So what a form posts is the request narrowed. A form also posts a field named `held`, whose value the server sets from the access the app held when the page was drawn.
+The consent screen at `/auth/consent` and the device approval page at `/auth/device/consent` are the two pages a person approves an app on. Their choices come from the request's scopes and from the consent the app already holds. Every choice is a form field named `scopes` whose value is a scope the request names, except the types chosen in place of all data or content, and the permissions. A row for all data or content that is set to choose types posts `choose-types:` followed by `*` or `content`, and the types under that row are fields named `types:` followed by the same, whose values are scopes that the row's own scope covers. The permissions which are given by one admin level posted as `admin` and, under the level Custom, by fields named `powers` whose values are permissions the request names. So what a form posts is the request narrowed. A form also posts a field named `held`, whose value the server sets from the access the app held when the page was drawn.
 
 ### `keys-and-oauth/approval-starts-at-asked`
 
@@ -2112,7 +2112,7 @@ When the server draws the consent screen or the device approval page again as `k
 
 **Reason:** The person made those choices a moment ago, so the page drawn again keeps them rather than starting over at what the request names. A choice the post did not make, or that the page no longer offers, starts where it gives nothing, so the page drawn again never chooses more than the person did.
 
-**Tests:** `compliance/approval-screens.test.ts › draws the page again with the choices the post made that it still offers, open, on both pages`.
+**Tests:** `compliance/approval-screens.test.ts › draws the page again with the choices the post made that it still offers, open, on both pages`, `› draws each list of types again with what the post chose under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-redraw-open`
 
@@ -2224,7 +2224,7 @@ When a person approves on the consent screen or the device approval page with `a
 
 Where an approval post carries no `admin` field or a value other than `custom`, the server MUST NOT read the fields named `powers` that the post carries.
 
-**Reason:** A page without scripts shows and posts every row whatever level is chosen, so the level decides which rows count, as choosing types decides whether `types` count. The page says so under the rows (`keys-and-oauth/approval-rows-count-when`).
+**Reason:** A page without scripts shows and posts every row whatever level is chosen, so the level decides which rows count, as choosing types on a row decides whether the types under it count. The page says so under the rows (`keys-and-oauth/approval-rows-count-when`).
 
 **Tests:** `compliance/approval-screens.test.ts › counts no power row posted beside a level other than Custom`.
 
@@ -2328,25 +2328,27 @@ The server MUST NOT offer, for a type chosen in place of all data or content, a 
 
 ### `keys-and-oauth/approval-types-grant`
 
-When a person approves on the consent screen or the device approval page with types chosen in place of all data or content, the server MUST issue a token for exactly the types turned on, plus the reads `keys-and-oauth/approval-write-read` adds and the held scopes `keys-and-oauth/approval-held-now` adds, and not the all-data or content scope.
+When a person approves on the consent screen or the device approval page with types chosen on a row for all data or content, the server MUST issue a token that carries for that row exactly the types turned on under it, and not the row's own scope.
 
-**Tests:** `compliance/approval-screens.test.ts › issues a token for exactly the types chosen, and not all data, on the consent screen`, `› issues a token for exactly the types chosen, and not all data, on the device approval page`, `› issues an app that names no scope a token for exactly the types chosen read only, which reads them, is refused the rest and writes nothing`, `› issues a token for exactly the types chosen in place of content, and not content, on the device approval page`.
+**Reason:** The reads `keys-and-oauth/approval-write-read` adds and the held scopes `keys-and-oauth/approval-held-now` adds come on top. The other row, where the request names both, gives what it is set to itself.
+
+**Tests:** `compliance/approval-screens.test.ts › issues a token for exactly the types chosen, and not all data, on the consent screen`, `› issues a token for exactly the types chosen, and not all data, on the device approval page`, `› issues an app that names no scope a token for exactly the types chosen read only, which reads them, is refused the rest and writes nothing`, `› issues a token for exactly the types chosen in place of content, and not content, on the device approval page`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-unchosen`
 
-When a person approves on the consent screen or the device approval page with all data or content chosen and not types, the server MUST issue a token for that scope and no scope from the type controls.
+When a person approves on the consent screen or the device approval page, the server MUST NOT read the types under a row for all data or content that the post does not set to choose types.
 
-**Reason:** A page without a script posts every control, so the controls for types that were not chosen are posted too and mean nothing, even one that names a type deleted since the page was drawn.
+**Reason:** A page without a script posts every control, so the types under a row that was not set to choose them are posted too and mean nothing, even one that names a type deleted since the page was drawn. A request that names both all data and content has two such lists, and choosing types on one row says nothing about the other.
 
-**Tests:** `compliance/approval-screens.test.ts › issues a token for all data and none of the type controls when types were not chosen`.
+**Tests:** `compliance/approval-screens.test.ts › issues a token for all data and none of the type controls when types were not chosen`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-beyond`
 
-If an approval posted from the consent screen, or from the device approval page for a device code the browser session confirmed on the check page, carries the `held` value the server sets for the access the app's standing consent holds when the approval commits, and names, for a type chosen in place of all data or content, a scope that no all-data or content scope the request names covers, or a type the page did not offer, then the server MUST answer `400`.
+If an approval posted from the consent screen, or from the device approval page for a device code the browser session confirmed on the check page, carries the `held` value the server sets for the access the app's standing consent holds when the approval commits, and names, among the types under a row that the post sets to choose types, a type the page did not offer under that row or a level above the highest the request names for that row's scope, then the server MUST answer `400`.
 
 **Reason:** A form can only narrow the request: the write of a type is not covered by a request for `*:read` or `content:read`, and a `system`, `marfa` or `app` type or a permission is not a type the person was offered. The post is refused whole, as `keys-and-oauth/approval-beyond-shown` refuses one.
 
-**Tests:** `compliance/approval-screens.test.ts › refuses a type the request does not reach, and grants nothing, on the consent screen`, `› refuses a type the request does not reach, and grants nothing, on the device approval page`, `› refuses a type that content read only does not reach, and grants nothing, on the consent screen`.
+**Tests:** `compliance/approval-screens.test.ts › refuses a type the request does not reach, and grants nothing, on the consent screen`, `› refuses a type the request does not reach, and grants nothing, on the device approval page`, `› refuses a type that content read only does not reach, and grants nothing, on the consent screen`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-beyond-nothing`
 

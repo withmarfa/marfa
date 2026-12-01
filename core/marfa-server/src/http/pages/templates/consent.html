@@ -20,9 +20,9 @@
 <summary class="btn">Choose…</summary>
 {% if !data.is_empty() %}<section class="sec">
 <h2>Items</h2>
-{% call parts::box_of_rows(false) %}{% for item in data %}{% call rows::level(item.row) %}{% endcall %}{% for one in item.types %}{% call rows::level(one, true, item.row.id, choose_types) %}{% endcall %}{% endfor %}{% if !item.types.is_empty() %}<li class="sub hint without-script"><span class="t">{{ item.counts }}</span></li>
+{% call parts::box_of_rows(false) %}{% for item in data %}{% call rows::level(item.row) %}{% endcall %}{% for one in item.types %}{% call rows::level(one, true, item.row.id, item.choose) %}{% endcall %}{% endfor %}{% if !item.types.is_empty() %}<li class="sub hint without-script"><span class="t">{{ item.counts }}</span></li>
 {% endif %}{% endfor %}{% endcall %}
-{% if items_after.edit.is_some() || items_after.later_by.is_some() %}<p class="after whens">{% if let Some(line) = items_after.edit %}<span class="always">{{ line }}</span>{% endif %}{% if let Some(by) = items_after.later_by %} <span class="when" data-shown-by="{{ by }}" data-shown-at="{{ items_after.later_at }}">{{ later_included }}</span><span class="when" data-shown-by="{{ by }}" data-shown-at="{{ choose_types }}">{{ later_excluded }}</span><span class="without-script">{{ items_after.later_by_level }}</span>{% endif %}</p>
+{% if items_after.edit.is_some() || items_after.later_by.is_some() %}<p class="after whens">{% if let Some(line) = items_after.edit %}<span class="always">{{ line }}</span>{% endif %}{% if let Some(by) = items_after.later_by %} <span class="when" data-shown-by="{{ by }}" data-shown-at="{{ items_after.later_at }}">{{ later_included }}</span><span class="when" data-shown-by="{{ by }}" data-shown-at="{{ items_after.later_not_at }}">{{ later_excluded }}</span><span class="without-script">{{ items_after.later_by_level }}</span>{% endif %}</p>
 {% endif %}</section>
 {% endif %}{% if !profile.is_empty() %}<section class="sec">
 <h2>Profile</h2>

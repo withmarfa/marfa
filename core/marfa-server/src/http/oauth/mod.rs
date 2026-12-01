@@ -23,7 +23,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::own_origins;
 use crate::app::oauth::Problem;
-use crate::app::oauth::offer::Post;
+use crate::app::oauth::offer::{self, Post};
 use crate::app::refusal::{Code, Refusal};
 use crate::http::pages::{self, Consent};
 
@@ -95,7 +95,13 @@ impl Fields {
         Post {
             held: self.get("held").unwrap_or_default().to_string(),
             scopes: self.all("scopes"),
-            types: self.all("types"),
+            types: self
+                .0
+                .iter()
+                .filter_map(|(key, value)| {
+                    offer::types_parent(key).map(|parent| (parent.to_string(), value.clone()))
+                })
+                .collect(),
             admin: self.get("admin").map(str::to_string),
             powers: self.all("powers"),
         }

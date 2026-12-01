@@ -690,7 +690,8 @@ mod consent_pages {
     use super::*;
     use crate::app::access::{Level, Permission};
     use crate::app::oauth::offer::{
-        Admin, AdminLevel, AppShown, CHOOSE_TYPES, Choice, Held, LevelRow, Offer, Post, Reach,
+        Admin, AdminLevel, AppShown, Choice, Held, LevelRow, Offer, Post, Reach, choose_types,
+        types_field,
     };
 
     fn row(reach: Reach, pattern: &str, label: Option<&str>, levels: &[(Level, &str)]) -> LevelRow {
@@ -857,12 +858,14 @@ mod consent_pages {
             None,
             &[(Level::Read, "core.bookmark:read")],
         )];
+        let choose = choose_types("user.*");
+        let types = types_field("user.*");
         let html = drawn_again(
             wide.clone(),
             Post {
                 held: "before".into(),
-                scopes: values(&["core.note:write", CHOOSE_TYPES]),
-                types: values(&["core.bookmark:read"]),
+                scopes: values(&["core.note:write", &choose]),
+                types: vec![("user.*".into(), "core.bookmark:read".into())],
                 admin: Some("read_only".into()),
                 powers: Vec::new(),
             },
@@ -873,8 +876,8 @@ mod consent_pages {
             "{}",
             scopes[0]
         );
-        assert!(scopes[1].contains(&format!("value=\"{CHOOSE_TYPES}\" selected")));
-        assert!(options_of(&html, "types")[0].contains("value=\"core.bookmark:read\" selected"));
+        assert!(scopes[1].contains(&format!("value=\"{choose}\" selected")));
+        assert!(options_of(&html, &types)[0].contains("value=\"core.bookmark:read\" selected"));
         assert!(options_of(&html, "admin")[0].contains("value=\"none\" selected"));
         let unsaid = drawn_again(
             wide,
@@ -883,7 +886,12 @@ mod consent_pages {
                 ..Post::default()
             },
         );
-        for (name, at) in [("scopes", 0), ("scopes", 1), ("types", 0), ("powers", 0)] {
+        for (name, at) in [
+            ("scopes", 0),
+            ("scopes", 1),
+            (types.as_str(), 0),
+            ("powers", 0),
+        ] {
             assert!(
                 options_of(&unsaid, name)[at].contains("<option value=\"\" selected>"),
                 "{name} {at}: {unsaid}"
@@ -918,7 +926,9 @@ mod consent_pages {
                 "These count when Your custom types is set to Each Type.",
             ))
             .unwrap();
-        let last_type = html.rfind("name=\"types\" aria-label=").unwrap();
+        let last_type = html
+            .rfind(&format!("name=\"{}\" aria-label=", types_field("user.*")))
+            .unwrap();
         assert!(last_type < types, "{html}");
         let powers = html
             .find(&line(
@@ -945,7 +955,8 @@ mod consent_pages {
             html.contains("data-shown-at=\"user.*:read\">Types added later are included.</span>")
         );
         assert!(html.contains(&format!(
-            "data-shown-at=\"{CHOOSE_TYPES}\">Types added later aren&#39;t included."
+            "data-shown-at=\"{}\">Types added later aren&#39;t included.",
+            choose_types("user.*")
         )));
         assert!(html.contains(
             "<span class=\"without-script\">Read Only includes types added later. Each Type does not.</span>"
