@@ -382,14 +382,6 @@ impl Held {
         }
         Standing::Kept
     }
-
-    /// Whether `dir` is the same folder as this one.
-    pub fn is(&self, dir: &File) -> bool {
-        match (rustix::fs::fstat(&self.dir), rustix::fs::fstat(dir)) {
-            (Ok(own), Ok(other)) => (own.st_dev, own.st_ino) == (other.st_dev, other.st_ino),
-            _ => false,
-        }
-    }
 }
 
 #[cfg(test)]

@@ -369,7 +369,7 @@ impl Folder {
                                  files; backups fail until its disk is mounted, or `marfa backups \
                                  folder adopt` takes a disk that replaced it"
                             );
-                            Disk::unmounted(id, area, Place::BackupFiles)
+                            Disk::unmounted_beside(id, area, Place::BackupFiles, lent)
                         }
                     }
                 }
@@ -424,9 +424,9 @@ impl Folder {
             .clone()
     }
 
-    /// Lets another server take the folder once the backup under way ends. Answers the lock that
-    /// holds it until then, for a store opened on the same folder again to share.
-    pub fn let_go(&self) -> Weak<disk::Area> {
+    /// Lets another server take the folder once the backup under way ends. Answers the locks that
+    /// hold it until then, for a store opened on the same folder again to share or wait for.
+    pub fn let_go(&self) -> Vec<Weak<disk::Area>> {
         self.unsettled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1124,6 +1124,39 @@ mod tests {
         assert!(folder.delete(Area::Parts, "none").is_err(), "deleted");
         assert!(folder.clear_leftovers().is_err(), "cleared");
         assert!(begun.place().is_err(), "placed");
+    }
+
+    #[test]
+    fn a_backup_places_no_part_or_manifest_once_another_stores_marker_is_in_the_folder() {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        let _lock = folder.hold().unwrap();
+        let mut begun = folder.partial(Area::Parts, "begun").unwrap();
+        begun.append(b"bytes").unwrap();
+        let marker = folder.area().join(disk::MARKER);
+        let own = fs::read_to_string(&marker).unwrap();
+        fs::write(&marker, Uuid::now_v7().to_string()).unwrap();
+
+        let refused = begun.place().unwrap_err().to_string();
+        assert!(refused.contains("this store's marker"), "{refused}");
+        assert!(
+            !folder
+                .folder_of(Area::Parts, "instance")
+                .join("begun")
+                .exists()
+        );
+
+        // The witness: with its own marker back, the same part is placed.
+        fs::write(&marker, own).unwrap();
+        let mut again = folder.partial(Area::Parts, "again").unwrap();
+        again.append(b"bytes").unwrap();
+        again.place().unwrap();
+        assert!(
+            folder
+                .folder_of(Area::Parts, "instance")
+                .join("again")
+                .exists()
+        );
     }
 
     #[test]

@@ -206,11 +206,11 @@ impl Attached {
     }
 
     /// Lets another server take the backup folder this attachment opened, once what writes there
-    /// ends. Answers the lock that holds it until then.
-    fn let_go(&self) -> Weak<disk::Area> {
+    /// ends. Answers the locks that hold it until then.
+    fn let_go(&self) -> Vec<Weak<disk::Area>> {
         self.folder
             .as_ref()
-            .map_or_else(Weak::new, |folder| folder.let_go())
+            .map_or_else(Vec::new, |folder| folder.let_go())
     }
 
     /// What the stores record names attached beside the disk: each store's id, kind and locator.
@@ -629,7 +629,7 @@ impl Blobs {
 
     /// What keeps the blob folder from taking a file now, where something does. It blocks.
     pub fn folder_unwritable(&self) -> Option<String> {
-        self.disk.unwritable()
+        self.disk.unwritable().map(|unwritable| unwritable.why)
     }
 
     /// Why the blob folder's locks may not keep out a server on another machine.
@@ -2007,6 +2007,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use crate::db::migrate::MIGRATIONS;
     use crate::db::{Lock, Options};
     use crate::settings::DatabasePath;
@@ -2029,6 +2031,92 @@ mod tests {
         Db::open(&options, lock, Arc::default())
             .map_err(|failure| failure.message)
             .unwrap()
+    }
+
+    /// A backup folder in use, held by a backup that outlasts the store, and the folder named
+    /// again later: the files area at `area` and the lock the backup holds.
+    async fn held_by_a_backup(
+        db: &Db,
+        lent: &Arc<disk::Lent>,
+        root: &Path,
+    ) -> (Attached, folder::Lock) {
+        let first = attach(
+            db,
+            Wanted::Folder(root.to_path_buf()),
+            "instance",
+            &[],
+            lent,
+        )
+        .await;
+        assert!(first.trouble.is_none(), "{:?}", first.trouble);
+        let rows = first.recorded();
+        db.write(Write::own(), move |tx| {
+            write_stores(tx, &rows, "2026-01-01T00:00:00Z")
+        })
+        .await
+        .unwrap();
+        let backup = first.folder.as_ref().unwrap().hold().unwrap();
+        (first, backup)
+    }
+
+    #[tokio::test]
+    async fn a_folder_named_again_after_it_went_away_and_came_back_waits_for_the_old_backup_and_is_taken_after()
+     {
+        let (db, parent) = (database(), tempfile::tempdir().unwrap());
+        let root = parent.path().join("backups");
+        fs::create_dir(&root).unwrap();
+        let lent = Arc::new(disk::Lent::default());
+        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let area = first.folder.as_ref().unwrap().area();
+        let away = parent.path().join("away");
+        fs::rename(&area, &away).unwrap();
+        crate::folder_lock::as_removed(|| {
+            assert!(
+                first
+                    .folder
+                    .as_ref()
+                    .unwrap()
+                    .files()
+                    .unwritable()
+                    .is_some()
+            );
+        });
+        fs::rename(&away, &area).unwrap();
+        lent.keep(first.let_go());
+
+        // The witness: the folder is back and only the backup's lock keeps a store out.
+        assert!(disk::Disk::open(&area, disk::Place::BackupFiles, None).is_err());
+        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        assert!(second.trouble.is_none(), "{:?}", second.trouble);
+        let files = second.folder.as_ref().unwrap().files();
+        assert!(files.unwritable().is_some_and(|found| found.waits));
+
+        drop(backup);
+        // No attachment is troubled, so the next write takes the folder with nothing to retry.
+        assert!(second.folder.as_ref().unwrap().hold().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_folder_named_again_while_it_is_away_waits_for_the_old_backup_when_it_is_back() {
+        let (db, parent) = (database(), tempfile::tempdir().unwrap());
+        let root = parent.path().join("backups");
+        fs::create_dir(&root).unwrap();
+        let lent = Arc::new(disk::Lent::default());
+        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let area = first.folder.as_ref().unwrap().area();
+        lent.keep(first.let_go());
+        let away = parent.path().join("away");
+        fs::rename(&area, &away).unwrap();
+
+        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        assert!(second.trouble.is_none(), "{:?}", second.trouble);
+        fs::rename(&away, &area).unwrap();
+        let folder = second.folder.as_ref().unwrap();
+        let found = folder.files().unwritable().unwrap();
+        assert!(found.waits, "{}", found.why);
+
+        drop(backup);
+        assert!(folder.hold().is_ok());
     }
 
     /// A name the region rule refuses, for settings no write could make.

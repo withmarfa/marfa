@@ -331,12 +331,12 @@ fn locking(files: &Disk) -> Vec<Concern> {
     let mut found: Vec<Concern> = unlocked(files).into_iter().collect();
     // A folder that is not there is the backup store's own entry.
     if files.reachable()
-        && let Some(why) = files.unwritable()
+        && let Some(unwritable) = files.unwritable()
     {
-        let (title, advice) = if files.held_by_its_backup() {
+        let (title, advice) = if unwritable.waits {
             (
-                "The backup folder waits for a backup to end",
-                "The server copies to it again when that backup ends.",
+                "The backup folder waits for earlier work to end",
+                "The server copies to it again when that work ends.",
             )
         } else {
             (
@@ -347,7 +347,10 @@ fn locking(files: &Disk) -> Vec<Concern> {
         found.push(backup(
             "folder_lock_lost",
             title,
-            format!("The server stopped copying files to {folder}: {why}. {advice}"),
+            format!(
+                "The server stopped copying files to {folder}: {}. {advice}",
+                unwritable.why
+            ),
         ));
     }
     if let Some(fs) = files.shared() {
