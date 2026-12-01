@@ -4,11 +4,12 @@ use marfa_rules::schema::{
 use serde_json::{Value, json};
 
 use super::{
-    chain_refusal, check_id, presented, revised, revision_of, schema_refusal, unreadable_refusal,
+    CREATABLE, chain_refusal, check_id, completed, presented, schema_refusal, unreadable_refusal,
 };
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::catalog::{self, Catalog, Snapshot, provenance_json};
+use crate::app::connectors::{ReadOnly, read_only};
 use crate::app::faults::TYPE_DEFINITION;
 use crate::app::items::reading;
 use crate::app::refusal::{Code, Refusal, Result};
@@ -20,13 +21,13 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>> {
             .types
             .ids()
             .into_iter()
-            .filter_map(|id| listed(&read.catalog, id))
+            .filter_map(|id| listed(&read.catalog, &read.read_only, id))
             .collect())
     })
     .await
 }
 
-fn listed(catalog: &Catalog, id: &str) -> Option<Value> {
+fn listed(catalog: &Catalog, read_only: &ReadOnly, id: &str) -> Option<Value> {
     let mut schema = catalog.types.owned(id)?;
     let mut own: Vec<&str> = schema
         .get("roles")
@@ -66,14 +67,13 @@ fn listed(catalog: &Catalog, id: &str) -> Option<Value> {
         "provenance".into(),
         provenance_json(catalog.provenance.get(id)),
     );
-    if let Some(revision) = revision_of(&catalog.types, id, catalog.provenance.get(id)) {
-        schema.insert("revision".into(), Value::String(revision));
-    }
-    Some(Value::Object(schema))
+    Some(completed(Value::Object(schema), catalog, read_only, id))
 }
 
 pub async fn get(app: &App, id: String) -> Result<Value> {
     let cache = app.catalog_handle();
+    let marked = app.read_only_handle();
+    let clock = app.clock.clone();
     let faults = app.faults.clone();
     app.db
         .read(move |tx| {
@@ -84,7 +84,9 @@ pub async fn get(app: &App, id: String) -> Result<Value> {
             match resolve(&catalog.types, &id, false) {
                 Ok(Some(schema)) => {
                     let shown = presented(schema, catalog.provenance.get(&id), &catalog.types);
-                    Ok(revised(shown, &catalog, &id))
+                    let held =
+                        read_only::current(&marked, tx, &clock.stamp(), Snapshot::Committed)?;
+                    Ok(completed(shown, &catalog, &held, &id))
                 }
                 Ok(None) => Err(Refusal::new(
                     Code::TypeNotFound,
@@ -96,7 +98,8 @@ pub async fn get(app: &App, id: String) -> Result<Value> {
         .await
 }
 
-pub async fn normalize(app: &App, body: Obj) -> Result<Value> {
+pub async fn normalize(app: &App, mut body: Obj) -> Result<Value> {
+    body.remove(CREATABLE);
     if let Some(id) = body.get("id").and_then(Value::as_str) {
         check_id(id, "id")?;
     }

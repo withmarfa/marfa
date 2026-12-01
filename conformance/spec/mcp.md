@@ -364,6 +364,14 @@ When `marfa_overview` answers a type, the server MUST include that type's own `g
 
 **Tests:** `compliance/mcp-type-guidance.test.ts › returns shipped guidance, ancestor guidance on a child, and neither key when a type has none`.
 
+### `mcp/overview-type-creatable`
+
+When `marfa_overview` answers a type, the server MUST include `creatable` only when it is `false` (`types/creatable-listed`).
+
+**Reason:** an agent reads a type before saving an item of it, and most types are creatable.
+
+**Tests:** `compliance/type-creatable.test.ts › is named by marfa_overview on a type that is not creatable, and left out otherwise`.
+
 ### `mcp/overview-status-words`
 
 When `marfa_overview` answers a type whose status field has a word with a description, the server MUST include that description on the word.

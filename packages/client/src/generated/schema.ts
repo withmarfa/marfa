@@ -2729,7 +2729,7 @@ export interface paths {
         };
         /**
          * Get an overview
-         * @description Returns what the instance holds that your credential can reach: types with item counts, edge types, top tags, views and folders, and what your credential may do. Every list is capped. Needs no type access.
+         * @description Returns what the instance holds that your credential can reach: types with item counts, edge types with edge counts, top tags, views and folders, and what your credential may do. Every list is capped. Needs no type access.
          */
         get: operations["getOverview"];
         put?: never;
@@ -3173,6 +3173,8 @@ export interface components {
             acyclic: boolean;
             /** @description `true` if the server refuses an edge of this type from an item whose type its `to_type_constraints` admit, so an item that an edge of the type can point to never points from one. */
             flat: boolean;
+            /** @description How many edges of the type you can read. Only with `include=counts`, only for an edge type you can read, and only if your type permissions or mapping reach a type. */
+            count?: number;
         };
         /** @description One property an edge of an edge type can carry. */
         EdgePropertyDefinition: {
@@ -5223,6 +5225,8 @@ export interface components {
             own_roles: components["schemas"]["TypeRole"][];
             /** @description The type's `revision`, as `GET /types/{id}` answers it. Left out when the type's parent chain does not resolve. */
             revision?: string;
+            /** @description `true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write. */
+            creatable: boolean;
         };
         /**
          * @description A structural role a type plays. `container`: the type can be the item an `in-collection` edge points to.
@@ -5369,6 +5373,8 @@ export interface components {
             ancestor_guidance?: components["schemas"]["TypeGuidance"][];
             /** @description An opaque string for what is stored for the type: its definition, owner's icon, provenance, and its ancestors' definitions and icons. Send it as `revision` on `PUT` or `DELETE /types/{id}` to refuse a stale write. */
             revision: string;
+            /** @description `true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write. */
+            creatable: boolean;
         };
         /** @description One type's guidance, as read for a type below it. */
         TypeGuidance: {
@@ -5476,6 +5482,8 @@ export interface components {
              * @example acme.deal
              */
             id: string;
+            /** @description Taken so you can send a type back as you read it. Marfa works `creatable` out itself and reads the definition as if you sent none. */
+            creatable?: boolean;
         };
         /** @description An error response. */
         LinkTakenOrTypeAlreadyExistsRefusal: {
@@ -5570,6 +5578,8 @@ export interface components {
             ancestor_guidance?: components["schemas"]["TypeGuidance"][];
             /** @description The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Leave it out to replace whatever the type holds. */
             revision?: string;
+            /** @description Taken so you can send a type back as you read it. Marfa works `creatable` out itself and stores nothing you send. */
+            creatable?: boolean;
         };
         /** @description An error response. */
         InvalidSchemaOrValidationErrorRefusal: {
@@ -5811,7 +5821,8 @@ export interface components {
          *       "edge_types": [
          *         {
          *           "id": "references",
-         *           "access": "write"
+         *           "access": "write",
+         *           "count": 12
          *         }
          *       ],
          *       "tags": [
@@ -5906,9 +5917,16 @@ export interface components {
              * @example parent-of
              */
             id: string;
+            /**
+             * @description The name the edge goes by when read from its to end. Absent when it has none.
+             * @example child-of
+             */
+            reverse_name?: string;
             /** @description What the edge type means, cut at 200 characters. Absent when it has none. */
             description?: string;
             access: components["schemas"]["PermissionLevel"] & unknown;
+            /** @description How many edges of the type you can read. */
+            count: number;
         };
         /** @description A view you can read. */
         OverviewView: {
@@ -26810,7 +26828,8 @@ export interface operations {
                      *               "name": "CRM sync"
                      *             }
                      *           },
-                     *           "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e20"
+                     *           "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e20",
+                     *           "creatable": true
                      *         },
                      *         {
                      *           "id": "acme.deal",
@@ -26851,7 +26870,8 @@ export interface operations {
                      *               "name": "CRM sync"
                      *             }
                      *           },
-                     *           "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e21"
+                     *           "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e21",
+                     *           "creatable": true
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -27009,7 +27029,8 @@ export interface operations {
                      *           "name": "CRM sync"
                      *         }
                      *       },
-                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                     *       "creatable": true
                      *     }
                      */
                     "application/json": components["schemas"]["RegisteredType"];
@@ -27226,7 +27247,8 @@ export interface operations {
                      *           "name": "CRM sync"
                      *         }
                      *       },
-                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                     *       "creatable": true
                      *     }
                      */
                     "application/json": components["schemas"]["RegisteredType"];
@@ -27413,7 +27435,8 @@ export interface operations {
                      *           "name": "CRM sync"
                      *         }
                      *       },
-                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                     *       "creatable": true
                      *     }
                      */
                     "application/json": components["schemas"]["RegisteredType"];
@@ -28319,7 +28342,8 @@ export interface operations {
                      *           "name": "CRM sync"
                      *         }
                      *       },
-                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                     *       "creatable": true
                      *     }
                      */
                     "application/json": components["schemas"]["RegisteredType"];
@@ -28542,7 +28566,8 @@ export interface operations {
                      *           "name": "CRM sync"
                      *         }
                      *       },
-                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                     *       "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                     *       "creatable": true
                      *     }
                      */
                     "application/json": components["schemas"]["RegisteredType"];
@@ -28689,7 +28714,10 @@ export interface operations {
     };
     listEdgeTypes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated extras. `counts` adds to each edge type you can read the `count` of its edges you can read. */
+                include?: string;
+            };
             header?: {
                 /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
@@ -28762,7 +28790,7 @@ export interface operations {
                     "application/json": components["schemas"]["EdgeTypePage"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `include` names something other than `counts`. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -43885,11 +43913,13 @@ export interface operations {
                      *         {
                      *           "id": "about",
                      *           "description": "Says that an item is about another item, such as a note about a book.",
-                     *           "access": "write"
+                     *           "access": "write",
+                     *           "count": 3
                      *         },
                      *         {
                      *           "id": "acme.deal-contact",
-                     *           "access": "write"
+                     *           "access": "write",
+                     *           "count": 0
                      *         }
                      *       ],
                      *       "tags": [

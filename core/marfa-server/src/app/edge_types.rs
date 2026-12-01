@@ -107,9 +107,25 @@ pub fn all(catalog: &Catalog) -> Result<Vec<Obj>> {
         .collect())
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>> {
-    reading(app, caller, |read| {
-        Ok(all(&read.catalog)?.into_iter().map(presented).collect())
+/// Where `counted`, each edge type the caller reads carries the `count` of its edges.
+pub async fn list(app: &App, caller: &Caller, counted: bool) -> Result<Vec<Value>> {
+    reading(app, caller, move |read| {
+        let held = all(&read.catalog)?;
+        let mut counts = None;
+        if counted {
+            let ids: Vec<&str> = held.iter().filter_map(|edge| text_of(edge, "id")).collect();
+            counts = edges::counts(read, &ids)?;
+        }
+        Ok(held
+            .into_iter()
+            .map(|mut edge| {
+                let count = text_of(&edge, "id").and_then(|id| counts.as_ref()?.get(id));
+                if let Some(count) = count {
+                    edge.insert("count".into(), (*count).into());
+                }
+                presented(edge)
+            })
+            .collect())
     })
     .await
 }

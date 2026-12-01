@@ -116,8 +116,21 @@ pub fn describe(overview: &Value) -> String {
         with_description(format!("{} ({})", text(entry, "id"), entry["count"]), entry)
     });
     section(&mut lines, overview, "edge types", "edge_types", |entry| {
+        let held = match entry.get("count").and_then(Value::as_u64) {
+            Some(1) => ", 1 edge".to_string(),
+            Some(count) => format!(", {count} edges"),
+            None => String::new(),
+        };
+        let reverse = entry
+            .get("reverse_name")
+            .and_then(Value::as_str)
+            .map_or_else(String::new, |name| format!(", reversed {name}"));
         with_description(
-            format!("{} ({})", text(entry, "id"), text(entry, "access")),
+            format!(
+                "{} ({}{held}{reverse})",
+                text(entry, "id"),
+                text(entry, "access")
+            ),
             entry,
         )
     });

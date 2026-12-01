@@ -1004,11 +1004,11 @@ If the server's item type or edge type catalog differs from the one an interrupt
 
 ### `device/hydrate-icon-only-catalog`
 
-If the server's item type and edge type catalog differs from the one an interrupted hydration held only in the `display_hints.icon` of item types, then a device MUST adopt the new catalog and resume the hydration where it stopped, reporting it `resumed` and with no `restarted`.
+If the server's item type and edge type catalog differs from the one an interrupted hydration held only in the `display_hints.icon` or the `creatable` of item types, then a device MUST adopt the new catalog and resume the hydration where it stopped, reporting it `resumed` and with no `restarted`.
 
-**Reason:** an icon is read by no index, naming or body rule, so the items taken stand as they were indexed; restarting, or indexing every held item again, would cost a whole fill for a change of picture (`device/hydrate-restart-catalog` still holds for any other difference).
+**Reason:** no index, naming or body rule reads an icon or `creatable`, so the items taken stand as they were indexed; restarting, or indexing every held item again, would cost a whole fill for a change of picture or of what a New menu offers (`device/hydrate-restart-catalog` still holds for any other difference).
 
-**Tests:** `device/hydration.test.ts › resumes under a catalog that differs only in a type's icon, and holds the new icon`.
+**Tests:** `device/hydration.test.ts › resumes under a catalog that differs only in a type's icon, and holds the new icon`, `› resumes under a catalog that differs only in whether a type is creatable, and holds the new answer`.
 
 ### `device/hydrate-restart-head-aged-out`
 
@@ -5028,7 +5028,7 @@ A device MUST answer a read of either catalog from its copy alone, with no serve
 
 ### `device/catalog-type-read`
 
-A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), and where it came from (`device/catalog-type-provenance`).
+A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), and whether a person can create items of it (`device/catalog-type-creatable`).
 
 **Tests:** `device/catalog.test.ts › reads a registered type with its label and inherited fields, and an edge type's reverse name, from the copy alone`, `device/fidelity.test.ts › reads a registered type and edge type from a working copy as the server answers them`, `device/folders-frontmatter.test.ts › takes each display hint from the nearest type that sets it, as the server resolves them`.
 
@@ -5063,6 +5063,22 @@ A device MUST move the catalog version when a refresh changes a type's origin or
 **Reason:** a plugin update that changes only its version is visible through the catalog version (`device/catalog-version-moves`). The server keeps a type's creator on replacement (`types/creator-snapshot`), and a copy that still holds a creator answers the same catalog after catching up.
 
 **Tests:** `device/fidelity.test.ts › reads a platform type, a registered type and a plugin's type with the origin and plugin the server names, and moves the catalog version as the plugin installs and updates`, `device/catalog.test.ts › answers each type's origin and plugin from the copy alone, and moves the catalog version when a refresh changes provenance`, `device/catalog.test.ts › keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog`.
+
+### `device/catalog-type-creatable`
+
+A device MUST answer the `creatable` of an item type outside `system.*` and `app.*` as the listing it holds the type from gives it, and `true` where the listing gives none.
+
+**Reason:** an app builds its New menu from the copy alone (`device/catalog-offline`).
+
+**Tests:** `device/catalog.test.ts › answers whether a person can create each type from the copy alone, and moves the catalog version when a refresh changes it`, `device/fidelity.test.ts › matches the type registry a device resolves a subtree with`.
+
+### `device/catalog-type-creatable-hidden`
+
+A device MUST answer `creatable` `false` for a `system.*` or `app.*` type, whatever its catalog or the app's declaration says of it.
+
+**Reason:** a person creates no hidden type (`types/creatable-hidden`), and a copy that holds only the types Marfa ships and the app declared has no server's word to say so.
+
+**Tests:** `device/catalog.test.ts › answers whether a person can create each type from the copy alone, and moves the catalog version when a refresh changes it`, `device/save-before-sync.test.ts › reads a declared app type as not creatable whatever the declaration says, and keeps no creatable of it`.
 
 ### `device/catalog-type-tables`
 
@@ -5794,6 +5810,14 @@ If an app declares a type that names `provenance`, then a device MUST refuse the
 
 **Tests:** `device/save-before-sync.test.ts › refuses a declaration that names provenance as the server refuses a registration, and reads a declared type as registered`, `device/save-before-sync-live.test.ts › refuses a declaration naming provenance as the server refuses it, then registers and reads the type once declared without it`.
 
+### `device/declaration-creatable-dropped`
+
+When an app declares a type that names `creatable`, a device MUST hold the declaration without it.
+
+**Reason:** only the server's listing says what a person can create, and an app that declares a type as it read it names the member (`types/creatable-write-back`).
+
+**Tests:** `device/save-before-sync.test.ts › reads a declared app type as not creatable whatever the declaration says, and keeps no creatable of it`.
+
 ### `device/declaration-field-refused`
 
 If an app declares a field, or a member of a list's entries (`items_fields`), that has a `type` other than a field type (for a member, other than `string`, `email`, `url`, `enum`, `boolean`, `integer`, `number`, `date` or `datetime`); that has `items_type` `status`; that has `status_values` where its `type` is not `status`; whose `type` is `status` with `enum_values`, or with `status_values` that is not a non-empty list of words, each a `value` and a `group` with at most a `description` beside them that is text, the `value` a lowercase letter then up to 63 lowercase letters, digits and underscores and named once, the `group` one of `not_started`, `in_progress`, `completed` and `canceled`; that is a `string` whose `format` is `currency` with a `max_length`; or that has `items_fields` where it is not an `array` whose `items_type` is `object`, or that names no member, or a member that is not an object naming its `type`, then a device MUST refuse the declaration `invalid`, naming the field.
@@ -5928,7 +5952,7 @@ When a hydration finds that the instance holds a declared `app.*` type in the de
 
 **Reason:** the server's normalization ignores key order and any default written out or left out, so a declaration written untidily never causes a write, an audit entry or an event.
 
-**Tests:** `device/declare-replaces.test.ts › replaces a declared app type the instance holds in another definition, and writes none it holds as declared`, `device/declare-replaces-live.test.ts › replaces a type the app changed, and writes none the server already holds as declared, however the app wrote it`.
+**Tests:** `device/declare-replaces.test.ts › replaces a declared app type the instance holds in another definition, and writes none it holds as declared`, `device/declare-replaces-live.test.ts › replaces a type the app changed, and writes none the server already holds as declared, however the app wrote it`, `device/declare-replaces-live.test.ts › replaces nothing on a second hydration where a declaration names the creatable a read of its type answers`.
 
 ### `device/hydrate-declared-outside-app`
 

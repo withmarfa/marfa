@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use marfa_rules::schema::Obj;
 use serde_json::{Map, Value, json};
 
 use super::access::{Caller, Described, Level};
 use super::catalog::Catalog;
 use super::edge_types;
+use super::edges;
 use super::instance;
-use super::items::{self, is_hidden, reading};
+use super::items::{self, Reader, is_hidden, reading};
 use super::query::{self, Listed};
 use super::refusal::Result;
 use super::{App, access};
@@ -96,38 +98,43 @@ fn parent_of<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
         .filter(|parent| !parent.is_empty())
 }
 
-fn edge_types(
-    catalog: &Catalog,
-    caller: &Caller,
-    truncated: &mut Map<String, Value>,
-) -> Result<Vec<Value>> {
-    let held = edge_types::all(catalog)?;
-    let mut found: Vec<(&str, Option<String>, Level)> = held
+fn edge_types(read: &Reader<'_, '_>, truncated: &mut Map<String, Value>) -> Result<Vec<Value>> {
+    let held = edge_types::all(&read.catalog)?;
+    let mut found: Vec<(&str, &Obj, Level)> = held
         .iter()
         .filter_map(|edge| {
             let id = edge.get("id")?.as_str()?;
-            let level = caller.edge_level(id);
-            (level >= Level::Read).then(|| {
-                let text = edge.get("description").and_then(Value::as_str);
-                (
-                    id,
-                    text.filter(|text| !text.is_empty())
-                        .map(|text| clipped(DESCRIPTION, text)),
-                    level,
-                )
-            })
+            let level = read.caller.edge_level(id);
+            (level >= Level::Read).then_some((id, edge, level))
         })
         .collect();
     found.sort_by(|a, b| a.0.cmp(b.0));
-    Ok(capped(found, EDGE_TYPES, "edge_types", truncated)
+    let found = capped(found, EDGE_TYPES, "edge_types", truncated);
+    let ids: Vec<&str> = found.iter().map(|(id, ..)| *id).collect();
+    let counts = edges::counts(read, &ids)?;
+    Ok(found
         .into_iter()
-        .map(|(id, description, level)| {
+        .map(|(id, edge, level)| {
+            let text = |key: &str| {
+                edge.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+            };
             let mut entry = Map::new();
             entry.insert("id".into(), id.into());
-            if let Some(description) = description {
-                entry.insert("description".into(), description.into());
+            if let Some(reverse) = text("reverse_name") {
+                entry.insert("reverse_name".into(), reverse.into());
+            }
+            if let Some(description) = text("description") {
+                entry.insert(
+                    "description".into(),
+                    clipped(DESCRIPTION, description).into(),
+                );
             }
             entry.insert("access".into(), level.word().into());
+            if let Some(count) = counts.as_ref().and_then(|counts| counts.get(id)) {
+                entry.insert("count".into(), (*count).into());
+            }
             entry.into()
         })
         .collect())
@@ -204,7 +211,7 @@ pub async fn read(app: &App, caller: &Caller) -> Result<Value> {
             body.insert("total".into(), total.into());
         }
         if reads_any {
-            let edges = edge_types(catalog, &read.caller, &mut truncated)?;
+            let edges = edge_types(read, &mut truncated)?;
             if !edges.is_empty() {
                 body.insert("edge_types".into(), edges.into());
             }

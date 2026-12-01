@@ -668,6 +668,20 @@ When `GET /overview` is answered `200`, the server MUST list in `edge_types`, so
 
 **Tests:** `compliance/overview.test.ts › answers the instance, the key, and what it reads with counts, tags, edge types, views and folders`, `› holds each list to its cap, says what was cut and keeps the answer small`.
 
+### `instance/overview-edge-counts`
+
+When `GET /overview` or `marfa_overview` with no arguments lists an edge type, the server MUST give as its `count` the number `GET /edge-types?include=counts` gives the credential for it (`edges/types-counts`).
+
+**Tests:** `compliance/overview.test.ts › answers the instance, the key, and what it reads with counts, tags, edge types, views and folders`.
+
+### `instance/overview-edge-reverse`
+
+When `GET /overview` or `marfa_overview` with no arguments lists an edge type, the server MUST give `reverse_name` as that edge type's reverse name when it has one and omit it when it has none.
+
+**Reason:** a Markdown file names an edge at its to item by this name, as a frontmatter key, so a caller needs it beside the id. An edge write takes the id alone.
+
+**Tests:** `compliance/overview.test.ts › answers the instance, the key, and what it reads with counts, tags, edge types, views and folders`.
+
 ### `instance/overview-views-folders`
 
 When `GET /overview` is answered `200`, the server MUST list in `views` and in `folders` each view and folder the credential may read, as its `id` and `title`, sorted by title.

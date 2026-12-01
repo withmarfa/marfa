@@ -1043,15 +1043,16 @@ fn resume_point(
 }
 
 /// Whether `catalog` differs from the one the copy holds in anything a row's
-/// index reads, leaving the copy's. A catalog that differs in types' icons
-/// alone is adopted on the spot: the rows taken are indexed as the rest would
-/// be, so the walk resumes under it (`device/hydrate-icon-only-catalog`).
+/// index reads, leaving the copy's. A catalog that differs only in types' icons
+/// or in whether they are creatable is adopted on the spot: the rows taken are
+/// indexed as the rest would be, so the walk resumes under it
+/// (`device/hydrate-icon-only-catalog`).
 fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
     match store::replace_catalog(&tx, catalog)? {
         store::CatalogChange::Unchanged => Ok(false),
-        store::CatalogChange::IconsOnly => {
+        store::CatalogChange::UnindexedOnly => {
             tx.commit()?;
             Ok(false)
         }

@@ -27,8 +27,9 @@ pub enum CatalogChange {
     /// The same catalog; nothing was written.
     Unchanged,
     /// A server's catalog was held and the new one differs from it in nothing
-    /// but types' icons, which no index reads. The version moved.
-    IconsOnly,
+    /// but what no index reads: types' icons and whether they are creatable.
+    /// The version moved.
+    UnindexedOnly,
     /// Anything else, a first catalog and a copy's own replaced included. The
     /// version moved.
     Changed,
@@ -68,8 +69,8 @@ pub fn replace_catalog(
         reconcile_attachments(conn)?;
         crate::tables::reconcile_all(conn)?;
         Ok(
-            if types == CatalogChange::IconsOnly && !edge_types && !local {
-                CatalogChange::IconsOnly
+            if types == CatalogChange::UnindexedOnly && !edge_types && !local {
+                CatalogChange::UnindexedOnly
             } else {
                 CatalogChange::Changed
             },
@@ -130,6 +131,8 @@ fn local_catalog(conn: &Connection) -> Result<(Vec<WireType>, Vec<Value>), CoreE
         )?;
         // The server records an app's declaration as a registered type.
         if let Value::Object(row) = &mut declared {
+            // A copy's store may hold a declaration that names it.
+            row.remove("creatable");
             row.insert(
                 "provenance".into(),
                 serde_json::json!({ "origin": "registered", "plugin": null }),
@@ -252,8 +255,8 @@ pub fn catalog_version(conn: &Connection) -> Result<Option<u64>, CoreError> {
 /// Writes nothing where the catalog is unchanged: a follow fetches it on
 /// every stream it opens, and a reader would be told of a save each time.
 /// A change reindexes every held row, except one that touches only types'
-/// icons, which nothing indexed reads. `IconsOnly` is what the types alone
-/// did; `replace_catalog` says whether the rest of the catalog moved with
+/// icons and `creatable`, which nothing indexed reads. `UnindexedOnly` is what
+/// the types alone did; `replace_catalog` says whether the rest of the catalog moved with
 /// them. Outside tests, only `replace_catalog` calls it.
 pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogChange, CoreError> {
     let rows = type_rows_of(types);
@@ -261,7 +264,7 @@ pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogCha
     if held == rows {
         return Ok(CatalogChange::Unchanged);
     }
-    let icons_only = without_icons(&held) == without_icons(&rows);
+    let unindexed_only = indexed(&held) == indexed(&rows);
     conn.execute("DELETE FROM types", [])?;
     {
         let mut insert = conn.prepare(
@@ -272,21 +275,22 @@ pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogCha
             insert.execute(params![row.0, row.1, row.2, row.3, row.4, row.5])?;
         }
     }
-    if icons_only {
-        return Ok(CatalogChange::IconsOnly);
+    if unindexed_only {
+        return Ok(CatalogChange::UnindexedOnly);
     }
     reindex(conn)?;
     Ok(CatalogChange::Changed)
 }
 
-/// Each row with the icon its definition declares taken out, and an
-/// emptied `display_hints` with it, so two sets compare equal where they
-/// differ in icons alone.
-fn without_icons(rows: &[TypeRow]) -> Vec<TypeRow> {
+/// Each row with what no index reads taken out of its definition: the icon, an
+/// emptied `display_hints` with it, and `creatable`. Two sets compare equal
+/// where they differ in those alone.
+fn indexed(rows: &[TypeRow]) -> Vec<TypeRow> {
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
             if let Ok(Value::Object(mut json)) = serde_json::from_str::<Value>(&row.5) {
+                json.shift_remove("creatable");
                 if let Some(Value::Object(hints)) = json.get_mut("display_hints") {
                     hints.shift_remove("icon");
                     if hints.is_empty() {

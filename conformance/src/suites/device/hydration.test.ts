@@ -1510,6 +1510,27 @@ describe("an interrupted hydration", () => {
     expect(after.ok ? after.value.catalog_version : after).not.toBe(before);
   });
 
+  it("resumes under a catalog that differs only in whether a type is creatable, and holds the new answer", async () => {
+    let catalog = typeCatalog([
+      wireType("user.late", { parent: "core.note", creatable: true }),
+    ]);
+    const { device } = await interrupted("resume-creatable-only", {
+      catalog: () => catalog,
+    });
+    catalog = typeCatalog([
+      wireType("user.late", { parent: "core.note", creatable: false }),
+    ]);
+    const again = await device.hydrate(["core.note"], "library");
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect([again.value.resumed, again.value.restarted]).toEqual([
+      true,
+      undefined,
+    ]);
+    const held = await device.itemType("user.late");
+    expect(held.ok ? held.value.creatable : held).toBe(false);
+  });
+
   it("starts again from the first page when another instance answers", async () => {
     const replaced = "00000000-0000-7000-8000-0000000000ff";
     let instance = SCRIPTED_INSTANCE;

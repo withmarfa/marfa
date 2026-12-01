@@ -143,6 +143,9 @@ pub fn compact(schema: &Value) -> Value {
         }
     }
     out.insert("fields".into(), Value::Object(fields));
+    if schema.get("creatable") == Some(&Value::Bool(false)) {
+        out.insert("creatable".into(), false.into());
+    }
     if let Some(tables) = schema
         .get("tables")
         .and_then(Value::as_object)

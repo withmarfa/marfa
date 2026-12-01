@@ -133,6 +133,7 @@ describe("The type catalog a working copy holds", () => {
       feed_days: null,
       origin: "registered",
       plugin: null,
+      creatable: true,
     };
     const { fields, ...rest } = recipe;
     expect(
@@ -606,6 +607,46 @@ describe("The type catalog a working copy holds", () => {
           : { origin: "plugin", plugin: step.plugin },
       );
     }
+  });
+
+  it("answers whether a person can create each type from the copy alone, and moves the catalog version when a refresh changes it", async () => {
+    harness = await startHarness("catalog-creatable");
+    const { server, device } = harness;
+    let creatable = false;
+    // A catalog that says nothing, and hidden types a catalog calls creatable.
+    const { creatable: _silent, ...silent } = wireType("acme.silent");
+    const types = () =>
+      typeCatalog([
+        wireType("acme.fed", { creatable }),
+        silent,
+        wireType("system.odd", { creatable: true }),
+        wireType("app.odd.state", { creatable: true }),
+      ]);
+    scriptHydration(server, {
+      head: "1",
+      catalog: types(),
+      edgeTypes: () => edgeTypeCatalog([]),
+    });
+    server.copyAnswer("GET", "/types", () => types());
+    server.copyAnswer("GET", "/events", copyLiveReplay("1", []));
+    value(await device.hydrate(["core.note"], "library"), "the hydration");
+    const local = device.reopen({ url: undefined, key: undefined });
+    const read = async (id: string) =>
+      value(await local.itemType(id), id).creatable;
+    expect(await read("acme.fed")).toBe(false);
+    expect(await read("acme.silent")).toBe(true);
+    expect(await read("system.odd")).toBe(false);
+    expect(await read("app.odd.state")).toBe(false);
+
+    const held = value(await device.status(), "the state report");
+    creatable = true;
+    value(await device.catchUp(), "a catch-up against a changed catalog");
+    expect(
+      value(await device.status(), "the state report").catalog_version,
+    ).not.toBe(held.catalog_version);
+    expect(value(await device.itemType("acme.fed"), "acme.fed").creatable).toBe(
+      true,
+    );
   });
 
   it("keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog", async () => {

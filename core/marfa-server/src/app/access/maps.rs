@@ -73,19 +73,28 @@ impl Map {
     /// The exact entry, else the wildcard with the longest root, else `*`.
     /// `core.media.*` covers `core.media` itself.
     fn most_specific(&self, name: &str) -> Level {
+        self.by_name(name)
+            .or_else(|| self.exact("*"))
+            .unwrap_or(Level::None)
+    }
+
+    /// The level an entry naming `name` or one of its roots gives it, `*` aside.
+    fn by_name(&self, name: &str) -> Option<Level> {
         if let Some(level) = self.exact(name) {
-            return level;
+            return Some(level);
         }
         let mut root = name;
         loop {
             if let Some(level) = self.exact(&format!("{root}.*")) {
-                return level;
+                return Some(level);
             }
-            match root.rfind('.') {
-                Some(at) => root = &root[..at],
-                None => return self.exact("*").unwrap_or(Level::None),
-            }
+            root = &root[..root.rfind('.')?];
         }
+    }
+
+    /// Whether `write` on `name` comes from an entry other than a bare `*`.
+    pub fn writes_by_name(&self, name: &str) -> bool {
+        self.by_name(name) == Some(Level::Write)
     }
 
     /// Whether every type holds `at`, one registered later included.

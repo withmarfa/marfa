@@ -365,7 +365,7 @@ fn an_icon_only_catalog_change_reindexes_no_row() {
     emptied();
     assert_eq!(
         replace_catalog(&conn, &icon_only).unwrap(),
-        CatalogChange::IconsOnly
+        CatalogChange::UnindexedOnly
     );
     assert_eq!(indexed(), 0, "no row was reindexed");
     assert_ne!(catalog_version(&conn).unwrap(), version);
@@ -379,7 +379,7 @@ fn an_icon_only_catalog_change_reindexes_no_row() {
     cleared.types[0].display_hints.as_mut().unwrap().icon = None;
     assert_eq!(
         replace_catalog(&conn, &cleared).unwrap(),
-        CatalogChange::IconsOnly
+        CatalogChange::UnindexedOnly
     );
     assert_eq!(indexed(), 0, "removing the icon reindexed no row");
 
@@ -396,7 +396,7 @@ fn an_icon_only_catalog_change_reindexes_no_row() {
 /// resume and the reindex that decides whether to run read the same
 /// verdict, so they cannot disagree.
 #[test]
-fn a_replacement_says_whether_nothing_icons_only_or_more_changed() {
+fn a_replacement_says_whether_nothing_only_unindexed_members_or_more_changed() {
     let conn = conn();
     let original = WireCatalog {
         types: vec![wire_type("core.note", None, Some("title"))],
@@ -405,7 +405,7 @@ fn a_replacement_says_whether_nothing_icons_only_or_more_changed() {
     assert_eq!(
         replace_catalog(&conn, &original).unwrap(),
         CatalogChange::Changed,
-        "the first catalog held is a change, not icons only"
+        "the first catalog held is a change, whatever it differs in"
     );
     assert_eq!(
         replace_catalog(&conn, &original).unwrap(),
@@ -416,7 +416,22 @@ fn a_replacement_says_whether_nothing_icons_only_or_more_changed() {
     icon_only.types[0].display_hints.as_mut().unwrap().icon = Some("lucide:sticky-note".into());
     assert_eq!(
         replace_catalog(&conn, &icon_only).unwrap(),
-        CatalogChange::IconsOnly
+        CatalogChange::UnindexedOnly
+    );
+
+    let mut creatable = icon_only.clone();
+    creatable.types[0]
+        .rest
+        .insert("creatable".into(), json!(false));
+    assert_eq!(
+        replace_catalog(&conn, &creatable).unwrap(),
+        CatalogChange::UnindexedOnly
+    );
+    assert!(type_rows(&conn).unwrap()[0].1.contains("creatable"));
+    assert_eq!(
+        replace_catalog(&conn, &icon_only).unwrap(),
+        CatalogChange::UnindexedOnly,
+        "a catalog that stops saying so is the same kind of change"
     );
 
     let mut and_label = icon_only.clone();
@@ -448,6 +463,23 @@ fn a_replacement_says_whether_nothing_icons_only_or_more_changed() {
     assert_eq!(
         replace_catalog(&local, &shipped).unwrap(),
         CatalogChange::Changed
+    );
+}
+
+#[test]
+fn a_stored_declaration_that_names_creatable_does_not_decide_it() {
+    let local = crate::store::open_in_memory().unwrap();
+    declare_type(
+        &local,
+        "acme.stored",
+        r#"{"id":"acme.stored","fields":{},"creatable":false}"#,
+    )
+    .unwrap();
+    hold_local_catalog(&local).unwrap();
+    assert!(
+        crate::catalog::item_type(&local, "acme.stored")
+            .unwrap()
+            .creatable
     );
 }
 

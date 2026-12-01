@@ -2390,6 +2390,7 @@ describe("the scripted answers match the server's", () => {
           "row.display_hints.body_field",
           "row.provenance.origin",
           "row.provenance.created_by",
+          "row.creatable",
         ],
         // A type with no parent carries no `parent` at all. A scripted `null`
         // there is a shape the server never sends, and a device walking a
@@ -2421,6 +2422,7 @@ describe("the scripted answers match the server's", () => {
             "row.display_hints.title_field",
             "row.display_hints.body_field",
             "row.display_hints.name_from_body",
+            "row.creatable",
           ],
           shape: ["row.label", "row.fields"],
           // The deployment's field schema, not the protocol's, as for
@@ -2465,6 +2467,7 @@ describe("the scripted answers match the server's", () => {
           "row.display_hints.icon",
           "row.provenance.origin",
           "row.provenance.created_by",
+          "row.creatable",
         ],
         // `row.fields` by kind, so the two sides agree there is a field
         // schema and not on what is in it.
@@ -2517,6 +2520,7 @@ describe("the scripted answers match the server's", () => {
           "row.fields.thumbnail.type",
           "row.provenance.origin",
           "row.provenance.created_by.kind",
+          "row.creatable",
         ],
         shape: [
           "row.label",

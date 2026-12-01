@@ -138,6 +138,48 @@ it("replaces a type the app changed, and writes none the server already holds as
   expect(await written(changed)).toBe(1);
 });
 
+it("replaces nothing on a second hydration where a declaration names the creatable a read of its type answers", async () => {
+  const app = `${appName()}c`;
+  const written = `app.${app}.written`;
+  const plain = `app.${app}.plain`;
+  const audit = new MarfaClient({
+    baseUrl: apiUrl,
+    apiKey: await keyWith("creatable-audit", {
+      types: { "core.note": "read" },
+      permissions: ["audit.read"],
+    }),
+  });
+  await register(written, { title: { type: "string" } });
+  await register(plain, { title: { type: "string" } });
+  const key = await keyWith("creatable-app", {
+    types: { [`app.${app}.*`]: "write", "core.note": "read" },
+  });
+  const device = await joined(
+    [
+      {
+        id: written,
+        creatable: false,
+        fields: { title: { type: "string" } },
+      },
+      // The control: the same declaration without it.
+      { id: plain, fields: { title: { type: "string" } } },
+    ],
+    key,
+  );
+  for (const hydration of ["first", "second"]) {
+    const report = value(await device.hydrate(["core.note"], "library"));
+    expect(report.replaced_types, hydration).toEqual([]);
+    expect(report.unreplaced_types, hydration).toEqual([]);
+  }
+  for (const id of [written, plain]) {
+    const replaced = await audit.listAudit({
+      action: "type.replace",
+      resource_id: id,
+    });
+    expect(replaced.data.data, id).toEqual([]);
+  }
+});
+
 it("keeps what the server holds of a type it will not replace, says why, and finishes the hydration", async () => {
   const app = appName();
   const other = `${appName()}x`;

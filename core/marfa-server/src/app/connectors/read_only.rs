@@ -1,16 +1,34 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use arc_swap::ArcSwap;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::store;
-use crate::app::access::{Axis, Level};
-use crate::app::catalog::Snapshot;
+use crate::app::access::{Axis, Level, Map};
+use crate::app::catalog::{Catalog, Snapshot};
 use crate::app::clock::Stamp;
 use crate::app::keys;
 use crate::app::mapping;
 use crate::app::refusal::{Refusal, Result};
+
+const UNREAD_KEY: &str = "A connector's key has a stored value that does not read";
+
+static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Logs once per key, however often the registry is read again.
+fn report_unread(key_id: &str) {
+    let first = REPORTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key_id.to_string());
+    if first {
+        tracing::error!(
+            key_id,
+            "{UNREAD_KEY}, so it counts toward no type's creatable and reads of its sources' items are refused"
+        );
+    }
+}
 
 #[derive(Clone, Copy)]
 enum End {
@@ -24,10 +42,18 @@ struct Holding {
     declared: HashSet<String>,
 }
 
-/// The registrations that reach each source, as the database stood at `generation`.
+/// One registration, by the type map its key stores.
+struct Registration {
+    end: End,
+    map: Map,
+    declared: HashSet<String>,
+}
+
+/// The registrations, and those that reach each source, as the database stood at `generation`.
 pub struct Registry {
     generation: i64,
     holdings: HashMap<String, Vec<Holding>>,
+    registrations: Vec<Registration>,
 }
 
 impl Registry {
@@ -35,16 +61,19 @@ impl Registry {
         Registry {
             generation: -1,
             holdings: HashMap::new(),
+            registrations: Vec::new(),
         }
     }
 
     fn load(tx: &Transaction<'_>, generation: i64) -> Result<Registry> {
         let mut holdings: HashMap<String, Vec<Holding>> = HashMap::new();
+        let mut registrations = Vec::new();
         for (key_id, declared) in store::declared_by_keys(tx)? {
             let key = match keys::unrevoked_by_id(tx, &key_id) {
                 Ok(Some(key)) => key,
                 Ok(None) => continue,
                 Err(refused) if refused.unread => {
+                    report_unread(&key_id);
                     for source in keys::reach_of_unrevoked(tx, &key_id)? {
                         holdings.entry(source).or_default().push(Holding {
                             end: End::Unread,
@@ -65,14 +94,25 @@ impl Registry {
                 })
                 .cloned()
                 .collect();
+            let end = match key.expires_at.as_deref() {
+                None => End::Never,
+                Some(at) => match Stamp::parsed(at) {
+                    Some(at) => End::At(at.ms()),
+                    None => {
+                        report_unread(&key_id);
+                        End::Unread
+                    }
+                },
+            };
+            registrations.push(Registration {
+                end,
+                map: map.clone(),
+                declared: declared.iter().cloned().collect(),
+            });
             let declared: HashSet<String> = declared
                 .into_iter()
                 .filter(|name| Axis::Type.level(map, name) == Level::Write)
                 .collect();
-            let end = match key.expires_at.as_deref() {
-                None => End::Never,
-                Some(at) => Stamp::parsed(at).map_or(End::Unread, |at| End::At(at.ms())),
-            };
             holdings
                 .entry(key.source.clone())
                 .or_default()
@@ -93,6 +133,7 @@ impl Registry {
         Ok(Registry {
             generation,
             holdings,
+            registrations,
         })
     }
 }
@@ -114,6 +155,33 @@ pub struct ReadOnly {
 }
 
 impl ReadOnly {
+    /// A bare `*` names no type, so it carries none back; a key that does not read signs nothing in.
+    pub fn creatable(&self, type_id: &str) -> bool {
+        if marfa_rules::folder::is_hidden(type_id) {
+            return false;
+        }
+        if Catalog::ships(type_id) {
+            return true;
+        }
+        let mut held = false;
+        for registration in &self.registry.registrations {
+            let live = match registration.end {
+                End::Never => true,
+                End::At(until) => until > self.now,
+                End::Unread => false,
+            };
+            if !live || Axis::Type.level(&registration.map, type_id) != Level::Write {
+                continue;
+            }
+            if registration.declared.contains(type_id) {
+                held = true;
+            } else if registration.map.writes_by_name(type_id) {
+                return true;
+            }
+        }
+        !held
+    }
+
     /// Refuses only a source a key reaches whose stored row does not read.
     pub fn of(&self, source: &str, type_id: &str) -> Result<bool> {
         let Some(held) = self.registry.holdings.get(source) else {
@@ -188,6 +256,7 @@ mod tests {
             registry: Arc::new(Registry {
                 generation: 0,
                 holdings: HashMap::from([("rss".to_string(), holdings)]),
+                registrations: Vec::new(),
             }),
             now: NOW,
         }
@@ -214,6 +283,66 @@ mod tests {
         assert!(beside.of("rss", "rss.entry").unwrap());
         let alone = registry(&[(Some(lapsed), &["rss.entry"])]);
         assert!(!alone.of("rss", "rss.entry").unwrap());
+    }
+
+    #[test]
+    fn a_registration_whose_key_end_does_not_read_leaves_its_type_creatable() {
+        let writing = |end| {
+            let mut held = registry(&[]);
+            Arc::get_mut(&mut held.registry)
+                .unwrap()
+                .registrations
+                .push(Registration {
+                    end,
+                    map: Map::everything(),
+                    declared: HashSet::from(["rss.entry".to_string()]),
+                });
+            held
+        };
+        assert!(!writing(End::Never).creatable("rss.entry"));
+        assert!(writing(End::Unread).creatable("rss.entry"));
+    }
+
+    #[test]
+    fn a_key_row_that_does_not_read_is_reported_once_and_leaves_its_type_creatable() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO api_keys (id, hash, label, source, permissions, type_permissions, \
+             edge_permissions, extension_permissions, metadata_permissions, \
+             profile_permissions, created_at) VALUES ('damaged', 'h', 'feeds', 'feeds', '[]', \
+             '{\"user.entry\":\"write\"}', '{}', '{}', '{}', '{}', '2026-01-01T00:00:00.000Z');
+             INSERT INTO connectors (id, key_id, source, name, read_only_types, registered_at, \
+             updated_at) VALUES ('c', 'damaged', 'feeds', 'feeds', '[\"user.entry\"]', \
+             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');",
+        )
+        .unwrap();
+        let capture = crate::log::Capture::start();
+        let mut creatable = || {
+            let tx = db.transaction().unwrap();
+            ReadOnly {
+                registry: Arc::new(Registry::load(&tx, 1).unwrap()),
+                now: NOW,
+            }
+            .creatable("user.entry")
+        };
+        // Witness: the row reads, and its registration holds the type.
+        assert!(!creatable());
+        db.execute("UPDATE api_keys SET expires_at = 'soon'", [])
+            .unwrap();
+        let mut creatable = || {
+            let tx = db.transaction().unwrap();
+            ReadOnly {
+                registry: Arc::new(Registry::load(&tx, 2).unwrap()),
+                now: NOW,
+            }
+            .creatable("user.entry")
+        };
+        assert!(creatable());
+        assert!(creatable());
+        let log = capture.log();
+        assert_eq!(log.matches(UNREAD_KEY).count(), 1, "{log}");
+        assert!(log.contains("damaged"), "{log}");
     }
 
     #[test]

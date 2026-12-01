@@ -11,8 +11,8 @@ use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
 use super::{
-    chain_refusal, check_id, invalid_id, missing_field, presented, require_reach, revised,
-    revision_of, schema_refusal,
+    CREATABLE, chain_refusal, check_id, completed, invalid_id, missing_field, presented,
+    require_reach, revision_of, schema_refusal,
 };
 use crate::app::App;
 use crate::app::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
@@ -59,7 +59,8 @@ fn store(tx: &Transaction<'_>, id: &str, schema: &Obj, at: &str) -> Result<()> {
     catalog::raise(tx)
 }
 
-pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<Value> {
+pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value> {
+    body.remove(CREATABLE);
     let early = early_refusal(&body)
         .map_err(|error| Refusal::internal(&format!("the type grammar did not read: {error}")))?;
     if let Some(early) = early {
@@ -135,9 +136,10 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<Value> {
             items::drop_tombstones(unit.tx(), &id)?;
             items::reindex_changed(unit.tx(), &catalog.rules, &after.rules)?;
             unit.audit("type", &id, None)?;
-            Ok(revised(
+            Ok(completed(
                 presented(schema, after.provenance.get(&id), &after.types),
                 &after,
+                &unit.read_only()?,
                 &id,
             ))
         })
@@ -319,6 +321,7 @@ async fn replacing(
             };
             definition.remove("provenance");
             definition.remove("ancestor_guidance");
+            definition.remove(CREATABLE);
             definition.insert("id".into(), Value::String(id.clone()));
             let definition = Value::Object(definition);
             let judged = match stored {
@@ -377,7 +380,8 @@ async fn replacing(
                 .owned(&id)
                 .ok_or_else(|| Refusal::internal("a replaced type is not in its registry"))?;
             let held = after.provenance.get(&id);
-            Ok(revised(presented(shown, held, &after.types), &after, &id))
+            let shown = presented(shown, held, &after.types);
+            Ok(completed(shown, &after, &unit.read_only()?, &id))
         })
         .await?;
     app.publish_catalog().await;
@@ -708,9 +712,10 @@ async fn change_icon(
                 .map_err(|fault| chain_refusal(&fault))?
                 .ok_or_else(|| not_found(&id))?;
             let held = after.provenance.get(&id);
-            Ok(revised(
+            Ok(completed(
                 presented(resolved, held, &after.types),
                 &after,
+                &unit.read_only()?,
                 &id,
             ))
         })

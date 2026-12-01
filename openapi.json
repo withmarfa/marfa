@@ -106,6 +106,10 @@
           "flat": {
             "type": "boolean",
             "description": "`true` if the server refuses an edge of this type from an item whose type its `to_type_constraints` admit, so an item that an edge of the type can point to never points from one."
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many edges of the type you can read. Only with `include=counts`, only for an edge type you can read, and only if your type permissions or mapping reach a type."
           }
         },
         "required": [
@@ -4796,11 +4800,16 @@
               "revision": {
                 "type": "string",
                 "description": "The type's `revision`, as `GET /types/{id}` answers it. Left out when the type's parent chain does not resolve."
+              },
+              "creatable": {
+                "type": "boolean",
+                "description": "`true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write."
               }
             },
             "required": [
               "provenance",
-              "own_roles"
+              "own_roles",
+              "creatable"
             ]
           }
         ],
@@ -5186,12 +5195,17 @@
               "revision": {
                 "type": "string",
                 "description": "An opaque string for what is stored for the type: its definition, owner's icon, provenance, and its ancestors' definitions and icons. Send it as `revision` on `PUT` or `DELETE /types/{id}` to refuse a stale write."
+              },
+              "creatable": {
+                "type": "boolean",
+                "description": "`true` if a person can create items of the type: `false` for a `system.*` or `app.*` type, and for a type connectors hold read only. It says what to offer in a New menu: it restricts no write, and says nothing of what your permissions let you write."
               }
             },
             "required": [
               "plural",
               "provenance",
-              "revision"
+              "revision",
+              "creatable"
             ]
           }
         ],
@@ -5472,6 +5486,10 @@
             "type": "string",
             "description": "The type's identifier, such as `acme.deal` or `user.recipe`.",
             "example": "acme.deal"
+          },
+          "creatable": {
+            "type": "boolean",
+            "description": "Taken so you can send a type back as you read it. Marfa works `creatable` out itself and reads the definition as if you sent none."
           }
         },
         "required": [
@@ -5714,6 +5732,10 @@
           "revision": {
             "type": "string",
             "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Leave it out to replace whatever the type holds."
+          },
+          "creatable": {
+            "type": "boolean",
+            "description": "Taken so you can send a type back as you read it. Marfa works `creatable` out itself and stores nothing you send."
           }
         },
         "required": [
@@ -6382,7 +6404,8 @@
           "edge_types": [
             {
               "id": "references",
-              "access": "write"
+              "access": "write",
+              "count": 12
             }
           ],
           "tags": [
@@ -6456,6 +6479,11 @@
             "description": "The edge type's identifier.",
             "example": "parent-of"
           },
+          "reverse_name": {
+            "type": "string",
+            "description": "The name the edge goes by when read from its to end. Absent when it has none.",
+            "example": "child-of"
+          },
           "description": {
             "type": "string",
             "description": "What the edge type means, cut at 200 characters. Absent when it has none."
@@ -6469,11 +6497,16 @@
                 "description": "`write` where your edge permissions cover writing edges of the type, otherwise `read`. Creating an edge also needs write access to the type of the item it points from."
               }
             ]
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many edges of the type you can read."
           }
         },
         "required": [
           "id",
-          "access"
+          "access",
+          "count"
         ],
         "description": "An edge type your edge permissions cover, and at which level."
       },
@@ -45107,7 +45140,8 @@
                           "name": "CRM sync"
                         }
                       },
-                      "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e20"
+                      "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e20",
+                      "creatable": true
                     },
                     {
                       "id": "acme.deal",
@@ -45148,7 +45182,8 @@
                           "name": "CRM sync"
                         }
                       },
-                      "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e21"
+                      "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e21",
+                      "creatable": true
                     }
                   ],
                   "next_cursor": null
@@ -45412,7 +45447,8 @@
                       "name": "CRM sync"
                     }
                   },
-                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                  "creatable": true
                 }
               }
             },
@@ -45759,7 +45795,8 @@
                       "name": "CRM sync"
                     }
                   },
-                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                  "creatable": true
                 }
               }
             },
@@ -46071,7 +46108,8 @@
                       "name": "CRM sync"
                     }
                   },
-                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                  "creatable": true
                 }
               }
             },
@@ -47546,7 +47584,8 @@
                       "name": "CRM sync"
                     }
                   },
-                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                  "creatable": true
                 }
               }
             },
@@ -47900,7 +47939,8 @@
                       "name": "CRM sync"
                     }
                   },
-                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25"
+                  "revision": "9b4c0f6e2a7d51c83e0a64b1f5d29c7803ae6b4d1f92c5e07a38d6b0c14f7e25",
+                  "creatable": true
                 }
               }
             },
@@ -48614,7 +48654,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `include` names something other than `counts`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -48789,6 +48829,16 @@
           }
         },
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated extras. `counts` adds to each edge type you can read the `count` of its edges you can read."
+            },
+            "required": false,
+            "description": "Comma-separated extras. `counts` adds to each edge type you can read the `count` of its edges you can read.",
+            "name": "include",
+            "in": "query"
+          },
           {
             "name": "X-Marfa-Reach",
             "in": "header",
@@ -74584,7 +74634,7 @@
           "Instance"
         ],
         "summary": "Get an overview",
-        "description": "Returns what the instance holds that your credential can reach: types with item counts, edge types, top tags, views and folders, and what your credential may do. Every list is capped. Needs no type access.",
+        "description": "Returns what the instance holds that your credential can reach: types with item counts, edge types with edge counts, top tags, views and folders, and what your credential may do. Every list is capped. Needs no type access.",
         "security": [
           {
             "bearerAuth": []
@@ -74642,11 +74692,13 @@
                     {
                       "id": "about",
                       "description": "Says that an item is about another item, such as a note about a book.",
-                      "access": "write"
+                      "access": "write",
+                      "count": 3
                     },
                     {
                       "id": "acme.deal-contact",
-                      "access": "write"
+                      "access": "write",
+                      "count": 0
                     }
                   ],
                   "tags": [

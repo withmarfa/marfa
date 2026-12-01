@@ -24,7 +24,13 @@ interface Overview {
     count: number;
   }[];
   total?: number;
-  edge_types?: { id: string; description?: string; access: string }[];
+  edge_types?: {
+    id: string;
+    reverse_name?: string;
+    description?: string;
+    access: string;
+    count?: number;
+  }[];
   tags?: { tag: string; count: number }[];
   views?: { id: string; title: string }[];
   folders?: { id: string; title: string }[];
@@ -225,6 +231,14 @@ describe("GET /overview", () => {
       type: "user.overview_runtime",
       properties: { name: "x" },
     });
+    const ends = (await (
+      await send(server.workingKey, "GET", "/items?type=core.note")
+    ).json()) as { data: { id: string }[] };
+    await create("/edges", {
+      from_id: ends.data[0]?.id,
+      to_id: ends.data[1]?.id,
+      edge_type: "references",
+    });
 
     const answer = await overview(server.workingKey);
     await expectMatchesSchema("GET", "/overview", 200, answer);
@@ -267,7 +281,11 @@ describe("GET /overview", () => {
     expect(answer.edge_types?.length).toBeGreaterThan(0);
     for (const edgeType of answer.edge_types ?? []) {
       expect(edgeType.access).toBe("write");
+      expect(edgeType.count).toBe(edgeType.id === "references" ? 1 : 0);
     }
+    const named = (id: string) => answer.edge_types?.find((e) => e.id === id);
+    expect(named("parent-of")?.reverse_name).toBe("child-of");
+    expect(named("references")).not.toHaveProperty("reverse_name");
     expect(answer.edge_types?.map((e) => e.id)).toEqual(
       (answer.edge_types ?? []).map((e) => e.id).sort(),
     );
