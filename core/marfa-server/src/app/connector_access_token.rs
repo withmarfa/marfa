@@ -24,8 +24,8 @@ pub const REFRESH_FAILED: &str = "connector.token_refresh_failed";
 
 /// A held token is answered again only while it has more than this left.
 const REUSE_MARGIN_MS: i64 = 5 * 60 * 1000;
-/// A token the provider answers is shorter-lived than the answer promises, or longer than a day,
-/// when it lasts outside these bounds, in seconds.
+/// The `expires_in` a refresh answer may give, in seconds: no shorter than the answer promises, no
+/// longer than a day.
 const LIFE_SECONDS: std::ops::RangeInclusive<f64> = 300.0..=86_400.0;
 /// How long after a failed request the server does not ask the provider again.
 const BACKOFF_MS: i64 = 30 * 1000;

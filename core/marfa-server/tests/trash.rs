@@ -431,8 +431,7 @@ async fn comment_after_key_trash_and_purge(registered: bool) -> (String, bool) {
 }
 
 #[tokio::test]
-async fn a_key_holding_a_registration_made_before_the_change_leaves_the_owners_comment_where_it_is()
-{
+async fn a_key_no_host_minted_that_holds_a_registration_leaves_the_owners_comment_where_it_is() {
     // The witness: the same key without a registration carries the comment into the bin and
     // purges it with its item.
     let (trashed, kept) = comment_after_key_trash_and_purge(false).await;
