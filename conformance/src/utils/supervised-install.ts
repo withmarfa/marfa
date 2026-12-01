@@ -16,7 +16,6 @@ import { createServer as createSocket, type AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { MarfaClient } from "../client/api.js";
-import { requireBinary } from "../suites/cli/harness.js";
 import { controlRequest } from "./control-request.js";
 import { QUIET_SCHEDULE } from "./moved-clock.js";
 import { groupAlive, signalGroup, waitUntilGone } from "./server-process.js";
@@ -80,7 +79,7 @@ export interface Supervised {
    * Updates to the stand-in release through `POST /update`, and ends once the
    * running service has exited for the new release to start.
    */
-  swap(behavior: Behavior, options?: { checkEnded?: boolean }): Promise<void>;
+  swap(behavior: Behavior): Promise<void>;
   behave(behavior: Behavior): void;
   /**
    * Makes an item and answers a function that reads it, with a key of its own
@@ -116,10 +115,11 @@ export interface SupervisedOptions {
   umask?: string;
 }
 
-function serverBinary(): string {
-  const program = process.env.MARFA_SERVER_BIN;
+/** The build of this run that the environment variable `name` names. */
+function build(name: "MARFA_DEVICE_BIN" | "MARFA_SERVER_BIN"): string {
+  const program = process.env[name];
   if (program === undefined || program === "") {
-    throw new Error("MARFA_SERVER_BIN names no server");
+    throw new Error(`${name} names no program`);
   }
   const path = resolve(program);
   expect(statSync(path).isFile(), `${path} is not a file`).toBe(true);
@@ -301,8 +301,8 @@ async function github(root: string, newServer: string, newMarfa: string) {
 export async function supervised(
   options: SupervisedOptions = {},
 ): Promise<Supervised> {
-  const marfa = requireBinary();
-  const server = serverBinary();
+  const marfa = build("MARFA_DEVICE_BIN");
+  const server = build("MARFA_SERVER_BIN");
   // Under `/tmp`: the server binds its control socket inside the install
   // folder, at a path of at most 100 bytes.
   const root = tempFolder("m-sr-", { parent: "/tmp" });
@@ -557,7 +557,7 @@ esac
     digest,
     before,
     next: nextDigest,
-    async swap(behavior, { checkEnded = true } = {}) {
+    async swap(behavior) {
       behave(behavior);
       await setFault(`release-feed=${feed.latest}`);
       const checked = await client.runHousekeeping("release-check");
@@ -567,7 +567,6 @@ esac
       expect(read.data.latest?.release).toBe(NEW_RELEASE);
       const begun = await client.startUpdate();
       expect(begun.status, JSON.stringify(begun.error)).toBe(202);
-      if (!checkEnded) return;
       expect(await service.exited, service.said()).toBe(75);
       expect(digest(join(programs, "marfa-server"))).toBe(nextDigest.server);
       expect(digest(join(programs, ".marfa.next"))).toBe(nextDigest.marfa);
