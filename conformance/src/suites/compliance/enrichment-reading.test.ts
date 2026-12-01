@@ -44,6 +44,8 @@ function clients(): void {
 beforeAll(async () => {
   server = await bootFreshServer("enrichment-reading", {
     ...QUIET_SCHEDULE,
+    // A second store would keep the copy a test takes from the disk.
+    MARFA_OBJECT_STORE_BUCKET: "",
     MARFA_ENRICHMENT_ENABLED: "true",
     MARFA_ENRICHMENT_OCR_ENABLED: "true",
     MARFA_ENRICHMENT_MAX_ATTEMPTS: "2",
