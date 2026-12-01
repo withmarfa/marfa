@@ -506,6 +506,20 @@ If more items match a `marfa_find` call than it returns, then the server MUST an
 
 `marfa_get` keeps its answer short enough for a client to hand to the model whole, and says where to read what it left out.
 
+### `mcp/get-reading`
+
+When `marfa_get` reads a file item whose `reading` has a `state` other than `read`, the server MUST carry in the item the `reading` that `GET /items/{id}` with `include=reading` answers.
+
+**Reason:** an agent learns that a file's text is not there without asking for it.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
+### `mcp/get-reading-read`
+
+If a file item `marfa_get` reads has a `reading` with `state` `read`, then the server MUST NOT carry a `reading` in the item.
+
+**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
+
 ### `mcp/get-budget`
 
 When `marfa_get` answers, the server MUST keep the answer's text within 40,000 characters.
@@ -531,20 +545,6 @@ When `marfa_get` names one ID, a `field` and an `offset`, the server MUST answer
 If the items `marfa_get` reads do not fit within 40,000 characters with every field cut, then the server MUST leave out the last items and name them in `not_returned`.
 
 **Tests:** `compliance/mcp.test.ts › leaves out the items that do not fit and names them`.
-
-### `mcp/get-reading`
-
-When `marfa_get` reads a file item whose `reading` has a `state` other than `read`, the server MUST carry in the item the `reading` that `GET /items/{id}` with `include=reading` answers.
-
-**Reason:** an agent learns that a file's text is not there without asking for it.
-
-**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
-
-### `mcp/get-reading-read`
-
-If a file item `marfa_get` reads has a `reading` with `state` `read`, then the server MUST NOT carry a `reading` in the item.
-
-**Tests:** `compliance/enrichment-reading.test.ts › says a file is waiting, then read, and says nothing unless asked`.
 
 ## Saving edges with items
 
