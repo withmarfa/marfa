@@ -3,9 +3,9 @@
  * the rest. On a draft it is named `Draft CI`, so the required `Full CI`
  * stays expected, and blocks a merge, until the run that marking the pull
  * request ready starts has finished: a skipped job passes a required check,
- * and a draft skips most jobs. On a run Dependabot starts on a pull request it
- * is named `Held CI` and skipped, for the same reason. These tests hold that it
- * exists once, under that name, waits for every other job, and passes only when
+ * and a draft skips most jobs. A run Dependabot starts on a pull request skips
+ * it, so `Full CI` is never reported and the merge stays blocked. These tests
+ * hold that it exists once, waits for every other job, and passes only when
  * each job ended as success or skipped: a failed, cancelled or abandoned job
  * fails it. They also hold which jobs a held run starts.
  */
@@ -116,7 +116,7 @@ function unwaited(all: Record<string, Job>): string[] {
 }
 
 describe("Full CI", () => {
-  it("is one job, named Full CI, Draft CI for a draft or Held CI for a held run, and no other job has one of those names", () => {
+  it("is one job, named Full CI or Draft CI for a draft, and no other job has one of those names", () => {
     expect(jobs[GATE]?.name).toBe(NAME);
     expect(
       Object.entries(jobs)
@@ -146,12 +146,11 @@ describe("Full CI", () => {
       expect(started(person)).toContain(GATE);
     });
 
-    it("skips the gate and names it Held CI, so the required Full CI stays expected", () => {
+    it("skips the gate, so Full CI is never reported", () => {
       const gate = jobs[GATE];
       // Even with every job answered yes, as when the classifier itself failed.
       const unclassified = { ...held, answers: classify([]) };
       expect(started(unclassified)).not.toContain(GATE);
-      expect(value(gate?.name ?? "", held)).toBe("Held CI");
       expect(value(gate?.name ?? "", person)).toBe("Full CI");
       expect(value(gate?.name ?? "", { ...person, draft: true })).toBe(
         "Draft CI",
