@@ -182,6 +182,34 @@ export interface BindingDraft {
   properties?: Record<string, unknown>;
   tags?: string[];
   tier?: Tier;
+  source?: string;
+  sourceId?: string;
+  /** The items it points to, by edge type, made with it. */
+  edges?: Record<string, string[]>;
+}
+
+export interface BindingTrashTaken {
+  id: string;
+  type: string;
+  version: number;
+}
+
+export interface BindingTrashPreview {
+  items: Array<
+    BindingTrashTaken & {
+      takes: BindingTrashTaken[];
+      count: number;
+      truncated: boolean;
+    }
+  >;
+  count: number;
+  digest: string;
+}
+
+export interface BindingTrashReport {
+  settled: boolean;
+  /** Absent where `settled` is true. */
+  behind?: string;
 }
 
 export interface BindingDeviceOptions {
@@ -786,6 +814,36 @@ export class BindingDevice {
 
   release(id: string): Call<boolean> {
     return this.call("release", id);
+  }
+
+  previewTrash(ids: string[]): Call<BindingTrashPreview> {
+    return this.call("previewTrash", ids);
+  }
+
+  trashItems(preview: BindingTrashPreview): Call<BindingTrashReport> {
+    return this.call("trashItems", preview);
+  }
+
+  purgeItem(id: string): Call<null> {
+    return this.call("purgeItem", id);
+  }
+
+  /** A folder's settings change, which only the debug build offers. */
+  async changeFolder(
+    id: string,
+    changes: Record<string, unknown>,
+    version: number,
+  ): Promise<Outcome<null>> {
+    const reply = await this.request({
+      op: "change-folder",
+      handle: MAIN,
+      item: id,
+      changes,
+      version,
+    });
+    return reply.ok
+      ? { ok: true, value: null }
+      : { ok: false, refusal: refusalOf(reply.error) };
   }
 
   withdraw(id: string): Call<string[]> {

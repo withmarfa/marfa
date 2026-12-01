@@ -12,7 +12,7 @@ A call that sends the server an item ID, a file hash, an event cursor or a name 
 
 ## Trash several items at once
 
-An app that deletes a selection previews, then trashes, on `Core` (the Swift binding carries both as `preview_trash(ids)` and `trash_items(preview)`):
+An app that deletes a selection previews, then trashes, on `Core` (the Swift binding carries both as `preview_trash(ids)` and `trash_items(preview)`, and the Node module as `previewTrash(ids)` and `trashItems(preview)`, each answering a promise):
 
 - `preview_trash(ids)` takes 1 to 20 distinct ids (an id named twice counts once; none or more than 20 is refused `Validation` before anything is sent) and answers the server's preview: each item once with what its trash takes (`takes`, cut at 100 with `truncated` set), the `count` of every item the trash would take, and a `digest`. It needs the server, confirms the instance as a read does, and a reading handle may call it.
 - `trash_items(preview)` sends the preview's ids and digest in one request, never queued, so an offline app uses the single queued `delete_item` instead. It is refused `Invalid`, sending nothing, while a write waits for a named item or one listed in `takes` (for any item where a `takes` was truncated), a create that names such an item's `source_id` included, with the commands that clear each. A refusal from the server, `trash_plan_changed` for a digest that no longer matches included, comes back typed and changes nothing.
@@ -307,6 +307,7 @@ Every surface names a core error by `CoreError::code`: the `code` in the binary'
 
 ## The Node module
 
+- `previewTrash(ids)`, `trashItems(preview)` and `purgeItem(id, version?)` return promises and do what `preview_trash`, `trash_items` and `purge_item` do; `purgeItem` resolves with nothing. They behave as [Trash several items at once](#trash-several-items-at-once) says.
 - `withdraw(id)` returns `Promise<string[]>` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error. `discard(id)` returns `Promise<boolean>`. Await either call to read the result or catch an error. Both run off the JavaScript thread: `withdraw` reads rows from the server, and `discard` can wait for a running drain.
 - Build and test it as `core/AGENTS.md` says. `core/scripts/binding-proof.sh` drives the built module through an offline write and its verdict against a real server.
 

@@ -2,6 +2,7 @@
 
 pub mod filters;
 mod folders;
+mod removal;
 mod tables;
 mod views;
 
@@ -3730,6 +3731,23 @@ pub mod test_controls {
                 .probe_watch_reentry()
                 .map_err(|error| super::failure(env, error))?,
         })
+    }
+
+    /// A folder's settings change, which the module offers no other way, so
+    /// that a fixture can send one while a removal holds the folder.
+    #[napi(namespace = "testHooks")]
+    pub fn change_folder(
+        env: napi::Env,
+        core: &super::MarfaCore,
+        id: String,
+        changes: serde_json::Value,
+        version: i64,
+    ) -> napi::Result<()> {
+        let changes = changes.as_object().cloned().unwrap_or_default();
+        core.inner
+            .change_folder(&id, &changes, version, None)
+            .map(drop)
+            .map_err(|error| super::failure(env, error))
     }
 
     /// A wait the engine has asked the test clock for.

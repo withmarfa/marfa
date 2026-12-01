@@ -42,6 +42,8 @@
 //   { op: "remove-store-all", path }      removes the store, agreeing to lose
 //                                         every write it holds
 //   { op: "hook", name, point, arg? }      the debug build's testHooks
+//   { op: "change-folder", handle, item, changes, version }
+//                                         the debug build's folder change
 //   { op: "clock", name, arg? }           the debug build's testClock
 //   { op: "exit" }
 // A reply is { id, ok: true, value } or { id, ok: false, error }. A
@@ -241,6 +243,14 @@ async function handle(message) {
         return null;
       }
       return reentryProbe.answers();
+    case "change-folder":
+      debugOnly("testHooks").changeFolder(
+        core(message.handle),
+        message.item,
+        message.changes,
+        message.version,
+      );
+      return null;
     case "hook":
       return debugOnly("testHooks")[message.name](message.point, message.arg);
     case "clock":
