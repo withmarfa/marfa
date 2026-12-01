@@ -244,6 +244,7 @@ fn level_row(
         label: label.map(str::to_owned),
         description: None,
         covers: Vec::new(),
+        nothing_there: false,
         yes_or_no: false,
     }
 }

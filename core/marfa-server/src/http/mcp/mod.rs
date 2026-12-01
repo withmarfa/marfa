@@ -24,7 +24,7 @@ use crate::app::App;
 use crate::app::access::{Caller, unauthorized};
 use crate::app::auth::Visit;
 use crate::app::oauth::clients::page_approved;
-use crate::app::oauth::scope::Registries;
+use crate::app::oauth::scope::{Registries, ScopeSet};
 use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal};
 use results::{Outcome, Stop, call_result};
@@ -162,8 +162,9 @@ fn missing_scope(app: &App, stop: &Stop) -> Option<String> {
         }
     };
     Registries::of(&app.catalog_handle().load())
-        .allowed()
-        .contains(&scope)
+        .narrow(&ScopeSet::from_iter([scope.as_str()]))
+        .dropped
+        .is_empty()
         .then_some(scope)
 }
 

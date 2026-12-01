@@ -171,7 +171,9 @@ impl Numbering {
         if let Some(text) = words::description(row) {
             lines.push(text);
         }
-        if row.open_ended && row.types.is_empty() {
+        if row.nothing_there {
+            lines.push(words::NOTHING_THERE.to_string());
+        } else if row.open_ended && row.types.is_empty() {
             lines.push(words::reach_line(&row.covers));
         }
         let chosen = chosen_of(row, posted);

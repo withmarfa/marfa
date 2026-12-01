@@ -713,6 +713,7 @@ mod consent_pages {
             label: label.map(str::to_string),
             description: None,
             covers: Vec::new(),
+            nothing_there: false,
             yes_or_no: reach == Reach::Profile && levels.len() == 1,
         }
     }

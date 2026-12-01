@@ -674,13 +674,13 @@ describe("registering a type from /mcp/schema", () => {
     expect(await granted.text()).toContain("user.recipe");
   });
 
-  it("asks for the vendor's own namespace where a type sits under it, and for app.* where none does", async () => {
+  it("asks for the vendor's own namespace for a new type under it, whether or not one is registered there, and registers it once approved", async () => {
     const tag = letters();
     const vendor = `app.held${tag}`;
-    const wide = `${SCHEMA_APP} app.*:write`;
-    const app = await registerApp(server, wide);
+    const fresh = `app.fresh${tag}`;
+    const app = await registerApp(server, SCHEMA_APP);
     const claimed = await register(
-      await schemaToken(wide, app),
+      await schemaToken(`${SCHEMA_APP} ${vendor}.*:write`, app),
       `${vendor}.widget`,
     );
     expect(claimed.status).toBe(200);
@@ -694,9 +694,15 @@ describe("registering a type from /mcp/schema", () => {
     expect(await challenged(`${vendor}.gizmo`)).toContain(
       `scope="${vendor}.*:write"`,
     );
-    expect(await challenged(`app.fresh${tag}.gizmo`)).toContain(
-      'scope="app.*:write"',
+    expect(await challenged(`${fresh}.gizmo`)).toContain(
+      `scope="${fresh}.*:write"`,
     );
+    const granted = await register(
+      await schemaToken(`${SCHEMA_APP} ${fresh}.*:write`, app),
+      `${fresh}.gizmo`,
+    );
+    expect(granted.status).toBe(200);
+    expect(await granted.text()).not.toContain('"isError":true');
   });
 
   it("answers a name under a vendor held for the owner with the tool's error, not a challenge, whatever the scope", async () => {

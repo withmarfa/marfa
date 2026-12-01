@@ -12,7 +12,7 @@ use super::pkce;
 use super::redirect::{Destination, is_registered};
 use super::reprompt::{self, Prompt};
 use super::resource::{self, at_authorize};
-use super::scope::{Registries, ScopeSet, first_uncovered, narrow, needs_recent_sign_in};
+use super::scope::{Registries, ScopeSet, first_uncovered, needs_recent_sign_in};
 use super::signed_link::{self, Refused, Verified, has_repeat};
 use super::store::{self, Client, Code, Consent};
 use super::tokens::new_authorization_code;
@@ -553,7 +553,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
             store::note_offered(tx, &client.id, now)?;
             let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
             let registries = super::scope::Registries::of(&catalog);
-            let named = narrow(&linked.scope, &registries.allowed()).kept;
+            let named = registries.narrow(&linked.scope).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
             let request = Request {
@@ -623,7 +623,7 @@ pub async fn decide(
         }
         let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
         let registries = Registries::of(&catalog);
-        let named = narrow(&linked.scope, &registries.allowed()).kept;
+        let named = registries.narrow(&linked.scope).kept;
         let owner_id = user_of(unit)?;
         let held = store::held_scopes(unit.tx(), &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
@@ -653,7 +653,7 @@ pub async fn decide(
         if needs_recent_sign_in(&approved, &held) {
             unit.caller.require_recent(&unit.at)?;
         }
-        let lacking = ceiling_lacks(&client, &approved, &registries)?;
+        let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "authorize")?;
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, CONSENT_SOURCE)?;
         unit.audit_also(

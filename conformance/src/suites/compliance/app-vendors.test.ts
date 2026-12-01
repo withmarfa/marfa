@@ -395,6 +395,48 @@ describe("an app's own types", () => {
     });
     expect(write.status).toBe(403);
   });
+
+  it("gives an app holding only a vendor's write and metadata.types:write the vendor with its first type, and nothing before it", async () => {
+    const own = freshVendor();
+    const app = await signedIn(`metadata.types:write ${own}.*:write`);
+    expect(await holder(own)).toBeUndefined();
+
+    expect(await registerType(app.token, `${own}.setting`)).toBe(201);
+    expect(await holder(own)).toBe(app.app.clientId);
+    await createItem(app.token, `${own}.setting`, "kept");
+  });
+
+  it("refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither", async () => {
+    const theirs = freshVendor();
+    const mine = freshVendor();
+    const none = freshVendor();
+    const first = await signedIn(`metadata.types:write ${theirs}.*:write`);
+    expect(await registerType(first.token, `${theirs}.setting`)).toBe(201);
+    expect(await registerType(server.workingKey, `${mine}.setting`)).toBe(201);
+
+    const asking = await signedIn(
+      `metadata.types:write ${theirs}.*:write ${mine}.*:write ${none}.*:write`,
+    );
+    expect(await holder(theirs)).toBe(first.app.clientId);
+    expect(await holder(mine)).toBeNull();
+    expect(await holder(none)).toBeUndefined();
+
+    for (const refusedUnder of [theirs, mine]) {
+      const error = forbidden(
+        await answer(asking.token, "/types", {
+          method: "POST",
+          body: {
+            id: `${refusedUnder}.other`,
+            version: 1,
+            fields: { title: { type: "string" } },
+          },
+        }),
+      );
+      expect(error.details?.namespace).toBe(refusedUnder);
+    }
+    // The witness: the same token registers under a vendor no one holds.
+    expect(await registerType(asking.token, `${none}.setting`)).toBe(201);
+  });
 });
 
 describe("giving a vendor to another app", () => {

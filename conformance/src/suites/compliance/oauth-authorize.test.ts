@@ -800,12 +800,6 @@ describe("an app's own type namespace", () => {
     const scope = "app.nsone.*:write";
     const app = await registerApp(server, scope);
 
-    // The witness: a vendor namespace no type sits under is dropped.
-    const none = await consentScreen(
-      authorizeQuery(app.clientId, `${scope} app.nsnone.*:write`, pkce()),
-    );
-    expect(none.searchParams.get("scope")).toBe(scope);
-
     const proof = pkce();
     const consent = await consentScreen(
       authorizeQuery(app.clientId, scope, proof),
@@ -831,36 +825,100 @@ describe("an app's own type namespace", () => {
     expect(await createItem(access, "core.note")).toBe(403);
   });
 
-  it("is dropped from a request by an app registered for another vendor's namespace", async () => {
+  it("is offered and granted for another vendor's namespace to an app registered for none, or for another's", async () => {
     await registerType("app.nsthree.widget");
     await registerType("app.nsfour.widget");
-    const app = await registerApp(server, "app.nsthree.*:write");
+    for (const registered of [NOTES, "app.nsthree.*:write"]) {
+      const app = await registerApp(server, registered);
+      const scope = "app.nsfour.*:write";
+      const proof = pkce();
+      const consent = await consentScreen(
+        authorizeQuery(app.clientId, scope, proof),
+      );
+      expect(consent.searchParams.get("scope"), registered).toBe(scope);
+      const sent = await decide(server, origin, cookie, consent, true, [scope]);
+      const exchanged = await token(server, {
+        grant_type: "authorization_code",
+        code: sent?.searchParams.get("code") ?? "",
+        redirect_uri: CALLBACK,
+        code_verifier: proof.verifier,
+        client_id: app.clientId,
+      });
+      expect(exchanged.body.scope, JSON.stringify(exchanged.body)).toBe(scope);
+      const access = exchanged.body.access_token!;
+      expect(await createItem(access, "app.nsfour.widget")).toBe(201);
+      expect(await createItem(access, "app.nsthree.widget")).toBe(403);
+    }
+  });
+
+  it("is offered and granted for a vendor no type sits under, on both axes, says nothing is kept there, and publishes no such scope", async () => {
+    const scope = "app.nsempty.*:write edge.app.nsempty.*:read";
+    const app = await registerApp(server, NOTES);
+    const proof = pkce();
+    const consent = await consentScreen(
+      authorizeQuery(app.clientId, scope, proof),
+    );
+    expect(consent.searchParams.get("scope")).toBe(scope);
+    const text = visibleText(
+      await (await fetch(consent, { headers: { cookie } })).text(),
+    );
+    expect(text).toContain(
+      "Read and change what is later kept under app.nsempty, whoever keeps it",
+    );
+    expect(text).toContain(
+      "Read the links later kept under app.nsempty, whoever keeps them",
+    );
+    expect(text).toContain("Nothing is kept there yet");
+
+    const sent = await decide(
+      server,
+      origin,
+      cookie,
+      consent,
+      true,
+      scope.split(" "),
+    );
+    const exchanged = await token(server, {
+      grant_type: "authorization_code",
+      code: sent?.searchParams.get("code") ?? "",
+      redirect_uri: CALLBACK,
+      code_verifier: proof.verifier,
+      client_id: app.clientId,
+    });
+    expect(exchanged.body.scope, JSON.stringify(exchanged.body)).toBe(scope);
+
+    // A type registered there afterwards is within the grant.
+    await registerType("app.nsempty.widget");
+    expect(
+      await createItem(exchanged.body.access_token!, "app.nsempty.widget"),
+    ).toBe(201);
+
+    const published = (
+      (await (
+        await fetch(`${server.apiUrl}/.well-known/oauth-authorization-server`)
+      ).json()) as { scopes_supported: string[] }
+    ).scopes_supported;
+    expect(published).toContain("app.*:write");
+    expect(published.filter((one) => one.includes("app.ns"))).toEqual([]);
+  });
+
+  it("drops a vendor scope whose name is no app.<vendor> namespace", async () => {
+    const app = await registerApp(server, NOTES);
+    const malformed = [
+      "app.a.b.*:write",
+      "app.Upper.*:write",
+      "app..*:write",
+      "edge.app.a.b.*:write",
+      "edge.app.Upper.*:write",
+    ];
     const consent = await consentScreen(
       authorizeQuery(
         app.clientId,
-        "app.nsthree.*:write app.nsfour.*:write",
+        [NOTES, "app.fine.*:write", ...malformed].join(" "),
         pkce(),
       ),
     );
-    expect(consent.searchParams.get("scope")).toBe("app.nsthree.*:write");
-  });
-
-  it("is dropped from a request by an app registered for no app namespace", async () => {
-    await registerType("app.nsfive.widget");
-    const app = await registerApp(server, NOTES);
-
-    // The witness: the same request from an app registered for the namespace
-    // keeps it.
-    const covered = await registerApp(server, "app.nsfive.*:write");
-    const kept = await consentScreen(
-      authorizeQuery(covered.clientId, "app.nsfive.*:write", pkce()),
-    );
-    expect(kept.searchParams.get("scope")).toBe("app.nsfive.*:write");
-
-    const consent = await consentScreen(
-      authorizeQuery(app.clientId, `${NOTES} app.nsfive.*:write`, pkce()),
-    );
-    expect(consent.searchParams.get("scope")).toBe(NOTES);
+    expect(consent.searchParams.get("scope")).toBe(`${NOTES} app.fine.*:write`);
   });
 
   it("titles the rows for every app's data and for one vendor's data on the consent screen", async () => {
@@ -928,7 +986,7 @@ describe("an app's own type namespace", () => {
     expect(published).not.toContain("edge.common.*:read");
   });
 
-  it("is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover", async () => {
+  it("is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor", async () => {
     await registerType("app.nsdevice.widget");
     await registerType("app.nsdeviceother.widget");
     const app = await registerApp(server, "app.nsdevice.*:write", {
@@ -944,19 +1002,25 @@ describe("an app's own type namespace", () => {
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ client_id: app.clientId, scope }),
       });
-    const issued = await ask("app.nsdevice.*:write");
-    expect(issued.status, await issued.clone().text()).toBe(200);
-    await issued.body?.cancel();
-    const refused = await ask("app.nsnodevice.*:write");
-    expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { error: string }).error).toBe(
-      "invalid_scope",
-    );
-    const uncovered = await ask("app.nsdeviceother.*:write");
-    expect(uncovered.status).toBe(400);
-    expect(((await uncovered.json()) as { error: string }).error).toBe(
-      "invalid_scope",
-    );
+    for (const scope of [
+      "app.nsdevice.*:write",
+      "app.nsdeviceother.*:write",
+      "app.nsnodevice.*:write",
+      "edge.app.nsnodevice.*:read",
+    ]) {
+      const issued = await ask(scope);
+      expect(issued.status, `${scope}: ${await issued.clone().text()}`).toBe(
+        200,
+      );
+      await issued.body?.cancel();
+    }
+    for (const scope of ["app.a.b.*:write", "app.Upper.*:write"]) {
+      const refused = await ask(scope);
+      expect(refused.status, scope).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe(
+        "invalid_scope",
+      );
+    }
   });
 });
 

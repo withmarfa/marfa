@@ -62,6 +62,8 @@ pub struct LevelRow {
     pub label: Option<String>,
     pub description: Option<String>,
     pub covers: Vec<String>,
+    /// A vendor's wildcard with nothing registered under it, which no wording may call an app's.
+    pub nothing_there: bool,
     /// Its choices read Allow and Don't Allow rather than levels.
     pub yes_or_no: bool,
 }
@@ -313,6 +315,7 @@ fn row_for(ask: &Ask, held: &ScopeSet) -> Option<LevelRow> {
         label: None,
         description: None,
         covers: Vec::new(),
+        nothing_there: false,
         yes_or_no: ask.reach == Reach::Profile && top == Level::Read,
     })
 }
@@ -448,12 +451,14 @@ impl Offer {
         fn fill(
             row: &mut LevelRow,
             catalog: &Catalog,
+            registries: &Registries,
             choosable: &[&str],
             label_of: &dyn Fn(&str) -> Option<String>,
         ) {
             let (label, description) = registry_label(catalog, row.reach, &row.pattern);
             row.label = label;
             row.description = description;
+            row.nothing_there = registries.nothing_under_vendor(&row.pattern);
             if row.reach == Reach::Type
                 && row.pattern != "*"
                 && let Some(root) = row.pattern.strip_suffix(".*")
@@ -466,7 +471,7 @@ impl Offer {
                     .collect();
             }
             for one in &mut row.types {
-                fill(one, catalog, choosable, label_of);
+                fill(one, catalog, registries, choosable, label_of);
             }
             // Shipped types first, then the rest, each by name.
             row.types.sort_by_cached_key(|one| {
@@ -478,7 +483,7 @@ impl Offer {
             });
         }
         for row in self.data.iter_mut().chain(self.profile.iter_mut()) {
-            fill(row, catalog, &choosable, &label_of);
+            fill(row, catalog, &registries, &choosable, &label_of);
         }
         for one in &mut self.held {
             one.label = registry_label(catalog, one.reach, &one.pattern).0;
@@ -700,7 +705,7 @@ fn in_request_order(scopes: &ScopeSet, named: &ScopeSet, offered: &[&str]) -> Sc
 mod tests {
     use super::super::client::{GrantType, Registration, ResponseType};
     use super::super::redirect::AppKind;
-    use super::super::scope::{Narrowed, Registries, combined, first_uncovered, narrow};
+    use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
     use super::*;
 
     const CHOOSABLE: [&str; 3] = ["core.bookmark", "core.note", "user.recipe"];
@@ -1543,7 +1548,7 @@ mod tests {
     #[test]
     fn a_system_type_a_request_narrowed_away_does_not_pass_as_a_choice() {
         let registries = Registries::new(CHOOSABLE.into_iter().chain(["system.key"]), []);
-        let Narrowed { kept, .. } = narrow(&set("*:read system.*:read"), &registries.allowed());
+        let Narrowed { kept, .. } = registries.narrow(&set("*:read system.*:read"));
         assert!(!kept.contains("system.*:read"));
         let choosable = registries.choosable_types();
         let request = Request {
@@ -1620,7 +1625,7 @@ mod tests {
     #[test]
     fn the_narrowed_request_decides_what_a_page_can_show_of_a_dropped_scope() {
         let registries = Registries::new(CHOOSABLE, []);
-        let kept = narrow(&set("core.note:read notes"), &registries.allowed()).kept;
+        let kept = registries.narrow(&set("core.note:read notes")).kept;
         let shown = format!(
             "{:?}",
             build(
