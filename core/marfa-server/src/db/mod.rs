@@ -209,7 +209,20 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.write_within(self.budget, None, write, job).await
+        self.write_within(self.budget, None, write, None, job).await
+    }
+
+    /// As `write`, answering too whether it moved [`Db::commits`], as a commit that fails also does.
+    pub async fn write_counted<T, F>(&self, write: Write, job: F) -> (Result<T>, bool)
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        let counted = Arc::new(AtomicBool::new(false));
+        let answer = self
+            .write_within(self.budget, None, write, Some(counted.clone()), job)
+            .await;
+        (answer, counted.load(Ordering::SeqCst))
     }
 
     /// As `write`, for bookkeeping no request should wait on: a busy writer costs the write.
@@ -218,7 +231,8 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.write_within(self.budget.min(BRIEF_WAIT), Some(BRIEF_WAIT), write, job)
+        let budget = self.budget.min(BRIEF_WAIT);
+        self.write_within(budget, Some(BRIEF_WAIT), write, None, job)
             .await
     }
 
@@ -227,6 +241,7 @@ impl Db {
         budget: Duration,
         cap: Option<Duration>,
         write: Write,
+        counted: Option<Arc<AtomicBool>>,
         job: F,
     ) -> Result<T>
     where
@@ -265,7 +280,7 @@ impl Db {
             Ok(done)
         };
         self.writer
-            .submit(write, budget, cap, held, job)
+            .submit(write, budget, cap, held, counted, job)
             .await
             .map_err(|turned| match turned {
                 writer::Turned::Held(refusal) => refusal,

@@ -119,6 +119,7 @@ fn webhook_doors(app: Arc<App>) -> Routes {
                 .patch(webhooks::update)
                 .delete(webhooks::delete),
         )
+        .route("/webhooks/{id}/secret", post(webhooks::replace_secret))
         .route("/webhooks/{id}/deliveries", get(webhooks::deliveries))
         .route(
             "/webhooks/{id}/deliveries/{delivery_id}/redeliver",

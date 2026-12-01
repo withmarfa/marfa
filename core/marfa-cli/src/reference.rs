@@ -182,6 +182,7 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
             "webhooks list",
             "webhooks get",
             "webhooks update",
+            "webhooks replace-secret",
             "webhooks delete",
             "webhooks deliveries",
             "webhooks redeliver",

@@ -1910,6 +1910,16 @@ export class MarfaClient {
     });
   }
 
+  async replaceWebhookSecret(
+    id: string,
+    body: { secret?: string; version?: number } = {},
+  ): Promise<ApiResponse<Webhook>> {
+    return this.request<Webhook>(`/webhooks/${id}/secret`, {
+      method: "POST",
+      body,
+    });
+  }
+
   async listWebhookDeliveries(
     id: string,
     page: { limit?: number; cursor?: string } = {},

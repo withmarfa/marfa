@@ -1930,6 +1930,42 @@ describe("marfa_manage_webhook", () => {
     expect(deleted.deleted).toBe(id);
     expect(await hookIds()).not.toContain(id);
   });
+
+  it("replaces a webhook's secret in one call, answering the new one", async () => {
+    const id = await made("replaced");
+    const replace = async (more: Record<string, unknown> = {}) =>
+      callTool(admin, "marfa_manage_webhook", {
+        action: "replace_secret",
+        id,
+        ...more,
+      });
+    const first = toolResult(await replace()).webhook as {
+      id: string;
+      secret: string;
+      version: number;
+    };
+    expect(first).toMatchObject({ id, version: 2 });
+    expect(first.secret).toMatch(/^[0-9a-f]{64}$/);
+
+    for (const more of [
+      { url: "https://example.com/elsewhere" },
+      { events: ["item.updated"] },
+      { type_filter: null },
+      { active: false },
+      { confirm: "token" },
+    ]) {
+      const refused = await replace(more);
+      expect(toolError(refused).code, JSON.stringify(more)).toBe(
+        "validation_error",
+      );
+    }
+    const second = toolResult(await replace()).webhook as {
+      secret: string;
+      version: number;
+    };
+    expect(second.version, "nothing refused had changed it").toBe(3);
+    expect(second.secret).not.toBe(first.secret);
+  });
 });
 
 describe("marfa_move_items", () => {

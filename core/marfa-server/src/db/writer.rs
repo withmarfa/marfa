@@ -161,9 +161,19 @@ fn commit_refused(error: rusqlite::Error) -> Refusal {
     }
 }
 
+/// Where one write's commit is counted.
+struct Count {
+    all: watch::Sender<u64>,
+    /// Raised where the submitter asks whether its own write was counted.
+    own: Option<Arc<AtomicBool>>,
+}
+
 /// A failed commit may have landed, so readers must check the log.
-fn settle(committed: rusqlite::Result<()>, commits: &watch::Sender<u64>) -> Result<()> {
-    commits.send_modify(|count| *count += 1);
+fn settle(committed: rusqlite::Result<()>, count: &Count) -> Result<()> {
+    if let Some(own) = &count.own {
+        own.store(true, Ordering::SeqCst);
+    }
+    count.all.send_modify(|all| *all += 1);
     committed.map_err(commit_refused)
 }
 
@@ -172,7 +182,7 @@ fn finish<T>(
     value: T,
     write: Write,
     faults: &Faults,
-    commits: &watch::Sender<u64>,
+    count: &Count,
 ) -> Result<T> {
     let action = write.action;
     if action.is_some() {
@@ -186,7 +196,7 @@ fn finish<T>(
             return Err(commit_refused(sqlite_failure(ffi::SQLITE_FULL)));
         }
     }
-    settle(tx.commit(), commits)?;
+    settle(tx.commit(), count)?;
     if action.is_some() && faults.fail(FAIL_COMMIT_ACK, action) {
         tracing::error!(sqlite_code = "SQLITE_IOERR", "Database operation failed");
     }
@@ -201,7 +211,7 @@ fn run_transaction<T>(
     write: Write,
     deadline: Instant,
     faults: &Faults,
-    commits: &watch::Sender<u64>,
+    count: &Count,
     unsynced: &Unsynced,
     job: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
@@ -209,7 +219,7 @@ fn run_transaction<T>(
     unsynced.set(conn, write)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     match catch_unwind(AssertUnwindSafe(|| job(&tx))) {
-        Ok(Ok(value)) => finish(tx, value, write, faults, commits),
+        Ok(Ok(value)) => finish(tx, value, write, faults, count),
         Ok(Err(refusal)) => Err(refusal),
         Err(_) => Err(Refusal::panicked("a write job panicked")),
     }
@@ -299,6 +309,7 @@ impl Writer {
         budget: Duration,
         cap: Option<Duration>,
         hold: Option<&Hold>,
+        counted: Option<Arc<AtomicBool>>,
         job: F,
     ) -> std::result::Result<T, Turned>
     where
@@ -311,7 +322,10 @@ impl Writer {
         let ticket = Arc::new(AtomicU8::new(QUEUED));
         let (answer, mut answered) = oneshot::channel();
         let faults = self.faults.clone();
-        let commits = self.commits.clone();
+        let count = Count {
+            all: self.commits.clone(),
+            own: counted,
+        };
         let unsynced = self.unsynced.clone();
         let claim = ticket.clone();
         let reserve = self.queue.reserve();
@@ -335,7 +349,7 @@ impl Writer {
                     .is_ok()
                 {
                     let _ = answer.send(run_transaction(
-                        conn, write, deadline, &faults, &commits, &unsynced, job,
+                        conn, write, deadline, &faults, &count, &unsynced, job,
                     ));
                 }
             });

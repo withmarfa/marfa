@@ -84,6 +84,20 @@ const OPERATIONS: Record<string, () => Promise<Setup>> = {
     body: { url: receiver.url, events: ["item.created"] },
     seen: async () => (await client.listWebhooks()).data,
   }),
+  "POST /webhooks/{id}/secret": async () => {
+    const created = await client.createWebhook({
+      url: receiver.url,
+      events: ["item.created"],
+    });
+    expect(created.status).toBe(201);
+    trackWebhook(ctx, created.data.id, client);
+    return {
+      method: "POST",
+      path: `/webhooks/${created.data.id}/secret`,
+      body: {},
+      seen: async () => (await client.getWebhook(created.data.id)).data,
+    };
+  },
   "PATCH /webhooks/{id}": async () => {
     const created = await client.createWebhook({
       url: receiver.url,

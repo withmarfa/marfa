@@ -189,7 +189,9 @@ impl Instance {
         let app = App::start(Settings::read(environment).unwrap())
             .await
             .unwrap();
-        let guard = app.telemetry.start(&app.instance_id, &app.settings);
+        let guard = app
+            .telemetry
+            .start(&app.instance_id, &app.settings, app.faults.clone());
         let control = control(app.clone());
         let (_, minted) = send(
             &control,

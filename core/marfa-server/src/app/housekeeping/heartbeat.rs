@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use super::super::App;
 use super::super::refusal::{Refusal, Result};
 use super::{Report, Run};
+use crate::app::faults::Faults;
 use crate::app::outbound;
 use crate::settings::registry::{ALLOW_PRIVATE_ADDRESSES, HEARTBEAT_ENABLED, HEARTBEAT_URL};
 
@@ -19,8 +20,8 @@ pub fn configured(app: &App) -> bool {
     app.settings.live().get(HEARTBEAT_URL).is_some()
 }
 
-fn request(url: &str, private_allowed: bool) -> Option<u16> {
-    outbound::notice_agent(url, TIMEOUT, TIMEOUT, private_allowed)?
+fn request(faults: &Faults, url: &str, private_allowed: bool) -> Option<u16> {
+    outbound::notice_agent(faults, url, TIMEOUT, TIMEOUT, private_allowed)?
         .get(url)
         .call()
         .ok()
@@ -37,10 +38,11 @@ pub async fn beat(app: Arc<App>, run: Run) -> Result<Report> {
         return Ok(Report::done(json!({ "skipped": true })));
     };
     let (answer, answered) = oneshot::channel();
+    let faults = app.faults.clone();
     std::thread::Builder::new()
         .name("marfa-heartbeat".to_string())
         .spawn(move || {
-            let _ = answer.send(request(&url, private_allowed));
+            let _ = answer.send(request(&faults, &url, private_allowed));
         })
         .map_err(|_| Refusal::internal("the heartbeat's thread did not start"))?;
     let status = tokio::select! {
@@ -59,6 +61,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::request;
+    use crate::app::faults::Faults;
 
     fn listen(counted: Arc<AtomicUsize>) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -82,16 +85,28 @@ mod tests {
         let receiver = listen(received.clone());
 
         assert_eq!(
-            request(&format!("http://127.0.0.1:{receiver}/"), false),
+            request(
+                &Faults::default(),
+                &format!("http://127.0.0.1:{receiver}/"),
+                false
+            ),
             None
         );
         assert_eq!(
-            request(&format!("http://localhost:{receiver}/"), false),
+            request(
+                &Faults::default(),
+                &format!("http://localhost:{receiver}/"),
+                false
+            ),
             None
         );
         assert_eq!(received.load(Ordering::SeqCst), 0);
         assert_eq!(
-            request(&format!("http://localhost:{receiver}/"), true),
+            request(
+                &Faults::default(),
+                &format!("http://localhost:{receiver}/"),
+                true
+            ),
             Some(200)
         );
         assert_eq!(received.load(Ordering::SeqCst), 1);
@@ -114,14 +129,18 @@ mod tests {
         }
 
         assert_eq!(
-            request(&format!("http://127.0.0.1:{receiver}/"), true),
+            request(
+                &Faults::default(),
+                &format!("http://127.0.0.1:{receiver}/"),
+                true
+            ),
             Some(200)
         );
         assert_eq!(received.load(Ordering::SeqCst), 1);
         assert_eq!(through_proxy.load(Ordering::SeqCst), 0);
 
         // This proxy only counts what it is asked, so it gives no answer to pass on.
-        let _ = request("http://heartbeat.example.test/", true);
+        let _ = request(&Faults::default(), "http://heartbeat.example.test/", true);
         assert_eq!(through_proxy.load(Ordering::SeqCst), 1);
         assert_eq!(received.load(Ordering::SeqCst), 1);
     }

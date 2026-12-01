@@ -472,7 +472,7 @@ When the CLI sends a call other than a mint, `status` or `whoami`, the CLI MUST 
 
 ### `cli/command-mint-root-first`
 
-When the CLI sends a write whose answer is the only copy of what it mints, `keys create` or `webhooks create`, the CLI MUST first read the server's root.
+When the CLI sends a write whose answer is the only copy of what it mints, `keys create`, `webhooks create` or `webhooks replace-secret`, the CLI MUST first read the server's root.
 
 **Reason:** a mint refused for its contract has already minted a key or a secret nobody can read.
 
@@ -663,6 +663,12 @@ When `keys create` is given `--all-access`, the CLI MUST send every one of the f
 If `keys create` is given `--all-access` with a permission, a map entry, or `--no-permissions`, then the CLI MUST exit 2 with `usage` and send no request.
 
 **Tests:** `cli/owner-commands.test.ts › refuses a mint through the private socket that names no access, and mints every permission and map for --all-access`.
+
+### `cli/webhook-replace-secret-request`
+
+When `webhooks replace-secret <id>` runs, the CLI MUST send one `POST /webhooks/{id}/secret` whose body holds the `--secret` value as `secret` where one is given and is empty otherwise, the identifier encoded as a path segment of its own.
+
+**Tests:** `device/contract.test.ts › replaces a webhook's secret with an encoded id, naming a secret only when given one`.
 
 ### `cli/redeliver-request`
 

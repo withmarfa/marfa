@@ -9,6 +9,7 @@ pub use slots::{Asker, deliveries_released, delivery_share_is_free};
 use slots::{BOUND, Lane};
 
 use std::future::Future;
+use std::io;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -31,7 +32,7 @@ use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::NextTimeout;
 use url::{Host, Url};
 
-use super::faults::Faults;
+use super::faults::{Faults, Resolved};
 
 /// A timed-out lookup keeps its slot until the thread returns.
 async fn resolve_with<T: Send + 'static>(
@@ -98,82 +99,100 @@ pub struct Outgoing<'a> {
     pub body: String,
 }
 
-enum Lookup {
-    Found(Vec<Target>),
-    Unresolved,
-    NoSlot,
+/// Why a lookup gave no address a request may go to.
+#[derive(Debug)]
+enum Unanswered {
+    Failed(io::Error),
+    /// The name answered no address.
+    Empty,
+    NotPublic,
 }
 
-/// The resolver fault counts and scripts lookups here.
-async fn look_up(faults: &Faults, host: &str, port: u16, asker: Asker<'_>) -> Lookup {
-    if let Some(scripted) = faults.resolve(host) {
-        return Lookup::Found(
-            scripted
-                .judged
-                .into_iter()
-                .zip(scripted.reached)
-                .map(|(checked, connected)| Target { checked, connected })
-                .collect(),
-        );
+/// One lookup of one host, holding what the resolver fault said of it when it was asked.
+struct Lookup {
+    name: String,
+    port: u16,
+    /// The addresses, where the host is one or the fault scripts them.
+    known: Option<Vec<Target>>,
+    stall: Option<Duration>,
+}
+
+impl Lookup {
+    fn of(faults: &Faults, host: Host<&str>, port: u16) -> Lookup {
+        let (name, known) = match host {
+            Host::Ipv4(ip) => (String::new(), Some(vec![literal(IpAddr::V4(ip))])),
+            Host::Ipv6(ip) => (String::new(), Some(vec![literal(IpAddr::V6(ip))])),
+            Host::Domain(name) => (name.to_string(), faults.resolve(name).map(scripted)),
+        };
+        let stall = known.is_none().then(|| faults.stall(&name)).flatten();
+        Lookup {
+            name,
+            port,
+            known,
+            stall,
+        }
     }
-    let stall = faults.stall(host);
-    let name = host.to_string();
-    let looked = resolve_with(
-        asker.lane(),
-        asker.maker(),
-        move || {
-            if let Some(stall) = stall {
-                std::thread::sleep(stall);
+
+    /// Unless `private_allowed`, one address that is not public refuses them all. It may block.
+    fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
+        let targets = match self.known {
+            Some(known) => known,
+            None => {
+                if let Some(stall) = self.stall {
+                    std::thread::sleep(stall);
+                }
+                (self.name.as_str(), self.port)
+                    .to_socket_addrs()
+                    .map_err(Unanswered::Failed)?
+                    .map(|found| literal(found.ip()))
+                    .collect()
             }
-            (name.as_str(), port)
-                .to_socket_addrs()
-                .map(Iterator::collect::<Vec<_>>)
-        },
-        BOUND,
-    )
-    .await;
-    let found = match looked {
-        Looked::Done(Ok(found)) => found,
-        Looked::Done(Err(_)) | Looked::Unfinished => return Lookup::Unresolved,
-        Looked::NoSlot => return Lookup::NoSlot,
-    };
-    let targets: Vec<Target> = found
-        .into_iter()
-        .map(|socket| Target {
-            checked: socket.ip(),
-            connected: socket.ip(),
-        })
-        .collect();
-    if targets.is_empty() {
-        Lookup::Unresolved
-    } else {
-        Lookup::Found(targets)
+        };
+        if targets.is_empty() {
+            return Err(Unanswered::Empty);
+        }
+        if !private_allowed
+            && targets
+                .iter()
+                .any(|target| !address::is_public(target.checked))
+        {
+            return Err(Unanswered::NotPublic);
+        }
+        Ok(targets)
     }
 }
 
-/// Where `url` leads, judged once. Any answer that is not public refuses the whole name.
+fn scripted(answer: Resolved) -> Vec<Target> {
+    answer
+        .judged
+        .into_iter()
+        .zip(answer.reached)
+        .map(|(checked, connected)| Target { checked, connected })
+        .collect()
+}
+
+/// Where `url` leads, judged once.
 pub async fn reach(faults: &Faults, url: &Url, private_allowed: bool, asker: Asker<'_>) -> Reach {
-    let Some(port) = url.port_or_known_default() else {
+    let (Some(port), Some(host)) = (url.port_or_known_default(), url.host()) else {
         return Reach::Unresolved;
     };
-    let targets = match url.host() {
-        Some(Host::Ipv4(ip)) => vec![literal(IpAddr::V4(ip))],
-        Some(Host::Ipv6(ip)) => vec![literal(IpAddr::V6(ip))],
-        Some(Host::Domain(name)) => match look_up(faults, name, port, asker).await {
-            Lookup::Found(targets) => targets,
-            Lookup::Unresolved => return Reach::Unresolved,
-            Lookup::NoSlot => return Reach::NoSlot,
-        },
-        None => return Reach::Unresolved,
+    let lookup = Lookup::of(faults, host, port);
+    // Known addresses take no slot, as nothing waits on a resolver.
+    let answered = if lookup.known.is_some() {
+        lookup.addresses(private_allowed)
+    } else {
+        let blocking = move || lookup.addresses(private_allowed);
+        match resolve_with(asker.lane(), asker.maker(), blocking, BOUND).await {
+            Looked::Done(answered) => answered,
+            Looked::Unfinished => return Reach::Unresolved,
+            Looked::NoSlot => return Reach::NoSlot,
+        }
     };
-    if !private_allowed
-        && targets
-            .iter()
-            .any(|target| !address::is_public(target.checked))
-    {
-        return Reach::NotPublic;
+    match answered {
+        Ok(targets) => Reach::Targets(targets),
+        Err(Unanswered::NotPublic) => Reach::NotPublic,
+        Err(Unanswered::Failed(_) | Unanswered::Empty) => Reach::Unresolved,
     }
-    Reach::Targets(targets)
 }
 
 fn literal(ip: IpAddr) -> Target {
@@ -182,6 +201,9 @@ fn literal(ip: IpAddr) -> Target {
         connected: ip,
     }
 }
+
+/// What `ureq` holds of one host's addresses; it panics past them.
+const MOST_PINNED: usize = 16;
 
 /// So nothing between the check and the connection can look the name up again.
 #[derive(Debug)]
@@ -195,27 +217,17 @@ impl Resolver for Pinned {
         _timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let mut answers = self.empty();
-        for address in &self.0 {
+        for address in self.0.iter().take(MOST_PINNED) {
             answers.push(*address);
         }
         Ok(answers)
     }
 }
 
-/// Every address `url` leads to, where each is public. The lookup blocks.
-fn public_addresses(url: &Url) -> Option<Vec<SocketAddr>> {
-    let port = url.port_or_known_default()?;
-    let found: Vec<SocketAddr> = match url.host()? {
-        Host::Ipv4(ip) => vec![SocketAddr::new(IpAddr::V4(ip), port)],
-        Host::Ipv6(ip) => vec![SocketAddr::new(IpAddr::V6(ip), port)],
-        Host::Domain(name) => (name, port).to_socket_addrs().ok()?.collect(),
-    };
-    let public = !found.is_empty() && found.iter().all(|at| address::is_public(at.ip()));
-    public.then_some(found)
-}
-
-/// `None` where private addresses are not allowed and `url` leads to one.
+/// `None` where private addresses are not allowed and `url` leads to one. Where they are, the
+/// client looks the name up itself, through a proxy where one is set. It blocks.
 pub fn notice_agent(
+    faults: &Faults,
     url: &str,
     total: Duration,
     connect: Duration,
@@ -240,7 +252,14 @@ pub fn notice_agent(
         };
         return Some(config.build().into());
     }
-    let addresses = public_addresses(&Url::parse(url).ok()?)?;
+    let url = Url::parse(url).ok()?;
+    let port = url.port_or_known_default()?;
+    let addresses = Lookup::of(faults, url.host()?, port)
+        .addresses(false)
+        .ok()?
+        .into_iter()
+        .map(|target| SocketAddr::new(target.connected, port))
+        .collect();
     Some(ureq::Agent::with_parts(
         config.proxy(None).build(),
         ureq::unversioned::transport::DefaultConnector::default(),
@@ -866,6 +885,71 @@ mod tests {
             reach(&faults, &literal, false, Asker::McpFetch).await,
             Reach::NotPublic
         );
+    }
+
+    #[test]
+    fn a_name_that_answers_no_address_leads_nowhere() {
+        for private_allowed in [false, true] {
+            let nothing = Lookup {
+                name: "empty.test".to_string(),
+                port: 443,
+                known: Some(Vec::new()),
+                stall: None,
+            };
+            assert!(matches!(
+                nothing.addresses(private_allowed),
+                Err(Unanswered::Empty)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lookup_with_no_slot_free_is_not_made_and_a_scripted_one_needs_none() {
+        let faults = Arc::new(Faults::default());
+        faults.set("resolve:slow.test", Some("stall:6000")).unwrap();
+        faults
+            .set("resolve:scripted.test", Some("93.184.216.34"))
+            .unwrap();
+        // The one slot the link to Marfa Cloud has.
+        let holding = {
+            let faults = faults.clone();
+            tokio::spawn(async move {
+                let url = Url::parse("https://slow.test/").unwrap();
+                reach(&faults, &url, false, Asker::Cloud).await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let scripted = Url::parse("https://scripted.test/").unwrap();
+        assert!(matches!(
+            reach(&faults, &scripted, false, Asker::Cloud).await,
+            Reach::Targets(_)
+        ));
+        let next = Url::parse("https://localhost/").unwrap();
+        assert_eq!(
+            reach(&faults, &next, false, Asker::Cloud).await,
+            Reach::NoSlot
+        );
+        assert_eq!(holding.await.unwrap(), Reach::Unresolved);
+    }
+
+    #[test]
+    fn more_addresses_than_the_client_holds_are_cut_to_what_it_holds() {
+        let many: Vec<SocketAddr> = (1..=20)
+            .map(|last| SocketAddr::from(([93, 184, 216, last], 443)))
+            .collect();
+        let answers = Pinned(many.clone())
+            .resolve(
+                &Uri::from_static("https://many.test/"),
+                &Config::default(),
+                NextTimeout {
+                    after: ureq::unversioned::transport::time::Duration::NotHappening,
+                    reason: ureq::Timeout::Global,
+                    per_read: None,
+                    per_write: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(answers[..], many[..16]);
     }
 
     /// What reaches `stream` before it closes or goes quiet, and whether it closed.

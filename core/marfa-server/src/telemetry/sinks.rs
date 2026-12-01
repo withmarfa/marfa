@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::fault::Fault;
 use super::lane::Lane;
+use crate::app::faults::Faults;
 use crate::app::outbound::notice_agent;
 use crate::settings::registry::Receiver;
 
@@ -62,7 +63,7 @@ pub struct Tracked {
 
 /// PostHog capture v1. A report is sent only on the route the settings name as it is sent, so
 /// one queued before a change of route is dropped.
-pub fn exceptions(current: Arc<ArcSwapOption<Route>>) -> Lane<Tracked> {
+pub fn exceptions(current: Arc<ArcSwapOption<Route>>, faults: Arc<Faults>) -> Lane<Tracked> {
     Lane::start(
         "exceptions",
         QUEUE,
@@ -83,6 +84,7 @@ pub fn exceptions(current: Arc<ArcSwapOption<Route>>) -> Lane<Tracked> {
             let receiver = &route.receiver;
             let connect = EXCEPTION_TIMEOUT.min(CONNECT_LIMIT);
             let Some(agent) = notice_agent(
+                &faults,
                 &receiver.url,
                 EXCEPTION_TIMEOUT,
                 connect,

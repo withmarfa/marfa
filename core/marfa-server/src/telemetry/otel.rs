@@ -29,6 +29,7 @@ use opentelemetry_sdk::trace::{
 };
 
 use super::config::Export;
+use crate::app::faults::Faults;
 use crate::app::outbound::notice_agent;
 
 pub const MAX_HELD_SPANS: usize = 500;
@@ -63,6 +64,7 @@ pub(super) struct Blocking {
     headers: Vec<(HeaderName, HeaderValue)>,
     private_allowed: bool,
     halt: Halt,
+    faults: Arc<Faults>,
 }
 
 impl HttpClient for Blocking {
@@ -84,6 +86,7 @@ impl HttpClient for Blocking {
         }
         let request = Request::from_parts(parts, plain_integers(&body));
         let agent = notice_agent(
+            &self.faults,
             &self.url,
             DEFAULT_TIMEOUT,
             DEFAULT_TIMEOUT.min(CONNECT_LIMIT),
@@ -138,7 +141,7 @@ fn plain_integers(body: &[u8]) -> Vec<u8> {
 }
 
 /// A header the settings' rule took but HTTP cannot carry is left out.
-pub(super) fn client(export: &Export, halt: &Halt) -> Blocking {
+pub(super) fn client(export: &Export, halt: &Halt, faults: &Arc<Faults>) -> Blocking {
     Blocking {
         url: export.url.clone(),
         headers: export
@@ -153,6 +156,7 @@ pub(super) fn client(export: &Export, halt: &Halt) -> Blocking {
             .collect(),
         private_allowed: export.private_allowed,
         halt: halt.clone(),
+        faults: faults.clone(),
     }
 }
 
@@ -180,11 +184,16 @@ pub fn relay_provider(relay: Relay) -> SdkTracerProvider {
 }
 
 /// The batch's every field is set, since the defaults read `OTEL_BSP_*`.
-pub fn trace_leg(export: &Export, pairs: &[(String, String)], ratio: f64) -> Result<Leg, String> {
+pub fn trace_leg(
+    export: &Export,
+    pairs: &[(String, String)],
+    ratio: f64,
+    faults: &Arc<Faults>,
+) -> Result<Leg, String> {
     let halt = Halt::default();
     let exporter = SpanExporter::builder()
         .with_http()
-        .with_http_client(client(export, &halt))
+        .with_http_client(client(export, &halt, faults))
         .with_protocol(Protocol::HttpJson)
         .with_endpoint(export.url.clone())
         .with_timeout(DEFAULT_TIMEOUT)
@@ -207,11 +216,15 @@ pub fn trace_leg(export: &Export, pairs: &[(String, String)], ratio: f64) -> Res
 }
 
 /// The batch's every field is set, since the defaults read `OTEL_BLRP_*`.
-pub fn logger_provider(export: &Export, pairs: &[(String, String)]) -> Result<Loggers, String> {
+pub fn logger_provider(
+    export: &Export,
+    pairs: &[(String, String)],
+    faults: &Arc<Faults>,
+) -> Result<Loggers, String> {
     let halt = Halt::default();
     let exporter = LogExporter::builder()
         .with_http()
-        .with_http_client(client(export, &halt))
+        .with_http_client(client(export, &halt, faults))
         .with_protocol(Protocol::HttpJson)
         .with_endpoint(export.url.clone())
         .with_timeout(DEFAULT_TIMEOUT)

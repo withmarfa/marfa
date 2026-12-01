@@ -292,10 +292,12 @@ describe("the names of the audit log's actions", () => {
         active: false,
       });
       expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+      expect((await client.replaceWebhookSecret(hook.data.id)).ok).toBe(true);
       expect((await client.deleteWebhook(hook.data.id)).ok).toBe(true);
       await expectActions("a webhook", hook.data.id, [
         "webhook.create",
         "webhook.update",
+        "webhook.secret.replace",
         "webhook.delete",
       ]);
     } finally {

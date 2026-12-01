@@ -14,7 +14,7 @@ pub struct Subscription {
     pub type_filter: Option<String>,
     pub secret: String,
     pub active: bool,
-    /// Advances with each change to `url`, `events`, `type_filter` or `active`, and no other.
+    /// Advances with each change to `url`, `events`, `type_filter`, `active` or `secret`, and no other.
     pub version: i64,
     pub maker: Maker,
     pub starts_after: i64,
@@ -108,6 +108,16 @@ pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
             subscription.active,
             subscription.updated_at,
         ],
+    )?;
+    Ok(())
+}
+
+pub fn replace_secret(tx: &Transaction<'_>, id: &str, secret: &str, at: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE webhooks SET version = version + (secret IS NOT ?2), \
+         updated_at = CASE WHEN secret IS NOT ?2 THEN ?3 ELSE updated_at END, secret = ?2 \
+         WHERE id = ?1",
+        params![id, secret, at],
     )?;
     Ok(())
 }

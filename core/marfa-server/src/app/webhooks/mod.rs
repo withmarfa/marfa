@@ -28,7 +28,9 @@ use crate::settings::registry::AUDIT_RETENTION_DAYS;
 use request::invalid;
 use store::{Delivery, Status};
 
-pub use request::{Address, CREATE_FIELDS, Create, UPDATE_FIELDS, Update};
+pub use request::{
+    Address, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
+};
 pub use roster::{Handed, tell as tell_from_memory};
 pub use sender::{Webhooks, start};
 pub use store::{Subscription, UNREAD_DELIVERIES};
@@ -453,6 +455,34 @@ pub fn apply_update(
     }
     unit.audit("webhook", &id, Some(json!({ "fields": fields })))?;
     Ok(next)
+}
+
+/// The answer carries the new secret whole, and no later one does.
+pub async fn replace_secret(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    request: ReplaceSecret,
+) -> Result<Value> {
+    caller.webhook_maker()?;
+    let subscription = app
+        .write(caller, "webhook.secret.replace", move |unit| {
+            let maker = unit.caller.webhook_maker()?;
+            let tx = unit.tx();
+            let existing = registered_by(tx, &unit.caller, &id, &maker)?;
+            if let Some(named) = request.version.filter(|named| *named != existing.version) {
+                return Err(stale(named, existing.version));
+            }
+            let secret = match request.secret {
+                Some(secret) => secret,
+                None => generated_secret()?,
+            };
+            store::replace_secret(tx, &id, &secret, &unit.at)?;
+            unit.audit("webhook", &id, None)?;
+            store::by_id(tx, &id, Some(&maker))?.ok_or_else(not_found)
+        })
+        .await?;
+    Ok(Value::Object(answer(&subscription, true)))
 }
 
 fn stale(named: i64, current: i64) -> Refusal {

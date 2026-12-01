@@ -108,7 +108,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Remove a connector, or only its state | `marfa connectors delete`, `marfa connectors state delete` |
 | Manage a connector's inbound endpoints and deliveries | `marfa connectors endpoints list`, `marfa connectors endpoints create`, `marfa connectors endpoints retire`, `marfa connectors deliveries list`, `marfa connectors deliveries body`, `marfa connectors deliveries handle` |
 | List, make, update and revoke folders, read their sync reports, and list their directories | `marfa folders inventory`, `marfa folders create`, `marfa folders update`, `marfa folders revoke`, `marfa folders health`, `marfa folders directories` |
-| Manage webhooks and their deliveries | `marfa webhooks create`, `marfa webhooks list`, `marfa webhooks get`, `marfa webhooks update`, `marfa webhooks delete`, `marfa webhooks deliveries`, `marfa webhooks redeliver` |
+| Manage webhooks and their deliveries | `marfa webhooks create`, `marfa webhooks list`, `marfa webhooks get`, `marfa webhooks update`, `marfa webhooks replace-secret`, `marfa webhooks delete`, `marfa webhooks deliveries`, `marfa webhooks redeliver` |
 | Read the audit log | `marfa audit` |
 | List and run the housekeeping jobs, and confirm the server's clock | `marfa housekeeping list`, `marfa housekeeping run`, `marfa housekeeping confirm-clock` |
 | See whether a newer release exists, and update the server | `marfa update status`, `marfa update start` |
@@ -3007,6 +3007,24 @@ marfa webhooks update [OPTIONS] <ID>
 | `--type-filter <TYPE>` | Only events for items of this type. |
 | `--active` | Resume deliveries. |
 | `--inactive` | Pause deliveries. |
+
+### marfa webhooks replace-secret
+
+Replace a subscription's signing secret. The new one is answered once.
+
+Deliveries sent from then on are signed with it, retries included, and what is pending is kept. The secret leads the output on a line of its own, and with `--json` it is the `secret` field. A secret given with `--secret` is not printed back. If you lose the answer, replace it again.
+
+```text
+marfa webhooks replace-secret [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The webhook id. |
+
+| Option | Description |
+| --- | --- |
+| `--secret <SECRET>` | The secret to sign deliveries with. Omitted, the server mints one. |
 
 ### marfa webhooks delete
 

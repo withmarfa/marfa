@@ -33,6 +33,7 @@ use metrics::Meters;
 use otel::{Leg, Loggers, Relay};
 use sinks::{Failed, Raised, Report, Route, Tracked};
 
+use crate::app::faults::Faults;
 use crate::settings::registry::{
     ALLOW_PRIVATE_ADDRESSES, ERROR_REPORTING_ENABLED, TELEMETRY_ENABLED,
 };
@@ -80,6 +81,7 @@ struct Started {
     /// Where exception reports go now; `None` while none are sent.
     route: Arc<ArcSwapOption<Route>>,
     retire: Sender<Retired>,
+    faults: Arc<Faults>,
 }
 
 #[derive(Default)]
@@ -154,7 +156,7 @@ fn retirer() -> Sender<Retired> {
 
 impl Telemetry {
     /// The instance id is read from the database, which opens after the process starts.
-    pub fn start(&self, instance_id: &str, settings: &Settings) -> Guard {
+    pub fn start(&self, instance_id: &str, settings: &Settings, faults: Arc<Faults>) -> Guard {
         let relay = Relay::default();
         let tracers = otel::relay_provider(relay.clone());
         let route = Arc::new(ArcSwapOption::empty());
@@ -164,9 +166,10 @@ impl Telemetry {
             relay,
             meters: ArcSwapOption::empty(),
             tracers,
-            exceptions: sinks::exceptions(route.clone()),
+            exceptions: sinks::exceptions(route.clone(), faults.clone()),
             route,
             retire: retirer(),
+            faults,
         };
         let _ = self.inner.started.set(started);
         self.follow(settings);
@@ -218,7 +221,7 @@ impl Telemetry {
             .is_some_and(|held| held.logs == wanted.logs && held.pairs == wanted.pairs);
         if !traces_same {
             let leg = wanted.traces.as_ref().and_then(|export| {
-                otel::trace_leg(export, &wanted.pairs, wanted.ratio)
+                otel::trace_leg(export, &wanted.pairs, wanted.ratio, &started.faults)
                     .map_err(|error| tracing::error!(%error, "Traces could not be set up"))
                     .ok()
             });
@@ -232,7 +235,7 @@ impl Telemetry {
             .is_some_and(|held| held.metrics == wanted.metrics && held.pairs == wanted.pairs);
         if !logs_same {
             let loggers = wanted.logs.as_ref().and_then(|export| {
-                otel::logger_provider(export, &wanted.pairs)
+                otel::logger_provider(export, &wanted.pairs, &started.faults)
                     .map_err(|error| tracing::error!(%error, "Logs could not be set up"))
                     .ok()
             });
@@ -247,7 +250,7 @@ impl Telemetry {
         }
         if !metrics_same {
             let meters = wanted.metrics.as_ref().and_then(|export| {
-                metrics::metrics_leg(export, &wanted.pairs)
+                metrics::metrics_leg(export, &wanted.pairs, &started.faults)
                     .map_err(|error| tracing::error!(%error, "Metrics could not be set up"))
                     .ok()
             });
@@ -472,7 +475,7 @@ mod tests {
             )],
         );
         let telemetry = Telemetry::default();
-        let guard = telemetry.start("id", &settings);
+        let guard = telemetry.start("id", &settings, Arc::default());
         let first = leg(&telemetry).expect("a leg for the endpoint");
 
         settings.apply_stored(&rows(&[("trash_retention_days", "7")]));
