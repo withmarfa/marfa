@@ -78,7 +78,7 @@ pub struct LevelRow {
     pub label: Option<String>,
     pub description: Option<String>,
     pub covers: Vec<String>,
-    /// A vendor's wildcard with nothing registered under it, which no wording may call an app's.
+    /// A vendor's wildcard with nothing registered under it.
     pub nothing_there: bool,
     /// Its choices read Allow and Don't Allow rather than levels.
     pub yes_or_no: bool,

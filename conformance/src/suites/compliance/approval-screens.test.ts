@@ -3154,7 +3154,7 @@ describe("making keys on the approval pages", () => {
       const made = await mint(both.accessToken);
       expect(made.status, page).toBe(201);
       await made.body?.cancel();
-      // The witness: Custom with only Make keys on makes keys and lists none.
+      // Custom with only Make keys on makes keys without Manage every key.
       const only = await approved(page, [
         NOTE,
         ["admin", "custom"],
