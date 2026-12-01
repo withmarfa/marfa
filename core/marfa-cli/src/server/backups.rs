@@ -43,9 +43,9 @@ impl Said {
                 Some(format!(
                     "No backups are kept: this server has nowhere to put them. Sign in with \
                      `marfa login --fresh-sign-in`, then run \
-                     `marfa config set backup_path <folder>`, naming {folder}, or set \
-                     object_store_bucket with its access key and secret the same way for an object \
-                     store. `marfa docs run/back-up-and-restore` has the steps."
+                     `marfa config set backup_path <folder>`, naming {folder}. For an object \
+                     store, set object_store_bucket the same way, then its access key and secret. \
+                     `marfa docs run/back-up-and-restore` has the steps."
                 ))
             }
             ("off", Some("turned_off")) => Some(TURNED_OFF.to_string()),
