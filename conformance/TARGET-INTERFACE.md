@@ -350,6 +350,11 @@ stays because that thing is what it checks.
   writes to the `writer_origin` key. The binding cannot simulate that failure
   or report the origin stored for each queued write, so the fixture reads
   the key and queue directly.
+- `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
+  stores published releases wrote, into a device's store file, and reads that
+  file's version, store id and queue before and after the device opens it. No
+  command can make an earlier release's store, and the dumps are frozen so that
+  the fixture holds a build to what a release wrote.
 - `device/binding-reading-handle-writes-nothing.test.ts` compares the store
   file and its write-ahead log before and after the last connection closes.
   It opens a writable SQLite connection as a control. The binding exposes
@@ -888,6 +893,12 @@ device is judged by the binding fixtures when it supplies what follows.
   [`src/device/binding-adapter.ts`](src/device/binding-adapter.ts) defines the
   calls and result shapes the fixtures use; the host translates them to the
   module's methods.
+- **Trashing and purging.** `previewTrash(ids)`, `trashItems(preview)` and
+  `purgeItem(id, version?)` each answer a promise, so that a fixture can write
+  while a trash or a purge is held at the server. The module has no call that
+  changes a folder's settings, so a debug build offers
+  `testHooks.changeFolder(core, id, changes, version)` for a fixture to send one
+  while a removal holds the folder.
 - **Folders.** `Folders` provides `add`, `list`, `status`, `sync`,
   `confirmFirstSync`, `confirm`, `restore`, `remove`, `remembering`,
   `forgetRemembered`, and `watch`. Calls
