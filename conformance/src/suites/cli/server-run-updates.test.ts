@@ -475,14 +475,17 @@ describe("marfa server run counts and times the starts of a new release", () => 
     expect(starts(install)).toBe(1);
 
     install.forgetAsked();
-    install.behave("upgrade-then-hang 4");
+    install.behave("upgrade-then-hang 7");
+    const again = Date.now();
     const upgraded = await endsWith(install, 75, {
-      MARFA_TEST_TRIAL_LIMIT_MS: "2000",
+      MARFA_TEST_TRIAL_LIMIT_MS: "4000",
       MARFA_TEST_UPGRADE_LIMIT_MS: "60000",
     });
-    // The upgrade ran past the start's limit, and was not ended for it.
+    // The 7 s upgrade ran past the start's limit without being ended for it,
+    // and the start then had the whole limit again.
+    expect(Date.now() - again).toBeGreaterThanOrEqual(7_000 + 4_000);
     expect(install.starts()).toEqual(["start", "upgraded"]);
-    const why = "did not settle within 2 seconds of upgrading the database";
+    const why = "did not settle within 4 seconds of upgrading the database";
     expect(upgraded.said()).toContain(why);
     expect(starts(install)).toBe(2);
 
