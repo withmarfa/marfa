@@ -669,8 +669,12 @@ describe("the claim address", () => {
         "https://owner.example",
       );
       expect(await ignored(state)).toBe(1);
-      expect(await serverOutput(state)).toContain(
-        "marfa config set sign_in_address <address> --confirm-address-change",
+      const said = await serverOutput(state);
+      expect(said).toContain(
+        "marfa config set sign_in_address <address> --confirm-address-change --url https://owner.example`",
+      );
+      expect(said).toContain(
+        "marfa login --url https://owner.example --fresh-sign-in`",
       );
 
       await stopServer({ state });

@@ -251,11 +251,13 @@ pub async fn announce_at_start(app: &Arc<App>) -> Result<()> {
     if let Some(address) = &app.settings.start.claim_address
         && config::adopt_sign_in_address(app, address).await? == Adopted::Owned
     {
+        let stored = app.addresses().sign_in();
+        let here = stored.origin();
         tracing::warn!(
             setting = "MARFA_CLAIM_ADDRESS",
             "MARFA_CLAIM_ADDRESS is ignored: this instance has an owner, who moves its sign-in \
-             address with `marfa config set sign_in_address <address> --confirm-address-change` \
-             after `marfa login --fresh-sign-in`"
+             address with `marfa config set sign_in_address <address> --confirm-address-change \
+             --url {here}` after `marfa login --url {here} --fresh-sign-in`"
         );
     }
     if let Some(notice) = claim_notice(app).await? {

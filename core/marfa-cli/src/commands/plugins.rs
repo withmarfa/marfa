@@ -1279,6 +1279,12 @@ impl Release {
                 self.unreachable(why)
             }
         })?;
+        if let Ok(held) = std::fs::metadata(name) {
+            let kind = if held.is_dir() { "folder" } else { "file" };
+            crate::errln!(
+                "Installing {name} from the release; give the {kind} here as ./{name} to install it."
+            );
+        }
         crate::errln!("reading {}/{file}", self.base);
         let bytes = self.get(file)?;
         let found = hex::encode(Sha256::digest(&bytes));

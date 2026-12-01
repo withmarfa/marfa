@@ -675,7 +675,7 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
     let backups = backups::Said::ask(&http_agent(port), port);
     let backups_say = backups
         .as_ref()
-        .and_then(|said| said.words(runtime == Runtime::Docker));
+        .and_then(|said| said.words(runtime == Runtime::Docker, &shown_address));
     let host = crate::auth::machine_name();
     let report = json!({
         "installed": true,

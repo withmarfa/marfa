@@ -218,9 +218,9 @@ Where `MARFA_CLAIM_ADDRESS` names an address other than the stored sign-in addre
 
 ### `instance-claim/claim-address-ignored-how`
 
-Where `MARFA_CLAIM_ADDRESS` names an address other than the stored sign-in address, when an instance with an owner starts, the server MUST name in that line `marfa config set sign_in_address <address> --confirm-address-change`.
+Where `MARFA_CLAIM_ADDRESS` names an address other than the stored sign-in address, when an instance with an owner starts, the server MUST name in that line `marfa config set sign_in_address <address> --confirm-address-change --url <stored>`, with the stored sign-in address as `<stored>`.
 
-**Reason:** the owner moves the address from any signed-in machine after a fresh sign-in (`keys-and-oauth/step-up-recent`), not only where the server runs.
+**Reason:** the owner moves the address from any signed-in machine after a fresh sign-in (`keys-and-oauth/step-up-recent`), not only where the server runs, and with no `--url` the command goes to the server that machine used last.
 
 **Tests:** `compliance/remote-claim.test.ts › leaves an owned instance's sign-in address as the owner set it, and logs at each start that MARFA_CLAIM_ADDRESS is ignored`.
 

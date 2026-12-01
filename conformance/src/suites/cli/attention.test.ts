@@ -322,6 +322,8 @@ it(
       for (const part of [
         "backup_path",
         "object_store_bucket",
+        "object_store_endpoint",
+        "Set object_store_secret_access_key last",
         "PATCH /config",
       ]) {
         expect(said.stdout, part).toContain(part);

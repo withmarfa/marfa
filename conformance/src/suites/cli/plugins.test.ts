@@ -342,6 +342,9 @@ describe("plugins from the terminal", () => {
       expect((JSON.parse(named.stdout) as Plugin).fingerprint).toBe(
         sha256(bundle),
       );
+      expect(named.stderr).toContain(
+        `Installing ${name} from the release; give the folder here as ./${name} to install it.`,
+      );
 
       const versioned = await cli.run(
         ["plugins", "install", name, "--version", "3.1.0"],
@@ -358,6 +361,24 @@ describe("plugins from the terminal", () => {
       );
       expect(folder.code, folder.stderr).toBe(0);
       expect((JSON.parse(folder.stdout) as Plugin).version).toBe("3.1.0");
+
+      expect((await c.cli.run(["plugins", "remove", name])).code).toBe(0);
+      const beside = tempFolder("marfa-plugin-file-");
+      writeFileSync(join(beside, name), "not a bundle");
+      const overFile = await cli.run(["plugins", "install", name], {
+        cwd: beside,
+      });
+      expect(overFile.code, overFile.stderr).toBe(0);
+      expect(overFile.stderr).toContain(
+        `Installing ${name} from the release; give the file here as ./${name} to install it.`,
+      );
+
+      expect((await c.cli.run(["plugins", "remove", name])).code).toBe(0);
+      const alone = await cli.run(["plugins", "install", name], {
+        cwd: tempFolder("marfa-plugin-empty-"),
+      });
+      expect(alone.code, alone.stderr).toBe(0);
+      expect(alone.stderr).not.toContain(`./${name}`);
     } finally {
       served.server.close();
       await c.cli.run(["plugins", "remove", name]);

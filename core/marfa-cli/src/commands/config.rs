@@ -30,6 +30,11 @@ pub enum ConfigCommand {
     Unset {
         /// The setting's key, as `config settings` lists it.
         name: String,
+        /// Confirm a change to the sign-in address, which signs everyone out and
+        /// can strand passkeys and apps. Without this the server answers what the
+        /// change would do and writes nothing.
+        #[arg(long)]
+        confirm_address_change: bool,
     },
     /// Every stored setting with its value, default and rule, and the
     /// settings only the environment sets. Needs `config.manage` or
@@ -227,8 +232,12 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
             let body = one_setting(&args.name, args.value.as_deref(), &listing)?;
             update_request(with_confirmation(body, args.confirm_address_change))
         }
-        ConfigCommand::Unset { name } => {
-            update_request(Value::Object(Map::from_iter([(name.clone(), Value::Null)])))
+        ConfigCommand::Unset {
+            name,
+            confirm_address_change,
+        } => {
+            let body = Value::Object(Map::from_iter([(name.clone(), Value::Null)]));
+            update_request(with_confirmation(body, *confirm_address_change))
         }
         ConfigCommand::Settings => settings_request(),
         ConfigCommand::CheckAddress(body) => check_address_request(body.read()?),
@@ -239,7 +248,7 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
             "updated the instance configuration".to_string()
         }),
         ConfigCommand::Set(args) => out.report(&answer, |_| format!("set {}", args.name)),
-        ConfigCommand::Unset { name } => out.report(&answer, |_| format!("unset {name}")),
+        ConfigCommand::Unset { name, .. } => out.report(&answer, |_| format!("unset {name}")),
         _ => out.value(&answer),
     }
 }

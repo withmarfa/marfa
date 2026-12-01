@@ -2712,6 +2712,10 @@ marfa config unset [OPTIONS] <NAME>
 | --- | --- |
 | `<NAME>` | The setting's key, as `config settings` lists it. |
 
+| Option | Description |
+| --- | --- |
+| `--confirm-address-change` | Confirm a change to the sign-in address, which signs everyone out and can strand passkeys and apps. Without this the server answers what the change would do and writes nothing. |
+
 ### marfa config settings
 
 Every stored setting with its value, default and rule, and the settings only the environment sets. Needs `config.manage` or `instance.read`.

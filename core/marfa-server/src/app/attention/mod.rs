@@ -133,9 +133,11 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
         found.push(concern(
             "no_backup_destination",
             "No backups are kept",
-            "This instance has nowhere to put them. Set backup_path to a folder on another disk, \
-             or object_store_bucket and its access key and secret to an object store, through \
-             `PATCH /config`."
+            "This instance has nowhere to put them. Through `PATCH /config`, set backup_path to \
+             a folder on another disk, or set object_store_bucket to use an object store. An \
+             object store also takes object_store_access_key_id, and object_store_endpoint if \
+             it isn't Amazon S3. Set object_store_secret_access_key last, because changing the \
+             bucket or endpoint removes a stored secret."
                 .to_string(),
         ));
     }

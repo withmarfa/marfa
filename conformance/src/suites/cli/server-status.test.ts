@@ -16,6 +16,8 @@ import { tempFolder } from "../../utils/temp-folder.js";
  */
 
 let dir: string;
+/** What the stand-in container answers when asked for its configuration. */
+let held: string;
 let health: Server;
 let answer: { status: number; body: string } = { status: 200, body: "{}" };
 let cli: Cli;
@@ -45,6 +47,8 @@ beforeAll(async () => {
       "",
     ].join("\n"),
   );
+  held = join(dir, "held.json");
+  writeFileSync(held, "{}");
   const docker = join(dir, "docker");
   writeFileSync(
     docker,
@@ -54,7 +58,7 @@ case "$1" in
   info) echo 27.0.0 ;;
   container) echo statusfixture ;;
   inspect) echo '{"Status":"running"}' ;;
-  exec) echo '{}' ;;
+  exec) cat '${held}' ;;
 esac
 `,
   );
@@ -73,6 +77,7 @@ async function status(): Promise<{
   code: number;
   text: string;
   report: {
+    address: string;
     running: boolean;
     answering: boolean;
     healthy: boolean;
@@ -147,10 +152,12 @@ describe("marfa server status", () => {
     const got = await status();
     expect(got.code).toBe(0);
     expect(got.text).toContain("No backups are kept");
+    const here = got.report.address;
+    expect(here).toMatch(/^http:\/\/localhost:\d+$/);
     for (const part of [
-      "`marfa config set backup_path <folder>`",
+      `\`marfa config set backup_path <folder> --url ${here}\``,
       "object_store_bucket",
-      "`marfa login --fresh-sign-in`",
+      `\`marfa login --url ${here} --fresh-sign-in\``,
     ]) {
       expect(got.text, part).toContain(part);
     }
@@ -173,8 +180,36 @@ describe("marfa server status", () => {
     };
     const got = await status();
     expect(got.text).toContain("Backups are failing");
-    expect(got.text).toContain("`marfa attention`");
+    expect(got.text).toContain(
+      `\`marfa attention --url ${got.report.address}\``,
+    );
     expect(got.text).not.toContain("--socket");
+  });
+
+  it("names the stored sign-in address in the backup commands", async () => {
+    answer = {
+      status: 200,
+      body: JSON.stringify({
+        status: "ok",
+        components: {},
+        backups: { status: "off", reason: "no_backup_destination" },
+      }),
+    };
+    const stored = "https://marfa.example.com";
+    writeFileSync(held, JSON.stringify({ sign_in_address: stored }));
+    try {
+      const got = await status();
+      expect(got.report.address).toBe(stored);
+      expect(got.text).toContain(
+        `\`marfa login --url ${stored} --fresh-sign-in\``,
+      );
+      expect(got.text).toContain(
+        `\`marfa config set backup_path <folder> --url ${stored}\``,
+      );
+      expect(got.text).not.toContain("localhost");
+    } finally {
+      writeFileSync(held, "{}");
+    }
   });
 
   it("says scheduled backups are turned off, apart from having no destination", async () => {
