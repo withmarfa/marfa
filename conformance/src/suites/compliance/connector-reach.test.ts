@@ -1341,6 +1341,74 @@ describe("the edges the connector reads from its own items on the target type", 
     expect([...everything.ids].sort()).toEqual([...mine, ...theirs].sort());
   });
 
+  it("adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and never finds the owner's item", async () => {
+    const { plugin, key } = await mapped();
+    const own = key.client;
+    const [cited, theirs] = [
+      await ticket(own, plugin),
+      await ticket(owner, plugin),
+    ];
+    const edges = { references: [cited.id] };
+    const item = await ticket(own, plugin, {
+      source_id: `t-${fresh()}`,
+      edges,
+    });
+    const held = async () =>
+      (await own.listItemEdges(item.id, { edge_type: "references" })).data.data;
+    const [edge] = await held();
+    expect(edge?.to_id).toBe(cited.id);
+
+    const landing = { type: plugin.ticket, source_id: item.source_id! };
+    const write = {
+      patch: (sent: Record<string, string[]>) =>
+        own.updateItem(item.id, { version: item.version, edges: sent }),
+      upsert: (sent: Record<string, string[]>) =>
+        own.createItem({ ...landing, edges: sent }),
+    };
+    const page = async (sent: Record<string, string[]>) =>
+      (
+        await own.bulkItems({
+          atomic: false,
+          items: [{ ...landing, edges: sent }],
+        })
+      ).data.results[0];
+    for (const [door, send] of Object.entries(write)) {
+      const again = await send(edges);
+      expect(again.status, `${door}: ${JSON.stringify(again.error)}`).toBe(200);
+      expect(await held(), door).toEqual([edge]);
+    }
+    expect(await page(edges)).toMatchObject({
+      outcome: "skipped",
+      reason: "unchanged",
+    });
+    expect(await held()).toEqual([edge]);
+
+    // The owner's item answers as a missing one, whether or not the edge stands.
+    const missing = {
+      code: "item_not_found",
+      message: `Edge to item not found: ${theirs.id}`,
+    };
+    const hidden = { references: [cited.id, theirs.id] };
+    for (const stands of [false, true]) {
+      if (stands) {
+        const linked = await owner.createEdge({
+          from_id: item.id,
+          to_id: theirs.id,
+          edge_type: "references",
+        });
+        expect(linked.status, JSON.stringify(linked.error)).toBe(201);
+      }
+      for (const [door, send] of Object.entries(write)) {
+        const refused = await send(hidden);
+        expect(
+          refused.error?.error,
+          `${door}, stands: ${String(stands)}`,
+        ).toMatchObject(missing);
+      }
+      expect((await page(hidden))?.error).toMatchObject(missing);
+    }
+  });
+
   it("reads no edge from its own item of an edge type its edge map does not read", async () => {
     const { plugin, key } = await mapped();
     const own = key.client;

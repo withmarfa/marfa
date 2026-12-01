@@ -693,6 +693,127 @@ describe("marfa_update", () => {
       });
     }
   });
+  it("removes no edge, by edge type or by reverse name, when the item is trashed between the call's read and its removal, and a restore of the host brings the part back", async () => {
+    const save = async () => {
+      const made = await owner().createItem({
+        type: "core.note",
+        properties: { body: "one" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item;
+    };
+    for (const edgeType of ["attached-to", "has-attachment"]) {
+      const run = async (trash: boolean, edit = false) => {
+        const [host, part] = [await save(), await save()];
+        const linked = await owner().createEdge({
+          from_id: part.id,
+          to_id: host.id,
+          edge_type: "attached-to",
+        });
+        expect(linked.status, JSON.stringify(linked.error)).toBe(201);
+        const [item, other] =
+          edgeType === "attached-to" ? [part, host] : [host, part];
+        await server.setFault("hold:write=edge.delete@1");
+        const pending = callTool(mcp, "marfa_update", {
+          id: item.id,
+          version: item.version,
+          remove_edges: [{ edge_type: edgeType, to_id: other.id }],
+        });
+        await server.waitForHold("hold:write");
+        if (edit) {
+          const edited = await owner().updateItem(item.id, {
+            version: item.version,
+            properties: { body: "two" },
+          });
+          expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+        }
+        if (trash) {
+          expect((await owner().deleteItem(host.id)).status).toBe(200);
+        }
+        await server.clearFault("hold:write");
+        const answer = await pending;
+        if (trash) {
+          expect((await owner().restoreItem(host.id)).status).toBe(200);
+        }
+        return {
+          answer,
+          host: host.id,
+          hosts: (await owner().listItemEdges(part.id)).data.data?.map(
+            (edge) => edge.to_id,
+          ),
+          state: (await owner().getItem(part.id)).data.item?.state,
+        };
+      };
+      // The witness: the same held call removes the edge where the host stays.
+      const kept = await run(false);
+      expect(toolResult(kept.answer).state, edgeType).toBe("active");
+      expect(kept.hosts, edgeType).toEqual([]);
+
+      for (const edit of [false, true]) {
+        const told = `${edgeType}, edited: ${String(edit)}`;
+        const refused = await run(true, edit);
+        expect(refused.state, told).toBe("active");
+        expect(refused.hosts, told).toEqual([refused.host]);
+        expect(toolError(refused.answer), told).toMatchObject({
+          code: "item_not_found",
+          failed_step: `remove_edge ${edgeType}`,
+          applied: [],
+        });
+      }
+    }
+  });
+  it("changes no field and no tag when the item is edited and trashed between the call's read and that write", async () => {
+    const steps = [
+      {
+        action: "item.update",
+        step: "properties",
+        sent: { properties: { body: "late" } },
+      },
+      { action: "item.tag", step: "add_tags", sent: { add_tags: ["late"] } },
+      {
+        action: "item.untag",
+        step: "remove_tag kept",
+        sent: { remove_tags: ["kept"] },
+      },
+    ];
+    for (const { action, step, sent } of steps) {
+      const run = async (trash: boolean) => {
+        const made = await owner().createItem({
+          type: "core.note",
+          properties: { body: "one" },
+          tags: ["kept"],
+        });
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+        const { id, version } = made.data.item;
+        await server.setFault(`hold:write=${action}@1`);
+        const pending = callTool(mcp, "marfa_update", { id, version, ...sent });
+        await server.waitForHold("hold:write");
+        const edited = await owner().updateItem(id, {
+          version,
+          properties: { body: "two" },
+        });
+        expect(edited.status, JSON.stringify(edited.error)).toBe(200);
+        if (trash) expect((await owner().deleteItem(id)).status).toBe(200);
+        await server.clearFault("hold:write");
+        const error = toolError(await pending);
+        if (trash) expect((await owner().restoreItem(id)).status).toBe(200);
+        const { item, metadata } = (await owner().getItem(id)).data;
+        expect(item?.properties.body, step).toBe("two");
+        expect(metadata.tags, step).toEqual(["kept"]);
+        return error;
+      };
+      const refused = { failed_step: step, applied: [] };
+      // The witness: where the item is only edited, the version is what is refused.
+      expect(await run(false), step).toMatchObject({
+        code: "version_conflict",
+        ...refused,
+      });
+      expect(await run(true), step).toMatchObject({
+        code: "item_not_found",
+        ...refused,
+      });
+    }
+  });
   it("refuses the state step when the item is trashed between the call's read and its state write", async () => {
     const made = await owner().createItem({
       type: "core.note",

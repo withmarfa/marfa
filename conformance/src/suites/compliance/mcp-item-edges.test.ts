@@ -132,6 +132,7 @@ async function connectScoped(
   label: string,
   types: Record<string, "read" | "write">,
   edges: Record<string, "read" | "write">,
+  rest: Record<string, unknown> = {},
 ): Promise<McpConnection> {
   const minted = await client.createKey({
     label: `${ctx.source}-${label}`,
@@ -139,10 +140,29 @@ async function connectScoped(
     type_permissions: types,
     edge_permissions: edges,
     permissions: [],
+    ...rest,
   });
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
   return connectMcp(apiUrl, minted.data.key, "2026-07-28", "/mcp/schema");
+}
+
+/** The reverse name of an edge type registered with `rest`. */
+async function reverseOf(
+  label: string,
+  rest: Record<string, unknown>,
+): Promise<string> {
+  const id = `mock.mcp-${label}.${ctx.runId}-${randomUUID().slice(0, 8)}`;
+  const made = await client.registerEdgeType({
+    id,
+    label: "Test edge type",
+    cardinality: "many-to-many",
+    reverse_name: `${id}-reverse`,
+    ...rest,
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  trackEdgeType(ctx, id);
+  return `${id}-reverse`;
 }
 
 interface Entry {
@@ -504,22 +524,6 @@ describe("the order an item write asks a reverse name's refusals in", () => {
   });
 
   it("answers what reads only the edge and its ends before the item's version and properties, and the rest after", async () => {
-    const reverseOf = async (
-      label: string,
-      rest: Record<string, unknown>,
-    ): Promise<string> => {
-      const id = `mock.mcp-${label}.${ctx.runId}-${randomUUID().slice(0, 8)}`;
-      const made = await client.registerEdgeType({
-        id,
-        label: "Test edge type",
-        cardinality: "many-to-many",
-        reverse_name: `${id}-reverse`,
-        ...rest,
-      });
-      expect(made.status, JSON.stringify(made.error)).toBe(201);
-      trackEdgeType(ctx, id);
-      return `${id}-reverse`;
-    };
     const required = await reverseOf("required", {
       property_schema: { score: { type: "number", required: true } },
     });
@@ -584,6 +588,109 @@ describe("the order an item write asks a reverse name's refusals in", () => {
       expect(await code(second)).toBe("edge_constraint_violation");
     } finally {
       await readsTasks.close();
+    }
+  });
+
+  it("answers a hidden or missing parent and a self-edge before a property strict mode refuses, on a new item and a saved one", async () => {
+    const [parent, other] = [await task(), await task()];
+    const strict = await connectScoped(
+      "strict-blind",
+      { "core.note": "write" },
+      { "parent-of": "write" },
+      { enforcement_override: { strict_mode: { types: ["core.note"] } } },
+    );
+    try {
+      const { id, send } = await saved(strict);
+      await link(parent.id, "parent-of", id);
+      const undeclared = { properties: { body: "kept", undeclared: 1 } };
+      // The witness: strict mode refuses the property where no edge is named.
+      for (const refused of [
+        (await send(undeclared)).error,
+        await refusedCreate({}, strict, undeclared),
+      ]) {
+        expect(refused).toMatchObject({
+          code: "invalid_properties",
+          details: { code: "unknown_property" },
+        });
+      }
+      for (const named of [parent.id, other.id, uuidv7()]) {
+        const edges = { "child-of": [named] };
+        const missing = {
+          code: "item_not_found",
+          message: `Edge from item not found: ${named}`,
+        };
+        expect(await refusedCreate(edges, strict, undeclared)).toMatchObject(
+          missing,
+        );
+        expect((await send({ ...undeclared, edges })).error).toMatchObject(
+          missing,
+        );
+      }
+      const own = uuidv7();
+      expect(
+        (
+          await refusedCreate({ "child-of": [own] }, strict, {
+            ...undeclared,
+            id: own,
+          })
+        ).code,
+      ).toBe("edge_cycle");
+      expect(
+        (await send({ ...undeclared, edges: { "child-of": [id] } })).error
+          ?.code,
+      ).toBe("edge_cycle");
+    } finally {
+      await strict.close();
+    }
+  });
+
+  it("answers unknown_type before an endpoint type the edge type refuses, and after a hidden or missing parent", async () => {
+    const toTask = await reverseOf("to-task", {
+      to_type_constraints: ["core.task"],
+    });
+    const fromTask = await reverseOf("from-task-only", {
+      from_type_constraints: ["core.task"],
+    });
+    const forward = fromTask.replace(/-reverse$/, "");
+    const [parent, note] = [await task(), await save()];
+    const unregistered = {
+      type: `user.unregistered${randomUUID().slice(0, 8)}`,
+    };
+    const blind = await connectScoped(
+      "unregistered-blind",
+      { "core.note": "write", "user.*": "write" },
+      { "*": "write" },
+    );
+    try {
+      for (const edges of [
+        { [toTask]: [note.id] },
+        { [forward]: [note.id] },
+        { [toTask]: [note.id], [forward]: [note.id] },
+      ]) {
+        const told = JSON.stringify(edges);
+        // The witness: an item of a registered type is refused for its type's end.
+        expect((await refusedCreate(edges)).code, told).toBe(
+          "edge_constraint_violation",
+        );
+        expect((await refusedCreate(edges, mcp, unregistered)).code, told).toBe(
+          "unknown_type",
+        );
+        const { results } = await bulk(
+          [entry("kept", { ...unregistered, edges })],
+          { atomic: false },
+        );
+        expect(results[0]?.error?.code, told).toBe("unknown_type");
+      }
+      for (const named of [parent.id, uuidv7()]) {
+        expect(
+          await refusedCreate({ [toTask]: [named] }, blind, unregistered),
+        ).toMatchObject({
+          code: "item_not_found",
+          message: `Edge from item not found: ${named}`,
+        });
+      }
+    } finally {
+      await blind.close();
     }
   });
 

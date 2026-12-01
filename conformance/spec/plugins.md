@@ -1578,6 +1578,14 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 **Tests:** `compliance/connector-reach.test.ts › reads an edge from its own item of the mapped type on every edge door, and never one from the owner's item into its own`, `› fills each page of the edge listing and of an item's edges with the edges from its own items, between many from the owner's, and pages to the end`, `› reads no edge from its own item of an edge type its edge map does not read`.
 
+### `plugins/reach-edges-inline`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key lists in the `edges` of `POST /items`, `PATCH /items/{id}` or a `POST /items/bulk` entry a to item of that type whose `source` is its own, the server MUST find the to item as it would were that type granted read in its type map, whether or not the edge stands.
+
+**Reason:** a connector that links two of its own items sends the same list again when it updates the first (`items/update-inline-edges-keep`).
+
+**Tests:** `compliance/connector-reach.test.ts › adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and never finds the owner's item`.
+
 ### `plugins/reach-edges-other-source`
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, the server MUST NOT answer the key an edge whose from item is of that type and has a `source` other than its own, whatever its to item, on any door that `plugins/reach-edges-own` names.

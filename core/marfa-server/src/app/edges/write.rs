@@ -19,7 +19,7 @@ use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::events::Event;
 use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
-use crate::app::items::write::{Done, ruled};
+use crate::app::items::write::{Done, ruled, unknown_type};
 use crate::app::items::{self, Item};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -273,15 +273,19 @@ impl<'c> Writing<'_, '_, 'c> {
             .filter(|row| self.caller().may_read_item(&row.type_id, &row.source)))
     }
 
+    /// An item keeps its version as it goes to the bin, so its state is asked too.
+    fn require_unchanged(&self, named: &Named, missing: fn(&str) -> Refusal) -> Result<()> {
+        let item = self
+            .readable_item(&named.item_id)?
+            .filter(|row| row.state != "trashed")
+            .ok_or_else(|| missing(&named.item_id))?;
+        items::require_version(&item, Some(named.version))
+    }
+
     fn link(&self, named: Named, by: By) -> Result<Wrote> {
         let (from_id, to_id, edge_type, from_version) = match self.reverse_of(&named.name) {
             Some(kind) => {
-                // An item keeps its version as it goes to the bin.
-                let to = self
-                    .readable_item(&named.item_id)?
-                    .filter(|row| row.state != "trashed")
-                    .ok_or_else(|| to_missing(&named.item_id))?;
-                items::require_version(&to, Some(named.version))?;
+                self.require_unchanged(&named, to_missing)?;
                 (named.other_id, named.item_id, kind.id.clone(), None)
             }
             None => (
@@ -305,17 +309,15 @@ impl<'c> Writing<'_, '_, 'c> {
     }
 
     fn unlink(&self, named: &Named) -> Result<Wrote> {
-        let reverse = self.reverse_of(&named.name);
-        let item = self
-            .readable_item(&named.item_id)?
-            .ok_or_else(|| match reverse {
-                Some(_) => to_missing(&named.item_id),
-                None => from_missing(&named.item_id),
-            })?;
-        items::require_version(&item, Some(named.version))?;
-        let (from_id, to_id, edge_type) = match reverse {
-            Some(kind) => (&named.other_id, &named.item_id, kind.id.as_str()),
-            None => (&named.item_id, &named.other_id, named.name.as_str()),
+        let (from_id, to_id, edge_type) = match self.reverse_of(&named.name) {
+            Some(kind) => {
+                self.require_unchanged(named, to_missing)?;
+                (&named.other_id, &named.item_id, kind.id.as_str())
+            }
+            None => {
+                self.require_unchanged(named, from_missing)?;
+                (&named.item_id, &named.other_id, named.name.as_str())
+            }
         };
         let missing = || {
             Refusal::new(
@@ -1178,8 +1180,7 @@ fn once(targets: &[String]) -> Vec<&String> {
         .collect()
 }
 
-/// Asks across every edge `inline` adds in the order of `POST /edges`, up to the checks on held
-/// edges. An edge that stands asks only for write on its type and a read of its other end.
+/// An edge that stands asks only for write on its type and a read of its other end.
 pub(crate) fn inline_gates(
     writing: &Writing<'_, '_, '_>,
     item: Endpoint<'_>,
@@ -1263,12 +1264,12 @@ pub(crate) fn inline_gates(
             ends.push((*kind, writing.row_as_to(kind, to)?));
         }
         for to in kept {
-            let readable = items::row(writing.tx(), to)?
-                .is_some_and(|row| writing.caller().may_read_type(&row.type_id));
-            if !readable {
-                return Err(to_missing(to));
-            }
+            writing.readable_item(to)?.ok_or_else(|| to_missing(to))?;
         }
+    }
+    // An endpoint type can't be judged for an item of a type nothing registered.
+    if inline.reverse_names && !writing.catalog.rules.known(item.type_id) {
+        return Err(unknown_type(item.type_id));
     }
     for (kind, to) in &ends {
         writing.judge_cascade(kind, to.into())?;

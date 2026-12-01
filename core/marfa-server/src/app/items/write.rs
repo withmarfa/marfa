@@ -631,15 +631,12 @@ fn require_declared(declared: &str, row: &Item) -> Result<()> {
     .with_detail("actual_type", row.type_id.as_str()))
 }
 
-fn unknown_row(row: &Item) -> Refusal {
+pub(crate) fn unknown_type(type_id: &str) -> Refusal {
     Refusal::new(
         Code::UnknownType,
-        format!(
-            "Unknown type: {0}. Register it via POST /types before writing items of it.",
-            row.type_id
-        ),
+        format!("Unknown type: {type_id}. Register it via POST /types before writing items of it."),
     )
-    .with_detail("type", row.type_id.as_str())
+    .with_detail("type", type_id)
 }
 
 fn refuse_other_type(row: &Item, declared: &str, named_by_id: bool) -> Result<()> {
@@ -1362,14 +1359,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             refuse_undeclared(self.caller(), &self.catalog, &put.type_id, properties, None)?;
         }
         if !rules.known(&put.type_id) {
-            return Err(Refusal::new(
-                Code::UnknownType,
-                format!(
-                    "Unknown type: {0}. Register it via POST /types before writing items of it.",
-                    put.type_id
-                ),
-            )
-            .with_detail("type", put.type_id.as_str()));
+            return Err(unknown_type(&put.type_id));
         }
         let sent = put.properties.unwrap_or_default();
         let properties = rules.created_properties(&put.type_id, &sent);
@@ -1517,7 +1507,26 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(Landing::Edges(item, resolution))
     }
 
+    fn judge_edges(&self, row: &Item, writing: &Writing) -> Result<()> {
+        let Some(inline) = &writing.edges else {
+            return Ok(());
+        };
+        let item = edges::Endpoint {
+            type_id: writing.destination.as_deref().unwrap_or(&row.type_id),
+            ..row.into()
+        };
+        edges::inline_gates(&self.edge_writing(), item, inline)
+    }
+
     fn judge_change(&self, row: &Item, writing: &Writing) -> Result<()> {
+        // A hidden from item answers as a missing one whatever else the write breaks.
+        let edges_first = writing
+            .edges
+            .as_ref()
+            .is_some_and(|edges| edges.reverse_names);
+        if edges_first {
+            self.judge_edges(row, writing)?;
+        }
         let tx = self.unit.tx();
         let rules = &self.catalog.rules;
         if let Some(destination) = writing.destination.as_deref()
@@ -1533,7 +1542,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .with_detail("type", destination));
         }
         if (writing.writes_row() || writing.exact) && !rules.known(&row.type_id) {
-            return Err(unknown_row(row));
+            return Err(unknown_type(&row.type_id));
         }
         if let Some(source_id) = writing.source_id.as_deref()
             && Some(source_id) != row.source_id.as_deref()
@@ -1557,12 +1566,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if let Some(properties) = &writing.properties {
             refuse_undeclared(self.caller(), &self.catalog, resulting, properties, None)?;
         }
-        if let Some(inline) = &writing.edges {
-            let item = edges::Endpoint {
-                type_id: resulting,
-                ..row.into()
-            };
-            edges::inline_gates(&self.edge_writing(), item, inline)?;
+        if !edges_first {
+            self.judge_edges(row, writing)?;
         }
         if writing.exact
             && conflict::precondition(row.version, writing.version, true) == Precondition::Refused

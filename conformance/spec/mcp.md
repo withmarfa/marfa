@@ -546,19 +546,27 @@ If an MCP item write would add an edge by a reverse name, and `POST /edges` woul
 
 ### `mcp/reverse-name-order`
 
-When a `marfa_create` call or a `marfa_bulk_save` entry would add an edge by a reverse name and meets more than one refusal, the server MUST give the first in the order of `edges/create-order` for the item as the write leaves it, with the item's `version` and its invalid `properties` refused after the answers on a malformed id, the from item, write on its type, write on the edge type, a self-loop, the edge's `properties`, write on the to item's type and an endpoint type, and before those on a duplicate triple, cardinality and a cycle.
+When a `marfa_create` call or a `marfa_bulk_save` entry would add one edge, by a reverse name, names no other edge, and that edge and the item's `version` and `properties` meet more than one refusal, the server MUST give the first in the order of `edges/create-order` for the item as the write leaves it, with the item's `version` and its invalid `properties` refused after the answers on a malformed id, the from item, write on its type, write on the edge type, a self-loop, the edge's `properties`, write on the to item's type and an endpoint type, and before those on a duplicate triple, cardinality and a cycle.
 
 **Reason:** the first group reads only the edge and its two ends, as `edges/inline-order` does for an edge named by its type's ID. The second reads the edges the item holds.
 
-**Tests:** `compliance/mcp-item-edges.test.ts › asks for the item named and write on its type before write on the edge type`, `› answers what reads only the edge and its ends before the item's version and properties, and the rest after`.
+**Tests:** `compliance/mcp-item-edges.test.ts › asks for the item named and write on its type before write on the edge type`, `› answers what reads only the edge and its ends before the item's version and properties, and the rest after`, `› answers a hidden or missing parent and a self-edge before a property strict mode refuses, on a new item and a saved one`.
+
+### `mcp/edges-unknown-type`
+
+If a `marfa_create` call or a `marfa_bulk_save` entry would create an item of a type nothing registered that the credential may write, and its `edges` meet no refusal but an endpoint type, then the server MUST refuse that item's write with code `unknown_type`.
+
+**Reason:** an edge type that takes only some types can't judge a type nothing registered, so the type is what the agent has to fix.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › answers unknown_type before an endpoint type the edge type refuses, and after a hidden or missing parent`.
 
 ### `mcp/reverse-name-hidden`
 
-If a `marfa_create` call or a `marfa_bulk_save` entry names by a reverse name an item the credential may not read, then the server MUST answer exactly as for an id no item holds, `item_not_found` with the message `Edge from item not found: <id>`, whether or not the edge stands and whatever the `version` and `properties` sent.
+If a `marfa_create` call or a `marfa_bulk_save` entry that would create an item or change a saved one out of the trash names by a reverse name an item the credential may not read, and every id in its `edges` is well formed, then the server MUST refuse that item's write exactly as for an id no item holds, with code `item_not_found` and the message `Edge from item not found: <id>` for the first such id, whether or not the edge stands and whatever valid `version` value or `properties` object it sends.
 
-**Reason:** the answer does not disclose which hidden item an edge to the saved item runs from.
+**Reason:** the answer does not disclose which hidden item an edge to the saved item runs from. An atomic `marfa_bulk_save` call carries that refusal as `mcp/bulk-edge-refused-atomic` says.
 
-**Tests:** `compliance/mcp-item-edges.test.ts › answers a hidden parent, another hidden item and a missing one alike, whatever else the entry breaks`.
+**Tests:** `compliance/mcp-item-edges.test.ts › answers a hidden parent, another hidden item and a missing one alike, whatever else the entry breaks`, `› answers a hidden or missing parent and a self-edge before a property strict mode refuses, on a new item and a saved one`, `› answers unknown_type before an endpoint type the edge type refuses, and after a hidden or missing parent`.
 
 ### `mcp/reverse-name-edge-hidden`
 
@@ -682,7 +690,7 @@ If a `marfa_update` call names a version other than the item's current version, 
 
 ### `mcp/update-changed-mid-call`
 
-If the item's version changes after a `marfa_update` call reads it and before one of the call's writes, then the server MUST refuse that write and every later one, and answer a tool error with code `version_conflict` that names the refused step in `failed_step` and the steps already written in `applied`.
+If the item's version changes after a `marfa_update` call reads it and before one of the call's writes, and `mcp/update-trashed-mid-call` does not apply, then the server MUST refuse that write and every later one, and answer a tool error with code `version_conflict` that names the refused step in `failed_step` and the steps already written in `applied`.
 
 **Reason:** each write names the version the call read or the one its own previous write left, so the agent's change never lands on a change it has not seen. An edge named by a reverse name runs from another item, and is held to the version of the item the call changes.
 
@@ -690,11 +698,11 @@ If the item's version changes after a `marfa_update` call reads it and before on
 
 ### `mcp/update-trashed-mid-call`
 
-If the item goes to the trash after a `marfa_update` call reads it and before one of the call's `add_edges` steps, then the server MUST refuse that step and every later one, and answer a tool error with code `item_not_found` that names the refused step in `failed_step` and the steps already written in `applied`.
+If the item goes to the trash after a `marfa_update` call reads it, and the next step the call would write is not its state step, then the server MUST refuse that step and every later one, and answer a tool error with code `item_not_found` that names the refused step in `failed_step` and the steps already written in `applied`.
 
-**Reason:** a move to the trash keeps the item's version, so the version cannot stop the step. An edge such as `attached-to` takes a to item in the trash, which would put the part added in the trash too.
+**Reason:** a move to the trash keeps the item's version, so the version cannot stop the step. Adding an edge such as `attached-to` to a host in the trash would put the part in the trash too, and removing one there would leave the part in the trash when the host is restored. `mcp/update-state-moved-mid-call` answers the state step.
 
-**Tests:** `compliance/mcp-scripted.test.ts › adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write`.
+**Tests:** `compliance/mcp-scripted.test.ts › adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write`, `› removes no edge, by edge type or by reverse name, when the item is trashed between the call's read and its removal, and a restore of the host brings the part back`, `› changes no field and no tag when the item is edited and trashed between the call's read and that write`.
 
 ### `mcp/update-from-required`
 
@@ -722,7 +730,7 @@ If a `marfa_update` call names a `from` other than the state the item is in, and
 
 ### `mcp/update-state-moved-mid-call`
 
-If the item moves to a state other than the call's `from` after a `marfa_update` call reads it and before the call's state step, then the server MUST refuse that step and every later one, and answer a tool error with code `state_conflict` that names `from` in `details.expected`, the state the item is in in `details.actual`, the refused step in `failed_step` and the steps already written in `applied`.
+If the item moves to a state other than the call's `from`, and its version does not change, after a `marfa_update` call reads it and before the call's state step, then the server MUST refuse that step and every later one, and answer a tool error with code `state_conflict` that names `from` in `details.expected`, the state the item is in in `details.actual`, the refused step in `failed_step` and the steps already written in `applied`.
 
 **Reason:** a move between states keeps the item's version, so only `from` tells the agent that the item it read is no longer the one the step would change.
 
