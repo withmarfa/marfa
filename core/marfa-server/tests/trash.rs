@@ -383,8 +383,8 @@ async fn comment_after_key_trash_and_purge(registered: bool) -> (String, bool) {
         .await
         .landed(StatusCode::CREATED);
     let key = json!({
-        "label": "legacy",
-        "source": "legacy",
+        "label": "ticketer",
+        "source": "ticketer",
         "permissions": ["items.purge"],
         "type_permissions": { "user.ticket": "write" },
     });
@@ -397,7 +397,7 @@ async fn comment_after_key_trash_and_purge(registered: bool) -> (String, bool) {
             .unwrap()
             .execute(
                 "INSERT INTO connectors (id, key_id, source, name, read_only_types, \
-                 registered_at, updated_at) VALUES ('before', ?1, 'legacy', 'legacy', '[]', \
+                 registered_at, updated_at) VALUES ('before', ?1, 'ticketer', 'ticketer', '[]', \
                  '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
                 [&key_id],
             )
