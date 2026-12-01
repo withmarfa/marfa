@@ -610,6 +610,14 @@ If every edge a `marfa_bulk_save` entry names by a reverse name already stands, 
 
 **Tests:** `compliance/mcp-item-edges.test.ts › replaces an item's edges of a type listed and only adds those of a reverse name`.
 
+### `mcp/bulk-reverse-quiet`
+
+When a `marfa_bulk_save` entry changes nothing on the saved item it lands on but the edges to it that a reverse name adds, the server MUST NOT announce `item.updated` for it.
+
+**Reason:** each of those edges belongs to the item it runs from and is announced as `edge.created`, as one written by `POST /edges` is.
+
+**Tests:** `compliance/mcp-item-edges.test.ts › announces the edge a reverse name adds and no item.updated for the entry's item`.
+
 ### `mcp/bulk-edges-skipped`
 
 When a `marfa_bulk_save` call whose `mode` is `create_only` skips an entry, the server MUST NOT write the entry's edges.

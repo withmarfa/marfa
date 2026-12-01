@@ -16,16 +16,18 @@ import {
   toolResult,
   type McpConnection,
 } from "../../utils/mcp.js";
+import type { SseEvent } from "../../utils/sse.js";
+import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
 /** The edges an item write over MCP carries, by edge type ID and by reverse name. */
 
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
+let apiKey: string;
 let mcp: McpConnection;
 
 beforeAll(async () => {
-  let apiKey: string;
   ({ ctx, client, apiUrl, apiKey } = await createTestContext(
     "compliance",
     "mcp-item-edges",
@@ -380,6 +382,74 @@ describe("marfa_bulk_save edges", () => {
       error: { code: "edge_constraint_violation" },
     });
     expect(await sourcesOf(id, "parent-of")).toEqual([parent.id]);
+  });
+});
+
+/** The frames `act` causes, read up to the frame of an item written after it. */
+async function announced(
+  act: () => Promise<void>,
+  signal: AbortSignal,
+): Promise<SseEvent[]> {
+  return withStreamAtCursor(apiUrl, apiKey, { signal }, async (stream) => {
+    await act();
+    const witness = (await save()).id;
+    const ofWitness = (frame: SseEvent) =>
+      (frame.data as { item?: { id?: string } }).item?.id === witness;
+    const { events } = await collectUntil(
+      stream,
+      (frames) => frames.some(ofWitness),
+      `the witness ${witness}`,
+      signal,
+    );
+    return events.slice(0, events.findIndex(ofWitness));
+  });
+}
+
+describe("what marfa_bulk_save announces for edges", () => {
+  it("announces the edge a reverse name adds and no item.updated for the entry's item", async ({
+    signal,
+  }) => {
+    const sourceId = `s-${randomUUID()}`;
+    const mark = `m-${randomUUID()}`;
+    const [list, part] = [
+      await save("core.collection", { title: "a list" }),
+      await save(),
+    ];
+    const send = async (edges: Record<string, string[]>) => {
+      const { results } = await bulk(
+        [entry(mark, { source_id: sourceId, edges })],
+        { mode: "upsert" },
+      );
+      return results[0]!;
+    };
+    const id = (await send({})).id!;
+    const framesOf = (frames: SseEvent[]) =>
+      frames.flatMap((frame) => {
+        const data = frame.data as {
+          item?: { id: string };
+          edge?: { from_id: string; to_id: string };
+        };
+        const touches =
+          data.item?.id === id ||
+          data.edge?.from_id === id ||
+          data.edge?.to_id === id;
+        return touches ? [frame.event] : [];
+      });
+
+    const added = await announced(async () => {
+      expect((await send({ "has-attachment": [part.id] })).outcome).toBe(
+        "updated",
+      );
+    }, signal);
+    expect(framesOf(added)).toEqual(["edge.created"]);
+
+    // The witness: an edge from the item, added the same way, is announced as its change.
+    const listed = await announced(async () => {
+      expect((await send({ "in-collection": [list.id] })).outcome).toBe(
+        "updated",
+      );
+    }, signal);
+    expect(framesOf(listed)).toEqual(["item.updated", "edge.created"]);
   });
 });
 

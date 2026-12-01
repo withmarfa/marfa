@@ -612,7 +612,7 @@ When a write creates an item, the server MUST announce `item.created` for it.
 
 When `PATCH /items/{id}`, a `POST /items` that lands on an item by its natural key, a `POST /items/bulk` entry that lands on an item, or a bulk `update_properties`, `update_occurred_at` or `update_tier` action changes an item, the server MUST announce `item.updated` for it.
 
-**Reason:** a write that changes nothing stores nothing and announces nothing (`versions/unchanged-silent`).
+**Reason:** a write that changes nothing stores nothing and announces nothing (`versions/unchanged-silent`). An edge to an item, which `marfa_bulk_save` can add, is no change to it (`mcp/bulk-reverse-quiet`).
 
 **Tests:** `compliance/events-contract.test.ts › announces item.updated once for each write that changes an item`.
 
