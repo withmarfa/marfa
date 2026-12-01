@@ -274,6 +274,50 @@ describe("the test hooks", () => {
   );
 
   it(
+    "refuses a folder with no locks without MARFA_TEST_HOOKS, naming the setting",
+    async () => {
+      const refused = await bootRefused("test-hooks-no-locks", {
+        extraEnv: {
+          MARFA_TEST_HOOKS: "false",
+          MARFA_TEST_NO_LOCKS: "/nowhere",
+        },
+      });
+      try {
+        expect(refused).toMatchObject({ code: 1, signal: null });
+        expect(listened(refused)).toBe(false);
+        expect(settingLines(refused)).toEqual([
+          'MARFA_TEST_NO_LOCKS needs MARFA_TEST_HOOKS to be true (got "/nowhere")',
+        ]);
+      } finally {
+        await refused.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses a folder on a network share without MARFA_TEST_HOOKS, naming the setting",
+    async () => {
+      const refused = await bootRefused("test-hooks-share", {
+        extraEnv: {
+          MARFA_TEST_HOOKS: "false",
+          MARFA_TEST_NETWORK_SHARE: "/nowhere",
+        },
+      });
+      try {
+        expect(refused).toMatchObject({ code: 1, signal: null });
+        expect(listened(refused)).toBe(false);
+        expect(settingLines(refused)).toEqual([
+          'MARFA_TEST_NETWORK_SHARE needs MARFA_TEST_HOOKS to be true (got "/nowhere")',
+        ]);
+      } finally {
+        await refused.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "refuses a release that does not read as one, naming the setting",
     async () => {
       const refused = await bootRefused("test-hooks-release-form", {

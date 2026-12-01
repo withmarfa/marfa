@@ -1418,7 +1418,7 @@ Where the file system that holds the backup folder's files folder takes no file 
 
 **Reason:** an adopt does not write its claim over another there (`instance/backup-folder-unlocked-claim-kept`), so a confirmation could never be used. The person stops any other server that uses the folder, then removes the file.
 
-**Tests:** waiting on #3116.
+**Tests:** `compliance/mcp-file-acts.test.ts › refuses a preview of a files folder that takes no locks and holds an adopt's claim, naming the claim's file, where a folder that takes locks is previewed`.
 
 ### `mcp/adopt-preview-deletions`
 

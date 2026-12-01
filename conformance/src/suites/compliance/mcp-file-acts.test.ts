@@ -673,6 +673,44 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(store.id);
   });
 
+  it(
+    "refuses a preview of a files folder that takes no locks and holds an adopt's claim, naming the claim's file, where a folder that takes locks is previewed",
+    async () => {
+      const preview = async (locks: "takes locks" | "takes no locks") => {
+        const dir = tempFolder("marfa-mcp-claimed-");
+        const server = await bootFreshServer("mcp-file-acts-claimed", {
+          MARFA_OBJECT_STORE_BUCKET: "",
+          MARFA_BACKUP_PATH: dir,
+          MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
+          ...(locks === "takes no locks" ? { MARFA_TEST_NO_LOCKS: dir } : {}),
+        });
+        try {
+          await afterFirstScheduledBackup(server);
+          const files = join(dir, "files", await instanceIdOf(server));
+          rmSync(join(files, ".marfa-store"));
+          const claim = join(files, ".marfa-store.pending");
+          writeFileSync(claim, randomUUID());
+          const { connection } = await admin(server, "claim-preview", [
+            "backups.manage",
+          ]);
+          return { answer: await callTool(connection, ADOPT, {}), claim };
+        } finally {
+          await server.stop();
+        }
+      };
+
+      const locked = await preview("takes locks");
+      expect(toolResult(locked.answer).confirm).toEqual(expect.any(String));
+
+      const unlocked = await preview("takes no locks");
+      const refused = toolError(unlocked.answer);
+      expect(refused.code).toBe("conflict");
+      expect(refused.message).toContain(unlocked.claim);
+      expect(unlocked.answer.body.confirm).toBeUndefined();
+    },
+    2 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
   it("adopts nothing without a confirmation, and previews what adopting forgets and clears", async () => {
     await marked();
     const backup = await ownerOf(folder).runBackup();

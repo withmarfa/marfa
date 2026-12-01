@@ -171,9 +171,12 @@ let plan: Plan;
 let paths: string[] = [];
 let archiveSeen: (() => void) | undefined;
 
+/** The host the stand-in is named by in the addresses its release gives. */
+let host = "127.0.0.1";
+
 function origin(): string {
   const { port } = feed.address() as AddressInfo;
-  return `http://127.0.0.1:${port}`;
+  return `http://${host}:${port}`;
 }
 
 const DOWNLOADS = `/withmarfa/marfa/releases/download/v${RELEASE}`;
@@ -848,6 +851,57 @@ async function maintainer(install: Installed): Promise<McpConnection> {
     "/mcp/admin",
   );
 }
+
+it(
+  "downloads a release's files only at a public address, though allow_private_addresses is true, and asks nothing where the name resolves to a loopback one",
+  async () => {
+    // A server of its own, since the resolver fault stays with the server.
+    const install = await installed("updates-swap-public");
+    const written = await controlRequest(
+      install.server.controlSocket,
+      "/config",
+      {
+        method: "PATCH",
+        body: { allow_private_addresses: true },
+      },
+    );
+    expect(written.status, JSON.stringify(written.body)).toBe(200);
+    expect(written.body).toMatchObject({ allow_private_addresses: true });
+    let connections = 0;
+    const counted = () => {
+      connections += 1;
+    };
+    host = "api.github.com";
+    feed.on("connection", counted);
+    try {
+      // Set first, so no real lookup is made; `a>b` is judged at a and reached at b.
+      await install.server.setFault(
+        "resolve:api.github.com=93.184.216.34>127.0.0.1",
+      );
+      await install.server.setFault(`release-feed=${origin()}/latest`);
+      await offer(install, GOOD, { archiveStatus: 500 });
+
+      // The witness: judged public, the archive is asked for.
+      paths = [];
+      const answered = await endsFailed(install);
+      expect(answered.reason).toContain("500");
+      expect(archiveRequests()).toBe(1);
+
+      await install.server.setFault("resolve:api.github.com=127.0.0.1");
+      paths = [];
+      connections = 0;
+      const refused = await endsFailed(install);
+      expect(refused.reason).toContain("not public");
+      expect(connections).toBe(0);
+      expect(paths).toEqual([]);
+      expectUnchanged(install, "a download from an address that is not public");
+    } finally {
+      host = "127.0.0.1";
+      feed.off("connection", counted);
+    }
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
 
 it(
   "previews the release an update would move to with a confirmation, starts nothing, and starts the update on the confirmation",

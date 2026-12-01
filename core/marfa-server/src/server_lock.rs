@@ -158,6 +158,11 @@ pub(crate) fn try_lock(file: &File) -> Result<(), TryLockError> {
     if let Some(code) = NO_LOCKS.get() {
         return Err(TryLockError::Error(io::Error::from_raw_os_error(code)));
     }
+    #[cfg(feature = "test-hooks")]
+    if crate::folder_lock::stated::takes_no_locks(file) {
+        let none = io::Error::from_raw_os_error(libc::ENOTSUP);
+        return Err(TryLockError::Error(none));
+    }
     file.try_lock()
 }
 
