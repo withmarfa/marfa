@@ -5230,7 +5230,7 @@ If an item's name is taken from the property its preview is computed from, then 
 
 ### `device/item-preview-headings`
 
-When computing a preview, a device MUST leave out every heading that comes before the first line to give the preview text, a line `device/item-preview-after-name` leaves out giving none, where a heading is either a line outside a fence, front matter and a footnote definition that begins, after any leading whitespace, with one to six `#` followed by whitespace or the line's end, or a setext heading (`device/item-preview-setext`).
+When computing a preview, a device MUST leave out every heading that comes before the first line to give the preview text, a line `device/item-preview-after-name` leaves out giving none, where a heading is a line outside a fence, front matter and a footnote definition that either begins, after any leading whitespace, with one to six `#` followed by whitespace or the line's end, or belongs to a setext heading (`device/item-preview-setext`) whose first line opens neither a quote nor a list item.
 
 **Reason:** A heading at the start labels what follows, so a preview that began with it would spend its line on a title or a label such as `Summary` rather than on the item's text. A `#` after a quote or list marker does not begin its line, a heading after the first text is part of that text, and a body of headings alone has no preview (`device/item-preview-none`).
 
@@ -5238,7 +5238,7 @@ When computing a preview, a device MUST leave out every heading that comes befor
 
 ### `device/item-preview-setext`
 
-When looking for the headings `device/item-preview-headings` leaves out, a device MUST read a paragraph and the underline after it as one setext heading, as CommonMark reads them, where an underline is a line of only `=` or only `-` characters, indented at most three spaces and followed only by spaces and tabs, a table and a footnote definition end a paragraph, as does a fence or a `#` heading at any indentation, and HTML is paragraph text like any other.
+When looking for the headings `device/item-preview-headings` leaves out, a device MUST read a paragraph and the underline after it as one setext heading, as CommonMark reads them except that, after a blank line or a list marker alone on its line, it does not read an indented line as part of a list item, where an underline is a line of only `=` or only `-` characters, indented at most three spaces and followed only by spaces and tabs, a table and a footnote definition end a paragraph, as does a fence or a `#` heading at any indentation, and HTML is paragraph text like any other.
 
 **Reason:** CommonMark reads `---` after a blank line, a quote or a list item as a thematic break, not an underline, and a table's delimiter row holds pipes. So text, an empty line and `---` keep the text, while `---` directly under a line of text makes that line a heading.
 

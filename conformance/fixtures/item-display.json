@@ -282,6 +282,26 @@
       "preview": "intro Title text"
     },
     {
+      "description": "keeps an underlined heading inside a quote",
+      "type": "core.note",
+      "properties": {
+        "title": "Quoted underline",
+        "body": "> Title\n> ===\n\nText"
+      },
+      "name": "Quoted underline",
+      "preview": "Title === Text"
+    },
+    {
+      "description": "reads an indented line after a list marker alone on its line as a new paragraph",
+      "type": "core.note",
+      "properties": {
+        "title": "Bare marker",
+        "body": "-\n  foo\n---\nText"
+      },
+      "name": "Bare marker",
+      "preview": "Text"
+    },
+    {
       "description": "removes task boxes and nested quote and list markers",
       "type": "core.note",
       "properties": {
