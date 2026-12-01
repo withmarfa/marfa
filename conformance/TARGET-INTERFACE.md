@@ -496,9 +496,12 @@ name>` line) and on the names the server uses in the programs folder:
   programs, replaces `.marfa.next` and `.marfa-server.previous` to leave a swap
   half done or an old release that will not open the database, takes the record
   folder's write bit or makes the server program immutable so that a start
-  cannot be counted or a program moved, and writes the database's schema
-  version, loads `fixtures/database-v0.0.90.sql` in its place or holds its write
-  lock. No door or fault makes an update stop in any of these states. It also
+  cannot be counted or a program moved, puts a folder where the old `marfa` is
+  kept aside so that the new one cannot take its place, moves the data folder
+  away and removes the log folder so that `marfa server run` makes them again,
+  and writes the database's schema version, loads
+  `fixtures/database-v0.0.90.sql` in its place or holds its write lock. No door
+  or fault makes an update stop in any of these states. It also
   starts a copy of the server itself on some or all of the install's paths, as a
   server that outlived its `marfa server run`. The new release's programs are
   shell scripts, and the one that stays up runs the build under test as that
@@ -658,7 +661,7 @@ A debug build of `marfa`, which the `device` and `cli` projects drive, reads
 start of a new release to settle, the 2 hours it gives that start's database
 upgrade and the 30 seconds it waits for the last server of the install. A
 release build reads none of them. A fixture that sets one tests the bound, not
-the figure it replaces. No fixture sets `MARFA_TEST_LET_GO_MS`.
+the figure it replaces.
 
 ## Faults
 

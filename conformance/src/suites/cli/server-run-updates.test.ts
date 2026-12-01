@@ -136,45 +136,50 @@ const modes = (...paths: string[]) =>
   paths.map((path) => (statSync(path).mode & 0o777).toString(8));
 
 describe("the new release's server settles the update", () => {
-  it("settles an update as succeeded once the new release has stayed up, putting the new marfa in place", async () => {
-    const install = await supervised();
-    expect(await progress(install)).toEqual({ state: "idle", release: null });
-    await install.swap("serve");
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "settles an update as succeeded once the new release has stayed up, putting the new marfa in place",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      expect(await progress(install)).toEqual({ state: "idle", release: null });
+      await install.swap("serve");
 
-    const began = Date.now();
-    const limit = 45_000;
-    const run = install.run({
-      env: { MARFA_TEST_TRIAL_LIMIT_MS: String(limit) },
-    });
-    await install.healthy();
-    const settling = (await install.client.getUpdate()).data;
-    expect(settling.release).toBe(NEW_RELEASE);
-    expect(settling.progress).toEqual({
-      state: "settling",
-      release: NEW_RELEASE,
-    });
-    expect(install.digest(join(install.programs, "marfa"))).toBe(
-      install.before.marfa,
-    );
-    expect(existsSync(next(install))).toBe(true);
-
-    expect((await outcome(install, "succeeded")).release).toBe(NEW_RELEASE);
-    expect(Date.now() - began).toBeGreaterThanOrEqual(20_000);
-    expectNewPrograms(install);
-    for (const name of ["marfa", "marfa-server"]) {
-      const asked = spawnSync(join(install.programs, name), ["--version"], {
-        encoding: "utf8",
+      const began = Date.now();
+      const limit = 45_000;
+      const run = install.run({
+        env: { MARFA_TEST_TRIAL_LIMIT_MS: String(limit) },
       });
-      expect(asked.stdout.trim()).toBe(`${name} ${NEW_RELEASE}`);
-    }
-    expect(install.record("pending.json")).toBeNull();
-    expect(await progress(install)).toEqual({ state: "idle", release: null });
+      await install.healthy();
+      const settling = (await install.client.getUpdate()).data;
+      expect(settling.release).toBe(NEW_RELEASE);
+      expect(settling.progress).toEqual({
+        state: "settling",
+        release: NEW_RELEASE,
+      });
+      expect(install.digest(join(install.programs, "marfa"))).toBe(
+        install.before.marfa,
+      );
+      expect(existsSync(next(install))).toBe(true);
 
-    // A start that settled is not ended when its limit passes.
-    await sleep(Math.max(0, began + limit + 3_000 - Date.now()));
-    expect(run.running(), run.said()).toBe(true);
-    await install.healthy();
-  });
+      expect((await outcome(install, "succeeded")).release).toBe(NEW_RELEASE);
+      expect(Date.now() - began).toBeGreaterThanOrEqual(20_000);
+      expectNewPrograms(install);
+      for (const name of ["marfa", "marfa-server"]) {
+        const asked = spawnSync(join(install.programs, name), ["--version"], {
+          encoding: "utf8",
+        });
+        expect(asked.stdout.trim()).toBe(`${name} ${NEW_RELEASE}`);
+      }
+      expect(install.record("pending.json")).toBeNull();
+      expect(await progress(install)).toEqual({ state: "idle", release: null });
+
+      // A start that settled is not ended when its limit passes.
+      await sleep(Math.max(0, began + limit + 3_000 - Date.now()));
+      expect(run.running(), run.said()).toBe(true);
+      await install.healthy();
+    },
+  );
 
   it("marks that the database upgrade began before it changes the database, and that it ended", async () => {
     const install = await supervised({
@@ -206,6 +211,22 @@ describe("the new release's server settles the update", () => {
       })
       .toBe("ended");
     expect(userVersion(install)).toBeGreaterThan(OLD_SCHEMA);
+  });
+
+  it("puts the old release back when the server program no longer reports the new release at the settle", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    const run = install.run();
+    await install.healthy();
+    install.replace(
+      "marfa-server",
+      `#!/bin/sh\necho 'marfa-server ${REPORTS_OTHER}'\n`,
+    );
+    expect(await run.exited, run.said()).toBe(75);
+    expect(last(install)?.reason).toContain(
+      `marfa-server reports 'marfa-server ${REPORTS_OTHER}'`,
+    );
+    expectOldPrograms(install);
   });
 
   it("puts the old release back when a program does not report the new release, and answers that it is restarting into the old one", async () => {
@@ -415,55 +436,58 @@ describe("marfa server run counts and times the starts of a new release", () => 
     expect(starts(install)).toBe(1);
   });
 
-  it("waits 30 seconds for the last server of the install to let go, and counts and puts back nothing while it holds on", async () => {
-    const install = await supervised();
-    await install.swap("exit 1");
-    // Each of the three locks alone is waited for. A run that waits for
-    // nothing counts its start and ends well within these 3 seconds.
-    for (const lock of ["database", "blobs", "socket"] as const) {
-      const holder = await install.lingeringServer(lock);
-      const run = install.run();
-      await sleep(3_000);
-      expect(run.running(), `${lock}: ${run.said()}`).toBe(true);
-      expect(starts(install), lock).toBe(0);
-      expect(install.asked(), lock).toEqual([]);
-      run.signal("SIGTERM");
-      await run.exited;
-      holder.signal("SIGTERM");
-      await holder.exited;
-    }
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "waits 30 seconds for the last server of the install to let go, and counts and puts back nothing while it holds on",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("exit 1");
+      // Each of the three locks alone is waited for. A run that waits for
+      // nothing counts its start and ends well within these 3 seconds.
+      const soon = { MARFA_TEST_LET_GO_MS: "3000" };
+      for (const lock of ["database", "blobs", "socket"] as const) {
+        const holder = await install.lingeringServer(lock);
+        const run = await endsWith(install, 75, soon);
+        expect(run.said(), lock).toContain("still holds");
+        expect(starts(install), lock).toBe(0);
+        expect(install.asked(), lock).toEqual([]);
+        holder.signal("SIGTERM");
+        await holder.exited;
+      }
 
-    const lingering = await install.lingeringServer();
+      const lingering = await install.lingeringServer();
 
-    const began = Date.now();
-    const refused = await endsWith(install, 75);
-    expect(Date.now() - began).toBeGreaterThanOrEqual(30_000);
-    expect(refused.said()).toContain("still holds");
-    expect(refused.said()).toContain("after 30 seconds");
-    expect(starts(install)).toBe(0);
-    expect(install.asked()).toEqual([]);
-    lingering.signal("SIGTERM");
-    await lingering.exited;
+      const began = Date.now();
+      const refused = await endsWith(install, 75);
+      expect(Date.now() - began).toBeGreaterThanOrEqual(30_000);
+      expect(refused.said()).toContain("still holds");
+      expect(refused.said()).toContain("after 30 seconds");
+      expect(starts(install)).toBe(0);
+      expect(install.asked()).toEqual([]);
+      lingering.signal("SIGTERM");
+      await lingering.exited;
 
-    // Two starts that end, so that the next would put the old release back.
-    await endsWith(install, 75);
-    await endsWith(install, 75);
-    expect(starts(install)).toBe(2);
-    const again = await install.lingeringServer();
-    const waiting = install.run();
-    await sleep(3_000);
-    expect(waiting.running(), waiting.said()).toBe(true);
-    expect(starts(install)).toBe(2);
-    expect(install.digest(join(install.programs, "marfa-server"))).toBe(
-      install.next.server,
-    );
-    expect(last(install)).toBeNull();
+      // Two starts that end, so that the next would put the old release back.
+      await endsWith(install, 75);
+      await endsWith(install, 75);
+      expect(starts(install)).toBe(2);
+      const again = await install.lingeringServer();
+      const held = await endsWith(install, 75, soon);
+      expect(held.said()).toContain("still holds");
+      expect(starts(install)).toBe(2);
+      expect(install.digest(join(install.programs, "marfa-server"))).toBe(
+        install.next.server,
+      );
+      expect(last(install)).toBeNull();
 
-    again.signal("SIGTERM");
-    expect(await waiting.exited, waiting.said()).toBe(75);
-    expect(last(install)?.outcome).toBe("rolled_back");
-    expectOldPrograms(install);
-  });
+      again.signal("SIGTERM");
+      await again.exited;
+      await endsWith(install, 75);
+      expect(last(install)?.outcome).toBe("rolled_back");
+      expectOldPrograms(install);
+    },
+  );
 
   it("ends a start that has not settled within its limit, keeps it counted, and names the limit when it puts the old release back", async () => {
     const install = await supervised();
@@ -484,39 +508,44 @@ describe("marfa server run counts and times the starts of a new release", () => 
     expectOldPrograms(install);
   });
 
-  it("times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end", async () => {
-    const install = await supervised();
-    await install.swap("upgrade-hang");
-    const began = Date.now();
-    const upgrading = await endsWith(install, 75, {
-      MARFA_TEST_TRIAL_LIMIT_MS: "3000",
-      MARFA_TEST_UPGRADE_LIMIT_MS: "6000",
-    });
-    expect(Date.now() - began).toBeGreaterThanOrEqual(6_000);
-    expect(upgrading.said()).toContain(
-      "did not finish upgrading the database within 6 seconds",
-    );
-    expect(starts(install)).toBe(1);
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "times a database upgrade apart from the start, ends one that outlasts its own limit, and times the start again from its end",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("upgrade-hang");
+      const began = Date.now();
+      const upgrading = await endsWith(install, 75, {
+        MARFA_TEST_TRIAL_LIMIT_MS: "3000",
+        MARFA_TEST_UPGRADE_LIMIT_MS: "6000",
+      });
+      expect(Date.now() - began).toBeGreaterThanOrEqual(6_000);
+      expect(upgrading.said()).toContain(
+        "did not finish upgrading the database within 6 seconds",
+      );
+      expect(starts(install)).toBe(1);
 
-    install.forgetAsked();
-    install.behave("upgrade-then-hang 7");
-    const again = Date.now();
-    const upgraded = await endsWith(install, 75, {
-      MARFA_TEST_TRIAL_LIMIT_MS: "4000",
-      MARFA_TEST_UPGRADE_LIMIT_MS: "60000",
-    });
-    // The 7 s upgrade ran past the start's limit without being ended for it,
-    // and the start then had the whole limit again.
-    expect(Date.now() - again).toBeGreaterThanOrEqual(7_000 + 4_000);
-    expect(install.starts()).toEqual(["start", "upgraded"]);
-    const why = "did not settle within 4 seconds of upgrading the database";
-    expect(upgraded.said()).toContain(why);
-    expect(starts(install)).toBe(2);
+      install.forgetAsked();
+      install.behave("upgrade-then-hang 7");
+      const again = Date.now();
+      const upgraded = await endsWith(install, 75, {
+        MARFA_TEST_TRIAL_LIMIT_MS: "4000",
+        MARFA_TEST_UPGRADE_LIMIT_MS: "60000",
+      });
+      // The 7 s upgrade ran past the start's limit without being ended for it,
+      // and the start then had the whole limit again.
+      expect(Date.now() - again).toBeGreaterThanOrEqual(7_000 + 4_000);
+      expect(install.starts()).toEqual(["start", "upgraded"]);
+      const why = "did not settle within 4 seconds of upgrading the database";
+      expect(upgraded.said()).toContain(why);
+      expect(starts(install)).toBe(2);
 
-    await endsWith(install, 75);
-    expect(last(install)?.outcome).toBe("rolled_back");
-    expect(last(install)?.reason).toContain(why);
-  });
+      await endsWith(install, 75);
+      expect(last(install)?.outcome).toBe("rolled_back");
+      expect(last(install)?.reason).toContain(why);
+    },
+  );
 
   it("ends with status 75 when the new release ends before it settles, whatever its status, and puts the old release back after two such starts", async () => {
     const install = await supervised();

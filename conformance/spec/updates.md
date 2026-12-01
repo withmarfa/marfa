@@ -430,7 +430,7 @@ When the new release has stayed up for 20 seconds, the server MUST put the new `
 
 **Reason:** the server's own release proves only that the server program was swapped.
 
-**Tests:** `cli/server-run-updates.test.ts › settles an update as succeeded once the new release has stayed up, putting the new marfa in place`, `› puts the old release back when a program does not report the new release, and answers that it is restarting into the old one`.
+**Tests:** `cli/server-run-updates.test.ts › settles an update as succeeded once the new release has stayed up, putting the new marfa in place`, `› puts the old release back when a program does not report the new release, and answers that it is restarting into the old one`, `cli/server-run-updates.test.ts › puts the old release back when the server program no longer reports the new release at the settle`.
 
 ### `updates/settle-half-put-back`
 

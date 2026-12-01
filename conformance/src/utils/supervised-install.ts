@@ -194,7 +194,7 @@ function start(
   let ended = false;
   const exited = new Promise<number | NodeJS.Signals>((done, failed) => {
     child.once("error", failed);
-    child.once("exit", (code, signal) => {
+    child.once("close", (code, signal) => {
       ended = true;
       done(code ?? signal!);
     });
