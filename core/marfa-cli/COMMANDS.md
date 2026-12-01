@@ -1470,6 +1470,10 @@ Every edge type the instance holds.
 marfa edge-types list [OPTIONS]
 ```
 
+| Option | Description |
+| --- | --- |
+| `--counts` | Add to each edge type the key reads the `count` of its edges the key can read. |
+
 ### marfa edge-types register
 
 Register an edge type from its definition. Needs `metadata.edge_types:write` and write on its id and any reverse name in the key's edge map.

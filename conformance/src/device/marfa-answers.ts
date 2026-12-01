@@ -173,6 +173,8 @@ export function wireType(
     retentionPolicy?: Record<string, unknown>;
     /** Overrides the fixture's platform or registered provenance. */
     provenance?: Record<string, unknown>;
+    /** Overrides what the listing says of creating items of the type. */
+    creatable?: boolean;
   } = {},
 ): Record<string, unknown> {
   // Core and system roots are shipped; the other fixture roots model registrations.
@@ -214,6 +216,7 @@ export function wireType(
       default: "last_writer_wins",
     },
     own_roles: [],
+    creatable: options.creatable ?? !id.startsWith("system."),
     provenance:
       options.provenance ??
       (shipped

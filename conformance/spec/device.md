@@ -1004,11 +1004,11 @@ If the server's item type or edge type catalog differs from the one an interrupt
 
 ### `device/hydrate-icon-only-catalog`
 
-If the server's item type and edge type catalog differs from the one an interrupted hydration held only in the `display_hints.icon` of item types, then a device MUST adopt the new catalog and resume the hydration where it stopped, reporting it `resumed` and with no `restarted`.
+If the server's item type and edge type catalog differs from the one an interrupted hydration held only in the `display_hints.icon` or the `creatable` of item types, then a device MUST adopt the new catalog and resume the hydration where it stopped, reporting it `resumed` and with no `restarted`.
 
-**Reason:** an icon is read by no index, naming or body rule, so the items taken stand as they were indexed; restarting, or indexing every held item again, would cost a whole fill for a change of picture (`device/hydrate-restart-catalog` still holds for any other difference).
+**Reason:** no index, naming or body rule reads an icon or `creatable`, so the items taken stand as they were indexed; restarting, or indexing every held item again, would cost a whole fill for a change of picture or of what a New menu offers (`device/hydrate-restart-catalog` still holds for any other difference).
 
-**Tests:** `device/hydration.test.ts › resumes under a catalog that differs only in a type's icon, and holds the new icon`.
+**Tests:** `device/hydration.test.ts › resumes under a catalog that differs only in a type's icon, and holds the new icon`, `› resumes under a catalog that differs only in whether a type is creatable, and holds the new answer`.
 
 ### `device/hydrate-restart-head-aged-out`
 
@@ -5028,7 +5028,7 @@ A device MUST answer a read of either catalog from its copy alone, with no serve
 
 ### `device/catalog-type-read`
 
-A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), and where it came from (`device/catalog-type-provenance`).
+A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), and whether a person can create items of it (`device/catalog-type-creatable`).
 
 **Tests:** `device/catalog.test.ts › reads a registered type with its label and inherited fields, and an edge type's reverse name, from the copy alone`, `device/fidelity.test.ts › reads a registered type and edge type from a working copy as the server answers them`, `device/folders-frontmatter.test.ts › takes each display hint from the nearest type that sets it, as the server resolves them`.
 
@@ -5063,6 +5063,22 @@ A device MUST move the catalog version when a refresh changes a type's origin or
 **Reason:** a plugin update that changes only its version is visible through the catalog version (`device/catalog-version-moves`). The server keeps a type's creator on replacement (`types/creator-snapshot`), and a copy that still holds a creator answers the same catalog after catching up.
 
 **Tests:** `device/fidelity.test.ts › reads a platform type, a registered type and a plugin's type with the origin and plugin the server names, and moves the catalog version as the plugin installs and updates`, `device/catalog.test.ts › answers each type's origin and plugin from the copy alone, and moves the catalog version when a refresh changes provenance`, `device/catalog.test.ts › keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog`.
+
+### `device/catalog-type-creatable`
+
+A device MUST answer an item type's `creatable` as the listing it holds the type from gives it, and `true` where the listing gives none.
+
+**Reason:** an app builds its New menu from the copy alone (`device/catalog-offline`).
+
+**Tests:** `device/catalog.test.ts › answers whether a person can create each type from the copy alone, and moves the catalog version when a refresh changes it`, `device/fidelity.test.ts › matches the type registry a device resolves a subtree with`.
+
+### `device/catalog-type-creatable-system`
+
+A device MUST answer `creatable` `false` for a `system.*` type, whatever its catalog says of it.
+
+**Reason:** a copy that holds only the types Marfa ships has no server's word, and no item operation writes one (`items/system-types`).
+
+**Tests:** `device/catalog.test.ts › answers whether a person can create each type from the copy alone, and moves the catalog version when a refresh changes it`.
 
 ### `device/catalog-type-tables`
 

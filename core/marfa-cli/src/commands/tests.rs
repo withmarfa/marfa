@@ -2787,7 +2787,10 @@ fn the_overview_reads_as_sections_with_what_was_cut() {
         },
         "types": [{ "id": "core.note", "description": "Writing.", "count": 3 }],
         "total": 3,
-        "edge_types": [{ "id": "references", "access": "write" }],
+        "edge_types": [
+            { "id": "parent-of", "reverse_name": "child-of", "access": "read", "count": 1 },
+            { "id": "references", "access": "write" }
+        ],
         "tags": [{ "tag": "work", "count": 2 }],
         "views": [{ "id": "v1", "title": "Reading list" }],
         "truncated": { "tags": 40, "credential.type_permissions.read": 31 }
@@ -2805,6 +2808,7 @@ fn the_overview_reads_as_sections_with_what_was_cut() {
             "  core.note (3)  Writing.",
             "",
             "edge types",
+            "  parent-of (read, 1 edge, reversed child-of)",
             "  references (write)",
             "",
             "tags",

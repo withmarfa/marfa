@@ -98,6 +98,8 @@ export interface EdgeTypeDefinition extends EdgeTypeRegistration {
   shipped: boolean;
   acyclic: boolean;
   flat: boolean;
+  /** Answered by `GET /edge-types?include=counts` for a type the key reads. */
+  count?: number;
   created_at?: string;
   updated_at?: string;
 }
@@ -214,6 +216,8 @@ export interface TypeSchema {
   id: string; // Type identifier: "core.note", "acme.deal"
   /** Opaque; what the type reads as now. Named on a write, it makes the write refuse a type that has changed since. */
   revision?: string;
+  /** Answered by every read of a type; a write that names it stores none of it. */
+  creatable?: boolean;
   version?: number; // Server defaults to 0 on registration
   label?: string; // Optional human-readable display name (server auto-generates from id if omitted)
   /** The label's plural; the server makes one from the label if omitted. */

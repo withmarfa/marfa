@@ -13,6 +13,7 @@ const RECIPE = {
   parent: "core.note",
   label: "Family recipe",
   version: 0,
+  creatable: false,
   fields: { servings: { type: "number", required: true } },
 };
 
@@ -136,6 +137,9 @@ test("holds the types Marfa ships before a server's catalog is read, then reads 
     ],
   );
   assert.equal(recipe.titleField, "title");
+  assert.equal(recipe.creatable, false);
+  // A catalog that says nothing of a type reads it as creatable.
+  assert.equal(core.itemType("core.note").creatable, true);
   // The definition is the field as `GET /types/{id}` answers it, which carries
   // the label the field is shown by (`device/catalog-type-read`), here made
   // from its name, since the type declares none.

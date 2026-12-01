@@ -1,5 +1,7 @@
 //! Nothing outside `edges` reaches this module, so every write to the table goes through `write`.
 
+use std::collections::HashMap;
+
 use marfa_rules::edges::{Graph, Link, OnDelete};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -443,6 +445,41 @@ fn readable(
         sql.push(" AND ");
         reach.clause(sql, "f", reach_unindexed);
     }
+}
+
+/// How many edges of each of `edge_types` a walk of the listing to its end answers.
+pub(super) fn tally(
+    tx: &Transaction<'_>,
+    edge_types: &[String],
+    from: Option<&Reach>,
+) -> Result<HashMap<String, i64>> {
+    let every = Page {
+        from: None,
+        to: None,
+        edge_types,
+        catalog_types: &[],
+        updated_after: None,
+        updated_before: None,
+        after: None,
+        by_change: false,
+        limit: 0,
+    };
+    // An edge always has its from item, so the join is only for what judges it.
+    let joined = if from.is_some() {
+        " JOIN items f ON f.id = e.from_id"
+    } else {
+        ""
+    };
+    let mut sql = Sql::new(&format!(
+        "SELECT e.edge_type, COUNT(*) FROM edges e{joined} WHERE 1 = 1"
+    ));
+    readable(&mut sql, &every, from, (false, true));
+    sql.push(" GROUP BY e.edge_type");
+    let mut statement = tx.prepare_cached(&sql.text)?;
+    let found = statement.query_map(params_from_iter(&sql.values), |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
 fn ordered(sql: &mut Sql, page: &Page<'_>) {

@@ -364,6 +364,8 @@ export interface ItemType {
   origin: "platform" | "registered" | "plugin" | "unknown";
   /** The plugin that installed the type; null for any other origin. */
   plugin: { name: string; version: string } | null;
+  /** Whether a person can create items of the type. */
+  creatable: boolean;
 }
 
 /** An edge type as the copy holds it. */

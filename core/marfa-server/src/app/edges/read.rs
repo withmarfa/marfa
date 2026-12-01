@@ -1,6 +1,8 @@
 //! An edge opens by its from item and its edge type alone, judged before the limit, so a page
 //! comes back short only at its end and a cursor covers nothing hidden.
 
+use std::collections::HashMap;
+
 use rusqlite::Transaction;
 use serde_json::Value;
 
@@ -84,6 +86,37 @@ pub(super) fn from_reach(
 ) -> Result<Option<query::Reach>> {
     let reach = query::Reach::within_own(tx, caller, catalog)?;
     Ok((!reach.is_whole()).then_some(reach))
+}
+
+/// For each of `edge_types` the caller reads, how many of its edges the listing answers the
+/// caller; `None` where the listing refuses the caller outright.
+pub(crate) fn counts(
+    read: &Reader<'_, '_>,
+    edge_types: &[&str],
+) -> Result<Option<HashMap<String, i64>>> {
+    let (tx, caller) = (read.tx, &read.caller);
+    if caller.require_reach().is_err() {
+        return Ok(None);
+    }
+    let kinds: Vec<String> = edge_types
+        .iter()
+        .filter(|edge_type| caller.may_read_edge_type(edge_type))
+        .map(ToString::to_string)
+        .collect();
+    if kinds.is_empty() {
+        return Ok(Some(HashMap::new()));
+    }
+    let from = from_reach(tx, caller, &read.catalog)?;
+    let found = rows::tally(tx, &kinds, from.as_ref())?;
+    Ok(Some(
+        kinds
+            .into_iter()
+            .map(|kind| {
+                let total = found.get(&kind).copied().unwrap_or(0);
+                (kind, total)
+            })
+            .collect(),
+    ))
 }
 
 fn page_of(

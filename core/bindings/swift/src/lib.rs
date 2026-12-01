@@ -733,6 +733,9 @@ pub struct ItemType {
     pub origin: TypeOrigin,
     /// The plugin that installed the type, `nil` for any other origin.
     pub plugin: Option<TypePlugin>,
+    /// Whether a person can create items of the type. `false` for a `system.*` type and for one
+    /// connectors hold read only; it says nothing of what this credential may write.
+    pub creatable: bool,
 }
 
 /// One end of an edge.
@@ -829,6 +832,7 @@ impl From<marfa_core::ItemType> for ItemType {
                 name: plugin.name,
                 version: plugin.version,
             }),
+            creatable: held.creatable,
         }
     }
 }

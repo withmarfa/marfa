@@ -184,6 +184,9 @@ pub struct ItemType {
     pub origin: TypeOrigin,
     /// The plugin that installed the type; `None` for any other origin.
     pub plugin: Option<TypePlugin>,
+    /// Whether a person can create items of the type, as the listing says. `true` where a
+    /// catalog says nothing, and never for a `system.*` type.
+    pub creatable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -840,6 +843,8 @@ pub fn resolve_item_type(
             .map(|days| days as i64),
         origin,
         plugin,
+        creatable: !crate::folder::is_system(id)
+            && own.get("creatable").and_then(Value::as_bool) != Some(false),
     }))
 }
 
