@@ -34,6 +34,11 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
+import {
+  proofPath,
+  releaseClaims,
+  standInProof,
+} from "../../utils/release-proof.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
 /**
@@ -41,8 +46,10 @@ import { tempFolder } from "../../utils/temp-folder.js";
  * run's server from a folder of its own, beside a stand-in `marfa`, with the
  * environment `marfa server run` gives a service. A stand-in for GitHub, which a
  * `release-feed` fault names, serves the release answer, an archive of
- * stand-in programs and the checksum file, so nothing is fetched from the
- * network. The settle and the put-back belong to `marfa server run`, which no
+ * stand-in programs, the checksum file and their proof of origin, so nothing
+ * is fetched from the network. The proof is a stand-in's, which the
+ * `release-proof` fault has the server read; one case leaves that fault out and
+ * serves the proof GitHub holds for a published release. The settle and the put-back belong to `marfa server run`, which no
  * case here starts, so they are not asserted here.
  */
 
@@ -149,6 +156,22 @@ function makeRelease(behavior: Behavior, log: string): Made {
   };
 }
 
+/** A stand-in's proof of `made`'s archive beside the checksum file `checksums`. */
+function proofOf(
+  made: Made,
+  checksums: string = made.checksums,
+  claims: Record<string, string> = releaseClaims(RELEASE),
+): string {
+  return standInProof(
+    RELEASE,
+    {
+      [`marfa-${RELEASE}-checksums.txt`]: checksums,
+      [`marfa-${RELEASE}-${platformName()}.tar.gz`]: made.archive,
+    },
+    claims,
+  );
+}
+
 /** What the stand-in for GitHub serves, and how. */
 interface Plan {
   made: Made;
@@ -163,6 +186,13 @@ interface Plan {
   hold?: Promise<void>;
   /** The release the answer names as the newest, when it is not the one the archive holds. */
   announce?: string;
+  /**
+   * Answers every request for a proof with this, in place of a proof that names
+   * the served checksum file and the archive as made.
+   */
+  proof?: { status: number; body: string; location?: string };
+  /** Other paths served, such as a published release's files. */
+  files?: Record<string, string | Buffer>;
 }
 
 let feed: Server;
@@ -216,6 +246,20 @@ async function answer(path: string, response: ServerResponse): Promise<void> {
   };
   if (path === "/latest") {
     send(200, latest(), "application/json");
+  } else if (plan.files?.[path] !== undefined) {
+    send(200, plan.files[path], "application/octet-stream");
+  } else if (path.startsWith("/repos/withmarfa/marfa/attestations/")) {
+    const proof =
+      plan.proof ??
+      (path === proofPath(plan.checksums)
+        ? { status: 200, body: proofOf(plan.made, plan.checksums) }
+        : { status: 404, body: "" });
+    if (proof.location === undefined) {
+      send(proof.status, proof.body, "application/json");
+    } else {
+      response.writeHead(proof.status, { location: proof.location });
+      response.end();
+    }
   } else if (path === `${DOWNLOADS}/marfa-${RELEASE}-checksums.txt`) {
     send(200, plan.checksums, "text/plain");
   } else if (path === `${DOWNLOADS}/${archiveName()}`) {
@@ -296,7 +340,10 @@ function digest(path: string): string {
 }
 
 /** A server run from a copy of this run's own, as a service `marfa server run` supervises. */
-async function installed(label: string): Promise<Installed> {
+async function installed(
+  label: string,
+  proof: "stand-in" | "sigstore" = "stand-in",
+): Promise<Installed> {
   const programs = tempFolder("marfa-programs-");
   const installDir = tempFolder("marfa-install-");
   const log = join(tempFolder("marfa-runs-"), "runs.log");
@@ -327,6 +374,9 @@ async function installed(label: string): Promise<Installed> {
   });
   const { port } = feed.address() as AddressInfo;
   await server.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
+  if (proof === "stand-in") {
+    await server.setFault("release-proof=stand-in");
+  }
   return {
     server,
     operator,
@@ -546,9 +596,11 @@ it(
       `marfa-server --can-open ${install.server.sqlitePath}`,
     );
 
-    // Only the release's own two files were asked for.
+    // Only the release's two files and its proof were asked for, the proof
+    // before the archive.
     expect(paths.filter((path) => path !== "/latest")).toEqual([
       `${DOWNLOADS}/marfa-${RELEASE}-checksums.txt`,
+      proofPath(made.checksums),
       `${DOWNLOADS}/${archiveName()}`,
     ]);
   },
@@ -662,6 +714,258 @@ it(
     await offer(install, GOOD, { archiveStatus: 404 });
     await endsFailed(install);
     expect(archiveRequests()).toBe(1);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+/** The update ends failed, with nothing of the release unpacked, run or left. */
+async function refusedUnrun(
+  install: Installed,
+  reason: RegExp,
+  what: string,
+): Promise<void> {
+  paths = [];
+  const mark = install.runs().length;
+  const last = await endsFailed(install);
+  expect(last.reason, what).toMatch(reason);
+  expectUnchanged(install, what);
+  expect(install.runs().slice(mark), `${what}: nothing was run`).toEqual([]);
+}
+
+/**
+ * The witness for a refused proof: the same release with its own proof is
+ * downloaded, unpacked and asked about the database, which it refuses so that
+ * the server stays up.
+ */
+async function provenReaches(install: Installed): Promise<void> {
+  await offer(install, { ...GOOD, canOpen: "refuses" });
+  paths = [];
+  const last = await endsFailed(install);
+  expect(last.reason).toMatch(/will not run on this server's settings/);
+  expect(archiveRequests()).toBe(1);
+}
+
+it(
+  "refuses an update whose release has no proof of origin, before it downloads the archive",
+  async () => {
+    const install = await failing();
+    const answers: [string, { status: number; body: string }, RegExp][] = [
+      ["no attestation", { status: 404, body: "" }, /has no proof/],
+      [
+        "an empty list",
+        { status: 200, body: `{"attestations":[]}` },
+        /has no proof/,
+      ],
+      [
+        "a proof given only as a link",
+        {
+          status: 200,
+          body: `{"attestations":[{"bundle":null,"bundle_url":"${origin()}/elsewhere"}]}`,
+        },
+        /does not carry the proof itself/,
+      ],
+    ];
+    for (const [what, proof, reason] of answers) {
+      await offer(install, GOOD, { proof });
+      await refusedUnrun(install, reason, what);
+      expect(archiveRequests(), what).toBe(0);
+      expect(paths, what).not.toContain("/elsewhere");
+    }
+    await provenReaches(install);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "refuses an update whose proof is not of Marfa's release workflow on the release's tag",
+  async () => {
+    const install = await failing();
+    const right = releaseClaims(RELEASE);
+    const other = releaseClaims("9.9.8");
+    const wrong: Record<string, Record<string, string>> = {
+      "another repository's number": { ...right, repository_id: "1" },
+      "another owner's number": { ...right, owner_id: "1" },
+      "another workflow": {
+        ...right,
+        build_config: right.build_config!.replace("release.yml", "ci.yml"),
+      },
+      "another release's tag": other,
+      "a branch": { ...right, source_ref: "refs/heads/main" },
+      "another event": { ...right, trigger: "workflow_dispatch" },
+      "a runner of the project's own": { ...right, runner: "self-hosted" },
+      "another identity provider": {
+        ...right,
+        issuer: "https://accounts.example.com",
+      },
+    };
+    for (const [what, claims] of Object.entries(wrong)) {
+      await offer(install);
+      plan.proof = { status: 200, body: proofOf(plan.made, undefined, claims) };
+      await refusedUnrun(install, /proof .* does not hold/, what);
+      expect(archiveRequests(), what).toBe(0);
+    }
+    await offer(install);
+    plan.proof = {
+      status: 200,
+      body: proofOf(plan.made).replace(
+        "https://slsa.dev/provenance/v1",
+        "https://slsa.dev/provenance/v0.2",
+      ),
+    };
+    await refusedUnrun(install, /not a record of how a build/, "a predicate");
+
+    // The witness: one proof that passes is enough beside one that does not.
+    await offer(install, { ...GOOD, canOpen: "refuses" });
+    const passing = JSON.parse(proofOf(plan.made)) as {
+      attestations: unknown[];
+    };
+    const branch = JSON.parse(
+      proofOf(plan.made, undefined, wrong["a branch"]),
+    ) as { attestations: unknown[] };
+    plan.proof = {
+      status: 200,
+      body: JSON.stringify({
+        attestations: [...branch.attestations, ...passing.attestations],
+      }),
+    };
+    paths = [];
+    const reached = await endsFailed(install);
+    expect(reached.reason).toMatch(/will not run on this server's settings/);
+    expect(archiveRequests()).toBe(1);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "refuses a replaced archive though the replacement checksum file matches it",
+  async () => {
+    const install = await failing();
+    const published = makeRelease(GOOD, install.log);
+    const replaced: Behavior = { ...GOOD, canOpen: "refuses" };
+
+    // GitHub holds a proof of the published files and none of the replacements.
+    await offer(install, replaced);
+    expect(plan.made.checksums).not.toBe(published.checksums);
+    plan.proof = { status: 404, body: "" };
+    await refusedUnrun(install, /has no proof/, "no proof of the replacement");
+    expect(archiveRequests()).toBe(0);
+
+    // The published release's proof does not name the replacement checksum file.
+    plan.proof = { status: 200, body: proofOf(published) };
+    await refusedUnrun(
+      install,
+      new RegExp(`does not name this marfa-${RELEASE}-checksums`),
+      "the published release's proof",
+    );
+    expect(archiveRequests()).toBe(0);
+
+    // A proof of the checksum file that names the published archive.
+    plan.proof = { status: 200, body: proofOf(published, plan.checksums) };
+    await refusedUnrun(
+      install,
+      new RegExp(`does not name this ${archiveName()}`),
+      "a proof that names another archive",
+    );
+    expect(archiveRequests()).toBe(1);
+    await provenReaches(install);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "leaves the programs as they were when the proof of origin cannot be fetched",
+  async () => {
+    const install = await failing();
+    const answers: [number, string, RegExp][] = [
+      [403, "", /asked it too often/],
+      [429, "", /asked it too often/],
+      [500, "", /could not be fetched.*answered 500/],
+      [200, " ".repeat((4 << 20) + 1), /larger than a proof is/],
+      [200, "<html>", /was not a list of proofs/],
+    ];
+    for (const [status, body, reason] of answers) {
+      await offer(install, GOOD, { proof: { status, body } });
+      await refusedUnrun(install, reason, `${status}`);
+      expect(archiveRequests()).toBe(0);
+    }
+
+    // A redirect to another address is not followed.
+    const { port } = feed.address() as AddressInfo;
+    await offer(install, GOOD, {
+      proof: {
+        status: 302,
+        body: "",
+        location: `http://localhost:${port}/moved/proof`,
+      },
+    });
+    await refusedUnrun(install, /redirected/, "a redirected proof");
+    expect(paths).not.toContain("/moved/proof");
+    await offer(install, GOOD, {
+      proof: { status: 302, body: "", location: `${origin()}/moved/proof` },
+    });
+    await refusedUnrun(install, /has no proof/, "a redirect on the address");
+    expect(paths, "the witness: this one is followed").toContain(
+      "/moved/proof",
+    );
+    await provenReaches(install);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover",
+  async () => {
+    // A server of its own, with no stand-in for Sigstore.
+    const install = await installed("updates-swap-sigstore", "sigstore");
+    const recorded = (name: string): string =>
+      readFileSync(
+        join(
+          import.meta.dirname,
+          "../../../../core/marfa-server/src/app/updates/origin",
+          name,
+        ),
+        "utf8",
+      );
+    const published = "0.0.121";
+    const sums = recorded(`release-${published}-checksums.txt`);
+    const proof = {
+      status: 200,
+      body: recorded(`release-${published}-attestations.json`),
+    };
+    const downloads = `/withmarfa/marfa/releases/download/v${published}`;
+    const sumsPath = `${downloads}/marfa-${published}-checksums.txt`;
+    const archivePath = `${downloads}/marfa-${published}-${platformName()}.tar.gz`;
+    const serve = async (checksums: string) => {
+      await offer(install, GOOD, {
+        announce: published,
+        checksums,
+        proof,
+        files: { [sumsPath]: checksums, [archivePath]: "not the archive" },
+      });
+      paths = [];
+      const previous = await finishedAt(install);
+      const begun = await install.operator.startUpdate();
+      expect(begun.status, JSON.stringify(begun.error)).toBe(202);
+      const last = await endedAfter(install, previous);
+      expect(last.outcome).toBe("failed");
+      return last.reason;
+    };
+
+    // The proof holds, so the archive is downloaded, and it is not the one the
+    // release published.
+    expect(await serve(sums)).toMatch(/does not match the release's checksum/);
+    expect(paths).toContain(proofPath(sums));
+    expect(paths).toContain(archivePath);
+
+    const altered = sums.replace(/^[0-9a-f]/, (first) =>
+      first === "0" ? "1" : "0",
+    );
+    expect(altered).not.toBe(sums);
+    expect(await serve(altered)).toMatch(/proof .* does not hold/);
+    expect(paths).toContain(proofPath(altered));
+    expect(paths).not.toContain(archivePath);
+    expectUnchanged(install, "a proof that does not hold");
+    expect(install.runs()).toEqual([]);
   },
   FRESH_SERVER_TIMEOUT_MS,
 );

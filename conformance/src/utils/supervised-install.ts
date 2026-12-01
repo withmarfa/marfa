@@ -18,6 +18,7 @@ import { expect, onTestFinished } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import { controlRequest } from "./control-request.js";
 import { QUIET_SCHEDULE } from "./moved-clock.js";
+import { proofPath, standInProof } from "./release-proof.js";
 import { groupAlive, signalGroup, waitUntilGone } from "./server-process.js";
 import { TEST_OWNER } from "./target.js";
 import { onCleanup, removeTempFolder, tempFolder } from "./temp-folder.js";
@@ -285,6 +286,12 @@ async function github(root: string, newServer: string, newMarfa: string) {
           assets: [asset(name, archive.length), asset(sums, checksums.length)],
         }),
       );
+    } else if (path === proofPath(checksums)) {
+      send(
+        response,
+        200,
+        standInProof(NEW_RELEASE, { [sums]: checksums, [name]: archive }),
+      );
     } else if (path === `${downloads}/${sums}`) {
       send(response, 200, checksums);
     } else if (path === `${downloads}/${name}`) {
@@ -547,6 +554,12 @@ esac
       : [];
   const behave = (behavior: Behavior) =>
     writeFileSync(behaviorFile, `${behavior}\n`);
+  const check = async () => {
+    await setFault(`release-feed=${feed.latest}`);
+    await setFault("release-proof=stand-in");
+    const checked = await client.runHousekeeping("release-check");
+    expect(checked.status, JSON.stringify(checked.error)).toBe(200);
+  };
 
   const nextDigest = {
     marfa: createHash("sha256").update(newMarfa).digest("hex"),
@@ -567,11 +580,7 @@ esac
     apiUrl: `http://127.0.0.1:${port}`,
     apiKey: key.body.key as string,
     announce: feed.announce,
-    async check() {
-      await setFault(`release-feed=${feed.latest}`);
-      const checked = await client.runHousekeeping("release-check");
-      expect(checked.status, JSON.stringify(checked.error)).toBe(200);
-    },
+    check,
     service,
     run,
     healthy,
@@ -582,7 +591,7 @@ esac
     next: nextDigest,
     async swap(behavior) {
       behave(behavior);
-      await this.check();
+      await check();
       const read = await client.getUpdate();
       expect(read.data.method, JSON.stringify(read.data)).toBe("server");
       expect(read.data.latest?.release).toBe(NEW_RELEASE);

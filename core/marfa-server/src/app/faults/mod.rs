@@ -105,6 +105,16 @@ pub enum ReleaseFeed {
     At(String),
 }
 
+/// What a release's proof of origin is checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseProof {
+    /// Sigstore's keys and signatures.
+    Sigstore,
+    /// A stand-in that states who signed, for releases a test makes. No release build has it.
+    #[cfg(feature = "test-hooks")]
+    StandIn,
+}
+
 /// Where a connector's sign-in sends the owner's browser and asks for a token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInProvider {

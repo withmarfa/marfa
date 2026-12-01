@@ -4,6 +4,7 @@ mod apply;
 mod check;
 mod feed;
 mod install;
+mod origin;
 mod pending;
 mod release;
 #[cfg(test)]

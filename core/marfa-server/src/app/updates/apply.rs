@@ -10,9 +10,11 @@ use marfa_rules::update_record::Ran;
 
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::feed::{Feed, RELEASE_HOSTS};
+use super::origin;
 use super::pending::{
     self, ASK_LIMIT, CONNECTOR, Folder, MARFA, Outcome, PROGRAMS, Pending, SERVER, run_within,
     sync_folder,
@@ -432,6 +434,9 @@ fn prepare(
                 failed.words()
             )
         })?;
+    let sums_digest = hex::encode(Sha256::digest(&sums));
+    // Ahead of the archive: an unproven release is refused before it is downloaded.
+    let vouched = origin::vouch(feed, &job.version, &sums_digest)?;
     let downloaded = feed
         .file(&archive_at, &archive, job.archive.bytes, DOWNLOAD_TIME)
         .map_err(|failed| {
@@ -450,6 +455,7 @@ fn prepare(
             job.version
         ));
     }
+    vouched.covers(&job.archive_name, &downloaded)?;
     unpack(&archive, staging)?;
     prove(staging, job)
 }

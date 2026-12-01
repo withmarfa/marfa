@@ -17,6 +17,11 @@ pub enum UpdateCommand {
     /// while the server keeps the record of an earlier update, and names that
     /// release and the step. Requires `instance.maintain`.
     ///
+    /// Before anything it downloaded runs, the server checks GitHub's proof that
+    /// Marfa's release workflow made the release. When the proof is missing or
+    /// does not hold, the update ends with nothing changed, and
+    /// `marfa update status` gives the reason in `last`.
+    ///
     /// A release opens the database of any earlier release from 0.0.86 on,
     /// except one that 0.0.88 wrote, and upgrades it in place. When the
     /// database holds rows, the release first keeps a copy beside it as

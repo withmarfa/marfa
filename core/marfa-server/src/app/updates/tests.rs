@@ -20,7 +20,7 @@ use super::pending::{
     self, CONNECTOR, Folder, MARFA, Outcome, PROGRAMS, Pending, SERVER, Settled, next_marfa,
     previous_of,
 };
-use super::release::{Asset, archive_name};
+use super::release::{Asset, archive_name, checksums_name};
 use super::{State, Updates, progress_of};
 use crate::app::faults::Faults;
 use crate::settings::DatabasePath;
@@ -98,6 +98,47 @@ const CHECKS: &str = "[ \"$2 $3 $5\" = 'run --dir --check' ] && [ -d \"$4\" ] ||
 
 const OPENS: &str = "echo '{\"schema\":1,\"standing\":\"current\"}'";
 
+/// A stand-in's proof, as Marfa's release run on `version` would state it: it names the
+/// checksum file and the archive with the digests of these bytes.
+fn proof(version: &str, sums: &[u8], archive: (&str, &[u8])) -> Vec<u8> {
+    let run = format!(
+        "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v{version}"
+    );
+    let subject =
+        |name: &str, bytes: &[u8]| json!({"name": name, "digest": {"sha256": hex_of(bytes)}});
+    json!({"attestations": [{"bundle": {
+        "claims": {
+            "identity": run,
+            "issuer": "https://token.actions.githubusercontent.com",
+            "repository": "https://github.com/withmarfa/marfa",
+            "repository_id": "1196506282",
+            "owner_id": "271266828",
+            "build_signer": run,
+            "build_config": run,
+            "source_ref": format!("refs/tags/v{version}"),
+            "trigger": "push",
+            "runner": "github-hosted",
+        },
+        "statement": {
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [
+                subject(&checksums_name(version), sums),
+                subject(archive.0, archive.1),
+            ],
+        },
+    }}]})
+    .to_string()
+    .into_bytes()
+}
+
+fn proof_path(sums: &[u8]) -> String {
+    format!(
+        "/repos/withmarfa/marfa/attestations/sha256:{}?per_page=100",
+        hex_of(sums)
+    )
+}
+
 /// An archive with each entry as given, whatever its name or kind.
 fn raw_archive(entries: &[(&str, tar::EntryType, &str, &str)]) -> Vec<u8> {
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
@@ -162,6 +203,7 @@ impl Case {
         faults
             .set("release-feed", Some(&stand.url("/latest")))
             .unwrap();
+        faults.set("release-proof", Some("stand-in")).unwrap();
         Case {
             root,
             stand,
@@ -190,8 +232,8 @@ impl Case {
             sum.map_or_else(|| hex_of(&packed), str::to_string)
         );
         let claimed = bytes.unwrap_or(packed.len() as u64);
+        self.checksums(line.into_bytes(), &name, &packed);
         self.stand.serve(&archive_path(), packed);
-        self.stand.serve(SUMS, line.into_bytes());
         Job {
             from: "0.0.74".into(),
             version: "0.0.75".into(),
@@ -210,6 +252,13 @@ impl Case {
             dir: self.root.clone(),
             attempt: "attempt".into(),
         }
+    }
+
+    /// Serves `sums` as the release's checksum file, with a proof that names it.
+    fn checksums(&self, sums: Vec<u8>, name: &str, packed: &[u8]) {
+        self.stand
+            .serve(&proof_path(&sums), proof("0.0.75", &sums, (name, packed)));
+        self.stand.serve(SUMS, sums);
     }
 
     async fn run(&self, job: Job) -> Result<(), String> {
@@ -306,13 +355,13 @@ async fn a_checksum_file_with_no_line_or_two_lines_for_the_archive_is_refused() 
     let case = Case::new("lines");
     let job = case.release(&good(OPENS), None, None);
     let name = job.archive_name.clone();
-    case.stand
-        .serve(SUMS, b"abc  marfa-0.0.75-other.tar.gz\n".to_vec());
+    let other = b"abc  marfa-0.0.75-other.tar.gz\n".to_vec();
+    case.checksums(other, &name, b"");
     let refused = case.run(job).await.unwrap_err();
     assert!(refused.contains("no line"), "{refused}");
     let job = case.release(&good(OPENS), None, None);
     let line = format!("{}  {name}\n", "1".repeat(64));
-    case.stand.serve(SUMS, format!("{line}{line}").into_bytes());
+    case.checksums(format!("{line}{line}").into_bytes(), &name, b"");
     let refused = case.run(job).await.unwrap_err();
     assert!(refused.contains("more than once"), "{refused}");
     case.untouched();
