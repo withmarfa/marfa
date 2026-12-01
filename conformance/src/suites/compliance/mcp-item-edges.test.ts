@@ -229,10 +229,9 @@ describe("marfa_create with a reverse name", () => {
     const trashed = await task();
     expect((await client.deleteItem(trashed.id)).status).toBe(200);
     for (const parent of [uuidv7(), trashed.id]) {
-      expect(
-        (await refusedCreate({ "child-of": [parent] })).code,
-        parent,
-      ).toBe("item_not_found");
+      expect((await refusedCreate({ "child-of": [parent] })).code, parent).toBe(
+        "item_not_found",
+      );
     }
   });
 
@@ -246,9 +245,9 @@ describe("marfa_create with a reverse name", () => {
       details: { edge_type: "parent-of" },
     });
     const id = uuidv7();
-    expect(
-      (await refusedCreate({ "child-of": [id] }, mcp, { id })).code,
-    ).toBe("edge_cycle");
+    expect((await refusedCreate({ "child-of": [id] }, mcp, { id })).code).toBe(
+      "edge_cycle",
+    );
     expect(
       (
         await refusedCreate({

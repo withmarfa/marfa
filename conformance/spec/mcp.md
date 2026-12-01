@@ -590,7 +590,7 @@ If an edge of a `marfa_bulk_save` entry is refused in a call that does not name 
 
 ### `mcp/bulk-edges-replace`
 
-When a `marfa_bulk_save` entry lands on a saved item with `mode` `upsert` and names an edge type's ID in `edges`, the server MUST replace the item's outbound edges of that type with edges to the items listed.
+When a `marfa_bulk_save` entry in a call whose `mode` is `upsert` lands on a saved item and names an edge type's ID in `edges`, the server MUST replace the item's outbound edges of that type with edges to the items listed.
 
 **Reason:** the list is read as `POST /items/bulk` reads it (`items/update-inline-edges-keep`).
 
@@ -606,7 +606,7 @@ When a `marfa_bulk_save` entry lands on a saved item and names a reverse name in
 
 ### `mcp/bulk-edges-unchanged`
 
-When a `marfa_bulk_save` entry lands on a saved item, names only edges by reverse name that already stand and would change nothing else, the server MUST report it `skipped` with `reason` `unchanged`.
+If every edge a `marfa_bulk_save` entry names by a reverse name already stands, and the entry would change nothing else on the saved item it lands on, then the server MUST report it `skipped` with `reason` `unchanged`.
 
 **Tests:** `compliance/mcp-item-edges.test.ts › replaces an item's edges of a type listed and only adds those of a reverse name`.
 
