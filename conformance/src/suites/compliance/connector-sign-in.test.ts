@@ -270,6 +270,8 @@ describe("starting a sign-in", () => {
       started_at: null,
       expires_at: null,
       ended_at: null,
+      refused_reason: null,
+      refused_at: null,
     });
     const askedBefore = provider.asked.length;
 

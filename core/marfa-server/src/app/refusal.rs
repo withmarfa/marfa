@@ -102,8 +102,11 @@ codes! {
     ConnectorPaused = "connector_paused", 409;
     ConnectorPreviewAnswered = "connector_preview_answered", 409;
     ConnectorPreviewsFull = "connector_previews_full", 409;
+    ConnectorNotSignedIn = "connector_not_signed_in", 409;
     ConnectorSignInNotDeclared = "connector_sign_in_not_declared", 409;
+    ConnectorSignInRequired = "connector_sign_in_required", 409;
     ConnectorSignInSettingsMissing = "connector_sign_in_settings_missing", 409;
+    ConnectorSignInUnavailable = "connector_sign_in_unavailable", 503;
     ConnectorSourceHeld = "connector_source_held", 409;
     CopiesBelowMinimum = "copies_below_minimum", 409;
     BackupFilesMissing = "backup_files_missing", 409;

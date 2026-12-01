@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod clock;
 pub mod cloud;
 pub mod config;
+pub mod connector_access_token;
 pub mod connector_control;
 pub mod connector_hosts;
 pub mod connector_settings;
@@ -130,6 +131,7 @@ pub struct App {
     pub viewers: events::Viewers,
     pub attention: attention::Order,
     pub inbound: inbound::InFlight,
+    pub access_tokens: connector_access_token::AccessTokens,
     pub updates: updates::Updates,
     pub cloud: cloud::Cloud,
     stop: watch::Sender<bool>,
@@ -281,6 +283,7 @@ impl App {
             viewers: events::Viewers::default(),
             attention: attention::Order::default(),
             inbound: inbound::InFlight::default(),
+            access_tokens: connector_access_token::AccessTokens::default(),
             updates: updates::Updates::new(&start.database),
             stop: watch::channel(false).0,
             health: Health::default(),

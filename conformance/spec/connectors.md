@@ -494,6 +494,214 @@ The server MUST NOT put the value of a secret setting of a plugin's connector in
 
 **Tests:** `compliance/connector-settings.test.ts › is shown back nowhere: no answer, refusal, audit entry, log, export, backup or database page holds a connector's secret, where a setting that is no secret is shown`.
 
+## A plugin connector's access token
+
+A plugin's connector whose section declares `sign_in` gets a short-lived access token for its provider from `POST /connectors/{id}/access-token`, made from the refresh token its sign-in stored (`plugins/sign-in-token-stored`), so the connector holds no refresh token and no client secret. The server holds an access token in memory only, one for each plugin. The server judges the credential, the registration, the caller's key, the plugin and its `sign_in`, the stored refresh token, the client settings, then a sign-in the provider refused.
+
+### `connectors/access-token-answer`
+
+When the key a connector host minted for a plugin's connector, and under which the registration was made, sends `POST /connectors/{id}/access-token`, and the owner has signed in, the server MUST answer `200` with `access_token`, `expires_at` at least five minutes after the answer, and `scopes` holding the scopes the provider reported.
+
+**Reason:** the connector calls the provider with the access token, and the refresh token stays on the instance.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers the connector's own key an access token made from the stored refresh token, the owner's client ID and secret, with its expiry and the provider's scopes`.
+
+### `connectors/access-token-no-scopes`
+
+Where the provider reports no scopes for an access token, the server MUST answer `scopes` as an empty list.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers no scopes where the provider reports none`.
+
+### `connectors/access-token-refresh-request`
+
+When the server asks the provider for an access token, the server MUST send the provider's token address one `POST` with the form fields `grant_type` `refresh_token`, `refresh_token` as the sign-in stored it, and `client_id` and `client_secret` as the owner set them.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers the connector's own key an access token made from the stored refresh token, the owner's client ID and secret, with its expiry and the provider's scopes`.
+
+### `connectors/access-token-reuse`
+
+While the server holds an access token for a plugin that has more than five minutes left, when the connector sends `POST /connectors/{id}/access-token`, the server MUST answer the token it holds and send the provider nothing.
+
+**Reason:** the provider is asked only when a token is needed, and a token the connector is handed is good for its stated time.
+
+**Tests:** `compliance/connector-access-token.test.ts › reuses the token it holds while it has more than five minutes left, and refreshes once it has five minutes or less`.
+
+### `connectors/access-token-renew`
+
+When the access token the server holds for a plugin has five minutes or less left and the connector sends `POST /connectors/{id}/access-token`, the server MUST ask the provider for another.
+
+**Tests:** `compliance/connector-access-token.test.ts › reuses the token it holds while it has more than five minutes left, and refreshes once it has five minutes or less`.
+
+### `connectors/access-token-one-refresh`
+
+When callers of one plugin's connector send `POST /connectors/{id}/access-token` while the server asks the provider for its access token, the server MUST send the provider one request and answer each caller the same token.
+
+**Tests:** `compliance/connector-access-token.test.ts › makes one refresh for callers of one plugin that arrive together, and answers each the same token`.
+
+### `connectors/access-token-drop-on-change`
+
+If the plugin's client secret or its refresh token changes, then the server MUST NOT answer an access token it made from the earlier value.
+
+**Reason:** a sign-in the owner replaced must not go on serving a token the old sign-in made.
+
+**Tests:** `compliance/connector-access-token.test.ts › holds nothing for a sign-in whose client secret changed, and refreshes with the new one`, `› keeps a refresh token a new sign-in stored when a refresh that began before it answers another, and drops the token it held`.
+
+### `connectors/access-token-drop-on-removal`
+
+When the server removes a plugin, the server MUST drop the access token it holds for the plugin's connector, so that a plugin installed again under the same name is answered `409 connector_not_signed_in` until its owner signs in.
+
+**Tests:** `compliance/connector-access-token.test.ts › refuses a key that is revoked, drops what a removed plugin held, and gives a plugin installed again under its name no token until its owner signs in`.
+
+### `connectors/access-token-rotated-stored`
+
+When the provider answers a refresh with a new `refresh_token`, the server MUST seal it into the setting `token_setting` names, and use it for the next refresh.
+
+**Tests:** `compliance/connector-access-token.test.ts › stores a refresh token the provider answers, audits the refresh by its word, and uses the new token for the next refresh`.
+
+### `connectors/access-token-rotated-guard`
+
+If the stored refresh token or the client settings changed after the server sent a refresh and before the provider answered it, then the server MUST NOT store the refresh token that answer carried.
+
+**Reason:** a sign-in the owner finished in between is newer than the answer, and storing the answer would undo it.
+
+**Tests:** `compliance/connector-access-token.test.ts › keeps a refresh token a new sign-in stored when a refresh that began before it answers another, and drops the token it held`.
+
+### `connectors/access-token-audited`
+
+When the server answers a refresh from the provider, the server MUST record one `connector.token_refreshed` audit entry against the plugin's name with `details.outcome` `rotated` when the answer carried a refresh token that replaced the stored one, and `refreshed` otherwise.
+
+**Tests:** `compliance/connector-access-token.test.ts › stores a refresh token the provider answers, audits the refresh by its word, and uses the new token for the next refresh`.
+
+### `connectors/access-token-not-signed-in`
+
+If the connector sends `POST /connectors/{id}/access-token` and the plugin's settings hold no refresh token the server can read, then the server MUST answer `409 connector_not_signed_in` and send the provider nothing.
+
+**Tests:** `compliance/connector-access-token.test.ts › asks the provider nothing for a connector the owner has not signed in, answers 409 for one that declares no sign-in or lacks a client setting, and asks once the owner signs in`, `› refuses a key that is revoked, drops what a removed plugin held, and gives a plugin installed again under its name no token until its owner signs in`.
+
+### `connectors/access-token-not-declared`
+
+If the connector sends `POST /connectors/{id}/access-token` and its plugin's connector declares no `sign_in`, then the server MUST answer `409 connector_sign_in_not_declared`.
+
+**Tests:** `compliance/connector-access-token.test.ts › asks the provider nothing for a connector the owner has not signed in, answers 409 for one that declares no sign-in or lacks a client setting, and asks once the owner signs in`.
+
+### `connectors/access-token-settings-missing`
+
+If the connector sends `POST /connectors/{id}/access-token` and a setting `client_id_setting` or `client_secret_setting` names holds no value the server can read, then the server MUST answer `409 connector_sign_in_settings_missing` with `details.settings` naming each such setting.
+
+**Tests:** `compliance/connector-access-token.test.ts › asks the provider nothing for a connector the owner has not signed in, answers 409 for one that declares no sign-in or lacks a client setting, and asks once the owner signs in`.
+
+### `connectors/access-token-other-refused`
+
+If a caller that is not the key the registration was made under, such as another connector's key, a key holding `connectors.manage`, an app token or the private socket, sends `POST /connectors/{id}/access-token` naming a registered connector, then the server MUST answer `403 forbidden` and send the provider nothing.
+
+**Reason:** the owner, an app and a connector host's key are not trusted with a credential the owner gave one connector.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 403 forbidden to the owner, an app, the private socket and another connector's key, 401 to the host's key, 404 to an ID no connector has, and asks the provider nothing for them`.
+
+### `connectors/access-token-host-key`
+
+If the connector host's own key sends `POST /connectors/{id}/access-token`, then the server MUST answer `401 unauthorized`.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 403 forbidden to the owner, an app, the private socket and another connector's key, 401 to the host's key, 404 to an ID no connector has, and asks the provider nothing for them`.
+
+### `connectors/access-token-unknown`
+
+If a caller sends `POST /connectors/{id}/access-token` naming an ID no connector has, then the server MUST answer `404 connector_not_found`.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 403 forbidden to the owner, an app, the private socket and another connector's key, 401 to the host's key, 404 to an ID no connector has, and asks the provider nothing for them`.
+
+### `connectors/access-token-revoked-key`
+
+If the key a registration was made under is revoked, then the server MUST answer its `POST /connectors/{id}/access-token` `401 unauthorized` and send the provider nothing.
+
+**Tests:** `compliance/connector-access-token.test.ts › refuses a key that is revoked, drops what a removed plugin held, and gives a plugin installed again under its name no token until its owner signs in`.
+
+### `connectors/access-token-refused`
+
+When the provider answers a refresh with the `error` `invalid_grant`, `invalid_client` or `unauthorized_client`, the server MUST answer `409 connector_sign_in_required` with `details.reason` holding that word.
+
+**Reason:** only the owner can mend a sign-in the provider refused, so the connector is told to wait for the owner and not to try again.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`, `› answers a refusal that waited behind a refresh the provider refused without asking the provider again`.
+
+### `connectors/access-token-refused-status`
+
+When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST answer `refused_reason` and `refused_at` of `GET /plugins/{name}/connector/sign-in` as the word and the time of the refusal until a new sign-in finishes.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
+
+### `connectors/access-token-refused-attention`
+
+While the provider has refused a plugin's sign-in as `connectors/access-token-refused` says, when `GET /attention` completes its checks, the server MUST include one entry of kind `setting` whose `reference` is the plugin's name followed by `/connector/sign-in`.
+
+**Reason:** the owner learns from the attention list that the connector waits for a new sign-in.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
+
+### `connectors/access-token-refused-no-ask`
+
+While the provider has refused a plugin's sign-in as `connectors/access-token-refused` says, when the connector sends `POST /connectors/{id}/access-token`, the server MUST answer `409 connector_sign_in_required` and send the provider nothing.
+
+**Reason:** a provider that has refused a sign-in is not asked again by a connector that retries.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`, `› answers a refusal that waited behind a refresh the provider refused without asking the provider again`.
+
+### `connectors/access-token-refused-cleared`
+
+When a sign-in finishes for a plugin whose sign-in the provider refused, the server MUST clear the refusal, so that `refused_reason` and `refused_at` are `null`, the attention entry is gone and the next request for an access token asks the provider.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
+
+### `connectors/access-token-refused-audited`
+
+When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST record one `connector.token_refresh_failed` audit entry against the plugin's name with `details.outcome` holding that word and no other detail.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
+
+### `connectors/access-token-unavailable`
+
+If the provider does not answer a refresh within the bound `plugins/sign-in-provider-slow` states, answers it with a status other than `200`, answers an error that is not one `connectors/access-token-refused` names, or gives no usable access token, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` holding an outcome word, and `Retry-After` and `details.retry_after_seconds` holding the seconds to wait.
+
+**Reason:** the connector keeps its sign-in and tries again, since the owner has nothing to mend.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 connector_sign_in_unavailable with Retry-After for a provider that does not answer in time, marks nothing, and does not ask again within its short wait`, `› answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`, `› answers 503 for a provider nothing answers at, and marks nothing`.
+
+### `connectors/access-token-unavailable-unmarked`
+
+If the server answers `503 connector_sign_in_unavailable`, then the server MUST NOT mark the sign-in as refused, record an audit entry or add an attention entry.
+
+**Reason:** a provider that is slow or down is not a sign-in the owner must redo.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 connector_sign_in_unavailable with Retry-After for a provider that does not answer in time, marks nothing, and does not ask again within its short wait`, `› answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`, `› answers 503 for a provider nothing answers at, and marks nothing`.
+
+### `connectors/access-token-backoff`
+
+While the wait that a `503 connector_sign_in_unavailable` named in `Retry-After` has not passed, when the connector sends `POST /connectors/{id}/access-token`, the server MUST answer `503 connector_sign_in_unavailable` and send the provider nothing.
+
+**Reason:** a connector that retries at once does not turn a provider's slow answer into a request for each retry.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 connector_sign_in_unavailable with Retry-After for a provider that does not answer in time, marks nothing, and does not ask again within its short wait`.
+
+### `connectors/access-token-life`
+
+If the provider answers a refresh with an `expires_in` that is not a number of seconds from 300 to 86400, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`.
+
+### `connectors/access-token-provider-text`
+
+The server MUST NOT include text the provider sent in a refresh in an answer, an audit entry or its log, other than an outcome word a statement from `plugins/sign-in-outcome-token-error` to `plugins/sign-in-outcome-changed` names.
+
+**Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`, `› shows the access token nowhere but in its own answer: no other answer, audit entry, log line, archive or backup`.
+
+### `connectors/access-token-not-shown`
+
+The server MUST NOT include an access token, or a refresh token a refresh answered, in any answer other than the `200` of `connectors/access-token-answer`, in an audit entry, in its log or standard error, in an archive or in a backup.
+
+**Reason:** an access token is good at the provider until it expires, and an archive or a backup leaves the machine.
+
+**Tests:** `compliance/connector-access-token.test.ts › shows the access token nowhere but in its own answer: no other answer, audit entry, log line, archive or backup`.
+
 ## Heartbeats
 
 A heartbeat says only that the process was alive at the time. What a stale one means is the reader's to decide.

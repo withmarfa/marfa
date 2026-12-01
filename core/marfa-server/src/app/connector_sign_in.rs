@@ -137,15 +137,15 @@ const PROVIDERS: &[(&str, &str, &str)] = &[(
     "https://oauth2.googleapis.com/token",
 )];
 
-struct Provider {
+pub(super) struct Provider {
     authorize: String,
     /// `None` where a build with test hooks names no provider to ask.
-    token: Option<String>,
+    pub token: Option<String>,
     /// A stand-in on this machine, reached over plain HTTP.
-    local: bool,
+    pub local: bool,
 }
 
-fn provider(chosen: &SignInProvider, name: &str) -> Result<Provider> {
+pub(super) fn provider(chosen: &SignInProvider, name: &str) -> Result<Provider> {
     let (_, authorize, token) = PROVIDERS
         .iter()
         .find(|(held, _, _)| *held == name)
@@ -172,7 +172,7 @@ fn provider(chosen: &SignInProvider, name: &str) -> Result<Provider> {
     })
 }
 
-fn not_declared(plugin: &str) -> Refusal {
+pub(super) fn not_declared(plugin: &str) -> Refusal {
     Refusal::new(
         Code::ConnectorSignInNotDeclared,
         format!("Plugin {plugin}'s connector declares no sign-in."),
@@ -180,7 +180,7 @@ fn not_declared(plugin: &str) -> Refusal {
     .with_detail("plugin", plugin)
 }
 
-fn settings_missing(plugin: &str, missing: Vec<String>) -> Refusal {
+pub(super) fn settings_missing(plugin: &str, missing: Vec<String>) -> Refusal {
     Refusal::new(
         Code::ConnectorSignInSettingsMissing,
         format!(
@@ -411,6 +411,7 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
         caller.require(Permission::ConnectorsManage)?;
         let connector = connector_settings::for_sign_in(tx, &plugin)?;
         declared(&connector, &plugin)?;
+        let (refused_reason, refused_at) = refusal(tx, &plugin)?.unzip();
         let latest = tx
             .prepare_cached(
                 "SELECT id, started_at, expires_at, exchanging_at, outcome, reason, ended_at \
@@ -446,6 +447,8 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
                 "started_at": null,
                 "expires_at": null,
                 "ended_at": null,
+                "refused_reason": refused_reason,
+                "refused_at": refused_at,
             }));
         };
         let now = Stamp::read(at)?;
@@ -480,9 +483,34 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
             "started_at": started_at,
             "expires_at": expires_at,
             "ended_at": ended_at,
+            "refused_reason": refused_reason,
+            "refused_at": refused_at,
         }))
     })
     .await
+}
+
+/// Why the provider refused the sign-in the server holds, and when, until a sign-in finishes.
+pub(super) fn refusal(tx: &Transaction<'_>, plugin: &str) -> Result<Option<(String, String)>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT reason, refused_at FROM connector_sign_in_refusals WHERE plugin = ?1",
+        )?
+        .query_row([plugin], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+/// Each plugin whose sign-in the provider refused, with the outcome word, until a sign-in finishes.
+pub(crate) async fn refused(app: &App) -> Result<Vec<(String, String)>> {
+    app.db
+        .read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT plugin, reason FROM connector_sign_in_refusals ORDER BY plugin",
+            )?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await
 }
 
 /// How the callback answers the owner's browser. None of them carries what the provider sent.
@@ -670,25 +698,50 @@ fn capped_body(
     Ok(bytes)
 }
 
-/// The refresh token a `200` answer names, or the word for why there is none.
-fn refresh_token_of(
-    mut response: ureq::http::Response<ureq::Body>,
-) -> std::result::Result<String, Failure> {
-    let status = response.status().as_u16();
-    if status != 200 {
-        let named = capped_body(&mut response)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .and_then(|answer| {
-                let error = answer.get("error")?.as_str()?.to_string();
-                fixed(TOKEN_ERRORS, &error)
-            });
-        return Err(named.map_or(Failure::Status(status), Failure::TokenError));
+/// What a provider's token address answered: its status, and its body as a JSON object.
+pub(super) struct Reply {
+    pub status: u16,
+    /// The failure that kept the body from reading, which only an answer of `200` reports.
+    body: std::result::Result<Map<String, Value>, Failure>,
+}
+
+impl Reply {
+    fn read(mut response: ureq::http::Response<ureq::Body>) -> Reply {
+        let body = capped_body(&mut response).and_then(|bytes| {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(Value::Object(object)) => Ok(object),
+                _ => Err(Failure::UnreadableAnswer),
+            }
+        });
+        Reply {
+            status: response.status().as_u16(),
+            body,
+        }
     }
-    let bytes = capped_body(&mut response)?;
-    let answer: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::UnreadableAnswer)?;
-    let object = answer.as_object().ok_or(Failure::UnreadableAnswer)?;
-    match object.get("refresh_token") {
+
+    /// The object a `200` answer holds, or the word for why there is none.
+    pub fn object(self) -> std::result::Result<Map<String, Value>, Failure> {
+        if self.status != 200 {
+            return Err(self.refusal());
+        }
+        self.body
+    }
+
+    /// The error word RFC 6749 section 5.2 fixes that a refusal names, when its body names one.
+    pub fn token_error(&self) -> Option<&'static str> {
+        let error = self.body.as_ref().ok()?.get("error")?.as_str()?;
+        fixed(TOKEN_ERRORS, error)
+    }
+
+    fn refusal(&self) -> Failure {
+        self.token_error()
+            .map_or(Failure::Status(self.status), Failure::TokenError)
+    }
+}
+
+/// The refresh token a `200` answer names, or the word for why there is none.
+fn refresh_token_of(reply: Reply) -> std::result::Result<String, Failure> {
+    match reply.object()?.get("refresh_token") {
         None => Err(Failure::NoRefreshToken),
         Some(Value::String(token)) => Ok(token.clone()),
         Some(_) => Err(Failure::UnreadableAnswer),
@@ -702,7 +755,7 @@ fn post_form(
     form: String,
     local: bool,
     bound: Duration,
-) -> std::result::Result<String, Failure> {
+) -> std::result::Result<Reply, Failure> {
     let tls = TlsConfig::builder()
         .root_certs(RootCerts::PlatformVerifier)
         .build();
@@ -726,16 +779,16 @@ fn post_form(
             ureq::Error::Timeout(_) => Failure::Timeout,
             _ => Failure::Unreachable,
         })?;
-    refresh_token_of(response)
+    Ok(Reply::read(response))
 }
 
-/// The one request a sign-in sends: the token request, to the provider's token address.
-async fn exchange(
+/// A token request to the provider's token address, the only request a sign-in or a refresh sends.
+pub(super) async fn ask_token_address(
     app: &App,
     token: Option<&str>,
     local: bool,
     form: String,
-) -> std::result::Result<String, Failure> {
+) -> std::result::Result<Reply, Failure> {
     let url = token
         .and_then(|token| Url::parse(token).ok())
         .ok_or(Failure::Unreachable)?;
@@ -804,7 +857,9 @@ pub async fn callback(
         form,
         return_to,
     } = exchange_of;
-    let refresh = exchange(app, token.as_deref(), local, form).await;
+    let refresh = ask_token_address(app, token.as_deref(), local, form)
+        .await
+        .and_then(refresh_token_of);
     let sealer = app.settings.shared_sealer();
     let named = plugin.clone();
     let stored = app
@@ -834,6 +889,10 @@ pub async fn callback(
             match &stored {
                 Ok(()) => {
                     end(tx, &id, None, &unit.at)?;
+                    tx.execute(
+                        "DELETE FROM connector_sign_in_refusals WHERE plugin = ?1",
+                        [&plugin],
+                    )?;
                     unit.audit_also(SIGNED_IN, "plugin", &plugin, None)?;
                 }
                 Err(failure) => record_failure(unit, &id, &plugin, failure)?,

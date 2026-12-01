@@ -139,6 +139,7 @@ describe("a revoked key", () => {
       ["POST", "/connectors/{id}/hold", `${base}/hold`, { process }],
       ["DELETE", "/connectors/{id}/hold", `${base}/hold?process=${process}`],
       ["GET", "/connectors/{id}/settings", `${base}/settings`],
+      ["POST", "/connectors/{id}/access-token", `${base}/access-token`],
       ["GET", "/connectors/{id}/state", `${base}/state`],
       [
         "PUT",

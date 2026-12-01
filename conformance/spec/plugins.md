@@ -1036,9 +1036,9 @@ When the server answers `POST /plugins/{name}/connector/sign-in` with `201` for 
 
 ### `plugins/sign-in-status`
 
-When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, the server MUST answer `200` with `plugin`, `status`, `reason`, and the `id`, `started_at`, `expires_at`, and `ended_at` of the latest sign-in started for the plugin's connector, each `null` when no sign-in was started, `id` as its start answered it.
+When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, the server MUST answer `200` with `plugin`, `status`, `reason`, and the `id`, `started_at`, `expires_at`, and `ended_at` of the latest sign-in started for the plugin's connector, each `null` when no sign-in was started, `id` as its start answered it, and `refused_reason` and `refused_at` as `connectors/access-token-refused-status` says, each `null` while the provider has refused no sign-in.
 
-**Tests:** `compliance/connector-sign-in.test.ts › answers the latest sign-in's status: none, pending, signed in, failed and expired`.
+**Tests:** `compliance/connector-sign-in.test.ts › answers the latest sign-in's status: none, pending, signed in, failed and expired`, `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
 
 ### `plugins/sign-in-status-words`
 
@@ -1120,11 +1120,11 @@ If the server answers `GET /connect/oauth/callback` other than as `plugins/sign-
 
 ### `plugins/sign-in-only-request`
 
-The server MUST NOT send a request to a provider's address other than the token request `plugins/sign-in-exchange` says.
+The server MUST NOT send a request to a provider's address other than the token request `plugins/sign-in-exchange` says and the token request `connectors/access-token-refresh-request` says.
 
-**Reason:** the token request leaves the owner's machine only because the owner started a sign-in, and nothing else does.
+**Reason:** a request to a provider leaves the owner's machine only because the owner started a sign-in, or because a connector the owner signed in asked for an access token, and nothing else does.
 
-**Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`, `› finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`.
+**Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`, `› finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `compliance/connector-access-token.test.ts › asks the provider nothing for a connector the owner has not signed in, answers 409 for one that declares no sign-in or lacks a client setting, and asks once the owner signs in`.
 
 ### `plugins/sign-in-page-own`
 

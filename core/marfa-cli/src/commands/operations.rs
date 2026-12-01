@@ -241,6 +241,10 @@ pub const NO_COMMAND: &[(&str, &str)] = &[
         "only a plugin connector's own key reads its settings opened, which the connector holds",
     ),
     (
+        "getConnectorAccessToken",
+        "only a plugin connector's own key gets its access token, which the connector holds only as long as it uses it",
+    ),
+    (
         "finishConnectorRewrite",
         "a plugin's connector sends it under its own key once it has rewritten its items; the owner asks for a rewrite with `plugins mapping rewrite`",
     ),

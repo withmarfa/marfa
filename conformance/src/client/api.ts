@@ -796,6 +796,16 @@ export class MarfaClient {
     );
   }
 
+  /** The access token a plugin's connector asks its own registration for. */
+  async getConnectorAccessToken(
+    registration: string,
+  ): Promise<ApiResponse<Record<string, any>>> {
+    return this.request<Record<string, any>>(
+      `/connectors/${registration}/access-token`,
+      { method: "POST" },
+    );
+  }
+
   async getConnectorMapping(
     name: string,
   ): Promise<ApiResponse<ConnectorMapping>> {

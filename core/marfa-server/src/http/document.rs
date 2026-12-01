@@ -210,6 +210,10 @@ const REFUSES_LOCAL: &[(&str, &str)] = &[
         "a connector host's own key alone",
     ),
     (
+        "POST /connectors/{id}/access-token",
+        "the connector's own key alone",
+    ),
+    (
         "GET /connector-hosts/self",
         "a connector host's own key alone",
     ),

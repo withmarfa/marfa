@@ -310,6 +310,7 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     }
     found.extend(secrets_to_set(&app.settings.live()));
     found.extend(connector_secrets_to_set(app).await);
+    found.extend(connector_sign_ins_to_redo(app).await);
     Ok(found)
 }
 
@@ -335,6 +336,32 @@ async fn connector_secrets_to_set(app: &Arc<App>) -> Vec<Concern> {
                  an archive, which never holds a secret, or the settings key beside the database \
                  was lost or replaced. Until it is set again through `PATCH \
                  /plugins/{plugin}/connector/settings`, the connector reads it as unset."
+            ),
+        })
+        .collect()
+}
+
+/// A failed read lists none, so it never hides the other concerns.
+async fn connector_sign_ins_to_redo(app: &Arc<App>) -> Vec<Concern> {
+    let refused = match crate::app::connector_sign_in::refused(app).await {
+        Ok(refused) => refused,
+        Err(refused) => {
+            tracing::warn!(error = %refused, "The plugin connectors' sign-ins were not read");
+            return Vec::new();
+        }
+    };
+    refused
+        .into_iter()
+        .map(|(plugin, reason)| Concern {
+            kind: "setting",
+            failed_run: false,
+            reference: format!("{plugin}/connector/sign-in"),
+            title: format!("Sign in again for {plugin}"),
+            description: format!(
+                "The provider refused the sign-in of the connector of plugin {plugin} \
+                 ({reason}), so the connector cannot get an access token. Until the owner signs \
+                 in again through `POST /plugins/{plugin}/connector/sign-in`, the server does not \
+                 ask the provider again."
             ),
         })
         .collect()

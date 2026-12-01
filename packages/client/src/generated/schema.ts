@@ -2068,6 +2068,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connectors/{id}/access-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a connector's access token
+         * @description Returns an access token for the provider the connector signed in to, good for at least five minutes, with its expiry and scopes. Only the key its connector host minted gets an answer.
+         */
+        post: operations["getConnectorAccessToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connectors/{id}/state": {
         parameters: {
             query?: never;
@@ -10532,6 +10552,17 @@ export interface components {
              * @example 2026-11-22T09:31:12.000Z
              */
             ended_at: string | null;
+            /**
+             * @description Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, or `null` while it has not. Marfa asks the provider again only after a new sign-in finishes.
+             * @example invalid_grant
+             */
+            refused_reason: string | null;
+            /**
+             * Format: date-time
+             * @description When the provider refused the stored sign-in, in UTC, or `null` while it has not.
+             * @example 2026-11-22T09:45:00.000Z
+             */
+            refused_at: string | null;
         };
         /** @description The settings of a plugin's connector. */
         PluginConnectorSettings: {
@@ -11101,6 +11132,56 @@ export interface components {
             unreadable_placements: number;
             /** @description The immediate subdirectories that contain a placed file you can list, sorted by the UTF-8 bytes of their paths. */
             directories: components["schemas"]["FolderDirectory"][];
+        };
+        /** @description A short-lived access token for the provider a plugin's connector signed in to. */
+        ConnectorAccessToken: {
+            /**
+             * @description The provider's access token for the connector's sign-in. Send it to the provider as a bearer token. Don't keep it past `expires_at`.
+             * @example ya29.a0AfH6SMBexample
+             */
+            access_token: string;
+            /**
+             * Format: date-time
+             * @description When the access token stops working, in UTC. It is at least five minutes after the answer.
+             * @example 2026-11-22T10:30:00.000Z
+             */
+            expires_at: string;
+            /** @description The scopes the provider reported for the access token. Empty when the provider reported none. */
+            scopes: string[];
+        };
+        /** @description An error response. */
+        ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "connector_not_signed_in" | "connector_sign_in_not_declared" | "connector_sign_in_required" | "connector_sign_in_settings_missing";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConnectorSignInUnavailableOrWriteContentionRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "connector_sign_in_unavailable" | "write_contention";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
         };
     };
     responses: never;
@@ -24081,7 +24162,9 @@ export interface operations {
                      *       "id": "019a8b4e-7c2d-7f3a-9b1e-4d5c6a7b8c9d",
                      *       "started_at": "2026-11-22T09:30:00.000Z",
                      *       "expires_at": "2026-11-22T09:40:00.000Z",
-                     *       "ended_at": "2026-11-22T09:31:12.000Z"
+                     *       "ended_at": "2026-11-22T09:31:12.000Z",
+                     *       "refused_reason": null,
+                     *       "refused_at": null
                      *     }
                      */
                     "application/json": components["schemas"]["PluginConnectorSignInStatus"];
@@ -36838,6 +36921,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    getConnectorAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the connector. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the access token, its expiry and its scopes. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "access_token": "ya29.a0AfH6SMBexample",
+                     *       "expires_at": "2026-11-22T10:30:00.000Z",
+                     *       "scopes": [
+                     *         "https://www.googleapis.com/auth/drive.readonly"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConnectorAccessToken"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `forbidden`: your credential isn't the connector's own key. No other key, app or permission gets its access token. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description - `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorNotFoundRefusal"];
+                };
+            };
+            /**
+             * @description - `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.
+             *     - `connector_sign_in_settings_missing`: the client ID or secret holds no value Marfa can read; `details.settings` names each.
+             *     - `connector_not_signed_in`: the owner hasn't signed in.
+             *     - `connector_sign_in_required`: the provider refused the sign-in, so the owner must sign in again. `details.reason` says why.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /**
+             * @description - `connector_sign_in_unavailable`: the provider didn't answer in time or gave no access token. `details.reason` is an outcome word such as `timeout` or `status_503`. Nothing changed. Try again after `Retry-After`.
+             *     - `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again.
+             */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorSignInUnavailableOrWriteContentionRefusal"];
                 };
             };
             /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */

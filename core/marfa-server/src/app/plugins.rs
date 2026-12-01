@@ -502,31 +502,35 @@ pub async fn install(
 
 pub async fn remove(app: &App, caller: &Caller, name: String) -> Result<Value> {
     let cache = app.catalog_handle();
-    app.write(caller, "plugin.remove", move |unit| {
-        unit.caller.require(Permission::SchemaWrite)?;
-        let held = row(unit.tx(), &name)?.ok_or_else(|| not_found(&name))?;
-        if connector_of(&held.manifest).is_some() {
-            unit.caller.require(Permission::ConnectorsManage)?;
-        }
-        let connector = connector_hosts::remove_for_plugin(unit, &name)?;
-        unit.tx()
-            .execute("DELETE FROM plugins WHERE name = ?1", [&name])?;
-        unit.audit("plugin", &name, Some(json!({ "version": held.version })))?;
-        let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
-        let (removed, kept) = match connector {
-            Some(stopped) => (stopped.removed, stopped.kept),
-            None => (Value::Null, Value::Null),
-        };
-        Ok(json!({
-            "removed": { "name": held.name, "version": held.version, "connector": removed },
-            "kept": {
-                "types": types_from(&catalog, &name),
-                "edge_types": edge_types_held(&held, &catalog),
-                "connector": kept,
-            },
-        }))
-    })
-    .await
+    let forgotten = name.clone();
+    let answered = app
+        .write(caller, "plugin.remove", move |unit| {
+            unit.caller.require(Permission::SchemaWrite)?;
+            let held = row(unit.tx(), &name)?.ok_or_else(|| not_found(&name))?;
+            if connector_of(&held.manifest).is_some() {
+                unit.caller.require(Permission::ConnectorsManage)?;
+            }
+            let connector = connector_hosts::remove_for_plugin(unit, &name)?;
+            unit.tx()
+                .execute("DELETE FROM plugins WHERE name = ?1", [&name])?;
+            unit.audit("plugin", &name, Some(json!({ "version": held.version })))?;
+            let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
+            let (removed, kept) = match connector {
+                Some(stopped) => (stopped.removed, stopped.kept),
+                None => (Value::Null, Value::Null),
+            };
+            Ok(json!({
+                "removed": { "name": held.name, "version": held.version, "connector": removed },
+                "kept": {
+                    "types": types_from(&catalog, &name),
+                    "edge_types": edge_types_held(&held, &catalog),
+                    "connector": kept,
+                },
+            }))
+        })
+        .await?;
+    app.access_tokens.forget(&forgotten);
+    Ok(answered)
 }
 
 #[derive(Clone, Debug)]

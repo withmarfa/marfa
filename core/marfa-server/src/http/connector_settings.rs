@@ -8,7 +8,7 @@ use super::body::JsonBody;
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::connector_settings;
+use crate::app::{connector_access_token, connector_settings};
 
 pub async fn list(
     State(app): State<Arc<App>>,
@@ -49,5 +49,18 @@ pub async fn own(
     Ok(json_answer(
         StatusCode::OK,
         &connector_settings::own(&app, &caller, id).await?,
+    ))
+}
+
+pub async fn access_token(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Answer {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &connector_access_token::get(&app, &caller, id).await?,
     ))
 }

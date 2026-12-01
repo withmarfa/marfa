@@ -130,6 +130,11 @@ const PINS: &[Pin] = &[
         file: "7c970493bcbf1d6f2e8ba3ab31014735988d78566ad4cbf4fa9e40ca5c2d17e1",
         holds: "6e7c17993dad4625670fd21dd1a6a467c915748e2508c630f5a397e188134e4b",
     },
+    Pin {
+        version: 24,
+        file: "24785825e8d49d382f636fef15cf6efeb7dc820b954e174855eac4c5abe530dd",
+        holds: "c50a10ed1196cb174cc7674d325728f6b7a168acfc4eaea5709a2f249419a81e",
+    },
 ];
 
 const MIGRATION_CHANGED: &str = "A migration that a published release contains is never edited, \
