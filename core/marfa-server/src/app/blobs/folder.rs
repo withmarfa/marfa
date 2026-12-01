@@ -441,7 +441,8 @@ impl Folder {
     }
 
     /// The lock one write under `backups/` or `backup-parts/` is made under, which it keeps to
-    /// its end, since the caller may stop waiting for it first.
+    /// its end, since the caller may stop waiting for it first. A backup's own lock is never
+    /// exchanged for another.
     fn writing(&self) -> io::Result<Lock> {
         let held = self
             .writing
@@ -449,7 +450,10 @@ impl Folder {
             .unwrap_or_else(PoisonError::into_inner)
             .upgrade();
         match held {
-            Some(lock) => Ok(lock),
+            Some(lock) => {
+                lock.kept(&self.area())?;
+                Ok(lock)
+            }
             None => self.files().hold(),
         }
     }
@@ -844,7 +848,8 @@ impl Folder {
             path,
             file: Some(file),
             placed: false,
-            _lock: lock,
+            lock,
+            area: self.area(),
         })
     }
 }
@@ -940,7 +945,9 @@ struct Partial {
     path: PathBuf,
     file: Option<File>,
     placed: bool,
-    _lock: Lock,
+    lock: Lock,
+    /// The files area `lock` was taken on.
+    area: PathBuf,
 }
 
 impl Partial {
@@ -958,6 +965,7 @@ impl Partial {
             return Err(io::Error::other("a partial backup was closed"));
         };
         file.sync_all()?;
+        self.lock.kept(&self.area)?;
         fs::rename(&self.path, &self.target)?;
         self.placed = true;
         let stamped = stamp(&file.metadata()?);
@@ -1092,6 +1100,40 @@ mod tests {
             started: SystemTime::now(),
             writing: Mutex::default(),
         }
+    }
+
+    #[test]
+    fn a_backup_writes_nothing_more_once_another_folder_is_at_its_files_areas_path() {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        let _lock = folder.hold().unwrap();
+        // The witness that each is taken while the folder held is the one at the path.
+        folder.delete(Area::Parts, "none").unwrap();
+        folder.clear_leftovers().unwrap();
+        let mut begun = folder.partial(Area::Parts, "begun").unwrap();
+
+        let (area, away) = (folder.area(), root.path().join("away"));
+        fs::rename(&area, &away).unwrap();
+        fs::create_dir(&area).unwrap();
+        fs::copy(away.join(disk::MARKER), area.join(disk::MARKER)).unwrap();
+
+        assert!(folder.partial(Area::Parts, "next").is_err(), "wrote");
+        assert!(folder.delete(Area::Parts, "none").is_err(), "deleted");
+        assert!(folder.clear_leftovers().is_err(), "cleared");
+        assert!(begun.place().is_err(), "placed");
+    }
+
+    #[test]
+    fn a_backup_writes_nothing_more_once_its_lock_is_lost() {
+        folder_lock::on_a_network_share(|| {
+            let root = TempDir::new().unwrap();
+            let folder = opened(root.path());
+            let _lock = folder.hold().unwrap();
+            folder.delete(Area::Parts, "none").unwrap();
+            fs::remove_file(folder.area().join(folder_lock::LOCK)).unwrap();
+            assert!(folder.partial(Area::Parts, "next").is_err(), "wrote");
+            assert!(folder.delete(Area::Parts, "none").is_err(), "deleted");
+        });
     }
 
     fn chunks(parts: &[&'static [u8]]) -> ByteStream {

@@ -1806,9 +1806,11 @@ async fn nothing_to_add(app: &App, held: &State) -> Result<bool> {
     };
     // Bytes that come back change nothing the database counts, so each file is asked for.
     for hash in lost {
-        if let Ok(hash) = Hash::parse(&hash)
-            && app.readable(&hash).await? == Readable::Whole
-        {
+        let Ok(hash) = Hash::parse(&hash) else {
+            tracing::warn!("A file the last backup was put without does not read, so one is taken");
+            return Ok(false);
+        };
+        if app.given_again(&hash).await? {
             return Ok(false);
         }
     }
@@ -3275,6 +3277,23 @@ mod tests {
         let app = App::start(settings).await.unwrap();
         app.clock.pause(true);
         (dir, folder, app)
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn a_lost_file_whose_hash_does_not_read_leaves_a_backup_to_take() {
+        let (_dir, _folder, app) = backing_up_to_a_folder().await;
+        let held = |lost: &str| State {
+            failures: 1,
+            lost: Some(lost.to_string()),
+            ..State::default()
+        };
+        assert!(nothing_to_add(&app, &held("[]")).await.unwrap());
+        assert!(
+            !nothing_to_add(&app, &held("[\"not a hash\"]"))
+                .await
+                .unwrap()
+        );
     }
 
     /// Puts a backup, then leaves a later one refused with its manifest in the folder, as a

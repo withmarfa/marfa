@@ -733,7 +733,7 @@ impl S3 {
         loop {
             let options = PaginatedListOptions {
                 delimiter: Some("/".into()),
-                page_token: token,
+                page_token: token.clone(),
                 ..PaginatedListOptions::default()
             };
             let page = self
@@ -753,10 +753,16 @@ impl S3 {
                     .is_none()
                     .then_some((name, meta.size, tag, class))
             }));
-            token = page.page_token;
-            if token.is_none() {
+            // Some stores end a listing with an empty token.
+            let Some(next) = page.page_token.filter(|next| !next.is_empty()) else {
                 return Ok(found);
+            };
+            if token.as_ref() == Some(&next) {
+                return Err(io::Error::other(
+                    "the object store gave a listing's continuation token again",
+                ));
             }
+            token = Some(next);
         }
     }
 

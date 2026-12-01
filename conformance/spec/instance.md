@@ -126,7 +126,7 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
 
-**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it until the folder it took is back, and the owner learns why the copies wait.
+**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and runs no backup there (`instance/backup-folder-lock-lost-run`) until the folder it took is back, and the owner learns why the copies and backups wait.
 
 **Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`.
 
@@ -842,6 +842,14 @@ Where the file system takes file locks, while a backup the server began to write
 
 **Tests:** `compliance/backup-folder.test.ts › keeps another process off its files folder until a backup ends, though backup_path was removed while it was written`.
 
+### `instance/backup-folder-lock-lost-run`
+
+Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when the server runs a backup, the server MUST fail the run without writing its manifest.
+
+**Reason:** the folder may be another server's, which could find a manifest it did not write, naming files that folder does not hold. This holds when no file is left to copy, and when the folder changes while the backup is written.
+
+**Tests:** `compliance/backup-folder.test.ts › fails a backup and writes no manifest while another folder is in the files folder's place though no file is left to copy, and puts one once that folder is back`.
+
 ### `instance/backup-folder-named-again`
 
 If `backup_path` names a folder again while a backup the server began to write there has not ended, then the server MUST take that folder into use.
@@ -1080,15 +1088,15 @@ When a caller holding `backups.manage` sends `POST /backups`, the server MUST an
 
 ### `instance/backup-part-stored-once`
 
-Where `object_store_bucket` or `backup_path` is set, when the server takes a backup, the server MUST NOT store a part that the destination already holds under its name with the bytes whose SHA-256 that name gives.
+Where `object_store_bucket` or `backup_path` is set, when the server takes a backup, the server MUST NOT store a part that the destination already holds under its name with the bytes whose SHA-256 that name gives, unless the object store keeps that part archived under `instance/backup-part-in-archive`.
 
-**Reason:** a backup then costs what changed since the last one, not the whole instance. The server takes a part as held while the destination lists it as it was when the server stored or last hashed it: an object store by its ETag, and a backup folder by the file's size, modified time, inode and, where the file system records one, birth time. It reads and hashes any other part, so a part written since is checked byte for byte.
+**Reason:** a backup then costs what changed since the last one, not the whole instance. The server takes a part as held while the destination lists it as it was when the server stored or last hashed it: an object store by its ETag, unless it keeps the part archived (`instance/backup-part-in-archive`), and a backup folder by the file's size, modified time, inode and, where the file system records one, birth time. It reads and hashes any other part but an archived one, so a part written since is checked byte for byte.
 
 **Tests:** `compliance/backup-parts.test.ts › stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent`.
 
 ### `instance/backup-unchanged-parts`
 
-When the server takes a backup that holds the same lines as the last backup it put, the server MUST store none of the backup's parts that the destination holds under their names with the bytes whose SHA-256 those names give.
+When the server takes a backup that holds the same lines as the last backup it put, the server MUST store none of the backup's parts that the destination holds under their names with the bytes whose SHA-256 those names give, except a part the object store keeps archived under `instance/backup-part-in-archive`.
 
 **Reason:** a backup asked for when nothing has changed costs one manifest, and a part lost or altered in the destination since is stored again (`instance/backup-part-stored-again`).
 
@@ -1104,7 +1112,7 @@ When the server takes a backup, the server MUST NOT store again the rows of a ta
 
 ### `instance/backup-answer-sent`
 
-When a caller holding `backups.manage` sends `POST /backups`, the server MUST answer in `sent_bytes` how many bytes of parts the backup stored that the destination did not already hold under their names with the bytes whose SHA-256 those names give.
+When a caller holding `backups.manage` sends `POST /backups`, the server MUST answer in `sent_bytes` how many bytes of parts the backup stored that the destination did not already hold under their names with the bytes whose SHA-256 those names give, or kept archived under `instance/backup-part-in-archive`.
 
 **Tests:** `compliance/backup-parts.test.ts › stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent`, `› stores again a part missing from its instance's parts folder or altered there, sends only those parts, and both backups then restore`.
 
@@ -1242,9 +1250,9 @@ Where `backup_interval_seconds` is 0, the server MUST NOT run a backup that no r
 
 When a scheduled backup run finds that nothing a backup holds has changed since the last backup the server put, and that no backup run since has failed to put one, if no attached store gives whole the bytes of any file that backup names as `lost`, then the server MUST NOT put another.
 
-**Reason:** a backup costs a read of the whole database, and an instance that is not being written to has nothing new to keep. A backup put without a file no store can give holds everything the server has, so putting it again would add nothing.
+**Reason:** a backup costs a read of the whole database, and an instance that is not being written to has nothing new to keep. A backup put without a file no store can give holds everything the server has, so putting it again would add nothing. A copy on a disk that answers at the file's size gives the bytes whole only if they hash to its name, so the server reads such a copy before it counts the file back. An object store's copy is taken as it is for a backup, by its size and the store that wrote it, so the server does not read it.
 
-**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`, `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`.
+**Tests:** `compliance/backups.test.ts › skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked`, `compliance/backup-faults.test.ts › puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back`, `› puts one after a write, and once the file is removed, and tries again after a run that failed to put one`, `compliance/backup-folder.test.ts › takes no scheduled backup while the only copy of a lost file is altered to the same size, and takes one once its bytes are whole`.
 
 ### `instance/backup-lost-file-back`
 

@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 use sha2::{Digest, Sha256};
@@ -54,6 +54,16 @@ impl Area {
 
     fn dir(&self) -> &File {
         self.folder.dir()
+    }
+
+    /// Refused unless the folder at `root` is still this one, under the lock held on it. It
+    /// blocks.
+    pub fn kept(&self, root: &Path) -> io::Result<()> {
+        match self.folder.check(root) {
+            Standing::Kept => Ok(()),
+            Standing::Moved { .. } => Err(io::Error::other(moved(root))),
+            Standing::Lost(why) => Err(io::Error::other(lost(root, &why))),
+        }
     }
 
     /// `tmp`, made where a disk that came back, or a tool that copied it, left it out.
@@ -148,6 +158,8 @@ struct Returning {
     awaited: AtomicBool,
     refused: AtomicBool,
     let_go: AtomicBool,
+    /// The lock on a folder that went away, which work under way may still hold.
+    dropped: Mutex<Weak<Area>>,
     /// Kept apart from `Disk::held`, which the runtime waits on, since taking a lock does I/O.
     taking: Mutex<()>,
 }
@@ -194,6 +206,21 @@ fn untaken(place: Place, root: &Path, untaken: Untaken) -> Failure {
         // The lock file of a server running as another account is refused here too.
         Untaken::Refused(why) => format!("{named} could not be locked: {why}"),
     })
+}
+
+fn moved(root: &Path) -> String {
+    format!(
+        "the folder at {} is not the one the server took, so nothing is written until that \
+         folder is back",
+        root.display()
+    )
+}
+
+fn lost(root: &Path, why: &str) -> String {
+    format!(
+        "the server no longer has sole use of {}: {why}",
+        root.display()
+    )
 }
 
 /// What the start took of the blob folder before it opened the database.
@@ -554,7 +581,15 @@ impl Disk {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        held.as_ref().map(Arc::downgrade).unwrap_or_default()
+        held.as_ref()
+            .map_or_else(|| self.dropped().clone(), Arc::downgrade)
+    }
+
+    fn dropped(&self) -> MutexGuard<'_, Weak<Area>> {
+        self.returning
+            .dropped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The folder's lock, kept while the answer is, even once the store lets the folder go.
@@ -653,22 +688,14 @@ impl Disk {
             match area.folder.check(&self.root) {
                 Standing::Kept => break area,
                 Standing::Moved { gone: false } => {
-                    return Err(self.refusing(format!(
-                        "the folder at {} is not the one the server took, so nothing is \
-                         written until that folder is back",
-                        self.root.display()
-                    )));
+                    return Err(self.refusing(moved(&self.root)));
                 }
-                Standing::Lost(why) => {
-                    return Err(self.refusing(format!(
-                        "the server no longer has sole use of {}: {why}",
-                        self.root.display()
-                    )));
-                }
+                Standing::Lost(why) => return Err(self.refusing(lost(&self.root, &why))),
                 Standing::Moved { gone: true } => {
                     let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
                     if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &area)) {
                         held.take();
+                        *self.dropped() = Arc::downgrade(&area);
                         self.returning.awaited.store(true, Ordering::Release);
                     }
                     drop(held);
@@ -741,39 +768,50 @@ impl Disk {
         if promoting && !claimed(&dir) {
             return Err(Disk::unreachable());
         }
-        let folder = match folder_lock::lock_dir(dir) {
-            Ok(locked) => locked.with_file(),
-            Err((Untaken::Unsupported(error), dir)) if self.place == Place::BackupFiles => Ok(
-                Held::unlocked(dir, format!("its file system takes no locks ({error})")),
-            ),
-            Err((why, _)) => Err(why),
-        };
-        let folder = folder.map_err(|why| {
-            let kind = match why {
-                Untaken::Held => io::ErrorKind::ResourceBusy,
-                _ => io::ErrorKind::Other,
-            };
-            let failure = untaken(self.place, &self.root, why);
-            self.refusing_as(
-                kind,
-                match self.place {
-                    Place::Blobs => format!(
-                        "the blob folder could not be locked, so no file can be stored: {}",
-                        failure.message
-                    ),
-                    Place::BackupFiles => failure.message,
-                },
-            )
-        })?;
-        if promoting {
-            if !claimed(folder.dir()) {
-                return Err(Disk::unreachable());
+        // The folder refuses a second lock while work under way holds the one the store dropped.
+        let dropped = self.dropped().upgrade().filter(|area| {
+            !promoting && area.folder.is(&dir) && area.folder.check(&self.root) == Standing::Kept
+        });
+        let area = if let Some(area) = dropped {
+            if self.place == Place::Blobs {
+                *area.unfit.lock().unwrap_or_else(PoisonError::into_inner) = Some(String::new());
             }
-            rustix::fs::renameat(folder.dir(), PENDING, folder.dir(), MARKER)?;
-            folder.dir().sync_all()?;
-            tracing::info!("The backup folder took the store an earlier adopt recorded");
-        }
-        let area = Arc::new(Area::new(folder, self.place == Place::BackupFiles));
+            area
+        } else {
+            let folder = match folder_lock::lock_dir(dir) {
+                Ok(locked) => locked.with_file(),
+                Err((Untaken::Unsupported(error), dir)) if self.place == Place::BackupFiles => Ok(
+                    Held::unlocked(dir, format!("its file system takes no locks ({error})")),
+                ),
+                Err((why, _)) => Err(why),
+            };
+            let folder = folder.map_err(|why| {
+                let kind = match why {
+                    Untaken::Held => io::ErrorKind::ResourceBusy,
+                    _ => io::ErrorKind::Other,
+                };
+                let failure = untaken(self.place, &self.root, why);
+                self.refusing_as(
+                    kind,
+                    match self.place {
+                        Place::Blobs => format!(
+                            "the blob folder could not be locked, so no file can be stored: {}",
+                            failure.message
+                        ),
+                        Place::BackupFiles => failure.message,
+                    },
+                )
+            })?;
+            if promoting {
+                if !claimed(folder.dir()) {
+                    return Err(Disk::unreachable());
+                }
+                rustix::fs::renameat(folder.dir(), PENDING, folder.dir(), MARKER)?;
+                folder.dir().sync_all()?;
+                tracing::info!("The backup folder took the store an earlier adopt recorded");
+            }
+            Arc::new(Area::new(folder, self.place == Place::BackupFiles))
+        };
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         // `let_go` may have run since the look above, and the folder then closes here.
         if !returning.awaited.swap(false, Ordering::AcqRel) {
@@ -1281,6 +1319,33 @@ mod tests {
     use tempfile::TempDir;
 
     const NO_LOCKS: [i32; 3] = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOLCK];
+
+    /// A files area held by a backup that then reads as removed, as a share that dropped does,
+    /// and was found so. Answers the store, the held lock and the folders.
+    fn dropped_while_held() -> (TempDir, Disk, Arc<Area>) {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        let away = parent.path().join("away");
+        fs::rename(&root, &away).unwrap();
+        folder_lock::as_removed(|| assert!(disk.unwritable().is_some()));
+        fs::rename(&away, &root).unwrap();
+        (parent, disk, held)
+    }
+
+    #[test]
+    fn a_folder_back_while_its_lock_is_still_held_is_taken_through_that_lock() {
+        let (_parent, disk, held) = dropped_while_held();
+        let again = disk.hold().unwrap();
+        assert!(Arc::ptr_eq(&held, &again));
+    }
+
+    #[test]
+    fn a_store_let_go_while_its_folder_was_gone_still_lends_the_lock_held_on_it() {
+        let (_parent, disk, _held) = dropped_while_held();
+        assert!(disk.let_go().upgrade().is_some());
+    }
 
     #[test]
     fn a_fresh_folder_gets_a_marker_that_a_second_start_reads_back() {

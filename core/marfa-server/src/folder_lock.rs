@@ -159,6 +159,21 @@ pub fn on_a_network_share<T>(run: impl FnOnce() -> T) -> T {
     ran
 }
 
+#[cfg(test)]
+thread_local! {
+    static REMOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `run` as if a folder not at its path had been removed or its disk had gone, on this
+/// thread.
+#[cfg(test)]
+pub fn as_removed<T>(run: impl FnOnce() -> T) -> T {
+    REMOVED.set(true);
+    let ran = run();
+    REMOVED.set(false);
+    ran
+}
+
 /// A folder whose own descriptor is locked, before its lock file is taken.
 #[derive(Debug)]
 pub struct DirLocked {
@@ -264,6 +279,10 @@ fn same(found: &rustix::fs::Stat, other: &rustix::fs::Stat) -> bool {
 /// with no links; macOS keeps its link count while it is open, and only refuses a new entry in
 /// it. The entry tried is `tmp`, which a disk store keeps in its folder anyway.
 fn removed(dir: &File, own: &rustix::fs::Stat) -> bool {
+    #[cfg(test)]
+    if REMOVED.get() {
+        return true;
+    }
     if own.st_nlink == 0 {
         return true;
     }

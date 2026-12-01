@@ -39,9 +39,9 @@ pub(super) struct Stock {
     due: Vec<String>,
     /// Those of `due` this run has not hashed yet and a backup may still name.
     owed: HashSet<String>,
-    /// Whether each part looked at in this run holds the bytes its name gives, by the tag it was
-    /// listed with then.
-    seen: HashMap<String, (Option<String>, bool)>,
+    /// Whether each part looked at in this run holds the bytes its name gives, by the tag and
+    /// class it was listed with then.
+    seen: HashMap<String, (Option<String>, Class, bool)>,
     /// The bytes this run read to hash parts.
     hashed: u64,
     /// The bytes this run read of parts only because their hash was due.
@@ -370,15 +370,15 @@ impl Stock {
             return Ok(false);
         };
         let (tag, class, listed_size) = (stored.tag.clone(), stored.class, stored.size);
-        if let Some((seen_as, known)) = self.seen.get(sha256)
-            && *seen_as == tag
+        if let Some((seen_as, seen_in, known)) = self.seen.get(sha256)
+            && (seen_as, *seen_in) == (&tag, class)
         {
             return Ok(*known);
         }
         if let Some(Some(damaged_as)) = self.damaged.get(sha256)
             && tag.as_ref() == Some(damaged_as)
         {
-            self.seen.insert(sha256.to_string(), (tag, false));
+            self.seen.insert(sha256.to_string(), (tag, class, false));
             return Ok(false);
         }
         match Stock::archived(app, destination, sha256, class).await? {
@@ -386,7 +386,7 @@ impl Stock {
             Some(true) => {
                 self.found_damaged(app, destination, sha256, None).await;
                 self.owed.remove(sha256);
-                self.seen.insert(sha256.to_string(), (tag, false));
+                self.seen.insert(sha256.to_string(), (tag, class, false));
                 return Ok(false);
             }
             None => return Ok(false),
@@ -399,7 +399,7 @@ impl Stock {
                 && self.tags.get(sha256) == tag.as_ref();
             let due = trusted && self.owed.contains(sha256);
             if trusted && !due {
-                self.seen.insert(sha256.to_string(), (tag, true));
+                self.seen.insert(sha256.to_string(), (tag, class, true));
                 return Ok(true);
             }
             let (found, read) = hashed(app, destination, sha256, size).await?;
@@ -426,7 +426,7 @@ impl Stock {
             Found::Absent => false,
         };
         self.owed.remove(sha256);
-        self.seen.insert(sha256.to_string(), (tag, whole));
+        self.seen.insert(sha256.to_string(), (tag, class, whole));
         Ok(whole)
     }
 

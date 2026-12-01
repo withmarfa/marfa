@@ -2355,3 +2355,95 @@ async fn parts_past_the_first_page_of_a_listing_are_found_in_their_class() {
     assert!(two.latest.len() > 1);
     assert_eq!(two.sent().await, two.latest.values().sum::<u64>());
 }
+
+#[tokio::test]
+async fn a_listing_that_ends_with_an_empty_continuation_token_ends() {
+    let two = TwoBackups::taken().await;
+    two.store().end_listings_with_an_empty_token();
+    let sent = tokio::time::timeout(Duration::from_secs(60), two.sent())
+        .await
+        .expect("the listing did not end");
+    assert_eq!(sent, 0);
+}
+
+#[tokio::test]
+async fn a_listing_that_gives_the_same_continuation_token_again_fails_the_backup() {
+    let two = TwoBackups::taken().await;
+    two.store().repeat_continuation_token();
+    two.origin.app.clock.advance(1000).unwrap();
+    let refused = two.origin.local(Method::POST, "/backups", None).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.body["error"]["code"], "blob_store_unavailable");
+    // Refused for what the store answered, not after asking it until time ran out.
+    let message = refused.body["error"]["message"].as_str().unwrap();
+    assert!(!message.contains("in time"), "{message}");
+}
+
+#[tokio::test]
+async fn a_part_archived_while_a_backup_is_taken_fails_it_and_counts_as_damaged() {
+    let two = TwoBackups::taken().await;
+    let parts: Vec<String> = two.latest.keys().map(|sha256| two.key(sha256)).collect();
+    let store = two.store().clone();
+    let origin = Arc::new(two.origin);
+    origin.app.faults.set("hold:backup:put", None).unwrap();
+    origin.app.clock.advance(1000).unwrap();
+    let running = origin.clone();
+    let run = tokio::spawn(async move { running.local(Method::POST, "/backups", None).await });
+    until("the backup to hold", || {
+        origin
+            .app
+            .faults
+            .list()
+            .iter()
+            .any(|fault| fault.waiting > 0)
+    })
+    .await;
+    for key in &parts {
+        store.set_class(key, Some("GLACIER"));
+    }
+    origin.app.faults.clear(None);
+
+    let refused = run.await.unwrap();
+    assert_eq!(
+        refused.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        refused.body
+    );
+    let health = origin.backups_health().await;
+    assert_eq!(health["damaged_parts"], parts.len(), "{health}");
+}
+
+#[tokio::test]
+async fn a_lost_file_damaged_at_the_same_size_is_not_counted_back_by_a_scheduled_run() {
+    let place = Place::folder().await;
+    let origin = Instance::start(&place).await;
+    let bytes = b"a file damaged on the server's disk";
+    let hash = origin.file(bytes).await;
+    let hex = hash.strip_prefix("sha256:").unwrap();
+    let path = origin.dir.path().join("blobs").join(&hex[..4]).join(hex);
+    fs::write(&path, altered(bytes.to_vec())).unwrap();
+    let put = origin.back_up().await;
+    assert_eq!(put["blobs_lost"], json!([hash]), "{put}");
+
+    let run = || async {
+        let report = origin
+            .local(Method::POST, "/housekeeping/backup/run", None)
+            .await;
+        assert_eq!(report.status, StatusCode::OK, "{}", report.body);
+        report.body["result"].clone()
+    };
+    let skipped = run().await;
+    assert_eq!(skipped["outcome"], "unchanged", "{skipped}");
+
+    // The witness: the same file, whole again, is counted back.
+    fs::write(&path, bytes).unwrap();
+    let taken = run().await;
+    assert_eq!(taken["outcome"], "put", "{taken}");
+    assert_eq!(taken["blobs_lost"], 0, "{taken}");
+}

@@ -612,6 +612,33 @@ describe("a backup folder that lacks a file or its disk", () => {
     });
   });
 
+  it("takes no scheduled backup while the only copy of a lost file is altered to the same size, and takes one once its bytes are whole", async () => {
+    await withFolder("backup-folder-altered-lost", async (server) => {
+      await server.setFault("hold:housekeeping:blob-replicate");
+      const altered = await fileItem(
+        server,
+        bytesOf("a file whose bytes changed on the disk", 4096),
+      );
+      await server.setFault(`damage:blob=${altered.hash}`);
+      const run = await ownerOf(server).runBackup();
+      expect(run.status, JSON.stringify(run.error)).toBe(200);
+      expect(run.data.blobs_lost).toEqual([altered.hash]);
+
+      const scheduled = async () => {
+        const ran = await clientsFor(server).operator.runHousekeeping("backup");
+        expect(ran.status, JSON.stringify(ran.error)).toBe(200);
+        return ran.data.result as { outcome?: string; blobs_lost?: number };
+      };
+      expect((await scheduled()).outcome).toBe("unchanged");
+
+      await server.clearFault();
+      expect(await scheduled()).toMatchObject({
+        outcome: "put",
+        blobs_lost: 0,
+      });
+    });
+  });
+
   it("says nothing in health or attention while the folder answers and no file waits for its copy", async () => {
     await withFolder("backup-folder-quiet", async (server) => {
       await fileItem(server, bytesOf("a file copied at once", 2048));
@@ -1305,6 +1332,43 @@ describe("a backup folder that lacks a file or its disk", () => {
       await replicated(server);
       expect(existsSync(copyIn(root, id, held.hash))).toBe(true);
       expect(await referencesOf(server)).not.toContain("folder_lock_lost");
+    });
+  });
+
+  it("fails a backup and writes no manifest while another folder is in the files folder's place though no file is left to copy, and puts one once that folder is back", async () => {
+    await withFolder("backup-folder-replaced-run", async (server, root) => {
+      const id = await instanceIdOf(server);
+      const area = join(root, "files", id);
+      const moved = join(root, "moved files");
+      const manifests = () =>
+        readdirSync(join(root, "backups", id)).filter((name) =>
+          name.endsWith(".json"),
+        );
+      // The witness: with its folder in place, a backup is put.
+      const first = await ownerOf(server).runBackup();
+      expect(first.status, JSON.stringify(first.error)).toBe(200);
+      const before = manifests();
+      expect(before).toContain(first.data.backup?.name);
+
+      renameSync(area, moved);
+      mkdirSync(area);
+      writeFileSync(
+        join(area, ".marfa-store"),
+        readFileSync(join(moved, ".marfa-store")),
+      );
+      const refused = await ownerOf(server).runBackup();
+      expect(refused.status, JSON.stringify(refused.data)).toBe(503);
+      expect(JSON.stringify(refused.error)).toContain(
+        "is not the one the server took",
+      );
+      expect(manifests()).toEqual(before);
+      expect(readdirSync(area)).toEqual([".marfa-store"]);
+
+      rmSync(area, { recursive: true });
+      renameSync(moved, area);
+      const put = await ownerOf(server).runBackup();
+      expect(put.status, JSON.stringify(put.error)).toBe(200);
+      expect(manifests()).toContain(put.data.backup?.name);
     });
   });
 

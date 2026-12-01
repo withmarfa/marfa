@@ -60,8 +60,14 @@ impl Classes {
         }
         let page: Page = match quick_xml::de::from_reader(body) {
             Ok(page) => page,
-            // The client reads the same body, and fails the listing where it is not one.
-            Err(_) => return Classes::default(),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "A listing's storage classes were not read, so its objects are taken to read \
+                     at once"
+                );
+                return Classes::default();
+            }
         };
         Classes(
             page.contents

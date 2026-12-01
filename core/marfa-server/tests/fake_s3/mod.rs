@@ -38,6 +38,15 @@ struct Upload {
     parts: std::collections::BTreeMap<u32, Vec<u8>>,
 }
 
+/// A continuation token a store gets wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Token {
+    /// The last page carries an empty one.
+    Empty,
+    /// Every page is the first and carries the same one.
+    Repeated,
+}
+
 /// An object's bytes and the `x-amz-meta-` headers it was written with.
 #[derive(Clone, Debug, Default)]
 pub struct Object {
@@ -80,6 +89,7 @@ struct Held {
     writes: u64,
     /// The most keys one listing answers, where a store pages them smaller than asked.
     page: Option<usize>,
+    token: Option<Token>,
     /// Every `HEAD` of the key answers with this status, or never answers.
     failing_heads: Vec<(String, Option<StatusCode>)>,
 }
@@ -271,19 +281,27 @@ fn listing(held: &mut Held, bucket: &str, prefix: &str, after: Option<String>) -
         .filter(|(key, _)| left_out.as_ref().is_none_or(|out| !key.starts_with(out)))
         .collect();
     keys.sort_by(|a, b| a.0.cmp(b.0));
+    let after = after.filter(|_| held.token != Some(Token::Repeated));
     keys.retain(|(key, _)| after.as_ref().is_none_or(|after| *key > after));
     let page = held.page.unwrap_or(1000);
     let next = (keys.len() > page).then(|| keys[page - 1].0.clone());
     keys.truncate(page);
-    let more = next.map_or_else(
-        || "<IsTruncated>false</IsTruncated>".to_string(),
-        |next| {
-            let token = next.bytes().map(|byte| format!("{byte:02x}")).collect::<String>();
-            format!(
-                "<IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>"
-            )
-        },
-    );
+    let next = next.map(|next| {
+        next.bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    });
+    let (truncated, token) = match (held.token, next) {
+        (Some(Token::Repeated), _) => (true, Some("00".to_string())),
+        (Some(Token::Empty), None) => (false, Some(String::new())),
+        (_, next) => (next.is_some(), next),
+    };
+    let mut more = format!("<IsTruncated>{truncated}</IsTruncated>");
+    if let Some(token) = token {
+        more.push_str(&format!(
+            "<NextContinuationToken>{token}</NextContinuationToken>"
+        ));
+    }
     let contents: String = keys
         .iter()
         .map(|(key, object)| {
@@ -732,6 +750,16 @@ impl FakeS3 {
     /// Pages every listing by `page` keys.
     pub fn page_listings(&self, page: usize) {
         self.held.lock().unwrap().page = Some(page);
+    }
+
+    /// Ends every listing with an empty continuation token.
+    pub fn end_listings_with_an_empty_token(&self) {
+        self.held.lock().unwrap().token = Some(Token::Empty);
+    }
+
+    /// Answers every listing with its first page and one continuation token, whatever is asked.
+    pub fn repeat_continuation_token(&self) {
+        self.held.lock().unwrap().token = Some(Token::Repeated);
     }
 
     /// Answers every `HEAD` of `key` with `status`, or never answers one where there is none.
