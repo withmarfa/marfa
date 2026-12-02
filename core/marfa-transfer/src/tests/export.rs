@@ -137,3 +137,72 @@ fn exported_items_import_back_as_nothing_to_do() {
 fn a_workbook_is_not_a_form_to_export() {
     assert!(Exporter::rows(Format::Xlsx, &columns()).is_err());
 }
+
+fn risky_columns() -> Map<String, Value> {
+    let Value::Object(columns) = json!({
+        "name": { "type": "string" },
+        "delta": { "type": "integer" },
+    }) else {
+        unreachable!()
+    };
+    columns
+}
+
+fn risky_rows(exporter: &mut Exporter) -> Vec<u8> {
+    let mut bytes = exporter.start().unwrap();
+    for (n, name) in ["=1+1", "+1", "-x", "@a", "\tx", "\rx", "plain", "a=b"]
+        .into_iter()
+        .enumerate()
+    {
+        let values = json!({ "name": name, "delta": -5 });
+        bytes.extend(
+            exporter
+                .row(
+                    &format!("01900000-0000-7000-8000-{:012x}", n + 1),
+                    values.as_object().unwrap(),
+                )
+                .unwrap(),
+        );
+    }
+    bytes.extend(exporter.finish());
+    bytes
+}
+
+#[test]
+fn a_csv_ends_each_line_with_a_carriage_return_and_a_line_feed() {
+    let bytes = written(Format::Csv, &rows(), false);
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.starts_with("id,name,vintage,price,opened,note\r\n"));
+    let bare = text.replace("\r\n", "").matches('\n').count();
+    assert_eq!(bare, 1, "only the line feed inside a quoted value remains");
+    let tsv = String::from_utf8(written(Format::Tsv, &rows(), false)).unwrap();
+    assert!(tsv.starts_with("id\tname\tvintage\tprice\topened\tnote\n"));
+}
+
+#[test]
+fn cells_a_spreadsheet_may_run_are_counted_and_guarded_on_request() {
+    for format in FORMATS {
+        let mut exporter = Exporter::rows(format, &risky_columns()).unwrap();
+        risky_rows(&mut exporter);
+        let counted = exporter.written();
+        assert_eq!(
+            (counted.records, counted.formula_cells, counted.guarded),
+            (8, 6, 0),
+            "{format:?}: a negative number and plain text are not counted"
+        );
+    }
+    let mut guarded = Exporter::rows(Format::Csv, &risky_columns())
+        .unwrap()
+        .with_formula_guard()
+        .unwrap();
+    let text = String::from_utf8(risky_rows(&mut guarded)).unwrap();
+    assert_eq!(guarded.written().guarded, 6);
+    assert!(text.contains(",'=1+1,-5\r\n") && text.contains(",a=b,-5\r\n"));
+    assert!(!text.contains(",=1+1,"));
+    assert!(
+        Exporter::rows(Format::Json, &risky_columns())
+            .unwrap()
+            .with_formula_guard()
+            .is_err()
+    );
+}

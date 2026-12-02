@@ -13,7 +13,7 @@ mod target;
 
 pub use convert::Formats;
 pub use error::Refusal;
-pub use export::Exporter;
+pub use export::{Exporter, Written};
 pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason};
 pub use run::{
     Answer, IdSource, ItemVersions, MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, MAX_ROW_BATCH_BYTES,

@@ -15,7 +15,25 @@ pub struct Exporter {
     items: bool,
     bom: bool,
     started: bool,
+    guard: bool,
     written: u64,
+    formula_cells: u64,
+    guarded: u64,
+}
+
+/// What an export wrote, and the cells a spreadsheet would read as formulas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Written {
+    pub records: u64,
+    /// Text values that start with `=`, `+`, `-`, `@`, a tab or a carriage return, which a spreadsheet may run as a formula when it opens the file.
+    pub formula_cells: u64,
+    /// The cells the formula guard changed, by putting `'` in front of them.
+    pub guarded: u64,
+}
+
+/// Whether a spreadsheet may read a text value as a formula.
+fn formula_like(text: &str) -> bool {
+    text.starts_with(['=', '+', '-', '@', '\t', '\r'])
 }
 
 fn thumbnail(definition: &Value) -> bool {
@@ -60,8 +78,31 @@ impl Exporter {
             items,
             bom: false,
             started: false,
+            guard: false,
             written: 0,
+            formula_cells: 0,
+            guarded: 0,
         })
+    }
+
+    /// Puts `'` in front of each text cell a spreadsheet may read as a formula, so opening the file runs nothing. Only CSV and TSV have such cells. The file then holds the guarded text, not the original, and an import reads it as it stands.
+    pub fn with_formula_guard(mut self) -> Result<Exporter, Refusal> {
+        if self.delimiter().is_none() {
+            return Err(Refusal::Export(
+                "A formula guard is for CSV and TSV files, which a spreadsheet opens. JSON is written as it is.".into(),
+            ));
+        }
+        self.guard = true;
+        Ok(self)
+    }
+
+    /// What has been written so far.
+    pub fn written(&self) -> Written {
+        Written {
+            records: self.written,
+            formula_cells: self.formula_cells,
+            guarded: self.guarded,
+        }
     }
 
     /// Starts a delimited file with a UTF-8 byte order mark, which Excel needs to read accents. An import reads past it.
@@ -90,6 +131,11 @@ impl Exporter {
     fn line(&self, cells: &[String]) -> Result<Vec<u8>, Refusal> {
         let mut writer = csv::WriterBuilder::new()
             .delimiter(self.delimiter().unwrap_or(b','))
+            .terminator(if self.format == Format::Csv {
+                csv::Terminator::CRLF
+            } else {
+                csv::Terminator::Any(b'\n')
+            })
             .from_writer(Vec::new());
         writer
             .write_record(cells)
@@ -148,11 +194,24 @@ impl Exporter {
         self.written += 1;
         if self.delimiter().is_some() {
             let mut cells = vec![id.to_string()];
-            cells.extend(
-                self.names
-                    .iter()
-                    .map(|name| values.get(name).map_or_else(String::new, cell_text)),
-            );
+            for name in &self.names {
+                let Some(value) = values.get(name) else {
+                    cells.push(String::new());
+                    continue;
+                };
+                match value {
+                    Value::String(text) if formula_like(text) => {
+                        self.formula_cells += 1;
+                        if self.guard {
+                            self.guarded += 1;
+                            cells.push(format!("'{text}"));
+                        } else {
+                            cells.push(text.clone());
+                        }
+                    }
+                    other => cells.push(cell_text(other)),
+                }
+            }
             if let Some(tags) = tags {
                 cells.push(if tags.is_empty() {
                     String::new()
@@ -166,6 +225,9 @@ impl Exporter {
         object.insert(ID.into(), Value::String(id.into()));
         for name in &self.names {
             if let Some(value) = values.get(name).filter(|value| !value.is_null()) {
+                if value.as_str().is_some_and(formula_like) {
+                    self.formula_cells += 1;
+                }
                 object.insert(name.clone(), value.clone());
             }
         }
