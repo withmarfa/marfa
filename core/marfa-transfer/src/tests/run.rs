@@ -879,3 +879,93 @@ fn a_file_id_that_is_not_the_matched_items_id_refuses_the_record() {
     assert_eq!(server.items[&other].properties["title"], json!("Emma"));
     assert_eq!(book(&server, "444").properties["title"], json!("Kim"));
 }
+
+fn previewed(import: Import, from: u64) -> Machine {
+    Machine::with_ids(import, false, Box::new(Counter(from)))
+}
+
+#[test]
+fn a_confirmed_preview_saves_what_it_showed_and_leaves_what_changed_since() {
+    let text = "Name,Price\nRioja,12\nFino,9\n";
+    let mut server = Server::new();
+    seed(
+        &mut server,
+        &[
+            (1, json!({ "name": "Rioja", "price": 10 })),
+            (2, json!({ "name": "Fino", "price": 8 })),
+        ],
+    );
+    let mut machine = previewed(plan(text, cellar(), keyed("name")).unwrap(), 0);
+    let shown = drive(&mut machine, &mut server);
+    assert_eq!(shown.preview.as_ref().unwrap().counts().changed, 2);
+    assert_eq!(server.posts().len(), 0, "a preview writes nothing");
+
+    server.rows.get_mut(&rows_key()).unwrap()[1]
+        .values
+        .insert("price".into(), json!(7));
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert_eq!(report.changed_since_preview.len(), 1, "{report:?}");
+    assert_eq!(price_of(&server, "Rioja"), json!(12));
+    assert_eq!(price_of(&server, "Fino"), json!(7));
+    accounted(&report, 2);
+}
+
+#[test]
+fn confirming_a_preview_of_a_new_table_makes_the_table_and_fills_it() {
+    let mut server = Server::new();
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\nFino,9\n"), 0);
+    let shown = drive(&mut machine, &mut server);
+    assert!(shown.table.is_none());
+    assert!(server.posts().is_empty());
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+    assert!(report.table.is_some());
+}
+
+#[test]
+fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
+    let text: String = std::iter::once("Name\n".to_string())
+        .chain((0..1500).map(|n| format!("Wine {n}\n")))
+        .collect();
+    let mut machine = Machine::with_ids(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    let mut server = Server::new();
+    let mut step = machine.start();
+    let mut writes = 0;
+    let report = loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before the interrupt");
+        };
+        if request.method == Method::Post {
+            if writes == 1 {
+                break machine.interrupt("Stopped.".into());
+            }
+            writes += 1;
+        }
+        step = machine.feed(server.handle(&request));
+    };
+    assert_eq!(
+        (report.created, report.not_attempted),
+        (1000, 500),
+        "{report:?}"
+    );
+    assert!(report.unsettled.is_empty());
+    assert_eq!(report.stopped.as_deref(), Some("Stopped."));
+    accounted(&report, 1500);
+}

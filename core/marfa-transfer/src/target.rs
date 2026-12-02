@@ -446,7 +446,7 @@ pub(crate) fn propose(
             }
             None => ["integer", "number", "boolean", "date", "datetime"]
                 .into_iter()
-                .find(|kind| !cells.is_empty() && convert.fits(kind, &cells))
+                .find(|kind| !cells.is_empty() && convert.fits(kind, &cells, &headers[*index]))
                 .unwrap_or("string")
                 .to_string(),
         };

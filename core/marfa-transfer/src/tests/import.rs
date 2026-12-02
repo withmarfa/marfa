@@ -190,6 +190,25 @@ fn an_ambiguous_date_needs_a_format_and_then_follows_it() {
 }
 
 #[test]
+fn a_column_date_format_is_read_for_its_column_alone() {
+    let text = "Name,Opened,Note\nRioja,03/04/2026,03/04/2026\n";
+    let options = |header: &str| Options {
+        formats: Formats {
+            column_date_formats: [(header.to_string(), "DD/MM/YYYY".to_string())].into(),
+            ..Formats::default()
+        },
+        ..Options::default()
+    };
+    let import = plan(text, cellar(), options("opened")).unwrap();
+    assert_eq!(import.records[0].values["opened"], json!("2026-04-03"));
+    assert_eq!(import.records[0].values["note"], json!("03/04/2026"));
+    assert!(import.records[0].reasons.is_empty());
+
+    let refused = plan(text, cellar(), options("missing")).unwrap_err();
+    assert!(refused.to_string().contains("\"missing\""), "{refused}");
+}
+
+#[test]
 fn a_row_over_the_size_a_row_holds_is_refused() {
     let text = format!(
         "Name,Note\nRioja,{}\nFino,{}\n",

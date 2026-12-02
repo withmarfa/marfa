@@ -534,6 +534,35 @@ impl Machine {
         self.begin_read()
     }
 
+    /// After a preview has finished, saves what it showed, on the state it read: a record that changed since is left as it is and reported. Does nothing when the import already saves or has not previewed.
+    pub fn confirm(&mut self) -> Step {
+        if self.apply || self.preview.is_none() || self.stopped.is_some() {
+            return self.finish();
+        }
+        self.apply = true;
+        if self.fresh {
+            return self.start();
+        }
+        self.queue = self.batches().into();
+        self.next_batch()
+    }
+
+    /// Ends the import when the driver will send nothing more, with the step it held unsent. What was sent and answered stands; what was never sent is not attempted, and a request whose outcome is not known stays unsettled.
+    pub fn interrupt(&mut self, message: String) -> Report {
+        self.pending = match std::mem::replace(&mut self.pending, Pending::Idle) {
+            keep @ (Pending::SettleMake { .. }
+            | Pending::Read {
+                then: ReadFor::Settle(_),
+                ..
+            }) => keep,
+            _ => Pending::Idle,
+        };
+        self.halt(message);
+        let report = self.report();
+        self.pending = Pending::Done;
+        report
+    }
+
     fn begin_read(&mut self) -> Step {
         let ids: Vec<String> = self
             .import

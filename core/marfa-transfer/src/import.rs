@@ -217,7 +217,21 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
 impl Import {
     /// Reads every record against the target. A choice that cannot work, or a file with no match for a column, is refused whole; a record that cannot be written is refused alone, with its reasons.
     pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
-        let convert = Convert::new(&options.formats)?;
+        let mut formats = options.formats.clone();
+        formats.column_date_formats = formats
+            .column_date_formats
+            .iter()
+            .map(|(name, format)| {
+                let at = find_header(&sheet.headers, name).map_err(|_| {
+                    Refusal::Choice(format!(
+                        "A date format is given for \"{name}\", which is not a column of the file. Its columns are: {}.",
+                        sheet.headers.join(", ")
+                    ))
+                })?;
+                Ok((sheet.headers[at].clone(), format.clone()))
+            })
+            .collect::<Result<_, Refusal>>()?;
+        let convert = Convert::new(&formats)?;
         if matches!(target, Target::Items { .. }) && !source_name(&options.name) {
             return Err(Refusal::Choice(
                 "An import of items needs a name of lowercase letters, digits, hyphens, underscores and points, at most 64 characters. Items are written under the source import:<name>.".into(),
@@ -459,7 +473,7 @@ impl Import {
                     Ok(list) => tags = Some(list),
                     Err(why) => refuse(header, Some(&slot.name), why),
                 },
-                Role::Value => match convert.value(cell, &slot.definition) {
+                Role::Value => match convert.value_in(cell, &slot.definition, Some(header)) {
                     Ok(value) => {
                         values.insert(slot.name.clone(), value);
                     }
