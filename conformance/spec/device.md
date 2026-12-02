@@ -5044,7 +5044,7 @@ A device MUST answer a read of either catalog from its copy alone, with no serve
 
 ### `device/catalog-type-read`
 
-A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), and whether a person can create items of it (`device/catalog-type-creatable`).
+A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), whether a person can create items of it (`device/catalog-type-creatable`), and its `revision` (`device/catalog-type-revision`).
 
 **Tests:** `device/catalog.test.ts › reads a registered type with its label and inherited fields, and an edge type's reverse name, from the copy alone`, `device/fidelity.test.ts › reads a registered type and edge type from a working copy as the server answers them`, `device/folders-frontmatter.test.ts › takes each display hint from the nearest type that sets it, as the server resolves them`.
 
@@ -5079,6 +5079,14 @@ A device MUST move the catalog version when a refresh changes a type's origin or
 **Reason:** a plugin update that changes only its version is visible through the catalog version (`device/catalog-version-moves`). The server keeps a type's creator on replacement (`types/creator-snapshot`), and a copy that still holds a creator answers the same catalog after catching up.
 
 **Tests:** `device/fidelity.test.ts › reads a platform type, a registered type and a plugin's type with the origin and plugin the server names, and moves the catalog version as the plugin installs and updates`, `device/catalog.test.ts › answers each type's origin and plugin from the copy alone, and moves the catalog version when a refresh changes provenance`, `device/catalog.test.ts › keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog`.
+
+### `device/catalog-type-revision`
+
+A device MUST answer an item type's `revision` as the server last answered it for the type (`types/revision-read`), and none where the server answered none, taking a changed one when a refresh changes the type and moving the catalog version with it.
+
+**Reason:** an app that reads a type from the copy and sends it back names that `revision` to refuse a write the type has outgrown (`types/revision-put-stale`), so a copy that kept the first one it read would send a stale one for good. A shipped type or a type a catalog names none for has none, so the device does not make one.
+
+**Tests:** `device/catalog.test.ts › answers each type's revision as the server last answered it, and moves it and the catalog version when a refresh changes the type`.
 
 ### `device/catalog-type-creatable`
 

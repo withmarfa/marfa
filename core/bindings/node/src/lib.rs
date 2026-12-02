@@ -513,6 +513,10 @@ pub struct ItemType {
     pub description: Option<String>,
     pub parent: Option<String>,
     pub version: i64,
+    /// The `revision` the server last answered for the type, to send back as the `revision` of a
+    /// `PUT` or `DELETE /types/{id}` (`types/revision-put-current`). It changes when the copy
+    /// syncs a changed type. absent where the catalog carries none, such as a type Marfa ships.
+    pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.
     #[napi(ts_type = "Record<string, unknown>")]
@@ -626,6 +630,7 @@ fn item_type(held: marfa_core::ItemType) -> ItemType {
         description: held.description,
         parent: held.parent,
         version: held.version,
+        revision: held.revision,
         fields: held.fields.into_iter().map(type_field).collect(),
         tables: serde_json::Value::Object(held.tables),
         title_field: held.title_field,

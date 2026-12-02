@@ -56,6 +56,10 @@ The release profile needs debug assertions because the core's tests use fault po
 
 `list_views`, `view`, `list_in_view`, `search_in_view` and `view_groups` on `Core` read the views a copy holds, without the server, as the contract's `device/view-read` and the statements after it say. The Node and Swift bindings expose the same reads. View settings stay JSON values; a group carries a JSON scalar or null key and a count.
 
+## Read a type's revision
+
+An `ItemType` read from the copy carries `revision`, the opaque string the server last answered for the type (`device/catalog-type-revision`). It is `nil` in Swift and absent in Node for a type the server answered none for, and a shipped type has none. A catch-up or hydration that finds the type changed holds the new `revision` and moves the catalog version. An app that sends a type back names the `revision` it read to refuse a write over a change made since.
+
 ## Name and preview an item
 
 `Core::item_displays(items)` answers each item's name and preview text, in order, from its type, its properties and the catalog the copy holds, without asking the server. An app passes the rows it already holds, so the listings and their packed layout carry neither.

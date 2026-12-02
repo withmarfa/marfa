@@ -283,7 +283,7 @@ pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogCha
 }
 
 /// Each row with what no index reads taken out of its definition: the icon, an
-/// emptied `display_hints` with it, and `creatable`. Two sets compare equal
+/// emptied `display_hints` with it, `creatable` and `revision`. Two sets compare equal
 /// where they differ in those alone.
 fn indexed(rows: &[TypeRow]) -> Vec<TypeRow> {
     rows.iter()
@@ -291,6 +291,7 @@ fn indexed(rows: &[TypeRow]) -> Vec<TypeRow> {
             let mut row = row.clone();
             if let Ok(Value::Object(mut json)) = serde_json::from_str::<Value>(&row.5) {
                 json.shift_remove("creatable");
+                json.shift_remove("revision");
                 if let Some(Value::Object(hints)) = json.get_mut("display_hints") {
                     hints.shift_remove("icon");
                     if hints.is_empty() {

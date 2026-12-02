@@ -1253,6 +1253,63 @@ mod tests {
     }
 
     #[test]
+    fn a_type_reads_the_revision_the_server_last_answered_and_it_moves_with_a_changed_type() {
+        use store::CatalogChange;
+        let conn = store::open_in_memory().unwrap();
+        let catalog = |revision: serde_json::Value, label: &str| marfa_rules::wire::WireCatalog {
+            types: serde_json::from_value(serde_json::json!([
+                { "id": "acme.base", "label": label, "fields": {}, "revision": revision },
+                { "id": "acme.child", "parent": "acme.base", "fields": {},
+                  "revision": "child-1" },
+                { "id": "acme.bare", "fields": {} }
+            ]))
+            .unwrap(),
+            edge_types: Vec::new(),
+        };
+        let read = |id: &str| item_type(&conn, id).unwrap().revision;
+        let shipped = store::open_in_memory().unwrap();
+        store::hold_local_catalog(&shipped).unwrap();
+        assert_eq!(
+            item_type(&shipped, "core.note").unwrap().revision,
+            None,
+            "a shipped type was given one"
+        );
+
+        store::replace_catalog(&conn, &catalog(json!("r1"), "Base")).unwrap();
+        assert_eq!(read("acme.base").as_deref(), Some("r1"));
+        assert_eq!(
+            read("acme.child").as_deref(),
+            Some("child-1"),
+            "a child took its parent's revision, or lost its own"
+        );
+        assert_eq!(
+            read("acme.bare"),
+            None,
+            "a catalog naming none was given one"
+        );
+
+        let version = store::catalog_version(&conn).unwrap();
+        assert_eq!(
+            store::replace_catalog(&conn, &catalog(json!("r1"), "Base")).unwrap(),
+            CatalogChange::Unchanged
+        );
+        assert_eq!(store::catalog_version(&conn).unwrap(), version);
+
+        let change = store::replace_catalog(&conn, &catalog(json!("r2"), "Base")).unwrap();
+        assert_eq!(read("acme.base").as_deref(), Some("r2"));
+        assert_eq!(
+            change,
+            CatalogChange::UnindexedOnly,
+            "a revision alone reindexed the copy's rows"
+        );
+        assert_ne!(store::catalog_version(&conn).unwrap(), version);
+
+        let change = store::replace_catalog(&conn, &catalog(json!("r3"), "Renamed")).unwrap();
+        assert_eq!(change, CatalogChange::Changed);
+        assert_eq!(read("acme.base").as_deref(), Some("r3"));
+    }
+
+    #[test]
     fn a_held_row_still_carrying_its_creator_is_the_catalog_the_server_sends_again() {
         let conn = store::open_in_memory().unwrap();
         let catalog: marfa_rules::wire::WireCatalog = marfa_rules::wire::WireCatalog {

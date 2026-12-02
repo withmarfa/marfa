@@ -114,6 +114,8 @@ export interface BindingItemType {
   label?: string;
   parent?: string;
   version: number;
+  /** Absent where the server answered none. */
+  revision?: string;
   fields: Array<{ name: string; type: string; declaredBy: string }>;
 }
 
