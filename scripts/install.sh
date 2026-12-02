@@ -12,16 +12,16 @@
 # or leaves the install as it is.
 # Marfa runs on Macs with Apple silicon and on Linux, x86_64 and arm64.
 #
-#   MARFA_VERSION      a release such as 0.0.70; the latest when not set
-#   MARFA_INSTALL_DIR  where the programs go; ~/.local/bin when not set
-#   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot be
-#                        checked; without it, a machine that has neither a signed-in
-#                        GitHub CLI (`gh`) nor `cosign` with `jq` installs on the
-#                        checksum alone, and says so
+#   MARFA_VERSION        a release such as 0.0.70; the latest when not set
+#   MARFA_INSTALL_DIR    where the programs go; ~/.local/bin when not set
+#   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot
+#                        be checked; otherwise a machine with neither a
+#                        signed-in GitHub CLI (`gh`) nor `cosign` with `jq`
+#                        installs on the checksum alone, and says so
 #
 # MARFA_DOWNLOAD_BASE replaces the release address, and MARFA_SKIP_PROOF=1 skips
-# the proof of origin, both for the release's own tests of this script, whose
-# files GitHub has not yet attested.
+# the proof of origin, both for tests of this script: the release's own test
+# installs files that GitHub attests only when the release publishes.
 set -eu
 
 repo="withmarfa/marfa"
@@ -181,8 +181,8 @@ else
       fi
       say "Warning: could not check who made this release, because this machine has neither the GitHub CLI signed in (gh) nor cosign with jq."
       say "The archive matches the release's checksum file, which shows it is whole but not who made it."
-      say "To check it yourself, download the release's files and run:"
-      say "  gh release download $tag --repo $repo --pattern 'marfa-$version-*'"
+      say "To check it yourself, download the release's checksum file and run:"
+      say "  gh release download $tag --repo $repo --pattern '$sums'"
       say "  $check_command"
       ;;
   esac
