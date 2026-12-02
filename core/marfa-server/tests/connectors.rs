@@ -575,24 +575,125 @@ async fn revoked_key_with_registration(instance: &Instance, source: &str, id: &s
     key_id
 }
 
-#[tokio::test]
-async fn removing_a_plugin_deletes_the_registrations_a_host_minted_key_made_and_keeps_an_older_one()
-{
-    let instance = Instance::start().await;
-    revoked_key_with_registration(&instance, "shared", "older").await;
-    let hosted = hosted_key::mint(&instance.public, &instance.control, "shared", json!({})).await;
+/// An older registration of `source` that reports a run, takes its hold and, where it holds the
+/// source, makes an endpoint while its key stands, and then loses the key. Returns the endpoint.
+async fn busy_older_registration(
+    instance: &Instance,
+    source: &str,
+    id: &str,
+    holds_source: bool,
+) -> Option<String> {
+    let key = json!({ "label": source, "source": source, "permissions": [] });
+    let minted = instance.local(Method::POST, "/keys", Some(key)).await;
+    assert_eq!(minted.status, StatusCode::CREATED, "{}", minted.body);
+    let key_id = minted.body["id"].as_str().unwrap().to_string();
+    insert_older_registration(instance, id, &key_id, source);
+    if holds_source {
+        instance
+            .db()
+            .execute(
+                "INSERT INTO inbound_sources (source, connector_id) VALUES (?1, ?2) \
+                 ON CONFLICT (source) DO UPDATE SET connector_id = excluded.connector_id",
+                rusqlite::params![source, id],
+            )
+            .unwrap();
+    }
+    let older = Connector {
+        id: id.to_string(),
+        token: minted.body["key"].as_str().unwrap().to_string(),
+        item: String::new(),
+    };
+    let run = json!({
+        "outcome": "succeeded",
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "finished_at": "2026-01-01T00:00:01.000Z",
+        "summary": "older run",
+    });
+    instance
+        .landed(&older, Method::POST, "/connectors/{id}/runs", run)
+        .await;
+    instance
+        .landed(
+            &older,
+            Method::POST,
+            "/connectors/{id}/hold",
+            json!({ "process": PROCESS }),
+        )
+        .await;
+    let mut endpoint = None;
+    if holds_source {
+        let made = instance
+            .call(
+                &older,
+                Method::POST,
+                "/connectors/{id}/endpoints",
+                Some(json!({ "label": "older" })),
+            )
+            .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        endpoint = Some(made.body["id"].as_str().unwrap().to_string());
+    }
+    let revoked = instance
+        .local(Method::DELETE, &format!("/keys/{key_id}"), None)
+        .await;
+    assert!(revoked.status.is_success(), "{}", revoked.body);
+    endpoint
+}
+
+/// What the registration holds as the owner reads it: its run summaries, whether its hold
+/// stands, and its endpoints' ids.
+async fn held_by(instance: &Instance, id: &str) -> (Vec<String>, bool, Vec<String>) {
+    let listed = instance.local(Method::GET, "/connectors", None).await;
+    let row = listed.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is listed: {}", listed.body))
+        .clone();
+    let ids = |reply: &Reply| -> Vec<String> {
+        reply.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let runs = instance
+        .local(Method::GET, &format!("/connectors/{id}/runs"), None)
+        .await;
+    assert!(runs.status.is_success(), "{}", runs.body);
+    let summaries = runs.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["summary"].as_str().unwrap().to_string())
+        .collect();
+    let endpoints = instance
+        .local(Method::GET, &format!("/connectors/{id}/endpoints"), None)
+        .await;
+    assert!(endpoints.status.is_success(), "{}", endpoints.body);
+    (
+        summaries,
+        !row["hold_expires_at"].is_null(),
+        ids(&endpoints),
+    )
+}
+
+/// A plugin's connector on `source` and a key its host minted, which holds no registration yet.
+async fn hosted_connector(instance: &Instance, source: &str) -> (String, Connector) {
+    let hosted = hosted_key::mint(&instance.public, &instance.control, source, json!({})).await;
     let made = Connector {
         id: String::new(),
         token: hosted.key,
         item: String::new(),
     };
+    (hosted.plugin, made)
+}
+
+async fn register_hosted(instance: &Instance, made: &Connector) -> String {
     let registered = instance
-        .call_bare(
-            &made,
-            Method::POST,
-            "/connectors",
-            json!({ "name": "feed" }),
-        )
+        .call_bare(made, Method::POST, "/connectors", json!({ "name": "feed" }))
         .await;
     assert_eq!(
         registered.status,
@@ -600,19 +701,39 @@ async fn removing_a_plugin_deletes_the_registrations_a_host_minted_key_made_and_
         "{}",
         registered.body
     );
-    let hosted_id = registered.body["id"].as_str().unwrap().to_string();
-    let listed = instance.local(Method::GET, "/connectors", None).await;
-    let ids: Vec<&str> = listed.body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 2, "both registrations exist: {}", listed.body);
+    registered.body["id"].as_str().unwrap().to_string()
+}
 
-    let path = format!("/plugins/{}", hosted.plugin);
-    let removed = instance.local(Method::DELETE, &path, None).await;
+async fn removing(instance: &Instance, plugin: &str) -> Reply {
+    let removed = instance
+        .local(Method::DELETE, &format!("/plugins/{plugin}"), None)
+        .await;
     assert!(removed.status.is_success(), "{}", removed.body);
+    removed
+}
+
+#[tokio::test]
+async fn removing_a_plugin_deletes_the_registrations_a_host_minted_key_made_and_keeps_an_older_ones_runs_and_hold()
+ {
+    let instance = Instance::start().await;
+    busy_older_registration(&instance, "shared", "older", true).await;
+    let (plugin, made) = hosted_connector(&instance, "shared").await;
+    let hosted_id = register_hosted(&instance, &made).await;
+    let before = held_by(&instance, "older").await;
+    assert_eq!(
+        before,
+        (vec!["older run".to_string()], true, vec![]),
+        "the hosted registration took the source, so the older one lists no endpoint"
+    );
+    let listed = instance.local(Method::GET, "/connectors", None).await;
+    assert_eq!(
+        listed.body["data"].as_array().unwrap().len(),
+        2,
+        "both registrations exist: {}",
+        listed.body
+    );
+
+    let removed = removing(&instance, &plugin).await;
     assert_eq!(
         removed.body["removed"]["connector"]["registrations"],
         json!([hosted_id]),
@@ -627,6 +748,32 @@ async fn removing_a_plugin_deletes_the_registrations_a_host_minted_key_made_and_
         .map(|entry| entry["id"].as_str().unwrap())
         .collect();
     assert_eq!(left, ["older"], "{}", after.body);
+    assert_eq!(held_by(&instance, "older").await, before);
+}
+
+#[tokio::test]
+async fn an_older_registration_keeps_its_runs_hold_and_endpoints_when_the_plugins_key_holds_no_registration()
+ {
+    let instance = Instance::start().await;
+    let endpoint = busy_older_registration(&instance, "shared", "older", true)
+        .await
+        .unwrap();
+    let (plugin, _) = hosted_connector(&instance, "shared").await;
+    let before = held_by(&instance, "older").await;
+    assert_eq!(
+        before,
+        (vec!["older run".to_string()], true, vec![endpoint]),
+        "the older registration holds a run, its hold and its endpoint"
+    );
+
+    let removed = removing(&instance, &plugin).await;
+    assert_eq!(
+        removed.body["removed"]["connector"]["registrations"],
+        json!([]),
+        "{}",
+        removed.body
+    );
+    assert_eq!(held_by(&instance, "older").await, before);
 }
 
 #[tokio::test]

@@ -438,11 +438,11 @@ When the server removes a plugin with a connector, the server MUST delete in the
 
 ### `plugins/remove-connector-keeps-older`
 
-When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs, its hold and its inbound endpoints.
+When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs and its hold, and with the inbound endpoints of its source where it holds the source.
 
-**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`.
+**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`. A source's inbound endpoints go with the registration that holds the source (`inbound-webhooks/endpoints-go-with-it`), so a host-minted registration that took the source from the older one takes the source's endpoints with it when the plugin goes.
 
-**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
+**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`, `› keeps its runs, its hold and its endpoints when its source's plugin is removed and the plugin's key holds no registration`.
 
 ### `plugins/remove-connector-keeps`
 
