@@ -109,16 +109,16 @@ pub fn refuse_inexact_integers_under(text: &str, bag: &[&str]) -> Result<(), Rul
 
 /// A path is named from inside the bag.
 pub fn inexact_entry(text: &str, list: &str, bag: &str) -> Option<(usize, RuleError)> {
-    inexact_entry_under(text, &[], list, bag)
+    inexact_entry_under(text, &[], list, &[bag]).map(|(index, _, error)| (index, error))
 }
 
-/// As [`inexact_entry`], for a list nested at `root`, a path of member names from the root of the text.
+/// As [`inexact_entry`], for a list nested at `root` and any of `bags`, naming the bag found.
 pub fn inexact_entry_under(
     text: &str,
     root: &[&str],
     list: &str,
-    bag: &str,
-) -> Option<(usize, RuleError)> {
+    bags: &[&str],
+) -> Option<(usize, String, RuleError)> {
     inexact_integers(text, None, false)
         .into_iter()
         .find_map(|(path, source)| {
@@ -128,10 +128,11 @@ pub fn inexact_entry_under(
             }
             match &path[root.len()..] {
                 [named, index, member, inside @ ..]
-                    if named == list && member == bag && !inside.is_empty() =>
+                    if named == list && bags.contains(&member.as_str()) && !inside.is_empty() =>
                 {
                     let index = index.parse().ok()?;
-                    Some((index, inexact_refusal(&[(inside.to_vec(), source)])))
+                    let refusal = inexact_refusal(&[(inside.to_vec(), source)]);
+                    Some((index, member.clone(), refusal))
                 }
                 _ => None,
             }

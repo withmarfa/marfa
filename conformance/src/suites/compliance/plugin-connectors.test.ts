@@ -560,6 +560,11 @@ describe("the connector section", () => {
         "connector.source",
       ],
       [
+        "an import source",
+        { ...base, source: "Import:notes" },
+        "connector.source",
+      ],
+      [
         "two kinds of one name",
         {
           ...base,

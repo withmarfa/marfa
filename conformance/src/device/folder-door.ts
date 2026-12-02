@@ -160,7 +160,7 @@ export class FolderDoor {
         answer: refusal(
           403,
           "forbidden",
-          `This credential may not write under the source "${sent.source}". A write names its own credential's source or one that credential claims.`,
+          `This credential may not write under the source "${sent.source}". A write names its own credential's source, one that credential claims, or an import source.`,
           { source: sent.source },
         ),
       };

@@ -770,7 +770,7 @@ When `POST /items` answers `409 version_conflict` or `409 ancestor_unavailable` 
 
 When `POST /items` names a `version` of 0, a natural key no item holds and no `id` an item holds, the server MUST create the item at version 1.
 
-**Reason:** the server never gives an item version 0, so 0 is the claim that the writer read no item under the key.
+**Reason:** the server never gives an item version 0, so 0 is the claim that the writer read no item under the key. Any other version names an item, and `items/create-version-missing` refuses a create whose item is not there.
 
 **Tests:** `sync/idempotency.test.ts › takes a create's version of zero as the claim that there is no item`.
 
@@ -788,7 +788,9 @@ When the server acknowledges `POST /items` under `items/natural-key-trashed`, th
 
 ### `versions/bulk-claim-none`
 
-When a `POST /items/bulk` entry names a `version`, a natural key no item holds and no `id` an item holds, the server MUST create the item at version 1, under `mode: upsert` and under `mode: create_only`.
+When a `POST /items/bulk` entry names a `version` of 0, a natural key no item holds and no `id` an item holds, the server MUST create the item at version 1, under `mode: upsert` and under `mode: create_only`.
+
+**Reason:** 0 is the claim that the writer read no item, as `versions/create-claim-none` says; any other version names an item, and `items/bulk-version-missing` refuses an entry whose item is not there.
 
 **Tests:** `sync/idempotency.test.ts › takes a bulk entry's version of zero as the claim that there is no item, in both modes`.
 

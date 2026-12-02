@@ -528,8 +528,8 @@ impl Caller {
         }
     }
 
-    /// A write names the caller's own source or one it claims.
-    pub fn writes_under(&self, source: &str) -> bool {
+    /// The caller's own source or one it claims.
+    pub fn holds_source(&self, source: &str) -> bool {
         match self {
             Caller::Local(_) | Caller::Server => true,
             Caller::Owner(_) => false,
@@ -539,9 +539,14 @@ impl Caller {
         }
     }
 
+    /// A key or an app, which may choose an import source no credential holds for a write.
+    pub fn names_imports(&self) -> bool {
+        matches!(self, Caller::Key(_) | Caller::App { .. })
+    }
+
     /// Whoever reaches every key may hand any of them any source the server does not keep for itself.
     pub fn may_grant(&self, source: &str) -> bool {
-        self.writes_under(source) || (self.manages_keys() && !sources::reserved(source))
+        self.holds_source(source) || (self.manages_keys() && !sources::reserved(source))
     }
 
     pub fn check_own_source(&self, source: &str, claimed_elsewhere: bool) -> Result<()> {
@@ -1538,9 +1543,24 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(!both.writes_under("theirs"));
-        assert!(both.writes_under("b"));
+        assert!(!both.holds_source("theirs"));
+        assert!(both.holds_source("b"));
         assert!(both.sees_source("oauth:client"));
+
+        for (name, caller) in [("a key", &minter), ("an app", &app_both)] {
+            assert!(caller.names_imports(), "{name}");
+            assert!(!caller.holds_source("import:core.note/notes"), "{name}");
+            assert!(!caller.may_grant("import:core.note/notes"), "{name}");
+            assert!(
+                caller
+                    .check_ceiling(&claiming(&["import:core.note/notes"]))
+                    .is_err(),
+                "{name}"
+            );
+        }
+        assert!(!both.may_grant("import:core.note/notes"));
+        assert!(!browser.names_imports());
+        assert!(!Caller::local().names_imports());
     }
 
     #[test]

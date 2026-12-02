@@ -965,6 +965,56 @@ describe("a create that resolves an existing item", () => {
     expect(after.data.item.version).toBe(1);
   });
 
+  it("refuses a create naming a version for an item no id or natural key resolves, item_not_found, and creates nothing", async () => {
+    const purged = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { title: "purged", body: "gone" },
+    });
+    expect(purged.status).toBe(201);
+    const purgedId = purged.data.item.id;
+    expect((await client.deleteItem(purgedId)).ok).toBe(true);
+    expect((await client.purgeItem(purgedId)).ok).toBe(true);
+    const sourceId = `create-versioned-missing-${randomUUID()}`;
+    const bodies = [
+      { source_id: sourceId, version: 2 },
+      { id: purgedId, version: purged.data.item.version },
+    ];
+    for (const mode of ["upsert", "create_only"] as const) {
+      for (const body of bodies) {
+        const refused = await client.createItem({
+          type: "core.note",
+          source: ctx.source,
+          properties: { title: "claims a read", body: "nothing there" },
+          mode,
+          ...body,
+        });
+        expect(refused.status, `${mode} ${JSON.stringify(body)}`).toBe(404);
+        expect(refused.error?.error.code).toBe("item_not_found");
+      }
+    }
+    expect((await client.getItem(purgedId)).status).toBe(404);
+    const listed = await client.listItems({
+      source: ctx.source,
+      tier: "all",
+      limit: 500,
+    });
+    expect(
+      listed.data.data.filter((item) => item.source_id === sourceId),
+    ).toEqual([]);
+
+    // The witness: the same create naming version 0 makes the item.
+    const created = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      source_id: sourceId,
+      properties: { title: "claims a read", body: "nothing there" },
+      version: 0,
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    trackItem(ctx, created.data.item.id);
+  });
+
   it("takes a bulk entry's version of zero as the claim that there is no item, in both modes", async () => {
     const entry = (sourceId: string, title: string, version = 0) => ({
       type: "core.note",
@@ -988,15 +1038,11 @@ describe("a create that resolves an existing item", () => {
       expect(read.data.item.version, mode).toBe(1);
     }
 
-    // Zero is no more than one of the versions a create may name where no
-    // item resolves: the item it makes is at 1 whatever it was handed.
+    // Any other version claims an item that is not there, so nothing is made.
     const handed = `bulk-handed-${randomUUID()}`;
     const five = await client.bulkItems([entry(handed, "handed five", 5)]);
-    expect(five.status).toBe(200);
-    expect(five.data.results[0]?.outcome).toBe("created");
-    trackItem(ctx, five.data.results[0]?.id ?? "");
-    const fiveRead = await client.getItem(five.data.results[0]?.id ?? "");
-    expect(fiveRead.data.item.version).toBe(1);
+    expect(five.status).toBe(404);
+    expect(five.error?.error.details?.code).toBe("item_not_found");
 
     // A key that names a live item is a version no snapshot covers.
     const held = `bulk-zero-held-${randomUUID()}`;
