@@ -2177,6 +2177,47 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_totals_no_value_the_column_type_refuses() {
+        let (_dir, core) = copy_with(&[
+            (
+                "a",
+                json!({ "g": "x", "units": 2.5, "at": "2026-04-01T24:00:00Z" }),
+            ),
+            (
+                "b",
+                json!({ "g": "x", "units": 9007199254740992u64, "at": "2026-04-01T10:00:00 Z" }),
+            ),
+            (
+                "c",
+                json!({ "g": "x", "units": 3, "at": "2026-04-02T10:00:00+01:00Z" }),
+            ),
+            (
+                "d",
+                json!({ "g": "x", "units": 4.0, "at": "2026-04-02T10:00:00Z" }),
+            ),
+        ]);
+        let conn = core.conn().unwrap();
+        let definition = json!({ "columns": {
+            "g": { "type": "string" },
+            "units": { "type": "integer", "adds_up": "sum" },
+            "at": { "type": "datetime", "adds_up": "min" },
+        } });
+        let body = json!({ "group": [{ "by": "values.g" }] });
+        let answer = super::groups::groups_from_copy(
+            &conn,
+            "i",
+            "t",
+            definition.as_object().unwrap(),
+            body.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            answer["totals"],
+            json!({ "units": { "sum": 7 }, "at": { "min": "2026-04-02T10:00:00.000Z" } })
+        );
+    }
+
+    #[test]
     fn the_rows_are_sorted_by_each_column_as_the_server_sorts_them() {
         let corpus: Value = serde_json::from_str(CORPUS).unwrap();
         let rows: Vec<(&str, Value)> = corpus["table"]["rows"]

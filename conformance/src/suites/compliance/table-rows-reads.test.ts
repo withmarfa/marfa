@@ -624,6 +624,8 @@ describe("reading rows", () => {
     await put(item, [
       { units: 2.5, top: 9007199254740992, at: "2026-04-01T24:00:00Z" },
       { units: 3, top: 4, at: "2026-04-02T10:00:00Z" },
+      { at: "2026-04-01T09:00:00 Z" },
+      { at: "2026-04-01T09:00:00+01:00Z" },
     ]);
     const witness = await client.rowTotals(item, "spend");
     expect(witness.status, JSON.stringify(witness.error)).toBe(200);
@@ -648,7 +650,7 @@ describe("reading rows", () => {
     const totals = await client.rowTotals(item, "spend");
     expect(totals.status, JSON.stringify(totals.error)).toBe(200);
     expect(totals.data).toEqual({
-      row_count: 2,
+      row_count: 4,
       totals: {
         units: { sum: 3 },
         top: { max: 4 },

@@ -69,13 +69,13 @@ fn instant_ms() -> String {
     )
 }
 
-/// Whether the text `v` has a time the `datetime` rule takes, where [`order_value_key_sql`] has read a datetime: SQLite also reads an hour of 24 and a second of 60.
-pub fn datetime_time_sql(v: &str) -> String {
-    let t = format!("substr({v}, 12, length({v}) - CASE WHEN {v} GLOB '*Z' THEN 12 ELSE 17 END)");
+/// The text `v` as UTC milliseconds where it is a value the `datetime` rule takes, else NULL. SQLite also reads an hour of 24, and spaces or a second zone before the zone, which the rule refuses.
+pub fn datetime_instant_sql() -> String {
     format!(
-        "(length({v}) = 10 OR ({t} GLOB '[01][0-9]:*' OR {t} GLOB '2[0-3]:*') \
-         AND ({t} GLOB '??:[0-5][0-9]' OR {t} GLOB '??:[0-5][0-9]:[0-5][0-9]' \
-         OR {t} GLOB '??:[0-5][0-9]:[0-5][0-9].[0-9]*' AND substr({t}, 10) NOT GLOB '*[^0-9]*'))"
+        "CASE WHEN length(v) = 10 OR substr(v, 12, 2) < '24' \
+         AND length(ltrim(substr(v, 12), '0123456789:.')) = CASE WHEN v GLOB '*Z' THEN 1 ELSE 6 END \
+         THEN {} END",
+        instant_ms()
     )
 }
 

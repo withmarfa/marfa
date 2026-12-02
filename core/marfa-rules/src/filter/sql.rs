@@ -511,7 +511,7 @@ pub fn adding(columns: &Map<String, Value>) -> Vec<Adding> {
         .collect()
 }
 
-/// `count` counts the rows that hold any value. `number` gives a value held as a number, `typed` a date as itself or a datetime as UTC milliseconds (`order_value_key_sql`), and `held` the value as stored. A total takes only the values the column's own type takes: an `integer` column's whole numbers in the exact range, and a `datetime` column's times as `datetime_time_sql` reads them. A datetime extremum is answered as UTC text.
+/// `count` counts the rows that hold any value. `number` gives a value held as a number, `typed` a date as itself (`order_value_key_sql`), and `held` the value as stored. A total takes only the values the column's own type takes: an `integer` column's whole numbers in the exact range, and a `datetime` column's times as `datetime_instant_sql` reads them. A datetime extremum is answered as UTC text.
 pub fn total<S: Sink>(
     out: &mut S,
     adding: &Adding,
@@ -524,15 +524,14 @@ pub fn total<S: Sink>(
         inner(out);
         out.push(close);
     };
+    // `OFFSET 0` keeps SQLite from reading the value again at each place the check names it.
     let instant = |out: &mut S, extremum: &str| {
         out.push(&format!(
-            "strftime('%Y-%m-%dT%H:%M:%fZ', {extremum}((SELECT CASE WHEN {} THEN ms END FROM (SELECT ",
-            crate::schema::datetime_time_sql("v")
+            "strftime('%Y-%m-%dT%H:%M:%fZ', {extremum}((SELECT {} FROM (SELECT ",
+            crate::schema::datetime_instant_sql()
         ));
         held(out);
-        out.push(" AS v, ");
-        typed(out);
-        out.push(" AS ms))) / 1000.0, 'unixepoch')");
+        out.push(" AS v LIMIT -1 OFFSET 0))) / 1000.0, 'unixepoch')");
     };
     let own = |out: &mut S| {
         if adding.kind != "integer" {
@@ -540,7 +539,7 @@ pub fn total<S: Sink>(
         }
         out.push("(SELECT CASE WHEN n = round(n) AND abs(n) <= 9007199254740991 THEN n END FROM (SELECT ");
         number(out);
-        out.push(" AS n))");
+        out.push(" AS n LIMIT -1 OFFSET 0))");
     };
     match (adding.way.as_str(), adding.kind.as_str()) {
         ("count", _) => wrapped(out, "COUNT(", &held, ")"),
