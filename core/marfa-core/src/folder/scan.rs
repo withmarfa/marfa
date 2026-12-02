@@ -807,7 +807,7 @@ impl Folder {
                         .or_else(|| document::id_line(text)),
                 );
                 let mut found = Vec::new();
-                for embed in crate::body::text::embeds(&read.body) {
+                for embed in marfa_rules::body::embeds(&read.body) {
                     if let Some(target) = embeds::on_disk(key, &embed, index) {
                         if let embeds::Target::At(at) = &target {
                             embedded.insert(at.clone());

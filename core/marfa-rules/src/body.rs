@@ -6,16 +6,26 @@ use std::ops::Range;
 
 use serde::Serialize;
 
+/// An id as the server mints one, in its hyphenated form: what a link names
+/// an item by, whatever items are titled.
+pub fn is_id(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 /// What was typed inside `[[ ]]`, in a body's link or a frontmatter line,
 /// and the name it is read as, which is what comes before a `|` or a `#`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Typed {
-    pub(crate) raw: String,
-    pub(crate) name: String,
+pub struct Typed {
+    pub raw: String,
+    pub name: String,
 }
 
 impl Typed {
-    pub(crate) fn new(raw: &str) -> Typed {
+    pub fn new(raw: &str) -> Typed {
         let raw = raw.trim();
         Typed {
             raw: raw.to_string(),
@@ -154,18 +164,18 @@ fn link_brackets(body: &str) -> impl Iterator<Item = Bracketed> {
 }
 
 /// A link in a body that names another item.
-pub(crate) struct BodyLink {
+pub struct BodyLink {
     /// The text between its brackets, trimmed, as it is read. This is what
     /// the link is bound and recorded by.
-    pub(crate) target: String,
+    pub target: String,
     /// The same text as it is written.
-    pub(crate) written: String,
+    pub written: String,
 }
 
 /// The links of a body that name another item, in order and once for each
 /// way they read. A link naming only a heading stays within this document, so
 /// it is no edge.
-pub(crate) fn body_links(body: &str) -> Vec<BodyLink> {
+pub fn body_links(body: &str) -> Vec<BodyLink> {
     let mut found: Vec<BodyLink> = Vec::new();
     for bracket in link_brackets(body) {
         let read = bracket.read(body);
@@ -184,7 +194,7 @@ pub(crate) fn body_links(body: &str) -> Vec<BodyLink> {
 }
 
 /// The text each link of a body is read as (`BodyLink::target`).
-pub(crate) fn links(body: &str) -> Vec<String> {
+pub fn links(body: &str) -> Vec<String> {
     body_links(body)
         .into_iter()
         .map(|link| link.target)
@@ -295,12 +305,12 @@ impl<'a> Utf16<'a> {
     }
 }
 
-pub(crate) fn render_link(target: &str) -> String {
+pub fn render_link(target: &str) -> String {
     format!("[[{target}]]")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Embed {
+pub enum Embed {
     /// `![[name]]`, the name before any `|` or `#`, with `\|` read as `|` in
     /// a table cell.
     Named { raw: String, name: String },
@@ -312,14 +322,14 @@ pub(crate) enum Embed {
 }
 
 impl Embed {
-    pub(crate) fn raw(&self) -> &str {
+    pub fn raw(&self) -> &str {
         match self {
             Embed::Named { raw, .. } | Embed::Path { raw, .. } | Embed::Spaced { raw, .. } => raw,
         }
     }
 }
 
-pub(crate) fn embeds(body: &str) -> Vec<Embed> {
+pub fn embeds(body: &str) -> Vec<Embed> {
     let text = without_code(body);
     let mut named = bracketed(body)
         .into_iter()

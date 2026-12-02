@@ -11,8 +11,8 @@ use crate::body::embed::{
     Candidate, Pick, answers, carries_frontmatter, dir_of, file_like, held, is_note, joined, named,
     read_as,
 };
-use crate::body::text::{self, Embed};
 use crate::model::{Item, ItemState};
+use marfa_rules::body::{self as text, Embed};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of, same};
 

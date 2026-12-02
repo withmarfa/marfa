@@ -1,8 +1,8 @@
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::body::text::Typed;
 use crate::error::CoreError;
+use marfa_rules::body::Typed;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 
 #[derive(Debug, Clone, Default, PartialEq)]

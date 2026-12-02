@@ -6,8 +6,8 @@ use yaml_rust2::parser::{MarkedEventReceiver, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 use yaml_rust2::{Event, Yaml, YamlEmitter, YamlLoader};
 
-use crate::body::text::links;
 use crate::error::CoreError;
+use marfa_rules::body::links;
 use marfa_rules::integers;
 use marfa_rules::number::same_value;
 

@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod body;
 pub mod builtin;
 pub mod catalog;
 pub mod conflict;

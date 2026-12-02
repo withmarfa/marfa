@@ -142,9 +142,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 pub use blob::{file_type_for, mime_type_for};
-pub use body::{
-    BodyLinks, BodyName, BodyTarget, LinkCandidates, LinkPart, LinkParts, LinkState, link_parts,
-};
+pub use body::{BodyLinks, BodyName, BodyTarget, LinkCandidates, LinkState};
 pub use catalog::ServerCatalog;
 pub use catch_up::{Change, ChangeEvent, FollowReport};
 pub use counts::{Counted, ItemCount, MOST_IDS, StatusGroups};
@@ -158,6 +156,7 @@ pub use file_cache::{
     Attachments, DEFAULT_FLOOR as FILE_BUDGET_FLOOR, FileBudget, FileCache, KeptFetch, NotHeld,
     NotHeldReason,
 };
+pub use marfa_rules::body::{LinkPart, LinkParts, link_parts};
 pub use marfa_rules::catalog::{
     EdgeType, End, ItemType, TypeField, TypeOrigin, TypePlugin, WrittenFrom,
 };

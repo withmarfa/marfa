@@ -4,8 +4,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::text::Embed;
 use crate::model::Item;
+use marfa_rules::body::Embed;
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of, same};
 
