@@ -46,16 +46,16 @@ fn encodings_are_read_or_refused_never_guessed() {
         text("Rosé")
     );
 
-    let legacy = b"name\nCh\xE2teau\n";
+    let latin = b"name\nCh\xE2teau\n";
     assert!(matches!(
-        open(legacy, Format::Csv),
+        open(latin, Format::Csv),
         Err(Refusal::InvalidText { .. })
     ));
     let options = ReadOptions {
         encoding: Some("windows-1252".into()),
         ..ReadOptions::default()
     };
-    let sheet = read(legacy, Format::Csv, &options).unwrap();
+    let sheet = read(latin, Format::Csv, &options).unwrap();
     assert_eq!(sheet.records[0].cells[0], text("Château"));
 
     let unknown = ReadOptions {
@@ -63,7 +63,7 @@ fn encodings_are_read_or_refused_never_guessed() {
         ..ReadOptions::default()
     };
     assert!(matches!(
-        read(legacy, Format::Csv, &unknown),
+        read(latin, Format::Csv, &unknown),
         Err(Refusal::UnknownEncoding(_))
     ));
 }
