@@ -512,11 +512,11 @@ When a `put` sends `null` for a column, the server MUST hold the row without a v
 
 ### `tables/rows-put-repeat`
 
-When the values a `put` would leave in the row it names are exactly those the row holds, the server MUST leave the row as it is, its `updated_at` included.
+When the values a `put` would leave in the row it names are the values the row holds, a number being the same when it reads as the same value, the server MUST leave the row as it is, its `updated_at` included.
 
-**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing. A number is the same when it reads as the same value, so a `put` of `1` leaves a stored `1.0` as it is.
+**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing. It may write a number another way (`1` for `1.0`), which no reader of the row can tell apart.
 
-**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`.
+**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`, `› leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged`.
 
 ### `tables/rows-put-unchanged`
 
@@ -562,11 +562,11 @@ When a `patch` changes a row's values, the server MUST answer its outcome `patch
 
 ### `tables/rows-patch-same`
 
-When every column a `patch` names already holds the value it sends, or holds no value where it sends `null`, the server MUST leave the row as it is, its `updated_at` included.
+When every column a `patch` names already holds the value it sends, a number being the same when it reads as the same value, or holds no value where it sends `null`, the server MUST leave the row as it is, its `updated_at` included.
 
-**Reason:** a number is the same when it reads as the same value, so a `patch` of `1` leaves a stored `1.0` as it is.
+**Reason:** a patch sent again after a lost answer changes nothing, whichever way it writes a number.
 
-**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`.
+**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`, `› leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged`.
 
 ### `tables/rows-patch-unchanged`
 
@@ -1586,11 +1586,11 @@ A table keeps a change log: each batch that changed at least one of its rows, wi
 
 ### `tables/undo`
 
-When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and every row the batch changed stands as the batch left it or as it was before the batch, the server MUST leave each of those rows as it was before the batch.
+When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and every row the batch changed stands as the batch left it or as it was before the batch, a number being the same when it reads as the same value, the server MUST leave each of those rows as it was before the batch.
 
-**Reason:** a person takes back a write whole, one batch at a time, from the newest.
+**Reason:** a person takes back a write whole, one batch at a time, from the newest. A later write of `1.0` over a `1` left the row as it was.
 
-**Tests:** `compliance/table-rows-undo.test.ts › undoes a batch, putting back rows it replaced, patched and deleted and removing rows it created`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a run of batches newest first, and redoes them oldest first`, `› undoes an earlier batch once a later batch that left its rows as it found them is undone`.
+**Tests:** `compliance/table-rows-undo.test.ts › undoes a batch, putting back rows it replaced, patched and deleted and removing rows it created`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a run of batches newest first, and redoes them oldest first`, `› undoes an earlier batch once a later batch that left its rows as it found them is undone`, `› undoes a batch where a later batch left a row as it was before the batch, the number written another way`.
 
 ### `tables/undo-answer`
 
@@ -1602,7 +1602,7 @@ When an undo changes at least one row, the server MUST answer `200` with the und
 
 The server MUST answer the `outcome` of a row in an undo as `created` where it puts back a row the batch deleted, `replaced` where it puts back values the batch changed, `deleted` where it removes a row the batch created, and `unchanged` where the row already stands as it was before the batch.
 
-**Tests:** `compliance/table-rows-undo.test.ts › answers each row of the undone batch in id order with its outcome, and moves last_activity_at`, `› undoes a batch where a later batch left a row as it was before the batch`.
+**Tests:** `compliance/table-rows-undo.test.ts › answers each row of the undone batch in id order with its outcome, and moves last_activity_at`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a batch where a later batch left a row as it was before the batch, the number written another way`.
 
 ### `tables/undo-nothing`
 

@@ -7164,9 +7164,9 @@ When a `write_rows` write is accepted with a `batch`, a device MUST keep its ope
 
 ### `device/table-write-accepted-unchanged`
 
-When a `write_rows` write is accepted, a device MUST hold each row whose operations in the batch the server answered `unchanged` or `absent` as those operations leave it.
+When a `write_rows` write is accepted, a device MUST hold each row whose operations in the batch the server answered `unchanged` or `absent` as those operations leave it, a number the row held keeping its form where an operation sends the same value.
 
-**Reason:** the server already held the row as the write leaves it, and announces no change for it (`tables/rows-put-repeat`), so nothing else would bring the row the write shows.
+**Reason:** the server already held the row as the write leaves it, and announces no change for it (`tables/rows-put-repeat`), so nothing else would bring the row the write shows. It also kept the number as it held it, so a copy that took the form sent would judge a later write against a value the server does not hold.
 
 **Tests:** `device/table-writes-live.test.ts › holds a row an accepted write left unchanged as the write left it`.
 

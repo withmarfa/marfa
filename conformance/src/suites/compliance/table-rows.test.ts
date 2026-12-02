@@ -290,6 +290,51 @@ describe("writing rows", () => {
     expect(changed.data.results).toEqual([{ id, outcome: "patched" }]);
   });
 
+  it("leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged", async () => {
+    const item = await itemOf(await ledgerType());
+    const id = rowId();
+    const put = await client.writeRows(item, "lines", {
+      operations: [{ op: "put", id, values: { amount: 1, memo: "a" } }],
+    });
+    expect(put.status, JSON.stringify(put.error)).toBe(200);
+    const before = (await client.getRow(item, "lines", id)).data;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    // As text, because `JSON.stringify` writes 1.0 and 1e0 as 1.
+    for (const digits of ["1.0", "1e0"]) {
+      for (const operation of [
+        `{"op":"patch","id":"${id}","values":{"amount":${digits}}}`,
+        `{"op":"put","id":"${id}","values":{"amount":${digits},"memo":"a"}}`,
+      ]) {
+        const sent = await client.rawRequest<{
+          batch: string | null;
+          results: unknown[];
+        }>(`/items/${item}/tables/lines/rows`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: `{"operations":[${operation}]}`,
+        });
+        expect(sent.status, operation).toBe(200);
+        expect(sent.data.results, operation).toEqual([
+          { id, outcome: "unchanged" },
+        ]);
+        expect(sent.data.batch, operation).toBeNull();
+      }
+    }
+    expect((await client.getRow(item, "lines", id)).data).toEqual(before);
+
+    // The witness: another number changes the row.
+    const changed = await client.rawRequest<{ results: unknown[] }>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":[{"op":"patch","id":"${id}","values":{"amount":2.0}}]}`,
+      },
+    );
+    expect(changed.data.results).toEqual([{ id, outcome: "patched" }]);
+  });
+
   it("refuses a patch of a row the table does not hold, and writes nothing of its batch", async () => {
     const item = await itemOf(await ledgerType());
     const res = await client.writeRows(item, "lines", {

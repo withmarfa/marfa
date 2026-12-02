@@ -1337,6 +1337,39 @@ describe("a drain catches up before it sends row writes", () => {
     });
   });
 
+  it("names no column whose value another writer set to the value the write sets, the number written another way", async () => {
+    const type = await tableType();
+    const item = await itemOf(type);
+    const [same, other] = [uuidv7(), uuidv7()].sort() as [string, string];
+    await write(item, [
+      { op: "put", id: same, values: { count: 5, note: "a" } },
+      { op: "put", id: other, values: { count: 5, note: "a" } },
+    ]);
+    const device = await holding(type, "caught-up-form");
+    // As text, because `JSON.stringify` writes 1.0 as 1.
+    const mine = value(
+      await device.writeRowsText(
+        item,
+        "steps",
+        `[{"op":"patch","id":"${same}","values":{"count":1.0,"note":"mine"}},{"op":"patch","id":"${other}","values":{"count":1.0,"note":"mine"}}]`,
+      ),
+    );
+    await write(item, [
+      { op: "patch", id: same, values: { count: 1 } },
+      // The witness: a row whose column another writer set to another value is named.
+      { op: "patch", id: other, values: { count: 3 } },
+    ]);
+    const report = value(await device.drain());
+    expect(verdictOf(report, mine.id)).toBe("conflicted");
+    expect(
+      report.verdicts.find((entry) => entry.id === mine.id)?.conflicts,
+    ).toEqual([{ row: other, column: "count" }]);
+    expect(await serverRows(item)).toEqual({
+      [same]: { count: 1, note: "mine" },
+      [other]: { count: 1, note: "mine" },
+    });
+  });
+
   it("reports a write conflicted where another writer's batch reaches a following copy after its stream went live", async () => {
     const proxy = await proxied();
     const type = await tableType();
