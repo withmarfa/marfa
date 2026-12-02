@@ -135,8 +135,8 @@ pub async fn groups(
 ) -> Answer {
     caller.require_reach()?;
     query::only(&uri, &[])?;
-    check_item_id(&id)?;
     let sent = body.object(&GROUP_FIELDS).await?;
+    check_item_id(&id)?;
     let answer = tables::groups(&app, &caller, id, table, sent).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
