@@ -2842,7 +2842,7 @@ If the person answers anything but yes to the question about putting the sign-in
 
 `marfa rows import`, `marfa rows export`, `marfa items import` and `marfa items export` move one table's rows or one type's items through a file. An import reads the whole file, shows what it would change, and saves only on a yes. `marfa export` writes the archive of a whole instance and is in "Export and restore".
 
-Four things an import cannot prevent, each stated below: two writers adding a row with the same key (`cli/transfer-same-key-added`), an edit to a column the import does not write (`cli/transfer-other-column-kept`), tags that replace an item's tags (`cli/transfer-tags-replace`), and a write a working copy queued while offline, which lands when the copy next syncs, after an import that ran in the meantime, and which the import's report does not include.
+Three things an import cannot prevent, each stated below: two writers adding a row with the same key (`cli/transfer-same-key-added`), an edit to a column the import does not write (`cli/transfer-other-column-kept`), and a write a working copy queued while offline, which lands when the copy next syncs, after an import that ran in the meantime, and which the import's report does not include. An item's tags are guarded like its fields: a tag changed after the preview stops the import's write to that item (`cli/transfer-tags-guarded`).
 
 ### `cli/transfer-formats`
 
@@ -2936,6 +2936,22 @@ If a value in the file does not fit its column, then the CLI MUST refuse that re
 
 **Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
 
+### `cli/transfer-workbook-values`
+
+When an Excel file holds a date, or a formula with a result the file saved, the CLI MUST import the date as an ISO date and the formula as its saved result.
+
+**Reason:** a person sees the date and the result in the spreadsheet, and the CLI never runs a formula.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `cli/transfer-workbook-refused`
+
+If an Excel cell holds an error, or a formula the file saved no result for, then the CLI MUST refuse that record alone, name the column and the reason, and save the records that fit.
+
+**Reason:** an error or a result that is not there has no value to store, and a value is never guessed.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
 ### `cli/transfer-date-two-ways`
 
 If a date in the file reads two ways, then the CLI MUST refuse that record unless `--date-format` names how its column writes dates.
@@ -2988,9 +3004,9 @@ If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST 
 
 ### `cli/transfer-items-name`
 
-When `marfa items import --as NAME --match-key HEADER` creates an item, the CLI MUST write it with the source `import:NAME` and the key's value as its source id.
+When `marfa items import --type TYPE --as NAME --match-key HEADER` creates an item, the CLI MUST write it with the source `import:TYPE/NAME` and the key's value as its source id.
 
-**Reason:** a later import finds the item again by that source and source id.
+**Reason:** a later import finds the item again by that source and source id. An import source is bound to one type (`items/source-import-type`), so the same name under another type is another source.
 
 **Tests:** `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
 
@@ -3106,11 +3122,25 @@ If another writer adds a row with the same key after the preview, then the CLI M
 
 ### `cli/transfer-tags-replace`
 
-When a file sets an item's tags, the CLI MUST replace the item's tags with them even when another writer changed the tags after the preview.
+When a file sets an item's tags and no writer has changed them since the preview, the CLI MUST replace the item's tags with the file's.
 
-**Reason:** tags are written whole with the item's other fields and carry no version guard of their own.
+**Tests:** `cli/items-transfer.test.ts › replaces an item's tags with the file's when nobody tagged the item since the preview`.
 
-**Tests:** `cli/items-transfer.test.ts › replaces an item's tags with the file's, without the version guard that would stop it when another writer tagged the item meanwhile`.
+### `cli/transfer-tags-guarded`
+
+If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST leave the item as it is, report it as changed since the preview, and exit 1.
+
+**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so the CLI names the tags the preview read (`items/bulk-read-tags-stale`), and a tag added since then is kept.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
+### `cli/transfer-key-taken`
+
+If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST leave that item as it is, report the file's record as changed since the preview, and exit 1.
+
+**Reason:** the person agreed to add an item, not to replace one that was not there to read (`versions/bulk-ancestor-none`), and two items never share a natural key.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
 
 ### `cli/transfer-stop`
 
