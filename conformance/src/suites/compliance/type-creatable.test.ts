@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
+import type { ApiKeyRequest } from "../../client/types.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import {
   connectorKey,
   fresh,
@@ -52,19 +54,21 @@ async function registered(): Promise<string> {
   return id;
 }
 
-/** A key writing exactly `types`, as a connector's is. */
+/** A connector's key writing `types` and its plugin's own type, unregistered. */
 async function connector(
   types: string[],
-  extra: Record<string, unknown> = {},
+  extra: Partial<ApiKeyRequest> = {},
 ): Promise<{ id: string; client: MarfaClient }> {
-  const source = `creatable-connector-${fresh()}`;
-  return mint(
-    server,
-    source,
-    [],
-    Object.fromEntries(types.map((type) => [type, "write"])),
-    extra,
-  );
+  const held = await connectorOn(server, `creatable-${fresh()}`, {
+    register: false,
+    keyChanges: {
+      type_permissions: Object.fromEntries(
+        types.map((type) => [type, "write"]),
+      ),
+      ...extra,
+    },
+  });
+  return { id: held.keyId, client: held.client };
 }
 
 async function declare(by: MarfaClient, readOnlyTypes: string[]) {

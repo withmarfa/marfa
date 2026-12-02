@@ -46,6 +46,11 @@ pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(store::kept_for(tx, source)? || super::inbound::kept_for(tx, source)?)
 }
 
+/// Whether any registration, whoever's key made it, names `source`.
+pub(crate) fn registered_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
+    store::names_source(tx, source)
+}
+
 pub(crate) fn find(tx: &Transaction<'_>, id: &str) -> Result<Registration> {
     store::by_id(tx, id)?.ok_or_else(not_found)
 }
@@ -116,6 +121,9 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
             .key()
             .ok_or_else(|| Refusal::internal("a registering caller holds no key"))?;
         let tx = unit.tx();
+        if super::connector_hosts::record_of_key(tx, &key.id)?.is_none() {
+            return Err(Refusal::plugin_install_required());
+        }
         let description = request.description.as_deref();
         let (id, created) = match store::by_key(tx, &key.id)? {
             Some(standing) => {
@@ -254,18 +262,11 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
     Ok(runs)
 }
 
-/// The registrations whose source is `source`, newest first.
-pub(crate) fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
-    Ok(store::newest_first(tx)?
-        .into_iter()
-        .filter(|registration| registration.source == source)
-        .collect())
-}
-
-/// Deletes every registration of `source` as `DELETE /connectors/{id}` deletes one.
-pub(crate) fn remove_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
+/// Deletes the registrations of `source` that a key a connector host minted made, as
+/// `DELETE /connectors/{id}` deletes one. A registration an older key made stays.
+pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
     let mut removed = Vec::new();
-    for registration in of_source(unit.tx(), source)? {
+    for registration in store::hosted_of_source(unit.tx(), source)? {
         store::delete(unit.tx(), &registration.id)?;
         unit.audit_also(
             DELETED,

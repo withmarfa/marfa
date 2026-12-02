@@ -10,6 +10,7 @@ import {
 import { createNote } from "../../generators/items.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 
 /**
  * An app's session token is not a connector's key: a registration keyed to
@@ -33,16 +34,12 @@ beforeAll(async () => {
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
   });
-  const minted = await minter.createKey({
-    label: "session-token-connector",
-    source: "session-token-connector",
-    default_tier: "library",
+  const held = await connectorOn(server, "session-token-connector", {
+    register: { name: "session token" },
+    keyChanges: { type_permissions: { "core.note": "read" } },
   });
-  expect(minted.status).toBe(201);
-  own = new MarfaClient({ baseUrl: server.apiUrl, apiKey: minted.data.key });
-  const registered = await own.registerConnector({ name: "session token" });
-  expect(registered.status).toBe(201);
-  registrationId = registered.data.id;
+  own = held.client;
+  registrationId = held.id;
 
   // What the connector holds, so that a refusal leaves something to compare.
   const row = await minter.createItem(createNote());

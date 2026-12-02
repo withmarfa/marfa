@@ -167,6 +167,13 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0023_archived_copies.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'archived_manifests')"),
     },
+    Migration {
+        version: 24,
+        sql: include_str!("migrations/0024_connector_sign_in_refused.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_in_refusals')",
+        ),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

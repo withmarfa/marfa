@@ -1226,7 +1226,6 @@ const invocations: Record<string, () => string[]> = {
   "housekeeping run": () => ["heartbeat"],
   "update status": () => [],
   "update start": () => [],
-  "connectors register": () => ["--name", "n"],
   "connectors list": () => [],
   "connectors get": () => [ID],
   "connectors delete": () => [ID],

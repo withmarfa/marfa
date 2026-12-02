@@ -6,6 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { controlRequest } from "../../utils/control-request.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { Cli, requireBinary } from "./harness.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
@@ -205,15 +206,9 @@ it(
 
     // A connector that failed its last run, one that reports problems, and one that went quiet.
     const connectorOf = async (label: string) => {
-      const minted = await mint(label, "30d");
-      const as = new Cli(requireBinary(), server.apiUrl, minted.key);
-      const registered = await as.json<{ id: string }>([
-        "connectors",
-        "register",
-        "--name",
-        label,
-      ]);
-      return { as, id: registered.id };
+      const made = await connectorOn(server, label);
+      const as = new Cli(requireBinary(), server.apiUrl, made.key);
+      return { as, id: made.id };
     };
     const failing = await connectorOf("Failing");
     await failing.as.json([

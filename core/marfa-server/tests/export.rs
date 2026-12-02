@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+#[allow(dead_code)]
+mod hosted_key;
+
 const IDLE_MS: u64 = 200;
 
 struct Instance {
@@ -332,18 +335,10 @@ async fn narrowed_during_selection(narrowed: Value) -> Taken {
 /// `type_permissions` while its selection is held.
 async fn agreement_narrowed(type_permissions: Value) -> Taken {
     let instance = Arc::new(Instance::start().await);
-    let (status, feed) = instance
-        .local(
-            Method::POST,
-            "/keys",
-            Some(json!({
-                "label": "feed", "source": "feed", "permissions": [],
-                "type_permissions": { "*": "write" },
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{feed}");
-    let feed = feed["key"].as_str().unwrap().to_string();
+    let changes = json!({ "type_permissions": { "*": "write" } });
+    let feed = hosted_key::mint(&instance.public, &instance.control, "feed", changes)
+        .await
+        .key;
     let public = instance.public.clone();
     let as_feed = async |method: Method, path: &str, body: Value| {
         let (status, answer) = instance

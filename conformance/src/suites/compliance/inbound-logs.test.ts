@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -45,20 +45,14 @@ const readLog = () => serverOutput(server.stateDir);
 const sentinel = (kind: string) => `${kind}-${randomBytes(9).toString("hex")}`;
 
 async function registration(label: string) {
-  const minted = await new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: server.workingKey,
-  }).createKey({ label, source: label, default_tier: "library" });
-  expect(minted.status).toBe(201);
-  const client = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await client.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
-  const made = await client.createInboundEndpoint(registered.data.id);
+  const connector = await connectorOn(server, label);
+  const made = await connector.client.createInboundEndpoint(connector.id);
   expect(made.status).toBe(201);
-  return { client, id: registered.data.id, endpoint: made.data };
+  return {
+    client: connector.client,
+    id: connector.id,
+    endpoint: made.data,
+  };
 }
 
 describe("the server's log", () => {

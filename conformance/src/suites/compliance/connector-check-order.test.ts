@@ -6,6 +6,7 @@ import type { TestContext } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { declareOversizeBody } from "../../utils/oversize.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 import {
   cleanup,
   createSecondClient,
@@ -36,13 +37,12 @@ beforeAll(async () => {
     "compliance",
     "connector-check-order",
   ));
-  owner = await createSecondClient(ctx, "owner");
-  stranger = await createSecondClient(ctx, "stranger");
-  const registered = await owner.registerConnector({
-    name: `${ctx.runId} order`,
+  const connector = await connectorFor(ctx, "owner", {
+    register: { name: `${ctx.runId} order` },
   });
-  expect(registered.status).toBe(201);
-  connectorId = registered.data.id;
+  owner = connector.client;
+  connectorId = connector.id;
+  stranger = await createSecondClient(ctx, "stranger");
 });
 
 afterAll(async () => {
@@ -95,12 +95,10 @@ const hidden = { status: 404, code: "connector_not_found" };
 async function freshConnector(
   label: string,
 ): Promise<{ client: MarfaClient; id: string }> {
-  const client = await createSecondClient(ctx, label);
-  const registered = await client.registerConnector({
-    name: `${ctx.runId} ${label}`,
+  const connector = await connectorFor(ctx, label, {
+    register: { name: `${ctx.runId} ${label}` },
   });
-  expect(registered.status).toBe(201);
-  return { client, id: registered.data.id };
+  return { client: connector.client, id: connector.id };
 }
 
 const bodyDoors: Door[] = [
@@ -920,6 +918,9 @@ describe("a credential that is missing, against what the body would be refused f
   });
 
   it("answers local authority 403 before a registration body it would be refused for", async () => {
+    const minted = (
+      await connectorFor(ctx, "order-witness", { register: false })
+    ).client;
     for (const body of [{ name: "" }, {}, { name: "n".repeat(201) }]) {
       const refused = await controlRequest(
         process.env.MARFA_CONTROL_SOCKET!,
@@ -928,12 +929,37 @@ describe("a credential that is missing, against what the body would be refused f
       );
       expect(refused.status, JSON.stringify(body).slice(0, 30)).toBe(403);
       expect(refused.body).toMatchObject({ error: { code: "forbidden" } });
-      // The witness: a working key sending the body is refused for it.
-      const invalid = await stranger.rawRequest<unknown>("/connectors", {
+      // The witness: the key a host minted, sending the body, is refused for it.
+      const invalid = await minted.rawRequest<unknown>("/connectors", {
         method: "POST",
         body,
       });
       expect(invalid.status, JSON.stringify(body).slice(0, 30)).toBe(400);
     }
+  });
+  it("answers a registration body it would refuse 400 before the 403 of a key no connector host minted", async () => {
+    const minted = (await connectorFor(ctx, "order-body", { register: false }))
+      .client;
+    for (const body of [{ name: "" }, {}, { name: "n".repeat(201) }]) {
+      const label = JSON.stringify(body).slice(0, 30);
+      const plain = await stranger.rawRequest<unknown>("/connectors", {
+        method: "POST",
+        body,
+      });
+      expect(plain.status, label).toBe(400);
+      // The witness: the key a host minted is refused for the same body.
+      const witness = await minted.rawRequest<unknown>("/connectors", {
+        method: "POST",
+        body,
+      });
+      expect(witness.status, `${label}: minted`).toBe(400);
+    }
+    // The witness for the order: a body the door takes meets the key's refusal.
+    const taken = await stranger.rawRequest<{ error: { code: string } }>(
+      "/connectors",
+      { method: "POST", body: { name: `${ctx.runId} order` } },
+    );
+    expect(taken.status).toBe(403);
+    expect(taken.error?.error.code).toBe("plugin_install_required");
   });
 });

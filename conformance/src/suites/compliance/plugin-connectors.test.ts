@@ -679,7 +679,7 @@ describe("one source, one connector", () => {
     expect(own.status, JSON.stringify(own.error)).toBe(201);
   });
 
-  it("refuses 409 connector_source_held a source a live key holds, naming its registration, and installs once the registration is gone", async () => {
+  it("refuses 409 connector_source_held a source a live key holds, naming the key, and installs once the key is revoked", async () => {
     const part = fresh();
     const source = `selfmade-${part}`;
     const local = new MarfaClient({
@@ -705,25 +705,7 @@ describe("one source, one connector", () => {
       source,
       key_id: made.data.id,
     });
-    const connector = new MarfaClient({
-      baseUrl: origin.apiUrl,
-      apiKey: made.data.key!,
-    });
-    const registered = await connector.registerConnector({ name: "Self-made" });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const byRegistration = await owner.installPlugin(bundle);
-    expect(byRegistration.status).toBe(409);
-    expect(byRegistration.error?.error.details).toMatchObject({
-      source,
-      connector_id: registered.data.id,
-    });
     expect((await owner.revokeKey(made.data.id)).status).toBe(200);
-    const revokedOnly = await owner.installPlugin(bundle);
-    expect(revokedOnly.status).toBe(409);
-    expect(revokedOnly.error?.error.details?.connector_id).toBe(
-      registered.data.id,
-    );
-    expect((await owner.deleteConnector(registered.data.id)).status).toBe(200);
     const taken = await owner.installPlugin(bundle);
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
@@ -916,46 +898,6 @@ describe("removing a plugin with a connector", () => {
       item.data.item.id,
     ]);
     expect(looked.data.data).toHaveLength(1);
-  });
-});
-
-describe("a connector no plugin made", () => {
-  it("registers and runs a connector whose key no plugin made, as before", async () => {
-    const part = fresh();
-    const local = new MarfaClient({
-      baseUrl: origin.apiUrl,
-      controlSocket: origin.controlSocket,
-    });
-    const made = await local.createKey({
-      label: "a connector of its own",
-      source: `standalone-${part}`,
-      permissions: [],
-      type_permissions: { "core.note": "write" },
-    });
-    expect(made.status, JSON.stringify(made.error)).toBe(201);
-    const connector = new MarfaClient({
-      baseUrl: origin.apiUrl,
-      apiKey: made.data.key!,
-    });
-    const registered = await connector.registerConnector({ name: "Alone" });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    expect(registered.data.source).toBe(`standalone-${part}`);
-    const beat = await connector.sendConnectorHeartbeat(registered.data.id);
-    expect(beat.status).toBe(200);
-    const run = await connector.reportConnectorRun(
-      {
-        outcome: "succeeded",
-        started_at: new Date(Date.now() - 1000).toISOString(),
-        finished_at: new Date().toISOString(),
-      } as never,
-      registered.data.id,
-    );
-    expect(run.status, JSON.stringify(run.error)).toBe(201);
-    const note = await connector.createItem({
-      type: "core.note",
-      properties: { content: "written as before" },
-    });
-    expect(note.status, JSON.stringify(note.error)).toBe(201);
   });
 });
 

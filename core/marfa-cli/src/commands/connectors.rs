@@ -11,16 +11,6 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum ConnectorsCommand {
-    /// Register the key this command runs under as a connector, or answer
-    /// its registration if it has one: the key is the identity.
-    Register {
-        /// What the connector is called.
-        #[arg(long)]
-        name: String,
-        /// What it does.
-        #[arg(long)]
-        description: Option<String>,
-    },
     /// Registered connectors, newest first: every one with `connectors.manage`
     /// or local authority, otherwise the key's own.
     List,
@@ -289,13 +279,6 @@ pub struct ReportArgs {
     pub error: Option<String>,
 }
 
-pub fn register_request(name: &str, description: Option<&str>) -> Request {
-    let mut body = Map::new();
-    body.insert("name".into(), Value::String(name.to_string()));
-    insert_opt(&mut body, "description", description.map(str::to_string));
-    Request::post(&["connectors"]).json(Value::Object(body))
-}
-
 pub fn report_request(args: &ReportArgs) -> Request {
     let mut body = Map::new();
     body.insert("outcome".into(), json!(args.outcome.as_str()));
@@ -532,7 +515,6 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
         _ => None,
     };
     let wrote = match &command {
-        ConnectorsCommand::Register { .. } => Wrote::Registered,
         ConnectorsCommand::Heartbeat { .. } => Wrote::Heartbeat,
         ConnectorsCommand::Report(_) => Wrote::Report,
         ConnectorsCommand::Hold { id, .. } => Wrote::Hold(id.clone()),
@@ -544,9 +526,6 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
         ConnectorsCommand::Deliveries { command } => return deliveries(command, remote, out),
         ConnectorsCommand::State { command } => return state(command, remote, out),
         ConnectorsCommand::Agreements { command } => return agreements(command, remote, out),
-        ConnectorsCommand::Register { name, description } => {
-            register_request(&name, description.as_deref())
-        }
         ConnectorsCommand::List => Request::get(&["connectors"]),
         ConnectorsCommand::Get { id } => Request::get(&["connectors", &id]),
         ConnectorsCommand::Delete { id } => Request::delete(&["connectors", &id]),
@@ -566,10 +545,6 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
     };
     let sentence = match (done, &wrote) {
         (Some(sentence), _) => Some(sentence),
-        (None, Wrote::Registered) => Some(format!(
-            "registered connector {}",
-            super::said::called(&answer)
-        )),
         (None, Wrote::Heartbeat) => Some(format!(
             "heartbeat recorded at {}",
             text("last_heartbeat_at")
@@ -599,7 +574,6 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
 
 /// What the command did, for the line that says so.
 enum Wrote {
-    Registered,
     Heartbeat,
     Report,
     Hold(String),

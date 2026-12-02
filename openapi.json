@@ -3611,6 +3611,42 @@
         ],
         "description": "An error response."
       },
+      "ForbiddenOrPluginInstallRequiredRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "forbidden",
+                  "plugin_install_required"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "BulkResponse": {
         "type": "object",
         "properties": {
@@ -7464,7 +7500,7 @@
           "hold_expires_at",
           "host_sandbox"
         ],
-        "description": "A connector is a program outside Marfa that registers under an API key of its own, sends heartbeats and reports its runs."
+        "description": "A connector is a program outside Marfa that runs a plugin's connector, registers under the key its connector host mints, sends heartbeats and reports its runs."
       },
       "ConnectorRun": {
         "type": "object",
@@ -16237,6 +16273,23 @@
             "format": "date-time",
             "description": "When the owner's browser came back and ended the latest sign-in, in UTC, or `null` while it is pending, once it expired, or if none was started.",
             "example": "2026-11-22T09:31:12.000Z"
+          },
+          "refused_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, or `null` while it has not. Marfa asks the provider again only after a new sign-in finishes.",
+            "example": "invalid_grant"
+          },
+          "refused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the provider refused the stored sign-in, in UTC, or `null` while it has not.",
+            "example": "2026-11-22T09:45:00.000Z"
           }
         },
         "required": [
@@ -16246,7 +16299,9 @@
           "id",
           "started_at",
           "expires_at",
-          "ended_at"
+          "ended_at",
+          "refused_reason",
+          "refused_at"
         ],
         "additionalProperties": false,
         "description": "The latest sign-in started for a plugin's connector."
@@ -17547,6 +17602,110 @@
           "directories"
         ],
         "additionalProperties": false
+      },
+      "ConnectorAccessToken": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "The provider's access token for the connector's sign-in. Send it to the provider as a bearer token. Don't keep it past `expires_at`.",
+            "example": "ya29.a0AfH6SMBexample"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the access token stops working, in UTC. It is at least five minutes after the answer.",
+            "example": "2026-11-22T10:30:00.000Z"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the provider reported for the access token. Empty when the provider reported none."
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_at",
+          "scopes"
+        ],
+        "additionalProperties": false,
+        "description": "A short-lived access token for the provider a plugin's connector signed in to."
+      },
+      "ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "connector_not_signed_in",
+                  "connector_sign_in_not_declared",
+                  "connector_sign_in_required",
+                  "connector_sign_in_settings_missing"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConnectorSignInUnavailableOrWriteContentionRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "connector_sign_in_unavailable",
+                  "write_contention"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
       }
     },
     "parameters": {},
@@ -40791,7 +40950,9 @@
                   "id": "019a8b4e-7c2d-7f3a-9b1e-4d5c6a7b8c9d",
                   "started_at": "2026-11-22T09:30:00.000Z",
                   "expires_at": "2026-11-22T09:40:00.000Z",
-                  "ended_at": "2026-11-22T09:31:12.000Z"
+                  "ended_at": "2026-11-22T09:31:12.000Z",
+                  "refused_reason": null,
+                  "refused_at": null
                 }
               }
             },
@@ -59265,7 +59426,7 @@
           "Connectors"
         ],
         "summary": "Register a connector",
-        "description": "Registers your key as a connector and returns it. Repeating registration replaces its name, description and `read_only_types` and keeps its ID. A successor key inherits its own source's inbound endpoints and retained deliveries.",
+        "description": "Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.",
         "security": [
           {
             "bearerAuth": []
@@ -59421,11 +59582,11 @@
             }
           },
           "403": {
-            "description": "- `forbidden`: your credential is an app's access token, not a key, or local authority.",
+            "description": "- `forbidden`: your credential is an app's access token, not a key, or local authority.\n- `plugin_install_required`: no connector host minted your key for an installed plugin's connector. Install a plugin with a connector and run it under a connector host.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                  "$ref": "#/components/schemas/ForbiddenOrPluginInstallRequiredRefusal"
                 }
               }
             },
@@ -62219,6 +62380,283 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connectors/{id}/access-token": {
+      "post": {
+        "operationId": "getConnectorAccessToken",
+        "tags": [
+          "Connector state"
+        ],
+        "summary": "Get a connector's access token",
+        "description": "Returns an access token for the provider the connector signed in to, good for at least five minutes, with its expiry and scopes. Only the key its connector host minted gets an answer.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The ID of the connector."
+            },
+            "required": true,
+            "description": "The ID of the connector.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Returns the access token, its expiry and its scopes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorAccessToken"
+                },
+                "example": {
+                  "access_token": "ya29.a0AfH6SMBexample",
+                  "expires_at": "2026-11-22T10:30:00.000Z",
+                  "scopes": [
+                    "https://www.googleapis.com/auth/drive.readonly"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `forbidden`: your credential isn't the connector's own key. No other key, app or permission gets its access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "404": {
+            "description": "- `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorNotFoundRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "409": {
+            "description": "- `connector_sign_in_not_declared`: no `sign_in` is declared.\n- `connector_sign_in_settings_missing`: the client ID or secret isn't readable; `details.settings` names each.\n- `connector_not_signed_in`: the owner hasn't signed in yet.\n- `connector_sign_in_required`: the provider refused the sign-in; `details.reason` says why.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InstanceChangedRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "- `connector_sign_in_unavailable`: the provider didn't answer in time or gave no access token. `details.reason` is an outcome word such as `timeout` or `status_503`. Nothing changed. Try again after `Retry-After`.\n- `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSignInUnavailableOrWriteContentionRefusal"
                 }
               }
             },
@@ -85097,6 +85535,7 @@
         "takeConnectorHold",
         "releaseConnectorHold",
         "getConnectorSettings",
+        "getConnectorAccessToken",
         "getConnectorState",
         "replaceConnectorState",
         "deleteConnectorState",

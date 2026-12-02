@@ -2,17 +2,20 @@ import { randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { MarfaItem, TestContext } from "../../client/types.js";
+import type {
+  ApiKeyRequest,
+  MarfaItem,
+  TestContext,
+} from "../../client/types.js";
 import { createNote, createTask } from "../../generators/items.js";
 import { declareOversizeBody } from "../../utils/oversize.js";
 import {
   cleanup,
   createTestContext,
-  getClientFromEnv,
   getManagementClient,
   trackItem,
-  trackKey,
 } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 
 /**
  * The sizes the connector doors that carry documents take and refuse: the
@@ -55,23 +58,15 @@ afterAll(async () => {
 
 async function connector(
   label: string,
-  request: Record<string, unknown> = {},
-): Promise<Connector> {
-  const source = `${ctx.source}-${label}`;
-  const minted = await getClientFromEnv().client.createKey({
-    label: `${source}-key`,
-    source,
-    default_tier: "library",
-    ...request,
-  });
-  expect(minted.status).toBe(201);
-  trackKey(ctx, minted.data.id);
-  const own = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
-  const registered = await own.registerConnector({
-    name: `${ctx.runId} ${label}`,
-  });
-  expect(registered.status).toBe(201);
-  const mine = { client: own, key: minted.data.key, id: registered.data.id };
+  keyChanges: Partial<ApiKeyRequest> = { type_permissions: { "*": "write" } },
+): Promise<Connector & { keyId: string }> {
+  const held = await connectorFor(ctx, label, { keyChanges });
+  const mine = {
+    client: held.client,
+    key: held.key,
+    id: held.id,
+    keyId: held.keyId,
+  };
   made.push(mine);
   return mine;
 }
@@ -236,26 +231,9 @@ describe("the bulk cap on the agreements door", () => {
 
 describe("a page of agreements", () => {
   it("answers a short page with a cursor still to follow, over items the key no longer reads", async () => {
-    const source = `${ctx.source}-short-page`;
-    const minted = await client.createKey({
-      label: `${source}-key`,
-      source,
-      default_tier: "library",
+    const mine = await connector("short-page", {
       type_permissions: { "core.note": "write", "core.task": "read" },
     });
-    expect(minted.status).toBe(201);
-    trackKey(ctx, minted.data.id);
-    const mine = {
-      client: new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key }),
-      key: minted.data.key,
-      id: "",
-    };
-    const registered = await mine.client.registerConnector({
-      name: `${ctx.runId} short-page`,
-    });
-    expect(registered.status).toBe(201);
-    mine.id = registered.data.id;
-    made.push(mine);
     const process = await holding(mine);
 
     const kept = await note();
@@ -282,7 +260,7 @@ describe("a page of agreements", () => {
 
     expect(
       (
-        await client.updateKey(minted.data.id, {
+        await client.updateKey(mine.keyId, {
           type_permissions: { "core.note": "write" },
         })
       ).status,

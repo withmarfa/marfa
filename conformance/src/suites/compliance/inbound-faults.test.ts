@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -58,20 +59,14 @@ const sentinel = (kind: string) => `${kind}-${randomBytes(9).toString("hex")}`;
 async function endpoint() {
   serial += 1;
   const label = `inbound-faults-${String(serial)}`;
-  const minted = await new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: server.workingKey,
-  }).createKey({ label, source: label, default_tier: "library" });
-  expect(minted.status).toBe(201);
-  const client = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await client.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
-  const made = await client.createInboundEndpoint(registered.data.id);
+  const connector = await connectorOn(server, label);
+  const made = await connector.client.createInboundEndpoint(connector.id);
   expect(made.status).toBe(201);
-  return { client, id: registered.data.id, path: made.data.path };
+  return {
+    client: connector.client,
+    id: connector.id,
+    path: made.data.path,
+  };
 }
 
 const firedCount = async (name: string) =>

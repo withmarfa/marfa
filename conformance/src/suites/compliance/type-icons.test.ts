@@ -11,6 +11,7 @@ import {
   trackKey,
   cleanup,
 } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 
 let client: MarfaClient;
 let owner: MarfaClient;
@@ -452,17 +453,21 @@ describe("the owner's icon for a type", () => {
 
     // A key a connector is registered under is held to the same rule: it
     // changes the icon with schema.write on the type, and not without.
-    const registered = await allowed.registerConnector({
-      name: `${ctx.runId} icons`,
+    const connector = await connectorFor(ctx, "icons", {
+      keyChanges: {
+        permissions: ["schema.write"],
+        type_permissions: { [id]: "write" },
+      },
     });
-    expect(registered.status).toBe(201);
     try {
-      expect((await setIcon(allowed, id, "lucide:moon")).status).toBe(200);
+      expect((await setIcon(connector.client, id, "lucide:moon")).status).toBe(
+        200,
+      );
       expect(await iconOf(id)).toBe("lucide:moon");
-      expect((await clearIcon(allowed, id)).status).toBe(200);
+      expect((await clearIcon(connector.client, id)).status).toBe(200);
       expect(await iconOf(id)).toBeUndefined();
     } finally {
-      await getManagementClient().deleteConnectorState(registered.data.id);
+      await getManagementClient().deleteConnectorState(connector.id);
     }
   });
 

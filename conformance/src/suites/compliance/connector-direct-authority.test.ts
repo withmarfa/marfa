@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { MarfaClient } from "../../client/api.js";
+import type { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 
 let server: FreshServer;
 let own: MarfaClient;
+let connectorKey: string;
 let id: string;
 let itemId: string;
 let deliveryId: string;
@@ -18,10 +20,12 @@ const holder = randomUUID();
 
 beforeAll(async () => {
   server = await bootFreshServer("connector-direct-authority");
-  own = new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
-  const registered = await own.registerConnector({ name: "own-key witness" });
-  expect(registered.status).toBe(201);
-  id = registered.data.id;
+  const connector = await connectorOn(server, "own-key witness", {
+    keyChanges: { type_permissions: { "core.note": "write" } },
+  });
+  own = connector.client;
+  connectorKey = connector.key;
+  id = connector.id;
   const item = await own.createItem({
     type: "core.note",
     properties: { body: "kept" },
@@ -185,7 +189,7 @@ describe("direct authority on own-key connector operations", () => {
       const res = await fetch(`${server.apiUrl}${urlOf(door, id)}`, {
         method: door.method,
         headers: {
-          Authorization: `Bearer ${server.workingKey}`,
+          Authorization: `Bearer ${connectorKey}`,
           ...(door.body === undefined
             ? {}
             : { "Content-Type": "application/json" }),

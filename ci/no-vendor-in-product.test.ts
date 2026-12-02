@@ -88,7 +88,7 @@ const ALLOWED: readonly (readonly [path: string, reason: string])[] = [
   ],
   [
     "core/marfa-server/src/app/connector_sign_in.rs",
-    "the one table of a connector's sign-in providers, called only to finish a sign-in the owner started",
+    "the one table of a connector's sign-in providers, called only to finish a sign-in the owner started and to refresh the access token of one the owner finished",
   ],
   [
     "core/marfa-rules/icons/icon-set-simple-icons.json",

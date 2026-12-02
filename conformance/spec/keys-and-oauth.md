@@ -362,7 +362,7 @@ If a caller holding neither `keys.manage` nor direct owner or local authority mi
 
 **Reason:** A key whose own source is held succeeds to it, taking over its inbound endpoints and deliveries (`inbound-webhooks/source-takeover-preserves`), its state and its agreements. Choosing a connector's successor belongs to whoever manages keys. A source nothing holds stays open to `keys.mint`.
 
-**Tests:** `compliance/key-expiry.test.ts › leaves a source a connector holds to keys.manage, and a source never used to keys.mint`, `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/key-expiry.test.ts › leaves a source a connector holds to keys.manage, and a source never used to keys.mint`, `compliance/connector-older-registration.test.ts › leaves its source to keys.manage once its key is revoked, and a source never used to keys.mint`.
 
 ### `keys-and-oauth/own-source-race`
 

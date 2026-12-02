@@ -150,7 +150,6 @@ pub const OPERATIONS: &[Operation] = &[
     reached("confirmClock", "housekeeping confirm-clock"),
     reached("getUpdate", "update status"),
     reached("startUpdate", "update start"),
-    reached("registerConnector", "connectors register"),
     reached("listConnectors", "connectors list"),
     reached("getConnector", "connectors get"),
     reached("deleteConnector", "connectors delete"),
@@ -218,6 +217,10 @@ pub const NO_COMMAND: &[(&str, &str)] = &[
         "an app opens it in a person's browser; `login` signs in with a device code",
     ),
     (
+        "registerConnector",
+        "only the key a connector host minted for a plugin's connector registers, which the connector holds",
+    ),
+    (
         "redeemConnectorHostLink",
         "the connector host program redeems its one-time link; `hosts add` prints the link",
     ),
@@ -236,6 +239,10 @@ pub const NO_COMMAND: &[(&str, &str)] = &[
     (
         "getConnectorSettings",
         "only a plugin connector's own key reads its settings opened, which the connector holds",
+    ),
+    (
+        "getConnectorAccessToken",
+        "only a plugin connector's own key gets its access token, which the connector holds only as long as it uses it",
     ),
     (
         "finishConnectorRewrite",

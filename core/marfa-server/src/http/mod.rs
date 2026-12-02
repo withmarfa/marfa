@@ -229,6 +229,10 @@ fn connector_host_doors() -> Routes {
 fn connector_setting_doors(app: Arc<App>) -> Routes {
     Doors::new()
         .route("/connectors/{id}/settings", get(connector_settings::own))
+        .route(
+            "/connectors/{id}/access-token",
+            post(connector_settings::access_token),
+        )
         .route_layer(from_fn(no_store))
         .admitting(app, Admission::Presented)
 }

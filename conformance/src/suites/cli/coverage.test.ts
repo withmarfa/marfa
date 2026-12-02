@@ -5,11 +5,13 @@ import { Cli, requireBinary } from "./harness.js";
 // Only a browser, a connector host or a connector sends these requests.
 const NO_COMMAND = [
   "authorizeApp",
+  "registerConnector",
   "redeemConnectorHostLink",
   "getOwnConnectorHost",
   "createConnectorKey",
   "reportConnectorSandbox",
   "getConnectorSettings",
+  "getConnectorAccessToken",
   "finishConnectorRewrite",
   "listMappingPreviews",
   "answerMappingPreview",

@@ -102,17 +102,6 @@ pub fn source_held_by_plugin(source: &str, plugin: &str) -> Refusal {
     .with_detail("plugin", plugin)
 }
 
-fn source_held_by_registration(source: &str, connector_id: &str) -> Refusal {
-    Refusal::new(
-        Code::ConnectorSourceHeld,
-        format!(
-            "A connector registration holds the source {source}. Remove it with DELETE /connectors/{connector_id}, which keeps the source's state and agreements, then install again."
-        ),
-    )
-    .with_detail("source", source)
-    .with_detail("connector_id", connector_id)
-}
-
 fn source_held_by_key(source: &str, key_id: &str) -> Refusal {
     Refusal::new(
         Code::ConnectorSourceHeld,
@@ -172,13 +161,10 @@ pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Optio
         .optional()?)
 }
 
-/// Refuses a source another plugin's connector, a registration or a live key holds.
+/// Refuses a source another plugin's connector or a live key holds.
 pub(crate) fn require_source_free(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {
     if let Some(plugin) = plugin_holding(tx, source)? {
         return Err(source_held_by_plugin(source, &plugin));
-    }
-    if let Some(registration) = connectors::of_source(tx, source)?.last() {
-        return Err(source_held_by_registration(source, &registration.id));
     }
     if let Some(key_id) = keys::oldest_holding(tx, source, at)? {
         return Err(source_held_by_key(source, &key_id));
@@ -237,7 +223,7 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
         return Ok(None);
     };
     let key_id = end_connector_key(unit, &record)?;
-    let registrations = connectors::remove_of_source(unit, &record.source)?;
+    let registrations = connectors::remove_hosted_of_source(unit, &record.source)?;
     let (state, agreements) = connectors::kept_of_source(unit.tx(), &record.source)?;
     unit.tx()
         .execute("DELETE FROM plugin_connectors WHERE plugin = ?1", [plugin])?;

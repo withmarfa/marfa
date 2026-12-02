@@ -324,19 +324,11 @@ If `POST /plugins` sends a bundle whose `connector.source` is the source of anot
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a second plugin with the same source, naming the plugin that holds it`.
 
-### `plugins/connector-source-registered`
-
-If `POST /plugins` sends a bundle whose `connector.source` a connector registration has as its source, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.connector_id` naming the registration.
-
-**Reason:** the owner removes the registration with `DELETE /connectors/{id}`, which keeps the source's state and agreements (`connectors/delete-keeps-state`) for the plugin's connector to take up.
-
-**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming its registration, and installs once the registration is gone`.
-
 ### `plugins/connector-source-key`
 
-If `POST /plugins` sends a bundle whose `connector.source` a live key holds as its own source or claims, no connector registration has that source, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.key_id` naming the oldest such key.
+If `POST /plugins` sends a bundle whose `connector.source` a live key holds as its own source or claims, and the plugin is not installed or its installed version has no connector, then the server MUST answer `409 connector_source_held` with `details.source` and `details.key_id` naming the oldest such key.
 
-**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming its registration, and installs once the registration is gone`.
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 409 connector_source_held a source a live key holds, naming the key, and installs once the key is revoked`.
 
 ### `plugins/connector-source-same`
 
@@ -440,9 +432,17 @@ When the server removes a plugin with a connector, the server MUST revoke the ke
 
 ### `plugins/remove-connector-registration`
 
-When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration whose source is the connector's, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
+When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration of the connector's source that a key a connector host minted made, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
+
+### `plugins/remove-connector-keeps-older`
+
+When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs and its hold, and with the inbound endpoints of its source where it holds the source.
+
+**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`. A source's inbound endpoints go with the registration that holds the source (`inbound-webhooks/endpoints-go-with-it`), so a host-minted registration that took the source from the older one takes the source's endpoints with it when the plugin goes.
+
+**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`, `› keeps its runs, its hold and its endpoints when its source's plugin is removed and the plugin's key holds no registration`.
 
 ### `plugins/remove-connector-keeps`
 
@@ -686,7 +686,7 @@ When the server mints a connector's key for its host, the server MUST give the k
 
 When the server mints a connector's key for its host, the server MUST revoke in the same write the key it minted for that connector before.
 
-**Reason:** the source is unique among live keys, and the new key registers itself as `connectors/register-successor` says.
+**Reason:** the source is unique among live keys, and the new key registers as `connectors/register-successor` says.
 
 **Tests:** `compliance/connector-hosts.test.ts › revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned`.
 
@@ -1044,9 +1044,9 @@ When the server answers `POST /plugins/{name}/connector/sign-in` with `201` for 
 
 ### `plugins/sign-in-status`
 
-When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, the server MUST answer `200` with `plugin`, `status`, `reason`, and the `id`, `started_at`, `expires_at`, and `ended_at` of the latest sign-in started for the plugin's connector, each `null` when no sign-in was started, `id` as its start answered it.
+When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, the server MUST answer `200` with `plugin`, `status`, `reason`, and the `id`, `started_at`, `expires_at`, and `ended_at` of the latest sign-in started for the plugin's connector, each `null` when no sign-in was started, `id` as its start answered it, and `refused_reason` and `refused_at` as `connectors/access-token-refused-status` says, each `null` while the provider has refused no sign-in.
 
-**Tests:** `compliance/connector-sign-in.test.ts › answers the latest sign-in's status: none, pending, signed in, failed and expired`.
+**Tests:** `compliance/connector-sign-in.test.ts › answers the latest sign-in's status: none, pending, signed in, failed and expired`, `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
 
 ### `plugins/sign-in-status-words`
 
@@ -1128,11 +1128,11 @@ If the server answers `GET /connect/oauth/callback` other than as `plugins/sign-
 
 ### `plugins/sign-in-only-request`
 
-The server MUST NOT send a request to a provider's address other than the token request `plugins/sign-in-exchange` says.
+The server MUST NOT send a request to a provider's address other than the token request `plugins/sign-in-exchange` says and the token request `connectors/access-token-refresh-request` says.
 
-**Reason:** the token request leaves the owner's machine only because the owner started a sign-in, and nothing else does.
+**Reason:** a request to a provider leaves the owner's machine only because the owner started a sign-in, or because a connector the owner signed in asked for an access token, and nothing else does.
 
-**Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`, `› finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`.
+**Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`, `› finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `compliance/connector-access-token.test.ts › asks the provider nothing for a connector the owner has not signed in, answers 409 for one that declares no sign-in or lacks a client setting, and asks once the owner signs in`.
 
 ### `plugins/sign-in-page-own`
 
@@ -1516,7 +1516,7 @@ When a plugin's connector key reads or writes an item of one of its connector's 
 
 ### `plugins/reach-cascade`
 
-When a plugin's connector key moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
+When a connector key, which is a plugin's connector key or any key that holds a connector registration, moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
 
 **Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. The owner's items do not go with the connector's, whichever door it uses and whatever type they are. The server decides it on the items as they stand in the write that moves them.
 

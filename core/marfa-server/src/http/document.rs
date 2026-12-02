@@ -210,6 +210,10 @@ const REFUSES_LOCAL: &[(&str, &str)] = &[
         "a connector host's own key alone",
     ),
     (
+        "POST /connectors/{id}/access-token",
+        "the connector's own key alone",
+    ),
+    (
         "GET /connector-hosts/self",
         "a connector host's own key alone",
     ),
@@ -225,7 +229,10 @@ const REFUSES_LOCAL: &[(&str, &str)] = &[
         "GET /keys/current",
         "describes the key that sent the request",
     ),
-    ("POST /connectors", "a connector registers under a key"),
+    (
+        "POST /connectors",
+        "a connector registers under the key its connector host minted for a plugin",
+    ),
     (
         "POST /connectors/{id}/heartbeat",
         "the connector's own key alone",

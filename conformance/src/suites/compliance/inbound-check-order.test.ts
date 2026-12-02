@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { MarfaClient } from "../../client/api.js";
 import {
   bootFreshServer,
@@ -28,11 +29,8 @@ const BACKLOG_BYTES = 4;
 const RETAINED_DELIVERIES = 2;
 
 let server: FreshServer;
-let minter: MarfaClient;
 let capacityServer: FreshServer;
-let capacityMinter: MarfaClient;
 let flightServer: FreshServer;
-let flightMinter: MarfaClient;
 let serial = 0;
 
 beforeAll(async () => {
@@ -42,10 +40,6 @@ beforeAll(async () => {
     MARFA_INBOUND_MAX_BYTES: String(MAX_BYTES),
     MARFA_TEST_TUNING: "inbound_idle_ms=1000",
   });
-  minter = new MarfaClient({
-    baseUrl: server.apiUrl,
-    apiKey: server.workingKey,
-  });
   // A second instance whose backlog counts are out of reach, so that what
   // fills is the bytes of what is unhandled, or what a registration retains.
   capacityServer = await bootFreshServer("inbound-check-order-capacity", {
@@ -54,20 +48,12 @@ beforeAll(async () => {
     MARFA_INBOUND_RETAINED_DELIVERIES: String(RETAINED_DELIVERIES),
     MARFA_INBOUND_MAX_BYTES: String(MAX_BYTES),
   });
-  capacityMinter = new MarfaClient({
-    baseUrl: capacityServer.apiUrl,
-    apiKey: capacityServer.workingKey,
-  });
   // The bytes in flight are held by bodies the fixture holds open, which a
   // short read timeout would end.
   flightServer = await bootFreshServer("inbound-check-order-flight", {
     MARFA_RATE_LIMIT_ENABLED: "false",
     MARFA_INBOUND_MAX_BYTES: String(MAX_BYTES),
     MARFA_INBOUND_IN_FLIGHT_BYTES: String(IN_FLIGHT_BYTES),
-  });
-  flightMinter = new MarfaClient({
-    baseUrl: flightServer.apiUrl,
-    apiKey: flightServer.workingKey,
   });
 }, 6 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -84,23 +70,11 @@ interface Registration {
 
 /** A registration with no delivery yet, so its backlog is empty. */
 async function registration(
-  on: { server: FreshServer; minter: MarfaClient } = { server, minter },
+  on: { server: FreshServer } = { server },
 ): Promise<Registration> {
   serial += 1;
-  const label = `order-${String(serial)}`;
-  const minted = await on.minter.createKey({
-    label,
-    source: label,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  const client = new MarfaClient({
-    baseUrl: on.server.apiUrl,
-    apiKey: minted.data.key,
-  });
-  const registered = await client.registerConnector({ name: label });
-  expect(registered.status).toBe(201);
-  return { client, id: registered.data.id };
+  const connector = await connectorOn(on.server, `order-${String(serial)}`);
+  return { client: connector.client, id: connector.id };
 }
 
 async function endpoint(owner: Registration) {
@@ -171,7 +145,7 @@ describe("a receipt that meets two refusals", () => {
   });
 
   it("answers a declared length over the limit 413 before the backlog's bytes and the retained capacity's 503", async () => {
-    const on = { server: capacityServer, minter: capacityMinter };
+    const on = { server: capacityServer };
     const declare = (path: string) =>
       answerToUnfinished(capacityServer.apiUrl, path, MAX_BYTES + 1);
 
@@ -250,7 +224,7 @@ describe("a receipt that meets two refusals", () => {
   });
 
   it("answers a body read past the limit 413 before the bytes in flight's 503", async () => {
-    const on = { server: flightServer, minter: flightMinter };
+    const on = { server: flightServer };
     const owner = await registration(on);
     const made = await endpoint(owner);
     const bodies: OpenBody[] = [];

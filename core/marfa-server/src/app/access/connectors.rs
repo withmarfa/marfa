@@ -202,7 +202,7 @@ impl Caller {
         }
     }
 
-    /// A plugin's connector key: what its trash, restore and purge carry is what it could write itself.
+    /// A key whose source a plugin's connector holds.
     pub fn is_plugin_connector(&self) -> bool {
         matches!(self, Caller::Key(key) if key.mapped.is_some())
     }

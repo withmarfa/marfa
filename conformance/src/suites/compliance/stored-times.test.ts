@@ -6,6 +6,7 @@ import {
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
@@ -376,24 +377,11 @@ describe("a time the server keeps", () => {
         baseUrl: server.apiUrl,
         apiKey: server.workingKey,
       });
-      const minted = await admin.createKey({
-        label: "connector",
-        source: "connector",
-        type_permissions: { "core.note": "write" },
+      const held = await connectorOn(server, "connector", {
+        register: { name: "connector", read_only_types: ["core.note"] },
+        keyChanges: { type_permissions: { "core.note": "write" } },
       });
-      expect(minted.status).toBe(201);
-      const connector = new MarfaClient({
-        baseUrl: server.apiUrl,
-        apiKey: minted.data.key,
-      });
-      expect(
-        (
-          await connector.registerConnector({
-            name: "connector",
-            read_only_types: ["core.note"],
-          })
-        ).status,
-      ).toBe(201);
+      const connector = held.client;
       const written = async (by: MarfaClient) => {
         const made = await by.createItem({
           type: "core.note",
@@ -402,27 +390,27 @@ describe("a time the server keeps", () => {
         expect(made.status).toBe(201);
         return made.data.item.id;
       };
-      const held = await written(connector);
+      const heldItem = await written(connector);
       const other = await written(admin);
       // The witness: the connector key's registration marks its own items.
-      const read = await admin.getItem(held);
+      const read = await admin.getItem(heldItem);
       expect(read.status).toBe(200);
       expect(read.data.item.read_only).toBe(true);
 
       for (const damaged of ["0", "z", "soon", "2099-01-01T00:00:00Z"]) {
-        expiringAt(server, minted.data.id, damaged);
+        expiringAt(server, held.keyId, damaged);
         const answered = await admin.getItem(other);
         expect(answered.status, damaged).toBe(200);
         expect(answered.data.item.read_only, damaged).toBe(false);
-        const refused = await send(server, `/items/${held}`, {
+        const refused = await send(server, `/items/${heldItem}`, {
           key: server.workingKey,
         });
         expect(refused.status, damaged).toBe(500);
         expect(await refused.json()).toEqual(INTERNAL);
       }
 
-      expiringAt(server, minted.data.id, "2099-01-01T00:00:00.000Z");
-      expect((await admin.getItem(held)).data.item.read_only).toBe(true);
+      expiringAt(server, held.keyId, "2099-01-01T00:00:00.000Z");
+      expect((await admin.getItem(heldItem)).data.item.read_only).toBe(true);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -437,24 +425,11 @@ describe("a time the server keeps", () => {
           baseUrl: server.apiUrl,
           apiKey: server.workingKey,
         });
-        const connectorKey = await admin.createKey({
-          label: "connector",
-          source: "connector",
-          type_permissions: { "core.note": "write" },
+        const connectorKey = await connectorOn(server, "connector", {
+          register: { name: "connector", read_only_types: ["core.note"] },
+          keyChanges: { type_permissions: { "core.note": "write" } },
         });
-        expect(connectorKey.status).toBe(201);
-        const connector = new MarfaClient({
-          baseUrl: server.apiUrl,
-          apiKey: connectorKey.data.key,
-        });
-        expect(
-          (
-            await connector.registerConnector({
-              name: "connector",
-              read_only_types: ["core.note"],
-            })
-          ).status,
-        ).toBe(201);
+        const connector = connectorKey.client;
         const subscriberKey = await admin.createKey({
           label: "subscriber",
           source: "subscriber",
@@ -509,7 +484,7 @@ describe("a time the server keeps", () => {
         );
         const cursor = replayed.events.find((e) => itemOf(e) === before)!.id!;
 
-        expiringAt(server, connectorKey.data.id, "0");
+        expiringAt(server, connectorKey.keyId, "0");
         expect((await admin.deleteItem(held)).status).toBe(200);
         const during = await note(admin, "during");
         await reaches(during);

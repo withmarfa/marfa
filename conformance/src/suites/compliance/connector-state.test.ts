@@ -2,17 +2,23 @@ import { randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { MarfaItem, TestContext } from "../../client/types.js";
+import type {
+  ApiKeyRequest,
+  MarfaItem,
+  TestContext,
+} from "../../client/types.js";
 import {
   cleanup,
   createSecondClient,
   createTestContext,
-  getClientFromEnv,
   getManagementClient,
-  getOwnerClient,
   trackItem,
-  trackKey,
 } from "../../utils/setup.js";
+import {
+  connectorFor,
+  connectorOn,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { createNote, createTask } from "../../generators/items.js";
 import {
@@ -50,6 +56,7 @@ interface Connector {
   id: string;
   keyId: string;
   source: string;
+  held: RegisteredConnector;
 }
 
 const made: Connector[] = [];
@@ -83,24 +90,40 @@ function expectStampedBetween(
   expect(Date.parse(stamp), what).toBeLessThanOrEqual(after + 1000);
 }
 
-async function register(own: MarfaClient, label: string): Promise<Connector> {
-  const registered = await own.registerConnector({
-    name: `${ctx.runId} ${label}`,
-  });
-  expect(registered.status).toBe(201);
+/** A registration of its own: one per key, so one key per connector. */
+async function connector(
+  label: string,
+  keyChanges: Partial<ApiKeyRequest> = { type_permissions: { "*": "write" } },
+): Promise<Connector & { type: string }> {
+  const held = await connectorFor(ctx, label, { keyChanges });
   const mine = {
-    client: own,
-    id: registered.data.id,
-    keyId: registered.data.key_id,
-    source: registered.data.source,
+    client: held.client,
+    id: held.id,
+    keyId: held.keyId,
+    source: held.source,
+    type: held.type,
+    held,
   };
   made.push(mine);
   return mine;
 }
 
-/** A registration of its own: one per key, so one key per connector. */
-async function connector(label: string): Promise<Connector> {
-  return register(await createSecondClient(ctx, label), label);
+/** The registration the connector host's next key makes, which revokes the key before it. */
+async function successor(first: Connector, label: string): Promise<Connector> {
+  const next = await first.held.remint();
+  const registered = await next.client.registerConnector({
+    name: `${ctx.runId} ${label}`,
+  });
+  expect(registered.status).toBe(201);
+  const mine = {
+    client: next.client,
+    id: registered.data.id,
+    keyId: next.keyId,
+    source: registered.data.source,
+    held: first.held,
+  };
+  made.push(mine);
+  return mine;
 }
 
 async function note(body = "agreed"): Promise<MarfaItem> {
@@ -110,22 +133,6 @@ async function note(body = "agreed"): Promise<MarfaItem> {
   expect(created.ok).toBe(true);
   trackItem(ctx, created.data.item.id);
   return created.data.item;
-}
-
-/** A key of its own under `source`, which a revoked key may have held. */
-async function mintUnder(
-  source: string,
-  label: string,
-  minter: MarfaClient = getClientFromEnv().client,
-): Promise<MarfaClient> {
-  const minted = await minter.createKey({
-    label: `${source}-${label}`,
-    source,
-    default_tier: "library",
-  });
-  expect(minted.status).toBe(201);
-  trackKey(ctx, minted.data.id);
-  return new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
 }
 
 async function found(mine: Connector, ids: string[]): Promise<string[]> {
@@ -362,21 +369,13 @@ describe("the hold on an instance with a shorter window", () => {
       baseUrl: server.apiUrl,
       apiKey: server.workingKey,
     });
-    const minted = await minter.createKey({
-      label,
-      source: `connector-hold-${label}`,
-      default_tier: "library",
+    const connector = await connectorOn(server, label, {
+      keyChanges: { type_permissions: { "*": "write" } },
     });
-    expect(minted.status).toBe(201);
-    const own = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: minted.data.key,
-    });
-    const registration = await own.registerConnector({ name: label });
-    expect(registration.status).toBe(201);
+    const own = connector.client;
     const created = await minter.createItem(createNote());
     expect(created.ok, JSON.stringify(created.error)).toBe(true);
-    return { own, id: registration.data.id, row: created.data.item.id };
+    return { own, id: connector.id, row: created.data.item.id };
   }
 
   const lapse = (hold: { expires_at: string }) =>
@@ -714,20 +713,10 @@ describe("what a connector keeps on the instance", () => {
   });
 
   it("writes and clears agreements, skipping an id it cannot hold", async () => {
-    // A key reading notes and nothing else.
-    const source = `${ctx.source}-narrow`;
-    const minted = await getClientFromEnv().client.createKey({
-      label: `${source}-key`,
-      source,
-      default_tier: "library",
+    // A key writing notes, and its own connector's type, and nothing else.
+    const mine = await connector("agreements", {
       type_permissions: { "core.note": "write" },
     });
-    expect(minted.status).toBe(201);
-    trackKey(ctx, minted.data.id);
-    const mine = await register(
-      new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key }),
-      "agreements",
-    );
     const process = await holding(mine);
 
     const kept = await note();
@@ -745,6 +734,7 @@ describe("what a connector keeps on the instance", () => {
     expect(unreadable.error?.error.code).toBe("item_not_found");
     expect((await mine.client.getCurrentKey()).data.type_permissions).toEqual({
       "core.note": "write",
+      [mine.type]: "write",
     });
     const missing = uuidv7();
 
@@ -1190,19 +1180,9 @@ describe("what a connector keeps on the instance", () => {
   });
 
   it("leaves an item the key no longer reads out of its reads and its clears", async () => {
-    const source = `${ctx.source}-narrowed`;
-    const minted = await client.createKey({
-      label: `${source}-key`,
-      source,
-      default_tier: "library",
+    const mine = await connector("narrowed", {
       type_permissions: { "core.note": "write", "core.task": "read" },
     });
-    expect(minted.status).toBe(201);
-    trackKey(ctx, minted.data.id);
-    const mine = await register(
-      new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key }),
-      "narrowed",
-    );
     const process = await holding(mine);
     const kept = await note("kept");
     const task = await client.createItem(createTask({ source: ctx.source }));
@@ -1221,7 +1201,7 @@ describe("what a connector keeps on the instance", () => {
     // The witness: both are read while the key reads both types.
     expect(await found(mine, [taskId, kept.id])).toEqual([taskId, kept.id]);
 
-    const narrowed = await client.updateKey(minted.data.id, {
+    const narrowed = await client.updateKey(mine.keyId, {
       type_permissions: { "core.note": "write" },
     });
     expect(narrowed.status).toBe(200);
@@ -1240,7 +1220,7 @@ describe("what a connector keeps on the instance", () => {
     // Widened again, the record it could not reach is still there.
     expect(
       (
-        await client.updateKey(minted.data.id, {
+        await client.updateKey(mine.keyId, {
           type_permissions: { "core.note": "write", "core.task": "read" },
         })
       ).status,
@@ -1809,15 +1789,12 @@ describe("what a connector keeps on the instance", () => {
   });
 
   it("hands the state and the agreements to the next key with the same source", async () => {
-    const source = `${ctx.source}-successor`;
     const operator = getManagementClient();
     const process = randomUUID();
     const row = await note("handed on");
 
-    const first = await register(
-      await mintUnder(source, "first"),
-      "predecessor",
-    );
+    const first = await connector("predecessor");
+    const source = first.source;
     await holding(first, process);
     const state = await first.client.replaceConnectorState(first.id, {
       process,
@@ -1832,13 +1809,10 @@ describe("what a connector keeps on the instance", () => {
         })
       ).data.written,
     ).toBe(1);
-    expect((await operator.revokeKey(first.keyId)).status).toBe(200);
 
-    // Revoked, not removed: the first registration stands beside the next.
-    const next = await register(
-      await mintUnder(source, "second", getOwnerClient()),
-      "successor",
-    );
+    // The host's next key revokes the first, which stands as a registration beside the next.
+    const next = await successor(first, "successor");
+    expect((await first.client.getConnector(first.id)).status).toBe(401);
     expect(next.id).not.toBe(first.id);
     expect(next.keyId).not.toBe(first.keyId);
     expect(next.source).toBe(source);
@@ -1896,12 +1870,11 @@ describe("what a connector keeps on the instance", () => {
   });
 
   it("clears what a removed registration left, through a later registration of its source", async () => {
-    const source = `${ctx.source}-orphaned`;
     const operator = getManagementClient();
     const process = randomUUID();
     const row = await note("left behind");
 
-    const gone = await register(await mintUnder(source, "gone"), "removed");
+    const gone = await connector("removed");
     await holding(gone, process);
     expect(
       (
@@ -1919,24 +1892,10 @@ describe("what a connector keeps on the instance", () => {
         })
       ).data.written,
     ).toBe(1);
-    expect((await operator.revokeKey(gone.keyId)).status).toBe(200);
     expect((await operator.deleteConnector(gone.id)).status).toBe(200);
 
-    // With no registration left, the kept state and agreements still hold the source.
-    const refused = await getClientFromEnv().client.createKey({
-      label: `${source}-refused`,
-      source,
-      default_tier: "library",
-    });
-    expect(refused.status).toBe(403);
-    expect(refused.error?.error.code).toBe("forbidden");
-    expect(refused.error?.error.details?.required_scope).toBe("keys.manage");
-    expect(refused.error?.error.details?.source).toBe(source);
-
-    const later = await register(
-      await mintUnder(source, "later", getOwnerClient()),
-      "clearer",
-    );
+    // The host's next key registers the source again.
+    const later = await successor(gone, "clearer");
     // The witness: what the removed registration kept is still there.
     expect((await later.client.getConnectorState(later.id)).data.state).toEqual(
       { cursor: "left behind" },

@@ -367,9 +367,10 @@ enum Command {
         #[command(subcommand)]
         command: update::UpdateCommand,
     },
-    /// Programs outside the server that register under a key of their own:
-    /// registered, heard from, and reporting their runs. A key registers
-    /// itself; `connectors.manage` sees every registration and may remove one.
+    /// Programs outside the server that run a plugin's connector: heard from,
+    /// and reporting their runs. The key a connector host mints for the
+    /// plugin registers it; `connectors.manage` sees every registration and
+    /// may remove one.
     Connectors {
         #[command(subcommand)]
         command: connectors::ConnectorsCommand,

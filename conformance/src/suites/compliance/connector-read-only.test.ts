@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { MarfaItem, TestContext } from "../../client/types.js";
+import type {
+  ApiKeyRequest,
+  MarfaItem,
+  TestContext,
+} from "../../client/types.js";
 import {
   createTestContext,
   createSecondClient,
@@ -9,7 +13,6 @@ import {
   getOwnerClient,
   removeTrackedRegistrations,
   trackItem,
-  trackKey,
   trackWebhook,
 } from "../../utils/setup.js";
 import {
@@ -19,11 +22,18 @@ import {
 } from "../../utils/fresh-server.js";
 import { HOUR_MS, movedClock, writerOf } from "../../utils/moved-clock.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import {
+  connectorFor,
+  connectorOn,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 import { openEventStream } from "../../utils/sse.js";
 import { collectUntil } from "../../utils/stream.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 let client: MarfaClient;
+let connector: RegisteredConnector;
+let conn: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
@@ -35,6 +45,13 @@ beforeAll(async () => {
     "connector-read-only",
   ));
   receiver = await startReceiver();
+  connector = await connectorFor(ctx, "connector", {
+    register: false,
+    keyChanges: {
+      type_permissions: { "core.note": "write", "core.task": "write" },
+    },
+  });
+  conn = connector.client;
 });
 
 beforeEach(async () => {
@@ -77,21 +94,19 @@ async function write(
   return result.data.item;
 }
 
-/** A key of its own source, minted by the owner, and a client holding it. */
+/** A connector of its own that writes notes and tasks, and a client holding its key. */
 async function connectorKey(
   label: string,
-): Promise<{ id: string; client: MarfaClient }> {
-  const minted = await getOwnerClient().createKey({
-    label: `${ctx.source}-${label}`,
-    source: `${ctx.source}-${label}`,
-    default_tier: "library",
+  keyChanges: Partial<ApiKeyRequest> = {},
+): Promise<{ id: string; client: MarfaClient; source: string }> {
+  const held = await connectorFor(ctx, label, {
+    register: false,
+    keyChanges: {
+      type_permissions: { "core.note": "write", "core.task": "write" },
+      ...keyChanges,
+    },
   });
-  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
-  trackKey(ctx, minted.data.id);
-  return {
-    id: minted.data.id,
-    client: new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key }),
-  };
+  return { id: held.keyId, client: held.client, source: held.source };
 }
 
 async function readOnlyOf(id: string): Promise<boolean | undefined> {
@@ -102,7 +117,7 @@ async function readOnlyOf(id: string): Promise<boolean | undefined> {
 
 describe("declaring read_only_types", () => {
   it("stores the declared types, replaces them on a repeat and clears them when left out", async () => {
-    const created = await declare(client, [
+    const created = await declare(conn, [
       "core.note",
       "acme.never.written",
       "core.note",
@@ -114,25 +129,25 @@ describe("declaring read_only_types", () => {
       "acme.never.written",
     ]);
 
-    const replaced = await declare(client, ["core.task"]);
+    const replaced = await declare(conn, ["core.task"]);
     expect(replaced.status).toBe(200);
     expect(replaced.data.read_only_types).toEqual(["core.task"]);
 
-    const cleared = await declare(client);
+    const cleared = await declare(conn);
     expect(cleared.status).toBe(200);
     expect(cleared.data.read_only_types).toEqual([]);
-    const read = await client.getConnector(created.data.id);
+    const read = await conn.getConnector(created.data.id);
     expect(read.data.read_only_types).toEqual([]);
   });
 
   it("refuses a malformed type identifier and registers nothing", async () => {
-    const refused = await client.rawRequest<unknown>("/connectors", {
+    const refused = await conn.rawRequest<unknown>("/connectors", {
       method: "POST",
       body: { name: `${ctx.runId} malformed`, read_only_types: ["Not a type"] },
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expect((await client.listConnectors()).data.data).toEqual([]);
+    expect((await conn.listConnectors()).data.data).toEqual([]);
   });
 });
 
@@ -140,7 +155,7 @@ describe("the number of read_only_types", () => {
   it("refuses more than 1,000 read_only_types and registers nothing", async () => {
     const types = (n: number): string[] =>
       Array.from({ length: n }, (_, i) => `acme.many.n${String(i)}`);
-    const refused = await client.rawRequest<unknown>("/connectors", {
+    const refused = await conn.rawRequest<unknown>("/connectors", {
       method: "POST",
       body: { name: `${ctx.runId} too many`, read_only_types: types(1001) },
     });
@@ -149,10 +164,10 @@ describe("the number of read_only_types", () => {
       "a registration declaring 1,001 types was taken, so the list grows without bound",
     ).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expect((await client.listConnectors()).data.data).toEqual([]);
+    expect((await conn.listConnectors()).data.data).toEqual([]);
 
     // The witness: exactly the cap is taken, so the refusal is the count.
-    const atCap = await declare(client, types(1000));
+    const atCap = await declare(conn, types(1000));
     expect(atCap.status).toBe(201);
     expect(atCap.data.read_only_types).toHaveLength(1000);
   });
@@ -161,15 +176,15 @@ describe("the number of read_only_types", () => {
 describe("read_only on items", () => {
   it("reads an item read only while its connector declares the type, and editable once the declaration is gone", async () => {
     const tag = `read-only-${ctx.runId}`;
-    const note = await write(client, "core.note", tag);
-    const task = await write(client, "core.task", tag);
+    const note = await write(conn, "core.note", tag);
+    const task = await write(conn, "core.task", tag);
     const elsewhere = await write(
       await createSecondClient(ctx, "unregistered"),
       "core.note",
       tag,
     );
     expect(note.read_only).toBe(false);
-    expect((await declare(client, ["core.note"])).status).toBe(201);
+    expect((await declare(conn, ["core.note"])).status).toBe(201);
 
     // One page across two sources and two types.
     const shown = async (): Promise<Record<string, boolean>> => {
@@ -190,7 +205,7 @@ describe("read_only on items", () => {
     expect(one.data.item.read_only).toBe(true);
     const found = await client.search(`${ctx.runId} ${tag}`, {
       type: "core.note",
-      source: ctx.source,
+      source: connector.source,
     });
     expect(found.status).toBe(200);
     expect(found.data.data.map((r) => [r.item.id, r.item.read_only])).toEqual([
@@ -263,7 +278,7 @@ describe("read_only on items", () => {
       item: { read_only: true },
     });
 
-    expect((await declare(client)).status).toBe(200);
+    expect((await declare(conn)).status).toBe(200);
     expect(await shown()).toEqual({
       [note.id]: false,
       [task.id]: false,
@@ -283,25 +298,23 @@ describe("read_only on items", () => {
 
   it("keeps an item editable while another connector that claims its source does not declare its type", async () => {
     const tag = `read-only-claimed-${ctx.runId}`;
+    // A connector's own source is its plugin's alone, so the item carries the
+    // source of the ordinary key that wrote it, which two connectors claim.
+    const held = await client.getCurrentKey();
+    expect(held.status).toBe(200);
+    const shared = held.data.source as string;
+    expect(shared).toBeTruthy();
     const note = await write(client, "core.note", tag);
-    const minted = await getOwnerClient().createKey({
-      label: `${ctx.source}-claimant`,
-      source: `${ctx.source}-claimant`,
-      sources: [ctx.source],
-      // A key that may not write a type holds none of it read only.
-      type_permissions: { "core.note": "write", "core.task": "write" },
-      default_tier: "library",
-    });
-    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
-    trackKey(ctx, minted.data.id);
-    const claimant = new MarfaClient({
-      baseUrl: apiUrl,
-      apiKey: minted.data.key,
-    });
+    expect(note.source).toBe(shared);
+    const first = (await connectorKey("claim-first", { sources: [shared] }))
+      .client;
+    const claimant = (await connectorKey("claimant", { sources: [shared] }))
+      .client;
     const readOnly = async () =>
       (await client.getItem(note.id)).data.item.read_only;
 
-    expect((await declare(client, ["core.note"])).status).toBe(201);
+    expect((await declare(first, ["core.note"])).status).toBe(201);
+    expect(await readOnly()).toBe(true);
     expect((await declare(claimant, ["core.task"])).status).toBe(201);
     expect(await readOnly()).toBe(false);
     expect((await declare(claimant, ["core.note"])).status).toBe(200);
@@ -342,7 +355,7 @@ describe("read_only on items", () => {
   it("answers read_only on a replayed write as registrations stand at the replay", async () => {
     const idempotencyKey = `read-only-replay-${ctx.runId}-${randomUUID()}`;
     const create = () =>
-      client.rawRequest<{ item: MarfaItem }>("/items", {
+      conn.rawRequest<{ item: MarfaItem }>("/items", {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
         body: {
@@ -350,13 +363,13 @@ describe("read_only on items", () => {
           properties: { body: `${ctx.runId} replayed` },
         },
       });
-    expect((await declare(client, ["core.note"])).status).toBe(201);
+    expect((await declare(conn, ["core.note"])).status).toBe(201);
     const first = await create();
     expect(first.status).toBe(201);
     trackItem(ctx, first.data.item.id);
     expect(first.data.item.read_only).toBe(true);
 
-    expect((await declare(client)).status).toBe(200);
+    expect((await declare(conn)).status).toBe(200);
     const replayed = await create();
     expect(replayed.status).toBe(201);
     expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
@@ -378,21 +391,15 @@ describe("a connector whose key has expired", () => {
 
   it("reads an item editable once the key of the connector that held it expires", async () => {
     const clock = movedClock(moving);
-    const owner = new MarfaClient({
-      baseUrl: moving.apiUrl,
-      controlSocket: moving.controlSocket,
-    });
-    const minted = await owner.createKey({
-      label: "read-only-expiring",
+    const held = await connectorOn(moving, "read-only-expiring", {
+      register: false,
       source: "read-only-expiring",
-      default_tier: "library",
-      expires_at: new Date(clock.now() + HOUR_MS).toISOString(),
+      keyChanges: {
+        type_permissions: { "core.note": "write" },
+        expires_at: new Date(clock.now() + HOUR_MS).toISOString(),
+      },
     });
-    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-    const connector = new MarfaClient({
-      baseUrl: moving.apiUrl,
-      apiKey: minted.data.key,
-    });
+    const connector = held.client;
     const created = await connector.createItem({
       type: "core.note",
       properties: { body: "read only until the key expires" },

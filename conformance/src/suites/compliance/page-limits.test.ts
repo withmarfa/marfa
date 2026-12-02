@@ -1,3 +1,4 @@
+import { connectorOn } from "../../utils/registered-connector.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -17,7 +18,7 @@ import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 interface Door {
   door: string;
-  who: "working" | "management" | "owner";
+  who: "working" | "management" | "owner" | "connector";
   max: number;
   capped?: boolean;
   /** The page a request with no `limit` gets, where more items than that are seeded. */
@@ -45,6 +46,7 @@ let trail = "";
 let hook = "";
 let view = "";
 let connector = "";
+let connectorKey = "";
 let ledger = "";
 let vendor = "";
 
@@ -145,19 +147,19 @@ const doors: Door[] = [
   },
   {
     door: "GET /connectors/{id}/runs",
-    who: "working",
+    who: "connector",
     max: 200,
     path: () => `/connectors/${connector}/runs`,
   },
   {
     door: "GET /connectors/{id}/agreements",
-    who: "working",
+    who: "connector",
     max: 200,
     path: () => `/connectors/${connector}/agreements`,
   },
   {
     door: "GET /connectors/{id}/deliveries",
-    who: "working",
+    who: "connector",
     max: 200,
     path: () => `/connectors/${connector}/deliveries`,
   },
@@ -181,7 +183,11 @@ async function read(door: Door, query = ""): Promise<Answer> {
       : await fetch(url, {
           headers: {
             authorization: `Bearer ${
-              door.who === "working" ? server.workingKey : server.managementKey
+              {
+                working: server.workingKey,
+                connector: connectorKey,
+                management: server.managementKey,
+              }[door.who]
             }`,
           },
         });
@@ -312,9 +318,9 @@ beforeAll(async () => {
   });
   expect(own.status, await own.clone().text()).toBe(201);
 
-  const registered = await working.registerConnector({ name: "page limits" });
-  expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
-  connector = registered.data.id;
+  const held = await connectorOn(server, "page limits");
+  connector = held.id;
+  connectorKey = held.key;
 }, 4 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {

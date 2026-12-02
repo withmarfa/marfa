@@ -12,6 +12,10 @@ import {
   trackView,
   trackWebhook,
 } from "../../utils/setup.js";
+import {
+  connectorFor,
+  type RegisteredConnector,
+} from "../../utils/registered-connector.js";
 import { createNote } from "../../generators/items.js";
 import {
   expectMatchesSchema,
@@ -37,6 +41,7 @@ const managementKey = process.env.MARFA_MANAGEMENT_KEY ?? "";
 let itemId: string;
 let toId: string;
 let webhookId: string;
+let connector: RegisteredConnector;
 let connectorId: string;
 let viewId: string;
 let blobHash: string;
@@ -77,9 +82,8 @@ beforeAll(async () => {
   expect(view.ok).toBe(true);
   viewId = view.data.item.id;
   trackView(ctx, viewId);
-  const connector = await client.registerConnector({ name: title });
-  expect(connector.ok).toBe(true);
-  connectorId = connector.data.id;
+  connector = await connectorFor(ctx, "envelope");
+  connectorId = connector.id;
   const blob = await uploadReferenced(
     client,
     ctx,
@@ -165,6 +169,7 @@ describe("one envelope for every list and search", () => {
     siblings?: string[];
     operator?: boolean;
     owner?: boolean;
+    connector?: boolean;
   }[] = [
     { template: "/items", path: () => `/items?source=${ctx.source}` },
     {
@@ -212,22 +217,26 @@ describe("one envelope for every list and search", () => {
       template: "/items/{id}/versions",
       path: () => `/items/${itemId}/versions`,
     },
-    { template: "/connectors", path: () => "/connectors" },
+    { template: "/connectors", path: () => "/connectors", connector: true },
     {
       template: "/connectors/{id}/runs",
       path: () => `/connectors/${connectorId}/runs`,
+      connector: true,
     },
     {
       template: "/connectors/{id}/endpoints",
       path: () => `/connectors/${connectorId}/endpoints`,
+      connector: true,
     },
     {
       template: "/connectors/{id}/deliveries",
       path: () => `/connectors/${connectorId}/deliveries`,
+      connector: true,
     },
     {
       template: "/connectors/{id}/agreements",
       path: () => `/connectors/${connectorId}/agreements`,
+      connector: true,
     },
     { template: "/housekeeping", path: () => "/housekeeping", operator: true },
     {
@@ -274,7 +283,13 @@ describe("one envelope for every list and search", () => {
     },
   ];
   const credentialOf = (door: (typeof doors)[number]) =>
-    door.owner ? LOCAL : door.operator ? managementKey : apiKey;
+    door.owner
+      ? LOCAL
+      : door.operator
+        ? managementKey
+        : door.connector
+          ? connector.key
+          : apiKey;
 
   it("names forty doors, every one the document publishes as a page", async () => {
     // The derived set holds the items to the document, so a door that starts

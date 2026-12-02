@@ -7,16 +7,14 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { archiveLines } from "../../utils/archive.js";
-import { attentionOf, ownerOf } from "../../utils/backups.js";
+import { attentionOf, ownerOf, textUnder } from "../../utils/backups.js";
 import {
   bootFreshServer,
   bootRefused,
@@ -76,25 +74,6 @@ async function config(server: FreshServer): Promise<Record<string, unknown>> {
   const answer = await clientsFor(server).operator.getConfig();
   expect(answer.status, JSON.stringify(answer.error)).toBe(200);
   return answer.data as Record<string, unknown>;
-}
-
-/** Every file under `root`, gunzipped where it is gzip, as text. */
-function filesUnder(root: string): string {
-  const texts: string[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) {
-        walk(path);
-        continue;
-      }
-      const bytes = readFileSync(path);
-      const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
-      texts.push((gzip ? gunzipSync(bytes) : bytes).toString("utf8"));
-    }
-  };
-  walk(root);
-  return texts.join("\n");
 }
 
 describe("a secret setting", () => {
@@ -182,7 +161,7 @@ describe("a secret setting", () => {
 
         const run = await ownerOf(server).runBackup();
         expect(run.status, JSON.stringify(run.error)).toBe(200);
-        const backup = filesUnder(folder);
+        const backup = textUnder(folder);
         expect(backup).toContain(`"heartbeat_url"`);
         for (const secret of secrets) expect(backup).not.toContain(secret);
 

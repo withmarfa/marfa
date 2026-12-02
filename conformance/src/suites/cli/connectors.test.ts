@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { cleanup, trackItem, trackKey } from "../../utils/setup.js";
+import { cleanup, trackItem } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
@@ -33,31 +34,15 @@ describe("connectors from the terminal", () => {
   it("registers, heartbeats, reports a run, and is removed by the operator", async () => {
     // A key of the connector's own, so the file's key is not the one
     // registered and the operator's refusal below is not a self-refusal.
-    const minted = await c.cli.json<{ id: string; key: string }>([
-      "keys",
-      "create",
-      "--label",
-      "connector",
-      "--source",
-      unique("cli-connector"),
-      "--type-permission",
-      "core.note=write",
-    ]);
-    trackKey(c.ctx, minted.id);
-    const connector = c.cli.as(minted.key);
-
     const name = unique("cli-connector");
-    const registered = await connector.json<Connector>([
-      "connectors",
-      "register",
-      "--name",
-      name,
-      "--description",
-      "reads a mailbox",
-    ]);
+    const made = await connectorFor(c.ctx, name, {
+      register: { name, description: "reads a mailbox" },
+    });
+    const connector = c.cli.as(made.key);
+    const registered = made.registration as unknown as Connector;
     expect(registered.name).toBe(name);
     expect(registered.description).toBe("reads a mailbox");
-    expect(registered.key_id).toBe(minted.id);
+    expect(registered.key_id).toBe(made.keyId);
     expect(registered.last_heartbeat_at).toBeNull();
     expect(registered.last_run).toBeNull();
     expect(registered.problems).toEqual({});
@@ -119,12 +104,7 @@ describe("connectors from the terminal", () => {
     ).toEqual({});
 
     // The same key registering again is the same connector, renamed.
-    const renamed = await connector.json<Connector>([
-      "connectors",
-      "register",
-      "--name",
-      `${name}-renamed`,
-    ]);
+    const renamed = await made.register({ name: `${name}-renamed` });
     expect(renamed.id).toBe(registered.id);
     expect(renamed.name).toBe(`${name}-renamed`);
 
@@ -225,24 +205,9 @@ describe("connectors from the terminal", () => {
   });
 
   it("makes an endpoint, reads what arrived at it a page at a time, marks it handled, and retires it", async () => {
-    const minted = await c.cli.json<{ id: string; key: string }>([
-      "keys",
-      "create",
-      "--label",
-      "inbound",
-      "--source",
-      unique("cli-inbound"),
-      "--type-permission",
-      "core.note=write",
-    ]);
-    trackKey(c.ctx, minted.id);
-    const connector = c.cli.as(minted.key);
-    const registered = await connector.json<Connector>([
-      "connectors",
-      "register",
-      "--name",
-      unique("cli-inbound"),
-    ]);
+    const own = await connectorFor(c.ctx, unique("cli-inbound"));
+    const connector = c.cli.as(own.key);
+    const registered = { id: own.id };
 
     const made = await connector.json<{
       id: string;
@@ -366,24 +331,11 @@ describe("connectors from the terminal", () => {
   });
 
   it("holds its registration, keeps its state and agreements, and the operator clears them", async () => {
-    const minted = await c.cli.json<{ id: string; key: string }>([
-      "keys",
-      "create",
-      "--label",
-      "keeper",
-      "--source",
-      unique("cli-keeper"),
-      "--type-permission",
-      "core.note=write",
-    ]);
-    trackKey(c.ctx, minted.id);
-    const connector = c.cli.as(minted.key);
-    const registered = await connector.json<Connector>([
-      "connectors",
-      "register",
-      "--name",
-      unique("cli-keeper"),
-    ]);
+    const own = await connectorFor(c.ctx, unique("cli-keeper"), {
+      keyChanges: { type_permissions: { "core.note": "write" } },
+    });
+    const connector = c.cli.as(own.key);
+    const registered = { id: own.id };
 
     const held = await connector.json<{ expires_at: string }>([
       "connectors",

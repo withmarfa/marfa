@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -32,17 +33,12 @@ afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 describe("housekeeping and what a connector keeps", () => {
   let server: FreshServer;
-  let minter: MarfaClient;
   let clock: ReturnType<typeof movedClock>;
 
   beforeAll(async () => {
     server = await bootFreshServer("housekeeping-connector-data", {
       ...DISK_ONLY,
       ...QUIET_SCHEDULE,
-    });
-    minter = new MarfaClient({
-      baseUrl: server.apiUrl,
-      apiKey: server.workingKey,
     });
     clock = movedClock(server);
     await quiet(server, ["trash-purge", "credential-cleanup"]);
@@ -57,48 +53,30 @@ describe("housekeeping and what a connector keeps", () => {
     return created.data.item.id;
   }
 
-  /** A key of the source, as a connector holds it. */
-  async function mint(
-    source: string,
-  ): Promise<{ client: MarfaClient; keyId: string }> {
-    const minted = await minter.createKey({
-      label: `${source}-${randomUUID()}`,
-      source,
-      default_tier: "library",
-      type_permissions: { "core.note": "write" },
-    });
-    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-    return {
-      client: new MarfaClient({
-        baseUrl: server.apiUrl,
-        apiKey: minted.data.key,
-      }),
-      keyId: minted.data.id,
-    };
-  }
-
-  /** The key's registration of the source, with the hold taken. */
+  /** The connector's registration, with the hold taken. */
   async function register(
-    held: { client: MarfaClient; keyId: string },
-    source: string,
     process: string,
   ): Promise<{ client: MarfaClient; id: string; keyId: string }> {
-    const registered = await held.client.registerConnector({ name: source });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const taken = await held.client.takeConnectorHold(
-      registered.data.id,
+    const connector = await connectorOn(server, "connector-data", {
+      keyChanges: { type_permissions: { "core.note": "write" } },
+    });
+    const taken = await connector.client.takeConnectorHold(
+      connector.id,
       process,
     );
     expect(taken.status).toBe(200);
-    return { ...held, id: registered.data.id };
+    return {
+      client: connector.client,
+      id: connector.id,
+      keyId: connector.keyId,
+    };
   }
 
   it(
     "keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item",
     async () => {
-      const source = `connector-data-${randomUUID()}`;
       const process = randomUUID();
-      const first = await register(await mint(source), source, process);
+      const first = await register(process);
       const kept = await note(first.client, "kept");
       const binned = await note(first.client, "binned");
       const state = { cursor: "page-17", seen: [1, 2, 3] };

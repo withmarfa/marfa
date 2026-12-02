@@ -8,6 +8,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import { send as sendRaw } from "../../utils/inbound-sender.js";
 import { publishedOperations } from "../../utils/openapi.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import { connectorFor } from "../../utils/registered-connector.js";
 
 /**
  * A request names the contract it was built for in `X-Marfa-Contract`, and a
@@ -144,10 +145,8 @@ describe("a request that names a contract", () => {
     }
 
     // A sender and an app's token request are built for no contract.
-    const endpoint = await client.createInboundEndpoint(
-      (await client.registerConnector({ name: `${ctx.runId} no contract` }))
-        .data.id,
-    );
+    const sender = await connectorFor(ctx, "no-contract");
+    const endpoint = await sender.client.createInboundEndpoint(sender.id);
     expect(endpoint.status).toBe(201);
     expect(
       (await sendRaw(apiUrl, endpoint.data.path, "hello")).status,
@@ -371,10 +370,8 @@ describe("a request that names a contract", () => {
       await res.body?.cancel();
     }
 
-    const endpoint = await client.createInboundEndpoint(
-      (await client.registerConnector({ name: `${ctx.runId} contract door` }))
-        .data.id,
-    );
+    const sender = await connectorFor(ctx, "contract-door");
+    const endpoint = await sender.client.createInboundEndpoint(sender.id);
     expect(endpoint.status).toBe(201);
     const sent = await sendRaw(apiUrl, endpoint.data.path, "hello", [
       HEADER,

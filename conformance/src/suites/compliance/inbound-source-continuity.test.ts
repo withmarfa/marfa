@@ -7,6 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { idOf, openCounted, send } from "../../utils/inbound-sender.js";
+import { connectorKeys } from "../../utils/registered-connector.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 
 let server: FreshServer;
@@ -17,6 +18,7 @@ beforeAll(async () => {
     MARFA_RATE_LIMIT_ENABLED: "false",
   });
   clock = movedClock(server);
+  connectorKey = connectorKeys(server, "continuity");
 }, FRESH_SERVER_TIMEOUT_MS);
 afterAll(async () => {
   await server?.stop();
@@ -40,14 +42,14 @@ function call(
 /** A key that expires an hour from now on the server's clock, or never. */
 const inAnHour = (): string => new Date(clock.now() + HOUR_MS).toISOString();
 
+let connectorKey: ReturnType<typeof connectorKeys>;
+
+/** The key a connector host mints for the source's plugin, expiring at `expiresAt` when named. */
 async function mint(source: string, expiresAt?: string) {
-  const response = await call("/keys", "POST", {
-    label: source,
+  return connectorKey(
     source,
-    ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
-  });
-  expect(response.status).toBe(201);
-  return (await response.json()) as { id: string; key: string };
+    expiresAt === undefined ? {} : { expires_at: expiresAt },
+  );
 }
 async function register(key: string) {
   const response = await call(
@@ -385,7 +387,7 @@ describe("source-owned inbound continuity", () => {
     expect((await send(server.apiUrl, endpoint.path, "expired")).status).toBe(
       404,
     );
-    // Minting the replacement retires the expired source holder publicly.
+    // The host's next mint retires the expired holder publicly.
     const next = await mint(source);
     expect(
       (await call("/keys/current", "GET", undefined, oldKey.key)).status,
@@ -395,11 +397,7 @@ describe("source-owned inbound continuity", () => {
       resource_id: oldKey.id,
     });
     expect(revocations.ok, JSON.stringify(revocations.error)).toBe(true);
-    expect(
-      revocations.data.data.filter(
-        (entry) => entry.details.reason === "expired",
-      ),
-    ).toHaveLength(1);
+    expect(revocations.data.data).toHaveLength(1);
     expect(
       (await send(server.apiUrl, endpoint.path, "unregistered")).status,
     ).toBe(404);

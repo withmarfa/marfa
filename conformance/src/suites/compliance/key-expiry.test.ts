@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -6,6 +7,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 
 /**
@@ -238,26 +240,36 @@ describe("a key past its expires_at", () => {
   });
 
   it("leaves a source a connector holds to keys.manage, and a source never used to keys.mint", async () => {
-    const register = async (source: string, expiresAt?: string) => {
-      const minted = await mover.createKey({
-        label: source,
+    // A connector that kept state under its source, whose plugin is then removed.
+    const keepState = async (source: string, expiresAt?: string) => {
+      const connector = await connectorOn(
+        { apiUrl: moving.apiUrl, controlSocket: moving.controlSocket },
         source,
-        permissions: [],
-        ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
-      });
-      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-      const connector = new MarfaClient({
-        baseUrl: moving.apiUrl,
-        apiKey: minted.data.key,
-      });
-      const registered = await connector.registerConnector({ name: source });
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-      return minted.data.id;
+        {
+          source,
+          ...(expiresAt === undefined
+            ? {}
+            : { keyChanges: { expires_at: expiresAt } }),
+        },
+      );
+      const process = randomUUID();
+      const hold = await connector.client.takeConnectorHold(
+        connector.id,
+        process,
+      );
+      expect(hold.status, JSON.stringify(hold.error)).toBe(200);
+      const written = await connector.client.replaceConnectorState(
+        connector.id,
+        { process, state: { cursor: "kept" } },
+      );
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return connector;
     };
     const lapsed = unique("held-lapsed");
     const ended = unique("held-revoked");
-    await register(lapsed, inAnHour());
-    expect((await mover.revokeKey(await register(ended))).status).toBe(200);
+    const lapsing = await keepState(lapsed, inAnHour());
+    const revoking = await keepState(ended);
+    expect((await mover.revokeKey(revoking.keyId)).status).toBe(200);
     const name = unique("mint-only");
     const minted = await mover.createKey({
       label: name,
@@ -270,6 +282,9 @@ describe("a key past its expires_at", () => {
       apiKey: minted.data.key,
     });
     await clock.advance(2 * HOUR_MS);
+    // Its plugin removed, a source holds only what its connector kept.
+    await lapsing.remove();
+    await revoking.remove();
     const named = (client: MarfaClient, source: string) =>
       client.createKey({ label: `${source}-next`, source, permissions: [] });
 

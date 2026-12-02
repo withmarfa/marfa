@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+#[allow(dead_code)]
+mod hosted_key;
+
 const WRONG_PREFIX: &str =
     "marfa_k2_0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -530,7 +533,8 @@ async fn one_allowance_counts_a_credential_across_every_operation() {
 #[tokio::test]
 async fn a_held_source_needs_keys_manage() {
     let instance = Instance::start(&[]).await;
-    let (connector, token) = instance.key(bare("feed")).await;
+    let hosted = hosted_key::mint(&instance.public, &instance.control, "feed", json!({})).await;
+    let token = hosted.key;
     let registered = instance
         .call(
             &token,
@@ -545,9 +549,28 @@ async fn a_held_source_needs_keys_manage() {
         "{}",
         registered.body
     );
-    let path = format!("/keys/{connector}");
-    let revoked = instance.local(Method::DELETE, &path, None).await;
-    assert!(revoked.status.is_success(), "{}", revoked.body);
+    let id = registered.body["id"].as_str().unwrap();
+    let held = instance
+        .call(
+            &token,
+            Method::POST,
+            &format!("/connectors/{id}/hold"),
+            Some(json!({ "process": "worker" })),
+        )
+        .await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.body);
+    let kept = instance
+        .call(
+            &token,
+            Method::PUT,
+            &format!("/connectors/{id}/state"),
+            Some(json!({ "process": "worker", "state": { "cursor": 1 } })),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let path = format!("/plugins/{}", hosted.plugin);
+    let removed = instance.local(Method::DELETE, &path, None).await;
+    assert!(removed.status.is_success(), "{}", removed.body);
 
     let (_, minter) = instance.key(narrow_minter("minter")).await;
     let refused = instance
