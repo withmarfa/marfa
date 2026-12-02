@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
+use marfa_rules::number;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -548,7 +549,7 @@ fn behind(held: (&Value, &Value, &str), server: Option<(&Value, &Value, &str)>) 
     };
     let (held_values, held_withheld, held_at) = held;
     if at == held_at {
-        return values != held_values || withheld != held_withheld;
+        return !number::same_value(values, held_values) || withheld != held_withheld;
     }
     !matches!(
         (marfa_rules::time::read(at), marfa_rules::time::read(held_at)),
@@ -618,7 +619,9 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             let server_at = server_at.as_deref().filter(|_| server.is_some());
             let lost = match server_at {
                 _ if !restored => server_at.is_none_or(|server_at| earlier(server_at, &at)),
-                Some(_) if in_flight => values != server_values || withheld != server_withheld,
+                Some(_) if in_flight => {
+                    !number::same_value(&values, &server_values) || withheld != server_withheld
+                }
                 server_at => behind(
                     (&values, &withheld, at.as_str()),
                     server_at.map(|at| (&server_values, &server_withheld, at)),
@@ -877,6 +880,56 @@ mod tests {
                 Some(noted(1)),
                 "{label}"
             );
+        }
+    }
+
+    #[test]
+    fn a_write_unanswered_over_a_number_the_server_holds_in_another_form_keeps_nothing() {
+        for (label, extra, server, expected) in [
+            ("1.0 over 1", json!(1.0), json!(1), 0),
+            ("1e0 over 1.0", json!(1e0), json!(1.0), 0),
+            ("another value", json!(2.0), json!(1), 1),
+        ] {
+            let conn = copy();
+            row(&conn, R, 1, TEN);
+            conn.execute(
+                "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+                 VALUES (1, 'w', 'write_rows', 'item', 'steps', 'w', '{}', 1, 'at')",
+                [],
+            )
+            .unwrap();
+            let op = row_writes::Op::Patch {
+                id: R.into(),
+                values: json!({ "extra": extra }).as_object().cloned().unwrap(),
+            };
+            row_writes::record_laid(&conn, "w", 1, "item", "steps", &[op], "at").unwrap();
+            hold_copy(&conn).unwrap();
+            conn.execute("DELETE FROM table_rows", []).unwrap();
+            let held = json!({ "count": 1, "extra": server });
+            server_row(&conn, R, held, LATER);
+            keep_lost(&conn, "item", "steps").unwrap();
+            assert_eq!(kept(&conn).len(), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_copy_written_with_a_number_spelled_another_way_is_still_compared_by_value() {
+        for (label, server, expected) in [
+            ("the same value", json!({ "count": 1, "extra": 1 }), 0),
+            ("another value", json!({ "count": 1, "extra": 2 }), 1),
+        ] {
+            let conn = copy();
+            row(&conn, R, 1, TEN);
+            hold_copy(&conn).unwrap();
+            conn.execute(
+                "UPDATE held_rows SET body = '{\"count\":1.0,\"extra\":1.0}', updated_at = ?1",
+                [LATER],
+            )
+            .unwrap();
+            conn.execute("DELETE FROM table_rows", []).unwrap();
+            server_row(&conn, R, server, LATER);
+            keep_lost(&conn, "item", "steps").unwrap();
+            assert_eq!(kept(&conn).len(), expected, "{label}");
         }
     }
 

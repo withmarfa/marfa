@@ -332,13 +332,13 @@ fn enqueue(
             tag: None,
             blob: None,
             base_version: None,
-            payload: &payload.to_string(),
+            payload: &number::json(payload),
             depends_on: &depends_on,
         },
     )?;
     conn.execute_cached(
         "UPDATE queue SET row_table = ?2, follows = ?3, read = ?4 WHERE id = ?1",
-        params![queued.id, table, follows, read.map(Value::to_string)],
+        params![queued.id, table, follows, read.map(number::json)],
     )?;
     store::queued_write(conn, &queued.id)?
         .ok_or_else(|| CoreError::Store("the queued write vanished".into()))
@@ -441,7 +441,7 @@ pub(crate) fn record_laid(
             item,
             table,
             id,
-            Value::Array(on_row).to_string(),
+            number::json(&Value::Array(on_row)),
             at
         ])?;
     }
@@ -507,29 +507,21 @@ fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
     let mut row = row;
     for op in ops.iter().filter(|op| op.id() == id) {
         row = match (op, row) {
-            (Op::Put { values, .. }, before) => {
-                let mut values: Map<String, Value> = values
+            (Op::Put { values, .. }, before) => Some(Held {
+                values: values
                     .iter()
                     .filter(|(_, value)| !value.is_null())
                     .map(|(column, value)| (column.clone(), value.clone()))
-                    .collect();
-                if let Some(before) = &before {
-                    number::keep_forms(&mut values, &before.values);
-                }
-                Some(Held {
-                    values,
-                    withheld: before.map(|before| before.withheld).unwrap_or_default(),
-                    updated_at: at.to_string(),
-                })
-            }
+                    .collect(),
+                withheld: before.map(|before| before.withheld).unwrap_or_default(),
+                updated_at: at.to_string(),
+            }),
             (Op::Patch { values, .. }, Some(mut before)) => {
-                let mut sent = values.clone();
-                number::keep_forms(&mut sent, &before.values);
-                for (column, value) in sent {
+                for (column, value) in values {
                     if value.is_null() {
-                        before.values.remove(&column);
+                        before.values.remove(column);
                     } else {
-                        before.values.insert(column, value);
+                        before.values.insert(column.clone(), value.clone());
                     }
                 }
                 before.updated_at = at.to_string();
@@ -562,7 +554,7 @@ type Stored = (Option<String>, Option<String>, Option<String>);
 fn stored(row: Option<&Held>) -> Result<Stored> {
     Ok(match row {
         Some(row) => (
-            Some(Value::Object(row.values.clone()).to_string()),
+            Some(number::object(&row.values)),
             (!row.withheld.is_empty())
                 .then(|| serde_json::to_string(&row.withheld))
                 .transpose()?,
@@ -838,7 +830,7 @@ pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Re
                 tag: None,
                 blob: None,
                 base_version: None,
-                payload: &payload.to_string(),
+                payload: &number::json(&payload),
                 depends_on: &depends_on,
             },
         )?;
@@ -1237,7 +1229,7 @@ pub(crate) fn unjudge(conn: &Connection, item: &str, table: &str, row: Option<&s
                     continue;
                 }
                 let left = !rows.is_empty();
-                left.then(|| read.to_string())
+                left.then(|| number::json(&read))
             }
         };
         conn.execute_cached(
