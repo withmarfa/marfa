@@ -16,9 +16,9 @@
 #   MARFA_INSTALL_DIR    where the programs go; ~/.local/bin when not set
 #   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot
 #                        be checked; otherwise a machine with neither a
-#                        signed-in GitHub CLI (`gh`, 2.51 or later) nor a recent
-#                        `cosign` with `jq`
-#                        installs on the checksum alone, and says so
+#                        signed-in GitHub CLI (`gh`, 2.68 or later) nor a
+#                        recent `cosign` with `jq` installs on the checksum
+#                        alone, and says so
 #
 # MARFA_DOWNLOAD_BASE replaces the release address, for the script's own tests.
 # MARFA_SKIP_PROOF=1 skips the proof of origin, and only together with
@@ -161,7 +161,7 @@ fetch_proofs() {
   case "$status" in
     200) ;;
     403 | 429) refuse_proof "GitHub answered $status, which it does when this address has asked it too often. Try again later, or sign in with the GitHub CLI (gh auth login), which Marfa's install script then uses." ;;
-    404) refuse_proof "GitHub has no proof that Marfa's release workflow made release $version. Releases before 0.0.72 have none." ;;
+    404) refuse_proof "GitHub has no proof that Marfa's release workflow made release $version's checksum file: the file was changed, or the release is older than 0.0.73, which has none." ;;
     *) refuse_proof "GitHub answered $status when asked for the proof of who made release $version." ;;
   esac
   jq -c '.attestations[].bundle' "$work/attestations.json" >"$work/bundles.jsonl" 2>"$work/proof.log" ||
@@ -213,7 +213,7 @@ else
         refuse_proof "GitHub's proof that Marfa's release workflow made release $version did not hold: $(tail -n 3 "$work/proof.log" | tr '\n' ' ')"
       ;;
     *)
-      none="this machine has neither the GitHub CLI (2.51 or later, signed in) nor a recent cosign with jq"
+      none="this machine has neither the GitHub CLI (2.68 or later, signed in) nor a recent cosign with jq"
       if [ "${MARFA_REQUIRE_PROOF:-}" = 1 ]; then
         refuse_proof "who made release $version could not be checked, because $none, and MARFA_REQUIRE_PROOF is set."
       fi
