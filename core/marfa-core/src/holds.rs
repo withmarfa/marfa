@@ -284,8 +284,15 @@ impl Core {
         tables::rows(self, item, table, asked)
     }
 
-    pub fn table_row(&self, item: &str, table: &str, row: &str) -> Result<Value> {
-        tables::row(self, item, table, row)
+    /// One row, from the copy when held whole; `columns` names the only columns its `values` and `withheld` hold.
+    pub fn table_row(
+        &self,
+        item: &str,
+        table: &str,
+        row: &str,
+        columns: Option<&[String]>,
+    ) -> Result<Value> {
+        tables::row(self, item, table, row, columns)
     }
 
     pub fn table_totals(&self, item: &str, table: &str, filter: Option<&str>) -> Result<Value> {

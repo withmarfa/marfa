@@ -75,7 +75,7 @@ fn read_a_table(core: &Core, door: usize) -> crate::Result<()> {
         0 => core
             .table_rows(ITEM, "lines", &RowsAsked::default())
             .map(|_| ()),
-        1 => core.table_row(ITEM, "lines", "r1").map(|_| ()),
+        1 => core.table_row(ITEM, "lines", "r1", None).map(|_| ()),
         2 => core.table_totals(ITEM, "lines", None).map(|_| ()),
         _ => {
             let catalog = crate::catalog::load(&core.conn().unwrap()).unwrap();
