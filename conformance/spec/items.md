@@ -2134,6 +2134,14 @@ If a `POST /items/bulk` entry under `mode: upsert` names a `version` that the it
 
 **Tests:** `sync/idempotency.test.ts › a bulk entry naming a stale version is refused, and rolls the page back or not as atomic says`, `compliance/bulk.test.ts › takes properties_mode on an entry as PATCH takes it, stale versions included`, `compliance/version-order.test.ts › merges an entry that collides on nothing, and refuses one that collides as errored with its code and message`, `› rolls the whole batch back under atomic true when one entry collides`.
 
+### `items/bulk-version-missing`
+
+If a `POST /items/bulk` entry names a `version` other than 0, and neither its `id` nor its natural key resolves an item, in the bin or out of it, then the server MUST refuse the entry `item_not_found`, under `mode: upsert` and under `mode: create_only`.
+
+**Reason:** a version names an item the writer read, so an entry that names one for an item that is gone, a purged one included, is never a create. A version of 0 is the claim that there is no item (`versions/bulk-claim-none`), and an item in the bin answers `skipped` with the reason `trashed`. Under `atomic: true` the page is refused `bulk_atomic_rollback` with status 404.
+
+**Tests:** `compliance/bulk.test.ts › refuses an entry naming a version for an item no id or natural key resolves, item_not_found, and creates nothing`, `sync/idempotency.test.ts › takes a bulk entry's version of zero as the claim that there is no item, in both modes`.
+
 ### `items/bulk-source-id-move`
 
 If a `POST /items/bulk` entry resolves an item by its `id` and names another `source_id` for an item under a source the key does not write under, then the server MUST refuse the entry `forbidden` with `details.source`.

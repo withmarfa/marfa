@@ -988,15 +988,11 @@ describe("a create that resolves an existing item", () => {
       expect(read.data.item.version, mode).toBe(1);
     }
 
-    // Zero is no more than one of the versions a create may name where no
-    // item resolves: the item it makes is at 1 whatever it was handed.
+    // Any other version claims an item that is not there, so nothing is made.
     const handed = `bulk-handed-${randomUUID()}`;
     const five = await client.bulkItems([entry(handed, "handed five", 5)]);
-    expect(five.status).toBe(200);
-    expect(five.data.results[0]?.outcome).toBe("created");
-    trackItem(ctx, five.data.results[0]?.id ?? "");
-    const fiveRead = await client.getItem(five.data.results[0]?.id ?? "");
-    expect(fiveRead.data.item.version).toBe(1);
+    expect(five.status).toBe(404);
+    expect(five.error?.error.details?.code).toBe("item_not_found");
 
     // A key that names a live item is a version no snapshot covers.
     const held = `bulk-zero-held-${randomUUID()}`;

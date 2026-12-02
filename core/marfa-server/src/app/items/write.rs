@@ -2349,6 +2349,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn new_entry(&self, put: Put, source: &str) -> Result<Entered> {
+        if put.version.is_some_and(|version| version != 0) {
+            return Err(Refusal::new(
+                Code::ItemNotFound,
+                "No item holds this id or natural key, so there is nothing at the version named. \
+                 Name version 0, or none, to create it.",
+            ));
+        }
         refuse_uncreatable(&put)?;
         Ok(Entered::Created(self.created(put, source)?.id))
     }
