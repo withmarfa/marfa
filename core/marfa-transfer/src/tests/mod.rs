@@ -2,12 +2,12 @@ mod export;
 mod import;
 mod reading;
 mod run;
-mod server;
 mod workbook;
 
 use serde_json::{Map, Value, json};
 
 use crate::read::{Format, ReadOptions, read};
+use crate::stand_in as server;
 use crate::{Import, Machine, Options, Preview, Refusal, Sheet, Target};
 use server::{Counter, Server, drive};
 

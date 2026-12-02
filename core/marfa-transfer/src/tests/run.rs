@@ -1309,3 +1309,90 @@ fn a_number_spelt_another_way_after_the_read_is_not_a_change() {
     );
     assert_eq!(price_of(&server, "Rioja"), json!(5));
 }
+
+#[test]
+fn a_wait_the_server_asks_for_up_to_five_minutes_is_waited_and_the_batch_sent_again() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::Wait(429, 300));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert!(report.complete(), "{report:?}");
+    assert_eq!(price_of(&server, "Rioja"), json!(5));
+    let waits: Vec<u64> = server
+        .requests
+        .iter()
+        .map(|request| request.delay_secs)
+        .collect();
+    assert_eq!(waits, [0, 0, 300]);
+}
+
+#[test]
+fn a_wait_past_five_minutes_stops_the_import_and_says_the_server_asked_for_it() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::Wait(429, 301));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.contains("301 s") && stopped.contains("5 minutes"),
+        "{stopped}"
+    );
+    assert!(!stopped.contains("kept asking"), "{stopped}");
+    assert_eq!(
+        server.requests.len(),
+        2,
+        "nothing was sent after the answer"
+    );
+    assert_eq!(price_of(&server, "Rioja"), json!(2));
+    assert_eq!((report.updated, report.not_attempted), (0, 1), "{report:?}");
+    assert!(report.failed.is_empty() && report.unsettled.is_empty());
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_wait_past_five_minutes_while_reading_stops_before_anything_is_written() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(1, Fault::Wait(503, 900));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(stopped.contains("900 s"), "{stopped}");
+    assert_eq!(server.requests.len(), 1);
+    assert!(server.posts().is_empty());
+}
+
+#[test]
+fn a_wait_past_five_minutes_when_the_table_is_made_says_it_was_not_made() {
+    let mut server = Server::new();
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    drive(&mut machine, &mut server);
+    server
+        .faults
+        .insert(server.requests.len() + 1, Fault::Wait(429, 600));
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.contains("600 s") && stopped.contains("not made"),
+        "{stopped}"
+    );
+    assert!(report.table.is_none());
+    assert!(server.items.is_empty());
+}

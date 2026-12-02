@@ -9,6 +9,8 @@ mod import;
 pub mod read;
 mod run;
 mod sheet;
+#[cfg(any(test, feature = "testing"))]
+pub mod stand_in;
 mod target;
 
 pub use convert::Formats;

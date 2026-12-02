@@ -50,29 +50,65 @@ pub fn call_of(request: &Request) -> Call {
     call
 }
 
-/// The answer to a request, or the error that ends the run. A connection
-/// that fails is an answer that did not come: the machine decides what that
-/// means for the records the request carried.
-fn answer(remote: &Remote, request: &Request) -> Result<Answer, CliError> {
+/// What came of a request.
+enum Got {
+    Answer(Answer),
+    /// Marfa refused the key: the machine is told what was said, and the run
+    /// ends with the error, since no request after it fares differently.
+    Refusal(Answer, CliError),
+    /// The run ends with this error, and no answer is known.
+    Failed(CliError),
+}
+
+/// What a request the machine named got. A connection that fails is an
+/// answer that did not come: the machine decides what that means for the
+/// records the request carried.
+fn answer(remote: &Remote, request: &Request) -> Got {
     match remote.answered(&call_of(request)) {
-        Ok((status, body, retry_after)) => Ok(Answer::Reply {
+        Ok((status, body, retry_after)) => Got::Answer(Answer::Reply {
             status,
             body,
             retry_after,
         }),
         Err(CliError::Core(CoreError::Network(_) | CoreError::ConnectionRefused { .. })) => {
-            Ok(Answer::Lost)
+            Got::Answer(Answer::Lost)
         }
         Err(CliError::Core(CoreError::Unnamed {
             status,
             retry_after_seconds,
             ..
-        })) => Ok(Answer::Reply {
+        })) => Got::Answer(Answer::Reply {
             status,
             body: Value::Null,
             retry_after: retry_after_seconds,
         }),
-        Err(error) => Err(error),
+        Err(
+            error @ CliError::Refused {
+                status: status @ (401 | 403),
+                ..
+            },
+        ) => {
+            let CliError::Refused {
+                code,
+                message,
+                details,
+                retry_after_seconds,
+                ..
+            } = &error
+            else {
+                unreachable!()
+            };
+            let body = serde_json::json!({
+                "error": { "code": code, "message": message, "details": details },
+            });
+            let reply = Answer::Reply {
+                status,
+                body,
+                retry_after: *retry_after_seconds,
+            };
+            Got::Refusal(reply, error)
+        }
+        Err(error) => Got::Failed(error),
     }
 }
 
@@ -122,8 +158,17 @@ pub fn run(
             return Ended::Stopped(Box::new(machine.interrupt(STOPPED.into())));
         }
         let answered = match answer(remote, &request) {
-            Ok(answered) => answered,
-            Err(error) => {
+            Got::Answer(answered) => answered,
+            Got::Refusal(reply, error) => {
+                // What the key was refused is recorded as refused, and the
+                // batches after it are never sent.
+                let report = match machine.feed(reply) {
+                    Step::Done(report) => *report,
+                    Step::Send(_) => machine.interrupt(format!("The import ended early: {error}")),
+                };
+                return Ended::Failed(Box::new(report), error);
+            }
+            Got::Failed(error) => {
                 // A write that was sent has an outcome the machine settles
                 // by reading, which this run will not do: it ends the run
                 // with that write's records unsettled.

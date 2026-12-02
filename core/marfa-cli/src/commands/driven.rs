@@ -1004,3 +1004,133 @@ fn every_command_for_a_paged_operation_takes_the_same_paging_options() {
         "only {checked} paged operations were checked"
     );
 }
+
+/// What an import and an export send, as they send it: the transfer machine's
+/// requests are written by hand in another crate, so the walk's one request per
+/// command does not reach them.
+#[test]
+fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
+    use super::transfer::standing::{Stand, TABLE, TABLE_ITEM};
+    use marfa_transfer::stand_in::Row;
+
+    let stand = Stand::start();
+    let existing = serde_json::json!({ "name": "Alba", "vintage": 2018 });
+    stand.with_server(|server| {
+        server.rows.insert(
+            format!("{TABLE_ITEM}/{TABLE}"),
+            vec![Row {
+                id: "01900000-0000-7000-8000-000000000001".into(),
+                values: existing.as_object().unwrap().clone(),
+            }],
+        );
+    });
+    let (dir, _) = fixture("transfer");
+    let path = |name: &str| dir.join(name).display().to_string();
+    let say = |words: &[&str]| {
+        let mut line = vec![
+            "marfa",
+            "--json",
+            "--url",
+            &stand.url,
+            "--key",
+            "marfa_k1_x",
+        ];
+        line.extend_from_slice(words);
+        let cli = crate::Cli::try_parse_from(line).unwrap();
+        let result = crate::run(cli);
+        assert!(result.is_ok(), "{words:?}: {:?}", result.err());
+    };
+    std::fs::write(path("wines.csv"), "name,vintage\nAlba,2019\nBruno,2020\n").unwrap();
+    say(&[
+        "rows",
+        "import",
+        TABLE_ITEM,
+        TABLE,
+        &path("wines.csv"),
+        "--match-key",
+        "name",
+        "--yes",
+    ]);
+    std::fs::write(
+        path("books.csv"),
+        "isbn,title,year,tags\n111,Dune,1965,\"fiction,classic\"\n222,Emma,1815,fiction\n",
+    )
+    .unwrap();
+    let books = [
+        "items",
+        "import",
+        "--type",
+        "book",
+        "--as",
+        "shelf",
+        "--match-key",
+        "isbn",
+    ];
+    say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
+    std::fs::write(path("books.csv"), "isbn,title,year,tags\n111,Dune,1966,fiction\n222,Emma,1815,fiction\n333,Persuasion,1817,\n").unwrap();
+    say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
+    say(&[
+        "items",
+        "export",
+        "--view",
+        "01900000-0000-7000-8000-0000000000aa",
+        "--output",
+        &path("view.csv"),
+    ]);
+    say(&[
+        "items",
+        "export",
+        "--type",
+        "book",
+        "--filter",
+        "year > 1800",
+        "--output",
+        &path("type.csv"),
+    ]);
+    say(&[
+        "rows",
+        "export",
+        TABLE_ITEM,
+        TABLE,
+        "--output",
+        &path("rows.csv"),
+    ]);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let asked = stand.take();
+    let document = Document::read();
+    let wrong: Vec<String> = asked
+        .iter()
+        .filter_map(|request| {
+            document
+                .held(request, true)
+                .err()
+                .map(|error| format!("{} {}: {error}", request.method(), request.path()))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The witness: each name the import writes is sent, and renaming it in
+    // the document fails the request that carries it.
+    let sent = |name: &str| -> Vec<&Received> {
+        asked
+            .iter()
+            .filter(|request| request.body.contains(&format!("\"{name}\"")))
+            .collect()
+    };
+    let text = serde_json::to_string(&document.0).unwrap();
+    for name in ["expect", "read_tags", "version"] {
+        let carriers = sent(name);
+        assert!(!carriers.is_empty(), "no request carried `{name}`");
+        let renamed = Document(
+            serde_json::from_str(&text.replace(&format!("\"{name}\""), &format!("\"{name}_x\"")))
+                .unwrap(),
+        );
+        assert!(
+            carriers
+                .iter()
+                .all(|request| renamed.held(request, true).is_err()),
+            "renaming `{name}` in the document did not fail the request that sends it"
+        );
+    }
+}

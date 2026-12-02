@@ -6,6 +6,8 @@ mod args;
 mod drive;
 mod export;
 mod show;
+#[cfg(test)]
+pub(crate) mod standing;
 mod target;
 #[cfg(test)]
 mod tests;

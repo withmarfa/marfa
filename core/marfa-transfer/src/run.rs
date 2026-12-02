@@ -17,6 +17,8 @@ pub const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
 pub const MAX_ITEM_PAGE: usize = 5000;
 pub const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_TRIES: u8 = 4;
+/// The longest the import waits because Marfa asked it to, in seconds.
+const MAX_WAIT_SECS: u64 = 300;
 const MAX_SETTLES: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,6 +422,8 @@ enum Verdict {
     Ok(Value),
     /// Nothing was done; send it again after this many seconds.
     Again(u64),
+    /// Nothing was done, and Marfa asked for a wait longer than the import's most.
+    Later(u64),
     /// It may or may not have been done.
     Unknown,
     Refused {
@@ -445,10 +449,14 @@ fn verdict(answer: Answer, tries: u8) -> Verdict {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let wait = retry_after.unwrap_or(1 << tries.min(5));
+    let again = || match retry_after {
+        Some(asked) if asked > MAX_WAIT_SECS => Verdict::Later(asked),
+        _ => Verdict::Again(wait),
+    };
     match status {
         200 | 201 => Verdict::Ok(body),
-        408 | 429 | 503 => Verdict::Again(wait),
-        409 if code == "idempotency_key_in_flight" => Verdict::Again(wait),
+        408 | 429 | 503 => again(),
+        409 if code == "idempotency_key_in_flight" => again(),
         500..=599 => Verdict::Unknown,
         _ => Verdict::Refused {
             status,
@@ -463,6 +471,13 @@ fn verdict(answer: Answer, tries: u8) -> Verdict {
                 .unwrap_or(Value::Null),
         },
     }
+}
+
+fn too_long(asked: u64) -> String {
+    format!(
+        "Marfa asked the import to wait {asked} s before it sends again, which is more than the {} minutes the import waits, so it stopped.",
+        MAX_WAIT_SECS / 60
+    )
 }
 
 pub struct Machine {
@@ -617,6 +632,9 @@ impl Machine {
             Verdict::Refused { message, .. } => {
                 self.stop(format!("The table could not be made: {message}"))
             }
+            Verdict::Later(asked) => {
+                self.stop(format!("{} The table was not made.", too_long(asked)))
+            }
             Verdict::Again(wait) if tries < MAX_TRIES => {
                 self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1 };
                 Step::Send(self.make_request(&id, &key, wait))
@@ -653,6 +671,10 @@ impl Machine {
                 self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries };
                 Step::Send(self.make_request(&id, &key, 0))
             }
+            Verdict::Later(asked) => self.stop(format!(
+                "{} The table with id {id} may or may not exist.",
+                too_long(asked)
+            )),
             Verdict::Again(wait) if tries < MAX_TRIES => {
                 self.pending = Pending::SettleMake { id: id.clone(), key, tries: tries + 1 };
                 let mut request = Request::get(format!("/items/{id}"), Vec::new());
@@ -694,6 +716,7 @@ impl Machine {
                 Err(message) => self.stop_reading(message, then),
             },
             Verdict::Refused { message, .. } => self.stop_reading(message, then),
+            Verdict::Later(asked) => self.stop_reading(too_long(asked), then),
             Verdict::Again(wait) if reader.tries < MAX_TRIES => self.read_again(reader, then, wait),
             Verdict::Unknown if reader.tries < MAX_TRIES => self.read_again(reader, then, 1),
             _ => self.stop_reading(
@@ -1020,6 +1043,10 @@ impl Machine {
             Verdict::Again(_) => {
                 self.stop("Marfa kept asking the import to wait, so it stopped. Nothing in the last batch was written.".into())
             }
+            Verdict::Later(asked) => self.stop(format!(
+                "{} Nothing in the last batch was written.",
+                too_long(asked)
+            )),
             Verdict::Unknown => self.begin_settle(batch),
             Verdict::Refused { status, code, message, details } => {
                 self.refused(batch, status, &code, message, &details)

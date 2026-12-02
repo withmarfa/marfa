@@ -65,6 +65,8 @@ pub enum Fault {
     /// The answer is lost and nothing was done.
     LoseBefore,
     Status(u16, &'static str),
+    /// The request is not handled, and the answer asks to wait this many seconds.
+    Wait(u16, u64),
     /// Someone else changes the server just before this request is handled.
     Meddle(fn(&mut Server)),
     /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
@@ -163,6 +165,13 @@ impl Server {
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
+            Some(Fault::Wait(status, seconds)) => {
+                return Answer::Reply {
+                    status,
+                    body: json!({ "error": { "code": "rate_limited", "message": "Wait." } }),
+                    retry_after: Some(seconds),
+                };
+            }
             Some(Fault::Meddle(change)) => change(self),
             Some(Fault::UnknownWritten) => self.unknown = Some(true),
             Some(Fault::UnknownNotWritten) => self.unknown = Some(false),

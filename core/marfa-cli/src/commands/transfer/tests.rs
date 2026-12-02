@@ -309,3 +309,78 @@ fn a_long_list_of_created_items_names_the_source_bound_to_their_type() {
         "{text}"
     );
 }
+
+mod driving {
+    use marfa_transfer::read::{Format, ReadOptions, read};
+    use marfa_transfer::{Import, Machine, Options, Target};
+    use serde_json::json;
+
+    use super::super::drive::{Ended, run};
+    use super::super::standing::{Stand, TABLE, TABLE_ITEM};
+    use crate::error::CliError;
+    use crate::remote::{Named, Remote};
+
+    fn remote(stand: &Stand) -> Remote {
+        Remote::resolve(&Named {
+            url: Some(stand.url.clone()),
+            key: Some("marfa_k1_example".into()),
+            profile: None,
+        })
+        .expect("the stand-in resolves")
+    }
+
+    fn machine(text: &str) -> Machine {
+        let sheet = read(text.as_bytes(), Format::Csv, &ReadOptions::default()).unwrap();
+        let columns = json!({
+            "name": { "type": "string", "label": "Name", "required": true },
+            "vintage": { "type": "integer", "label": "Vintage" },
+        });
+        let target = Target::Rows {
+            item: TABLE_ITEM.into(),
+            table: TABLE.into(),
+            columns: columns.as_object().unwrap().clone(),
+        };
+        let options = Options {
+            name: "cellar".into(),
+            key: Some("name".into()),
+            ..Options::default()
+        };
+        Machine::new(Import::new(sheet, target, options).unwrap(), false)
+    }
+
+    fn import(stand: &Stand, text: &str) -> Ended {
+        let remote = remote(stand);
+        let mut machine = machine(text);
+        let first = machine.start();
+        let Ended::Finished(_) = run(&mut machine, first, &remote, false, &mut |_| {}) else {
+            panic!("the preview did not finish");
+        };
+        let step = machine.confirm();
+        run(&mut machine, step, &remote, true, &mut |_| {})
+    }
+
+    #[test]
+    fn a_write_the_key_is_refused_is_recorded_as_refused_and_ends_the_run_with_the_error() {
+        for status in [401, 403] {
+            let stand = Stand::start();
+            stand.refuse_writes(status);
+            let Ended::Failed(report, error) =
+                import(&stand, "name,vintage\nAlba,2019\nBruno,2020\n")
+            else {
+                panic!("a {status} on a write did not end the run with an error");
+            };
+            assert!(
+                matches!(&error, CliError::Refused { status: found, .. } if *found == status),
+                "{error:?}"
+            );
+            // The server said no: nothing was saved, and nothing is left unknown.
+            assert_eq!(report.failed.len(), 2, "{status}: {:?}", report.failed);
+            assert!(
+                report.unsettled.is_empty(),
+                "{status}: {:?}",
+                report.unsettled
+            );
+            stand.with_server(|server| assert!(server.rows.is_empty()));
+        }
+    }
+}
