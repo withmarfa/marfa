@@ -612,11 +612,11 @@ If the server answers a refresh as `connectors/access-token-ended-answer` or `co
 
 ### `connectors/access-token-ended-refused-marked`
 
-If the provider refuses a refresh as `connectors/access-token-refused` says, and the key the registration was made under is revoked or its plugin removed before the provider answered, and the plugin's sign-in has not changed since the server sent the refresh, then the server MUST mark the sign-in as refused as `connectors/access-token-refused-status` says.
+If the provider refuses a refresh as `connectors/access-token-refused` says, and the key the registration was made under is revoked before the provider answered, and the plugin's sign-in has not changed since the server sent the refresh, then the server MUST mark the sign-in as refused as `connectors/access-token-refused-status` says.
 
 **Reason:** the refusal is a fact about the sign-in, whoever asked, and the owner must learn of it.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused`, `› answers 401 to a refresh the provider refused after its plugin was removed, and marks and audits nothing`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused`.
 
 ### `connectors/access-token-audited`
 
