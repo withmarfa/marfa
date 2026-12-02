@@ -1,12 +1,15 @@
 //! The slice's reach: clearing it, settling what lies beneath it and filling it again.
 
-use super::completeness::{hydration_complete, let_go_unless_kept, refilling, slice_query};
+use super::completeness::{
+    hydration_complete, is_hidden, let_go_unless_kept, refilling, slice, slice_keeps_held,
+    slice_query,
+};
 use super::marks::item_held;
 use super::meta::{META_REFILL, meta_delete, meta_delete_under, meta_get, meta_set};
 use super::queue::edge_write_waits;
 use super::rows::{WAITING, evict_item, forget_edge, whole_edge_types};
 use crate::error::CoreError;
-use crate::model::Subject;
+use crate::model::{Subject, Tier};
 use rusqlite::Connection;
 use std::collections::HashSet;
 
@@ -274,6 +277,42 @@ pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), C
         }
     }
     Ok(())
+}
+
+/// The hidden rows the copy holds that its slice keeps held
+/// (`slice_keeps_held`) and a pin does not already name: the ones no listing
+/// brings, which a refill reads by id.
+pub(crate) fn held_hidden(
+    conn: &Connection,
+    catalog: &marfa_rules::catalog::Catalog,
+) -> Result<Vec<String>, CoreError> {
+    let Some((types, tier)) = slice(conn)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = conn.prepare(
+        "SELECT id, type, tier FROM items
+          WHERE NOT EXISTS (SELECT 1 FROM pins WHERE pins.item_id = items.id)
+          ORDER BY id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut held = Vec::new();
+    for row in rows {
+        let (id, row_type, row_tier) = row?;
+        if !is_hidden(&row_type) {
+            continue;
+        }
+        let row_tier = Tier::parse_wire(row_tier.as_deref())?;
+        if slice_keeps_held(catalog, &types, tier, &row_type, row_tier) {
+            held.push(id);
+        }
+    }
+    Ok(held)
 }
 
 /// The end of a hydration that filled the copy again in place, after its walk

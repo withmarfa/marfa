@@ -1168,6 +1168,14 @@ When an event changes a hidden item that a working copy holds, a device MUST app
 
 **Tests:** `device/hidden-types-slice.test.ts › keeps a hidden item an earlier release held and applies its update, and lists or finds it only where its exact type is named`.
 
+### `device/keep-held-hidden-refill`
+
+When a stale copy is filled again in place, a device MUST keep each hidden item the copy holds that its slice keeps held, at the version the server holds, and let go of one the server no longer answers.
+
+**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. A hidden item the server purged, or its key can no longer read, is not answered, and goes with the rows the refill did not bring.
+
+**Tests:** `device/refill.test.ts › keeps a hidden item the copy held, at the version the server holds, and lets go of one the server no longer answers`.
+
 ### `device/read-hidden-bin`
 
 When a caller reads the bin, or a local list names the bin's state alone, a device MUST answer an `app.*` item in the bin as it answers an item of any other type.
