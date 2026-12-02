@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 
 use super::answer::{Answer, text_answer};
-use super::body::Bag;
+use super::body::{Bag, JsonBody};
 use super::items::{Named, Sent, check_item_id, invalid_field, keyed};
 use super::query;
 use crate::app::App;
@@ -15,6 +15,7 @@ use crate::app::refusal::Result;
 use crate::app::tables::{self, Page};
 
 const BATCH_FIELDS: [&str; 1] = ["operations"];
+const GROUP_FIELDS: [&str; 3] = ["group", "filter", "time_zone"];
 const PAGE_KEYS: [&str; 5] = ["limit", "cursor", "filter", "sort", "direction"];
 
 pub async fn list(
@@ -117,6 +118,21 @@ pub async fn totals(
     query::only(&uri, &["filter"])?;
     check_item_id(&id)?;
     let answer = tables::totals(&app, &caller, id, table, one(&uri, "filter")?).await?;
+    Ok(text_answer(StatusCode::OK, answer))
+}
+
+pub async fn groups(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Named((id, table)): Named<(String, String)>,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    caller.require_reach()?;
+    query::only(&uri, &[])?;
+    check_item_id(&id)?;
+    let sent = body.object(&GROUP_FIELDS).await?;
+    let answer = tables::groups(&app, &caller, id, table, sent).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

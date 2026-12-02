@@ -40,7 +40,7 @@ pub struct Page {
     pub descending: bool,
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Refusal {
+pub(super) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
         .with_detail("field", field)
@@ -78,7 +78,7 @@ impl<'a> Shown<'a> {
 }
 
 /// Filters and totals treat values withheld from this reader as absent.
-struct Withholding {
+pub(super) struct Withholding {
     /// Whether the reader may read every type, which shows it an id no item holds.
     every: bool,
     /// The types the reader may read, or `None` for every type an item holds.
@@ -86,7 +86,7 @@ struct Withholding {
 }
 
 impl Withholding {
-    fn of(read: &Reader<'_, '_>) -> Result<Withholding> {
+    pub(super) fn of(read: &Reader<'_, '_>) -> Result<Withholding> {
         let every = read.caller.may_read_every_type();
         Ok(Withholding {
             every,
@@ -132,16 +132,16 @@ impl Withholding {
         sql
     }
 
-    fn held(&self, column: &str) -> Sql {
+    pub(super) fn held(&self, column: &str) -> Sql {
         self.masked(column, &Self::on_body("json_extract", column))
     }
 
-    fn kind(&self, column: &str) -> Sql {
+    pub(super) fn kind(&self, column: &str) -> Sql {
         self.masked(column, &Self::on_body("json_type", column))
     }
 
     /// The value of a column of a kind in `KEYED_KINDS` as its sort key, and nothing for a value of another kind or a column whose name cannot be written into the SQL.
-    fn typed(&self, column: &str, kind: &str) -> Sql {
+    pub(super) fn typed(&self, column: &str, kind: &str) -> Sql {
         if !marfa_rules::schema::order_column_inlinable(column) {
             return Sql::new("NULL");
         }
@@ -165,7 +165,7 @@ impl Withholding {
     }
 }
 
-fn printed(value: &Value) -> Result<String> {
+pub(super) fn printed(value: &Value) -> Result<String> {
     marfa_rules::number::to_vec(value)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -224,7 +224,7 @@ pub(crate) fn row_counts(read: &Reader<'_, '_>, ids: &[String], name: &str) -> R
         .collect()
 }
 
-fn expression(filter: &str, table: &Table) -> Result<Expression> {
+pub(super) fn expression(filter: &str, table: &Table) -> Result<Expression> {
     sql::table_filter(filter, |name| table.columns.contains_key(name))
         .map_err(|error| invalid("filter", error.message))
 }
@@ -241,7 +241,7 @@ fn conditions(sql: &mut Sql, expression: &Expression, withholding: &Withholding)
 }
 
 /// The planner passes by an index a descending page could use unless it is named.
-fn selection(
+pub(super) fn selection(
     table: Option<i64>,
     filter: Option<&Expression>,
     withholding: &Withholding,
@@ -816,6 +816,31 @@ fn total_value(kind: &str, way: &str, bound: &Bound) -> Value {
     }
 }
 
+/// `COUNT(*)` and each column's total, after what `head` selects first.
+pub(super) fn totals_sql(head: &str, withholding: &Withholding, adding: &[Adding]) -> Sql {
+    let mut sql = Sql::new(head);
+    sql.push("COUNT(*)");
+    for adding in adding {
+        sql.push(", ");
+        sql.append(&aggregate(withholding, adding));
+    }
+    sql
+}
+
+/// `row_count` and `totals` as the next values of a row `totals_sql` selected answer them.
+pub(super) fn totals_of(
+    found: &mut impl Iterator<Item = Bound>,
+    adding: &[Adding],
+) -> (Value, Map<String, Value>) {
+    let row_count = found.next().unwrap_or(Bound::Integer(0));
+    let mut totals = Map::new();
+    for Adding { name, kind, way } in adding {
+        let bound = found.next().unwrap_or(Bound::Null);
+        totals.insert(name.clone(), json!({ way: total_value(kind, way, &bound) }));
+    }
+    (total_value("integer", "count", &row_count), totals)
+}
+
 fn answered_totals(
     read: &Reader<'_, '_>,
     item_id: &str,
@@ -827,25 +852,11 @@ fn answered_totals(
     let filter = filter.map(|text| expression(text, &table)).transpose()?;
     let withholding = Withholding::of(read)?;
     let seq = store::table_seq(read.tx, host.seq, &table.name)?;
-    let selected = selection(seq, filter.as_ref(), &withholding, None)?;
     let adding = sql::adding(&table.columns);
-    let mut sql = Sql::new("SELECT COUNT(*)");
-    for adding in &adding {
-        sql.push(", ");
-        sql.append(&aggregate(&withholding, adding));
-    }
-    sql.append(&selected);
-    let mut found = store::single(read.tx, &sql)?.into_iter();
-    let row_count = found.next().unwrap_or(Bound::Integer(0));
-    let mut totals = Map::new();
-    for Adding { name, kind, way } in &adding {
-        let bound = found.next().unwrap_or(Bound::Null);
-        totals.insert(name.clone(), json!({ way: total_value(kind, way, &bound) }));
-    }
-    printed(&json!({
-        "row_count": total_value("integer", "count", &row_count),
-        "totals": totals,
-    }))
+    let mut sql = totals_sql("SELECT ", &withholding, &adding);
+    sql.append(&selection(seq, filter.as_ref(), &withholding, None)?);
+    let (row_count, totals) = totals_of(&mut store::single(read.tx, &sql)?.into_iter(), &adding);
+    printed(&json!({ "row_count": row_count, "totals": totals }))
 }
 
 pub async fn totals(

@@ -2,6 +2,7 @@
 
 pub mod archive;
 mod events;
+mod groups;
 mod keys;
 mod lifecycle;
 mod read;
@@ -33,6 +34,7 @@ use sort_key::Sorted;
 use store::Held;
 
 pub use events::{ROWS_CHANGED, judged as judged_event};
+pub use groups::groups;
 pub use lifecycle::{
     Shape, cleanup, constraining_columns, doom, held_in_use, judge_item_change, refuse_moving_type,
     rekey_item, rekey_types, unkept_columns,
