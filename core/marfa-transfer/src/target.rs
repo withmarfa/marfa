@@ -418,6 +418,19 @@ pub(crate) fn propose(
         names.push((index, name));
         routes.push(Some(0));
     }
+    let kinds: std::collections::BTreeMap<String, String> = options
+        .kinds
+        .iter()
+        .map(|(given, kind)| {
+            let by_header = find_header(headers, given)
+                .ok()
+                .and_then(|at| names.iter().find(|(index, _)| *index == at));
+            (
+                by_header.map_or_else(|| given.clone(), |(_, name)| name.clone()),
+                kind.clone(),
+            )
+        })
+        .collect();
     let mut columns = Map::new();
     for (index, name) in &names {
         if !api_name(name) {
@@ -436,7 +449,7 @@ pub(crate) fn propose(
             .map(|record| &record.cells[*index])
             .filter(|cell| !is_blank(cell))
             .collect();
-        let kind = match options.kinds.get(name) {
+        let kind = match kinds.get(name) {
             Some(kind) if NEW_COLUMN_KINDS.contains(&kind.as_str()) => kind.clone(),
             Some(kind) => {
                 return Err(Refusal::Choice(format!(
@@ -453,7 +466,7 @@ pub(crate) fn propose(
         let label: String = headers[*index].trim().chars().take(100).collect();
         columns.insert(name.clone(), json!({ "type": kind, "label": label }));
     }
-    for name in options.kinds.keys() {
+    for name in kinds.keys() {
         if !columns.contains_key(name) {
             return Err(Refusal::Choice(format!(
                 "A kind is given for \"{name}\", which is not a column of the new table. The columns are: {}.",

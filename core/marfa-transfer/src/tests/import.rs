@@ -67,6 +67,18 @@ fn a_new_table_takes_names_from_headers_and_kinds_only_where_every_value_fits() 
     )
     .unwrap();
     assert_eq!(kinds(&forced), [pair("vintage", "string")]);
+    let by_header = new_table(
+        "Wine Name,Vintage\nRioja,2019\n",
+        Options {
+            kinds: [("Wine Name".to_string(), "string".to_string())].into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&by_header),
+        [pair("wine_name", "string"), pair("vintage", "integer")]
+    );
     let bad = new_table(
         "Vintage\n2019\n",
         Options {
