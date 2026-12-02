@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -711,6 +712,38 @@ describe("rows import when an answer is lost", () => {
   });
 });
 
+describe("rows import when an answer is lost and none of the write was saved", () => {
+  it("sends a write again under the same key and body when its answer was lost and the read shows none of it saved", async () => {
+    const item = await ledger();
+    const posts: { key: string | undefined; body: string }[] = [];
+    const proxy = await front({
+      before: async (method, path, sent) => {
+        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
+        posts.push({
+          key: sent.headers["idempotency-key"] as string | undefined,
+          body: sent.body,
+        });
+        // The first send goes nowhere, so the read finds none of it.
+        return posts.length === 1;
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      item,
+      "lines",
+      write("lost.csv", "Code,Name\nK1,One\nK2,Two\nK3,Three\n"),
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(code).toBe(0);
+    expect(posts).toHaveLength(2);
+    expect(posts[0]!.key).toBeTruthy();
+    expect(posts[1]).toEqual(posts[0]);
+    expect(run.report).toMatchObject({ created: 3, failed: [], unsettled: [] });
+    expect(await rowsOf(item, "lines")).toHaveLength(3);
+  });
+});
+
 describe("rows import when the key is refused", () => {
   it("records the rows of a write the key may not make as failed, sends no more, and saves nothing", async () => {
     const item = await ledger();
@@ -1041,6 +1074,149 @@ describe("rows import of a large file that stops", () => {
       complete: true,
     });
     expect(await rowsOf(table, "table")).toHaveLength(1100);
+  });
+
+  it("says to start again, and prints no command, when a stopped new table takes its row ids from the file's id column", async () => {
+    const lines = ["id,Name"];
+    for (let n = 1; n <= 1100; n++) lines.push(`${uuidv7()},Row ${String(n)}`);
+    const { code, stdout } = await stoppedAfterFirstWrite([
+      "--new-table",
+      unique("Ids"),
+      write("ids.csv", `${lines.join("\n")}\n`),
+    ]);
+    expect(code).toBe(130);
+    const stopped = JSON.parse(stdout) as Run;
+    trackItem(c.ctx, stopped.report!.table!);
+    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
+    expect(stopped.report!.finish!.command).toBeNull();
+    expect(stopped.report!.finish!.note).toContain("commands above");
+    expect(stopped.report!.finish!.note).toContain(
+      `marfa items trash ${stopped.report!.table!}`,
+    );
+    expect(stopped.report!.finish!.note).toContain("same command");
+  });
+
+  it("names a header too long to be found by its label, so a rerun against the table it made completes the import", async () => {
+    const long = `${"Quarterly ".repeat(12)}total`;
+    const lines = [`Code,${long}`];
+    for (let n = 1; n <= 1100; n++) lines.push(`C${String(n)},${String(n)}`);
+    const file = write("long.csv", `${lines.join("\n")}\n`);
+    const { code, stdout } = await stoppedAfterFirstWrite([
+      "--new-table",
+      unique("Long header"),
+      file,
+      "--match-key",
+      "Code",
+    ]);
+    expect(code).toBe(130);
+    const stopped = JSON.parse(stdout) as Run;
+    const table = stopped.report!.table!;
+    trackItem(c.ctx, table);
+    const command = stopped.report!.finish!.command!;
+    const named = /--map '([^']+)'/.exec(command);
+    expect(named).not.toBeNull();
+    expect(named![1]!.startsWith(long)).toBe(true);
+
+    const without = await importing(c.cli, [
+      table,
+      "table",
+      file,
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(without.code).not.toBe(0);
+    expect(without.run.report).toBeUndefined();
+
+    const rerun = await importing(c.cli, [
+      table,
+      "table",
+      file,
+      "--match-key",
+      "Code",
+      "--map",
+      named![1]!,
+      "--yes",
+    ]);
+    expect(rerun.code).toBe(0);
+    expect(rerun.run.report).toMatchObject({
+      created: 100,
+      unchanged: 1000,
+      complete: true,
+    });
+  });
+});
+
+describe("rows import when the table's make has no answer, or is refused", () => {
+  const FILE = "Code,Name\nK1,One\nK2,Two\n";
+
+  it("names the table as maybe made and says to check it, and prints no command, when no answer says whether it was", async () => {
+    let made = false;
+    const proxy = await front({
+      after: async (method, path) => {
+        if (method === "POST" && path === "/items" && !made) {
+          made = true;
+          return true;
+        }
+      },
+      before: async (method, path) => {
+        // Every read after the lost answer is lost too, so nothing settles it.
+        if (made && method === "GET" && path.startsWith("/items/")) return true;
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      "--new-table",
+      unique("Maybe"),
+      write("maybe.csv", FILE),
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(made).toBe(true);
+    expect(code).toBe(1);
+    const report = run.report!;
+    expect(report.table).toBeNull();
+    expect(report.table_maybe).not.toBeNull();
+    expect(report.finish!.command).toBeNull();
+    expect(report.finish!.note).toContain(
+      `marfa items get ${report.table_maybe!}`,
+    );
+    // The witness: the table the CLI could not confirm was made.
+    const held = await c.cli.json<ItemEnvelope>([
+      "items",
+      "get",
+      report.table_maybe!,
+    ]);
+    expect(held.item.id).toBe(report.table_maybe);
+  });
+
+  it("prints the command that makes the table again when Marfa refused to make it", async () => {
+    const proxy = await front({
+      reply: async (method, path) => {
+        if (method === "POST" && path === "/items")
+          return {
+            status: 422,
+            body: { error: { code: "validation_error", message: "Not now." } },
+          };
+      },
+    });
+    const file = write("refused.csv", FILE);
+    const { code, run } = await importing(c.cli.at(proxy), [
+      "--new-table",
+      "Refused list",
+      file,
+      "--match-key",
+      "Code",
+      "--yes",
+    ]);
+    expect(code).toBe(1);
+    const report = run.report!;
+    expect(report.table).toBeNull();
+    expect(report.table_maybe).toBeNull();
+    expect(report.finish!.command).toBe(
+      `marfa rows import --new-table 'Refused list' ${file} --match-key Code --yes`,
+    );
+    expect(report.finish!.note).toContain("No table was made");
   });
 });
 

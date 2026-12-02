@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
-import type { Server } from "node:http";
+import type { IncomingHttpHeaders, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { trackItem } from "../../utils/setup.js";
@@ -43,6 +43,7 @@ export interface Report {
   not_attempted: number;
   stopped: string | null;
   table: string | null;
+  table_maybe: string | null;
   undo: {
     row_batches: string[];
     created_items: string[];
@@ -77,13 +78,23 @@ export interface Answer {
   body?: unknown;
 }
 
+/** What a request carried, for a hook to look at. */
+export interface Sent {
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
 export interface Hooks {
   /** Answers in place of the real server; the request goes no further. */
-  reply?: (method: string, path: string) => Promise<Answer | void>;
+  reply?: (method: string, path: string, sent: Sent) => Promise<Answer | void>;
   /** Acts before a request goes on; answering true drops the connection instead. */
-  before?: (method: string, path: string) => Promise<boolean | void>;
+  before?: (
+    method: string,
+    path: string,
+    sent: Sent,
+  ) => Promise<boolean | void>;
   /** Acts after the real server has answered; answering true drops the connection instead of sending the answer back. */
-  after?: (method: string, path: string) => Promise<boolean | void>;
+  after?: (method: string, path: string, sent: Sent) => Promise<boolean | void>;
 }
 
 /**
@@ -116,11 +127,15 @@ export function transferKit(c: CliContext, dir: string) {
           void (async () => {
             const method = req.method ?? "GET";
             const path = req.url ?? "/";
-            if ((await hooks.before?.(method, path)) === true) {
+            const sent: Sent = {
+              headers: req.headers,
+              body: Buffer.concat(chunks).toString(),
+            };
+            if ((await hooks.before?.(method, path, sent)) === true) {
               req.socket.destroy();
               return;
             }
-            const instead = await hooks.reply?.(method, path);
+            const instead = await hooks.reply?.(method, path, sent);
             if (instead !== undefined) {
               const text = JSON.stringify(instead.body ?? {});
               res.writeHead(instead.status, {
@@ -141,7 +156,7 @@ export function transferKit(c: CliContext, dir: string) {
                 answer.on("data", (chunk: Buffer) => parts.push(chunk));
                 answer.on("end", () => {
                   void (async () => {
-                    if ((await hooks.after?.(method, path)) === true) {
+                    if ((await hooks.after?.(method, path, sent)) === true) {
                       req.socket.destroy();
                       return;
                     }
@@ -175,6 +190,7 @@ export function transferKit(c: CliContext, dir: string) {
       for (const id of run.report?.undo.created_items ?? [])
         trackItem(c.ctx, id);
       if (run.report?.table) trackItem(c.ctx, run.report.table);
+      if (run.report?.table_maybe) trackItem(c.ctx, run.report.table_maybe);
       return { code: out.code, run, stderr: out.stderr };
     },
 

@@ -3148,11 +3148,11 @@ Where `--match-key` is given with `--new-table`, the CLI MUST save the file's re
 
 ### `cli/transfer-new-table-rerun`
 
-When an import that made a new table under `--match-key` is run again against that table with the same file and key, the CLI MUST find each saved row by its key and change none.
+When an import that made a new table under `--match-key` is run again against that table with the same file, the same key and the `--map` options its finishing command prints, the CLI MUST find each saved row by its key and change none.
 
-**Reason:** the columns of the new table carry the names the file's headers become, so the second run finds each by its header.
+**Reason:** a table's columns are found by name, then by label, and a label holds only the first 100 characters of its header, so the finishing command names each header that those two would not find (`cli/transfer-finish-new-table-maps`).
 
-**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`, `› prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`.
+**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`, `› prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`, `› names a header too long to be found by its label, so a rerun against the table it made completes the import`.
 
 ### `cli/transfer-items-name`
 
@@ -3454,7 +3454,7 @@ If Ctrl-C ends an import between two requests or while it waits to send again, t
 
 ### `cli/transfer-finish-command`
 
-If an import ends with a record not sent, refused by Marfa or unsettled, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
+If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
 
 **Reason:** a person who stopped an import, or whose connection dropped, finishes it by running the command, with no flag to recall.
 
@@ -3462,11 +3462,53 @@ If an import ends with a record not sent, refused by Marfa or unsettled, and a s
 
 ### `cli/transfer-finish-new-table`
 
-If an import into a new table ends with a record not sent after the table was made, and the import holds a key, then the CLI MUST print the command that runs the import against the table it made.
+If an import into a new table ends with a record not sent after the table was made, and the import holds a key given by `--match-key`, then the CLI MUST print the command that runs the import against the table it made.
 
 **Reason:** running the import with `--new-table` again would make a second table.
 
 **Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`.
+
+### `cli/transfer-finish-new-table-maps`
+
+If the CLI prints the command that runs an import against the table it made, and a header of the file is not found by name or by label among the table's columns, then the CLI MUST add a `--map` of that header to its column to the command.
+
+**Tests:** `cli/rows-transfer.test.ts › names a header too long to be found by its label, so a rerun against the table it made completes the import`.
+
+### `cli/transfer-finish-id-column`
+
+If an import into a new table ends with a record not sent after the table was made, and the file's id column gave the rows their ids, then the CLI MUST NOT print a command that runs the import against the table it made.
+
+**Reason:** a second run against the table finds the rows by their ids and refuses each one it did not send before, since an id that matches no row is not made into one.
+
+**Tests:** `cli/rows-transfer.test.ts › says to start again, and prints no command, when a stopped new table takes its row ids from the file's id column`.
+
+### `cli/transfer-finish-id-column-start-again`
+
+If an import into a new table ends with a record not sent after the table was made, and the file's id column gave the rows their ids, then the CLI MUST say to undo what was saved, to move the table to the bin and to run the same command again.
+
+**Tests:** `cli/rows-transfer.test.ts › says to start again, and prints no command, when a stopped new table takes its row ids from the file's id column`.
+
+### `cli/transfer-finish-table-maybe`
+
+If an import into a new table ends while no answer says whether the table was made, then the CLI MUST report the table's id as `table_maybe` and say to check it with `marfa items get`.
+
+**Reason:** a make whose answer was lost may still have been saved, so saying that no table was made would be a claim the CLI cannot support.
+
+**Tests:** `cli/rows-transfer.test.ts › names the table as maybe made and says to check it, and prints no command, when no answer says whether it was`.
+
+### `cli/transfer-finish-table-maybe-no-command`
+
+If an import into a new table ends while no answer says whether the table was made, then the CLI MUST NOT print a command that runs the import again.
+
+**Reason:** running it again would make a second table if the first exists.
+
+**Tests:** `cli/rows-transfer.test.ts › names the table as maybe made and says to check it, and prints no command, when no answer says whether it was`.
+
+### `cli/transfer-finish-new-table-unmade`
+
+If an import into a new table ends because Marfa refused to make the table, then the CLI MUST print the command that makes the table again, with `--new-table` and the options that read the file.
+
+**Tests:** `cli/rows-transfer.test.ts › prints the command that makes the table again when Marfa refused to make it`.
 
 ### `cli/transfer-finish-keyless`
 
@@ -3501,6 +3543,14 @@ If the answer to a write is lost, then the CLI MUST read what the table holds to
 **Reason:** a lost answer does not say whether the write was done.
 
 **Tests:** `cli/rows-transfer.test.ts › settles a batch whose answer never came by reading what the table holds, and adds no row twice`.
+
+### `cli/transfer-lost-answer-same-write`
+
+If the CLI sends every record of a write whose answer was lost again after reading what the table holds, then the CLI MUST send the same body under the same `Idempotency-Key` as the send whose answer was lost.
+
+**Reason:** the send whose answer was lost may still be saved after the read, and the two sends are then one write, with one batch for the report to name, where a new key would make the server run the body twice.
+
+**Tests:** `cli/rows-transfer.test.ts › sends a write again under the same key and body when its answer was lost and the read shows none of it saved`.
 
 ### `cli/transfer-refused-failed`
 
