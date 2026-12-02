@@ -784,8 +784,8 @@ impl S3 {
         }
     }
 
-    /// Whether the object at `key` is in an archive tier, as a `HEAD` of it says; `None` where
-    /// the store holds none.
+    /// Whether the object at `key` is in an archive tier or an archived class, as a `HEAD` of it
+    /// says; `None` where the store holds none.
     pub async fn in_archive_tier(&self, key: &str) -> io::Result<Option<bool>> {
         let options = GetOptions {
             head: true,

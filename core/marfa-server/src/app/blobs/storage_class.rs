@@ -1,6 +1,6 @@
 //! Whether an object store gives an object's bytes at once. `object_store` passes on neither the
-//! storage class a listing names nor the archive tier a `HEAD` does, so both are read from the
-//! answers to its own requests.
+//! storage class a listing names nor the class or archive tier a `HEAD` does, so they are read
+//! from the answers to its own requests.
 
 use std::collections::HashMap;
 
