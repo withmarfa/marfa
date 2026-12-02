@@ -11,9 +11,9 @@ use super::{
     local_refusal_reason,
 };
 use crate::Result;
-use crate::body::resolve::{self, Names, Paths, Resolved, Resolver, is_id, resolve_reference};
-use crate::body::text::{self, Typed};
+use crate::body::resolve::{self, Names, Paths, Resolved, Resolver, resolve_reference};
 use crate::model::{Edge, EdgeDraft, EdgeEdit, EdgeOp, Item};
+use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 

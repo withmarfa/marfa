@@ -3036,6 +3036,22 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 **Tests:** `compliance/links.test.ts › does not resolve into a copy where the type requires its link`.
 
+### `items/conflicted-copy-references`
+
+When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST have written, by the time it answers the write, a `references` edge from the copy to each item that a link in the copy's body names (`items/conflicted-copy-link-names`), once each, where the writer may write that edge.
+
+**Reason:** a device writes the edges of a body it sends to the item, and takes them out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so nothing else links the copy to what its body names.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+
+### `items/conflicted-copy-link-names`
+
+When the server reads a link in the body of a keep-both copy, the server MUST read `[[name]]`, `[[name|shown]]` and `[[name#part]]` as naming only the item whose ID is `name`, outside the bin, that the writer may read, or, where `name` is not an ID, the one item outside the bin that the writer may list and that holds the title `name`, ignoring case and Unicode form, among the items outside the hidden types (`items/hidden-types`), and as naming no item where the link is in code or a comment, or has no `name`, where `name` is a title more than one item holds, where `name` is the ID or the title of the item the copy was written from or of the copy, or where the whole text between the brackets, holding a `#` or a `|`, is a title that names another item, more than one, or the item the copy was written from.
+
+**Reason:** a device reads the same body on the item it is written to by the same rules (`device/body-link`, `device/body-link-forms`, `device/body-link-text` and `device/body-link-self`), so the copy gets the edges the device would have queued, except where a device also reads a name as the path or file name of a file placed in a folder, or makes an edge of an embed. The server reads neither, so a link by a placed file's path or file name and an embed give no edge here, and a title that a placed file's path or file name also answers names its one titled item here, where a device finds it ambiguous.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› does not link a conflicted copy to its original, by id or by the title they share`, `› does not link a conflicted copy by a title it holds that has a heading or an alias mark`, `› links a conflicted copy by id to an item of a hidden type, which no title names`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+
 ### `items/tombstone`
 
 When the server purges an item through `POST /items/{id}/purge` or a bulk `purge`, the server MUST record under its type a tombstone of its link and of its natural key, each it held, with `purged_at` and `settled_at` both the purge time.

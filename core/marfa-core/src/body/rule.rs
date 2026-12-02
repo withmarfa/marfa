@@ -17,13 +17,13 @@ use serde_json::Value;
 use super::embed::{
     Candidate, FILE_TYPE, Pick, blob_ref_of, bytes_of, file_like, held, is_note, pick, read_as,
 };
-use super::resolve::{Names, Others, Paths, Resolved, Resolver, is_id, resolve_reference};
-use super::text::{self, Embed, Typed};
+use super::resolve::{Names, Others, Paths, Resolved, Resolver, resolve_reference};
 use crate::error::CoreError;
 use crate::folder::fields;
 use crate::model::{Edge, EdgeDraft, Item, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use crate::{Core, Result, store};
+use marfa_rules::body::{self as text, Embed, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of};
 

@@ -1042,7 +1042,7 @@ When the server writes a conflicted copy, the server MUST announce `edge.created
 
 **Reason:** a subscriber applies the copy before an edge that names it, and meets the copy and its edges before the original's update, so it never holds the original past the losing edit with nothing that leads to that edit.
 
-**Tests:** `compliance/events-contract.test.ts › announces each edge a conflicted copy is given after the copy's create and before the original's update`, `› announces a conflicted copy's link to its original between the copy's create and the original's update`, `› announces edge.created for an edge a conflicted copy is given`.
+**Tests:** `compliance/events-contract.test.ts › announces each edge a conflicted copy is given after the copy's create and before the original's update`, `› announces a conflicted copy's link to its original between the copy's create and the original's update`, `› announces edge.created for an edge a conflicted copy is given`, `compliance/conflicted-copy-references.test.ts › announces a conflicted copy's references after its creation and before the original's update`.
 
 ## A conflicted copy and its original
 

@@ -10,12 +10,12 @@ use serde_json::{Map, Value};
 use super::PullReport;
 use super::lines::BoundFiles;
 use super::{Folder, bytes_of, fields, state};
-use crate::body::resolve::{self, Names, is_id};
+use crate::body::resolve::{self, Names};
 use crate::body::rule;
-use crate::body::text::{self, Typed};
 use crate::error::CoreError;
 use crate::model::{Edit, ItemState, Subject, Verdict};
 use crate::{Based, Body, Result, store};
+use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 
 /// The meta key of a rewrite this folder queued, by its write's id, so the

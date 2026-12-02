@@ -9,10 +9,10 @@ use rusqlite::Connection;
 use serde_json::{Map, Value};
 
 use super::embed::FILE_TYPE;
-use super::text::Typed;
 use crate::folder::fields;
 use crate::http::{TITLE_LOOKUP_NAMES, TitledItem};
 use crate::{Core, Result, store};
+use marfa_rules::body::{Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{self, folded, name_of, title_of};
 
@@ -558,11 +558,6 @@ impl<'a> Resolver<'a> {
 /// Why a name the server holds under more items than it lists is not read:
 /// the one wanted may be among the rest.
 const TOO_MANY: &str = "more items are titled it than the server lists";
-
-/// An id as the server mints one, in its hyphenated form.
-pub(crate) fn is_id(text: &str) -> bool {
-    text.len() == 36 && uuid::Uuid::parse_str(text).is_ok()
-}
 
 /// Whether `text` names the item `id` in this copy: by its id, its title, or
 /// the path of its file. An id names its item alone, whatever items are titled.
