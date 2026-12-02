@@ -58,7 +58,7 @@ async function make(
     properties?: Record<string, unknown>;
     tags?: string[];
     occurred_at?: string;
-    tier?: string;
+    tier?: "library" | "feed";
   } = {},
 ): Promise<string> {
   const r = await writers.get(source)!.createItem({
@@ -437,7 +437,13 @@ describe("the view's groups door", () => {
     await edge(entity, second);
     const sorted = (rows: Group[]) =>
       [...rows].sort((a, b) =>
-        a.key === null ? 1 : b.key === null ? -1 : a.key < b.key ? -1 : 1,
+        a.key === null
+          ? 1
+          : b.key === null
+            ? -1
+            : String(a.key) < String(b.key)
+              ? -1
+              : 1,
       );
     const outgoing = await viewOf(source, {
       group: { by: "edge[references]" },
