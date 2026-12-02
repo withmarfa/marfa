@@ -152,9 +152,8 @@ impl AccessTokens {
 /// The sign-in a refresh is made from, read from one committed state.
 struct Signed {
     plugin: String,
-    /// The registration asked about and the key it was made under.
+    /// The registration asked about.
     registration: String,
-    key_id: String,
     install: String,
     token_setting: String,
     client_id: String,
@@ -242,7 +241,6 @@ async fn read(app: &App, caller: &Caller, registration: &str) -> Result<Signed> 
         let provider = sign_in::provider(&chosen, &sign_in.provider)?;
         Ok(Signed {
             registration: found.id,
-            key_id: found.key_id,
             install: connector.install.clone(),
             token_setting: sign_in.token_setting,
             plugin,
@@ -260,10 +258,9 @@ struct Granted {
     access_token: Secret,
     life_ms: i64,
     scopes: Vec<String>,
-    rotated: Option<String>,
 }
 
-fn granted(object: &Map<String, Value>, used: &str) -> std::result::Result<Granted, Failure> {
+fn granted(object: &Map<String, Value>) -> std::result::Result<Granted, Failure> {
     let access_token = object
         .get("access_token")
         .and_then(Value::as_str)
@@ -279,19 +276,25 @@ fn granted(object: &Map<String, Value>, used: &str) -> std::result::Result<Grant
         Some(Value::String(text)) => text.split_whitespace().map(str::to_string).collect(),
         Some(_) => return Err(Failure::UnreadableAnswer),
     };
-    let rotated = match object.get("refresh_token") {
-        None => None,
-        Some(Value::String(token)) if !token.is_empty() => {
-            Some(token.clone()).filter(|token| token != used)
-        }
+    match object.get("refresh_token") {
+        None => {}
+        Some(Value::String(token)) if !token.is_empty() => {}
         Some(_) => return Err(Failure::UnreadableAnswer),
-    };
+    }
     Ok(Granted {
         access_token: Secret::new(access_token.to_string()),
         life_ms: (life.floor() as i64) * 1000,
         scopes,
-        rotated,
     })
+}
+
+/// The refresh token a successful answer replaced the one it was sent with by, whether or not the
+/// rest of the answer is of use: a provider that rotates has cancelled the old one.
+fn rotation(reply: &std::result::Result<Reply, Failure>, used: &str) -> Option<String> {
+    match reply.as_ref().ok()?.field("refresh_token") {
+        Some(Value::String(token)) if !token.is_empty() && token != used => Some(token.clone()),
+        _ => None,
+    }
 }
 
 enum Judged {
@@ -301,13 +304,13 @@ enum Judged {
     Failed(Failure),
 }
 
-fn judged(reply: std::result::Result<Reply, Failure>, used: &str) -> Judged {
+fn judged(reply: std::result::Result<Reply, Failure>) -> Judged {
     let reply = match reply {
         Ok(reply) => reply,
         Err(failure) => return Judged::Failed(failure),
     };
     if reply.status == 200 {
-        return match reply.object().and_then(|object| granted(&object, used)) {
+        return match reply.object().and_then(|object| granted(&object)) {
             Ok(granted) => Judged::Granted(granted),
             Err(failure) => Judged::Failed(failure),
         };
@@ -384,6 +387,50 @@ pub async fn get(app: &Arc<App>, caller: &Caller, registration: String) -> Resul
     .map_err(|_| Refusal::internal("a connector's access token refresh did not finish"))?
 }
 
+/// What the write that settles a refresh found.
+struct Settled {
+    /// The sign-in as the write left it, where it is the one the refresh began with.
+    standing: Option<Standing>,
+    /// Why the caller is answered nothing, where it no longer stands.
+    ended: Option<Refusal>,
+    /// An access token with five minutes or less left.
+    short: bool,
+}
+
+/// Judges the caller and its registration again, as a request now would be judged.
+fn stands(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    at: &str,
+    registration: &str,
+    plugin: &str,
+) -> Result<()> {
+    let caller = caller.current(tx, at)?;
+    let found = connectors::find(tx, registration)?;
+    caller.require_own_connector_key(&found.key_id)?;
+    let record =
+        connector_hosts::record_of_key(tx, &found.key_id)?.ok_or_else(no_plugin_connector)?;
+    if record.plugin != plugin {
+        return Err(no_plugin_connector());
+    }
+    Ok(())
+}
+
+/// What a refusal of `stands` means: the caller is answered it. Any other fault is the write's.
+fn ended(outcome: Result<()>) -> Result<Option<Refusal>> {
+    match outcome {
+        Ok(()) => Ok(None),
+        Err(refusal) if refusal.code.status() < 500 => Ok(Some(refusal)),
+        Err(fault) => Err(fault),
+    }
+}
+
+/// How much of an access token's life is left at `now_ms`, counted from `began_ms`, when the
+/// request that asked for it was sent.
+fn life_left_ms(began_ms: i64, life_ms: i64, now_ms: i64) -> i64 {
+    began_ms + life_ms - now_ms
+}
+
 /// Runs to its end even if the request that began it is gone, so a refresh token the provider
 /// replaced is stored.
 async fn refresh(
@@ -406,7 +453,6 @@ async fn refresh(
     let Signed {
         plugin,
         registration,
-        key_id,
         install,
         token_setting,
         client_id,
@@ -415,92 +461,128 @@ async fn refresh(
         ..
     } = signed;
     let sealer = app.settings.shared_sealer();
-    // The life counts from the request, so a slow answer has spent some of it.
-    let verdict = match judged(reply, refresh_token.expose()) {
-        Judged::Granted(granted)
-            if began_ms + granted.life_ms - app.clock.now_ms() <= REUSE_MARGIN_MS =>
-        {
-            Judged::Failed(Failure::UnreadableAnswer)
-        }
-        other => other,
+    let rotated = rotation(&reply, refresh_token.expose());
+    let verdict = judged(reply);
+    // A refresh token the provider replaced is stored whenever the sign-in is the one the refresh
+    // began with, whether or not the caller is answered, since the provider has cancelled the old
+    // one. Everything else is judged on the state this write commits.
+    let action = match verdict {
+        Judged::Refused(_) => REFRESH_FAILED,
+        _ => REFRESHED,
     };
-    match verdict {
-        Judged::Granted(granted) => {
-            let Granted {
-                access_token,
-                life_ms,
-                scopes,
-                rotated,
-            } = granted;
-            let held_standing = app
-                .write(&Caller::Server, REFRESHED, move |unit| {
-                    let tx = unit.tx();
-                    // The caller and the sign-in are judged again on the state this write commits.
-                    caller.current(tx, &unit.at)?;
-                    let own = connector_hosts::record_of_key(tx, &key_id)?
-                        .is_some_and(|record| record.plugin == plugin)
-                        && connectors::registration_of_key(tx, &key_id)?.as_deref()
-                            == Some(registration.as_str());
-                    let current = standing_now(tx, &plugin, &sealer)?;
-                    let same = own && current.as_ref().is_some_and(|(_, now)| *now == standing);
-                    if !same {
-                        return Ok(None);
-                    }
-                    let mut next = standing.clone();
-                    let mut outcome = "refreshed";
-                    if let (Some(token), Some((connector, _))) = (&rotated, &current)
-                        && connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)?
-                    {
-                        next = Standing::of(&install, &client_id, client_secret.expose(), token);
-                        outcome = "rotated";
-                    }
-                    unit.audit("plugin", &plugin, Some(json!({ "outcome": outcome })))?;
-                    Ok(Some(next))
-                })
-                .await?;
-            let Some(held_standing) = held_standing else {
-                return Err(unavailable(&Failure::ChangedSinceStart.word(), 1));
+    let (named, held) = (plugin.clone(), standing.clone());
+    let settled = if rotated.is_none() && matches!(verdict, Judged::Failed(_)) {
+        // Nothing to store: the caller is judged as a read.
+        let judged_plugin = plugin.clone();
+        let outcome = connectors::reading(&app, &caller, move |tx, caller, at| {
+            Ok(stands(tx, caller, at, &registration, &judged_plugin))
+        })
+        .await;
+        Settled {
+            standing: Some(held.clone()),
+            ended: ended(outcome.and_then(|inner| inner))?,
+            short: false,
+        }
+    } else {
+        let verdict_for_write = match &verdict {
+            Judged::Granted(granted) => Some(granted.life_ms),
+            _ => None,
+        };
+        let refused = match &verdict {
+            Judged::Refused(word) => Some(*word),
+            _ => None,
+        };
+        app.write(&Caller::Server, action, move |unit| {
+            let tx = unit.tx();
+            let current = standing_now(tx, &plugin, &sealer)?;
+            let mut settled = Settled {
+                standing: None,
+                ended: None,
+                short: false,
             };
-            let expires_ms = began_ms + life_ms;
+            if let Some((connector, now)) = current.filter(|(_, now)| *now == standing) {
+                let mut next = now;
+                if let Some(token) = &rotated
+                    && connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)?
+                {
+                    next = Standing::of(&install, &client_id, client_secret.expose(), token);
+                }
+                if let Some(word) = refused {
+                    sign_in::mark_refused(tx, &plugin, word, &unit.at)?;
+                    unit.audit("plugin", &plugin, Some(json!({ "outcome": word })))?;
+                }
+                settled.standing = Some(next);
+            }
+            settled.ended = ended(stands(tx, &caller, &unit.at, &registration, &plugin))?;
+            if let (Some(life_ms), None, Some(next)) =
+                (verdict_for_write, &settled.ended, &settled.standing)
+            {
+                if life_left_ms(began_ms, life_ms, unit.instant.ms()) <= REUSE_MARGIN_MS {
+                    settled.short = true;
+                } else {
+                    let outcome = if *next == standing {
+                        "refreshed"
+                    } else {
+                        "rotated"
+                    };
+                    unit.audit("plugin", &plugin, Some(json!({ "outcome": outcome })))?;
+                }
+            }
+            Ok(settled)
+        })
+        .await?
+    };
+    if matches!(verdict, Judged::Refused(_)) {
+        entry.slot().held = None;
+    }
+    if let Some(refusal) = settled.ended {
+        return Err(refusal);
+    }
+    match verdict {
+        Judged::Granted(_) if settled.standing.is_none() => {
+            Err(unavailable(&Failure::ChangedSinceStart.word(), 1))
+        }
+        Judged::Granted(granted) if !settled.short => {
+            let expires_ms = began_ms + granted.life_ms;
             let mut slot = entry.slot();
             slot.backoff = None;
             slot.held = Some(Held {
-                token: access_token.clone(),
+                token: granted.access_token.clone(),
                 expires_ms,
-                scopes: scopes.clone(),
-                standing: held_standing,
+                scopes: granted.scopes.clone(),
+                standing: settled.standing.unwrap_or(held),
             });
-            answer(&access_token, expires_ms, &scopes)
+            answer(&granted.access_token, expires_ms, &granted.scopes)
         }
+        Judged::Granted(_) => Err(backoff(
+            &app,
+            &entry,
+            settled.standing.unwrap_or(held),
+            &Failure::UnreadableAnswer,
+        )),
         Judged::Refused(word) => {
-            let named = plugin.clone();
-            let marked = app
-                .write(&Caller::Server, REFRESH_FAILED, move |unit| {
-                    let tx = unit.tx();
-                    let current = standing_now(tx, &plugin, &sealer)?;
-                    if !current.is_some_and(|(_, now)| now == standing) {
-                        return Ok(false);
-                    }
-                    sign_in::mark_refused(tx, &plugin, word, &unit.at)?;
-                    unit.audit("plugin", &plugin, Some(json!({ "outcome": word })))?;
-                    Ok(true)
-                })
-                .await?;
-            entry.slot().held = None;
-            if marked {
+            if settled.standing.is_some() {
                 Err(sign_in_required(&named, word))
             } else {
                 Err(unavailable(&Failure::ChangedSinceStart.word(), 1))
             }
         }
-        Judged::Failed(failure) => {
-            let reason = failure.word();
-            entry.slot().backoff = Some(Backoff {
-                standing,
-                until_ms: app.clock.now_ms() + BACKOFF_MS,
-                reason: reason.clone(),
-            });
-            Err(unavailable(&reason, BACKOFF_MS / 1000))
-        }
+        Judged::Failed(failure) => Err(backoff(
+            &app,
+            &entry,
+            settled.standing.unwrap_or(held),
+            &failure,
+        )),
     }
+}
+
+/// Holds off the provider for a short wait after a failure, and answers it.
+fn backoff(app: &App, entry: &Entry, standing: Standing, failure: &Failure) -> Refusal {
+    let reason = failure.word();
+    entry.slot().backoff = Some(Backoff {
+        standing,
+        until_ms: app.clock.now_ms() + BACKOFF_MS,
+        reason: reason.clone(),
+    });
+    unavailable(&reason, BACKOFF_MS / 1000)
 }

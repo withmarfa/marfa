@@ -738,6 +738,14 @@ impl Reply {
         self.body
     }
 
+    /// A field of the object a `200` answer holds, where the body read.
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        if self.status != 200 {
+            return None;
+        }
+        self.body.as_ref().ok()?.get(name)
+    }
+
     /// The error word RFC 6749 section 5.2 fixes that a refusal names, when its body names one.
     pub fn token_error(&self) -> Option<&'static str> {
         let error = self.body.as_ref().ok()?.get("error")?.as_str()?;

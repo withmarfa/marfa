@@ -735,6 +735,48 @@ describe("a provider that does not give a token", () => {
     }
   });
 
+  it("keeps the refresh token a provider rotated in an answer it refuses for its life, and asks with it after the wait", async () => {
+    const lives: [string, number][] = [
+      ["a life of exactly five minutes", 300],
+      ["a life under five minutes", 200],
+    ];
+    for (const [what, seconds] of lives) {
+      const connector = await signedIn("short-rotated");
+      const from = provider.asked.length;
+      const rotated = `1//rotated-${randomUUID()}`;
+      refresh = () => {
+        const answer = refreshed();
+        const body = answer.body as Record<string, unknown>;
+        body.expires_in = seconds;
+        body.refresh_token = rotated;
+        return answer;
+      };
+      try {
+        const failed = await connector.client.getConnectorAccessToken(
+          connector.id,
+        );
+        expect(failed.status, `${what}: ${JSON.stringify(failed.error)}`).toBe(
+          503,
+        );
+        expect(
+          (failed.error?.error.details as { reason?: string }).reason,
+        ).toBe("unreadable_answer");
+        expect(JSON.stringify(failed.error)).not.toContain("access-");
+        expect(rotated).not.toBe(connector.refresh);
+        expect(await tokenSetting(connector), what).toBe(rotated);
+        expect(await tokenEntries(connector.name)).toEqual([]);
+      } finally {
+        restore();
+      }
+      await server.advanceClock(2 * 60 * 1000);
+      const next = await connector.client.getConnectorAccessToken(connector.id);
+      expect(next.status, `${what}: ${JSON.stringify(next.error)}`).toBe(200);
+      const asked = refreshesFrom(from);
+      expect(asked).toHaveLength(2);
+      expect(asked[1]!.form.get("refresh_token")).toBe(rotated);
+    }
+  });
+
   it("answers 503 for a provider nothing answers at, and marks nothing", async () => {
     const connector = await signedIn("nowhere");
     await server.setFault("sign-in-provider=http://127.0.0.1:9");
@@ -902,7 +944,7 @@ describe("a refresh that outlasts what it answers", () => {
     }
   });
 
-  it("answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored", async () => {
+  it("answers 401 to a refresh whose key was replaced while the provider answered, keeping the refresh token it rotated and auditing and holding nothing, and answers the new key from that token", async () => {
     const connector = await signedIn("reminted");
     const from = provider.asked.length;
     const rotated = `1//rotated-${randomUUID()}`;
@@ -920,28 +962,227 @@ describe("a refresh that outlasts what it answers", () => {
         name: connector.name,
       });
       expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-      const settings = await replacement.client.readOwnConnectorSettings(
-        registered.data.id,
-      );
-      expect(settings.status, JSON.stringify(settings.error)).toBe(200);
-      const stored = (
-        settings.data.settings as { name: string; value: unknown }[]
-      ).find((entry) => entry.name === "refresh_token")?.value;
-      expect(stored).toBe(connector.refresh);
+      // The witness: the answer carried a token that is not the one stored before it.
+      expect(rotated).not.toBe(connector.refresh);
+      expect(
+        await tokenSetting({
+          ...connector,
+          ...replacement,
+          id: registered.data.id,
+        }),
+      ).toBe(rotated);
 
-      // The witness: the replacement key's own refresh stores the rotated token.
+      // The new key is answered from the rotated token, which nothing held.
       const own = await replacement.client.getConnectorAccessToken(
         registered.data.id,
       );
       expect(own.status, JSON.stringify(own.error)).toBe(200);
+      const asked = refreshesFrom(from);
+      expect(asked).toHaveLength(2);
+      expect(asked[0]!.form.get("refresh_token")).toBe(connector.refresh);
+      expect(asked[1]!.form.get("refresh_token")).toBe(rotated);
       expect(
         (await tokenEntries(connector.name)).map(
           (entry) => entry.details.outcome,
         ),
-      ).toEqual(["rotated"]);
-      expect(refreshesFrom(from)).toHaveLength(2);
+      ).toEqual(["refreshed"]);
     } finally {
       restore();
+    }
+  });
+
+  it("answers 404 connector_not_found to a refresh whose registration was deleted and made again under the same key, keeping the refresh token it rotated and auditing and holding nothing", async () => {
+    const connector = await signedIn("remade");
+    const from = provider.asked.length;
+    const rotated = `1//rotated-${randomUUID()}`;
+    slowRotation(rotated);
+    try {
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await expect.poll(() => refreshesFrom(from).length).toBe(1);
+      const deleted = await owner.deleteConnector(connector.id);
+      expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
+      const registered = await connector.client.registerConnector({
+        name: connector.name,
+      });
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      expect(registered.data.id).not.toBe(connector.id);
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(404);
+      expect(answered.error?.error.code).toBe("connector_not_found");
+      expect(JSON.stringify(answered.error)).not.toContain("access-");
+      expect(await tokenEntries(connector.name)).toEqual([]);
+      expect(rotated).not.toBe(connector.refresh);
+      expect(await tokenSetting({ ...connector, id: registered.data.id })).toBe(
+        rotated,
+      );
+
+      const own = await connector.client.getConnectorAccessToken(
+        registered.data.id,
+      );
+      expect(own.status, JSON.stringify(own.error)).toBe(200);
+      expect(refreshesFrom(from)[1]!.form.get("refresh_token")).toBe(rotated);
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused", async () => {
+    const connector = await signedIn("refused-reminted");
+    const from = provider.asked.length;
+    refresh = () => ({
+      status: 400,
+      body: { error: "invalid_grant" },
+      delayMs: 1500,
+    });
+    try {
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await expect.poll(() => refreshesFrom(from).length).toBe(1);
+      const replacement = await connectorKey(server, host, connector.name);
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(401);
+      expect(answered.error?.error.code).toBe("unauthorized");
+      expect(JSON.stringify(answered.error)).not.toContain(connector.name);
+
+      // The refusal is a fact about the sign-in, whoever asked.
+      const status = await statusOf(connector.name);
+      expect(status.refused_reason).toBe("invalid_grant");
+      expect(
+        (await tokenEntries(connector.name)).map((entry) => entry.action),
+      ).toEqual(["connector.token_refresh_failed"]);
+      const registered = await replacement.client.registerConnector({
+        name: connector.name,
+      });
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      const next = await replacement.client.getConnectorAccessToken(
+        registered.data.id,
+      );
+      expect(next.status, JSON.stringify(next.error)).toBe(409);
+      expect(next.error?.error.code).toBe("connector_sign_in_required");
+      expect(refreshesFrom(from)).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers 401 to a refresh the provider refused after its plugin was removed, and marks and audits nothing", async () => {
+    const connector = await signedIn("refused-removed");
+    const from = provider.asked.length;
+    refresh = () => ({
+      status: 400,
+      body: { error: "invalid_grant" },
+      delayMs: 1500,
+    });
+    try {
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await expect.poll(() => refreshesFrom(from).length).toBe(1);
+      expect((await owner.removePlugin(connector.name)).status).toBe(200);
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(401);
+      expect(await tokenEntries(connector.name)).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers 401 to a refresh whose key was replaced or plugin removed while the provider failed, whatever the provider answered", async () => {
+    const failures: [string, Answer][] = [
+      ["a server error", { status: 500, body: "not an object" }],
+      [
+        "an error that is not the owner's",
+        { status: 400, body: { error: "invalid_request" } },
+      ],
+      ["an answer with no token", { status: 200, body: {} }],
+    ];
+    for (const [what, answer] of failures) {
+      for (const end of ["replaced", "removed"]) {
+        const connector = await signedIn(`failed-${end}`);
+        const from = provider.asked.length;
+        refresh = () => ({ ...answer, delayMs: 1200 });
+        try {
+          const waiting = connector.client.getConnectorAccessToken(
+            connector.id,
+          );
+          await expect.poll(() => refreshesFrom(from).length).toBe(1);
+          if (end === "replaced") {
+            await connectorKey(server, host, connector.name);
+          } else {
+            expect((await owner.removePlugin(connector.name)).status).toBe(200);
+          }
+          const answered = await waiting;
+          expect(
+            answered.status,
+            `${what}, ${end}: ${JSON.stringify(answered.error)}`,
+          ).toBe(401);
+        } finally {
+          restore();
+        }
+      }
+    }
+  });
+
+  it("answers 503 unreadable_answer to an answer whose life ran down while its write waited behind another, and answers one released at once", async () => {
+    /** A bulk page held at its second entry keeps the writer, so a write behind it waits. */
+    async function holdWriter(): Promise<() => Promise<void>> {
+      await server.setFault("hold:bulk-page=2");
+      const page = fetch(`${server.apiUrl}/items/bulk`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${server.workingKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          mode: "upsert",
+          atomic: true,
+          items: Array.from({ length: 3 }, (_, i) => ({
+            type: "core.note",
+            source_id: `held-${randomUUID()}-${String(i)}`,
+            properties: { title: "held", body: "held" },
+          })),
+        }),
+      });
+      await server.waitForHold("hold:bulk-page");
+      return async () => {
+        await server.clearFault("hold:bulk-page");
+        expect((await page).status).toBe(200);
+      };
+    }
+    // Five minutes and two seconds of life: more than five minutes on arrival.
+    refresh = () => {
+      const answer = refreshed();
+      (answer.body as Record<string, unknown>).expires_in = 302;
+      return answer;
+    };
+    try {
+      const connector = await signedIn("queued-life");
+      const release = await holdWriter();
+      const waiting = connector.client.getConnectorAccessToken(connector.id);
+      await server.waitForQueuedWrite("connector.token_refreshed");
+      // The wait is real time: the held writer stops the clock's own write too.
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await release();
+      const answered = await waiting;
+      expect(answered.status, JSON.stringify(answered.error)).toBe(503);
+      expect(answered.error?.error.code).toBe("connector_sign_in_unavailable");
+      expect(
+        (answered.error?.error.details as { reason?: string }).reason,
+      ).toBe("unreadable_answer");
+      expect(JSON.stringify(answered.error)).not.toContain("access-");
+      expect(await tokenEntries(connector.name)).toEqual([]);
+
+      // The witness: the same answer released at once is answered.
+      const witness = await signedIn("queued-life-witness");
+      const releaseWitness = await holdWriter();
+      const asking = witness.client.getConnectorAccessToken(witness.id);
+      await server.waitForQueuedWrite("connector.token_refreshed");
+      await releaseWitness();
+      const given = await asking;
+      expect(given.status, JSON.stringify(given.error)).toBe(200);
+      expect(
+        Date.parse(given.data.expires_at) - (Date.now() + server.clockOffsetMs),
+      ).toBeGreaterThan(FIVE_MINUTES_MS);
+    } finally {
+      restore();
+      await server.clearFault("hold:bulk-page");
     }
   });
 });

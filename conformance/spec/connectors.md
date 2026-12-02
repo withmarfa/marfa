@@ -566,6 +566,14 @@ If the stored refresh token or the client settings changed after the server sent
 
 **Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
 
+### `connectors/access-token-rotated-kept`
+
+If the provider answers a refresh with a new `refresh_token`, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST store the new refresh token even where it answers the caller `401 unauthorized`, `404 connector_not_found` or `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+
+**Reason:** a provider that rotates refresh tokens has cancelled the old one, so dropping the new one leaves the owner to sign in again.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose key was replaced while the provider answered, keeping the refresh token it rotated and auditing and holding nothing, and answers the new key from that token`, `› answers 404 connector_not_found to a refresh whose registration was deleted and made again under the same key, keeping the refresh token it rotated and auditing and holding nothing`, `› keeps the refresh token a provider rotated in an answer it refuses for its life, and asks with it after the wait`.
+
 ### `connectors/access-token-changed-answer`
 
 If the plugin's refresh token or client settings changed after the server sent a refresh and before the provider answered it, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `changed_since_start` and `Retry-After` of `1`.
@@ -582,17 +590,33 @@ If the server answers a refresh as `connectors/access-token-changed-answer` says
 
 ### `connectors/access-token-ended-answer`
 
-If the key the registration was made under is revoked, or its plugin is removed, after the server sent a refresh and before the provider answered it, then the server MUST answer `401 unauthorized`.
+If the key the registration was made under is revoked, or its plugin is removed, after the server sent a refresh and before the provider answered it, then the server MUST answer `401 unauthorized`, whatever the provider answered.
 
-**Reason:** the access decision is made on the state the answer commits, so a connector that was stopped while its refresh was in flight is not handed a token.
+**Reason:** the access decision is made on the state the answer commits, so a connector that was stopped while its refresh was in flight is not handed a token, and is not told what the provider said.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, keeping the refresh token it rotated and auditing and holding nothing, and answers the new key from that token`, `› answers 401 to a refresh the provider refused after its plugin was removed, and marks and audits nothing`, `› answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused`, `› answers 401 to a refresh whose key was replaced or plugin removed while the provider failed, whatever the provider answered`.
+
+### `connectors/access-token-registration-gone`
+
+If the registration is deleted after the server sent a refresh and before the provider answered it, then the server MUST answer `404 connector_not_found`.
+
+**Reason:** the connector asked about a registration that no longer exists, and the answer is the one a request made now would get.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 404 connector_not_found to a refresh whose registration was deleted and made again under the same key, keeping the refresh token it rotated and auditing and holding nothing`.
 
 ### `connectors/access-token-ended-nothing`
 
-If the server answers a refresh as `connectors/access-token-ended-answer` says, then the server MUST NOT store a refresh token that answer carried, hold the access token it carried or record an audit entry for it.
+If the server answers a refresh as `connectors/access-token-ended-answer` or `connectors/access-token-registration-gone` says, then the server MUST NOT hold the access token that answer carried or record a `connector.token_refreshed` audit entry for it.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, storing, auditing and holding nothing from it, and answers the new key from the refresh token it stored`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose plugin was removed while the provider answered, and stores, audits and holds nothing from it`, `› answers 401 to a refresh whose key was replaced while the provider answered, keeping the refresh token it rotated and auditing and holding nothing, and answers the new key from that token`, `› answers 404 connector_not_found to a refresh whose registration was deleted and made again under the same key, keeping the refresh token it rotated and auditing and holding nothing`.
+
+### `connectors/access-token-ended-refused-marked`
+
+If the provider refuses a refresh as `connectors/access-token-refused` says, and the key the registration was made under is revoked or its plugin removed before the provider answered, and the plugin's sign-in has not changed since the server sent the refresh, then the server MUST mark the sign-in as refused as `connectors/access-token-refused-status` says.
+
+**Reason:** the refusal is a fact about the sign-in, whoever asked, and the owner must learn of it.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused`, `› answers 401 to a refresh the provider refused after its plugin was removed, and marks and audits nothing`.
 
 ### `connectors/access-token-audited`
 
@@ -720,11 +744,11 @@ While the wait that a `503 connector_sign_in_unavailable` named in `Retry-After`
 
 ### `connectors/access-token-life`
 
-If the provider answers a refresh with an `expires_in` that is not a number of seconds from 300 to 86400, or one that, counted from when the server sent the request, leaves five minutes or less when the answer arrives, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+If the provider answers a refresh with an `expires_in` that is not a number of seconds from 300 to 86400, or one that, counted from when the server sent the request, leaves five minutes or less at the instant the write that holds the answer commits, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
 
-**Reason:** `connectors/access-token-answer` promises more than five minutes, and the server reuses a token only while it has more than five minutes left, so a token that arrives with less is of no use to the connector.
+**Reason:** `connectors/access-token-answer` promises more than five minutes, and the server reuses a token only while it has more than five minutes left, so a token that arrives with less is of no use to the connector. A write can wait behind others, so the life is counted where the write commits.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`, `› answers 503 unreadable_answer to an answer with five minutes or less of life left when it arrives, counted from when the server asked, and answers one with more`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 for a provider that answers 5xx or an error that is not the owner's, with its outcome word, and marks nothing`, `› answers 503 unreadable_answer to an answer with five minutes or less of life left when it arrives, counted from when the server asked, and answers one with more`, `› answers 503 unreadable_answer to an answer whose life ran down while its write waited behind another, and answers one released at once`.
 
 ### `connectors/access-token-provider-text`
 
