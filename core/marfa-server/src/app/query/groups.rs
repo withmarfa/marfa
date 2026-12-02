@@ -140,15 +140,22 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
         false,
     )?;
 
-    let mut counted = Sql::new("SELECT count(*) FROM (SELECT 1 FROM items i WHERE ");
+    let reads_properties = grouping.reads_properties();
+    let mut counted = Sql::new("SELECT count(*), coalesce(sum(unreadable), 0) FROM (SELECT ");
+    counted.push(if reads_properties {
+        "json_type(i.properties) IS NOT 'object'"
+    } else {
+        "0"
+    });
+    counted.push(" AS unreadable FROM items i WHERE ");
     counted.append(&selected);
     counted.push(" LIMIT ");
     counted.bind(MAX_ITEMS + 1);
     counted.push(")");
-    let listed: i64 = read.tx.query_row(
+    let (listed, unreadable): (i64, i64) = read.tx.query_row(
         &counted.text,
         rusqlite::params_from_iter(&counted.values),
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if listed > MAX_ITEMS {
         return Err(bound(
@@ -158,15 +165,13 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
             ),
         ));
     }
+    if unreadable > 0 {
+        return Err(Refusal::internal("stored properties do not read"));
+    }
 
     let (key, join) = key_of(&grouping, &reach, &read.catalog)?;
     let mut sql = Sql::new("SELECT ");
     sql.append(&key);
-    sql.push(if grouping.reads_properties() {
-        ", json_type(i.properties) = 'object'"
-    } else {
-        ", 1"
-    });
     sql.push(" FROM items i");
     sql.append(&join);
     sql.push(" WHERE ");
@@ -176,9 +181,6 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     let mut statement = read.tx.prepare(&sql.text)?;
     let mut rows = statement.query(rusqlite::params_from_iter(&sql.values))?;
     while let Some(row) = rows.next()? {
-        if !row.get::<_, bool>(1)? {
-            return Err(Refusal::internal("stored properties do not read"));
-        }
         let text: String = row.get(0)?;
         let mut key: Json = serde_json::from_str(&text)
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;

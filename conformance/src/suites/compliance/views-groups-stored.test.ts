@@ -23,6 +23,8 @@ let sorted: string;
 const byProperties = new Map<string, string>();
 let byTags: string;
 let damaged: string;
+let wide: string;
+let wideDamaged: string;
 let witnesses: Record<string, unknown> = {};
 
 const groupsOf = (id: string) =>
@@ -61,12 +63,38 @@ beforeAll(async () => {
   }
   byTags = await view({ group: { by: "tags" } });
 
+  // More than 1,000 groups, and the damaged item written after all of them.
+  const page = await client.bulkItems({
+    items: Array.from({ length: 1_001 }, (_, n) => ({
+      type: "core.note",
+      tags: ["wide"],
+      properties: { title: "Wide", stage: `s${String(n)}` },
+    })),
+    mode: "create_only",
+  });
+  expect(page.status, JSON.stringify(page.error)).toBe(200);
+  const last = await client.createItem({
+    type: "core.note",
+    tags: ["wide"],
+    properties: { title: "Wide damaged", stage: "last" },
+  });
+  expect(last.status, JSON.stringify(last.error)).toBe(201);
+  wideDamaged = last.data.item.id;
+  const made = await client.createView({
+    title: "Wide",
+    query: { types: ["core.note"], filter: 'tags contains "wide"' },
+    group: { by: "properties.stage" },
+  });
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  wide = made.data.item.id;
+
   // The witnesses: each view answers before its stored value is damaged.
   witnesses = {
     sortedItems: (await client.listViewItems(sorted, {})).status,
     sortedGroups: (await client.listViewGroups(sorted)).data.groups,
     stage: (await client.listViewGroups(byProperties.get("properties.stage")!))
       .data.groups,
+    wide: (await client.listViewGroups(wide)).status,
   };
 
   await server.restart(() => {
@@ -81,6 +109,10 @@ beforeAll(async () => {
         .prepare("UPDATE items SET properties = jsonb('[]') WHERE id = ?")
         .run(damaged);
       expect(Number(properties.changes)).toBe(1);
+      const wideProperties = db
+        .prepare("UPDATE items SET properties = jsonb('[]') WHERE id = ?")
+        .run(wideDamaged);
+      expect(Number(wideProperties.changes)).toBe(1);
     });
   });
   client = new MarfaClient({
@@ -114,4 +146,11 @@ it("answers 500 internal_error when a listed item's stored properties do not rea
   const tags = await client.listViewGroups(byTags);
   expect(tags.status, JSON.stringify(tags.error)).toBe(200);
   expect(tags.data.groups).toEqual([{ key: "stored", count: 1 }]);
+});
+
+it("answers 500 internal_error for a damaged item whatever the count of groups, even when the view has more than 1,000 groups", async () => {
+  expect(witnesses.wide).toBe(400);
+  const answer = await groupsOf(wide);
+  expect(answer.status).toBe(500);
+  expect(await answer.json()).toEqual(INTERNAL);
 });

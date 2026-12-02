@@ -480,7 +480,7 @@ If a view lists more than 100,000 items to the key, then the server MUST answer 
 
 If a view's groups, once `group.hidden` leaves its groups out, number more than 1,000, then the server MUST answer `GET /views/{id}/groups` with `400 validation_error` naming `group.by`.
 
-**Reason:** an answer that dropped groups to stay small would leave out items with no sign that it had.
+**Reason:** an answer that dropped groups to stay small would leave out items with no sign that it had. A view with an item whose stored properties do not read is answered by `views/groups-properties-unreadable` first.
 
 **Tests:** `compliance/views-groups-bounds.test.ts › refuses more than 1,000 groups, naming group.by, and answers 1,000`.
 
@@ -488,9 +488,9 @@ If a view's groups, once `group.hidden` leaves its groups out, number more than 
 
 If a view groups by `title`, `status_group` or `properties.<name>` and the stored properties of an item the view lists to the key do not read as a JSON object, then the server MUST answer `GET /views/{id}/groups` with `500 internal_error`.
 
-**Reason:** a stored value that does not read is refused, never read as having no value, so a count never moves an item into the null group because its properties were damaged. A working copy refuses to group such an item too.
+**Reason:** a count never moves an item into the null group because its properties were damaged, and a working copy refuses to group such an item too. The server decides this before it counts groups, so a damaged item gives `500 internal_error` whether or not the view's groups pass 1,000, and after the bound on the items a view lists, so `views/groups-items-bound` is answered first.
 
-**Tests:** `compliance/views-groups-stored.test.ts › answers 500 internal_error when a listed item's stored properties do not read and the view groups by a property, and counts it when the view groups by tags`.
+**Tests:** `compliance/views-groups-stored.test.ts › answers 500 internal_error when a listed item's stored properties do not read and the view groups by a property, and counts it when the view groups by tags`, `compliance/views-groups-stored.test.ts › answers 500 internal_error for a damaged item whatever the count of groups, even when the view has more than 1,000 groups`.
 
 ### `views/groups-not-found`
 

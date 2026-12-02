@@ -249,7 +249,7 @@ fn listed<'a>(group: Option<&'a Value>, name: &str) -> impl Iterator<Item = &'a 
 }
 
 /// The groups `group.hidden` leaves, counted so far, each under the key it was first counted with.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Tally {
     hidden: HashSet<String>,
     groups: HashMap<String, (Value, u64)>,
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn equal_numbers_share_a_group_and_a_boolean_does_not() {
-        let mut tally = Tally::default();
+        let mut tally = Tally::new(None);
         tally.add(json!(1), 1).unwrap();
         tally.add(json!(1.0), 2).unwrap();
         tally.add(json!(true), 1).unwrap();
@@ -359,7 +359,7 @@ mod tests {
                 (Value::Null, 1)
             ]
         );
-        let mut full = Tally::default();
+        let mut full = Tally::new(None);
         full.add(json!(1), u64::MAX).unwrap();
         assert!(full.add(json!(1), 1).is_none());
     }
