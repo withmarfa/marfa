@@ -15,13 +15,18 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// The oldest version a writer upgrades in place; it refuses an older store.
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
 /// One SQL step per version, starting at `OLDEST_UPGRADED`.
-pub(super) const UPGRADES: &[&str] = &[JOURNAL_BY_ITEM, HOLDS_WAIT_ON, MADE_FOR_AND_ORDER];
+pub(super) const UPGRADES: &[&str] = &[
+    JOURNAL_BY_ITEM,
+    HOLDS_WAIT_ON,
+    MADE_FOR_AND_ORDER,
+    IN_FLIGHT_RUN,
+];
 
 /// Keys `folder_journal` by path and item, and keeps with each row the
 /// identity and bytes of the binding the item still has at its path.
@@ -131,6 +136,14 @@ const MADE_FOR_AND_ORDER: &str = concat!(
     fill_made_for!()
 );
 
+/// Keeps with each write when the server first answered its current run of
+/// sends that the key is in flight. A write in a run when its store is
+/// upgraded starts the run again at its next in-flight answer.
+const IN_FLIGHT_RUN: &str = "
+ALTER TABLE queue ADD COLUMN in_flight_since INTEGER;
+ALTER TABLE queue ADD COLUMN in_flight_last INTEGER;
+";
+
 /// How a queue saved at `found` is read into this build's: the columns this
 /// build added since, which the rows leave null for `queue_seq_given` to
 /// number and the SQL to fill once the rows and the old store's `meta` are in. `None` where this build
@@ -138,6 +151,8 @@ const MADE_FOR_AND_ORDER: &str = concat!(
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if found == SCHEMA_VERSION {
         Some((&[], ""))
+    } else if found == 14 {
+        Some((&["in_flight_since", "in_flight_last"], ""))
     } else if upgraded(found) {
         Some((
             &[
@@ -145,6 +160,8 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "made_for_origin",
                 "queued_seq",
                 "answered_after_seq",
+                "in_flight_since",
+                "in_flight_last",
             ],
             fill_made_for!(),
         ))

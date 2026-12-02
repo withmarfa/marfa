@@ -494,7 +494,17 @@ CREATE TABLE IF NOT EXISTS queue (
   -- `queue_seq` when the answer was stored: a write numbered at or below it
   -- was queued before the answer. Null while unanswered and for an answer
   -- stored before the store kept it.
-  answered_after_seq INTEGER
+  answered_after_seq INTEGER,
+  -- When the server first answered the current run of this write's sends
+  -- `409 idempotency_key_in_flight`, in milliseconds on the store's clock. The
+  -- claim that answer named lapses a claim's length (`marfa_rules::idempotency`)
+  -- after it at the latest, so an in-flight answer counts against the write
+  -- only from then on. Null while the key is not in flight.
+  in_flight_since INTEGER,
+  -- When the latest in-flight answer of the run was met, on the same clock. An
+  -- answer more than fifteen minutes after it, or after a time the clock has
+  -- not reached, begins a new run instead.
+  in_flight_last INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
 -- Numbers a write queued without one above every number the store has

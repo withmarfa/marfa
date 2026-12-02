@@ -708,3 +708,130 @@ fn named_writes_are_found_through_the_index_on_their_id() {
         "{plan}"
     );
 }
+
+fn in_flight_write(conn: &Connection) -> String {
+    enqueue(
+        conn,
+        &NewWrite {
+            kind: WriteKind::UploadBlob,
+            item_id: None,
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: Some("a-blob"),
+            base_version: None,
+            payload: "{}",
+            depends_on: &[],
+        },
+    )
+    .unwrap()
+    .id
+}
+
+fn in_flight_run(conn: &Connection, id: &str) -> (Option<i64>, Option<i64>) {
+    conn.query_row(
+        "SELECT in_flight_since, in_flight_last FROM queue WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .unwrap()
+}
+
+fn move_in_flight_run_back(conn: &Connection, id: &str, behind_ms: i64) {
+    conn.execute(
+        "UPDATE queue SET in_flight_since = in_flight_since - ?2,
+                          in_flight_last = in_flight_last - ?2
+          WHERE id = ?1",
+        params![id, behind_ms],
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_in_flight_answer_counts_only_once_the_run_is_a_claim_long() {
+    let conn = conn();
+    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+    let id = in_flight_write(&conn);
+    assert!(!note_in_flight(&conn, &id).unwrap());
+
+    move_in_flight_run_back(&conn, &id, claim - 5_000);
+    assert!(
+        !note_in_flight(&conn, &id).unwrap(),
+        "an answer inside the claim counted"
+    );
+    move_in_flight_run_back(&conn, &id, 10_000);
+    assert!(
+        note_in_flight(&conn, &id).unwrap(),
+        "an answer after the claim lapsed was not counted, so a key held in flight loops for good"
+    );
+    assert!(
+        note_in_flight(&conn, &id).unwrap(),
+        "the run was dropped by counting"
+    );
+}
+
+#[test]
+fn an_in_flight_run_begins_again_after_a_long_gap_or_a_clock_set_back() {
+    let conn = conn();
+    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+    let minute = 60_000;
+
+    let idle = in_flight_write(&conn);
+    note_in_flight(&conn, &idle).unwrap();
+    move_in_flight_run_back(&conn, &idle, 16 * minute);
+    assert!(
+        !note_in_flight(&conn, &idle).unwrap(),
+        "an answer long after the last was counted against a run it did not belong to"
+    );
+    let (since, last) = in_flight_run(&conn, &idle);
+    assert_eq!(since, last, "the new run did not begin at the answer");
+
+    let continued = in_flight_write(&conn);
+    note_in_flight(&conn, &continued).unwrap();
+    move_in_flight_run_back(&conn, &continued, 14 * minute);
+    assert!(
+        note_in_flight(&conn, &continued).unwrap(),
+        "a gap under fifteen minutes began a new run, so a key held in flight never counts"
+    );
+
+    let ahead = in_flight_write(&conn);
+    note_in_flight(&conn, &ahead).unwrap();
+    move_in_flight_run_back(&conn, &ahead, -(claim + minute));
+    assert!(
+        !note_in_flight(&conn, &ahead).unwrap(),
+        "a run ahead of the clock was kept"
+    );
+    let (since, _) = in_flight_run(&conn, &ahead);
+    assert!(since.unwrap() <= now_millis());
+}
+
+#[test]
+fn an_in_flight_run_ends_with_a_verdict_and_with_a_release() {
+    let conn = conn();
+    let held = |conn: &Connection, id: &str| in_flight_run(conn, id) != (None, None);
+
+    let answered = in_flight_write(&conn);
+    note_in_flight(&conn, &answered).unwrap();
+    assert!(held(&conn, &answered), "the run was never begun");
+    record_verdict(
+        &conn,
+        &answered,
+        &Answered {
+            verdict: Verdict::Blocked,
+            reason: Some(BlockedReason::KeySpent.as_str()),
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )
+    .unwrap();
+    assert!(!held(&conn, &answered), "a verdict left the run standing");
+
+    let spent = in_flight_write(&conn);
+    note_in_flight(&conn, &spent).unwrap();
+    crate::row_writes::spend_key(&conn, &spent).unwrap();
+    assert!(
+        !held(&conn, &spent),
+        "a fresh key kept the run of the one it replaced"
+    );
+}

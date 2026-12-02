@@ -1060,6 +1060,15 @@ pub(super) fn settle(
             drop(conn);
             finish_counted(core, row, refusals, envelope)
         }
+        Classified::InFlight => {
+            let conn = core.conn()?;
+            if !store::note_in_flight(&conn, &row.id)? {
+                return Ok(Settled::plain(None, None, row.refusals));
+            }
+            let refusals = store::count_refusal(&conn, &row.id)?;
+            drop(conn);
+            finish_counted(core, row, refusals, envelope)
+        }
         Classified::Landed { id, code } => land(core, stop, row, answer, &id, code, pass),
         Classified::Delivered => settle_delivered(core, stop, row, shape, pass),
         Classified::Trashed => {

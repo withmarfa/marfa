@@ -742,6 +742,23 @@ fn whole(
         Classified::Block(reason) | Classified::BlockQueue(reason) => {
             (Verdict::Blocked, reason.as_str().to_string())
         }
+        Classified::InFlight => {
+            let lapsed = recorded(core, || {
+                let mut conn = core.conn()?;
+                let tx = conn.transaction()?;
+                let mut lapsed = false;
+                for write in writes {
+                    lapsed |= store::note_in_flight(&tx, &write.id)?;
+                }
+                tx.commit()?;
+                Ok(lapsed)
+            })?;
+            if !lapsed {
+                let told = told_as(core, writes, |now| Settled::plain(None, None, now.refusals))?;
+                return lead_with_joined(told);
+            }
+            return counted(core, writes, envelope, None);
+        }
         _ => return counted(core, writes, envelope, None),
     };
     recorded(core, || {

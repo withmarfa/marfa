@@ -102,7 +102,9 @@ fn record_verdict_inner(
                     environmental_streak = CASE WHEN ?7 THEN environmental_streak ELSE 0 END,
                     environmental_since = CASE WHEN ?7 THEN environmental_since ELSE NULL END,
                     environmental_last = CASE WHEN ?7 THEN environmental_last ELSE NULL END,
-                    last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END
+                    last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END,
+                    in_flight_since = NULL,
+                    in_flight_last = NULL
               WHERE id = ?1"
         ),
         params![
@@ -272,6 +274,41 @@ pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError>
         [id],
     )?;
     Ok(())
+}
+
+/// Notes that the server answered the write `409 idempotency_key_in_flight`,
+/// and answers whether the key has stayed in flight for a claim's length since
+/// the first such answer of the run. The claim that answer named was taken
+/// before it, so it lapses by then, and an answer after that is a claim a
+/// later send took. A run begins afresh where there is none, the previous
+/// answer is more than `RUN_GAP_MILLIS` back, or the clock has not reached the
+/// time a stored answer was met.
+pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let now = now_millis();
+    conn.execute_cached(
+        "UPDATE queue
+            SET in_flight_since = CASE WHEN in_flight_since IS NULL
+                                            OR in_flight_last IS NULL
+                                            OR in_flight_since > ?2
+                                            OR in_flight_last > ?2
+                                            OR ?2 - in_flight_last > ?3
+                                       THEN ?2
+                                       ELSE in_flight_since END,
+                in_flight_last = ?2
+          WHERE id = ?1",
+        params![id, now, RUN_GAP_MILLIS],
+    )?;
+    let since: i64 = conn
+        .query_row_cached(
+            "SELECT in_flight_since FROM queue WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            CoreError::Store(format!("no queued write {id} to note an in-flight answer on"))
+        })?;
+    Ok(now - since >= marfa_rules::idempotency::CLAIM_MILLIS)
 }
 
 pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
@@ -529,6 +566,7 @@ pub fn release_tracking_instance_changes(
                         conflicted_copy_id = NULL, answered_at = NULL, answered_after_seq = NULL,
                         refusals = 0, environmental_streak = 0, environmental_since = NULL,
                         environmental_last = NULL, last_failure = NULL,
+                        in_flight_since = NULL, in_flight_last = NULL,
                         made_for = CASE WHEN verdict = ?2 AND reason = ?3
                           THEN {NAMED_INSTANCE} ELSE made_for END
                   WHERE id = ?1"

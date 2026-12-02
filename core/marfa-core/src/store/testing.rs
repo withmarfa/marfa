@@ -38,8 +38,22 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
 }
 
 /// Gives the store at `path`, which no connection holds open, the queue
+/// schema version 14 names, keeping its rows.
+pub fn as_schema_14(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE queue DROP COLUMN in_flight_since;
+             ALTER TABLE queue DROP COLUMN in_flight_last;
+             PRAGMA user_version = 14;",
+        )
+        .unwrap();
+}
+
+/// Gives the store at `path`, which no connection holds open, the queue
 /// schema version 13 names, keeping its rows.
 pub fn as_schema_13(path: &std::path::Path) {
+    as_schema_14(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

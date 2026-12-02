@@ -24,6 +24,7 @@ import type { Harness, ScriptedWrites } from "./harness.js";
 let harness: Harness | undefined;
 
 afterEach(async () => {
+  delete process.env.MARFA_TEST_FAULT;
   await harness?.stop();
   harness = undefined;
 });
@@ -77,6 +78,15 @@ function serverRow(): ScriptedWrites["read"] {
       }),
     ),
   ];
+}
+
+/**
+ * The store's clock, moved to `minutes` ahead of the real one by the debug
+ * build's `clock-offset` fault, for every command that follows. The server's
+ * claim on a key lasts a minute, and no fixture waits that long.
+ */
+function clockAt(minutes: number): void {
+  process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
 }
 
 /** Queue one update to the held item, script the answers, and drain `times`. */
@@ -845,33 +855,97 @@ describe("the class that is neither retries and is counted", () => {
     ).toBeNull();
   });
 
-  it("retries a key the server reports in flight, and counts it", async () => {
+  it("leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing", async () => {
     harness = await hydratedHarness("class-in-flight", { items: held() });
     const reports = await drainAgainst(
       harness,
       {
         update: [
-          refusal(409, "idempotency_key_in_flight", "still answering"),
-          refusal(409, "idempotency_key_in_flight", "still answering"),
+          ...Array.from({ length: 5 }, () =>
+            refusal(409, "idempotency_key_in_flight", "still answering"),
+          ),
           answers.updated(wireItem({ id: HELD.id, version: 4 })),
         ],
       },
-      3,
+      6,
     );
     expect(
-      reports.slice(0, 2).map((report) => report.verdicts[0]?.refusals),
-      "a key the server has not finished answering was not counted, so a write that will never settle retries forever",
-    ).toEqual([1, 2]);
+      reports.slice(0, 5).map((report) => report.verdicts[0]?.refusals),
+      "an answer the server's claim could still stand behind was counted, so five drains inside one claim made the write dead",
+    ).toEqual([0, 0, 0, 0, 0]);
     // A 409 that is neither of the two blocking ones: the status alone does
     // not decide, and this is the case that says so.
     expect(
-      reports[0]?.verdicts[0]?.verdict,
-      "a key still in flight was blocked or refused, and a further attempt clears it",
-    ).toBeNull();
+      reports.slice(0, 5).map((report) => report.verdicts[0]?.verdict),
+      "a key still in flight was blocked, refused or marked dead, and a further attempt clears it",
+    ).toEqual([null, null, null, null, null]);
     expect(
-      reports[2]?.verdicts[0]?.verdict,
+      reports[5]?.verdicts[0]?.verdict,
       "the write was not taken once the server finished with the key",
     ).toBe("accepted");
+  });
+
+  it("counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling", async () => {
+    harness = await hydratedHarness("class-in-flight-lapsed", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: Array.from({ length: 7 }, () => inFlight),
+    });
+    const drain = async (): Promise<DrainReport> => {
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    clockAt(0);
+    const first = await drain();
+    clockAt(0.5);
+    const second = await drain();
+    expect(
+      [first, second].map((report) => report.verdicts[0]?.refusals),
+      "an answer inside the claim was counted, which is what the later ones are held against",
+    ).toEqual([0, 0]);
+
+    clockAt(2);
+    const lapsed: DrainReport[] = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      lapsed.push(await drain());
+    }
+    expect(
+      lapsed.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "a key held in flight past the claim was never counted, so a write the server never finishes retries forever",
+    ).toEqual([
+      [1, null],
+      [2, null],
+      [3, null],
+      [4, null],
+      [5, "dead"],
+    ]);
   });
 });
 

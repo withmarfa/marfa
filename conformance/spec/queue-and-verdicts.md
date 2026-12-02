@@ -1572,11 +1572,11 @@ When a write is answered `2xx` with a body the device cannot read as its operati
 
 ### `queue-and-verdicts/in-flight-counted`
 
-When the server answers a write `409 idempotency_key_in_flight`, a device MUST count a refusal against the write rather than block or refuse it.
+When the server answers a write `409 idempotency_key_in_flight`, a device MUST leave the write unblocked and uncounted until the server's claim on its key could have lapsed, and count a refusal against it with each such answer after that.
 
-**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it.
+**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it. The device gets its answer at once, so five drains in a few seconds are one claim answering five times, and counting each would make a write the server is about to finish `dead`. The claim lasts 60 seconds (`marfa_rules::idempotency::CLAIM_MILLIS`) from the first such answer in a run, which ends when a later answer comes more than 15 minutes after the one before it. The server takes the claim over after it lapses, so an answer past that point means the write never finished, and counting from there brings it to the ceiling instead of retrying for good.
 
-**Tests:** `device/classification.test.ts › retries a key the server reports in flight, and counts it`.
+**Tests:** `device/classification.test.ts › leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing`, `› counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling`.
 
 ### `queue-and-verdicts/counted-goes-on`
 

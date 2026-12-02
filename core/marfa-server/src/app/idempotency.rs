@@ -24,7 +24,6 @@ use crate::db::Write;
 pub use expiry::{UNREAD, expire};
 
 pub const MAX_KEY_CHARACTERS: usize = 255;
-const LEASE_MS: i64 = 60_000;
 const MAX_KEPT_BYTES: usize = 1_048_576;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,7 +209,7 @@ pub async fn enter(app: &App, caller: &Caller, key: &str, fingerprint: String) -
             if record.state == "complete" {
                 return Ok(Ok(record));
             }
-            if elapsed_ms(&record.created_at, &at)? < LEASE_MS {
+            if elapsed_ms(&record.created_at, &at)? < marfa_rules::idempotency::CLAIM_MILLIS {
                 return Err(Refusal::new(
                     Code::IdempotencyKeyInFlight,
                     format!(

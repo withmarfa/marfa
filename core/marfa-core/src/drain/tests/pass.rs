@@ -584,3 +584,49 @@ fn a_write_resent_after_a_renewal_is_sent_to_no_other_instance() {
         assert!(reach::expired(&conn).unwrap());
     }
 }
+
+#[test]
+fn a_key_in_flight_counts_only_once_it_has_stayed_so_past_the_servers_claim() {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![crate::scripted::refusal(409, "idempotency_key_in_flight")],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let state = || {
+        let write = core.queue().unwrap().pop().unwrap();
+        (write.verdict, write.refusals)
+    };
+    for drain in 1..=5 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, 0),
+            "drain {drain} counted an answer the server's claim could still stand behind"
+        );
+    }
+    assert_eq!(server.seen("/items/a").len(), 5, "the write was not sent each drain");
+
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE queue SET in_flight_since = in_flight_since - ?1,
+                              in_flight_last = in_flight_last - ?1",
+            [marfa_rules::idempotency::CLAIM_MILLIS],
+        )
+        .unwrap();
+    for counted in 1..=4 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, counted),
+            "an in-flight answer after the claim lapsed was not counted"
+        );
+    }
+    core.drain().unwrap();
+    assert_eq!(
+        state(),
+        (Some(Verdict::Dead), 5),
+        "a key held in flight for good was never marked dead"
+    );
+}

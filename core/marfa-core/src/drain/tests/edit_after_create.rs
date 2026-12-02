@@ -532,6 +532,15 @@ fn an_edit_read_at_version_0_behind_a_dead_create_is_refused_unsent_and_goes_whe
         vec![crate::scripted::refusal(409, "idempotency_key_in_flight")],
     );
     core.drain().unwrap();
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE queue SET in_flight_since = in_flight_since - ?1,
+                              in_flight_last = in_flight_last - ?1",
+            [marfa_rules::idempotency::CLAIM_MILLIS],
+        )
+        .unwrap();
+    core.drain().unwrap();
     assert_eq!(queued(&core, &made.id).verdict, Some(Verdict::Dead));
 
     let edit = core
