@@ -18221,7 +18221,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty or holds more than 64 entries, or `cursor` came from another listing.
+             *     - `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty, holds an empty entry or holds more than 64 entries, or `cursor` came from another listing.
              */
             400: {
                 headers: {
@@ -18655,7 +18655,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range, or `columns` is empty or names a column the table doesn't declare.
+             *     - `validation_error`: a query parameter is unknown or out of range, or `columns` is empty, holds an empty entry, holds more than 64 entries or names a column the table doesn't declare.
              */
             400: {
                 headers: {

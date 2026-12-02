@@ -30876,7 +30876,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty or holds more than 64 entries, or `cursor` came from another listing.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty, holds an empty entry or holds more than 64 entries, or `cursor` came from another listing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31183,7 +31183,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, or `columns` is empty or names a column the table doesn't declare.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, or `columns` is empty, holds an empty entry, holds more than 64 entries or names a column the table doesn't declare.",
             "content": {
               "application/json": {
                 "schema": {
