@@ -62558,11 +62558,18 @@
             }
           },
           "409": {
-            "description": "- `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.\n- `connector_sign_in_settings_missing`: the client ID or secret holds no value Marfa can read; `details.settings` names each.\n- `connector_not_signed_in`: the owner hasn't signed in.\n- `connector_sign_in_required`: the provider refused the sign-in, so the owner must sign in again. `details.reason` says why.",
+            "description": "- `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.\n- `connector_sign_in_settings_missing`: the client ID or secret holds no value Marfa can read; `details.settings` names each.\n- `connector_not_signed_in`: the owner hasn't signed in.\n- `connector_sign_in_required`: the provider refused the sign-in, so the owner must sign in again. `details.reason` says why.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectorNotSignedInOrConnectorSignInNotDeclaredOrConnectorSignInRequiredOrConnectorSignInSettingsMissingRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InstanceChangedRefusal"
+                    }
+                  ]
                 }
               }
             },
