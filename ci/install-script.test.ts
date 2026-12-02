@@ -1,8 +1,10 @@
 /**
  * `scripts/install.sh` installs the `marfa` command line, `marfa-server` and the
  * tunnel connector from a release. It installs nothing it has not checked: the
- * archive must match its line in the release's checksum file, `marfa` and
- * `marfa-server` in it must run and report the release asked for, and a connector must run.
+ * archive must match its line in the release's checksum file, GitHub's proof
+ * that Marfa's release workflow made the release must hold where a tool can
+ * check it, `marfa` and `marfa-server` in it must run and report the release
+ * asked for, and a connector must run.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -13,10 +15,12 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -30,10 +34,56 @@ const CONNECTOR = "cloudflared";
 
 const cleanup: string[] = [];
 afterEach(() => {
+  tools = undefined;
   for (const directory of cleanup.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * The programs the script needs, linked into one folder, so a test's PATH holds
+ * neither the GitHub CLI nor cosign unless the test puts a stand-in there.
+ */
+let tools: string | undefined;
+function systemTools(): string {
+  if (tools === undefined) {
+    tools = folder();
+    for (const name of [
+      "sh",
+      "curl",
+      "tar",
+      "awk",
+      "mktemp",
+      "rm",
+      "mkdir",
+      "cp",
+      "mv",
+      "chmod",
+      "cut",
+      "tr",
+      "wc",
+      "uname",
+      "sysctl",
+      "sha256sum",
+      "shasum",
+      "grep",
+      "tail",
+      "jq",
+      "gzip",
+    ]) {
+      let found = "";
+      try {
+        found = execFileSync("sh", ["-c", `command -v ${name}`], {
+          encoding: "utf8",
+        }).trim();
+      } catch {
+        continue;
+      }
+      if (found.startsWith("/")) symlinkSync(found, join(tools, name));
+    }
+  }
+  return tools;
+}
 
 function folder(): string {
   const directory = mkdtempSync(join(tmpdir(), "marfa-install-script-"));
@@ -112,7 +162,7 @@ function install(
   const ran = spawnSync("sh", [SCRIPT], {
     encoding: "utf8",
     env: {
-      PATH: process.env.PATH ?? "",
+      PATH: systemTools(),
       HOME: folder(),
       MARFA_DOWNLOAD_BASE: `file://${base}`,
       MARFA_VERSION: options.version ?? "0.0.23",
@@ -307,7 +357,7 @@ describe("it installs nothing it cannot vouch for", () => {
     chmodSync(join(fake, "uname"), 0o755);
     refused(
       install(release("0.0.23"), {
-        env: { PATH: `${fake}:${process.env.PATH ?? ""}` },
+        env: { PATH: `${fake}:${systemTools()}` },
       }),
       "FreeBSD is not supported",
     );
@@ -326,7 +376,7 @@ describe("it installs nothing it cannot vouch for", () => {
     );
     chmodSync(join(fake, "uname"), 0o755);
     chmodSync(join(fake, "sysctl"), 0o755);
-    return { PATH: `${fake}:${process.env.PATH ?? ""}` };
+    return { PATH: `${fake}:${systemTools()}` };
   }
 
   it("refuses an Intel Mac before it downloads anything, and says why", () => {
@@ -353,5 +403,171 @@ describe("it installs nothing it cannot vouch for", () => {
     expect(done.status).not.toBe(0);
     expect(done.err).toContain("MARFA_INSTALL_DIR");
     chmodSync(locked, 0o700);
+  });
+});
+
+describe("it checks who made the release before it installs anything", () => {
+  const WORKFLOW = "withmarfa/marfa/.github/workflows/release.yml";
+  const SIGNER =
+    "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v0.0.23";
+
+  /** A program that logs its arguments and exits as asked. `gh auth token` always answers. */
+  function standIn(path: string, name: string, log: string, exit: number) {
+    const body =
+      name === "gh"
+        ? `if [ "$1" = auth ]; then exit 0; fi\n`
+        : `case "$*" in *--help*) echo "--new-bundle-format"; exit 0 ;; esac\n`;
+    writeFileSync(
+      join(path, name),
+      `#!/bin/sh\n${body}echo "$*" >> "${log}"\nexit ${exit}\n`,
+    );
+    chmodSync(join(path, name), 0o755);
+  }
+
+  /** The real curl, except that GitHub's attestation API answers with one bundle. */
+  function curlStandIn(path: string, log: string) {
+    const real = execFileSync("sh", ["-c", "command -v curl"], {
+      encoding: "utf8",
+    }).trim();
+    writeFileSync(
+      join(path, "curl"),
+      `#!/bin/sh
+case "$*" in
+  *api.github.com*)
+    echo "$*" >> "${log}.curl"
+    while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+    printf '{"attestations":[{"bundle":{"mediaType":"bundle"}}]}' > "$out"
+    exit 0 ;;
+esac
+exec "${real}" "$@"
+`,
+    );
+    chmodSync(join(path, "curl"), 0o755);
+  }
+
+  function withTools(names: Array<"gh" | "cosign">, exit: number) {
+    const path = folder();
+    const log = join(folder(), "calls");
+    for (const name of names) standIn(path, name, log, exit);
+    if (names.includes("cosign")) curlStandIn(path, log);
+    return { env: { PATH: `${path}:${systemTools()}` }, log };
+  }
+
+  const calls = (log: string) =>
+    existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  const installed = (dir: string) => existsSync(join(dir, "marfa"));
+
+  it("passes a release the GitHub CLI vouches for, holding the checksum file and the archive to the release workflow on its tag", () => {
+    const { env, log } = withTools(["gh"], 0);
+    const done = install(release("0.0.23"), { env });
+    expect(done.status, done.err).toBe(0);
+    expect(installed(done.dir)).toBe(true);
+    const lines = calls(log);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("marfa-0.0.23-checksums.txt");
+    expect(lines[1]).toMatch(
+      /marfa-0\.0\.23-(darwin-arm64|linux-x86_64|linux-aarch64)\.tar\.gz/,
+    );
+    for (const line of lines) {
+      expect(line).toContain("attestation verify");
+      expect(line).toContain("--repo withmarfa/marfa");
+      expect(line).toContain(`--signer-workflow ${WORKFLOW}`);
+      expect(line).toContain("--source-ref refs/tags/v0.0.23");
+      expect(line).toContain(
+        "--cert-oidc-issuer https://token.actions.githubusercontent.com",
+      );
+      expect(line).toContain("--deny-self-hosted-runners");
+    }
+  });
+
+  it("refuses a release the GitHub CLI does not vouch for, and installs nothing", () => {
+    const { env } = withTools(["gh"], 1);
+    const done = install(release("0.0.23"), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("did not hold");
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("uses cosign when there is no GitHub CLI, holding the bundle to the same workflow and tag", () => {
+    const { env, log } = withTools(["cosign"], 0);
+    const base = release("0.0.23");
+    const done = install(base, { env });
+    expect(done.status, done.err).toBe(0);
+    expect(installed(done.dir)).toBe(true);
+    const digest = createHash("sha256")
+      .update(readFileSync(join(base, "marfa-0.0.23-checksums.txt")))
+      .digest("hex");
+    expect(readFileSync(`${log}.curl`, "utf8")).toContain(
+      `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:${digest}?per_page=100`,
+    );
+    const verifies = calls(log).filter((line) =>
+      line.startsWith("verify-blob-attestation"),
+    );
+    expect(verifies).toHaveLength(2);
+    for (const line of verifies) {
+      expect(line).toContain("--new-bundle-format");
+      expect(line).toContain("--type slsaprovenance1");
+      expect(line).toContain(
+        "--certificate-oidc-issuer https://token.actions.githubusercontent.com",
+      );
+      expect(line).toContain(`--certificate-identity ${SIGNER}`);
+      expect(line).toContain(
+        "--certificate-github-workflow-repository withmarfa/marfa",
+      );
+      expect(line).toContain("--certificate-github-workflow-trigger push");
+    }
+  });
+
+  it("refuses a release cosign does not vouch for, and installs nothing", () => {
+    const { env } = withTools(["cosign"], 1);
+    const done = install(release("0.0.23"), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("prefers the GitHub CLI, and does not fall back to cosign when it refuses", () => {
+    const path = folder();
+    const log = join(folder(), "calls");
+    standIn(path, "gh", log, 1);
+    standIn(path, "cosign", log, 0);
+    curlStandIn(path, log);
+    const done = install(release("0.0.23"), {
+      env: { PATH: `${path}:${systemTools()}` },
+    });
+    expect(done.status).not.toBe(0);
+    expect(installed(done.dir)).toBe(false);
+    expect(calls(log).some((line) => line.startsWith("verify-blob"))).toBe(
+      false,
+    );
+  });
+
+  it("says plainly that it could not check, prints the command to run, and installs on the checksum when no tool is present", () => {
+    const done = install(release("0.0.23"));
+    expect(done.status, done.err).toBe(0);
+    expect(installed(done.dir)).toBe(true);
+    expect(done.out).toContain("could not check who made this release");
+    expect(done.out).toContain(
+      `gh attestation verify marfa-0.0.23-checksums.txt --repo withmarfa/marfa --signer-workflow ${WORKFLOW} --source-ref refs/tags/v0.0.23 --deny-self-hosted-runners`,
+    );
+  });
+
+  it("refuses when no tool is present and MARFA_REQUIRE_PROOF is set", () => {
+    const done = install(release("0.0.23"), {
+      env: { MARFA_REQUIRE_PROOF: "1" },
+    });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("MARFA_REQUIRE_PROOF");
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("checks nothing with MARFA_SKIP_PROOF, for the release's own proof of the script", () => {
+    const { env, log } = withTools(["gh"], 1);
+    const done = install(release("0.0.23"), {
+      env: { ...env, MARFA_SKIP_PROOF: "1" },
+    });
+    expect(done.status, done.err).toBe(0);
+    expect(calls(log)).toEqual([]);
   });
 });

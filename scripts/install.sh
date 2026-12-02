@@ -5,7 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | sh
 #
 # It picks the archive for this machine, checks it against the release's
-# checksum file, and puts the programs in one folder: the server looks for the
+# checksum file, checks GitHub's proof that Marfa's release workflow made the
+# release, and puts the programs in one folder: the server looks for the
 # connector beside itself, and runs it only once its owner links the instance
 # to Marfa Cloud. Running it again installs the latest release over the last,
 # or leaves the install as it is.
@@ -13,8 +14,14 @@
 #
 #   MARFA_VERSION      a release such as 0.0.70; the latest when not set
 #   MARFA_INSTALL_DIR  where the programs go; ~/.local/bin when not set
+#   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot be
+#                        checked; without it, a machine that has neither a signed-in
+#                        GitHub CLI (`gh`) nor `cosign` with `jq` installs on the
+#                        checksum alone, and says so
 #
-# MARFA_DOWNLOAD_BASE replaces the release address, for the script's own tests.
+# MARFA_DOWNLOAD_BASE replaces the release address, and MARFA_SKIP_PROOF=1 skips
+# the proof of origin, both for the release's own tests of this script, whose
+# files GitHub has not yet attested.
 set -eu
 
 repo="withmarfa/marfa"
@@ -75,20 +82,111 @@ curl -fsSL -o "$work/$archive" "$base/$archive" 2>/dev/null ||
 curl -fsSL -o "$work/$sums" "$base/$sums" 2>/dev/null ||
   fail "could not download $sums, so the archive cannot be checked. Nothing was installed."
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    fail "neither sha256sum nor shasum is installed, so the archive cannot be checked."
+  fi
+}
+
 # The archive must match its line in the checksum file, exactly once.
 expected=$(awk -v name="$archive" '$2 == name { print $1 }' "$work/$sums")
 [ -n "$expected" ] || fail "$sums has no line for $archive. Nothing was installed."
 [ "$(printf '%s\n' "$expected" | wc -l | tr -d ' ')" = 1 ] ||
   fail "$sums names $archive more than once. Nothing was installed."
-if command -v sha256sum >/dev/null 2>&1; then
-  actual=$(sha256sum "$work/$archive" | cut -d' ' -f1)
-elif command -v shasum >/dev/null 2>&1; then
-  actual=$(shasum -a 256 "$work/$archive" | cut -d' ' -f1)
-else
-  fail "neither sha256sum nor shasum is installed, so the archive cannot be checked."
-fi
+actual=$(sha256_of "$work/$archive")
 [ "$actual" = "$expected" ] ||
   fail "the checksum of $archive does not match the release's. Nothing was installed."
+
+# The checksum file comes from the release it vouches for, so it shows the
+# download is whole and says nothing about who made it. GitHub holds a signed
+# proof that Marfa's release workflow, run for this tag on a runner GitHub
+# hosts, made the checksum file and the archive. The server's own update holds
+# a release to the same workflow and tag (updates/swap-proof-signer).
+workflow=".github/workflows/release.yml"
+tag="v$version"
+issuer="https://token.actions.githubusercontent.com"
+identity="https://github.com/$repo/$workflow@refs/tags/$tag"
+check_command="gh attestation verify $sums --repo $repo --signer-workflow $repo/$workflow --source-ref refs/tags/$tag --deny-self-hosted-runners"
+
+refuse_proof() {
+  fail "$1 Nothing was installed."
+}
+
+verify_with_gh() {
+  for file in "$sums" "$archive"; do
+    gh attestation verify "$work/$file" --repo "$repo" \
+      --signer-workflow "$repo/$workflow" --source-ref "refs/tags/$tag" \
+      --cert-oidc-issuer "$issuer" --deny-self-hosted-runners >"$work/proof.log" 2>&1 ||
+      return 1
+  done
+}
+
+verify_with_cosign() {
+  digest=$(sha256_of "$work/$sums")
+  curl -fsSL -o "$work/attestations.json" \
+    "https://api.github.com/repos/$repo/attestations/sha256:$digest?per_page=100" 2>/dev/null ||
+    return 1
+  jq -c '.attestations[].bundle' "$work/attestations.json" >"$work/bundles.jsonl" 2>/dev/null ||
+    return 1
+  newer=
+  if cosign verify-blob-attestation --help 2>&1 | grep -q -- '--new-bundle-format'; then
+    newer=--new-bundle-format
+  fi
+  while IFS= read -r bundle; do
+    printf '%s\n' "$bundle" >"$work/bundle.json"
+    held=1
+    for file in "$sums" "$archive"; do
+      # shellcheck disable=SC2086
+      cosign verify-blob-attestation --bundle "$work/bundle.json" $newer \
+        --type slsaprovenance1 \
+        --certificate-oidc-issuer "$issuer" \
+        --certificate-identity "$identity" \
+        --certificate-github-workflow-repository "$repo" \
+        --certificate-github-workflow-trigger push \
+        "$work/$file" >"$work/proof.log" 2>&1 || held=
+    done
+    [ -n "$held" ] && return 0
+  done <"$work/bundles.jsonl"
+  return 1
+}
+
+if [ "${MARFA_SKIP_PROOF:-}" = 1 ]; then
+  say "Skipping the check of who made this release, as MARFA_SKIP_PROOF asks."
+else
+  tool=
+  if command -v gh >/dev/null 2>&1 &&
+    { [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || gh auth token >/dev/null 2>&1; }; then
+    tool=gh
+  elif command -v cosign >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    tool=cosign
+  fi
+  case "$tool" in
+    gh)
+      say "Checking who made this release with the GitHub CLI..."
+      verify_with_gh ||
+        refuse_proof "GitHub's proof that Marfa's release workflow made release $version did not hold: $(tail -n 3 "$work/proof.log" | tr '\n' ' ')"
+      ;;
+    cosign)
+      say "Checking who made this release with cosign..."
+      verify_with_cosign ||
+        refuse_proof "GitHub's proof that Marfa's release workflow made release $version could not be fetched or did not hold: $(tail -n 3 "$work/proof.log" 2>/dev/null | tr '\n' ' ')"
+      ;;
+    *)
+      if [ "${MARFA_REQUIRE_PROOF:-}" = 1 ]; then
+        refuse_proof "who made release $version could not be checked, because this machine has neither the GitHub CLI signed in (gh) nor cosign with jq, and MARFA_REQUIRE_PROOF is set."
+      fi
+      say "Warning: could not check who made this release, because this machine has neither the GitHub CLI signed in (gh) nor cosign with jq."
+      say "The archive matches the release's checksum file, which shows it is whole but not who made it."
+      say "To check it yourself, download the release's files and run:"
+      say "  gh release download $tag --repo $repo --pattern 'marfa-$version-*'"
+      say "  $check_command"
+      ;;
+  esac
+fi
 
 mkdir "$work/unpack"
 tar -xzf "$work/$archive" -C "$work/unpack"

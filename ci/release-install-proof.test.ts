@@ -120,6 +120,12 @@ describe("the proof script", () => {
     expect(script).toContain('"$repo/scripts/install.sh"');
   });
 
+  it("skips the install script's proof of origin, which GitHub makes only when the release publishes", () => {
+    expect(
+      script.match(/MARFA_SKIP_PROOF=1 MARFA_DOWNLOAD_BASE=/g),
+    ).toHaveLength(2);
+  });
+
   it("runs the connector the installer put beside the server", () => {
     expect(script).toContain('"$dir/cloudflared" --version');
   });
