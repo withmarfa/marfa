@@ -140,18 +140,53 @@ beforeAll(async () => {
     trackEdge(ctx, edge.data.edge.id);
   }
 
+  // A part restored on its own while its host stays in the bin is no part.
+  const parts = `${mark}-parts`;
+  const hosts: string[] = [];
+  for (const name of ["Binned host", "Kept host"]) {
+    hosts.push(
+      await made({ type: "core.entity", tags: [parts], properties: { name } }),
+    );
+  }
+  for (const [host, tag] of [
+    [hosts[0], "restored"],
+    [hosts[1], "part"],
+  ] as const) {
+    const part = await made({
+      type: "core.note",
+      tags: [parts, tag],
+      properties: { title: `A ${tag} comment` },
+    });
+    const edge = await client.createEdge({
+      from_id: part,
+      to_id: host!,
+      edge_type: "comments-on",
+    });
+    expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
+    trackEdge(ctx, edge.data.edge.id);
+    if (tag === "restored") {
+      expect((await client.deleteItem(host!)).ok).toBe(true);
+      expect((await client.restoreItem(part)).ok).toBe(true);
+    }
+  }
+
   const zones = ["UTC", "Europe/Paris", "America/New_York"];
   const add = (
     name: string,
     group: Record<string, unknown>,
-    options: { reader?: boolean; types?: string[]; zones?: string[] } = {},
+    options: {
+      reader?: boolean;
+      types?: string[];
+      zones?: string[];
+      filter?: string;
+    } = {},
   ) =>
     cases.push({
       name,
       settings: {
         query: {
           types: options.types ?? ALL,
-          filter: `tags contains "${mark}"`,
+          filter: options.filter ?? `tags contains "${mark}"`,
         },
         ...(Object.keys(group).length > 0 ? { group } : {}),
       },
@@ -190,6 +225,11 @@ beforeAll(async () => {
   add("a backref", { by: "backref[references]" });
   add("presence of an edge", { by: "edge[references]", bucket: "presence" });
   add("no group", {});
+  add(
+    "parts, with a host in the bin the copy holds",
+    { by: "tags" },
+    { filter: `tags contains "${parts}" AND part eq true` },
+  );
   add("notes by tags", { by: "tags" }, notesOnly);
   add("notes by a property", { by: "properties.probe" }, notesOnly);
   add(
@@ -241,7 +281,7 @@ beforeAll(async () => {
   });
   value(
     await owner.hydrate([...ALL, "system.view"], "all", {
-      edgeTypes: ["references"],
+      edgeTypes: ["references", "comments-on"],
     }),
   );
   narrow = new CliDevice({

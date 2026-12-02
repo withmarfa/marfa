@@ -221,6 +221,32 @@ beforeAll(async () => {
   }
   expect((await client.deleteItem(trashedChild)).ok).toBe(true);
 
+  // A part restored on its own while its host stays in the bin is no part.
+  const parts = `${mark}-parts`;
+  for (const tag of ["restored", "kept"]) {
+    const host = await made({
+      type: "core.entity",
+      tags: [parts],
+      properties: { name: `A ${tag} comment's host` },
+    });
+    const part = await made({
+      type: "core.note",
+      tags: [parts],
+      properties: { title: `A ${tag} comment`, body: "" },
+    });
+    const edge = await client.createEdge({
+      from_id: part,
+      to_id: host,
+      edge_type: "comments-on",
+    });
+    expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
+    trackEdge(ctx, edge.data.edge.id);
+    if (tag === "restored") {
+      expect((await client.deleteItem(host)).ok).toBe(true);
+      expect((await client.restoreItem(part)).ok).toBe(true);
+    }
+  }
+
   const filter = `tags contains "${mark}"`;
   const asc = (by: string) => ({ by, direction: "asc" });
   const desc = (by: string) => ({ by, direction: "desc" });
@@ -300,6 +326,12 @@ beforeAll(async () => {
     4,
   );
   add("beneath a leaf", { query: { beneath: grandchild } }, 1);
+  add(
+    "parts, with a host in the bin the copy holds",
+    { query: { filter: `tags contains "${parts}" AND part eq true` } },
+    1,
+    1,
+  );
   const words = (condition: string) => ({
     filter: `${filter} AND properties.words ${condition}`,
   });
@@ -383,7 +415,7 @@ beforeAll(async () => {
     await device.hydrate(
       ["core.note", "core.entity", "core.media.book", "system.view"],
       "all",
-      { edgeTypes: ["parent-of"] },
+      { edgeTypes: ["parent-of", "comments-on"] },
     ),
   );
 });
