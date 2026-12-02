@@ -1,0 +1,265 @@
+use serde_json::json;
+
+use super::workbook::{X, workbook};
+use super::*;
+use crate::{Formats, Outcome, Position};
+
+fn new_table(text: &str, options: Options) -> Result<Import, Refusal> {
+    plan(
+        text,
+        Target::NewTable {
+            title: "Cellar".into(),
+        },
+        Options {
+            name: "cellar".into(),
+            ..options
+        },
+    )
+}
+
+fn kinds(import: &Import) -> Vec<(String, String)> {
+    import
+        .new_columns()
+        .unwrap()
+        .iter()
+        .map(|(name, definition)| (name.clone(), definition["type"].as_str().unwrap().into()))
+        .collect()
+}
+
+fn pair(name: &str, kind: &str) -> (String, String) {
+    (name.into(), kind.into())
+}
+
+#[test]
+fn a_new_table_takes_names_from_headers_and_kinds_only_where_every_value_fits() {
+    let import = new_table(
+        "Wine Name,Vintage,Price,Bottled,Code,Opened,Mixed\n\
+         Rioja,2019,12.5,true,007,2024-05-01,3\n\
+         Fino,2020,8,false,010,2024-06-02,n/a\n\
+         Cava,,,,,,\n",
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&import),
+        [
+            pair("wine_name", "string"),
+            pair("vintage", "integer"),
+            pair("price", "number"),
+            pair("bottled", "boolean"),
+            pair("code", "string"),
+            pair("opened", "date"),
+            pair("mixed", "string"),
+        ]
+    );
+    assert_eq!(
+        import.new_columns().unwrap()["wine_name"]["label"],
+        json!("Wine Name")
+    );
+
+    let forced = new_table(
+        "Vintage\n2019\n",
+        Options {
+            kinds: [("vintage".to_string(), "string".to_string())].into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(kinds(&forced), [pair("vintage", "string")]);
+    let bad = new_table(
+        "Vintage\n2019\n",
+        Options {
+            kinds: [("vintage".to_string(), "thumbnail".to_string())].into(),
+            ..Options::default()
+        },
+    );
+    assert!(matches!(bad, Err(Refusal::Choice(_))));
+}
+
+#[test]
+fn headers_that_fit_one_name_are_told_apart() {
+    let import = new_table("Wine Name,wine-name\na,b\n", Options::default()).unwrap();
+    let names: Vec<String> = import.new_columns().unwrap().keys().cloned().collect();
+    assert_eq!(names, ["wine_name", "wine_name_2"]);
+}
+
+#[test]
+fn headers_match_names_then_labels_and_unmatched_ones_refuse_the_file() {
+    let import = plan(
+        "Name,VINTAGE,Price ($)\nRioja,2019,9\n",
+        cellar(),
+        Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        import.routing(),
+        [
+            ("Name", Some("name")),
+            ("VINTAGE", Some("vintage")),
+            ("Price ($)", Some("price"))
+        ]
+    );
+
+    let refused = plan("Name,Region\nRioja,Spain\n", cellar(), Options::default()).unwrap_err();
+    assert!(refused.to_string().contains("\"Region\""), "{refused}");
+
+    let skipped = Options {
+        skip: vec!["Region".into()],
+        ..Options::default()
+    };
+    let import = plan("Name,Region\nRioja,Spain\n", cellar(), skipped).unwrap();
+    assert_eq!(import.routing()[1], ("Region", None));
+
+    let mapped = Options {
+        map: [("Region".to_string(), "note".to_string())].into(),
+        ..Options::default()
+    };
+    let import = plan("Name,Region\nRioja,Spain\n", cellar(), mapped).unwrap();
+    assert_eq!(import.records[0].values["note"], json!("Spain"));
+
+    let twice = plan("Name,name\nRioja,x\n", cellar(), Options::default());
+    assert!(matches!(twice, Err(Refusal::Choice(_))));
+}
+
+#[test]
+fn a_cell_that_does_not_fit_is_refused_with_its_row_column_and_reason() {
+    let long = "x".repeat(25);
+    let text = format!(
+        "Name,Vintage,Opened,Price\n\
+         {long},2019,2024-05-01,1\n\
+         Rioja,9007199254740993,2024-05-01,1\n\
+         Fino,007,2024-05-01,1\n\
+         Cava,2020,03/04/2026,1\n\
+         Sherry,2020,2024-05-01,cheap\n\
+         ,2020,2024-05-01,1\n\
+         Port,2020,2024-05-01,1\n"
+    );
+    let preview = preview(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        &mut Server::new(),
+    );
+    let refusals: Vec<(Position, Option<&str>, Option<&str>)> = preview
+        .records
+        .iter()
+        .filter_map(|record| match &record.outcome {
+            Outcome::Refused(reasons) => {
+                assert!(!reasons[0].message.is_empty());
+                Some((
+                    record.position,
+                    reasons[0].header.as_deref(),
+                    reasons[0].column.as_deref(),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        refusals,
+        [
+            (Position::Line(2), Some("Name"), Some("name")),
+            (Position::Line(3), Some("Vintage"), Some("vintage")),
+            (Position::Line(4), Some("Vintage"), Some("vintage")),
+            (Position::Line(5), Some("Opened"), Some("opened")),
+            (Position::Line(6), Some("Price"), Some("price")),
+            (Position::Line(7), Some("Name"), Some("name")),
+        ]
+    );
+    assert_eq!(preview.counts().new, 1);
+}
+
+#[test]
+fn an_ambiguous_date_needs_a_format_and_then_follows_it() {
+    let text = "Name,Opened\nRioja,03/04/2026\n";
+    for (format, expected) in [("DD/MM/YYYY", "2026-04-03"), ("MM/DD/YYYY", "2026-03-04")] {
+        let options = Options {
+            formats: Formats {
+                date_format: Some(format.into()),
+                ..Formats::default()
+            },
+            ..Options::default()
+        };
+        let import = plan(text, cellar(), options).unwrap();
+        assert_eq!(import.records[0].values["opened"], json!(expected));
+    }
+    assert!(
+        !plan(text, cellar(), Options::default()).unwrap().records[0]
+            .reasons
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_row_over_the_size_a_row_holds_is_refused() {
+    let text = format!(
+        "Name,Note\nRioja,{}\nFino,{}\n",
+        "x".repeat(70_000),
+        "x".repeat(60_000)
+    );
+    let preview = preview(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        &mut Server::new(),
+    );
+    assert!(matches!(preview.records[0].outcome, Outcome::Refused(_)));
+    assert_eq!(preview.records[1].outcome, Outcome::New);
+}
+
+#[test]
+fn workbook_dates_follow_the_workbook_in_either_system() {
+    for (date1904, expected) in [(false, "2023-03-15"), (true, "2027-03-16")] {
+        let bytes = workbook(
+            &[(
+                "Cellar",
+                vec![
+                    vec![X::T("Name"), X::T("Opened")],
+                    vec![X::T("Rioja"), X::D(45000.0)],
+                ],
+            )],
+            date1904,
+        );
+        let sheet = read(&bytes, Format::Xlsx, &ReadOptions::default()).unwrap();
+        let import = Import::new(sheet, cellar(), Options::default()).unwrap();
+        assert_eq!(import.records[0].values["opened"], json!(expected));
+    }
+}
+
+#[test]
+fn blank_repeated_and_doubled_keys_are_refused() {
+    let mut server = Server::new();
+    server.rows.insert(
+        rows_key(),
+        vec![
+            server::Row {
+                id: "01900000-0000-7000-8000-000000000001".into(),
+                values: json!({"name": "Cava"}).as_object().unwrap().clone(),
+            },
+            server::Row {
+                id: "01900000-0000-7000-8000-000000000002".into(),
+                values: json!({"name": "Cava"}).as_object().unwrap().clone(),
+            },
+        ],
+    );
+    let text = "Name,Vintage\nRioja,2019\nRioja,2020\nCava,2018\nFino,2021\n";
+    let preview = preview(plan(text, cellar(), keyed("name")).unwrap(), &mut server);
+    let outcomes: Vec<&Outcome> = preview
+        .records
+        .iter()
+        .map(|record| &record.outcome)
+        .collect();
+    let Outcome::Refused(first) = outcomes[0] else {
+        panic!("{outcomes:?}")
+    };
+    assert!(first[0].message.contains("line 2") && first[0].message.contains("line 3"));
+    assert!(matches!(outcomes[1], Outcome::Refused(_)));
+    let Outcome::Refused(doubled) = outcomes[2] else {
+        panic!("{outcomes:?}")
+    };
+    assert!(
+        doubled[0].message.contains("matches 2"),
+        "{}",
+        doubled[0].message
+    );
+    assert_eq!(outcomes[3], &Outcome::New);
+
+    let blank = plan("Name,Vintage\n,2019\n", cellar(), keyed("name")).unwrap();
+    assert!(blank.records[0].reasons[0].message.contains("blank"));
+}

@@ -117,6 +117,7 @@ pub(crate) enum Class {
 /// What Marfa holds that a key finds, by key.
 pub(crate) type Existing = HashMap<String, Vec<Held>>;
 
+#[derive(Debug)]
 pub struct Import {
     pub(crate) target: Target,
     pub(crate) slots: Vec<Slot>,

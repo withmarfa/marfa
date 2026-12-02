@@ -21,3 +21,6 @@ pub use run::{
 };
 pub use sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, is_blank};
 pub use target::{NEW_COLUMN_KINDS, Options, Target, default_label, fit_name};
+
+#[cfg(test)]
+mod tests;

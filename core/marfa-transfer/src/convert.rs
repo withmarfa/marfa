@@ -380,7 +380,9 @@ fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
         DateSystem::Year1900 => match held {
             ..=0 => return Err("holds a time with no date.".into()),
             60 => {
-                return Err("holds 29 February 1900, a day Excel counts that never existed.".into());
+                return Err(
+                    "holds 29 February 1900, a day Excel counts that never existed.".into(),
+                );
             }
             1..=59 => time::days_from_civil(1899, 12, 31) + held,
             _ => time::days_from_civil(1899, 12, 30) + held,
