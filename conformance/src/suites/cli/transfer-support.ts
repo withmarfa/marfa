@@ -147,7 +147,12 @@ export function transferKit(c: CliContext, dir: string) {
               res.end(text);
               return;
             }
-            const target = new URL(path, c.apiUrl);
+            const origin = new URL(c.apiUrl).origin;
+            const target = new URL(path, origin);
+            if (!path.startsWith("/") || target.origin !== origin) {
+              res.writeHead(400).end();
+              return;
+            }
             const forwarded = httpRequest(
               target,
               { method, headers: { ...req.headers, host: target.host } },
