@@ -1156,6 +1156,7 @@ fn record_columns(record: &Value) -> Cols {
                 "finished",
                 "note",
                 "host sandbox",
+                "problems",
             ],
             vec![
                 owned("id"),
@@ -1165,6 +1166,7 @@ fn record_columns(record: &Value) -> Cols {
                 when.to_string(),
                 said.to_string(),
                 host_sandbox_status(record),
+                current_problems(record),
             ],
         );
     }
@@ -1564,6 +1566,23 @@ fn delivery_answer(delivery: &Value) -> String {
         (None, Some(error)) => error.to_string(),
         (None, None) => "no answer yet".to_string(),
     }
+}
+
+/// A connector's saved problems as `key: message` pairs in key order, empty when it has none.
+fn current_problems(record: &Value) -> String {
+    record
+        .get("problems")
+        .and_then(Value::as_object)
+        .map(|problems| {
+            let mut pairs: Vec<_> = problems.iter().collect();
+            pairs.sort_by_key(|(key, _)| key.as_str());
+            pairs
+                .iter()
+                .map(|(key, message)| format!("{key}: {}", message.as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .unwrap_or_default()
 }
 
 fn run_note(run: &Value) -> &str {
@@ -2217,6 +2236,37 @@ pub(crate) mod tests {
             "id  source  name     last run   finished              note          host sandbox\n\
              c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited  unreported\n\
              c2  linear  Tickets  never run                                      unreported"
+        );
+    }
+
+    #[test]
+    fn a_connector_shows_its_current_problems_by_key() {
+        let text = describe(&json!({
+            "data": [
+                {
+                    "id": "c1", "key_id": "k1", "source": "github", "name": "Issues",
+                    "last_run": null,
+                    "problems": {"feed": "Feed unavailable", "auth": "Token expired"},
+                },
+                {"id": "c2", "key_id": "k1", "source": "linear", "name": "Tickets", "last_run": null, "problems": {}},
+            ],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "id  source  name     last run   host sandbox  problems\n\
+             c1  github  Issues   never run  unreported    auth: Token expired; feed: Feed unavailable\n\
+             c2  linear  Tickets  never run  unreported"
+        );
+    }
+
+    #[test]
+    fn current_problems_are_in_key_order_not_in_the_order_of_their_messages() {
+        let record = json!({"problems": {"feed-2": "b", "feed": "a", "a b": "c"}});
+        assert_eq!(
+            crate::output::current_problems(&record),
+            "a b: c; feed: a; feed-2: b"
         );
     }
 
