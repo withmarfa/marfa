@@ -25,6 +25,7 @@ use super::archive::{self, MANIFEST, Out, Parted};
 use super::blobs::folder::{self as backup_folder, Area, Folder};
 use super::blobs::restore::{Named, Readable};
 use super::blobs::s3::S3;
+use super::blobs::storage_class::Class;
 use super::blobs::store::{ByteStream, Store};
 use super::blobs::upkeep::{Replicated, object_store_said, replicate_one, said_by_address};
 use super::blobs::{Attached, Blob, Hash, Kept, Retry, Wanted, folder_shortfall, unsettled};
@@ -93,6 +94,7 @@ pub(super) struct Stored {
     size: u64,
     /// The ETag an object store lists it with, or the stamp a backup folder gives it.
     tag: Option<String>,
+    class: Class,
 }
 
 /// What the database records of backups.
@@ -109,6 +111,8 @@ struct State {
     last_failed_at: Option<String>,
     /// Whether the last failure was the destination not answering.
     last_error_in_store: bool,
+    /// The files the last run's backup was put without, as JSON.
+    lost: Option<String>,
 }
 
 /// The change count a backup taken in this snapshot holds.
@@ -124,7 +128,7 @@ fn state(tx: &Transaction<'_>) -> Result<State> {
     let found = tx
         .prepare_cached(
             "SELECT changes, backed_up, backed_up_version, last_backup, last_backup_at, failures, \
-             last_error, last_failed_at, last_error_in_store FROM backup_state WHERE id = 1",
+             last_error, last_failed_at, last_error_in_store, lost FROM backup_state WHERE id = 1",
         )?
         .query_row([], |row| {
             Ok(State {
@@ -137,20 +141,21 @@ fn state(tx: &Transaction<'_>) -> Result<State> {
                 last_error: row.get(6)?,
                 last_failed_at: row.get(7)?,
                 last_error_in_store: row.get(8)?,
+                lost: row.get(9)?,
             })
         })
         .optional()?;
     Ok(found.unwrap_or_default())
 }
 
-/// Records the backup put; one put without files it names counts as a failed run, with `without`.
+/// Records the backup put; one put without the files in `lost` counts as a failed run.
 fn record_put(
     tx: &Transaction<'_>,
     store: &str,
     changes: i64,
     name: &str,
     at: Stamp,
-    without: Option<&str>,
+    lost: &[String],
 ) -> Result<()> {
     tx.prepare_cached("UPDATE backups SET confirmed = 1 WHERE store_id = ?1 AND name = ?2")?
         .execute(params![store, name])?;
@@ -161,17 +166,22 @@ fn record_put(
          last_backup = ?2, last_backup_at = ?3",
         params![changes, name, at, archive::VERSION as i64],
     )?;
-    match without {
-        Some(message) => record_failure(tx, message, at, false),
+    match lost_message(name, lost) {
+        Some(message) => {
+            record_failure(tx, &message, at, false)?;
+            let named = serde_json::to_string(lost)
+                .map_err(|_| Refusal::internal("a backup's lost files did not print"))?;
+            tx.execute("UPDATE backup_state SET lost = ?1 WHERE id = 1", [named])?;
+        }
         None => {
             tx.execute(
                 "UPDATE backup_state SET failures = 0, last_error = NULL, last_failed_at = NULL, \
-                 last_error_in_store = 0 WHERE id = 1",
+                 last_error_in_store = 0, lost = NULL WHERE id = 1",
                 [],
             )?;
-            Ok(())
         }
     }
+    Ok(())
 }
 
 /// Records a failed run; `in_store` is whether the destination did not answer.
@@ -179,7 +189,8 @@ fn record_failure(tx: &Transaction<'_>, error: &str, at: Stamp, in_store: bool) 
     tx.execute(
         "INSERT INTO backup_state (id, failures, last_error, last_failed_at, last_error_in_store) \
          VALUES (1, 1, ?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
-         failures = failures + 1, last_error = ?1, last_failed_at = ?2, last_error_in_store = ?3",
+         failures = failures + 1, last_error = ?1, last_failed_at = ?2, last_error_in_store = ?3, \
+         lost = NULL",
         params![error, at, in_store],
     )?;
     Ok(())
@@ -461,7 +472,7 @@ fn forget_backups(tx: &Transaction<'_>, store: &str) -> Result<usize> {
         .execute([store])?;
     tx.execute(
         "UPDATE backup_state SET backed_up = NULL, backed_up_version = NULL, last_backup = NULL, \
-         last_backup_at = NULL WHERE id = 1",
+         last_backup_at = NULL, lost = NULL WHERE id = 1",
         [],
     )?;
     stock::forget_store(tx, store)?;
@@ -506,6 +517,30 @@ enum Look {
     Gone,
     /// Another Marfa server holds the folder while this store's claim waits, as the words say.
     Held(String),
+    /// Earlier work of this server holds the folder while this store's claim waits, as the words
+    /// say.
+    Waits(String),
+}
+
+/// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
+/// unless the store says it waits for earlier work of this server.
+fn look_at(folder: &Folder) -> Look {
+    match folder.files().reach() {
+        Ok(()) => Look::There,
+        Err(Some(untaken)) if untaken.kind() == std::io::ErrorKind::ResourceBusy => {
+            let why = format!(
+                "The backup folder {} takes no copies: {}",
+                folder.root().display(),
+                claim_waits(&untaken)
+            );
+            if super::blobs::disk::waits(&untaken) {
+                Look::Waits(why)
+            } else {
+                Look::Held(why)
+            }
+        }
+        Err(_) => Look::Gone,
+    }
 }
 
 /// A file the destination holds, as one read of it answers.
@@ -529,6 +564,18 @@ impl Destination {
             Kept::Bucket { s3, .. } => Some(Destination::Bucket(s3)),
             Kept::Folder(folder) => Some(Destination::Folder(folder)),
         }
+    }
+
+    /// The backup folder's lock, which a backup keeps until it ends. An object store has none.
+    async fn lock(&self) -> Result<Option<backup_folder::Lock>> {
+        let Destination::Folder(folder) = self else {
+            return Ok(None);
+        };
+        let held = folder.clone();
+        blocking(move || held.hold())
+            .await
+            .map(Some)
+            .map_err(|error| self.unreachable("taking the backup folder", &error))
     }
 
     /// For an attachment of a named store, which is never a missing destination.
@@ -595,13 +642,13 @@ impl Destination {
         )
     }
 
-    /// The files directly in `instance`'s folder of `area`, by name, with each one's size and the
-    /// ETag an object store or the stamp a backup folder lists it with.
+    /// The files directly in `instance`'s folder of `area`, by name, with each one's size, the
+    /// ETag an object store or the stamp a backup folder lists it with, and its class.
     async fn listed(
         &self,
         area: Area,
         instance: &str,
-    ) -> std::io::Result<Vec<(String, u64, Option<String>)>> {
+    ) -> std::io::Result<Vec<(String, u64, Option<String>, Class)>> {
         match self {
             Destination::Bucket(bucket) => {
                 let own = format!("{}/{instance}", area.name());
@@ -612,7 +659,7 @@ impl Destination {
                 let listed = blocking(move || folder.list_in(area, &instance)).await?;
                 Ok(listed
                     .into_iter()
-                    .map(|(name, size, stamp)| (name, size, Some(stamp)))
+                    .map(|(name, size, stamp)| (name, size, Some(stamp), Class::AtOnce))
                     .collect())
             }
         }
@@ -624,7 +671,7 @@ impl Destination {
             .listed(area, instance)
             .await?
             .into_iter()
-            .map(|(name, size, _)| (name, size))
+            .map(|(name, size, ..)| (name, size))
             .collect())
     }
 
@@ -634,10 +681,29 @@ impl Destination {
             .listed(Area::Parts, instance)
             .await?
             .into_iter()
-            .filter_map(|(name, size, tag)| {
-                Some((parts::parse(&name)?.to_string(), Stored { size, tag }))
+            .filter_map(|(name, size, tag, class)| {
+                let sha256 = parts::parse(&name)?.to_string();
+                Some((sha256, Stored { size, tag, class }))
             })
             .collect())
+    }
+
+    /// Whether the store keeps the part `name` of `instance`, listed in `class`, where no read
+    /// answers until it is restored; `None` where it holds none. It waits at most `limit`.
+    async fn archived(
+        &self,
+        instance: &str,
+        name: &str,
+        class: Class,
+        limit: Duration,
+    ) -> std::io::Result<Option<bool>> {
+        match (self, class) {
+            (Destination::Bucket(bucket), Class::Tiered) => {
+                let key = key_of(Area::Parts, instance, name);
+                super::blobs::store::within(limit, bucket.in_archive_tier(&key)).await
+            }
+            _ => Ok(Some(class == Class::Archived)),
+        }
     }
 
     /// Every backup in an instance's folder, as its folder and name, and its size.
@@ -1353,17 +1419,7 @@ impl App {
         let (folder, faults) = (folder.clone(), self.faults.clone());
         let answered = super::health::bounded(move || {
             faults.hold_blocking(HOLD_DISK_PROBE);
-            let there = match folder.files().reach() {
-                Ok(()) => Look::There,
-                Err(Some(untaken)) if untaken.kind() == std::io::ErrorKind::ResourceBusy => {
-                    Look::Held(format!(
-                        "The backup folder {} takes no copies: {}",
-                        folder.root().display(),
-                        claim_waits(&untaken)
-                    ))
-                }
-                Err(_) => Look::Gone,
-            };
+            let there = look_at(&folder);
             looking.store(false, Ordering::Release);
             there
         })
@@ -1630,6 +1686,8 @@ pub enum StoreFault {
     FolderGone,
     /// Another Marfa server holds the backup folder while this store's adopt claim waits.
     FolderHeld,
+    /// Earlier work of this server holds the backup folder while this store's adopt claim waits.
+    FolderWaits,
     /// A look at the backup folder did not answer in time.
     FolderSilent,
     /// The last run of `blob-replicate` copied nothing because the destination refused.
@@ -1669,6 +1727,7 @@ fn store_trouble(
                 return Some((StoreFault::FolderGone, folder_not_there(folder)));
             }
             Some(Some(Look::Held(error))) => return Some((StoreFault::FolderHeld, error)),
+            Some(Some(Look::Waits(error))) => return Some((StoreFault::FolderWaits, error)),
             Some(None) => {
                 let error = format!(
                     "The backup folder {} did not answer in time.",
@@ -1748,6 +1807,35 @@ async fn refuse_if_gone(app: &App, store: String, name: String, asker: Caller) {
     }
 }
 
+/// Whether the last run leaves a scheduled run of an unchanged instance nothing to add: it put a
+/// whole backup, or one without files that no store gives whole yet. A run that put none is run
+/// again.
+async fn nothing_to_add(app: &App, held: &State) -> Result<bool> {
+    if held.failures == 0 {
+        return Ok(true);
+    }
+    let Some(lost) = &held.lost else {
+        return Ok(false);
+    };
+    let Ok(lost) = serde_json::from_str::<Vec<String>>(lost) else {
+        tracing::warn!("The files the last backup was put without do not read, so one is taken");
+        return Ok(false);
+    };
+    // Bytes that come back change nothing the database counts, so each file is asked for.
+    for hash in lost {
+        let Ok(hash) = Hash::parse(&hash) else {
+            tracing::warn!("A file the last backup was put without does not read, so one is taken");
+            return Ok(false);
+        };
+        if app.given_again(&hash).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Puts a backup where backups go. A run that is not `forced`, which a scheduled one is not, puts
+/// none where nothing a backup holds changed since the last one put and `nothing_to_add` holds.
 async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<Outcome> {
     let destination = app.destination().await?;
     let Ok(_running) = app.backups.running.try_lock() else {
@@ -1767,14 +1855,19 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
         && held.backed_up_version == Some(archive::VERSION as i64)
         && newest.is_some()
         && newest == held.last_backup;
-    if !forced && held.failures == 0 && current {
+    if !forced && current && nothing_to_add(app, &held).await? {
         for name in &withdrawn {
             withdraw(app, &destination, name).await;
         }
         return Ok(Outcome::Unchanged);
     }
     bring_replication_forward(app).await;
-    match put(app, &destination, asker.as_ref()).await {
+    // Kept to the end of the run, whatever the settings name by then.
+    let (_lock, taken) = match destination.lock().await {
+        Ok(lock) => (lock, put(app, &destination, asker.as_ref()).await),
+        Err(refused) => (None, Err(refused)),
+    };
+    match taken {
         Ok(Put {
             at,
             name,
@@ -1786,7 +1879,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
             mut stock,
         }) => {
             let store = destination.id();
-            let (recorded, without) = (name.clone(), lost_message(&name, &lost));
+            let (recorded, without) = (name.clone(), lost.clone());
             let (standing, now) = (asker.clone(), app.clock.stamp());
             let kept = app
                 .db
@@ -1797,7 +1890,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
                         refuse(tx, &store, &recorded)?;
                         return Ok(Err(refusal));
                     }
-                    record_put(tx, &store, changes, &recorded, at, without.as_deref())?;
+                    record_put(tx, &store, changes, &recorded, at, &without)?;
                     Ok(Ok(files_waiting(tx, &store, &recorded)?))
                 })
                 .await?;
@@ -2421,6 +2514,43 @@ mod tests {
         Hash::parse(&format!("sha256:{index:064x}")).unwrap()
     }
 
+    #[test]
+    fn a_claim_that_waits_for_earlier_work_is_not_called_held_by_another_server() {
+        use crate::app::blobs::disk::{self, Disk, Place};
+        use crate::folder_lock::{lock_dir, open_dir};
+        let root = tempfile::TempDir::new().unwrap();
+        let folder = backup_folder::unmounted_at(root.path());
+        let area = root.path().join("files").join("instance");
+        std::fs::create_dir_all(&area).unwrap();
+        let id = folder.files().id().to_string();
+        std::fs::write(area.join(disk::PENDING), &id).unwrap();
+
+        // The witness: another server's lock on the folder is held by that server.
+        let server = lock_dir(open_dir(&area).unwrap()).ok().unwrap();
+        let look = look_at(&folder);
+        assert!(matches!(look, Look::Held(_)), "{look:?}");
+        let destination = Destination::Folder(folder.clone());
+        let (fault, _) = store_trouble(&destination, Some(Some(look)), None).unwrap();
+        assert_eq!(fault, StoreFault::FolderHeld);
+        drop(server);
+
+        // Earlier work of this server holds it, and the store waits for that work.
+        let work = Disk::open(&area, Place::BackupFiles, None).unwrap();
+        let held = work.hold().unwrap();
+        std::fs::remove_file(area.join(disk::MARKER)).unwrap();
+        let waiting = Disk::unmounted(id, area, Place::BackupFiles);
+        waiting.wait_for(work.let_go());
+        folder.swap(waiting);
+        let look = look_at(&folder);
+        let Look::Waits(said) = &look else {
+            panic!("{look:?}");
+        };
+        assert!(!said.contains("another Marfa server"), "{said}");
+        let (fault, error) = store_trouble(&destination, Some(Some(look)), None).unwrap();
+        assert_eq!(fault, StoreFault::FolderWaits, "{error}");
+        drop(held);
+    }
+
     /// `hours` after the first backup.
     fn at(hours: i64) -> Stamp {
         Stamp::read("2026-11-01T00:00:00.000Z")
@@ -2533,7 +2663,7 @@ mod tests {
         // The clock is put back before those 32 days; a new backup holds a file.
         let fresh = named(0);
         hold(&tx, BUCKET, &fresh, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &fresh, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &fresh, at(0), &[]).unwrap();
         let next = named(1);
         hold(&tx, BUCKET, &next, &[]).unwrap();
         listed.push(next);
@@ -2637,7 +2767,7 @@ mod tests {
         hold(&tx, BUCKET, &late, &files(&[&a])).unwrap();
         settled(&tx, &[], &[], at(1));
         hold(&tx, BUCKET, &next, &[]).unwrap();
-        record_put(&tx, BUCKET, 0, &next, at(1), None).unwrap();
+        record_put(&tx, BUCKET, 0, &next, at(1), &[]).unwrap();
         settled(&tx, &[&next], &[], at(1));
         assert_eq!(held_of(&tx, &[&a]), ['a']);
 
@@ -2658,7 +2788,7 @@ mod tests {
         let (kept, late) = (named(0), named(1));
 
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &late, &files(&[&b])).unwrap();
         refuse(&tx, BUCKET, &late).unwrap();
         for hour in 1..=OMISSIONS {
@@ -2688,7 +2818,7 @@ mod tests {
         let (first, second) = (named(0), named(1));
 
         hold(&tx, BUCKET, &first, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &first, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &first, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &second, &[]).unwrap();
         settled(&tx, &[&second], &[], at(1));
         assert_eq!(held_of(&tx, &[&a]), ['a']);
@@ -2730,7 +2860,7 @@ mod tests {
         let (kept, failed) = (named(0), named(1));
 
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &failed, &[]).unwrap();
         settled(&tx, &refs(&daily(1..=40)), &[], at(40 * 24));
 
@@ -3151,11 +3281,11 @@ mod tests {
         registered(&tx, &[&a, &b]);
         let (kept, late, newest) = (named(0), named(1), named(48));
         hold(&tx, BUCKET, &kept, &files(&[&a])).unwrap();
-        record_put(&tx, BUCKET, 0, &kept, at(0), None).unwrap();
+        record_put(&tx, BUCKET, 0, &kept, at(0), &[]).unwrap();
         hold(&tx, BUCKET, &late, &files(&[&a])).unwrap();
         refuse(&tx, BUCKET, &late).unwrap();
         hold(&tx, BUCKET, &newest, &files(&[&b])).unwrap();
-        record_put(&tx, BUCKET, 0, &newest, at(48), None).unwrap();
+        record_put(&tx, BUCKET, 0, &newest, at(48), &[]).unwrap();
         settled(&tx, &[&kept, &late, &newest], &[], at(48));
         let listing = || [late.clone(), newest.clone()].into_iter();
         let withdrawn = names(&[&late]);
@@ -3201,6 +3331,23 @@ mod tests {
         let app = App::start(settings).await.unwrap();
         app.clock.pause(true);
         (dir, folder, app)
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn a_lost_file_whose_hash_does_not_read_leaves_a_backup_to_take() {
+        let (_dir, _folder, app) = backing_up_to_a_folder().await;
+        let held = |lost: &str| State {
+            failures: 1,
+            lost: Some(lost.to_string()),
+            ..State::default()
+        };
+        assert!(nothing_to_add(&app, &held("[]")).await.unwrap());
+        assert!(
+            !nothing_to_add(&app, &held("[\"not a hash\"]"))
+                .await
+                .unwrap()
+        );
     }
 
     /// Puts a backup, then leaves a later one refused with its manifest in the folder, as a
@@ -3378,6 +3525,32 @@ mod tests {
             None,
             "a later backup that day does not thin it"
         );
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn a_cancelled_backup_lets_its_folder_go() {
+        let (_dir, folder, app) = backing_up_to_a_folder().await;
+        let area = folder
+            .path()
+            .join(backup_folder::FILES)
+            .join(&app.instance_id);
+        app.faults.set("hold:backup:put", None).unwrap();
+        let running = app.clone();
+        let taking = tokio::spawn(async move { back_up(&running, true, None).await.map(drop) });
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !app.faults.list().iter().any(|fault| fault.waiting > 0) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the backup never reached its hold");
+        app.blobs.let_go();
+        assert!(crate::app::blobs::lock_blobs(&area).is_err());
+
+        taking.abort();
+        assert!(taking.await.unwrap_err().is_cancelled());
+        assert!(crate::app::blobs::lock_blobs(&area).is_ok());
     }
 
     #[test]

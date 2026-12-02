@@ -209,6 +209,10 @@ stays because that thing is what it checks.
   copy that held a type's creator catches up against the same catalog", adds
   `provenance.created_by` to a held type. A current hydration omits the creator,
   and no device operation or fault can put it back.
+- `compliance/backup-faults.test.ts`, "a scheduled run after a backup put
+  without a file", moves a blob's file out of the disk store's folder. The
+  `lose:blob` fault ends at a restart, and the claim is about a file still
+  gone after one.
 - `compliance/hidden-types-saved-view.test.ts` rewrites the stored query of a
   view to name an app type while the server is stopped. A view door refuses a
   query that names a hidden type, so only a view saved by an earlier release
@@ -313,18 +317,28 @@ stays because that thing is what it checks.
   there while the server is stopped, then reads the claim's file. Only an adopt
   by another server leaves such a claim.
 - `compliance/backup-folder.test.ts`, "lists in attention a files folder put
-  in place of the one the server took" and "makes a removed lock file in the
-  files folder again", move the files folder away while the server runs and
-  put a folder holding its marker at the path, or remove its lock file. No
-  door or fault does either, and the folder's identity is the subject.
+  in place of the one the server took", "fails a backup and writes no manifest
+  while another folder is in the files folder's place" and "makes a removed
+  lock file in the files folder again", move the files folder away while the
+  server runs and put a folder holding its marker at the path, or remove its
+  lock file. No door or fault does either, and the folder's device, inode and
+  marker are the subject. A folder that goes away and returns while a backup
+  still holds its lock could be made on macOS with a disk image, but no fixture
+  does: the device number a disk gets depends on what else is mounted, so a
+  fixture could not hold it reliably. The server's own tests hold what the
+  server does then, and use disk images for a replacement disk.
   "gives the files folder the store an adopt recorded once its disk is back"
   moves the files folder away while the server is stopped and back while it
   runs, and reads the adopt's claim in it, because only a disk that goes away
   and returns does that.
   "says in health and attention that another server holds the folder" does the
   same, then holds the lock on the files folder from a process of its own, as a
-  second server on the folder does. No door or fault takes the lock of a
-  server that is not running.
+  second server on the folder does. "keeps another process off its files
+  folder until a backup ends" and "takes its folder into use again when
+  backup_path names it while a backup begun there is still being written" try
+  that lock from a process of their own, while a backup is held by a fault, and
+  after it ends. No door or fault takes the lock of a server that is not
+  running.
   "refuses a backup folder inside its data directory or its blob folder"
   builds the refused paths from the directory the database is in and from a blob
   folder it names at the start, because the claim is about where the server

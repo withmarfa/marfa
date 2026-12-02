@@ -378,6 +378,16 @@ impl App {
 
     /// Whether an attached store answers that it holds the blob's recorded copy whole.
     pub async fn readable(&self, hash: &Hash) -> Result<Readable> {
+        self.looked_for(hash, false).await
+    }
+
+    /// Whether an attached store gives a lost file's bytes again. A copy on a disk is hashed,
+    /// since damage can keep its size; an object store is asked as `readable` asks it.
+    pub async fn given_again(&self, hash: &Hash) -> Result<bool> {
+        Ok(self.looked_for(hash, true).await? == Readable::Whole)
+    }
+
+    async fn looked_for(&self, hash: &Hash, hashing: bool) -> Result<Readable> {
         let looked = hash.clone();
         let (record, holders) = self
             .db
@@ -392,7 +402,14 @@ impl App {
                 continue;
             };
             match self.blobs.answer_of(&store, &blob.hash, &copy.object).await {
-                Ok(Answer::Holds(size)) if size == blob.size_bytes => return Ok(Readable::Whole),
+                Ok(Answer::Holds(size)) if size == blob.size_bytes => {
+                    if !hashing
+                        || matches!(store, Store::S3(_))
+                        || self.copy_hashes(&store, &blob, &copy.object).await
+                    {
+                        return Ok(Readable::Whole);
+                    }
+                }
                 Ok(_) => {}
                 Err(failure) => {
                     tracing::warn!(
@@ -409,6 +426,35 @@ impl App {
         } else {
             Readable::Nowhere
         })
+    }
+
+    /// Whether the bytes `store` gives of the blob hash to it.
+    async fn copy_hashes(&self, store: &Store, blob: &Blob, object: &str) -> bool {
+        let opened = self
+            .blobs
+            .open_bytes(store, &blob.hash, object, 0, blob.size_bytes)
+            .await;
+        let checked = async {
+            let mut bytes = store::idle_limited(opened?, self.blobs.check());
+            let mut hasher = store::Hasher::default();
+            while let Some(chunk) = bytes.next().await {
+                hasher.update(&chunk.map_err(Failed::Io)?);
+            }
+            hasher
+                .matches(&blob.hash, blob.size_bytes)
+                .map_err(Failed::Io)
+        };
+        match checked.await {
+            Ok(()) => true,
+            Err(failure) => {
+                tracing::warn!(
+                    ?failure,
+                    store = store.kind(),
+                    "A lost file's copy did not give its bytes"
+                );
+                false
+            }
+        }
     }
 
     /// A store that fails or stays silent, where none answers whole, refuses the restore.

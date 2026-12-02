@@ -3,7 +3,8 @@
 //! with the tag it had then: an object store's ETag, or a backup folder's stamp. Any other part is
 //! hashed. A folder part is also hashed once its last hash is a week old, a bounded number of
 //! bytes a run, since a change on a disk can keep its stamp. A part found damaged is read again
-//! only once its tag changes.
+//! only once its tag changes. A part an object store keeps archived is damaged without a read,
+//! and looked at afresh at each run, since restoring it keeps its tag.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +16,7 @@ use super::{Destination, Got, Stored, blocking};
 use crate::app::App;
 use crate::app::blobs::folder::Area;
 use crate::app::blobs::s3::names_one_object;
+use crate::app::blobs::storage_class::Class;
 use crate::app::clock::Stamp;
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
@@ -37,9 +39,9 @@ pub(super) struct Stock {
     due: Vec<String>,
     /// Those of `due` this run has not hashed yet and a backup may still name.
     owed: HashSet<String>,
-    /// Whether each part looked at in this run holds the bytes its name gives, by the tag it was
-    /// listed with then.
-    seen: HashMap<String, (Option<String>, bool)>,
+    /// Whether each part looked at in this run holds the bytes its name gives, by the tag and
+    /// class it was listed with then.
+    seen: HashMap<String, (Option<String>, Class, bool)>,
     /// The bytes this run read to hash parts.
     hashed: u64,
     /// The bytes this run read of parts only because their hash was due.
@@ -303,6 +305,8 @@ impl Stock {
             .parts_in(&app.instance_id)
             .await
             .map_err(|error| destination.unreachable(what, &error))?;
+        // A listing shows no tier change in Intelligent-Tiering, so each such part is asked again.
+        self.seen.retain(|_, (_, class, _)| *class != Class::Tiered);
         Ok(())
     }
 
@@ -337,11 +341,26 @@ impl Stock {
             .await
     }
 
+    /// Whether the object store keeps the part archived; `None` where it holds none.
+    async fn archived(
+        app: &App,
+        destination: &Destination,
+        sha256: &str,
+        class: Class,
+    ) -> Result<Option<bool>> {
+        let name = parts::name_of(sha256);
+        destination
+            .archived(&app.instance_id, &name, class, app.blobs.check())
+            .await
+            .map_err(|error| destination.unreachable("checking a part of the backup", &error))
+    }
+
     /// Whether the destination holds the part `sha256` whole at `size` bytes. A part listed with
     /// the tag recorded for it is taken as whole unless this run owes it a hash, and one listed
     /// with the tag it was found damaged with as damaged; any other is hashed. A part there at
-    /// another size, that a hash shows altered, or that a backup folder or an object store, by an
-    /// error naming that one object, cannot give is recorded as damaged; one not there is not.
+    /// another size, that a hash shows altered, that an object store keeps archived, or that a
+    /// backup folder or an object store, by an error naming that one object, cannot give is
+    /// recorded as damaged; one not there is not.
     async fn check(
         &mut self,
         app: &App,
@@ -352,32 +371,45 @@ impl Stock {
         let Some(stored) = self.listed.get(sha256) else {
             return Ok(false);
         };
-        let tag = stored.tag.clone();
-        if let Some((seen_as, known)) = self.seen.get(sha256)
-            && *seen_as == tag
+        let (tag, class, listed_size) = (stored.tag.clone(), stored.class, stored.size);
+        if let Some((seen_as, seen_in, known)) = self.seen.get(sha256)
+            && (seen_as, *seen_in) == (&tag, class)
         {
             return Ok(*known);
         }
-        let found = match self.damaged.get(sha256) {
-            Some(Some(damaged_as)) if tag.as_ref() == Some(damaged_as) => {
-                self.seen.insert(sha256.to_string(), (tag, false));
+        if let Some(Some(damaged_as)) = self.damaged.get(sha256)
+            && tag.as_ref() == Some(damaged_as)
+        {
+            self.seen.insert(sha256.to_string(), (tag, class, false));
+            return Ok(false);
+        }
+        match Stock::archived(app, destination, sha256, class).await? {
+            Some(false) => {}
+            Some(true) => {
+                self.found_damaged(app, destination, sha256, None).await;
+                self.owed.remove(sha256);
+                self.seen.insert(sha256.to_string(), (tag, class, false));
                 return Ok(false);
             }
-            _ if stored.size != size => Found::Damaged(tag.clone()),
-            damaged => {
-                let trusted =
-                    tag.is_some() && damaged.is_none() && self.tags.get(sha256) == tag.as_ref();
-                let due = trusted && self.owed.contains(sha256);
-                if trusted && !due {
-                    return Ok(true);
-                }
-                let (found, read) = hashed(app, destination, sha256, size).await?;
-                self.hashed += read;
-                if due {
-                    self.rehashed += read;
-                }
-                found
+            None => return Ok(false),
+        }
+        let found = if listed_size != size {
+            Found::Damaged(tag.clone())
+        } else {
+            let trusted = tag.is_some()
+                && !self.damaged.contains_key(sha256)
+                && self.tags.get(sha256) == tag.as_ref();
+            let due = trusted && self.owed.contains(sha256);
+            if trusted && !due {
+                self.seen.insert(sha256.to_string(), (tag, class, true));
+                return Ok(true);
             }
+            let (found, read) = hashed(app, destination, sha256, size).await?;
+            self.hashed += read;
+            if due {
+                self.rehashed += read;
+            }
+            found
         };
         let whole = match found {
             Found::Whole(read_tag) => {
@@ -396,7 +428,7 @@ impl Stock {
             Found::Absent => false,
         };
         self.owed.remove(sha256);
-        self.seen.insert(sha256.to_string(), (tag, whole));
+        self.seen.insert(sha256.to_string(), (tag, class, whole));
         Ok(whole)
     }
 
@@ -453,6 +485,7 @@ impl Stock {
             Stored {
                 size: part.size_bytes,
                 tag: tag.clone(),
+                class: Class::AtOnce,
             },
         );
         self.record(app, sha256, tag).await?;
