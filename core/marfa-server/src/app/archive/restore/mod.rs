@@ -2,13 +2,12 @@
 
 pub mod intake;
 mod untar;
+mod write;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufRead, BufReader};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use flate2::read::MultiGzDecoder;
 use marfa_rules::schema::Obj;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
@@ -20,21 +19,16 @@ use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::backups::wording::{counted, first_ten};
 use crate::app::blobs::Kept;
-use crate::app::blobs::Scratch;
-use crate::app::blobs::restore as blobs;
+use crate::app::blobs::restore::{self as blobs, Named, Sealed};
 use crate::app::catalog::{self, Catalog, Snapshot};
-use crate::app::edges::write::Writing;
-use crate::app::faults::{HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM, HOLD_RESTORE_SETTINGS};
-use crate::app::items::restored::{self, Restored};
+use crate::app::faults::HOLD_RESTORE_SETTINGS;
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::{
-    connector_settings, connectors, edge_types, instance, plugins, sources, stored, tables, types,
-    vendors,
-};
+use crate::app::{connector_settings, edge_types, plugins, stored, types};
 use crate::app::{provenance, restore_running};
 use crate::db::Write;
 use crate::settings::registry;
-use intake::{Intake, LineFile, Received, Registrations, bits};
+use intake::{Intake, Received, Registrations};
+use write::{Archive, Commit};
 
 /// What an archive never holds, each with the kind a client reads and what the owner does.
 pub const NOT_RESTORED: [(&str, &str); 9] = [
@@ -163,8 +157,6 @@ fn previous_instance(kept_here: Option<Kept>, id: &str) -> Value {
         "message": message,
     })
 }
-const SETTLE_EVERY: usize = 1000;
-
 pub(crate) fn conflicting(ids: Vec<String>) -> Refusal {
     Refusal::new(
         Code::Conflict,
@@ -237,52 +229,6 @@ impl Receiving {
     }
 }
 
-#[derive(Default)]
-struct Counted {
-    added: usize,
-    skipped: usize,
-    reasons: BTreeMap<String, usize>,
-}
-
-impl Counted {
-    fn skip(&mut self, reason: &str) {
-        self.skipped += 1;
-        *self.reasons.entry(reason.to_string()).or_default() += 1;
-    }
-}
-
-/// Lines of a spooled line file, in order.
-fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
-    let file = scratch
-        .reopen()
-        .map_err(|error| Refusal::internal(&format!("a restore's spool did not open: {error}")))?;
-    let mut reader =
-        BufReader::with_capacity(256 * 1024, MultiGzDecoder::new(BufReader::new(file)));
-    let mut buffer = Vec::new();
-    Ok(std::iter::from_fn(move || {
-        loop {
-            buffer.clear();
-            match reader.read_until(b'\n', &mut buffer) {
-                Ok(0) => return None,
-                Ok(_) => {
-                    let text = buffer.strip_suffix(b"\n").unwrap_or(&buffer);
-                    if text.is_empty() {
-                        continue;
-                    }
-                    return Some(serde_json::from_slice(text).map_err(|_| {
-                        Refusal::internal("a checked line of a restore's spool does not read")
-                    }));
-                }
-                Err(error) => {
-                    return Some(Err(Refusal::internal(&format!(
-                        "a restore's spool did not read: {error}"
-                    ))));
-                }
-            }
-        }
-    }))
-}
-
 fn plan_registered(
     before: &Catalog,
     types: &[types::write::Archived],
@@ -337,6 +283,41 @@ fn judge(
     Ok((before, types_plan, edges_plan))
 }
 
+/// What a restore reads of the archive before it places a file.
+struct Known {
+    /// The files the archive names that no entry carried.
+    absent: Vec<Named>,
+    /// The files a whole restore must find: those the archive's instance held.
+    needed: HashSet<String>,
+    /// The instance that wrote the archive, when it is not this one.
+    previous: Option<String>,
+    /// What the instance that wrote the archive could not read.
+    unreadable: Vec<String>,
+}
+
+impl Known {
+    fn of(app: &App, received: &Received, whole: bool) -> Known {
+        let absent = received.absent();
+        let previous = received
+            .manifest
+            .instance_id
+            .clone()
+            .filter(|id| *id != app.instance_id);
+        let unreadable = received.manifest.unreadable.clone();
+        let needed: HashSet<String> = if whole {
+            received.manifest.held_files()
+        } else {
+            HashSet::new()
+        };
+        Known {
+            absent,
+            needed,
+            previous,
+            unreadable,
+        }
+    }
+}
+
 impl App {
     /// Refuses a declared size the volume has no room for.
     pub async fn begin_restore(&self, declared: Option<u64>) -> Result<Receiving> {
@@ -377,309 +358,106 @@ impl App {
         let app = self.clone();
         let caller = caller.clone();
         let task = async move {
-            let absent = received.absent();
-            let previous = received
-                .manifest
-                .instance_id
-                .clone()
-                .filter(|id| *id != app.instance_id);
-            let unreadable = received.manifest.unreadable.clone();
-            let needed: HashSet<String> = if whole {
-                received.manifest.held_files()
-            } else {
-                HashSet::new()
-            };
-            let Received {
-                registrations,
-                spools,
-                snapshots,
-                mark_types,
-                carried,
-                skipped,
-                unknown_kinds,
-                ..
-            } = received;
-            let registrations = Arc::new(registrations);
-            let judging = (app.clone(), caller.clone(), registrations.clone());
-            app.faults.hold(HOLD_RESTORE_SETTINGS, None).await;
-            let judged_at = started_at.clone();
-            // On the writer, so every write admitted before the hold has landed.
-            app.db
-                .write(Write::own().unsynced(), move |tx| {
-                    let (app, caller, registrations) = judging;
-                    let caller = caller.current(tx, &app.clock.stamp())?;
-                    judge(tx, &app, &caller, &registrations, &judged_at).map(drop)
-                })
+            let Known {
+                absent,
+                needed,
+                previous,
+                unreadable,
+            } = Known::of(&app, &received, whole);
+            let (archive, carried) = Archive::split(received);
+            app.judge_before_placing(&caller, &archive.registrations, &started_at)
                 .await?;
-            let placed = app.place_restored(carried, absent).await?;
-            let lacking: Vec<String> = placed
-                .missing
-                .iter()
-                .filter(|hash| needed.contains(*hash))
-                .cloned()
-                .collect();
-            if !lacking.is_empty() {
-                return Err(files_missing(lacking, kept_here.as_ref()));
-            }
-            let copies = placed.copies.clone();
-            let replicates = placed.replicates;
-            let (imported_blobs, missing) = (placed.imported, placed.missing.clone());
-            let cache = app.catalog_handle();
-            let faults = app.faults.clone();
-            let settings = app.clone();
-            let cap = app.bulk_cap();
+            let placed = app
+                .place_files(carried, absent, &needed, kept_here.as_ref())
+                .await?;
+            let commit = Commit::new(&app, started_at, archive, &placed);
             let written = app
-                .write(&caller, "restore_archive", move |unit| {
-                    let began = std::time::Instant::now();
-                    unit.caller
-                        .require_step_up(Permission::BackupsManage, &started_at)?;
-                    unit.fanning(false, |unit| {
-                        let tx = unit.tx();
-                        let (before, types_plan, edges_plan) =
-                            judge(tx, &settings, &unit.caller, &registrations, &started_at)?;
-                        let (types_registered, types_skipped) =
-                            (types_plan.registered(), types_plan.skipped);
-                        let (edge_types_registered, edge_types_skipped) =
-                            (edges_plan.registered(), edges_plan.skipped);
-                        types::write::write_restored(unit, &cache, &before, types_plan)?;
-                        edge_types::write_restored(unit, edges_plan)?;
-                        let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
-                        for (type_id, _) in &registrations.icons {
-                            if !catalog.holds(type_id) {
-                                return Err(Refusal::new(
-                                    Code::InvalidSchema,
-                                    format!("The archive carries an icon for {type_id}, which neither the archive nor this instance registers."),
-                                ));
-                            }
-                        }
-                        let mut icons = Counted::default();
-                        let drawn: Vec<(String, String)> = registrations
-                            .icons
-                            .iter()
-                            .filter_map(|(id, icon)| match icon {
-                                Some(icon) => Some((id.clone(), icon.clone())),
-                                None => {
-                                    icons.skip("unknown_icon");
-                                    None
-                                }
-                            })
-                            .collect();
-                        let (added, held) = types::write::restore_icons(unit, &catalog, &drawn)?;
-                        icons.added = added;
-                        for _ in 0..held {
-                            icons.skip("already_set");
-                        }
-                        let named = sources::restore(tx, &unit.at, &registrations.sources)?;
-                        let (plugins_recorded, plugins_skipped) = plugins::restore(
-                            tx,
-                            &registrations.plugins,
-                            &unit.at,
-                            &catalog,
-                        )?;
-                        let plugins_added = plugins_recorded.len();
-                        let connector_secrets_to_set = connector_settings::restore(
-                            tx,
-                            &registrations.connector_settings,
-                            &plugins_recorded,
-                            &unit.at,
-                        )?;
-                        let (mappings_added, mappings_skipped) =
-                            crate::app::mapping::restore(
-                                tx,
-                                &registrations.mappings,
-                                &unit.at,
-                                &unit.caller,
-                                &catalog.rules,
-                            )?;
-                        let restored_settings =
-                            stored::restore(
-                                tx,
-                                &settings,
-                                &registrations.settings,
-                                &registrations.secrets,
-                            )?;
-                        let (settings_added, settings_skipped) =
-                            (restored_settings.added, restored_settings.skipped);
-                        let levers = match &registrations.enforcement {
-                            None => stored::RestoredLevers::default(),
-                            Some(levers) => stored::restore_enforcement(tx, levers)?,
-                        };
-                        let mut states = Counted::default();
-                        for (source, state) in &registrations.states {
-                            if connectors::restore_state(tx, source, state, &unit.at)? {
-                                states.added += 1;
-                            } else {
-                                states.skip("already_set");
-                            }
-                        }
-                        let mut bound = Counted::default();
-                        let by_app = unit.caller.app_client().is_some();
-                        for binding in &registrations.vendors {
-                            if by_app {
-                                bound.skip("app_credential");
-                            } else if vendors::restore(tx, binding)? {
-                                bound.added += 1;
-                            } else {
-                                bound.skip("already_set");
-                            }
-                        }
-                        if bound.added + vendors::claim_from_types(tx, by_app)? > 0 {
-                            instance::raise_reach(tx)?;
-                        }
-                        blobs::record(tx, &copies, replicates, &unit.caller.credential_handle(), &unit.at)?;
-                        let held = restored::held_snapshots(tx, snapshots.each())?;
-                        let (mut imported, mut duplicates) = (0usize, 0usize);
-                        let mut written: HashMap<u128, i64> = HashMap::new();
-                        for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
-                            let line = line?;
-                            checks::item(&catalog, cap, &line, row + 1).map_err(|refused| refused.refusal)?;
-                            faults.hold_writing(HOLD_RESTORE_ITEM);
-                            match restored::restore(unit, &catalog, &line, &mark_types)? {
-                                Restored::Written(seq) => {
-                                    imported += 1;
-                                    if let Some(id) = line.pointer("/item/id").and_then(Value::as_str).and_then(bits) {
-                                        written.insert(id, seq);
-                                    }
-                                }
-                                Restored::Duplicate => duplicates += 1,
-                            }
-                            if (row + 1) % SETTLE_EVERY == 0 {
-                                restored::settle(tx, &catalog)?;
-                            }
-                        }
-                        for (row, line) in lines(&spools[LineFile::Versions.slot()])?.enumerate() {
-                            let line = line?;
-                            let key = checks::version(cap, &line, row + 1).map_err(|refused| refused.refusal)?;
-                            if let Some(seq) = bits(&key.item_id).and_then(|id| written.get(&id)) {
-                                restored::restore_version(tx, *seq, &line, &held)?;
-                            }
-                        }
-                        restored::settle(tx, &catalog)?;
-                        let writing = Writing::of(unit, &catalog, None);
-                        let mut edges = Counted::default();
-                        for (row, line) in lines(&spools[LineFile::Edges.slot()])?.enumerate() {
-                            let line = line?;
-                            if let Err(refused) = checks::edge(&catalog, cap, &line, row + 1, |_| None)
-                                && refused.skip.is_none()
-                            {
-                                return Err(refused.refusal);
-                            }
-                            match writing.restore(&line)? {
-                                None => edges.added += 1,
-                                Some(reason) => edges.skip(&reason),
-                            }
-                        }
-                        let mut agreements = Counted::default();
-                        for line in lines(&spools[LineFile::Instance.slot()])? {
-                            let line = line?;
-                            let Some(agreement) = line.get("connector_agreement") else {
-                                continue;
-                            };
-                            let text = |key: &str| agreement.get(key).and_then(Value::as_str).unwrap_or_default();
-                            let record = agreement
-                                .get("record")
-                                .and_then(Value::as_object)
-                                .cloned()
-                                .unwrap_or_default();
-                            let waiting = agreement.get("waiting").and_then(Value::as_bool).unwrap_or(false);
-                            if connectors::restore_agreement(tx, text("source"), text("item_id"), waiting, &record, &unit.at)? {
-                                agreements.added += 1;
-                            } else {
-                                agreements.skip("already_set");
-                            }
-                        }
-                        let mut restoring = tables::archive::Restoring::new(unit, &catalog);
-                        for (row, line) in lines(&spools[LineFile::Rows.slot()])?.enumerate() {
-                            let line = line?;
-                            let key = checks::row(&line, row + 1).map_err(|refused| refused.refusal)?;
-                            let holds = bits(&key.item_id).is_some_and(|id| written.contains_key(&id));
-                            restoring.row(&line, key, holds)?;
-                        }
-                        let (rows_imported, rows_skipped) = restoring.finish()?;
-                        let answer = json!({
-                            "imported": imported,
-                            "duplicates": duplicates,
-                            "edges_imported": edges.added,
-                            "edges_skipped": edges.skipped,
-                            "edges_skipped_reasons": edges.reasons,
-                            "blobs_imported": imported_blobs,
-                            "blobs_missing": missing,
-                            "types_registered": types_registered,
-                            "types_skipped": types_skipped,
-                            "edge_types_registered": edge_types_registered,
-                            "edge_types_skipped": edge_types_skipped,
-                            "type_icons_added": icons.added,
-                            "type_icons_skipped": icons.skipped,
-                            "type_icons_skipped_reasons": icons.reasons,
-                            "sources_added": named.added,
-                            "sources_skipped": named.skipped,
-                            "sources_skipped_reasons": named.reasons,
-                            "plugins_added": plugins_added,
-                            "plugins_skipped": plugins_skipped,
-                            "connector_mappings_added": mappings_added,
-                            "connector_mappings_skipped": mappings_skipped,
-                            "settings_added": settings_added,
-                            "settings_skipped": settings_skipped,
-                            "settings_dropped": registrations.dropped_settings,
-                            "settings_without_receiver": restored_settings.without_receiver,
-                            "secrets_to_set": restored_settings.secrets_to_set,
-                            "connector_secrets_to_set": connector_secrets_to_set,
-                            "enforcement_added": levers.added,
-                            "enforcement_skipped": levers.skipped,
-                            "connector_states_added": states.added,
-                            "connector_states_skipped": states.skipped,
-                            "connector_agreements_added": agreements.added,
-                            "connector_agreements_skipped": agreements.skipped,
-                            "app_vendors_added": bound.added,
-                            "app_vendors_skipped": bound.skipped,
-                            "rows_imported": rows_imported,
-                            "rows_skipped": rows_skipped,
-                            "entries_skipped": skipped,
-                            "line_kinds_skipped": unknown_kinds,
-                        });
-                        unit.audit_set("restore_archive", Some(answer.clone()))?;
-                        let staged = restored_settings
-                            .changed()
-                            .then(|| stored::stage(tx, &settings))
-                            .transpose()?;
-                        faults.hold_writing(HOLD_RESTORE_COMMIT);
-                        tracing::info!(
-                            held_ms = began.elapsed().as_millis() as u64,
-                            imported,
-                            edges = edges.added,
-                            rows = rows_imported,
-                            "A restore wrote its archive"
-                        );
-                        Ok((answer, staged))
-                    })
-                })
+                .write(&caller, "restore_archive", move |unit| commit.write(unit))
                 .await;
             drop(placed);
             drop(holding);
-            let (mut answer, staged) = written?;
-            let emptying = app.clone();
-            tokio::spawn(async move { emptying.db.empty_log().await });
-            if let Some(staged) = staged {
-                staged.publish(&app);
-            }
-            app.publish_catalog().await;
-            answer["not_restored"] = NOT_RESTORED
-                .iter()
-                .chain(
-                    UNREADABLE
-                        .iter()
-                        .filter(|(kind, _)| unreadable.iter().any(|named| named == kind)),
-                )
-                .map(|(kind, message)| json!({ "kind": kind, "message": message }))
-                .chain(telemetry_note(&answer["secrets_to_set"]))
-                .collect();
-            if let Some(id) = previous {
-                answer["previous_instance"] = previous_instance(kept_here, &id);
-            }
-            Ok(answer)
+            let (answer, staged) = written?;
+            Ok(app
+                .finish_restore(answer, staged, &unreadable, previous, kept_here)
+                .await)
         };
         tokio::spawn(provenance::carried(permit.run(task)))
             .await
             .map_err(|error| Refusal::internal(&format!("a restore did not finish: {error}")))?
+    }
+
+    /// Judges the archive's registrations on the writer, before any file is placed.
+    async fn judge_before_placing(
+        self: &Arc<App>,
+        caller: &Caller,
+        registrations: &Arc<Registrations>,
+        started_at: &str,
+    ) -> Result<()> {
+        let judging = (self.clone(), caller.clone(), registrations.clone());
+        self.faults.hold(HOLD_RESTORE_SETTINGS, None).await;
+        let judged_at = started_at.to_string();
+        // On the writer, so every write admitted before the hold has landed.
+        self.db
+            .write(Write::own().unsynced(), move |tx| {
+                let (app, caller, registrations) = judging;
+                let caller = caller.current(tx, &app.clock.stamp())?;
+                judge(tx, &app, &caller, &registrations, &judged_at).map(drop)
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Places the archive's files, refusing a whole restore that lacks a file the archive records
+    /// as held.
+    async fn place_files(
+        &self,
+        carried: Vec<(Sealed, String)>,
+        absent: Vec<Named>,
+        needed: &HashSet<String>,
+        kept_here: Option<&Kept>,
+    ) -> Result<blobs::Placed> {
+        let placed = self.place_restored(carried, absent).await?;
+        let lacking: Vec<String> = placed
+            .missing
+            .iter()
+            .filter(|hash| needed.contains(*hash))
+            .cloned()
+            .collect();
+        if !lacking.is_empty() {
+            return Err(files_missing(lacking, kept_here));
+        }
+        Ok(placed)
+    }
+
+    /// What a restore does once its write has committed: the settings and catalog it changed take
+    /// effect, and the answer lists what the archive does not restore.
+    async fn finish_restore(
+        self: &Arc<App>,
+        mut answer: Value,
+        staged: Option<stored::Staged>,
+        unreadable: &[String],
+        previous: Option<String>,
+        kept_here: Option<Kept>,
+    ) -> Value {
+        let emptying = self.clone();
+        tokio::spawn(async move { emptying.db.empty_log().await });
+        if let Some(staged) = staged {
+            staged.publish(self);
+        }
+        self.publish_catalog().await;
+        answer["not_restored"] = NOT_RESTORED
+            .iter()
+            .chain(
+                UNREADABLE
+                    .iter()
+                    .filter(|(kind, _)| unreadable.iter().any(|named| named == kind)),
+            )
+            .map(|(kind, message)| json!({ "kind": kind, "message": message }))
+            .chain(telemetry_note(&answer["secrets_to_set"]))
+            .collect();
+        if let Some(id) = previous {
+            answer["previous_instance"] = previous_instance(kept_here, &id);
+        }
+        answer
     }
 }
