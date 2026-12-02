@@ -302,18 +302,17 @@ pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError>
 }
 
 /// Notes a `409 idempotency_key_in_flight` to the send it answered and answers
-/// whether the claim can no longer stand: a claim's length and a response
-/// budget (the server starts its lease on receipt, which can be that long after
-/// the send) have passed since `claim_anchor`. An in-flight answer never moves
-/// the anchor, so once it counts every later one does. An anchor ahead of the
-/// clock (a clock set forward and corrected) is begun again at now.
+/// whether the claim can no longer stand: a claim's length and the longest a
+/// send stays on the wire (the server claims only once it has the whole body)
+/// have passed since `claim_anchor`. An in-flight answer never moves the
+/// anchor, so once it counts every later one does. An anchor ahead of the
+/// clock (a clock set back) is left where it is: the write is not counted
+/// early, and the clock passes it.
 pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let now = now_millis();
     conn.execute_cached(
         "UPDATE queue
-            SET claim_anchor = CASE WHEN COALESCE(claim_anchor, unanswered_sent_at, ?2) > ?2
-                                    THEN ?2
-                                    ELSE COALESCE(claim_anchor, unanswered_sent_at, ?2) END,
+            SET claim_anchor = COALESCE(claim_anchor, unanswered_sent_at, ?2),
                 unanswered_sent_at = NULL
           WHERE id = ?1",
         params![id, now],
@@ -333,11 +332,11 @@ pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(now.saturating_sub(anchor) >= claim_lapse_millis())
 }
 
-/// How long after a send the claim it took can stand: the claim's length and
-/// the response budget.
+/// How long after a send the claim it took can stand: the longest the send
+/// stays on the wire before the server claims, then the claim's length.
 pub fn claim_lapse_millis() -> i64 {
     marfa_rules::idempotency::CLAIM_MILLIS
-        + i64::try_from(crate::http::RESPONSE_BUDGET.as_millis()).unwrap_or(i64::MAX)
+        + i64::try_from(crate::http::KEYED_WRITE_DEADLINE.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Counts a refusal the server's answer earned. The anchor of in-flight

@@ -69,8 +69,18 @@ pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
 
 /// How long a server may take to begin an answer, and to send the body of
 /// one read whole.
-pub(crate) const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
+const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
+
+/// The longest a write that carries an `Idempotency-Key` stays on the wire,
+/// from connecting to the end of the answer: a request body at `REQUEST_LIMIT`
+/// on a link of 28 kilobits a second still fits. Sending a body has no budget
+/// of its own, and the server claims the key only once it has read the whole
+/// body, so without this a request could keep uploading and be claimed long
+/// after the core stamped its send. Nothing is claimed later than this after
+/// the call starts, which bounds the claim a send can leave
+/// (`store::claim_lapse_millis`).
+pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
 const AWAIT_100: Duration = Duration::from_secs(2);
@@ -182,6 +192,8 @@ pub struct Http {
     instance: Option<String>,
     confirmation: Option<Arc<Confirmation>>,
     call_budget: Option<Duration>,
+    /// How long a write that carries an `Idempotency-Key` may take whole.
+    keyed_write_deadline: Duration,
     /// How long a streamed call waits for the answer to begin, in place of the
     /// agent's response budget.
     stream_wait: Option<Duration>,
@@ -793,6 +805,7 @@ impl Http {
             instance: None,
             confirmation: None,
             call_budget: None,
+            keyed_write_deadline: KEYED_WRITE_DEADLINE,
             stream_wait: None,
             working: None,
             renews: true,
@@ -826,6 +839,14 @@ impl Http {
     pub fn without_renewal(&self) -> Self {
         Self {
             renews: false,
+            ..self.clone()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_keyed_write_deadline(&self, deadline: Duration) -> Self {
+        Self {
+            keyed_write_deadline: deadline,
             ..self.clone()
         }
     }
@@ -2034,6 +2055,8 @@ impl Http {
 
     fn write(&self, outgoing: &Outgoing<'_>, key: Option<&str>) -> Result<Answer, CoreError> {
         self.announce_write();
+        // One deadline for every attempt, a resend after a renewal included.
+        let _ends = key.map(|_| EndsBy::hold(Some(Instant::now() + self.keyed_write_deadline)));
         let segments: Vec<&str> = outgoing.segments.iter().map(String::as_str).collect();
         let params: Vec<(&str, &str)> = outgoing
             .params
@@ -4230,6 +4253,63 @@ mod tests {
             Err(CoreError::Network(_))
         ));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A server that takes the connection and then neither reads nor answers.
+    fn holding_the_connection() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held = listener.accept();
+            std::thread::sleep(Duration::from_secs(8));
+            drop(held);
+        });
+        url
+    }
+
+    /// How a keyed write to `url` with a body of `size` bytes ended, and when,
+    /// as the caller would see it, or `None` if it had not ended in `within`.
+    fn keyed_write_ending(
+        url: &str,
+        size: usize,
+        within: Duration,
+    ) -> Option<(Result<Answer, CoreError>, Duration)> {
+        let http = Http::with_timeouts(url, "k", Duration::from_secs(5), BODY_BUDGET)
+            .unwrap()
+            .with_keyed_write_deadline(Duration::from_millis(400));
+        let (ended, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let body = "x".repeat(size);
+            let answer = http.send(&Outgoing {
+                method: Method::Post,
+                segments: vec!["items".into()],
+                params: Vec::new(),
+                body: &body,
+                idempotency_key: "key",
+            });
+            let _ = ended.send((answer, started.elapsed()));
+        });
+        waiting.recv_timeout(within).ok()
+    }
+
+    #[test]
+    fn a_keyed_write_that_gets_no_answer_ends_by_its_deadline_as_a_network_failure() {
+        let url = holding_the_connection();
+        let (answer, took) = keyed_write_ending(&url, 100, Duration::from_secs(3))
+            .expect("the write outlived its deadline and the answer budget");
+        assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
+    }
+
+    #[test]
+    fn a_keyed_write_still_uploading_ends_by_its_deadline() {
+        // Sending a body has no budget of its own, and a server that stops
+        // reading leaves the upload to block once the socket buffers fill.
+        let url = holding_the_connection();
+        let (answer, _) = keyed_write_ending(&url, 64 * 1024 * 1024, Duration::from_secs(3))
+            .expect("an upload went on past the deadline, so its claim could come after the send's lapse");
+        assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
     }
 
     /// A server that reads the request, then answers after `pause` or, with

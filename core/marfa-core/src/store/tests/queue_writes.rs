@@ -756,7 +756,7 @@ fn sent_and_held(conn: &Connection, id: &str) -> bool {
 }
 
 #[test]
-fn an_in_flight_answer_counts_only_once_a_claim_and_a_response_budget_have_passed_the_send() {
+fn an_in_flight_answer_counts_only_once_a_claim_and_a_keyed_write_deadline_have_passed_the_send() {
     let conn = conn();
     let id = in_flight_write(&conn);
     assert!(!sent_and_held(&conn, &id));
@@ -764,7 +764,7 @@ fn an_in_flight_answer_counts_only_once_a_claim_and_a_response_budget_have_passe
     move_sends_back(&conn, &id, claim_lapse_millis() - 5_000);
     assert!(
         !note_in_flight(&conn, &id).unwrap(),
-        "an answer inside the claim and the response budget counted"
+        "an answer inside the claim and the longest a send stays on the wire counted"
     );
     move_sends_back(&conn, &id, 10_000);
     assert!(
@@ -778,14 +778,14 @@ fn an_in_flight_answer_counts_only_once_a_claim_and_a_response_budget_have_passe
 }
 
 #[test]
-fn the_response_budget_is_part_of_the_wait_because_the_lease_starts_on_receipt() {
+fn the_keyed_write_deadline_is_part_of_the_wait_as_the_claim_comes_once_the_body_is_read() {
     let conn = conn();
     let id = in_flight_write(&conn);
     sent_and_held(&conn, &id);
     move_sends_back(&conn, &id, marfa_rules::idempotency::CLAIM_MILLIS + 1_000);
     assert!(
         !note_in_flight(&conn, &id).unwrap(),
-        "an answer a claim after the send counted though the server may have received the send a response budget later"
+        "an answer a claim after the send counted though the server may have claimed it as late as a keyed write's deadline"
     );
 }
 
@@ -797,7 +797,7 @@ fn a_send_whose_answer_was_lost_anchors_the_claim_not_the_answer_before_it() {
     move_sends_back(&conn, &id, claim_lapse_millis() + 5_000);
     assert!(
         note_in_flight(&conn, &id).unwrap(),
-        "the run did not stand while the claim had lapsed"
+        "the count did not stand once the claim had lapsed"
     );
 
     // The send that took the lapsed claim over, whose answer never came; then
@@ -831,17 +831,27 @@ fn a_send_answered_in_flight_keeps_the_anchor_it_found() {
 }
 
 #[test]
-fn an_anchor_ahead_of_the_clock_is_begun_again() {
+fn an_anchor_ahead_of_the_clock_is_never_moved_back_to_it() {
     let conn = conn();
     let id = in_flight_write(&conn);
     sent_and_held(&conn, &id);
     move_sends_back(&conn, &id, -(claim_lapse_millis() + 60_000));
+    let (_, ahead) = in_flight_anchor(&conn, &id);
     assert!(
         !note_in_flight(&conn, &id).unwrap(),
-        "an anchor ahead of the clock was kept"
+        "an anchor ahead of the clock counted"
     );
-    let (_, anchor) = in_flight_anchor(&conn, &id);
-    assert!(anchor.unwrap() <= now_millis());
+    assert_eq!(
+        in_flight_anchor(&conn, &id).1,
+        ahead,
+        "the anchor was moved from where the send was noted"
+    );
+    // The clock the anchor was ahead of passes it and its lapse.
+    move_sends_back(&conn, &id, 2 * (claim_lapse_millis() + 60_000));
+    assert!(
+        note_in_flight(&conn, &id).unwrap(),
+        "an anchor kept ahead of the clock never counted once the clock passed it"
+    );
 }
 
 #[test]

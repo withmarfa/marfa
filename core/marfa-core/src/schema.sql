@@ -503,9 +503,10 @@ CREATE TABLE IF NOT EXISTS queue (
   -- The time of the latest send of this write's key whose answer was not
   -- `409 idempotency_key_in_flight`, which includes one with no answer
   -- recorded; with none, the first send answered in flight. A claim that send
-  -- took can stand a claim's length (`marfa_rules::idempotency`) and a
-  -- response budget after it, so an in-flight answer counts against the write
-  -- only from then on. Null until the key is answered in flight.
+  -- took can stand a claim's length (`marfa_rules::idempotency`) and the
+  -- longest a keyed write stays on the wire after it, so an in-flight answer
+  -- counts against the write only from then on. Null until the key is answered
+  -- in flight.
   claim_anchor INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);

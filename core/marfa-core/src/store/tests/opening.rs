@@ -1357,7 +1357,7 @@ fn a_persistent_store_that_cannot_keep_its_log_is_refused_not_opened_in_another_
 }
 
 #[test]
-fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_in_flight_run() {
+fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     drop(open(&path).unwrap());

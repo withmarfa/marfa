@@ -418,13 +418,13 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
 
 /// One refusal counted against each write, and `dead` at the ceiling. The
 /// in-flight anchor ends with the count unless the count is an in-flight
-/// answer's own (`ends_run` false).
+/// answer's own (`ends_anchor` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],
     envelope: Option<&str>,
     reason: Option<String>,
-    ends_run: bool,
+    ends_anchor: bool,
 ) -> Result<Settled> {
     let ends = recorded(core, || {
         let mut conn = core.conn()?;
@@ -432,7 +432,7 @@ pub(super) fn counted(
         let mut ends = Vec::with_capacity(writes.len());
         for write in writes {
             same_attempt(&tx, write)?;
-            let refusals = if ends_run {
+            let refusals = if ends_anchor {
                 store::count_refusal(&tx, &write.id)?
             } else {
                 store::count_lapsed_in_flight(&tx, &write.id)?

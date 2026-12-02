@@ -25,7 +25,7 @@ pub(super) const UPGRADES: &[&str] = &[
     JOURNAL_BY_ITEM,
     HOLDS_WAIT_ON,
     MADE_FOR_AND_ORDER,
-    IN_FLIGHT_RUN,
+    CLAIM_ANCHOR,
 ];
 
 /// Keys `folder_journal` by path and item, and keeps with each row the
@@ -137,9 +137,9 @@ const MADE_FOR_AND_ORDER: &str = concat!(
 );
 
 /// Keeps with each write the time of its latest unanswered send and the send
-/// an in-flight answer is measured from. A write in a run when its store is
-/// upgraded starts the run again at its next in-flight answer.
-const IN_FLIGHT_RUN: &str = "
+/// an in-flight answer is measured from. A write sent before the upgrade is
+/// measured from its next send.
+const CLAIM_ANCHOR: &str = "
 ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
 ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";

@@ -635,7 +635,7 @@ fn a_key_in_flight_counts_only_once_it_has_stayed_so_past_the_servers_claim() {
     );
 }
 
-fn backdate_in_flight_run(core: &Core, by: i64) {
+fn backdate_sends(core: &Core, by: i64) {
     core.conn()
         .unwrap()
         .execute(
@@ -647,7 +647,7 @@ fn backdate_in_flight_run(core: &Core, by: i64) {
 }
 
 #[test]
-fn a_timeout_that_took_over_a_lapsed_claim_ends_the_run_that_counted_it() {
+fn a_timeout_that_took_over_a_lapsed_claim_ends_the_anchor_that_counted_it() {
     let server = crate::scripted::Scripted::start();
     server.on(
         "/items/a",
@@ -663,7 +663,7 @@ fn a_timeout_that_took_over_a_lapsed_claim_ends_the_run_that_counted_it() {
         (write.verdict, write.refusals)
     };
     core.drain().unwrap();
-    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
     core.drain().unwrap();
     assert_eq!(state(), (None, 0));
     for drain in 1..=6 {
@@ -690,7 +690,7 @@ fn a_send_whose_answer_never_came_anchors_the_claim_for_the_in_flight_answers_af
         (write.verdict, write.refusals)
     };
     core.drain().unwrap();
-    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
     // A drain that went out and ended before it read the answer: the app was
     // killed, or an error that ends a drain came first. The send is noted and
     // no answer is recorded.
@@ -765,7 +765,7 @@ fn a_member_of_a_split_batch_sent_alone_is_not_counted_on_the_run_of_the_batchs_
         Some(2),
         "the two writes did not go as one batch"
     );
-    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
     core.drain().unwrap();
     core.drain().unwrap();
     let member = store::queued_write(&core.conn().unwrap(), "m")
@@ -774,7 +774,7 @@ fn a_member_of_a_split_batch_sent_alone_is_not_counted_on_the_run_of_the_batchs_
     assert_eq!(
         (member.verdict, member.refusals),
         (None, 0),
-        "the member sent alone under its own key was counted at once, on the run of the batch's key"
+        "the member sent alone under its own key was counted at once, on the anchor of the batch's key"
     );
 }
 
