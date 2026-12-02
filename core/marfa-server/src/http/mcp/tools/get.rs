@@ -349,6 +349,7 @@ async fn groups_of(
     let [id] = ids else {
         return Err(Stop::invalid("Reading a view's groups takes one ID."));
     };
+    check_item_id(id)?;
     let zone = match zone {
         None => Zone::UTC,
         Some(name) => Zone::named(&name).ok_or_else(|| {
@@ -500,9 +501,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     let grouped = arguments.get("groups").and_then(Value::as_bool) == Some(true);
     let mut unique: Vec<String> = Vec::new();
     for id in texts(&arguments, "ids") {
-        if grouped {
-            check_item_id(&id)?;
-        } else {
+        if !grouped {
             item_id(&id)?;
         }
         if !unique.contains(&id) {

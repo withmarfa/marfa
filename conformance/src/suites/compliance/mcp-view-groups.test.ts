@@ -236,6 +236,8 @@ describe("marfa_get with groups", () => {
       });
     }
     for (const extra of [
+      { ids: ["bad-id", note] },
+      { ids: ["bad-id"], edges: true },
       { ids: [id, note] },
       { edges: true },
       { file_link: true },
