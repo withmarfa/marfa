@@ -24244,7 +24244,7 @@
                         "version": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item, so the entry creates one. Any other version for an item no `id` or natural key matches is refused as `item_not_found`."
+                          "description": "The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item: the entry creates one where nothing matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`."
                         },
                         "tags": {
                           "type": "array",

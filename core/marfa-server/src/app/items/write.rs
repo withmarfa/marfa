@@ -993,7 +993,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Code::Forbidden,
             format!(
                 "This credential may not write under the source \"{source}\". A write names its \
-                 own credential's source or one that credential claims."
+                 own credential's source, one that credential claims, or an import source."
             ),
         )
         .with_detail("source", source))
