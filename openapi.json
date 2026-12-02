@@ -58053,7 +58053,7 @@
           "Views"
         ],
         "summary": "List a view's groups",
-        "description": "Returns each group of the items a view lists, with how many items it holds, in the view's group order. A view with no `group.by` returns one group whose `key` is `null`.",
+        "description": "Returns each group of the items a view lists, with how many items it holds, in the view's group order. A view with no `group.by` that lists at least one item returns one group whose `key` is `null`; a view that lists nothing returns no group.",
         "security": [
           {
             "bearerAuth": []

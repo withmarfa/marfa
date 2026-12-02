@@ -223,7 +223,7 @@ impl Core {
                 .map(store::sql_value)
                 .collect::<Vec<_>>();
             let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
-            let mut tally = Tally::default();
+            let mut tally = Tally::new(group);
             while let Some(row) = rows.next()? {
                 if !row.get::<_, bool>(1)? {
                     let item_id: String = row.get(2)?;

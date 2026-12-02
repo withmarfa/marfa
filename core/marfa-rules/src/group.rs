@@ -239,38 +239,59 @@ pub fn status_rank(key: &Value) -> usize {
         .unwrap_or(STATUS_GROUPS.len())
 }
 
-/// The groups counted so far, each under the key it was first counted with.
+/// The values a `group` setting lists under `name`, such as `order` or `hidden`.
+fn listed<'a>(group: Option<&'a Value>, name: &str) -> impl Iterator<Item = &'a Value> {
+    group
+        .and_then(|g| g.get(name))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The groups `group.hidden` leaves, counted so far, each under the key it was first counted with.
 #[derive(Debug, Default)]
 pub struct Tally {
+    hidden: HashSet<String>,
     groups: HashMap<String, (Value, u64)>,
 }
 
 impl Tally {
-    /// `None` where a count would pass its range.
+    pub fn new(group: Option<&Value>) -> Tally {
+        Tally {
+            hidden: listed(group, "hidden").map(group_identity).collect(),
+            groups: HashMap::new(),
+        }
+    }
+
+    /// `None` where a count would pass its range; a hidden key is not counted.
     pub fn add(&mut self, key: Value, count: u64) -> Option<()> {
-        let entry = self.groups.entry(group_identity(&key)).or_insert((key, 0));
+        let identity = group_identity(&key);
+        if self.hidden.contains(&identity) {
+            return Some(());
+        }
+        let entry = self.groups.entry(identity).or_insert((key, 0));
         entry.1 = entry.1.checked_add(count)?;
         Some(())
     }
 
-    /// The groups `group.hidden` leaves, those `group.order` names first in its order, then the rest in key order.
+    /// The number of groups counted, leaving out hidden ones.
+    pub fn len(&self) -> usize {
+        self.groups.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// The groups, those `group.order` names first in its order, then the rest in key order.
     pub fn arranged(self, group: Option<&Value>, by: Option<&str>) -> Vec<(Value, u64)> {
-        let list = |name: &str| {
-            group
-                .and_then(|g| g.get(name))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-        };
-        let hidden: HashSet<String> = list("hidden").map(group_identity).collect();
         let mut order = HashMap::new();
-        for (index, key) in list("order").enumerate() {
+        for (index, key) in listed(group, "order").enumerate() {
             order.entry(group_identity(key)).or_insert(index);
         }
         let mut rows: Vec<(String, Value, u64)> = self
             .groups
             .into_iter()
-            .filter(|(identity, _)| !hidden.contains(identity))
             .map(|(identity, (key, count))| (identity, key, count))
             .collect();
         let rank = |identity: &str| order.get(identity).copied().unwrap_or(usize::MAX);
@@ -345,7 +366,8 @@ mod tests {
 
     #[test]
     fn order_comes_first_hidden_leaves_and_status_groups_follow_their_words() {
-        let mut tally = Tally::default();
+        let group = json!({"order": ["completed", null], "hidden": ["canceled"]});
+        let mut tally = Tally::new(Some(&group));
         for key in [
             json!("canceled"),
             json!("not_started"),
@@ -354,7 +376,7 @@ mod tests {
         ] {
             tally.add(key, 1).unwrap();
         }
-        let group = json!({"order": ["completed", null], "hidden": ["canceled"]});
+        assert_eq!(tally.len(), 3, "a hidden key is not counted");
         let keys: Vec<Value> = tally
             .arranged(Some(&group), Some("status_group"))
             .into_iter()

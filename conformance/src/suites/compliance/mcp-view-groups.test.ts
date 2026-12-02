@@ -195,6 +195,25 @@ describe("marfa_get with groups", () => {
       await callTool(mcp, "marfa_get", { ids: [small], groups: true }),
     );
     expect(fits).toEqual({ id: small, groups: [{ key: mark, count }] });
+
+    // One group whose whole answer is just within the budget is kept whole.
+    const alone = freshMark();
+    const frame = JSON.stringify({
+      id: small,
+      groups: [{ key: "", count: 1 }],
+    }).length;
+    const title = "t".repeat(BUDGET - 100 - frame);
+    await make({ tags: [alone], properties: { title } });
+    const near = await viewOf(alone, { by: "title" });
+    const nearAnswer = await callTool(mcp, "marfa_get", {
+      ids: [near],
+      groups: true,
+    });
+    expect(nearAnswer.text.length).toBe(BUDGET - 100);
+    expect(toolResult(nearAnswer)).toEqual({
+      id: near,
+      groups: [{ key: title, count: 1 }],
+    });
   });
 
   it("refuses groups with more than one ID or with an option that reads items, and a time zone without groups", async () => {
@@ -205,6 +224,17 @@ describe("marfa_get with groups", () => {
       toolResult(await callTool(mcp, "marfa_get", { ids: [id], groups: true }))
         .groups,
     ).toEqual([{ key: mark, count: 1 }]);
+    for (const off of [{ edges: false }, { file_link: false }]) {
+      const answered = await callTool(mcp, "marfa_get", {
+        ids: [id],
+        groups: true,
+        ...off,
+      });
+      expect(toolResult(answered), JSON.stringify(off)).toEqual({
+        id,
+        groups: [{ key: mark, count: 1 }],
+      });
+    }
     for (const extra of [
       { ids: [id, note] },
       { edges: true },
@@ -231,7 +261,7 @@ describe("marfa_get with groups", () => {
     expect(toolError(zoned).code).toBe("validation_error");
   });
 
-  it("answers the error the API answers for an unknown time zone, an item that is not a view and a view the key cannot read", async () => {
+  it("answers the error the API answers for an unknown time zone, a malformed ID, an item that is not a view and a view the key cannot read", async () => {
     const mark = freshMark();
     const note = await make({ tags: [mark] });
     const view = await viewOf(mark, { by: "tags" });
@@ -251,6 +281,7 @@ describe("marfa_get with groups", () => {
 
     for (const [label, by, connection, id, zone] of [
       ["an unknown zone", client, mcp, view, "Mars/Olympus"],
+      ["a malformed ID", client, mcp, "bad-id", undefined],
       ["a note", client, mcp, note, undefined],
       ["an ID nothing holds", client, mcp, uuidv7(), undefined],
       ["a view the key cannot read", blindApi, blindTool, view, undefined],

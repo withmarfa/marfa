@@ -213,6 +213,11 @@ stays because that thing is what it checks.
   view to name an app type while the server is stopped. A view door refuses a
   query that names a hidden type, so only a view saved by an earlier release
   holds one.
+- `compliance/views-groups-stored.test.ts` rewrites the stored `sort` of a
+  view to name a field no view sorts by, and the stored properties of a note
+  to a JSON array, while the server is stopped. A view door refuses such a
+  sort and every item door stores properties as an object, and no fault
+  stores either.
 - `compliance/stored-times.test.ts` reads every column that holds a time in
   every table, and rewrites one key's `expires_at` and the browser sessions'
   `expires_at` to values that do not read. The contract is about the form a

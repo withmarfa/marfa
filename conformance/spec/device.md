@@ -2416,17 +2416,17 @@ When a local list or a local search names `beneath` an item, a device MUST answe
 
 ### `device/view-items-parity`
 
-When a caller lists a saved view's items from a copy that holds the view, the view's types and its `parent-of` edges, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers.
+When a caller lists a saved view's items from a copy that holds the view, the view's types, its `parent-of` edges and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers.
 
-**Reason:** a view that lists one thing on the server and another on a device would give a person two lists under one name.
+**Reason:** a view that lists one thing on the server and another on a device would give a person two lists under one name. A copy judges a host it does not hold as out of the bin (`device/filter-part-unheld-host`), so without the hosts a part restored on its own while its host stays in the bin is listed by the copy and not by the server.
 
 **Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`.
 
 ### `device/view-groups-parity`
 
-When a caller reads a saved view's groups from a copy that holds the view, the view's types and the edge type the view groups by whole, naming a time zone, a device MUST answer the same groups, with the same counts and in the same order, as `GET /views/{id}/groups` answers for that time zone to the credential the copy was made with.
+When a caller reads a saved view's groups from a copy that holds the view, the view's types, the edge type the view groups by whole and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, naming a time zone, and `GET /views/{id}/groups` answers `200` for that time zone to the credential the copy was made with, a device MUST answer the same groups, with the same counts and in the same order.
 
-**Reason:** a view that groups one way on the server and another on a device would give a person two answers under one name.
+**Reason:** a view that groups one way on the server and another on a device would give a person two answers under one name. The copy counts what it holds with no bound, so where the server refuses a view for its size (`views/groups-items-bound`, `views/groups-count-bound`) the copy still answers. The hosts are held for the reason `device/view-items-parity` gives: the copy judges a host it does not hold as out of the bin (`device/filter-part-unheld-host`).
 
 **Tests:** `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
 

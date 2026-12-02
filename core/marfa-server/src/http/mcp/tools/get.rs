@@ -16,6 +16,7 @@ use crate::app::items::{self, Detail, Door, Many, file_fields};
 use crate::app::query::view_groups;
 use crate::app::refusal::Refusal;
 use crate::app::{App, tables, types};
+use crate::http::items::check_item_id;
 use crate::http::mcp::results::{
     ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length,
 };
@@ -362,15 +363,16 @@ async fn groups_of(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let (kept, left_out) = fit_list(groups, ANSWER_BUDGET_CHARS - 400);
-    let mut answer = Map::new();
-    answer.insert("id".into(), id.clone().into());
-    answer.insert("groups".into(), Value::Array(kept));
-    if left_out > 0 {
-        answer.insert("left_out".into(), left_out.into());
-        answer.insert("hint".into(), GROUPS_HINT.into());
+    let whole = json!({ "id": id, "groups": groups });
+    if json_length(&whole) <= ANSWER_BUDGET_CHARS {
+        return Ok(whole);
     }
-    Ok(Value::Object(answer))
+    let total = groups.len();
+    let frame = json_length(&json!({
+        "id": id, "groups": [], "left_out": total, "hint": GROUPS_HINT,
+    }));
+    let (kept, left_out) = fit_list(groups, (ANSWER_BUDGET_CHARS + 2).saturating_sub(frame));
+    Ok(json!({ "id": id, "groups": kept, "left_out": left_out, "hint": GROUPS_HINT }))
 }
 
 async fn field_part(
@@ -495,21 +497,28 @@ async fn list_tables(app: &Arc<App>, caller: &Caller, shown: &mut [Value]) -> Re
 }
 
 pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
+    let grouped = arguments.get("groups").and_then(Value::as_bool) == Some(true);
     let mut unique: Vec<String> = Vec::new();
     for id in texts(&arguments, "ids") {
-        item_id(&id)?;
+        if grouped {
+            check_item_id(&id)?;
+        } else {
+            item_id(&id)?;
+        }
         if !unique.contains(&id) {
             unique.push(id);
         }
     }
     let zone = text(&arguments, "time_zone");
-    if arguments.get("groups").and_then(Value::as_bool) == Some(true) {
-        if ["edges", "file_link", "field", "offset"]
-            .iter()
-            .any(|name| arguments.contains_key(*name))
+    if grouped {
+        let on = |name: &str| arguments.get(name).and_then(Value::as_bool) == Some(true);
+        if on("edges")
+            || on("file_link")
+            || arguments.contains_key("field")
+            || arguments.contains_key("offset")
         {
             return Err(Stop::invalid(
-                "groups is sent without edges, file_link, field or offset.",
+                "groups is sent without field or offset, and without edges or file_link set to true.",
             ));
         }
         return groups_of(app, caller, &unique, zone).await;
