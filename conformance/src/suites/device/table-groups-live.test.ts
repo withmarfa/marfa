@@ -13,7 +13,7 @@ import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { requireBinary } from "./harness.js";
 
 /**
- * Totals by group on a device (`device.md`, "Totals by group on a device"),
+ * Totals by group on a device (`device.md`, "Reading a table on a device"),
  * against a fresh server and the real binary: the copy groups a table it
  * holds whole as the server does, with the waiting writes laid over, in the
  * device's zone when the read names none, and asks the server otherwise.
