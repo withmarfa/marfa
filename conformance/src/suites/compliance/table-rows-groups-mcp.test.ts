@@ -259,4 +259,93 @@ describe("marfa_read_rows with group", () => {
       ).groups,
     ).toHaveLength(100);
   });
+
+  it("answers no row beside groups that leave no room for one, and refuses groups that leave no room for that", async () => {
+    counter += 1;
+    const type = `user.rows-groups-mcp-${counter}-${ctx.runId}`;
+    const texts = Array.from({ length: 10 }, (_, n) => `t${n}`);
+    const made = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+      tables: {
+        sessions: {
+          columns: {
+            book: { type: "string", adds_up: "count" },
+            ...Object.fromEntries(texts.map((t) => [t, { type: "string" }])),
+          },
+        },
+      },
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const created = await client.createItem({
+      type,
+      properties: { title: "Reading log" },
+    } as never);
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const item = created.data.item.id;
+    trackItem(ctx, item);
+    const long = Object.fromEntries(texts.map((t) => [t, "x".repeat(1000)]));
+    await put(item, [{ book: "Aardvark" }, { book: "Badger", ...long }]);
+    const title = (n: number) =>
+      `Volume ${String(n).padStart(4, "0")} ${"of a long series ".repeat(15)}`;
+    await put(
+      item,
+      Array.from({ length: 100 }, (_, n) => ({ book: title(n) })),
+    );
+    const group = [{ by: "values.book" }];
+    const groups = async () => {
+      const door = await client.rowGroups(item, "sessions", { group });
+      expect(door.status, JSON.stringify(door.error)).toBe(200);
+      return door.data.groups;
+    };
+    const entry =
+      JSON.stringify({ key: "", row_count: 1, totals: { book: { count: 1 } } })
+        .length + 1;
+    let pads = 0;
+    const padTo = async (target: number) => {
+      pads += 1;
+      const now = JSON.stringify(await groups()).length;
+      const name = `Zebra ${pads} `;
+      await put(item, [
+        { book: name + "z".repeat(target - now - entry - name.length) },
+      ]);
+      expect(JSON.stringify(await groups()).length).toBe(target);
+    };
+
+    const first = toolResult(await read({ id: item, limit: 1 }));
+    expect(first.rows).toEqual([
+      expect.objectContaining({ values: { book: "Aardvark" } }),
+    ]);
+    const cursor = first.next_cursor as string;
+    const next = toolResult(await read({ id: item, cursor, limit: 1 }));
+    expect(next.rows).toEqual([
+      expect.objectContaining({
+        values: expect.objectContaining({ book: "Badger" }),
+      }),
+    ]);
+
+    await padTo(39_300);
+    const crowded = await read({ id: item, group, cursor, limit: 1 });
+    expect(crowded.text.length).toBeLessThanOrEqual(BUDGET);
+    const answer = toolResult(crowded);
+    expect(answer.rows).toEqual([]);
+    expect(answer.next_cursor).toBe(cursor);
+    expect(answer.groups).toEqual(await groups());
+    expect(answer.hint).toEqual(expect.stringContaining("without group"));
+    expect(answer).not.toHaveProperty("cut");
+
+    const frame =
+      JSON.stringify({
+        id: item,
+        table: "sessions",
+        rows: [],
+        next_cursor: null,
+        groups: [],
+      }).length - 2;
+    await padTo(BUDGET - frame - 20);
+    const full = await read({ id: item, group, cursor, limit: 1 });
+    const refused = toolError(full);
+    expect(refused.code).toBe("validation_error");
+    expect(refused.hint).toEqual(expect.stringContaining("filter"));
+  });
 });

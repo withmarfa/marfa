@@ -25,6 +25,7 @@ const STOPPED_HINT: &str = "The answer stopped early to stay within the size a t
 const MORE_HINT: &str =
     "More rows follow. Pass next_cursor as cursor to read them, or narrow with filter.";
 const GROUPS_TOO_LARGE_HINT: &str = "The groups do not fit in one tool answer. Narrow the rows with filter, group by fewer columns or choose a larger bucket.";
+const NO_ROOM_HINT: &str = "The groups leave no room for a row in one tool answer. Read the rows without group, passing next_cursor as cursor when it is not null.";
 const CUT_HINT: &str = "A row was too long to return whole, so some text was cut. Read the rest with marfa_read_rows, naming the row, the column and offset set to next_offset.";
 
 pub fn read_definition() -> Definition {
@@ -322,9 +323,21 @@ pub async fn read(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
     let first = read_page(app, caller, &asked, limit).await?;
     let totals = summary(app, caller, &asked, &arguments).await?;
     let totals = totals.as_ref();
-    if totals.is_some_and(|summary| summary.get("groups").is_some())
-        && json_length(&answer_of(&asked, Vec::new(), None, totals, &[], None))
-            > ANSWER_BUDGET_CHARS
+    let no_room = totals
+        .is_some_and(|summary| summary.get("groups").is_some())
+        .then(|| {
+            answer_of(
+                &asked,
+                Vec::new(),
+                asked.cursor.as_deref(),
+                totals,
+                &[],
+                Some(NO_ROOM_HINT),
+            )
+        });
+    if no_room
+        .as_ref()
+        .is_some_and(|answer| json_length(answer) > ANSWER_BUDGET_CHARS)
     {
         return Err(
             Stop::invalid("The groups are too large for one tool answer.")
@@ -380,10 +393,14 @@ pub async fn read(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
     let Some(row) = single.rows.first() else {
         return Ok(answer_of(&asked, Vec::new(), None, totals, &[], None));
     };
-    Ok(cut_row(&asked, row, single.next.as_deref(), totals))
+    let cut = cut_row(&asked, row, single.next.as_deref(), totals);
+    match no_room {
+        Some(no_room) if json_length(&cut) > ANSWER_BUDGET_CHARS => Ok(no_room),
+        _ => Ok(cut),
+    }
 }
 
-/// What the answer carries beside the rows: `row_count` and `totals` when asked, and `groups` when `group` names any.
+/// What the answer carries beside the rows: `row_count` and `totals` when asked, and `groups` when `group` names any, all three then from one read.
 async fn summary(
     app: &Arc<App>,
     caller: &Caller,
@@ -391,7 +408,8 @@ async fn summary(
     arguments: &Map<String, Value>,
 ) -> Result<Option<Value>, Stop> {
     let mut summary = Map::new();
-    if arguments.get("totals").and_then(Value::as_bool) == Some(true) {
+    let totals_asked = arguments.get("totals").and_then(Value::as_bool) == Some(true);
+    if totals_asked && !arguments.contains_key("group") {
         let totals = parsed(
             &tables::totals(
                 app,
@@ -419,9 +437,21 @@ async fn summary(
             let grouped = parsed(
                 &tables::groups(app, caller, asked.item.clone(), asked.table.clone(), body).await?,
             )?;
+            let Value::Object(mut grouped) = grouped else {
+                return Err(Stop::refused(Refusal::internal(
+                    "the groups answered no object",
+                )));
+            };
+            if totals_asked {
+                for name in ["row_count", "totals"] {
+                    if let Some(value) = grouped.remove(name) {
+                        summary.insert(name.into(), value);
+                    }
+                }
+            }
             summary.insert(
                 "groups".into(),
-                grouped.get("groups").cloned().unwrap_or(Value::Null),
+                grouped.remove("groups").unwrap_or(Value::Null),
             );
         }
         None if arguments.contains_key("time_zone") => {
