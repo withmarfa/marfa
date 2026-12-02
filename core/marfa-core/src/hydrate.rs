@@ -742,26 +742,35 @@ fn attempt(
                     Ok(())
                 })?;
                 // The bulk read leaves out an item in the bin, which a
-                // catch-up keeps (`device/keep-held-hidden`): each hidden
-                // row it did not answer is asked of the bin.
+                // catch-up keeps (`device/keep-held-hidden`): the hidden rows
+                // it did not answer are asked of the bin, as many to a read as
+                // a filter takes.
                 let answered: HashSet<&str> = rows.iter().map(|row| row.item.id.as_str()).collect();
-                for id in ids.iter().filter(|id| hidden.contains(*id)) {
-                    if answered.contains(id.as_str()) {
-                        continue;
-                    }
+                let unanswered: Vec<&str> = ids
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| hidden.contains(*id) && !answered.contains(id))
+                    .collect();
+                for asked in unanswered.chunks(crate::http::BIN_READ_IDS) {
                     crate::catch_up::refuse_if_stopped(stop)?;
-                    let Some(row) = http.trashed_item(id)? else {
-                        continue;
-                    };
+                    let binned = http.trashed_items(asked)?;
                     store::with_page_write(&mut *core.conn()?, |tx| {
                         context.check(tx)?;
-                        crate::reach::set_listed(
-                            tx,
-                            &row.item.id,
-                            row.listed.ok_or_else(crate::reach::invalid)?,
-                        )?;
-                        store::take_server_item(tx, &row.item, Some(&row.metadata.tags), &catalog)?;
-                        store::let_go_unless_kept(tx, &catalog, &row.item.id)
+                        for row in &binned {
+                            crate::reach::set_listed(
+                                tx,
+                                &row.item.id,
+                                row.listed.ok_or_else(crate::reach::invalid)?,
+                            )?;
+                            store::take_server_item(
+                                tx,
+                                &row.item,
+                                Some(&row.metadata.tags),
+                                &catalog,
+                            )?;
+                            store::let_go_unless_kept(tx, &catalog, &row.item.id)?;
+                        }
+                        Ok(())
                     })?;
                 }
             }

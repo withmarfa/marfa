@@ -2350,6 +2350,63 @@ fn a_refill_keeps_a_held_hidden_row_in_the_bin_which_the_bulk_read_leaves_out() 
 }
 
 #[test]
+fn a_refill_asks_the_bin_for_its_held_hidden_rows_ten_to_a_read() {
+    let server = Scripted::start();
+    let core = holding_hidden(&server, "[\"*\"]");
+    let ids: Vec<String> = (0..12)
+        .map(|number| format!("app-binned-{number:02}"))
+        .collect();
+    let binned: Vec<Value> = ids.iter().map(|id| binned_hidden_row(id, 1)).collect();
+    put(&core, &binned);
+    let newer = |rows: &[String]| -> Answer {
+        page(
+            rows.iter().map(|id| binned_hidden_row(id, 4)).collect(),
+            None,
+        )
+    };
+    server.on(
+        "/items",
+        vec![
+            page(vec![row("kept", 1, &[])], None),
+            newer(&ids[..10]),
+            newer(&ids[10..]),
+        ],
+    );
+    server.on(
+        "/items/bulk-get",
+        vec![pinned_row(), read_by_id(&[hidden_row("app-kept", 3)])],
+    );
+    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+
+    hydrate_every_type(&core).unwrap();
+
+    let reads: Vec<String> = server
+        .seen("/items")
+        .into_iter()
+        .map(|seen| seen.query)
+        .filter(|query| query.contains("state=trashed"))
+        .collect();
+    assert_eq!(
+        reads.len(),
+        2,
+        "twelve held hidden rows in the bin were not asked for ten to a read: {reads:?}"
+    );
+    for query in &reads {
+        assert!(
+            query.matches("+OR+").count() + query.matches("%20OR%20").count() <= 9,
+            "a read joined more than ten conditions, which the server refuses: {query}"
+        );
+    }
+    for id in &ids {
+        assert_eq!(
+            binned_in(&core, id),
+            Some((4, "trashed".to_string())),
+            "{id} in the bin was not read"
+        );
+    }
+}
+
+#[test]
 fn an_ordinary_catch_up_keeps_a_held_hidden_row_in_the_bin() {
     let server = Scripted::start();
     let core = copy(&server);

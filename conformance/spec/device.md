@@ -1172,7 +1172,7 @@ When an event changes a hidden item that a working copy holds, a device MUST app
 
 When a stale copy is filled again in place, a device MUST keep each hidden item the copy holds that its slice keeps held, in the bin or out of it, at the version the server holds, and let go of one the server no longer answers.
 
-**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. The bulk read leaves out an item in the bin, which a catch-up keeps, so a refill asks the bin for each hidden item the bulk read did not answer. A hidden item the server purged, or its key can no longer read, is answered by neither, and goes with the rows the refill did not bring.
+**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. The bulk read leaves out an item in the bin, which a catch-up keeps, so a refill asks the bin for the hidden items the bulk read did not answer, as many to a read as a filter takes (`search-and-filters/filter-max-conditions`), not a read to each. A hidden item the server purged, or its key can no longer read, is answered by neither, and goes with the rows the refill did not bring.
 
 **Tests:** `device/refill.test.ts › keeps a hidden item the copy held, at the version the server holds, and lets go of one the server no longer answers`.
 

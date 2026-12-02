@@ -628,7 +628,16 @@ describe("a trash while writes wait", () => {
       const write = await value(edit(device, OTHER));
       await settleAs(started, state, "PATCH", `/items/${OTHER}`);
       expect(await verdicts(device)).toEqual([state]);
-      // The witness: a preview that lists all it takes leaves this write be.
+      // A create waits too: its item is the new id it carries, which no
+      // listing names, so only a cut preview reaches it.
+      const create = await value(
+        device.createItem({
+          type: "core.note",
+          properties: { title: "new", body: "new" },
+        }),
+      );
+      expect(create.itemId, "the create carries no item id").toBeDefined();
+      // The witness: a preview that lists all it takes leaves these writes be.
       await refused(device.trashItems(previewOf([NAMED], [TAKEN])));
       expect(sent(server, "/items/trash")).toBe(1);
       const before = await queued(device);
@@ -637,7 +646,15 @@ describe("a trash while writes wait", () => {
         device.trashItems(previewOf([NAMED], [TAKEN], true)),
       );
       expect(why.code, why.raw).toBe("validation");
-      expect(waitingIn(why)).toEqual([{ id: write.id, item: OTHER }]);
+      expect(
+        [...waitingIn(why)].sort((a, b) => a.item.localeCompare(b.item)),
+        "the refusal left out a waiting write or named the wrong item for the create",
+      ).toEqual(
+        [
+          { id: write.id, item: OTHER },
+          { id: create.id, item: create.itemId! },
+        ].sort((a, b) => a.item.localeCompare(b.item)),
+      );
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
