@@ -94,7 +94,7 @@ pub enum Step {
 }
 
 /// Where ids and idempotency keys come from. Each is a lowercase UUIDv7.
-pub trait IdSource {
+pub trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
 
