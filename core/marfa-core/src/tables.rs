@@ -2085,6 +2085,74 @@ mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_copy_groups_a_table_in_the_snapshot_that_found_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sqlite");
+        let core = crate::Core::open(&path, None).unwrap();
+        crate::stop_tests::holding_a_catalog(&core);
+        {
+            let conn = core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            let row = crate::store::testing::wire_item(
+                "i",
+                "core.conversation",
+                "active",
+                "2026-01-01T00:00:00Z",
+                json!({ "title": "A chat" }),
+            );
+            crate::store::put_server_item(&conn, &row, Some(&["kept".into()]), &catalog).unwrap();
+            conn.execute(
+                "INSERT INTO item_tables (item_id, name, state) VALUES ('i', 'messages', 'whole')",
+                [],
+            )
+            .unwrap();
+            let values = json!({ "author": "Ash", "sent_at": "2026-01-01T00:00:00Z" });
+            for id in ["r1", "r2", "r3"] {
+                super::hold_row(
+                    &conn,
+                    "i",
+                    "messages",
+                    id,
+                    values.as_object().unwrap(),
+                    &[],
+                    "2026-01-01T00:00:00Z",
+                )
+                .unwrap();
+            }
+        }
+        let body = json!({ "group": [{ "by": "values.author" }] });
+        let point = format!("groups-held:{:p}", &core);
+        crate::fault::arm(&point);
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                core.table_groups("i", "messages", body.as_object().unwrap())
+                    .unwrap()
+            });
+            let waited = std::time::Instant::now();
+            while crate::fault::waiting(&point) == 0 {
+                assert!(waited.elapsed() < std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let other = rusqlite::Connection::open(&path).unwrap();
+            other
+                .execute_batch(
+                    "DELETE FROM table_rows WHERE item_id = 'i';
+                     UPDATE item_tables SET state = 'online' WHERE item_id = 'i';",
+                )
+                .unwrap();
+            crate::fault::release(&point);
+            let answer = read.join().unwrap();
+            assert_eq!(answer["held"], json!(true));
+            assert_eq!(
+                answer["row_count"],
+                json!(3),
+                "the copy grouped rows read after the table stopped being whole"
+            );
+        });
+    }
+
     #[test]
     fn the_groups_answer_what_the_server_answers() {
         let corpus: Value = serde_json::from_str(CORPUS).unwrap();

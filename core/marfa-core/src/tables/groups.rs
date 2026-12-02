@@ -162,12 +162,14 @@ fn key_sql(out: &mut Compiled, grouping: &Grouping, level: usize) {
         grouping,
         on_body("json_extract"),
         on_body("json_type"),
-        |out| {
-            out.push(&marfa_rules::schema::column_key_sql(
-                &grouping.kind,
+        |out| match grouping.kind.as_str() {
+            // The copy holds no record of which values were written as item ids.
+            marfa_rules::schema::ITEM_KIND => on_body("json_extract")(out),
+            kind => out.push(&marfa_rules::schema::column_key_sql(
+                kind,
                 &grouping.column,
                 "r.body",
-            ));
+            )),
         },
         |out| out.push("r.g0"),
     );
@@ -201,8 +203,9 @@ pub(super) fn single(conn: &Connection, query: &Compiled, width: usize) -> Resul
     )
 }
 
+/// Read in one snapshot, which the caller holds open from its check that the copy holds the table whole.
 pub(super) fn groups_from_copy(
-    conn: &Connection,
+    tx: &Connection,
     item: &str,
     table: &str,
     definition: &Map<String, Value>,
@@ -215,13 +218,12 @@ pub(super) fn groups_from_copy(
         .as_deref()
         .map(|text| expression(text, &columns))
         .transpose()?;
-    let tx = conn.unchecked_transaction()?;
 
     let mut count = Compiled::default();
     count.push("SELECT COUNT(*) FROM (SELECT 1");
     selection(&mut count, item, table, filter.as_ref())?;
     count.push(&format!(" LIMIT {})", MAX_ROWS + 1));
-    if let Some(Bound::Integer(rows)) = single(&tx, &count, 1)?.first()
+    if let Some(Bound::Integer(rows)) = single(tx, &count, 1)?.first()
         && *rows > MAX_ROWS
     {
         return Err(refusal(row_groups::too_many_rows()));
@@ -232,13 +234,13 @@ pub(super) fn groups_from_copy(
     totals_sql(&mut whole, "SELECT ", &adding);
     selection(&mut whole, item, table, filter.as_ref())?;
     let (row_count, totals) = totals_of(
-        &mut single(&tx, &whole, adding.len() + 1)?.into_iter(),
+        &mut single(tx, &whole, adding.len() + 1)?.into_iter(),
         &adding,
     );
 
     let groupings = asked.groupings;
     let keys = Arc::new(Mutex::new(Keys::new(groupings.clone(), asked.zone)));
-    let serving = Serving::start(&tx, keys.clone())?;
+    let serving = Serving::start(tx, keys.clone())?;
     let first = groupings
         .first()
         .ok_or_else(|| CoreError::Decoding("a read named no grouping".into()))?;
@@ -295,9 +297,12 @@ pub(crate) fn groups(
     core.lay_rows()?;
     {
         let conn = core.conn()?;
-        if let Some(definition) = local_table(&conn, item, table)? {
+        let tx = conn.unchecked_transaction()?;
+        if let Some(definition) = local_table(&tx, item, table)? {
+            #[cfg(debug_assertions)]
+            crate::fault::hold(|| format!("groups-held:{:p}", core));
             return Ok(marked(
-                groups_from_copy(&conn, item, table, &definition, &body)?,
+                groups_from_copy(&tx, item, table, &definition, &body)?,
                 true,
             ));
         }
