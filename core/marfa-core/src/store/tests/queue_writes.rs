@@ -729,91 +729,162 @@ fn in_flight_write(conn: &Connection) -> String {
     .id
 }
 
-fn in_flight_run(conn: &Connection, id: &str) -> (Option<i64>, Option<i64>) {
+fn in_flight_anchor(conn: &Connection, id: &str) -> (Option<i64>, Option<i64>) {
     conn.query_row(
-        "SELECT in_flight_since, in_flight_last FROM queue WHERE id = ?1",
+        "SELECT unanswered_sent_at, claim_anchor FROM queue WHERE id = ?1",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .unwrap()
 }
 
-fn move_in_flight_run_back(conn: &Connection, id: &str, behind_ms: i64) {
+/// Moves every send the write has noted back in time, as if made `behind_ms` earlier.
+fn move_sends_back(conn: &Connection, id: &str, behind_ms: i64) {
     conn.execute(
-        "UPDATE queue SET in_flight_since = in_flight_since - ?2,
-                          in_flight_last = in_flight_last - ?2
+        "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?2,
+                          claim_anchor = claim_anchor - ?2
           WHERE id = ?1",
         params![id, behind_ms],
     )
     .unwrap();
 }
 
-#[test]
-fn an_in_flight_answer_counts_only_once_the_run_is_a_claim_long() {
-    let conn = conn();
-    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
-    let id = in_flight_write(&conn);
-    assert!(!note_in_flight(&conn, &id).unwrap());
+/// A send the server answers in flight: noted as sent, then as answered.
+fn sent_and_held(conn: &Connection, id: &str) -> bool {
+    mark_sent(conn, id).unwrap();
+    note_in_flight(conn, id).unwrap()
+}
 
-    move_in_flight_run_back(&conn, &id, claim - 5_000);
+#[test]
+fn an_in_flight_answer_counts_only_once_a_claim_and_a_response_budget_have_passed_the_send() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    assert!(!sent_and_held(&conn, &id));
+
+    move_sends_back(&conn, &id, claim_lapse_millis() - 5_000);
     assert!(
         !note_in_flight(&conn, &id).unwrap(),
-        "an answer inside the claim counted"
+        "an answer inside the claim and the response budget counted"
     );
-    move_in_flight_run_back(&conn, &id, 10_000);
+    move_sends_back(&conn, &id, 10_000);
     assert!(
         note_in_flight(&conn, &id).unwrap(),
         "an answer after the claim lapsed was not counted, so a key held in flight loops for good"
     );
     assert!(
+        sent_and_held(&conn, &id),
+        "a further send answered in flight moved the anchor, so the count never stands"
+    );
+}
+
+#[test]
+fn the_response_budget_is_part_of_the_wait_because_the_lease_starts_on_receipt() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    sent_and_held(&conn, &id);
+    move_sends_back(&conn, &id, marfa_rules::idempotency::CLAIM_MILLIS + 1_000);
+    assert!(
+        !note_in_flight(&conn, &id).unwrap(),
+        "an answer a claim after the send counted though the server may have received the send a response budget later"
+    );
+}
+
+#[test]
+fn a_send_whose_answer_was_lost_anchors_the_claim_not_the_answer_before_it() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    sent_and_held(&conn, &id);
+    move_sends_back(&conn, &id, claim_lapse_millis() + 5_000);
+    assert!(
         note_in_flight(&conn, &id).unwrap(),
-        "the run was dropped by counting"
+        "the run did not stand while the claim had lapsed"
+    );
+
+    // The send that took the lapsed claim over, whose answer never came; then
+    // another, answered in flight by the claim the first one took.
+    mark_sent(&conn, &id).unwrap();
+    assert!(
+        !sent_and_held(&conn, &id),
+        "an in-flight answer counted behind a claim a send whose answer was lost may hold"
+    );
+    let (unanswered, anchor) = in_flight_anchor(&conn, &id);
+    assert_eq!(unanswered, None, "an answer left its send unanswered");
+    assert!(
+        anchor.unwrap() > now_millis() - 5_000,
+        "the anchor stayed at the send before the lost one"
     );
 }
 
 #[test]
-fn an_in_flight_run_begins_again_after_a_long_gap_or_a_clock_set_back() {
+fn a_send_answered_in_flight_keeps_the_anchor_it_found() {
     let conn = conn();
-    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
-    let minute = 60_000;
-
-    let idle = in_flight_write(&conn);
-    note_in_flight(&conn, &idle).unwrap();
-    move_in_flight_run_back(&conn, &idle, 16 * minute);
-    assert!(
-        !note_in_flight(&conn, &idle).unwrap(),
-        "an answer long after the last was counted against a run it did not belong to"
+    let id = in_flight_write(&conn);
+    sent_and_held(&conn, &id);
+    move_sends_back(&conn, &id, claim_lapse_millis() + 5_000);
+    let (_, found) = in_flight_anchor(&conn, &id);
+    assert!(sent_and_held(&conn, &id));
+    assert_eq!(
+        in_flight_anchor(&conn, &id),
+        (None, found),
+        "a send answered in flight took the anchor, so a key held in flight never counts"
     );
-    let (since, last) = in_flight_run(&conn, &idle);
-    assert_eq!(since, last, "the new run did not begin at the answer");
-
-    let continued = in_flight_write(&conn);
-    note_in_flight(&conn, &continued).unwrap();
-    move_in_flight_run_back(&conn, &continued, 14 * minute);
-    assert!(
-        note_in_flight(&conn, &continued).unwrap(),
-        "a gap under fifteen minutes began a new run, so a key held in flight never counts"
-    );
-
-    let ahead = in_flight_write(&conn);
-    note_in_flight(&conn, &ahead).unwrap();
-    move_in_flight_run_back(&conn, &ahead, -(claim + minute));
-    assert!(
-        !note_in_flight(&conn, &ahead).unwrap(),
-        "a run ahead of the clock was kept"
-    );
-    let (since, _) = in_flight_run(&conn, &ahead);
-    assert!(since.unwrap() <= now_millis());
 }
 
 #[test]
-fn an_in_flight_run_ends_with_a_verdict_and_with_a_release() {
+fn an_anchor_ahead_of_the_clock_is_begun_again() {
     let conn = conn();
-    let held = |conn: &Connection, id: &str| in_flight_run(conn, id) != (None, None);
+    let id = in_flight_write(&conn);
+    sent_and_held(&conn, &id);
+    move_sends_back(&conn, &id, -(claim_lapse_millis() + 60_000));
+    assert!(
+        !note_in_flight(&conn, &id).unwrap(),
+        "an anchor ahead of the clock was kept"
+    );
+    let (_, anchor) = in_flight_anchor(&conn, &id);
+    assert!(anchor.unwrap() <= now_millis());
+}
+
+#[test]
+fn a_send_leaves_the_time_it_went_out_until_the_answer_is_recorded() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    mark_sent(&conn, &id).unwrap();
+    let (unanswered, anchor) = in_flight_anchor(&conn, &id);
+    assert!(
+        unanswered.is_some(),
+        "the send was not noted before its answer"
+    );
+    assert_eq!(anchor, None);
+}
+
+#[test]
+fn a_member_of_a_batch_takes_the_lead_sends_not_its_own() {
+    let conn = conn();
+    let lead = in_flight_write(&conn);
+    let member = in_flight_write(&conn);
+    sent_and_held(&conn, &member);
+    move_sends_back(&conn, &member, 10 * claim_lapse_millis());
+    mark_sent(&conn, &lead).unwrap();
+    mark_sent_under(&conn, &member, &lead).unwrap();
+    assert_eq!(
+        in_flight_anchor(&conn, &member),
+        in_flight_anchor(&conn, &lead),
+        "a member kept the anchor of a key it no longer sends under"
+    );
+    assert!(
+        !note_in_flight(&conn, &member).unwrap(),
+        "a member's old anchor counted an in-flight answer to the batch"
+    );
+}
+
+#[test]
+fn an_in_flight_anchor_ends_with_a_verdict_and_with_a_release() {
+    let conn = conn();
+    let held = |conn: &Connection, id: &str| in_flight_anchor(conn, id) != (None, None);
 
     let answered = in_flight_write(&conn);
-    note_in_flight(&conn, &answered).unwrap();
-    assert!(held(&conn, &answered), "the run was never begun");
+    sent_and_held(&conn, &answered);
+    assert!(held(&conn, &answered), "the anchor was never begun");
     record_verdict(
         &conn,
         &answered,
@@ -825,20 +896,23 @@ fn an_in_flight_run_ends_with_a_verdict_and_with_a_release() {
         },
     )
     .unwrap();
-    assert!(!held(&conn, &answered), "a verdict left the run standing");
+    assert!(
+        !held(&conn, &answered),
+        "a verdict left the anchor standing"
+    );
 
     let spent = in_flight_write(&conn);
-    note_in_flight(&conn, &spent).unwrap();
+    sent_and_held(&conn, &spent);
+    mark_sent(&conn, &spent).unwrap();
     crate::row_writes::spend_key(&conn, &spent).unwrap();
     assert!(
         !held(&conn, &spent),
-        "a fresh key kept the run of the one it replaced"
+        "a fresh key kept the sends of the one it replaced"
     );
 }
 
 #[test]
-fn an_in_flight_run_ends_with_any_answer_that_is_not_in_flight() {
-    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+fn an_in_flight_anchor_ends_with_any_answer_that_is_not_in_flight() {
     let met = LastFailure::of(Some(503), b"unavailable");
     type End = fn(&Connection, &str, &LastFailure);
     let ends: [(&str, End); 3] = [
@@ -855,16 +929,17 @@ fn an_in_flight_run_ends_with_any_answer_that_is_not_in_flight() {
     for (name, end) in ends {
         let conn = conn();
         let id = in_flight_write(&conn);
-        note_in_flight(&conn, &id).unwrap();
-        move_in_flight_run_back(&conn, &id, claim + 5_000);
+        sent_and_held(&conn, &id);
+        move_sends_back(&conn, &id, claim_lapse_millis() + 5_000);
+        mark_sent(&conn, &id).unwrap();
         end(&conn, &id, &met);
         assert_eq!(
-            in_flight_run(&conn, &id),
+            in_flight_anchor(&conn, &id),
             (None, None),
-            "{name} left the run of a claim it may have replaced"
+            "{name} left the anchor of a claim it may have replaced"
         );
         assert!(
-            !note_in_flight(&conn, &id).unwrap(),
+            !sent_and_held(&conn, &id),
             "{name} left the next in-flight answer counting at once, behind a claim that may stand"
         );
     }
@@ -876,7 +951,7 @@ fn an_in_flight_answer_between_environmental_failures_does_not_end_their_streak(
     let id = in_flight_write(&conn);
     let met = LastFailure::of(Some(503), b"unavailable");
     for turn in 1..=4 {
-        assert!(!note_in_flight(&conn, &id).unwrap());
+        assert!(!sent_and_held(&conn, &id));
         let streak = count_environmental(&conn, &id, &met).unwrap();
         assert_eq!(
             streak.count, turn,
@@ -886,16 +961,15 @@ fn an_in_flight_answer_between_environmental_failures_does_not_end_their_streak(
 }
 
 #[test]
-fn a_write_sent_back_unsent_begins_its_in_flight_run_again() {
-    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+fn a_write_sent_back_unsent_begins_its_in_flight_anchor_again() {
     let conn = conn();
     let id = in_flight_write(&conn);
-    note_in_flight(&conn, &id).unwrap();
-    move_in_flight_run_back(&conn, &id, claim + 5_000);
+    sent_and_held(&conn, &id);
+    mark_sent(&conn, &id).unwrap();
     mark_unsent(&conn, &id).unwrap();
     assert_eq!(
-        in_flight_run(&conn, &id),
+        in_flight_anchor(&conn, &id),
         (None, None),
-        "a write sent back unsent kept the run of a key the answer proved took nothing"
+        "a write sent back unsent kept the sends of a key the answer proved took nothing"
     );
 }

@@ -614,9 +614,9 @@ fn a_key_in_flight_counts_only_once_it_has_stayed_so_past_the_servers_claim() {
     core.conn()
         .unwrap()
         .execute(
-            "UPDATE queue SET in_flight_since = in_flight_since - ?1,
-                              in_flight_last = in_flight_last - ?1",
-            [marfa_rules::idempotency::CLAIM_MILLIS],
+            "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?1,
+                              claim_anchor = claim_anchor - ?1",
+            [store::claim_lapse_millis()],
         )
         .unwrap();
     for counted in 1..=4 {
@@ -639,8 +639,8 @@ fn backdate_in_flight_run(core: &Core, by: i64) {
     core.conn()
         .unwrap()
         .execute(
-            "UPDATE queue SET in_flight_since = in_flight_since - ?1,
-                              in_flight_last = in_flight_last - ?1",
+            "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?1,
+                              claim_anchor = claim_anchor - ?1",
             [by],
         )
         .unwrap();
@@ -663,7 +663,7 @@ fn a_timeout_that_took_over_a_lapsed_claim_ends_the_run_that_counted_it() {
         (write.verdict, write.refusals)
     };
     core.drain().unwrap();
-    backdate_in_flight_run(&core, marfa_rules::idempotency::CLAIM_MILLIS + 5_000);
+    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
     core.drain().unwrap();
     assert_eq!(state(), (None, 0));
     for drain in 1..=6 {
@@ -672,6 +672,35 @@ fn a_timeout_that_took_over_a_lapsed_claim_ends_the_run_that_counted_it() {
             state(),
             (None, 0),
             "in-flight answer {drain} after the timeout counted behind the claim that send took"
+        );
+    }
+}
+
+#[test]
+fn a_send_whose_answer_never_came_anchors_the_claim_for_the_in_flight_answers_after_it() {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![crate::scripted::refusal(409, "idempotency_key_in_flight")],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let id = core.queue().unwrap().pop().unwrap().id;
+    let state = || {
+        let write = core.queue().unwrap().pop().unwrap();
+        (write.verdict, write.refusals)
+    };
+    core.drain().unwrap();
+    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
+    // A drain that went out and ended before it read the answer: the app was
+    // killed, or an error that ends a drain came first. The send is noted and
+    // no answer is recorded.
+    store::mark_sent(&core.conn().unwrap(), &id).unwrap();
+    for drain in 1..=6 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, 0),
+            "in-flight answer {drain} after a lost answer counted behind the claim the lost send may hold"
         );
     }
 }
@@ -736,7 +765,7 @@ fn a_member_of_a_split_batch_sent_alone_is_not_counted_on_the_run_of_the_batchs_
         Some(2),
         "the two writes did not go as one batch"
     );
-    backdate_in_flight_run(&core, marfa_rules::idempotency::CLAIM_MILLIS + 5_000);
+    backdate_in_flight_run(&core, store::claim_lapse_millis() + 5_000);
     core.drain().unwrap();
     core.drain().unwrap();
     let member = store::queued_write(&core.conn().unwrap(), "m")
@@ -750,34 +779,33 @@ fn a_member_of_a_split_batch_sent_alone_is_not_counted_on_the_run_of_the_batchs_
 }
 
 #[test]
-fn a_write_that_joins_a_batch_takes_the_run_of_the_batchs_key() {
+fn a_write_that_joins_a_batch_takes_the_sends_of_the_batchs_key() {
     let server = crate::scripted::Scripted::start();
     let (_dir, core) = deleting(&server, &["a", "b"]);
     let queue = core.queue().unwrap();
     let (lead, member) = (queue[0].clone(), queue[1].clone());
     let (a, b) = (lead.id.clone(), member.id.clone());
     let conn = core.conn().unwrap();
+    store::mark_sent(&conn, &b).unwrap();
     store::note_in_flight(&conn, &b).unwrap();
     conn.execute(
-        "UPDATE queue SET in_flight_since = in_flight_since - ?1,
-                          in_flight_last = in_flight_last - ?1
-          WHERE id = ?2",
-        rusqlite::params![marfa_rules::idempotency::CLAIM_MILLIS + 5_000, b],
+        "UPDATE queue SET claim_anchor = claim_anchor - ?1 WHERE id = ?2",
+        rusqlite::params![store::claim_lapse_millis() + 5_000, b],
     )
     .unwrap();
-    store::note_in_flight(&conn, &a).unwrap();
+    store::mark_sent(&conn, &a).unwrap();
     crate::drain::rows::mark_joined(&conn, &lead, &[member]).unwrap();
-    let run = |id: &str| -> (Option<i64>, Option<i64>) {
+    let sends = |id: &str| -> (Option<i64>, Option<i64>) {
         conn.query_row(
-            "SELECT in_flight_since, in_flight_last FROM queue WHERE id = ?1",
+            "SELECT unanswered_sent_at, claim_anchor FROM queue WHERE id = ?1",
             [id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap()
     };
     assert_eq!(
-        run(&b),
-        run(&a),
-        "a member kept the run of a key the batch was not sent under"
+        sends(&b),
+        sends(&a),
+        "a member kept the sends of a key the batch was not sent under"
     );
 }

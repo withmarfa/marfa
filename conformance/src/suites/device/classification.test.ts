@@ -83,7 +83,8 @@ function serverRow(): ScriptedWrites["read"] {
 /**
  * The store's clock, moved to `minutes` ahead of the real one by the debug
  * build's `clock-offset` fault, for every command that follows. The server's
- * claim on a key lasts a minute, and no fixture waits that long.
+ * claim on a key lasts a minute, and a device allows half a minute more for a
+ * send to reach it, which no fixture waits for.
  */
 function clockAt(minutes: number): void {
   process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
@@ -1017,6 +1018,75 @@ describe("the class that is neither retries and is counted", () => {
       lapsed.verdicts[0]?.refusals,
       "the count did not resume once the new claim could have lapsed",
     ).toBe(2);
+  });
+
+  it("measures the claim of a key held in flight from the send whose answer was lost, not from the answer before it", async () => {
+    harness = await hydratedHarness("class-in-flight-lost", { items: held() });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    if (!edit.ok) return;
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        // The send that takes the lapsed claim over: the answer reaches the
+        // device, and the full store ends the drain before it is recorded.
+        answers.updated(wireItem({ id: HELD.id, version: 4 })),
+        ...Array.from({ length: 6 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number, fault = ""): Promise<DrainReport> => {
+      process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}${fault}`;
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    process.env.MARFA_TEST_FAULT = `clock-offset=120000,store-full-at-answer=${edit.value.id}`;
+    const lost = await harness.device.drain();
+    expect(
+      lost.ok,
+      "the drain recorded an answer the full store could not take",
+    ).toBe(false);
+    const waiting: DrainReport[] = [];
+    for (const minutes of [2.1, 2.4, 2.8]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer after a lost answer was counted behind the claim the send whose answer was lost may hold",
+    ).toEqual([
+      [0, null],
+      [0, null],
+      [0, null],
+    ]);
+    const lapsed = await drain(4);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not begin once the claim of the send whose answer was lost could have lapsed",
+    ).toBe(1);
   });
 });
 

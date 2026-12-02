@@ -1164,7 +1164,7 @@ pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
     keys.push(key);
     conn.execute_cached(
         "UPDATE queue SET spent_keys = ?2, idempotency_key = ?3,
-                in_flight_since = NULL, in_flight_last = NULL
+                unanswered_sent_at = NULL, claim_anchor = NULL
           WHERE id = ?1",
         params![
             id,

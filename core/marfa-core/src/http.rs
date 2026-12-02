@@ -48,6 +48,10 @@ pub const EDGE_PAGE_LIMIT: u32 = 500;
 /// (`items/bulk-get-cap`).
 pub const BULK_GET_LIMIT: usize = 100;
 
+/// The most ids a read of the bin names in one request: the conditions a
+/// `filter` takes (`search-and-filters/filter-max-conditions`).
+pub const BIN_READ_IDS: usize = 10;
+
 /// The server's cap on a request's body unless its instance names another,
 /// past which it answers `413 request_too_large` and closes the connection.
 /// The root says what an instance set (`store::request_limit`); this is what
@@ -65,7 +69,7 @@ pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
 
 /// How long a server may take to begin an answer, and to send the body of
 /// one read whole.
-const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
+pub(crate) const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
@@ -1459,6 +1463,29 @@ impl Http {
             .data
             .into_iter()
             .find(|row| row.item.id == id && row.item.state == "trashed"))
+    }
+
+    /// The rows of `ids` the server holds in the bin, in one read: a filter
+    /// takes ten conditions joined by `OR` (`search-and-filters/filter-max-conditions`),
+    /// so `ids` is at most `BIN_READ_IDS`. An id it holds nowhere in the bin
+    /// is left out.
+    pub fn trashed_items(&self, ids: &[&str]) -> Result<Vec<WireItemWithMetadata>, CoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        debug_assert!(ids.len() <= BIN_READ_IDS, "a bin read names too many ids");
+        let filter = ids
+            .iter()
+            .map(|id| format!("id eq {}", serde_json::Value::String((*id).to_string())))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let limit = u32::try_from(ids.len()).expect("a bin read names few ids");
+        Ok(self
+            .bin_page(None, Some(&filter), None, limit)?
+            .data
+            .into_iter()
+            .filter(|row| row.item.state == "trashed" && ids.contains(&row.item.id.as_str()))
+            .collect())
     }
 
     pub fn item_edges_page(

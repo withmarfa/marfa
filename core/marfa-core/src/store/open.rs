@@ -136,12 +136,12 @@ const MADE_FOR_AND_ORDER: &str = concat!(
     fill_made_for!()
 );
 
-/// Keeps with each write when the server first answered its current run of
-/// sends that the key is in flight. A write in a run when its store is
+/// Keeps with each write the time of its latest unanswered send and the send
+/// an in-flight answer is measured from. A write in a run when its store is
 /// upgraded starts the run again at its next in-flight answer.
 const IN_FLIGHT_RUN: &str = "
-ALTER TABLE queue ADD COLUMN in_flight_since INTEGER;
-ALTER TABLE queue ADD COLUMN in_flight_last INTEGER;
+ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
+ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
 /// How a queue saved at `found` is read into this build's: the columns this
@@ -152,7 +152,7 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
     if found == SCHEMA_VERSION {
         Some((&[], ""))
     } else if found == 14 {
-        Some((&["in_flight_since", "in_flight_last"], ""))
+        Some((&["unanswered_sent_at", "claim_anchor"], ""))
     } else if upgraded(found) {
         Some((
             &[
@@ -160,8 +160,8 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "made_for_origin",
                 "queued_seq",
                 "answered_after_seq",
-                "in_flight_since",
-                "in_flight_last",
+                "unanswered_sent_at",
+                "claim_anchor",
             ],
             fill_made_for!(),
         ))

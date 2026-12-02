@@ -43,8 +43,8 @@ pub fn as_schema_14(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE queue DROP COLUMN in_flight_since;
-             ALTER TABLE queue DROP COLUMN in_flight_last;
+            "ALTER TABLE queue DROP COLUMN unanswered_sent_at;
+             ALTER TABLE queue DROP COLUMN claim_anchor;
              PRAGMA user_version = 14;",
         )
         .unwrap();

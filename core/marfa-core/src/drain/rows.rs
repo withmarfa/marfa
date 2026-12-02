@@ -177,17 +177,11 @@ pub(super) fn mark_joined(
     members: &[QueuedWrite],
 ) -> Result<()> {
     for member in members {
-        // The batch goes under the lead's key, so a member takes the lead's run
-        // of in-flight answers, not one it met under a key of its own.
         conn.execute(
-            "UPDATE queue
-                SET batched_with = ?2,
-                    in_flight_since = (SELECT in_flight_since FROM queue WHERE id = ?2),
-                    in_flight_last = (SELECT in_flight_last FROM queue WHERE id = ?2)
-              WHERE id = ?1",
+            "UPDATE queue SET batched_with = ?2 WHERE id = ?1",
             params![member.id, lead.id],
         )?;
-        store::mark_sent(conn, &member.id)?;
+        store::mark_sent_under(conn, &member.id, &lead.id)?;
     }
     Ok(())
 }
@@ -423,8 +417,8 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
 }
 
 /// One refusal counted against each write, and `dead` at the ceiling. The
-/// run of in-flight answers ends with the count unless the count is the
-/// run's own (`ends_run` false).
+/// in-flight anchor ends with the count unless the count is an in-flight
+/// answer's own (`ends_run` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],

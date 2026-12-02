@@ -535,9 +535,9 @@ fn an_edit_read_at_version_0_behind_a_dead_create_is_refused_unsent_and_goes_whe
     core.conn()
         .unwrap()
         .execute(
-            "UPDATE queue SET in_flight_since = in_flight_since - ?1,
-                              in_flight_last = in_flight_last - ?1",
-            [marfa_rules::idempotency::CLAIM_MILLIS],
+            "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?1,
+                              claim_anchor = claim_anchor - ?1",
+            [store::claim_lapse_millis()],
         )
         .unwrap();
     core.drain().unwrap();
