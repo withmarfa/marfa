@@ -3994,12 +3994,12 @@ export interface components {
                  */
                 damaged_parts?: number | null;
                 /**
-                 * @description How many file copies in the destination the object store keeps archived, so that no read answers until they are restored there, as the last check of the copies found. Such a copy is never struck or deleted, and counts again once it reads at once. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @description How many file copies the last check found the object store keeping archived, which no read answers until they are restored, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
                  * @example 0
                  */
                 archived_files?: number | null;
                 /**
-                 * @description The name of each backup whose manifest the object store keeps archived, so that it cannot be read, as the last clean-up of backup parts found. No part is deleted while one is listed. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @description The name of each backup whose manifest the last clean-up of parts found archived, or `null` when unknown. No part is deleted while one is listed. Present only for a caller that holds `instance.read`, and only when a destination is set.
                  * @example []
                  */
                 archived_backups?: string[] | null;
@@ -49058,8 +49058,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent or altered; `details.archived_blobs` names the files the object store keeps archived.
-             *     - `conflict`: the archive redefines a type registered here differently, carries a core edge type, or reuses a snapshot ID.
+             * @description - `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.
+             *     - `conflict`: the archive redefines a type registered here, carries a core edge type, or reuses a snapshot ID.
              *     - `link_taken`: the archive's type names a `link_field` two items share.
              *     - `no_backup_destination`: there is nowhere to put backups.
              */
