@@ -2941,6 +2941,22 @@ marfa views items [OPTIONS] <ID>
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
 
+### marfa views groups
+
+A view's groups on the server, each with the count of items the view lists to the key, in the view's group order and without its hidden groups.
+
+```text
+marfa views groups [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The view's `system.view` id. |
+
+| Option | Description |
+| --- | --- |
+| `--time-zone <ZONE>` | An IANA time zone for date buckets, such as `Europe/Paris`; UTC if not given. |
+
 ## webhooks
 
 Outbound subscriptions that send events out. Every command needs `webhooks.manage`.
