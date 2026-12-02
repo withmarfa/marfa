@@ -681,6 +681,23 @@ fn tables_and_rows_are_reached_at_their_doors() {
         query(&rows::totals_request("i", "lines", None), "filter"),
         None
     );
+    let groups = rows::groups_request(&rows::GroupsArgs {
+        item: "i".into(),
+        table: "lines".into(),
+        groups: vec!["values.kind".into(), "values.spent_at:month".into()],
+        filter: Some("values.amount gt 1".into()),
+        time_zone: Some("Europe/London".into()),
+    });
+    assert_eq!(groups.method, Method::Post);
+    assert_eq!(groups.path(), "/items/i/tables/lines/groups");
+    assert_eq!(
+        body(&groups),
+        &json!({
+            "group": [{ "by": "values.kind" }, { "by": "values.spent_at", "bucket": "month" }],
+            "filter": "values.amount gt 1",
+            "time_zone": "Europe/London",
+        })
+    );
     let page = PageArgs {
         all: false,
         limit: Some(2),

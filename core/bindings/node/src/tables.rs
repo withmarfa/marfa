@@ -61,6 +61,51 @@ pub struct RowsAsked {
     pub direction: Option<String>,
 }
 
+/// One grouping of a table's rows.
+#[napi(object)]
+pub struct RowGrouping {
+    /// `values.<column>`.
+    pub by: String,
+    /// `day`, `week` (from Monday), `month` or `year`, for a date or datetime column.
+    pub bucket: Option<String>,
+}
+
+/// A read of totals by group, as `POST /items/{id}/tables/{table}/groups` takes it.
+#[napi(object)]
+pub struct GroupsAsked {
+    /// One or two groupings; the second groups the rows of each group of the first.
+    pub group: Vec<RowGrouping>,
+    pub filter: Option<String>,
+    /// An IANA time zone name; the device's own zone when unset.
+    pub time_zone: Option<String>,
+}
+
+impl GroupsAsked {
+    fn body(self) -> serde_json::Map<String, serde_json::Value> {
+        let group = self
+            .group
+            .into_iter()
+            .map(|grouping| {
+                let mut one = serde_json::Map::new();
+                one.insert("by".into(), grouping.by.into());
+                if let Some(bucket) = grouping.bucket {
+                    one.insert("bucket".into(), bucket.into());
+                }
+                serde_json::Value::Object(one)
+            })
+            .collect();
+        let mut body = serde_json::Map::new();
+        body.insert("group".into(), serde_json::Value::Array(group));
+        if let Some(filter) = self.filter {
+            body.insert("filter".into(), filter.into());
+        }
+        if let Some(zone) = self.time_zone {
+            body.insert("time_zone".into(), zone.into());
+        }
+        body
+    }
+}
+
 /// What a count counts: name exactly one.
 #[napi(object)]
 pub struct Counted {
@@ -265,6 +310,20 @@ impl MarfaCore {
     ) -> AsyncTask<TableCall> {
         self.table_call(Box::new(move |core| {
             core.table_totals(&item, &table, filter.as_deref())
+        }))
+    }
+
+    /// Totals by group, from the copy where it holds the table whole.
+    #[napi(ts_return_type = "Promise<Record<string, unknown>>")]
+    pub fn table_groups(
+        &self,
+        item: String,
+        table: String,
+        asked: GroupsAsked,
+    ) -> AsyncTask<TableCall> {
+        let body = asked.body();
+        self.table_call(Box::new(move |core| {
+            core.table_groups(&item, &table, &body)
         }))
     }
 

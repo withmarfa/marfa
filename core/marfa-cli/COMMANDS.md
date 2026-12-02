@@ -2308,6 +2308,25 @@ marfa rows totals [OPTIONS] <ID> <TABLE>
 | --- | --- |
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. Unset totals every row. |
 
+### marfa rows groups
+
+The totals `rows totals` answers, and the same totals for each group of rows that share a column's value, or the start of a date's day, week, month or year. A second `--group` groups the rows of each group of the first.
+
+```text
+marfa rows groups [OPTIONS] --group <FIELD> <ID> <TABLE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The item id. |
+| `<TABLE>` | The table name. |
+
+| Option | Description |
+| --- | --- |
+| `--group <FIELD>` | A column to group by, as `values.<column>`, or `values.<column>:<bucket>` to group a date or datetime column by `day`, `week`, `month` or `year`. Weeks start on Monday. Give it once or twice. |
+| `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. |
+| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. Unset, the server reads UTC and a device its own zone. |
+
 ### marfa rows batches
 
 One page of the batches a table's change log holds, newest first, with how many rows each changed and the batch it undid. Pass the answer's `next_cursor` as `--cursor` for the next page.
@@ -4403,6 +4422,27 @@ marfa device rows totals [OPTIONS] <ID> <TABLE>
 | Option | Description |
 | --- | --- |
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. |
+
+Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
+
+### marfa device rows groups
+
+Totals by group, as `marfa rows groups` answers them. Where the read names no time zone, a datetime falls on a date in the device's zone.
+
+```text
+marfa device rows groups [OPTIONS] --group <FIELD> <ID> <TABLE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The item id. |
+| `<TABLE>` | The table name. |
+
+| Option | Description |
+| --- | --- |
+| `--group <FIELD>` | A column to group by, as `values.<column>`, or `values.<column>:<bucket>` to group a date or datetime column by `day`, `week`, `month` or `year`. Weeks start on Monday. Give it once or twice. |
+| `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. |
+| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. Unset, the server reads UTC and a device its own zone. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 

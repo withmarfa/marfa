@@ -128,6 +128,69 @@ impl From<RowsAsked> for marfa_core::RowsAsked {
     }
 }
 
+/// The span of dates a grouping of a date or datetime column counts as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DateBucket {
+    Day,
+    /// Weeks start on Monday.
+    Week,
+    Month,
+    Year,
+}
+
+/// One grouping of a table's rows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RowGrouping {
+    /// `values.<column>`.
+    pub by: String,
+    #[uniffi(default = None)]
+    pub bucket: Option<DateBucket>,
+}
+
+/// A read of totals by group, as `POST /items/{id}/tables/{table}/groups` takes it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupsAsked {
+    /// One or two groupings; the second groups the rows of each group of the first.
+    pub group: Vec<RowGrouping>,
+    #[uniffi(default = None)]
+    pub filter: Option<String>,
+    /// An IANA time zone name; the device's own zone when unset.
+    #[uniffi(default = None)]
+    pub time_zone: Option<String>,
+}
+
+impl GroupsAsked {
+    fn body(self) -> serde_json::Map<String, serde_json::Value> {
+        let group = self
+            .group
+            .into_iter()
+            .map(|grouping| {
+                let mut one = serde_json::Map::new();
+                one.insert("by".into(), grouping.by.into());
+                if let Some(bucket) = grouping.bucket {
+                    let bucket = match bucket {
+                        DateBucket::Day => "day",
+                        DateBucket::Week => "week",
+                        DateBucket::Month => "month",
+                        DateBucket::Year => "year",
+                    };
+                    one.insert("bucket".into(), bucket.into());
+                }
+                serde_json::Value::Object(one)
+            })
+            .collect();
+        let mut body = serde_json::Map::new();
+        body.insert("group".into(), serde_json::Value::Array(group));
+        if let Some(filter) = self.filter {
+            body.insert("filter".into(), filter.into());
+        }
+        if let Some(zone) = self.time_zone {
+            body.insert("time_zone".into(), zone.into());
+        }
+        body
+    }
+}
+
 fn held(held: marfa_core::HeldTables) -> Result<HeldTables, MarfaError> {
     let tables = held
         .tables
@@ -250,6 +313,19 @@ guarded! {
             answer(
                 self.inner
                     .table_totals(&item_id, &table, filter.as_deref())?,
+            )
+        }
+
+        /// Totals by group, from the copy where it holds the table whole.
+        pub fn table_groups(
+            &self,
+            item_id: String,
+            table: String,
+            asked: GroupsAsked,
+        ) -> Result<JsonObject, MarfaError> {
+            answer(
+                self.inner
+                    .table_groups(&item_id, &table, &asked.body())?,
             )
         }
 
