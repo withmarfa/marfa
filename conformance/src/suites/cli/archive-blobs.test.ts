@@ -92,11 +92,7 @@ describe("an archive that lacks a blob it names", () => {
     writeFileSync(incomplete, "an earlier incomplete archive");
 
     await loseBlobs(server!, [lost]);
-    const refused = await cli.refused([
-      "export",
-      "--output",
-      path,
-    ]);
+    const refused = await cli.refused(["export", "--output", path]);
     expect(refused.code).toBe(1);
     expect(readFileSync(path).equals(earlier)).toBe(true);
     expect(refused.envelope.error.code).toBe("blobs_missing");
@@ -117,11 +113,7 @@ describe("an archive that lacks a blob it names", () => {
 
   it("keeps an archive that lacks a blob beside a path where nothing was, and says so", async () => {
     const path = join(dir, "lacking.tar");
-    const refused = await cli.refused([
-      "export",
-      "--output",
-      path,
-    ]);
+    const refused = await cli.refused(["export", "--output", path]);
     expect(refused.code).toBe(1);
     expect(existsSync(path)).toBe(false);
     expect(refused.envelope.error.code).toBe("blobs_missing");
@@ -137,11 +129,7 @@ describe("an archive that lacks a blob it names", () => {
     const path = join(heldDir, "nightly.tar");
     writeFileSync(path, "an earlier backup");
     mkdirSync(`${path}.incomplete`);
-    const refused = await cli.refused([
-      "export",
-      "--output",
-      path,
-    ]);
+    const refused = await cli.refused(["export", "--output", path]);
     expect(refused.code).toBe(1);
     expect(refused.envelope.error.code).toBe("blobs_missing");
     expect(refused.envelope.error.message).toContain(lost);
@@ -221,11 +209,7 @@ describe("an archive that lacks a blob it names", () => {
     const cutDir = mkdtempSync(join(dir, "cut-"));
     const path = join(cutDir, "backup.tar");
     writeFileSync(path, "an earlier backup");
-    const cut = await cli.refused([
-      "export",
-      "--output",
-      path,
-    ]);
+    const cut = await cli.refused(["export", "--output", path]);
     expect(cut.code).toBe(3);
     expect(cut.envelope.error.message).toContain("nothing was written");
     expect(cut.envelope.error.message).toContain(
@@ -235,11 +219,7 @@ describe("an archive that lacks a blob it names", () => {
     expect(readdirSync(cutDir)).toEqual(["backup.tar"]);
 
     // The export that was cut struck the copy, so this one names the blob.
-    const lacking = await cli.refused([
-      "export",
-      "--output",
-      path,
-    ]);
+    const lacking = await cli.refused(["export", "--output", path]);
     expect(lacking.code).toBe(1);
     expect(lacking.envelope.error.code).toBe("blobs_missing");
     expect(lacking.envelope.error.message).toContain(rotten);

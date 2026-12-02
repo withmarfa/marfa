@@ -116,11 +116,7 @@ export async function exportArchive(): Promise<void> {
   const started = performance.now();
   const child = spawn(
     binary,
-    [
-      "export",
-      "--output",
-      resolve(directory, "instance.archive"),
-    ],
+    ["export", "--output", resolve(directory, "instance.archive")],
     { env, stdio: ["ignore", "ignore", "pipe"] },
   );
   let stderr = "";
