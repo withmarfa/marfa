@@ -690,6 +690,7 @@ fn tables_and_rows_are_reached_at_their_doors() {
     });
     assert_eq!(groups.method, Method::Post);
     assert_eq!(groups.path(), "/items/i/tables/lines/groups");
+    assert!(!groups.writes, "a read of groups announces no write");
     assert_eq!(
         body(&groups),
         &json!({

@@ -202,6 +202,7 @@ impl GroupsArgs {
 pub fn groups_request(args: &GroupsArgs) -> Request {
     Request::post(&["items", &args.item, "tables", &args.table, "groups"])
         .json(Value::Object(args.body()))
+        .reading()
 }
 
 pub fn list_request(args: &ListArgs) -> Request {
