@@ -288,8 +288,7 @@ fn granted(object: &Map<String, Value>) -> std::result::Result<Granted, Failure>
     })
 }
 
-/// The refresh token a successful answer replaced the one it was sent with by, whether or not the
-/// rest of the answer is of use: a provider that rotates has cancelled the old one.
+/// A provider that rotates has cancelled the old token, whatever else its answer holds.
 fn rotation(reply: &std::result::Result<Reply, Failure>, used: &str) -> Option<String> {
     match reply.as_ref().ok()?.field("refresh_token") {
         Some(Value::String(token)) if !token.is_empty() && token != used => Some(token.clone()),
@@ -425,8 +424,7 @@ fn ended(outcome: Result<()>) -> Result<Option<Refusal>> {
     }
 }
 
-/// How much of an access token's life is left at `now_ms`, counted from `began_ms`, when the
-/// request that asked for it was sent.
+/// Counted from `began_ms`, when the refresh was sent.
 fn life_left_ms(began_ms: i64, life_ms: i64, now_ms: i64) -> i64 {
     began_ms + life_ms - now_ms
 }
@@ -463,9 +461,6 @@ async fn refresh(
     let sealer = app.settings.shared_sealer();
     let rotated = rotation(&reply, refresh_token.expose());
     let verdict = judged(reply);
-    // A refresh token the provider replaced is stored whenever the sign-in is the one the refresh
-    // began with, whether or not the caller is answered, since the provider has cancelled the old
-    // one. Everything else is judged on the state this write commits.
     let action = match verdict {
         Judged::Refused(_) => REFRESH_FAILED,
         _ => REFRESHED,

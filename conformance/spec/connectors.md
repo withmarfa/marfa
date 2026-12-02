@@ -620,7 +620,7 @@ If the provider refuses a refresh as `connectors/access-token-refused` says, and
 
 ### `connectors/access-token-audited`
 
-When the server answers a refresh from the provider, the server MUST record one `connector.token_refreshed` audit entry against the plugin's name with `details.outcome` `rotated` when the answer carried a refresh token that replaced the stored one, and `refreshed` otherwise.
+When the server answers `200` with an access token a refresh gave, the server MUST record one `connector.token_refreshed` audit entry against the plugin's name with `details.outcome` `rotated` when the answer carried a refresh token that replaced the stored one, and `refreshed` otherwise.
 
 **Tests:** `compliance/connector-access-token.test.ts › stores a refresh token the provider answers, audits the refresh by its word, and uses the new token for the next refresh`.
 
