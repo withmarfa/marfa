@@ -1713,7 +1713,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if let Some(copy) = &settled.copy {
             self.announce("item.created", copy)?;
             edges::copy_edges(&self.edge_writing(), row, copy)?;
-            let named = super::named_by_body(self.unit, &self.catalog, copy)?;
+            let named = super::named_by_body(self.unit, &self.catalog, copy, &row.id)?;
             edges::copy_references(&self.edge_writing(), copy, &named)?;
         }
         self.announce("item.updated", &item)?;

@@ -7,6 +7,7 @@ import {
   trackEdge,
   trackItem,
   trackKey,
+  trackView,
 } from "../../utils/setup.js";
 import { openEventStream } from "../../utils/sse.js";
 import { awaitStreamCursor, collectUntil } from "../../utils/stream.js";
@@ -52,7 +53,7 @@ async function note(title: string, body = "a target"): Promise<string> {
  * conflicted copy that holds the stale body.
  */
 async function conflict(
-  body: string,
+  body: string | ((original: string) => string),
   options: { title?: string; writer?: MarfaClient } = {},
 ): Promise<{ original: string; copy: string }> {
   const title = options.title ?? named("original");
@@ -74,7 +75,10 @@ async function conflict(
     conflict_resolution?: { conflicted_copy_id?: string };
   }>(`/items/${original}?conflict=auto`, {
     method: "PATCH",
-    body: { properties: { body }, version },
+    body: {
+      properties: { body: typeof body === "string" ? body : body(original) },
+      version,
+    },
   });
   expect(resolved.ok, JSON.stringify(resolved.error)).toBe(true);
   const copy = resolved.data.conflict_resolution?.conflicted_copy_id ?? "";
@@ -177,15 +181,49 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(ambiguous.copy)).toEqual([]);
   });
 
-  it("links a conflicted copy to its original by id, and not by the title they share", async () => {
+  it("does not link a conflicted copy to its original, by id or by the title they share", async () => {
+    const other = await note(named("other"));
+    const otherTitle = (await client.getItem(other)).data.item.properties
+      .title as string;
     const title = named("shared title");
-    const probe = await conflict("a body that names nothing", { title });
-    // The witness: the original is linkable from a copy, by its id.
-    const byId = await conflict(`[[${probe.original}]]`, { title });
-    expect(await referenced(byId.copy)).toEqual([probe.original]);
 
-    const byTitle = await conflict(`[[${title}]]`, { title });
+    // The witness: each half links an item that is not the original.
+    const byId = await conflict((original) => `[[${original}]] [[${other}]]`, {
+      title: named("by id"),
+    });
+    expect(await referenced(byId.copy)).toEqual([other]);
+    const byTitle = await conflict(`[[${title}]] [[${otherTitle}]]`, {
+      title,
+    });
+    expect(await referenced(byTitle.copy)).toEqual([other]);
+  });
+
+  it("does not link a conflicted copy by a title it holds that has a heading or an alias mark", async () => {
+    const base = await note(named("base"));
+    const baseTitle = (await client.getItem(base)).data.item.properties
+      .title as string;
+    for (const mark of ["# notes", "|notes"]) {
+      const held = `${baseTitle}${mark}`;
+      // The witness: the same name with the mark, where no item holds it,
+      // names the item before the mark.
+      const open = await conflict(`[[${baseTitle}${mark} more]]`);
+      expect(await referenced(open.copy)).toEqual([base]);
+
+      const own = await conflict(`[[${held}]]`, { title: held });
+      expect(await referenced(own.copy)).toEqual([]);
+    }
+  });
+
+  it("links a conflicted copy by id to an item of a hidden type, which no title names", async () => {
+    const view = await client.createView({ title: named("a view") });
+    expect(view.ok, JSON.stringify(view.error)).toBe(true);
+    trackView(ctx, view.data.item.id);
+    const viewTitle = view.data.item.properties.title as string;
+
+    const byTitle = await conflict(`[[${viewTitle}]]`);
     expect(await referenced(byTitle.copy)).toEqual([]);
+    const byId = await conflict(`[[${view.data.item.id}]]`);
+    expect(await referenced(byId.copy)).toEqual([view.data.item.id]);
   });
 
   it("does not link a conflicted copy to an item in the bin, or to one its writer may not read", async () => {

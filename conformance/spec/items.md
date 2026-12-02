@@ -3038,11 +3038,19 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 ### `items/conflicted-copy-references`
 
-When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST, in the transaction that writes the copy, write a `references` edge from the copy to each item that a link in the copy's body names, once each, where the link names by its ID or by its title one active or archived item other than the copy that the writer may read, and where the writer may write the edge.
+When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST have written, by the time it answers the write, a `references` edge from the copy to each item that a link in the copy's body names (`items/conflicted-copy-link-names`), once each, where the writer may write that edge.
 
 **Reason:** a device writes the edges of a body it sends to the item, and takes them out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so nothing else links the copy to what its body names.
 
-**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› links a conflicted copy to its original by id, and not by the title they share`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+
+### `items/conflicted-copy-link-names`
+
+When the server reads a link in the body of a keep-both copy, the server MUST read `[[name]]`, `[[name|shown]]` and `[[name#part]]` as naming only the item whose ID is `name`, outside the bin, that the writer may read, or else the one item outside the bin that the writer may read and that holds the title `name`, ignoring case and Unicode form, among the items outside the hidden types, and as naming no item where the link is in code or a comment, or has no `name`, where `name` is a title more than one item holds, where `name` is the ID or the title of the item the copy was written from or of the copy, or where the whole text between the brackets, holding a `#` or a `|`, is a title that names another item, more than one, or the item the copy was written from.
+
+**Reason:** a device reads the same body on the item it is written to by the same rules (`device/body-link`, `device/body-link-forms`, `device/body-link-text` and `device/body-link-self`), so the copy gets the edges the device would have queued. A device also reads a name as the path or file name of a file placed in a folder; the server reads a name only as an ID or a title, so a link by the path or file name of a placed file names no item here.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› does not link a conflicted copy to its original, by id or by the title they share`, `› does not link a conflicted copy by a title it holds that has a heading or an alias mark`, `› links a conflicted copy by id to an item of a hidden type, which no title names`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
 
 ### `items/tombstone`
 

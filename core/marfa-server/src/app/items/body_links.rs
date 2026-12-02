@@ -17,16 +17,20 @@ const ROWS_TO_SEE_AMBIGUITY: i64 = 3;
 
 enum Named {
     Item(String),
+    /// The item the body is part of.
+    Own,
     Nothing,
     Ambiguous,
 }
 
-/// The ids of the items `copy`'s body links to, once each, in the order of their first link.
-/// A link that names no item, or more than one, or the copy itself, names none.
+/// The ids of the items `copy`'s body links to, once each, in the order of their first link, as a
+/// device reads the same body on `original`. A link that names no item, or more than one, or the
+/// item the body is part of, names none.
 pub(crate) fn named_by_body(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
     copy: &Item,
+    original: &str,
 ) -> Result<Vec<String>> {
     let rules = &catalog.rules;
     let properties = parsed(&copy.properties)?;
@@ -49,12 +53,14 @@ pub(crate) fn named_by_body(
     let own_key = title_key(rules, &copy.type_id, &properties);
     let mut resolve = |name: &str| -> Result<Named> {
         if is_id(name) {
+            if name == copy.id || name == original {
+                return Ok(Named::Own);
+            }
             let readable = rows::by_id(tx, name)?.is_some_and(|row| {
                 matches!(row.state.as_str(), "active" | "archived")
-                    && !is_hidden(&row.type_id)
                     && unit.caller.may_read_item(&row.type_id, &row.source)
             });
-            return Ok(if readable && name != copy.id {
+            return Ok(if readable {
                 Named::Item(name.to_string())
             } else {
                 Named::Nothing
@@ -69,12 +75,14 @@ pub(crate) fn named_by_body(
             .map(|row| row.id)
             .filter(|id| *id != copy.id)
             .collect();
-        Ok(match others.as_slice() {
-            [] => Named::Nothing,
-            // The copy carries its original's title, so a link by that title names the item
-            // the body is part of.
-            [_] if own_key.as_deref() == Some(key.as_str()) => Named::Nothing,
-            [only] => Named::Item(only.clone()),
+        // The copy stands in for the item the body is part of, which holds its own title.
+        let host_holds =
+            own_key.as_deref() == Some(key.as_str()) || others.iter().any(|id| id == original);
+        let rest: Vec<&String> = others.iter().filter(|id| *id != original).collect();
+        Ok(match (rest.as_slice(), host_holds) {
+            ([], false) => Named::Nothing,
+            ([], true) => Named::Own,
+            ([only], false) => Named::Item((*only).clone()),
             _ => Named::Ambiguous,
         })
     };
@@ -90,7 +98,7 @@ pub(crate) fn named_by_body(
         if typed.raw != typed.name && !is_id(&typed.name) {
             match resolve(&typed.raw)? {
                 Named::Item(whole) if whole != id => continue,
-                Named::Ambiguous => continue,
+                Named::Own | Named::Ambiguous => continue,
                 _ => {}
             }
         }
