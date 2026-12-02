@@ -2424,7 +2424,7 @@ When a caller lists a saved view's items from a copy that holds the view, the vi
 
 ### `device/view-groups-parity`
 
-When a caller reads a saved view's groups from a copy that holds the view, the view's types, the edge type the view groups by whole and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, naming a time zone, and `GET /views/{id}/groups` answers `200` for that time zone to the credential the copy was made with, a device MUST answer the same groups, with the same counts and in the same order.
+When a caller reads a saved view's groups, naming a time zone, from a copy that holds the view, the view's types, the edge type the view groups by whole and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, and `GET /views/{id}/groups` answers `200` for that time zone to the credential the copy was made with, a device MUST answer the same groups, with the same counts and in the same order.
 
 **Reason:** a view that groups one way on the server and another on a device would give a person two answers under one name. The copy counts what it holds with no bound, so where the server refuses a view for its size (`views/groups-items-bound`, `views/groups-count-bound`) the copy still answers. The hosts are held for the reason `device/view-items-parity` gives: the copy judges a host it does not hold as out of the bin (`device/filter-part-unheld-host`).
 
