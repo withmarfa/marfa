@@ -1212,7 +1212,7 @@ When a grouping names a `bucket` of `day`, `week`, `month` or `year`, the server
 
 ### `tables/groups-zone`
 
-When a grouping names a `bucket` on a `datetime` column, the server MUST bucket each value by its date in the `time_zone` the request names, or in UTC where it names none.
+When a grouping names a `bucket` on a `datetime` column, the server MUST bucket each value that holds a time by its date in the `time_zone` the request names, or in UTC where it names none.
 
 **Tests:** `compliance/table-rows-groups.test.ts › buckets a datetime by its date in the named time zone, and in UTC when none is named`.
 

@@ -7014,7 +7014,7 @@ When a device answers totals by group of a table, a device MUST carry `held`, `t
 
 When a device answers totals by group from the copy, a device MUST answer the `row_count`, `totals` and `groups` that `tables/groups-whole`, `tables/groups-totals`, `tables/groups-nested`, `tables/groups-order`, `tables/groups-equal-numbers`, `tables/groups-null`, `tables/groups-withheld`, `tables/groups-withheld-key`, `tables/groups-bucket`, `tables/groups-zone`, `tables/groups-own-date`, `tables/groups-instant` and `tables/groups-datetime-date` say, beside `held`.
 
-**Reason:** an app groups a table one way, whether the device holds it or not.
+**Reason:** an app groups a table one way, whether the device holds it or not. A copy records no references, so it cannot tell an ID written to a column of type `item` from an ID-shaped text a forced change left there, and keys both, where the server answers the second under `null` (`tables/groups-item-recorded`). That key reveals nothing: the copy holds the value only because the server's row read showed it to the same key.
 
 **Tests:** `device/table-groups-live.test.ts › groups a table it holds whole from the copy as the server groups it`.
 
