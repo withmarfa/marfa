@@ -258,17 +258,9 @@ If `POST /items` or a `POST /items/bulk` entry names a source that starts with `
 
 If `POST /items` or a `POST /items/bulk` entry names an import source that the credential neither holds as its own nor claims, whose type is not exactly the type the write declares, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
 
-**Reason:** an import source is bound to one type, so a writer of one type learns nothing of the natural keys of another. A type under it, or the type it is under, is another type.
+**Reason:** an import source is bound to one type, so a writer of one type learns nothing of the natural keys of another. A type under it, or the type it is under, is another type. An item may be moved to another type and keeps its source; an import of that natural key under the old type then answers as `items/natural-key-unreadable` says, or `409 type_mismatch` to a key that may read the item (`items/natural-key-other-type`).
 
 **Tests:** `compliance/import-sources.test.ts › refuses an import source bound to another type, a type under it included, naming source`.
-
-### `items/source-import-retype`
-
-If `PATCH /items/{id}` or a `POST /items/bulk` entry under `retype: true` moves an item under an import source to another type, and the credential neither holds that source as its own nor claims it, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
-
-**Reason:** an item under an import source stays of the type the source is bound to (`items/source-import-type`).
-
-**Tests:** `compliance/import-sources.test.ts › refuses to move an item under an import source to another type, naming source`.
 
 ### `items/source-allow-list`
 
@@ -2188,7 +2180,7 @@ If a `POST /items/bulk` entry names a `version` other than 0 and an `id`, and it
 
 If a `POST /items/bulk` entry names `read_tags` that are not the same set of tags as the item it writes now holds, or names a tag where it creates an item, then the server MUST refuse the entry `version_conflict`.
 
-**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so an entry's `version` cannot tell that another writer changed the tags since the reader read them, as `items/tags-replace-read-stale` says for `PUT /items/{id}/tags`. The server compares the tags in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error, and under `atomic: true` it rolls the page back. An entry the server reports `skipped` writes nothing, so it is not compared.
+**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so an entry's `version` cannot tell that another writer changed the tags since the reader read them, as `items/tags-replace-read-stale` says for `PUT /items/{id}/tags`. The server compares the tags in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error, and under `atomic: true` it rolls the page back. An entry skipped for an item in the bin (`items/bulk-trashed`) or as a duplicate under `mode: create_only` writes nothing, so it is not compared. An entry that would leave the item unchanged is compared.
 
 **Tests:** `compliance/bulk.test.ts › writes an entry only when the tags it names as read are the item's, in any order`.
 

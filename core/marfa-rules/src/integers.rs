@@ -112,8 +112,7 @@ pub fn inexact_entry(text: &str, list: &str, bag: &str) -> Option<(usize, RuleEr
     inexact_entry_under(text, &[], list, &[bag]).map(|(index, _, error)| (index, error))
 }
 
-/// As [`inexact_entry`], for a list nested at `root`, a path of member names from the root of the
-/// text, and any of `bags`, the one found named in the answer.
+/// As [`inexact_entry`], for a list nested at `root` and any of `bags`, naming the bag found.
 pub fn inexact_entry_under(
     text: &str,
     root: &[&str],

@@ -28,8 +28,7 @@ const ICON_SETS: [(&str, &str); 2] = [
 
 pub const FIELDS: [&str; 2] = ["name", "mark"];
 
-/// `import:<type>/<name>`: a source no credential holds, which any credential that may write
-/// `<type>` may name.
+/// `import:<type>/<name>`: no credential holds it; a key or app writing `<type>` may name it.
 const IMPORT: &str = "import:";
 const IMPORT_NAME_MAX: usize = 64;
 /// What a connector host's key holds as its own source, before the host's id.
@@ -59,8 +58,7 @@ pub fn import_type(source: &str) -> Option<&str> {
     (named && marfa_rules::grammar::type_id(type_id).unwrap_or(false)).then_some(type_id)
 }
 
-/// Refuses a source naming `import:` that the grammar does not admit or that is bound to a
-/// type other than `type_id`.
+/// Refuses an `import:` source outside the grammar or bound to a type other than `type_id`.
 pub fn check_import(source: &str, type_id: &str) -> Result<()> {
     if !names_import(source) {
         return Ok(());
@@ -83,8 +81,7 @@ fn source_invalid(message: String) -> Refusal {
         .with_detail("errors", errors)
 }
 
-/// Whether a key, a plugin's connector or a connector registration holds `source`, as one did
-/// that took an import source before the prefix was reserved.
+/// Whether a live key, a plugin's connector or a connector holds `source`.
 pub fn import_held(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
     Ok(keys::oldest_holding(tx, source, at)?.is_some()
         || super::connector_hosts::plugin_holding(tx, source)?.is_some()

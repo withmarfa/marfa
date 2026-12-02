@@ -603,7 +603,10 @@ impl Batch<'_, '_> {
                     }
                 }
                 refuse_wide(index, &values)?;
-                if held.as_ref().is_some_and(|held| held.values == values) {
+                if held
+                    .as_ref()
+                    .is_some_and(|held| number::same_object(&held.values, &values))
+                {
                     return Ok((id, Outcome::Unchanged));
                 }
                 let held = held.map(|held| held.bytes);
@@ -640,7 +643,7 @@ impl Batch<'_, '_> {
                         next.insert(column, value);
                     }
                 }
-                if next == held.values {
+                if number::same_object(&next, &held.values) {
                     return Ok((id, Outcome::Unchanged));
                 }
                 refuse_wide(index, &next)?;

@@ -275,57 +275,37 @@ describe("a write naming an import source", () => {
     }
   });
 
-  it("refuses to move an item under an import source to another type, naming source", async () => {
-    const writer = await keyWith({
-      "core.note": "write",
-      "core.bookmark": "write",
-    });
-    const imported = await writer.client.createItem(
-      createNote({ source: importSource(), source_id: randomUUID() }),
+  it("moves an item under an import source to another type, which keeps its source and refuses a re-import under the old type", async () => {
+    const source = importSource();
+    const sourceId = randomUUID();
+    const imported = await client.createItem(
+      createNote({ source, source_id: sourceId }),
     );
     expect(imported.status, JSON.stringify(imported.error)).toBe(201);
     trackItem(ctx, imported.data.item.id);
-    const moved = {
+
+    const moved = await client.updateItem(imported.data.item.id, {
       type: "core.bookmark",
       retype: true,
       properties: { url: "https://example.com/imported" },
-    };
-
-    const refused = await writer.client.updateItem(imported.data.item.id, {
-      ...moved,
       version: imported.data.item.version,
     });
-    expect(refused.status).toBe(400);
-    expect(refused.error?.error.code).toBe("validation_error");
-    expect(refused.error?.error.details?.field).toBe("source");
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    expect(moved.data.item.type).toBe("core.bookmark");
+    expect(moved.data.item.source).toBe(source);
 
-    const bulk = await writer.client.bulkItems({
-      items: [
-        {
-          id: imported.data.item.id,
-          type: "core.bookmark",
-          properties: moved.properties,
-        },
-      ],
-      retype: true,
-      atomic: false,
-    });
-    expect(bulk.status, JSON.stringify(bulk.error)).toBe(200);
-    expect(bulk.data.results[0]?.outcome).toBe("errored");
-    expect(bulk.data.results[0]?.error?.code).toBe("validation_error");
-    const kept = await writer.client.getItem(imported.data.item.id);
-    expect(kept.data.item.type).toBe("core.note");
+    const again = await client.createItem(
+      createNote({ source, source_id: sourceId }),
+    );
+    expect(again.status).toBe(409);
+    expect(again.error?.error.code).toBe("type_mismatch");
 
-    // The witness: the same move of a note under the key's own source lands.
-    const own = await writer.client.createItem(createNote({}));
-    expect(own.status, JSON.stringify(own.error)).toBe(201);
-    trackItem(ctx, own.data.item.id);
-    const landed = await writer.client.updateItem(own.data.item.id, {
-      ...moved,
-      version: own.data.item.version,
-    });
-    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
-    expect(landed.data.item.type).toBe("core.bookmark");
+    const blind = await keyWith({ "core.note": "write" });
+    const refused = await blind.client.createItem(
+      createNote({ source, source_id: sourceId }),
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.code).toBe("type_not_permitted");
   });
 
   it("refuses to move a natural key or settle a tombstone under an import source, which no credential owns", async () => {
