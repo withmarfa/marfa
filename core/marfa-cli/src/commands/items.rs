@@ -7,6 +7,7 @@ use marfa_core::{file_type_for, mime_type_for};
 use serde_json::{Map, Value, json};
 
 use super::duplicate::{self, Added, IfDuplicate};
+use super::transfer;
 use super::{PageArgs, PropertyArgs, StateFilter, TierFilter, insert_opt, object, state_list};
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
@@ -256,6 +257,29 @@ pub enum ItemsCommand {
         #[command(subcommand)]
         command: BulkActionCommand,
     },
+    /// Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records
+    /// as items of one type. A record finds its item again by the column
+    /// `--match-key` names, under the source `import:TYPE/NAME` that `--as`
+    /// names, or by a column of item ids that `--match-id` names. With neither,
+    /// a column of item ids headed `id` is matched. Shows what would change
+    /// first and asks before it saves, or saves at once with `--yes`.
+    /// With `--json`, or without a terminal, and without `--yes`, nothing is
+    /// saved. An item whose fields another writer changed after the preview,
+    /// or whose key another item took, is left as it is and reported as
+    /// changed since the preview. Tags are checked only when the file changes
+    /// them: tags added in Marfa since the preview are kept, and the file's
+    /// other fields are written, when the file's tags are the item's tags at
+    /// the preview; when the file changes the tags and the item's tags changed
+    /// since the preview, the item is left as it is and reported.
+    Import(transfer::ItemsImportArgs),
+    /// Write the items of one type, the items a filter selects or the items
+    /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
+    /// `items import` reads back as it is. With `--type` or `--filter`,
+    /// active and archived items are written and items in the bin are left
+    /// out; with `--view`, the items the view lists are written. The items a
+    /// view or a filter selects must all be of one type, or `--type` must
+    /// name the one to write.
+    Export(transfer::ItemsExportArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -472,8 +496,8 @@ pub struct CreateArgs {
     /// The item's own time, RFC 3339. Defaults to now.
     #[arg(long, value_name = "TIME")]
     pub occurred_at: Option<String>,
-    /// The source to key and stamp it with: the key's own, or one it claims.
-    /// Any other is refused.
+    /// The source to key and stamp it with: the key's own, one it claims, or an
+    /// import source `import:TYPE/NAME` of this item's type. Any other is refused.
     #[arg(long)]
     pub source: Option<String>,
     /// The id this item has in the system it came from: the natural key.
@@ -1194,6 +1218,10 @@ pub fn attached_to_request(file_item_id: &str, to_id: &str) -> Request {
 }
 
 pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    let command = match command {
+        ItemsCommand::Export(args) => return transfer::items_export(args, remote, out),
+        command => command,
+    };
     if let ItemsCommand::Bin {
         command: BinCommand::Empty { confirm },
     } = &command
@@ -1339,6 +1367,11 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
             settled_at,
         } => tombstones_request(type_, links, source.as_deref(), source_ids, settled_at),
         ItemsCommand::BulkAction { command } => bulk_action_request(command)?,
+        ItemsCommand::Import(_) | ItemsCommand::Export(_) => {
+            unreachable!(
+                "an import ends in an exit code and an export in a file, both handled first"
+            )
+        }
     };
     let all = match &command {
         ItemsCommand::List(args) => args.page.all,

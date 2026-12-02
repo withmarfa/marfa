@@ -908,7 +908,7 @@ describe("the instance from the terminal", () => {
     ];
     const keyed = [
       ["items", "list"],
-      ["export", "--format", "ndjson"],
+      ["export", "--type", "core.note", "--source", source],
       ["items", "tags", "add", id, "socket-witness"],
       bulk("tags", "--add", "socket-witness", "--dry-run"),
       bulk("transition", "archived", "--dry-run"),

@@ -64,7 +64,13 @@ pub enum Fault {
     LoseAfter,
     /// The answer is lost and nothing was done.
     LoseBefore,
+    /// The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
+    LandLate,
     Status(u16, &'static str),
+    /// The request is not handled, and the answer asks to wait this many seconds.
+    Wait(u16, u64),
+    /// The request is not handled, because an earlier send with its key is still running, and the answer asks to wait this many seconds.
+    InFlight(u64),
     /// Someone else changes the server just before this request is handled.
     Meddle(fn(&mut Server)),
     /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
@@ -85,6 +91,9 @@ pub struct Server {
     pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
+    /// Requests whose answer was lost and which land after the next one.
+    late: Vec<Request>,
+    batches: u64,
 }
 
 pub struct Counter(pub u64);
@@ -159,10 +168,37 @@ impl Server {
     }
 
     pub fn handle(&mut self, request: &Request) -> Answer {
+        let landing = std::mem::take(&mut self.late);
+        let answer = self.handle_now(request);
+        for held in landing {
+            self.route(&held);
+        }
+        answer
+    }
+
+    fn handle_now(&mut self, request: &Request) -> Answer {
         self.requests.push(request.clone());
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
+            Some(Fault::LandLate) => {
+                self.late.push(request.clone());
+                return Answer::Lost;
+            }
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
+            Some(Fault::Wait(status, seconds)) => {
+                return Answer::Reply {
+                    status,
+                    body: json!({ "error": { "code": "rate_limited", "message": "Wait." } }),
+                    retry_after: Some(seconds),
+                };
+            }
+            Some(Fault::InFlight(seconds)) => {
+                return Answer::Reply {
+                    status: 409,
+                    body: json!({ "error": { "code": "idempotency_key_in_flight", "message": "In flight." } }),
+                    retry_after: Some(seconds),
+                };
+            }
             Some(Fault::Meddle(change)) => change(self),
             Some(Fault::UnknownWritten) => self.unknown = Some(true),
             Some(Fault::UnknownNotWritten) => self.unknown = Some(false),
@@ -291,9 +327,10 @@ impl Server {
             results.push(json!({ "id": id, "outcome": outcome }));
         }
         self.rows.insert(key.into(), staged);
+        self.batches += 1;
         Answer::reply(
             200,
-            json!({ "batch": "b", "last_activity_at": "2026-01-01T00:00:00Z", "results": results }),
+            json!({ "batch": format!("batch-{}", self.batches), "last_activity_at": "2026-01-01T00:00:00Z", "results": results }),
         )
     }
 
@@ -311,7 +348,11 @@ impl Server {
                 1,
             ),
         );
-        Answer::reply(201, json!({ "item": item_json(&self.items[&id]) }))
+        let made = &self.items[&id];
+        Answer::reply(
+            201,
+            json!({ "item": item_json(made), "metadata": metadata_json(made) }),
+        )
     }
 
     /// The item an entry's natural key resolves.
@@ -529,9 +570,17 @@ impl Server {
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
         let end = (from + self.page).min(all.len());
+        let with_metadata =
+            query(request, "include").is_some_and(|include| include.contains("metadata"));
         let data: Vec<Value> = all[from..end]
             .iter()
-            .map(|item| json!({ "item": item_json(item), "metadata": metadata_json(item) }))
+            .map(|item| {
+                if with_metadata {
+                    json!({ "item": item_json(item), "metadata": metadata_json(item) })
+                } else {
+                    item_json(item)
+                }
+            })
             .collect();
         Answer::reply(
             200,

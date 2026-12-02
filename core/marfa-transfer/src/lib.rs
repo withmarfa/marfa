@@ -9,18 +9,20 @@ mod import;
 pub mod read;
 mod run;
 mod sheet;
+#[cfg(any(test, feature = "testing"))]
+pub mod stand_in;
 mod target;
 
 pub use convert::Formats;
 pub use error::Refusal;
 pub use export::{Exporter, Written};
-pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason};
+pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason, SAMPLES, Sample};
 pub use run::{
     Answer, IdSource, ItemVersions, MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, MAX_ROW_BATCH_BYTES,
     Machine, Mark, Method, Rejected, Report, Request, Step, Undo, Uuids,
 };
 pub use sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, is_blank};
-pub use target::{NEW_COLUMN_KINDS, Options, Target, default_label, fit_name};
+pub use target::{ColumnHint, NEW_COLUMN_KINDS, Options, Target, default_label, fit_name};
 
 #[cfg(test)]
 mod tests;

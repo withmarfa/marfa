@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 describe("the instance's archive from the terminal", () => {
-  it("exports as NDJSON to stdout and as an archive to a file", async () => {
+  it("exports the instance as an archive to a file, narrowed by source", async () => {
     const title = unique("cli-export");
     const created = await c.cli.json<ItemEnvelope>([
       "items",
@@ -36,42 +36,11 @@ describe("the instance's archive from the terminal", () => {
     ]);
     trackItem(c.ctx, created.item.id);
 
-    const ndjson = await c.cli.run([
-      "export",
-      "--format",
-      "ndjson",
-      "--source",
-      c.ctx.source,
-    ]);
-    expect(ndjson.code).toBe(0);
-    const lines = ndjson.stdout
-      .split("\n")
-      .filter((line) => line.trim() !== "");
-    expect(lines.length).toBeGreaterThan(0);
-    // The source filter reached the wire: every item line is this file's,
-    // and the edge lines that follow join only those items.
-    const exported = new Set<string>();
-    for (const line of lines) {
-      const record = JSON.parse(line) as {
-        item?: { id: string; source: string };
-        edge?: { from_id: string; to_id: string };
-      };
-      if (record.item !== undefined) {
-        expect(record.item.source).toBe(c.ctx.source);
-        exported.add(record.item.id);
-      } else {
-        expect(record.edge).toBeDefined();
-        expect(exported.has(record.edge!.from_id)).toBe(true);
-        expect(exported.has(record.edge!.to_id)).toBe(true);
-      }
-    }
-    expect(ndjson.stdout).toContain(title);
-
     const archive = join(dir, "export.tar");
     const report = await c.cli.json<{ path: string; size_bytes: number }>([
       "export",
-      "--format",
-      "archive",
+      "--source",
+      c.ctx.source,
       "--output",
       archive,
     ]);
@@ -84,7 +53,7 @@ describe("the instance's archive from the terminal", () => {
     ).toContain(title);
   });
 
-  it("exports the whole archive when no format is given, and the items as text only when asked", async () => {
+  it("exports the whole archive, the bin included, unless a state is named", async () => {
     const title = unique("cli-export-default");
     const created = await c.cli.json<ItemEnvelope>([
       "items",
@@ -133,17 +102,9 @@ describe("the instance's archive from the terminal", () => {
     expect(piped.code, piped.stderr).toBe(0);
     expect(piped.stdout.startsWith("manifest.json")).toBe(true);
 
-    // The witness: the flag still gives items, one per line, as text.
-    const items = await c.cli.run([
-      "export",
-      "--format",
-      "ndjson",
-      "--source",
-      c.ctx.source,
-    ]);
-    expect(items.code, items.stderr).toBe(0);
-    expect(items.stdout.startsWith("manifest.json")).toBe(false);
-    expect(items.stdout).toContain(title);
+    // The removed text format is refused, not ignored.
+    const removed = await c.cli.run(["export", "--format", "ndjson"]);
+    expect(removed.code).toBe(2);
   });
 
   it("takes an archive back through the private socket and refuses ordinary keys", async () => {
@@ -165,8 +126,6 @@ describe("the instance's archive from the terminal", () => {
     const archive = join(dir, "restore.tar");
     const written = await c.cli.json<{ size_bytes: number }>([
       "export",
-      "--format",
-      "archive",
       "--output",
       archive,
     ]);

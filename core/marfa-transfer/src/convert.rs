@@ -1,5 +1,7 @@
 //! Turns a cell into the JSON value a column or field takes, strictly: a value that would change in the conversion is refused, never guessed.
 
+use std::collections::HashMap;
+
 use marfa_rules::number;
 use marfa_rules::recurrence::{Clash, Zone};
 use marfa_rules::time;
@@ -19,6 +21,8 @@ const WORKBOOK_DIGITS: f64 = 1e15;
 pub struct Formats {
     /// The layout of dates in text, such as `DD/MM/YYYY`. It names the year as `YYYY`, the month as `MM` or `M`, the day as `DD` or `D`, and may name `HH`, `H`, `mm` and `ss`; any other character stands for itself.
     pub date_format: Option<String>,
+    /// The layout of one column's dates, by the column's header, over `date_format`.
+    pub column_date_formats: std::collections::BTreeMap<String, String>,
     /// The IANA name of the zone that times written without an offset are in, such as `Europe/London`.
     pub time_zone: Option<String>,
 }
@@ -202,6 +206,7 @@ impl Local {
 #[derive(Debug, Clone)]
 pub struct Convert {
     layout: Option<Layout>,
+    columns: HashMap<String, Layout>,
     zone: Option<Zone>,
     zone_name: String,
 }
@@ -213,6 +218,11 @@ impl Convert {
             .as_deref()
             .map(Layout::parse)
             .transpose()?;
+        let columns = formats
+            .column_date_formats
+            .iter()
+            .map(|(header, format)| Ok((header.clone(), Layout::parse(format)?)))
+            .collect::<Result<HashMap<_, _>, Refusal>>()?;
         let zone_name = formats.time_zone.as_deref().unwrap_or_default().trim();
         let zone = match formats.time_zone.as_deref() {
             Some(name) => Some(
@@ -222,6 +232,7 @@ impl Convert {
         };
         Ok(Convert {
             layout,
+            columns,
             zone,
             zone_name: zone_name.to_string(),
         })
@@ -229,6 +240,19 @@ impl Convert {
 
     /// The value of a cell that is not blank, for a column or field of this definition. The message says what is wrong and what to do.
     pub fn value(&self, cell: &Cell, definition: &Value) -> Result<Value, String> {
+        self.value_in(cell, definition, None)
+    }
+
+    /// As `value`, for a cell under this header of the file, which may have a date layout of its own.
+    pub fn value_in(
+        &self,
+        cell: &Cell,
+        definition: &Value,
+        header: Option<&str>,
+    ) -> Result<Value, String> {
+        let layout = header
+            .and_then(|header| self.columns.get(header))
+            .or(self.layout.as_ref());
         let kind = definition
             .get("type")
             .and_then(Value::as_str)
@@ -237,23 +261,62 @@ impl Convert {
             "integer" => integer(cell),
             "number" => float(cell),
             "boolean" => boolean(cell),
-            "date" => self.date(cell),
-            "datetime" => self.datetime(cell),
+            "date" => self.date(cell, layout),
+            "datetime" => self.datetime(cell, layout),
             "array" => nested(cell, "a list", Value::is_array),
             "object" => nested(cell, "an object", Value::is_object),
             _ => text(cell),
         }
     }
 
+    /// The common layouts in which every cell is text that reads as a date, none where the cells are not all text or no common layout fits them all. Padded layouts (`DD/MM/YYYY`) are tried first, and the ones that do not pad (`D/M/YYYY`) only where no padded one fits.
+    pub fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
+        const PADDED: [&str; 6] = [
+            "DD/MM/YYYY",
+            "MM/DD/YYYY",
+            "DD-MM-YYYY",
+            "MM-DD-YYYY",
+            "DD.MM.YYYY",
+            "YYYY/MM/DD",
+        ];
+        const PLAIN: [&str; 5] = ["D/M/YYYY", "M/D/YYYY", "D-M-YYYY", "M-D-YYYY", "D.M.YYYY"];
+        let texts: Vec<&str> = cells
+            .iter()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.trim()),
+                _ => None,
+            })
+            .collect();
+        if texts.is_empty() || texts.len() != cells.len() {
+            return Vec::new();
+        }
+        let fitting = |layouts: &[&'static str]| -> Vec<&'static str> {
+            layouts
+                .iter()
+                .copied()
+                .filter(|format| {
+                    Layout::parse(format)
+                        .is_ok_and(|layout| texts.iter().all(|text| layout.read(text).is_ok()))
+                })
+                .collect()
+        };
+        let found = fitting(&PADDED);
+        if found.is_empty() {
+            fitting(&PLAIN)
+        } else {
+            found
+        }
+    }
+
     /// Whether a column of `kind` holds every cell exactly.
-    pub fn fits(&self, kind: &str, cells: &[&Cell]) -> bool {
+    pub fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
         let definition = serde_json::json!({ "type": kind });
         cells
             .iter()
-            .all(|cell| self.value(cell, &definition).is_ok())
+            .all(|cell| self.value_in(cell, &definition, Some(header)).is_ok())
     }
 
-    fn date(&self, cell: &Cell) -> Result<Value, String> {
+    fn date(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
         match cell {
             Cell::Date(serial) => {
                 let (day, seconds) = serial_day(serial)?;
@@ -264,7 +327,7 @@ impl Convert {
             }
             Cell::Text(source) => {
                 let source = source.trim();
-                match &self.layout {
+                match layout {
                     Some(layout) => {
                         let local = layout
                             .read(source)
@@ -292,7 +355,7 @@ impl Convert {
         }
     }
 
-    fn datetime(&self, cell: &Cell) -> Result<Value, String> {
+    fn datetime(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
         let need_zone = |what: &str| {
             format!(
                 "{what} has no time zone. Name the zone the times are in, such as Europe/London, or UTC."
@@ -310,12 +373,12 @@ impl Convert {
             }
             Cell::Text(source) => {
                 let source = source.trim();
-                if self.layout.is_none()
+                if layout.is_none()
                     && marfa_rules::validation::of_kind("datetime", &Value::String(source.into()))
                 {
                     return Ok(Value::String(source.into()));
                 }
-                let local = match &self.layout {
+                let local = match layout {
                     Some(layout) => layout.read(source).map_err(|why| format!("\"{source}\" {why}.")),
                     None => iso_local(source).ok_or_else(|| {
                         format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.")
@@ -637,6 +700,7 @@ mod tests {
         Convert::new(&Formats {
             date_format: format.map(Into::into),
             time_zone: zone.map(Into::into),
+            ..Formats::default()
         })
         .expect("a valid format")
     }
@@ -723,7 +787,7 @@ mod tests {
             assert!(
                 Convert::new(&Formats {
                     date_format: Some(format.into()),
-                    time_zone: None
+                    ..Formats::default()
                 })
                 .is_err(),
                 "{format}"

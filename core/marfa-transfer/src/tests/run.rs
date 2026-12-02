@@ -612,7 +612,7 @@ fn the_report_keeps_what_undoing_the_import_needs() {
         &mut server,
         0,
     );
-    assert_eq!(report.undo.row_batches, ["b"]);
+    assert_eq!(report.undo.row_batches, ["batch-1"]);
 
     let mut items = Server::new();
     shelved(&mut items, "111", "Dune", &[], "active");
@@ -699,7 +699,11 @@ fn a_page_always_answered_unknown_stops_with_a_true_report() {
     );
     accounted(&report, 2);
     assert!(report.stopped.is_some(), "{report:?}");
-    assert_eq!((report.created, report.failed.len()), (0, 2));
+    assert_eq!(
+        (report.created, report.failed.len(), report.unsettled.len()),
+        (0, 0, 2),
+        "an earlier send may still land, so the records are not called failed"
+    );
     assert!(server.items.is_empty(), "nothing was written");
     assert!(server.posts().len() <= 4, "{} posts", server.posts().len());
 }
@@ -879,6 +883,234 @@ fn a_file_id_that_is_not_the_matched_items_id_refuses_the_record() {
     assert_eq!(server.items.len(), 4);
     assert_eq!(server.items[&other].properties["title"], json!("Emma"));
     assert_eq!(book(&server, "444").properties["title"], json!("Kim"));
+}
+
+fn previewed(import: Import, from: u64) -> Machine {
+    Machine::with_ids(import, false, Box::new(Counter(from)))
+}
+
+#[test]
+fn a_confirmed_preview_saves_what_it_showed_and_leaves_what_changed_since() {
+    let text = "Name,Price\nRioja,12\nFino,9\n";
+    let mut server = Server::new();
+    seed(
+        &mut server,
+        &[
+            (1, json!({ "name": "Rioja", "price": 10 })),
+            (2, json!({ "name": "Fino", "price": 8 })),
+        ],
+    );
+    let mut machine = previewed(plan(text, cellar(), keyed("name")).unwrap(), 0);
+    let shown = drive(&mut machine, &mut server);
+    assert_eq!(shown.preview.as_ref().unwrap().counts().changed, 2);
+    assert_eq!(server.posts().len(), 0, "a preview writes nothing");
+
+    server.rows.get_mut(&rows_key()).unwrap()[1]
+        .values
+        .insert("price".into(), json!(7));
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert_eq!(report.changed_since_preview.len(), 1, "{report:?}");
+    assert_eq!(price_of(&server, "Rioja"), json!(12));
+    assert_eq!(price_of(&server, "Fino"), json!(7));
+    accounted(&report, 2);
+}
+
+#[test]
+fn confirming_a_preview_of_a_new_table_makes_the_table_and_fills_it() {
+    let mut server = Server::new();
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\nFino,9\n"), 0);
+    let shown = drive(&mut machine, &mut server);
+    assert!(shown.table.is_none());
+    assert!(server.posts().is_empty());
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+    assert!(report.table.is_some());
+}
+
+#[test]
+fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
+    let text: String = std::iter::once("Name\n".to_string())
+        .chain((0..1500).map(|n| format!("Wine {n}\n")))
+        .collect();
+    let mut machine = Machine::with_ids(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    let mut server = Server::new();
+    let mut step = machine.start();
+    let mut writes = 0;
+    let report = loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before the interrupt");
+        };
+        if request.method == Method::Post {
+            if writes == 1 {
+                break machine.interrupt_unsent("Stopped.".into());
+            }
+            writes += 1;
+        }
+        step = machine.feed(server.handle(&request));
+    };
+    assert_eq!(
+        (report.created, report.not_attempted),
+        (1000, 500),
+        "{report:?}"
+    );
+    assert!(report.unsettled.is_empty());
+    assert_eq!(report.stopped.as_deref(), Some("Stopped."));
+    accounted(&report, 1500);
+}
+
+fn in_flight(id: u64) -> Machine {
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(id)),
+    );
+    let mut server = Server::new();
+    let mut step = machine.start();
+    loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before its write");
+        };
+        if request.method == Method::Post {
+            return machine;
+        }
+        step = machine.feed(server.handle(&request));
+    }
+}
+
+#[test]
+fn an_interrupt_with_a_write_sent_leaves_its_records_unsettled() {
+    let mut sent = in_flight(0);
+    let report = sent.interrupt("Cut off.".into());
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (1, 0),
+        "{report:?}"
+    );
+    accounted(&report, 1);
+
+    // The control: the same write, held unsent, was never sent.
+    let mut held = in_flight(0);
+    let report = held.interrupt_unsent("Cut off.".into());
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (0, 1),
+        "{report:?}"
+    );
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_write_whose_key_was_in_flight_stays_unsettled_when_the_resend_is_held_unsent() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::InFlight(1));
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    let mut step = machine.start();
+    let report = loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before the resend");
+        };
+        if request.method == Method::Post && request.delay_secs > 0 {
+            break machine.interrupt_unsent("Cut off.".into());
+        }
+        step = machine.feed(server.handle(&request));
+    };
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (1, 0),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn an_interrupt_with_the_table_made_keeps_the_new_tables_id_in_the_report() {
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let crate::Step::Done(_) = machine.start() else {
+        panic!("a preview sends nothing");
+    };
+    let crate::Step::Send(make) = machine.confirm() else {
+        panic!("the table is made first");
+    };
+    let table = make.body.as_ref().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = machine.interrupt("Cut off.".into());
+    assert!(report.table.is_none());
+    let stopped = report.stopped.as_deref().unwrap();
+    assert!(stopped.contains(&table), "{stopped}");
+    assert!(stopped.contains("may or may not exist"), "{stopped}");
+}
+
+#[test]
+fn an_interrupt_before_the_table_is_sent_names_no_table() {
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let _ = machine.start();
+    let crate::Step::Send(_) = machine.confirm() else {
+        panic!("the table is made first");
+    };
+    let report = machine.interrupt_unsent("Cut off.".into());
+    assert_eq!(report.stopped.as_deref(), Some("Cut off."));
+}
+
+#[test]
+fn a_second_start_returns_the_step_already_pending_and_makes_nothing_new() {
+    let mut server = Server::new();
+    let mut machine = Machine::with_ids(
+        new_table_import("Name,Price\nRioja,12\n"),
+        true,
+        Box::new(Counter(0)),
+    );
+    let first = machine.start();
+    let again = machine.start();
+    assert_eq!(first, again);
+    let mut step = again;
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    let tables = server
+        .posts()
+        .iter()
+        .filter(|request| request.path == "/items")
+        .count();
+    assert_eq!((tables, report.created), (1, 1), "{report:?}");
+    match machine.start() {
+        crate::Step::Done(second) => assert_eq!(*second, report),
+        crate::Step::Send(request) => panic!("a finished import sent {request:?}"),
+    }
+}
+
+#[test]
+fn a_second_start_of_a_read_returns_the_same_read() {
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    assert_eq!(machine.start(), machine.start());
 }
 
 fn first_entries(server: &Server) -> Vec<Value> {
@@ -1218,4 +1450,408 @@ fn a_number_spelt_another_way_after_the_read_is_not_a_change() {
         "one batch, not a read and a resend"
     );
     assert_eq!(price_of(&server, "Rioja"), json!(5));
+}
+
+#[test]
+fn a_wait_the_server_asks_for_up_to_five_minutes_is_waited_and_the_batch_sent_again() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::Wait(429, 300));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert!(report.complete(), "{report:?}");
+    assert_eq!(price_of(&server, "Rioja"), json!(5));
+    let waits: Vec<u64> = server
+        .requests
+        .iter()
+        .map(|request| request.delay_secs)
+        .collect();
+    assert_eq!(waits, [0, 0, 300]);
+}
+
+#[test]
+fn a_wait_past_five_minutes_stops_the_import_and_says_the_server_asked_for_it() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::Wait(429, 301));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.contains("301 s") && stopped.contains("5 minutes"),
+        "{stopped}"
+    );
+    assert!(!stopped.contains("kept asking"), "{stopped}");
+    assert_eq!(
+        server.requests.len(),
+        2,
+        "nothing was sent after the answer"
+    );
+    assert_eq!(price_of(&server, "Rioja"), json!(2));
+    assert_eq!((report.updated, report.not_attempted), (0, 1), "{report:?}");
+    assert!(report.failed.is_empty() && report.unsettled.is_empty());
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_wait_past_five_minutes_while_reading_stops_before_anything_is_written() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(1, Fault::Wait(503, 900));
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(stopped.contains("900 s"), "{stopped}");
+    assert_eq!(server.requests.len(), 1);
+    assert!(server.posts().is_empty());
+}
+
+#[test]
+fn a_wait_past_five_minutes_when_the_table_is_made_says_it_was_not_made() {
+    let mut server = Server::new();
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    drive(&mut machine, &mut server);
+    server
+        .faults
+        .insert(server.requests.len() + 1, Fault::Wait(429, 600));
+    let mut step = machine.confirm();
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.contains("600 s") && stopped.contains("not made"),
+        "{stopped}"
+    );
+    assert!(report.table.is_none());
+    assert!(server.items.is_empty());
+}
+
+fn in_flight_every_time(server: &mut Server, from: usize, seconds: u64) {
+    for request in from..from + 5 {
+        server.faults.insert(request, Fault::InFlight(seconds));
+    }
+}
+
+#[test]
+fn a_key_still_in_flight_after_every_try_is_settled_by_a_read_that_finds_it_written() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    in_flight_every_time(&mut server, 2, 1);
+    server.faults.insert(
+        7,
+        Fault::Meddle(|server| {
+            server.rows.get_mut(&rows_key()).unwrap()[0]
+                .values
+                .insert("price".into(), json!(5));
+        }),
+    );
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(server.requests[6].method, Method::Get, "a read follows");
+    assert_eq!((report.updated, report.not_attempted), (1, 0), "{report:?}");
+    assert!(
+        report.unsettled.is_empty() && report.failed.is_empty(),
+        "{report:?}"
+    );
+    assert!(report.complete(), "{report:?}");
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_key_still_in_flight_after_every_try_whose_read_fails_is_unsettled_not_unwritten() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    in_flight_every_time(&mut server, 2, 1);
+    for request in 7..12 {
+        server
+            .faults
+            .insert(request, Fault::Status(500, "unavailable"));
+    }
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+    assert_eq!((report.updated, report.not_attempted), (0, 0), "{report:?}");
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        !stopped.contains("Nothing in the last batch was written"),
+        "{stopped}"
+    );
+    assert!(!report.complete());
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_wait_past_five_minutes_for_a_key_in_flight_is_settled_by_a_read_not_called_unwritten() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::InFlight(600));
+    for request in 3..8 {
+        server
+            .faults
+            .insert(request, Fault::Status(500, "unavailable"));
+    }
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        !stopped.contains("Nothing in the last batch was written"),
+        "{stopped}"
+    );
+    accounted(&report, 1);
+}
+
+fn made_id(server: &Server) -> String {
+    server.requests[0].body.as_ref().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn lose_reads(server: &mut Server, from: usize, count: usize) {
+    for request in from..from + count {
+        server
+            .faults
+            .insert(request, Fault::Status(500, "unavailable"));
+    }
+}
+
+#[test]
+fn a_table_whose_make_has_no_settled_answer_is_reported_as_maybe_made() {
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::LoseAfter);
+    lose_reads(&mut server, 2, 4);
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!(report.table, None, "{report:?}");
+    assert_eq!(report.table_maybe, Some(made_id(&server)), "{report:?}");
+    assert_eq!(report.not_attempted, 1);
+    accounted(&report, 1);
+
+    // The witness: a make that was refused is known not made.
+    let mut server = Server::new();
+    server
+        .faults
+        .insert(1, Fault::Status(400, "validation_error"));
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!((report.table, report.table_maybe), (None, None));
+}
+
+#[test]
+fn a_table_make_that_waited_out_every_try_is_not_made_unless_an_earlier_send_may_have_landed() {
+    let mut server = Server::new();
+    for request in 1..=5 {
+        server.faults.insert(request, Fault::Wait(429, 1));
+    }
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!((&report.table, &report.table_maybe), (&None, &None));
+    assert!(server.items.is_empty());
+
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::InFlight(1));
+    for request in 2..=5 {
+        server.faults.insert(request, Fault::Wait(429, 1));
+    }
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!(report.table_maybe, Some(made_id(&server)), "{report:?}");
+    assert_eq!(report.table, None);
+
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::Wait(429, 600));
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!((&report.table, &report.table_maybe), (&None, &None));
+
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::InFlight(600));
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!(report.table_maybe, Some(made_id(&server)), "{report:?}");
+}
+
+#[test]
+fn a_table_make_resent_after_a_404_is_still_maybe_made_and_keeps_its_key_and_id() {
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::LoseBefore);
+    server
+        .faults
+        .insert(3, Fault::Status(400, "validation_error"));
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!(
+        server.requests[1].method,
+        Method::Get,
+        "{:?}",
+        server.requests
+    );
+    assert_eq!(server.requests[2].path, "/items");
+    assert_eq!(server.requests[2].body, server.requests[0].body);
+    assert_eq!(
+        server.requests[2].idempotency_key,
+        server.requests[0].idempotency_key
+    );
+    assert_eq!(report.table_maybe, Some(made_id(&server)), "{report:?}");
+
+    let mut server = Server::new();
+    server.faults.insert(1, Fault::LoseBefore);
+    server.faults.insert(3, Fault::Wait(429, 600));
+    let report = run(new_table_import("Name\nRioja\n"), &mut server, 0);
+    assert_eq!(report.table_maybe, Some(made_id(&server)), "{report:?}");
+}
+
+#[test]
+fn an_interrupt_with_the_table_made_keeps_the_table_as_maybe_made_in_every_later_report() {
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let _ = machine.start();
+    let crate::Step::Send(make) = machine.confirm() else {
+        panic!("the table is made first");
+    };
+    let table = make.body.as_ref().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = machine.interrupt("Cut off.".into());
+    assert_eq!(report.table_maybe.as_deref(), Some(table.as_str()));
+    assert_eq!(
+        machine.report().table_maybe.as_deref(),
+        Some(table.as_str())
+    );
+    match machine.start() {
+        crate::Step::Done(again) => assert_eq!(again.table_maybe.as_deref(), Some(table.as_str())),
+        crate::Step::Send(request) => panic!("an interrupted import sent {request:?}"),
+    }
+    let mut unsent = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let _ = unsent.start();
+    let _ = unsent.confirm();
+    assert_eq!(unsent.interrupt_unsent("Cut off.".into()).table_maybe, None);
+}
+
+#[test]
+fn the_report_after_an_interrupt_keeps_the_write_in_flight_unsettled() {
+    let mut sent = in_flight(0);
+    let at_once = sent.interrupt("Cut off.".into());
+    assert_eq!((at_once.unsettled.len(), at_once.not_attempted), (1, 0));
+    let later = sent.report();
+    assert_eq!(
+        (later.unsettled.len(), later.not_attempted),
+        (1, 0),
+        "{later:?}"
+    );
+    match sent.start() {
+        crate::Step::Done(again) => {
+            assert_eq!((again.unsettled.len(), again.not_attempted), (1, 0));
+        }
+        crate::Step::Send(request) => panic!("an interrupted import sent {request:?}"),
+    }
+    accounted(&later, 1);
+}
+
+#[test]
+fn a_refusal_of_the_retry_after_a_key_was_in_flight_is_settled_by_a_read_not_called_failed() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::InFlight(1));
+    server
+        .faults
+        .insert(3, Fault::Status(400, "validation_error"));
+    server.faults.insert(
+        4,
+        Fault::Meddle(|server| {
+            server.rows.insert(
+                rows_key(),
+                vec![Row {
+                    id: id(1),
+                    values: json!({ "name": "Rioja" }).as_object().unwrap().clone(),
+                }],
+            );
+        }),
+    );
+    let report = run(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(server.requests[3].method, Method::Get, "a read follows");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(
+        (report.created, report.unsettled.len()),
+        (1, 0),
+        "{report:?}"
+    );
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_refusal_of_the_retry_after_a_key_was_in_flight_whose_read_fails_leaves_the_rows_unsettled() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::InFlight(1));
+    server.faults.insert(3, Fault::Status(403, "forbidden"));
+    lose_reads(&mut server, 4, 5);
+    let report = run(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_wait_after_a_key_was_in_flight_is_settled_by_a_read_not_called_unwritten() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::InFlight(1));
+    for request in 3..=6 {
+        server.faults.insert(request, Fault::Wait(429, 1));
+    }
+    lose_reads(&mut server, 7, 5);
+    let report = run(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(!stopped.contains("was written"), "{stopped}");
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+}
+
+#[test]
+fn a_write_whose_answer_was_lost_and_lands_after_the_read_is_one_write_and_its_batch_is_kept() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::LandLate);
+    let report = run(
+        plan(
+            "Name,Price\nRioja,5\nFino,6\nCava,7\n",
+            cellar(),
+            keyed("name"),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    let posts = server.posts();
+    assert_eq!(posts.len(), 2, "{:?}", server.requests);
+    assert_eq!(posts[1].idempotency_key, posts[0].idempotency_key);
+    assert_eq!(posts[1].body, posts[0].body);
+    assert_eq!(server.rows[&rows_key()].len(), 3, "no row twice");
+    assert_eq!((report.created, report.unchanged), (3, 0), "{report:?}");
+    assert_eq!(report.undo.row_batches, ["batch-1"], "{report:?}");
+    assert!(report.complete(), "{report:?}");
 }

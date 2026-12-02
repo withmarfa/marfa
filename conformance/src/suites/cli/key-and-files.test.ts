@@ -227,12 +227,12 @@ describe("a file the binary writes", () => {
     const server = c.cli.at(`http://127.0.0.1:${String(served.port)}`);
     const before = process.umask(0o022);
     try {
-      const exported = join(dir, "items.ndjson");
+      const exported = join(dir, "instance.tar");
       const made = await c.cli.run([
         "--json",
         "export",
-        "--format",
-        "ndjson",
+        "--source",
+        c.ctx.source,
         "--output",
         exported,
       ]);

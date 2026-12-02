@@ -1371,7 +1371,6 @@ fn the_instance_doors_are_reached_where_the_document_puts_them() {
     assert_eq!(check.method, Method::Post);
     assert_eq!(check.path(), "/config/address-check");
     let exported = export::request(&export::ExportArgs {
-        format: export::ExportFormat::Archive,
         types: vec!["core.note".into()],
         ..Default::default()
     })
@@ -2916,9 +2915,8 @@ fn a_state_list_is_sent_as_the_servers_comma_separated_list() {
         let unset = (door == "export").then_some("any");
         assert_eq!(states_sent(door, &[]).unwrap().as_deref(), unset, "{door}");
     }
-    assert_eq!(
-        states_sent("export", &["--format", "ndjson"]).unwrap(),
-        None
+    assert!(
+        <ExportProbe as clap::Parser>::try_parse_from(["marfa", "--format", "ndjson"]).is_err()
     );
 }
 

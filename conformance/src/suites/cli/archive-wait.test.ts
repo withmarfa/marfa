@@ -41,11 +41,9 @@ it("waits for an archive whose first byte comes after the usual answer budget, s
 
   await source.setFault("hold:export-page");
   let ended = false;
-  const pending = cli
-    .run(["export", "--format", "archive", "--output", path])
-    .finally(() => {
-      ended = true;
-    });
+  const pending = cli.run(["export", "--output", path]).finally(() => {
+    ended = true;
+  });
   try {
     await source.waitForHold("hold:export-page");
     await new Promise((resolve) =>

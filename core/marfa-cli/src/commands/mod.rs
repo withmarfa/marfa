@@ -37,6 +37,7 @@ pub mod sources;
 pub mod status;
 pub mod tables;
 pub mod tags;
+pub mod transfer;
 pub mod types;
 pub mod update;
 pub mod views;

@@ -57,6 +57,10 @@ impl Partial {
         Ok(written)
     }
 
+    pub(super) fn writer(&mut self) -> &mut File {
+        &mut self.file
+    }
+
     pub(super) fn path(&self) -> &Path {
         &self.path
     }

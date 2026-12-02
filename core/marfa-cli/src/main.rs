@@ -38,7 +38,7 @@ use crate::commands::{
     apps, attention, audit, backups, blobs, cloud, config, connectors, docs, edge_types, edges,
     events, export, extensions, hosts, housekeeping, items, keys, login, logout, metrics,
     operations, overview, owner, plugins, profile, restore, rows, search, sign_ins, sources,
-    status, tables, tags, types, update, views, webhooks, whoami,
+    status, tables, tags, transfer, types, update, views, webhooks, whoami,
 };
 use crate::device::DeviceArgs;
 use crate::error::{CliError, DOCS_HINT, Exit, long_help_footer};
@@ -271,13 +271,13 @@ enum Command {
         #[command(subcommand)]
         command: config::ConfigCommand,
     },
-    /// Export the instance's data: everything, as an archive.
+    /// Export the whole instance as one archive.
     ///
-    /// With no `--format`, this writes the archive: every item, edge, table,
-    /// setting and file the key may read, the bin included, which `restore`
-    /// brings back. `--state` narrows the items. `--format ndjson` writes the
-    /// items alone, one per line, without tables, settings or files, and
-    /// leaves out the bin unless `--state any` asks for it.
+    /// The archive holds every item, edge, table, setting and file the key
+    /// may read, the bin included, which `restore` brings back. `--state`
+    /// narrows the items. It moves a whole instance: to move one table's rows
+    /// or one type's items as CSV, TSV, JSON or JSON Lines, use `rows export`
+    /// and `rows import`, or `items export` and `items import`.
     ///
     /// An archive is kept even when it lacks blobs it names: a blob no store
     /// could read whole, or a file's blob the key may not read, such as one
@@ -296,8 +296,10 @@ enum Command {
     /// refuses when that is a terminal: save it with `--output <PATH>`, such as
     /// `marfa-export.tar`, or redirect it.
     Export(export::ExportArgs),
-    /// Restore an archive. Needs `backups.manage` and a sign-in from the last
-    /// fifteen minutes, or the private local command (`--socket`).
+    /// Restore an archive that `export` wrote, which moves a whole instance.
+    /// Needs `backups.manage` and a sign-in from the last fifteen minutes, or
+    /// the private local command (`--socket`). To bring in one table's rows or
+    /// one type's items from a file, use `rows import` or `items import`.
     ///
     /// Preserves item and edge IDs, created_at and updated_at dates, current
     /// versions, tags, extensions, and the item's earlier versions carried in
@@ -735,6 +737,9 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
         Command::Metrics => metrics::run(&remote()?, &out),
         Command::Overview => overview::run(&remote()?, &out),
         Command::Whoami => whoami::run(&remote()?, &out),
+        Command::Items {
+            command: items::ItemsCommand::Import(args),
+        } => return transfer::items_import(args, &remote()?, &out),
         Command::Items { command } => items::run(command, &remote()?, &out),
         Command::Edges { command } => edges::run(command, &remote()?, &out),
         Command::EdgeTypes { command } => edge_types::run(command, &remote()?, &out),
@@ -745,6 +750,9 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
         Command::Tags => tags::run(&remote()?, &out),
         Command::Extensions { command } => extensions::run(command, &remote()?, &out),
         Command::Tables { command } => tables::run(command, &remote()?, &out),
+        Command::Rows {
+            command: rows::RowsCommand::Import(args),
+        } => return transfer::rows_import(args, &remote()?, &out),
         Command::Rows { command } => rows::run(command, &remote()?, &out),
         Command::Blobs { command } => blobs::run(command, &remote()?, &out),
         Command::Keys {

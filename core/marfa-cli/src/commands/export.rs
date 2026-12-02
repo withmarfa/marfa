@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use clap::{Args, ValueEnum};
+use clap::Args;
 use serde_json::{Value, json};
 
 use super::owner_file::Partial;
@@ -14,25 +14,22 @@ use crate::output::Printer;
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
-/// Export the instance's data: everything as an archive, or items as NDJSON.
+/// Export the whole instance as one archive: its items, tables, settings and
+/// files. To move one table's rows or one type's items as CSV, TSV, JSON or
+/// JSON Lines, use `marfa rows export` or `marfa items export`.
 #[derive(Debug, Default, Args)]
 pub struct ExportArgs {
-    /// `archive` for the whole instance, the default, or `ndjson` for items
-    /// one per line, which leaves out tables, settings and files.
-    #[arg(long, value_enum, default_value_t = ExportFormat::Archive)]
-    pub format: ExportFormat,
-    /// Where to write. Omitted, the export goes to stdout, which an archive
-    /// refuses when stdout is a terminal. The path is replaced only by an
-    /// export that ends whole, and for an archive only by one that lacks no
-    /// blobs.
+    /// Where to write. Omitted, the export goes to stdout, which is refused
+    /// when stdout is a terminal. The path is replaced only by an archive
+    /// that ends whole and lacks no blobs.
     #[arg(long, value_name = "PATH")]
     pub output: Option<PathBuf>,
     /// A type identifier, with its subtypes; repeat it for more, up to ten.
     #[arg(long = "type", value_name = "TYPE")]
     pub types: Vec<String>,
     /// A state to answer; repeat it for more. `any` is
-    /// every state, and is given alone. Unset, an archive carries every state,
-    /// the bin included, and `ndjson` every state but the bin.
+    /// every state, and is given alone. Unset, the archive carries every
+    /// state, the bin included.
     #[arg(long)]
     pub state: Vec<StateFilter>,
     /// The source the items were written under.
@@ -44,22 +41,6 @@ pub struct ExportArgs {
     /// Exclusive upper bound on the item's own time, RFC 3339.
     #[arg(long, value_name = "TIME")]
     pub occurred_before: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub enum ExportFormat {
-    Ndjson,
-    #[default]
-    Archive,
-}
-
-impl ExportFormat {
-    fn as_str(self) -> &'static str {
-        match self {
-            ExportFormat::Ndjson => "ndjson",
-            ExportFormat::Archive => "archive",
-        }
-    }
 }
 
 /// How long an archive export waits for the server's first byte. The server
@@ -78,22 +59,18 @@ pub fn request(args: &ExportArgs) -> Result<Request, CliError> {
 
 fn request_waiting(args: &ExportArgs, archive_wait: Duration) -> Result<Request, CliError> {
     let states = match state_list(&args.state)? {
-        None if args.format == ExportFormat::Archive => Some(StateFilter::Any.as_str().to_string()),
+        None => Some(StateFilter::Any.as_str().to_string()),
         states => states,
     };
-    let request = Request::get(&["export"])
-        .query("format", args.format.as_str())
+    Ok(Request::get(&["export"])
+        .query("format", "archive")
         .query_list("type", &args.types)
         .query_opt("state", states)
         .query_opt("source", args.source.clone())
         .query_opt("occurred_after", args.occurred_after.clone())
         .query_opt("occurred_before", args.occurred_before.clone())
-        .streamed();
-    Ok(if args.format == ExportFormat::Archive {
-        request.awaiting(archive_wait)
-    } else {
-        request
-    })
+        .streamed()
+        .awaiting(archive_wait))
 }
 
 pub fn run(args: ExportArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -103,11 +80,12 @@ pub fn run(args: ExportArgs, remote: &Remote, out: &Printer) -> Result<(), CliEr
 
 /// An archive is bytes, so it is not poured onto a screen; this is checked before the server is asked.
 fn refuse_terminal(args: &ExportArgs, stdout_is_terminal: bool) -> Result<(), CliError> {
-    if args.format == ExportFormat::Archive && args.output.is_none() && stdout_is_terminal {
+    if args.output.is_none() && stdout_is_terminal {
         return Err(CliError::Usage(
             "an archive is binary, so it is not written to your screen. Save it with --output, \
              for example `marfa export --output marfa-export.tar`, or redirect it with \
-             `marfa export > marfa-export.tar`. `--format ndjson` writes items as text"
+             `marfa export > marfa-export.tar`. To read one table's rows or one type's items as \
+             text, use `marfa rows export` or `marfa items export`"
                 .into(),
         ));
     }
@@ -122,17 +100,15 @@ fn run_waiting(
 ) -> Result<(), CliError> {
     let request = request_waiting(&args, archive_wait)?;
     let (content_type, reader) = {
-        let _remarks = (args.format == ExportFormat::Archive).then(|| {
-            Remarks::every(FIRST_REMARK, REMARK_EVERY, |waited| {
-                crate::errln!(
-                    "still preparing the archive ({}s): the server checks every item before it sends the first byte",
-                    waited.as_secs()
-                );
-            })
+        let _remarks = Remarks::every(FIRST_REMARK, REMARK_EVERY, |waited| {
+            crate::errln!(
+                "still preparing the archive ({}s): the server checks every item before it sends the first byte",
+                waited.as_secs()
+            );
         });
         remote.stream(&request)?
     };
-    let mut reader = ArchiveTap::new(reader, args.format == ExportFormat::Archive);
+    let mut reader = ArchiveTap::new(reader);
     match &args.output {
         Some(path) => {
             let written = write_whole(path, &mut reader)?;
@@ -277,7 +253,6 @@ const FILE_LINE_CAP: usize = 64 * 1024;
 /// Inspects the passing stream because stdout cannot be read back.
 struct ArchiveTap<R> {
     inner: R,
-    archive: bool,
     stage: Stage,
     manifest: Option<Vec<u8>>,
     /// Set only once the complete file list has been read.
@@ -381,17 +356,12 @@ fn padding(size: u64) -> u64 {
 }
 
 impl<R: Read> ArchiveTap<R> {
-    fn new(inner: R, archive: bool) -> Self {
+    fn new(inner: R) -> Self {
         ArchiveTap {
             inner,
-            archive,
-            stage: if archive {
-                Stage::Header {
-                    entry: 0,
-                    held: Vec::new(),
-                }
-            } else {
-                Stage::Done
+            stage: Stage::Header {
+                entry: 0,
+                held: Vec::new(),
             },
             manifest: None,
             lacking: None,
@@ -472,9 +442,6 @@ impl<R: Read> ArchiveTap<R> {
     }
 
     fn whole(&self) -> Result<(), CliError> {
-        if !self.archive {
-            return Ok(());
-        }
         let unreadable =
             || CliError::Invalid("the archive's manifest.json could not be read".into());
         let _: serde_json::Map<String, Value> =
@@ -538,7 +505,7 @@ mod tests {
     }
 
     /// Copies `bytes` through the tap in small reads, as a stream arrives.
-    fn tapped(bytes: Vec<u8>, archive: bool) -> Result<Vec<u8>, CliError> {
+    fn tapped(bytes: Vec<u8>) -> Result<Vec<u8>, CliError> {
         struct Trickle(io::Cursor<Vec<u8>>);
         impl Read for Trickle {
             fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -546,7 +513,7 @@ mod tests {
                 self.0.read(&mut buffer[..end])
             }
         }
-        let mut tap = ArchiveTap::new(Trickle(io::Cursor::new(bytes)), archive);
+        let mut tap = ArchiveTap::new(Trickle(io::Cursor::new(bytes)));
         let mut copied = Vec::new();
         io::copy(&mut tap, &mut copied).unwrap();
         tap.whole().map(|()| copied)
@@ -555,14 +522,14 @@ mod tests {
     #[test]
     fn names_the_files_an_archive_does_not_carry_and_passes_the_bytes_on() {
         let bytes = archive(&[("sha256:bb", "not_carried"), ("sha256:aa", "lost")]);
-        match tapped(bytes.clone(), true) {
+        match tapped(bytes.clone()) {
             Err(CliError::ArchiveLacksBlobs(missing)) => {
                 assert_eq!(missing, ["sha256:aa", "sha256:bb"]);
             }
             other => panic!("expected blobs_missing, got {other:?}"),
         }
         let whole = archive(&[("sha256:aa", "carried")]);
-        assert_eq!(tapped(whole.clone(), true).unwrap(), whole);
+        assert_eq!(tapped(whole.clone()).unwrap(), whole);
     }
 
     /// A source that hands over `good` bytes and then fails, as a stream cut
@@ -599,7 +566,7 @@ mod tests {
         let path = dir.join("backup.tar");
         // The witness: an earlier archive at the path is neither cut nor replaced.
         std::fs::write(&path, b"an earlier archive").unwrap();
-        let error = write_whole(&path, &mut ArchiveTap::new(CutShort(100_000), false)).unwrap_err();
+        let error = write_whole(&path, &mut ArchiveTap::new(CutShort(100_000))).unwrap_err();
         assert!(matches!(error, CliError::Io(_)), "{error:?}");
         assert!(error.to_string().contains("nothing was written"), "{error}");
         assert!(error.to_string().contains("removed"), "{error}");
@@ -607,13 +574,10 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "a partial file is left: {left:?}");
 
-        let written = write_whole(
-            &path,
-            &mut ArchiveTap::new(io::Cursor::new(b"whole".to_vec()), false),
-        )
-        .unwrap();
-        assert_eq!(written, 5);
-        assert_eq!(std::fs::read(&path).unwrap(), b"whole");
+        let whole = archive(&[("sha256:aa", "carried")]);
+        let written = written(&path, &whole).unwrap();
+        assert_eq!(written, whole.len() as u64);
+        assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -628,10 +592,7 @@ mod tests {
     }
 
     fn written(path: &Path, bytes: &[u8]) -> Result<u64, CliError> {
-        write_whole(
-            path,
-            &mut ArchiveTap::new(io::Cursor::new(bytes.to_vec()), true),
-        )
+        write_whole(path, &mut ArchiveTap::new(io::Cursor::new(bytes.to_vec())))
     }
 
     #[test]
@@ -774,26 +735,22 @@ mod tests {
     fn refuses_an_archive_whose_files_are_not_listed_after_its_manifest() {
         let mut no_list = archive(&[("sha256:aa", "not_carried")]);
         no_list[TAR_BLOCK * 2..TAR_BLOCK * 2 + FILES.len()].copy_from_slice(b"items.ndjson.gz");
-        match tapped(no_list, true) {
+        match tapped(no_list) {
             Err(CliError::Invalid(message)) => assert!(message.contains("files.ndjson.gz")),
             other => panic!("expected the list to be unreadable, got {other:?}"),
         }
         let mut damaged = archive(&[("sha256:aa", "not_carried")]);
         let list = TAR_BLOCK * 3;
         damaged[list + 12] ^= 0xff;
-        assert!(matches!(tapped(damaged, true), Err(CliError::Invalid(_))));
+        assert!(matches!(tapped(damaged), Err(CliError::Invalid(_))));
     }
 
     #[test]
-    fn refuses_an_archive_with_no_manifest_and_leaves_ndjson_alone() {
+    fn refuses_an_archive_with_no_manifest() {
         assert!(matches!(
-            tapped(b"not a tar".to_vec(), true),
+            tapped(b"not a tar".to_vec()),
             Err(CliError::Invalid(_))
         ));
-        assert_eq!(
-            tapped(b"{\"item\":{}}\n".to_vec(), false).unwrap(),
-            b"{\"item\":{}}\n"
-        );
     }
 
     /// A server that answers each connection after `delay`, with `body` under
@@ -830,7 +787,6 @@ mod tests {
 
     fn archive_to(path: &Path) -> ExportArgs {
         ExportArgs {
-            format: ExportFormat::Archive,
             output: Some(path.to_path_buf()),
             ..ExportArgs::default()
         }
@@ -846,22 +802,13 @@ mod tests {
         let path = dir.join("big.tar");
         let budget = Duration::from_millis(400);
 
-        // The witness: the same server and the same budget end an NDJSON
-        // export, which the server begins at once, before the first byte.
-        let ndjson = ExportArgs {
-            format: ExportFormat::Ndjson,
-            output: Some(path.clone()),
-            ..ExportArgs::default()
-        };
-        let error = run_waiting(
-            ndjson,
-            &answering_within(&url, budget),
-            &QUIET,
-            Duration::from_secs(30),
-        )
-        .unwrap_err();
+        // The witness: the same server and the same budget end a request
+        // that does not ask to wait.
+        let error = answering_within(&url, budget)
+            .stream(&Request::get(&["export"]).streamed())
+            .err()
+            .unwrap();
         assert!(matches!(error, CliError::Core(_)), "{error:?}");
-        assert!(!path.exists());
 
         run(archive_to(&path), &answering_within(&url, budget), &QUIET).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -913,36 +860,14 @@ mod tests {
     }
 
     #[test]
-    fn gives_an_archive_thirty_minutes_to_begin_and_ndjson_the_ordinary_budget() {
-        let archive = request(&ExportArgs {
-            format: ExportFormat::Archive,
-            ..ExportArgs::default()
-        })
-        .unwrap();
+    fn gives_an_archive_thirty_minutes_to_begin() {
+        let archive = request(&ExportArgs::default()).unwrap();
+        assert!(archive.query.contains(&("format".into(), "archive".into())));
         assert_eq!(archive.wait, Some(Duration::from_secs(30 * 60)));
-        let ndjson = request(&ExportArgs {
-            format: ExportFormat::Ndjson,
-            ..ExportArgs::default()
-        })
-        .unwrap();
-        assert_eq!(ndjson.wait, None);
     }
 
     #[test]
-    fn asks_for_the_whole_archive_unless_told_otherwise() {
-        let plain = request(&ExportArgs::default()).unwrap();
-        assert!(plain.query.contains(&("format".into(), "archive".into())));
-        assert_eq!(plain.wait, Some(Duration::from_secs(30 * 60)));
-        let items = request(&ExportArgs {
-            format: ExportFormat::Ndjson,
-            ..ExportArgs::default()
-        })
-        .unwrap();
-        assert!(items.query.contains(&("format".into(), "ndjson".into())));
-    }
-
-    #[test]
-    fn a_plain_archive_carries_the_bin_and_a_named_state_or_ndjson_leaves_it_to_the_server() {
+    fn a_plain_archive_carries_the_bin_and_a_named_state_narrows_it() {
         let state = |args: &ExportArgs| {
             request(args)
                 .unwrap()
@@ -957,11 +882,6 @@ mod tests {
             ..ExportArgs::default()
         };
         assert_eq!(state(&named).as_deref(), Some("active"));
-        let items = ExportArgs {
-            format: ExportFormat::Ndjson,
-            ..ExportArgs::default()
-        };
-        assert_eq!(state(&items), None);
     }
 
     #[test]
@@ -970,19 +890,13 @@ mod tests {
         let error = refuse_terminal(&archive, true).unwrap_err().to_string();
         assert!(error.contains("--output"), "{error}");
         assert!(error.contains("marfa-export.tar"), "{error}");
-        // The witness: the same command goes ahead when its output is a file or a pipe, and
-        // items as text may go to a terminal.
+        // The witness: the same command goes ahead when its output is a file or a pipe.
         assert!(refuse_terminal(&archive, false).is_ok());
         let to_file = ExportArgs {
             output: Some(PathBuf::from("x.tar")),
             ..ExportArgs::default()
         };
         assert!(refuse_terminal(&to_file, true).is_ok());
-        let items = ExportArgs {
-            format: ExportFormat::Ndjson,
-            ..ExportArgs::default()
-        };
-        assert!(refuse_terminal(&items, true).is_ok());
     }
 
     #[test]
