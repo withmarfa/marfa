@@ -357,12 +357,19 @@ pub struct ColumnHint {
     pub layouts: Vec<String>,
 }
 
+/// What a new table is made from: its slots, where each header of the file goes, and the columns proposed as text that read as dates.
+pub(crate) struct Proposal {
+    pub slots: Vec<Slot>,
+    pub routes: Vec<Option<usize>>,
+    pub hints: Vec<ColumnHint>,
+}
+
 /// The slots for a new table, with a column for each header: its name, and the kind its values fit.
 pub(crate) fn propose(
     sheet: &Sheet,
     options: &Options,
     convert: &Convert,
-) -> Result<(Vec<Slot>, Vec<Option<usize>>, Vec<ColumnHint>), Refusal> {
+) -> Result<Proposal, Refusal> {
     let headers = &sheet.headers;
     let ids = id_columns(sheet);
     for header in options.skip.iter().chain(options.map.keys()) {
@@ -522,7 +529,11 @@ pub(crate) fn propose(
         slots.push(slot(name, &columns[name]));
         routes[*index] = Some(slots.len() - 1);
     }
-    Ok((slots, routes, hints))
+    Ok(Proposal {
+        slots,
+        routes,
+        hints,
+    })
 }
 
 #[cfg(test)]

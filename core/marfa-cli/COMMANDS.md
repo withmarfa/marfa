@@ -1347,7 +1347,7 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 
 ### marfa items import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved. An item whose fields or tags another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved. An item whose fields another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview. Tags are checked only when the file changes them: tags added in Marfa since the preview are kept, and the file's other fields are written, when the file's tags are the item's tags at the preview; when the file changes the tags and the item's tags changed since the preview, the item is left as it is and reported.
 
 ```text
 marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
@@ -1366,12 +1366,12 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
 | `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
 | `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
-| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. With `--new-table`, it checks that no two rows of the file share a key, and it lets a run that stopped be run again against the new table, which finds the saved rows by the key. |
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
 | `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
-| `--preview` | Show what the import would do and save nothing. |
+| `--preview` | Show what the import would do and save nothing. It exits with status 1 when any record is refused, as a save does. |
 | `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 
 ### marfa items export
@@ -2436,12 +2436,12 @@ marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
 | `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
 | `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
-| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. With `--new-table`, it checks that no two rows of the file share a key, and it lets a run that stopped be run again against the new table, which finds the saved rows by the key. |
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
 | `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
-| `--preview` | Show what the import would do and save nothing. |
+| `--preview` | Show what the import would do and save nothing. It exits with status 1 when any record is refused, as a save does. |
 | `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 
 ### marfa rows export

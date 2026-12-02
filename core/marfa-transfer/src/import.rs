@@ -12,7 +12,8 @@ use crate::convert::{Convert, json_text, unusable};
 use crate::error::Refusal;
 use crate::sheet::{Cell, Position, Sheet, is_blank};
 use crate::target::{
-    ColumnHint, ID, Options, Role, Slot, Target, find_header, id_columns, propose, route, slots_of,
+    ColumnHint, ID, Options, Proposal, Role, Slot, Target, find_header, id_columns, propose, route,
+    slots_of,
 };
 
 /// Why one cell, or one record, is refused.
@@ -296,7 +297,11 @@ impl Import {
         }
         let (slots, routes, new_columns, hints) = match &target {
             Target::NewTable { .. } => {
-                let (slots, routes, hints) = propose(&sheet, &options, &convert)?;
+                let Proposal {
+                    slots,
+                    routes,
+                    hints,
+                } = propose(&sheet, &options, &convert)?;
                 let columns = slots
                     .iter()
                     .filter(|slot| slot.role == Role::Value)
