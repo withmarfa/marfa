@@ -111,7 +111,7 @@ fn the_import_options_that_cannot_go_together_are_usage_errors() {
     let wine = ["rows", "import", "--new-table", "Wine", "wine.csv"];
     assert!(parse(&wine).is_ok());
     for extra in [
-        &["--key", "Name"][..],
+        &["--match-key", "Name"][..],
         &["--match-id", "ID"][..],
         &["--preview", "--yes"][..],
     ] {

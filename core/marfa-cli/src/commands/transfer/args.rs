@@ -80,7 +80,7 @@ pub struct ImportArgs {
     /// The file's column whose values find each record again: a column of
     /// the table for rows, and the identifier at the source for items.
     #[arg(long, value_name = "HEADER")]
-    pub key: Option<String>,
+    pub match_key: Option<String>,
     /// The file's column that holds the ids of the rows or items to change.
     #[arg(long, value_name = "HEADER")]
     pub match_id: Option<String>,
@@ -120,9 +120,9 @@ pub struct RowsImportArgs {
     pub target: Vec<String>,
     /// Make a new table with this title, holding a column for each column of
     /// the file, and put the file's rows in it.
-    #[arg(long, value_name = "TITLE", conflicts_with_all = ["key", "match_id"])]
+    #[arg(long, value_name = "TITLE", conflicts_with_all = ["match_key", "match_id"])]
     pub new_table: Option<String>,
-    /// The kind of a column of a new table, as `HEADER=KIND`: `string`,
+    /// The kind of a column of a new table, named by its header in the file, as `HEADER=KIND`: `string`,
     /// `number`, `integer`, `boolean`, `url`, `email`, `date` or `datetime`.
     /// Left out, a kind is chosen from the values, and a column whose values
     /// fit no other kind is `string`. Repeat it for more.
@@ -257,7 +257,7 @@ impl ImportArgs {
             name: name.to_string(),
             map,
             skip: self.skip.clone(),
-            key: self.key.clone(),
+            key: self.match_key.clone(),
             match_id: self.match_id.clone(),
             kinds,
             clear: self.blanks == Blanks::Clear,

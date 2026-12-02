@@ -1347,7 +1347,7 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 
 ### marfa items import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. Items are found again by a key, `--key` or an `id` column, under the name `--as` gives. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. Items are found again by the column `--match-key` names, or by an `id` column, under the name `--as` gives. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
 
 ```text
 marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
@@ -1366,7 +1366,7 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
 | `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
 | `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
-| `--key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
@@ -2430,13 +2430,13 @@ marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
 | Option | Description |
 | --- | --- |
 | `--new-table <TITLE>` | Make a new table with this title, holding a column for each column of the file, and put the file's rows in it. |
-| `--kind <HEADER=KIND>` | The kind of a column of a new table, as `HEADER=KIND`: `string`, `number`, `integer`, `boolean`, `url`, `email`, `date` or `datetime`. Left out, a kind is chosen from the values, and a column whose values fit no other kind is `string`. Repeat it for more. |
+| `--kind <HEADER=KIND>` | The kind of a column of a new table, named by its header in the file, as `HEADER=KIND`: `string`, `number`, `integer`, `boolean`, `url`, `email`, `date` or `datetime`. Left out, a kind is chosen from the values, and a column whose values fit no other kind is `string`. Repeat it for more. |
 | `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
 | `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
 | `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
 | `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
-| `--key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
