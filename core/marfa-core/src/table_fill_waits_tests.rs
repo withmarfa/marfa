@@ -1079,28 +1079,44 @@ fn a_follow_waiting_for_a_fill_ends_copy_expired_or_waits_for_a_refill_as_the_co
     }
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn a_row_write_waiting_for_the_head_behind_a_fill_is_late_after_its_wait() {
+    let wait = crate::streams::CAUGHT_UP_WAIT;
+    let _clock = crate::clock::ManualClock::set(crate::clock::alone());
     let copy = copy();
     copy.server.on(
         "/events",
         vec![events("12", &[("e1", "11"), ("e2", "12")], Then::End)],
     );
     let held = held_hold(&copy.core);
-    let started = Instant::now();
-    let late = copy
-        .core
-        .caught_up_to_head(crate::streams::CAUGHT_UP_WAIT, &AtomicBool::new(false))
+    let call = {
+        let core = Arc::clone(&copy.core);
+        on_thread(move || {
+            core.caught_up_to_head(crate::streams::CAUGHT_UP_WAIT, &AtomicBool::new(false))
+        })
+    };
+    let asleep = || {
+        crate::clock::waits()
+            .iter()
+            .any(|waiting| waiting.asked <= wait)
+    };
+    wait_until("the call never waited for the fill", asleep);
+    // Real time passing does not end the wait, and the clock one step short of
+    // the deadline does not either.
+    still_running(&call, "the wait");
+    let step = Duration::from_millis(1);
+    crate::clock::advance(wait - step);
+    wait_until("the call stopped waiting before its deadline", asleep);
+    still_running(&call, "the wait, a step short of its deadline,");
+    crate::clock::advance(step);
+    let late = call
+        .recv_timeout(LONG)
+        .expect("the wait did not end at its deadline")
         .unwrap();
-    let took = started.elapsed();
     assert!(
         late.as_ref().is_some_and(|said| said.contains("within")),
         "{late:?}"
-    );
-    assert!(
-        took >= crate::streams::CAUGHT_UP_WAIT
-            && took < crate::streams::CAUGHT_UP_WAIT + Duration::from_millis(100),
-        "{took:?}"
     );
     assert_eq!(
         copy.server.seen("/events").len(),

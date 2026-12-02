@@ -481,6 +481,10 @@ impl Rig {
             .env("MARFA_DOCKER", self.root.join("docker"))
             .env("FAKE_DOCKER_STATE", &self.state)
             .env("MARFA_TAILSCALE", self.root.join("tailscale"))
+            .env(
+                "MARFA_TEST_TAILSCALE_APP",
+                self.root.join("no-tailscale-app"),
+            )
             .env("MARFA_AUTOSTART_ROOT", self.root.join("home"))
             .env("MARFA_SERVER_CONTROL", self.root.join("control"))
             .env("PATH", self.path());
@@ -517,6 +521,10 @@ impl Rig {
             .env("MARFA_DOCKER", self.root.join("docker"))
             .env("FAKE_DOCKER_STATE", &self.state)
             .env("MARFA_TAILSCALE", self.root.join("tailscale"))
+            .env(
+                "MARFA_TEST_TAILSCALE_APP",
+                self.root.join("no-tailscale-app"),
+            )
             .env("MARFA_AUTOSTART_ROOT", self.root.join("home"))
             .env("TERM", "xterm-256color")
             .env_remove("NO_COLOR");
@@ -1161,6 +1169,44 @@ fn tailscale_without_tailscale_says_what_to_install() {
     assert_eq!(code, 3, "{stderr}");
     assert!(stderr.contains("Tailscale"), "{stderr}");
     assert!(!rig.dir.join("marfa.env").exists());
+}
+
+/// Only a Mac guards on the Tailscale app.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_installed_tailscale_app_that_is_not_running_is_never_asked_to_serve() {
+    let rig = Rig::new("tailscale-closed");
+    let app = rig.root.join("tailscale-app");
+    fs::write(&app, "").unwrap();
+    let processes = rig.root.join("processes");
+    fs::write(&processes, "/usr/sbin/cfprefsd\ntailscaled\n").unwrap();
+    let port = rig.port.to_string();
+    let install = [
+        "install",
+        "--docker",
+        "--release",
+        "0.0.92",
+        "--port",
+        &port,
+        "--yes",
+        "--access",
+        "tailscale",
+    ];
+    let env: [(&str, &Path); 2] = [
+        ("MARFA_TEST_TAILSCALE_APP", &app),
+        ("MARFA_TEST_TAILSCALE_PROCESSES", &processes),
+    ];
+    let (code, _, stderr) = rig.marfa_with(&install, &env);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(stderr.contains("Tailscale app is not running"), "{stderr}");
+    assert!(!rig.state.join("tailscale.log").exists());
+    assert!(!rig.dir.join("marfa.env").exists());
+    // Witness: the same app, listed as running, reaches the stand-in.
+    fs::write(&processes, format!("{}\n", app.display())).unwrap();
+    let (code, _, stderr) = rig.marfa_with(&install, &env);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stderr.contains("app is not running"), "{stderr}");
+    assert!(rig.state.join("tailscale.log").exists());
 }
 
 #[test]
