@@ -279,7 +279,9 @@ fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
         None,
     )
     .join("\n");
-    assert!(rows.contains("Saved 2 new rows and 1 changed row; 0 rows already as the file says."));
+    assert!(
+        rows.contains("Saved 2 new rows and 1 changed row; 0 rows were already as the file says.")
+    );
     assert!(rows.contains("marfa rows undo it wines batch-1"));
     assert!(rows.contains("marfa rows undo it wines batch-2"));
     assert!(rows.contains("item-b: version 3 to 4"));

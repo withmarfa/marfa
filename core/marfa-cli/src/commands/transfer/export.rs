@@ -191,7 +191,11 @@ impl Summary {
             ));
         } else if cells > 0 {
             let advice = if matches!(self.format, Format::Csv | Format::Tsv) {
-                "--guard-formulas puts an apostrophe before them."
+                if cells == 1 {
+                    "--guard-formulas puts an apostrophe before it."
+                } else {
+                    "--guard-formulas puts an apostrophe before them."
+                }
             } else {
                 "JSON is written as it is."
             };

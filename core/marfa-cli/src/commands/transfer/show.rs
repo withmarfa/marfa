@@ -363,10 +363,11 @@ pub fn report_text(
         lines.push(format!("Made the table {}.", printable(table)));
     }
     lines.push(format!(
-        "Saved {} and {}; {} already as the file says.",
+        "Saved {} and {}; {} {} already as the file says.",
         qualified(report.created, "new", noun),
         qualified(report.updated, "changed", noun),
         counted(report.unchanged, noun),
+        were(report.unchanged),
     ));
     if !report.refused.is_empty() {
         lines.push(format!(
