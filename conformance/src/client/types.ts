@@ -1090,3 +1090,17 @@ export interface RowTotals {
   row_count: number;
   totals: Record<string, Record<string, number | string | null>>;
 }
+
+export interface RowGroup extends RowTotals {
+  key: string | number | boolean | null;
+  groups?: RowGroup[];
+}
+
+export interface RowGroups extends RowTotals {
+  groups: RowGroup[];
+}
+
+export interface RowGrouping {
+  by: string;
+  bucket?: "day" | "week" | "month" | "year";
+}

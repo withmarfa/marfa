@@ -69,6 +69,16 @@ fn instant_ms() -> String {
     )
 }
 
+/// The text `v` as UTC milliseconds where it is a value the `datetime` rule takes, else NULL. SQLite also reads an hour of 24, and spaces or a second zone before the zone, which the rule refuses.
+pub fn datetime_instant_sql() -> String {
+    format!(
+        "CASE WHEN length(v) = 10 OR substr(v, 12, 2) < '24' \
+         AND length(ltrim(substr(v, 12), '0123456789:.')) = CASE WHEN v GLOB '*Z' THEN 1 ELSE 6 END \
+         THEN {} END",
+        instant_ms()
+    )
+}
+
 /// The last instant SQLite writes as a date, 9999-12-31T23:59:59.999Z, in milliseconds since the epoch.
 const LAST_MS: i64 = 253_402_300_799_999;
 

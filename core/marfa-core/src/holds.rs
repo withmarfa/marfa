@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::files::unpin_held;
 use crate::streams::Mover;
@@ -297,6 +297,16 @@ impl Core {
 
     pub fn table_totals(&self, item: &str, table: &str, filter: Option<&str>) -> Result<Value> {
         tables::totals(self, item, table, filter)
+    }
+
+    /// Totals by group from the copy when held whole, in the device's zone unless `body` names one.
+    pub fn table_groups(
+        &self,
+        item: &str,
+        table: &str,
+        body: &Map<String, Value>,
+    ) -> Result<Value> {
+        tables::groups(self, item, table, body)
     }
 
     /// Laid over the table where the copy holds it whole.

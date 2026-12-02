@@ -7002,6 +7002,46 @@ While an item a device holds a table of is in the bin, a device MUST answer a re
 
 **Tests:** `device/tables-live.test.ts › answers the table of an item in the bin from the server, and from the copy once it is back`.
 
+### `device/table-groups-held`
+
+When a device answers totals by group of a table, a device MUST carry `held`, `true` where it answered from the copy and `false` where it answered from the server.
+
+**Reason:** a table past the cap, or not yet held whole, is grouped by the server, and an app can say which answer it shows.
+
+**Tests:** `device/table-groups-live.test.ts › groups a table it holds whole from the copy as the server groups it`, `› groups a table past the cap through the server`.
+
+### `device/table-groups-rules`
+
+When a device answers totals by group from the copy, a device MUST answer the `row_count`, `totals` and `groups` that `tables/groups-whole`, `tables/groups-totals`, `tables/groups-nested`, `tables/groups-order`, `tables/groups-equal-numbers`, `tables/groups-null`, `tables/groups-withheld`, `tables/groups-withheld-key`, `tables/groups-bucket`, `tables/groups-zone`, `tables/groups-own-date`, `tables/groups-instant` and `tables/groups-datetime-date` say, beside `held`.
+
+**Reason:** an app groups a table one way, whether the device holds it or not. A copy records no references, so it cannot tell an ID written to a column of type `item` from an ID-shaped text a forced change left there, and keys both, where the server answers the second under `null` (`tables/groups-item-recorded`). That key reveals nothing: the copy holds the value only because the server's row read showed it to the same key.
+
+**Tests:** `device/table-groups-live.test.ts › groups a table it holds whole from the copy as the server groups it`.
+
+### `device/table-groups-unsent`
+
+While a `write_rows` write is waiting, a device MUST group the rows of a table it holds whole as the write's operations leave them.
+
+**Reason:** a total shows the person's edit at once, as a page of rows does (`device/table-write-shown`).
+
+**Tests:** `device/table-groups-live.test.ts › groups the rows a waiting write leaves`.
+
+### `device/table-groups-zone`
+
+If a read of totals by group names no `time_zone`, then a device MUST bucket a `datetime` by its date in the device's time zone, from the copy and from the server.
+
+**Reason:** a person reading their own device expects the month an entry fell in where they are, and the copy and the server then agree.
+
+**Tests:** `device/table-groups-live.test.ts › buckets a datetime in the device's time zone when the read names none`.
+
+### `device/table-groups-refused`
+
+If a read of totals by group of a table the copy holds names a `group`, `filter` or `time_zone` the server would refuse, or meets more than 1000 groups, then a device MUST refuse it `validation` with the code `validation_error`, naming the field, without asking the server.
+
+**Reason:** an app learns from the copy what it would learn from the server, and a refusal costs no request.
+
+**Tests:** `device/table-groups-live.test.ts › refuses from the copy what the server refuses`.
+
 ## Writing a table on a device
 
 An app writes a table on a device as `POST /items/{id}/tables/{table}/rows` takes a batch (`tables.md`, "Writing rows"): one write is a batch of `put`, `patch` and `delete` operations for one table of one item, queued as a `write_rows` write (`queue-and-verdicts.md`, "Row writes"). A write is waiting while it has no verdict or is `blocked`. Where the device holds the table whole, it lays each waiting write over the rows it holds. The fixtures run the device in `device/table-writes-live.test.ts`.

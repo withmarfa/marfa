@@ -431,6 +431,16 @@ pub(super) fn single(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Bound>> {
     Ok(found.unwrap_or_default())
 }
 
+/// Every row a query selects, each as its values in order.
+pub(super) fn every_row(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Vec<Bound>>> {
+    let mut statement = tx.prepare(&sql.text)?;
+    let width = statement.column_count();
+    let found = statement.query_map(params_from_iter(sql.values.iter()), |row| {
+        (0..width).map(|at| row.get::<_, Bound>(at)).collect()
+    })?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
 /// A table holding rows, with its item, in the order an archive carries them.
 pub(super) struct Carried {
     pub table_seq: i64,

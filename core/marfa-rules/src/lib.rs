@@ -28,6 +28,7 @@ pub mod plugin_connector;
 pub mod query;
 pub mod recurrence;
 pub mod release;
+pub mod row_groups;
 pub mod rows;
 pub mod schema;
 pub mod search;

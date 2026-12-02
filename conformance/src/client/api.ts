@@ -6,6 +6,7 @@ import type {
   RowBatchAnswer,
   RowBatchEntry,
   RowUndoAnswer,
+  RowGroups,
   RowTotals,
   TableRow,
   TableSummary,
@@ -312,6 +313,17 @@ export class MarfaClient {
     return this.request<RowTotals>(
       `/items/${itemId}/tables/${table}/totals${tail}`,
     );
+  }
+
+  async rowGroups(
+    itemId: string,
+    table: string,
+    body: Record<string, unknown>,
+  ): Promise<ApiResponse<RowGroups>> {
+    return this.request<RowGroups>(`/items/${itemId}/tables/${table}/groups`, {
+      method: "POST",
+      body,
+    });
   }
 
   async undoBatch(

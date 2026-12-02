@@ -1,5 +1,5 @@
 use clap::{Args, Subcommand};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::items::IdempotencyArgs;
 use super::{BodySource, PageArgs, object};
@@ -103,6 +103,11 @@ pub enum RowsCommand {
         #[arg(long)]
         filter: Option<String>,
     },
+    /// The totals `rows totals` answers, and the same totals for each group
+    /// of rows that share a column's value, or the start of a date's day,
+    /// week, month or year. A second `--group` groups the rows of each group
+    /// of the first.
+    Groups(GroupsArgs),
     /// One page of the batches a table's change log holds, newest first, with
     /// how many rows each changed and the batch it undid. Pass the answer's
     /// `next_cursor` as `--cursor` for the next page.
@@ -161,6 +166,57 @@ pub struct ListArgs {
 /// A `--columns` list as the server splits it: every comma ends an entry.
 pub fn named_columns(columns: Option<&str>) -> Option<Vec<String>> {
     columns.map(|columns| columns.split(',').map(str::to_owned).collect())
+}
+
+#[derive(Debug, Args)]
+pub struct GroupsArgs {
+    /// The item id.
+    #[arg(value_name = "ID")]
+    pub item: String,
+    /// The table name.
+    pub table: String,
+    /// A column to group by, as `values.<column>`, or `values.<column>:<bucket>`
+    /// to group a date or datetime column by `day`, `week`, `month` or
+    /// `year`. Weeks start on Monday. Give it once or twice.
+    #[arg(long = "group", value_name = "FIELD", required = true)]
+    pub groups: Vec<String>,
+    /// Only the rows this expression matches, in the server's filter grammar,
+    /// where `values.<column>` names a column.
+    #[arg(long)]
+    pub filter: Option<String>,
+    /// The IANA time zone in which a datetime falls on a date, such as
+    /// `Europe/Paris`. Unset, the server reads UTC and a device its own zone.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
+}
+
+impl GroupsArgs {
+    /// The body `POST /items/{id}/tables/{table}/groups` takes.
+    pub fn body(&self) -> Map<String, Value> {
+        let group: Vec<Value> = self
+            .groups
+            .iter()
+            .map(|given| match given.rsplit_once(':') {
+                Some((by, bucket)) => json!({ "by": by, "bucket": bucket }),
+                None => json!({ "by": given }),
+            })
+            .collect();
+        let mut body = Map::new();
+        body.insert("group".into(), Value::Array(group));
+        if let Some(filter) = &self.filter {
+            body.insert("filter".into(), json!(filter));
+        }
+        if let Some(zone) = &self.time_zone {
+            body.insert("time_zone".into(), json!(zone));
+        }
+        body
+    }
+}
+
+pub fn groups_request(args: &GroupsArgs) -> Request {
+    Request::post(&["items", &args.item, "tables", &args.table, "groups"])
+        .json(Value::Object(args.body()))
+        .reading()
 }
 
 pub fn list_request(args: &ListArgs) -> Request {
@@ -333,6 +389,7 @@ pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             table,
             filter,
         } => totals_request(item, table, filter.as_deref()),
+        RowsCommand::Groups(args) => groups_request(args),
         RowsCommand::Batches { item, table, page } => batches_request(item, table, page),
         RowsCommand::Undo {
             item,

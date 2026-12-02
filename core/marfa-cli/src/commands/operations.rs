@@ -54,6 +54,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("getTableRow", "rows get"),
     reached("writeTableRows", "rows write"),
     reached("getTableTotals", "rows totals"),
+    reached("getTableGroups", "rows groups"),
     reached("listTableBatches", "rows batches"),
     reached("undoTableBatch", "rows undo"),
     reached("listItemEdges", "items edges"),

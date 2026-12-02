@@ -22,6 +22,9 @@ use crate::reach::Context;
 use crate::wire::RowsEvent;
 use crate::{Core, Result};
 
+mod groups;
+pub(crate) use groups::groups;
+
 pub(crate) const ROWS_CHANGED: &str = "rows.changed";
 pub const ROW_CAP: i64 = 100_000;
 pub const BYTE_CAP: i64 = 67_108_864;
@@ -1862,39 +1865,12 @@ fn totals_from_copy(
         .map(|filter| expression(filter, &columns))
         .transpose()?;
     let adding = sql::adding(&columns);
-    let mut values: Vec<Value> = Vec::new();
-    let mut sql = "SELECT COUNT(*)".to_string();
-    for adding in &adding {
-        sql.push_str(", ");
-        sql.push_str(&aggregate(adding, &mut values));
-    }
-    sql.push_str(" FROM table_rows r WHERE r.item_id = ? AND r.name = ?");
-    values.push(Value::String(item.into()));
-    values.push(Value::String(table.into()));
-    if let Some(expression) = &filter {
-        sql.push_str(" AND ");
-        sql.push_str(&crate::filter::row_clause(expression, &mut values)?);
-    }
-    let bound: Vec<Bound> = values.iter().map(bound_json).collect();
-    let found: Vec<Bound> = conn.query_row(&sql, params_from_iter(bound.iter()), |row| {
-        (0..=adding.len())
-            .map(|at| row.get::<_, Bound>(at))
-            .collect()
-    })?;
-    let mut found = found.into_iter();
-    let row_count = found.next().unwrap_or(Bound::Integer(0));
-    let mut totals = Map::new();
-    for Adding { name, kind, way } in &adding {
-        let bound = found.next().unwrap_or(Bound::Null);
-        totals.insert(
-            name.clone(),
-            json!({ way.as_str(): total_value(kind, way, &bound) }),
-        );
-    }
-    Ok(json!({
-        "row_count": total_value("integer", "count", &row_count),
-        "totals": totals,
-    }))
+    let mut query = crate::filter::Compiled::default();
+    groups::totals_sql(&mut query, "SELECT ", &adding);
+    groups::selection(&mut query, item, table, filter.as_ref())?;
+    let found = groups::single(conn, &query, adding.len() + 1)?;
+    let (row_count, totals) = groups::totals_of(&mut found.into_iter(), &adding);
+    Ok(json!({ "row_count": row_count, "totals": totals }))
 }
 
 pub(crate) fn rows(core: &Core, item: &str, table: &str, asked: &RowsAsked) -> Result<Value> {
@@ -2155,6 +2131,138 @@ mod tests {
                 totals_from_copy(&conn, "i", "t", &definition, case["filter"].as_str()).unwrap();
             assert_eq!(totals, case["answer"], "{}", case["filter"]);
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_copy_groups_a_table_in_the_snapshot_that_found_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sqlite");
+        let core = crate::Core::open(&path, None).unwrap();
+        crate::stop_tests::holding_a_catalog(&core);
+        {
+            let conn = core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            let row = crate::store::testing::wire_item(
+                "i",
+                "core.conversation",
+                "active",
+                "2026-01-01T00:00:00Z",
+                json!({ "title": "A chat" }),
+            );
+            crate::store::put_server_item(&conn, &row, Some(&["kept".into()]), &catalog).unwrap();
+            conn.execute(
+                "INSERT INTO item_tables (item_id, name, state) VALUES ('i', 'messages', 'whole')",
+                [],
+            )
+            .unwrap();
+            let values = json!({ "author": "Ash", "sent_at": "2026-01-01T00:00:00Z" });
+            for id in ["r1", "r2", "r3"] {
+                super::hold_row(
+                    &conn,
+                    "i",
+                    "messages",
+                    id,
+                    values.as_object().unwrap(),
+                    &[],
+                    "2026-01-01T00:00:00Z",
+                )
+                .unwrap();
+            }
+        }
+        let body = json!({ "group": [{ "by": "values.author" }] });
+        let point = format!("groups-held:{:p}", &core);
+        crate::fault::arm(&point);
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                core.table_groups("i", "messages", body.as_object().unwrap())
+                    .unwrap()
+            });
+            let waited = std::time::Instant::now();
+            while crate::fault::waiting(&point) == 0 {
+                assert!(waited.elapsed() < std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let other = rusqlite::Connection::open(&path).unwrap();
+            other
+                .execute_batch(
+                    "DELETE FROM table_rows WHERE item_id = 'i';
+                     UPDATE item_tables SET state = 'online' WHERE item_id = 'i';",
+                )
+                .unwrap();
+            crate::fault::release(&point);
+            let answer = read.join().unwrap();
+            assert_eq!(answer["held"], json!(true));
+            assert_eq!(
+                answer["row_count"],
+                json!(3),
+                "the copy grouped rows read after the table stopped being whole"
+            );
+        });
+    }
+
+    #[test]
+    fn the_groups_answer_what_the_server_answers() {
+        let corpus: Value = serde_json::from_str(CORPUS).unwrap();
+        let rows: Vec<(&str, Value)> = corpus["table"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["id"].as_str().unwrap(), row["body"].clone()))
+            .collect();
+        let (_dir, core) = copy_with(&rows);
+        let conn = core.conn().unwrap();
+        let definition = json!({ "columns": corpus["table"]["columns"] })
+            .as_object()
+            .unwrap()
+            .clone();
+        for case in corpus["table"]["groups"].as_array().unwrap() {
+            let body = case["body"].as_object().unwrap();
+            let answer =
+                super::groups::groups_from_copy(&conn, "i", "t", &definition, body).unwrap();
+            assert_eq!(answer, case["answer"], "{}", case["body"]);
+        }
+    }
+
+    #[test]
+    fn the_copy_totals_no_value_the_column_type_refuses() {
+        let (_dir, core) = copy_with(&[
+            (
+                "a",
+                json!({ "g": "x", "units": 2.5, "at": "2026-04-01T24:00:00Z" }),
+            ),
+            (
+                "b",
+                json!({ "g": "x", "units": 9007199254740992u64, "at": "2026-04-01T10:00:00 Z" }),
+            ),
+            (
+                "c",
+                json!({ "g": "x", "units": 3, "at": "2026-04-02T10:00:00+01:00Z" }),
+            ),
+            (
+                "d",
+                json!({ "g": "x", "units": 4.0, "at": "2026-04-02T10:00:00Z" }),
+            ),
+        ]);
+        let conn = core.conn().unwrap();
+        let definition = json!({ "columns": {
+            "g": { "type": "string" },
+            "units": { "type": "integer", "adds_up": "sum" },
+            "at": { "type": "datetime", "adds_up": "min" },
+        } });
+        let body = json!({ "group": [{ "by": "values.g" }] });
+        let answer = super::groups::groups_from_copy(
+            &conn,
+            "i",
+            "t",
+            definition.as_object().unwrap(),
+            body.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            answer["totals"],
+            json!({ "units": { "sum": 7 }, "at": { "min": "2026-04-02T10:00:00.000Z" } })
+        );
     }
 
     #[test]

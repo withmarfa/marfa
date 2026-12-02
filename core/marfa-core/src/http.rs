@@ -1310,6 +1310,23 @@ impl Http {
         self.get_json_checked(&["items", id, "tables", table, "totals"], params, before)
     }
 
+    pub(crate) fn table_groups(
+        &self,
+        id: &str,
+        table: &str,
+        body: &serde_json::Value,
+        before: Before<'_>,
+    ) -> Result<serde_json::Value, CoreError> {
+        let body = body.to_string();
+        self.read_json_within(
+            &["items", id, "tables", table, "groups"],
+            &[],
+            Some(&body),
+            None,
+            before,
+        )
+    }
+
     pub fn types(&self) -> Result<Vec<WireType>, CoreError> {
         let page: WirePage<WireType> = self.get_json(&["types"], &[])?;
         self.whole_catalog(page.next_cursor, "type")?;

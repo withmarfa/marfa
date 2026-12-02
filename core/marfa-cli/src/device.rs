@@ -1212,6 +1212,9 @@ pub enum DeviceRowsCommand {
         #[arg(long)]
         filter: Option<String>,
     },
+    /// Totals by group, as `marfa rows groups` answers them. Where the read
+    /// names no time zone, a datetime falls on a date in the device's zone.
+    Groups(crate::commands::rows::GroupsArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -2052,6 +2055,9 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     table,
                     filter,
                 } => core.table_totals(&item, &table, filter.as_deref())?,
+                DeviceRowsCommand::Groups(args) => {
+                    core.table_groups(&args.item, &args.table, &args.body())?
+                }
                 DeviceRowsCommand::Write { .. } | DeviceRowsCommand::Undo { .. } => {
                     return Err(CliError::Invalid("a row write is not a read".into()));
                 }

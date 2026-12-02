@@ -42,7 +42,7 @@ pub struct Page {
     pub columns: Option<Vec<String>>,
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Refusal {
+pub(super) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
         .with_detail("field", field)
@@ -85,8 +85,10 @@ impl<'a> Shown<'a> {
     }
 }
 
+const READABLE: &str = "readable_types";
+
 /// Filters and totals treat values withheld from this reader as absent.
-struct Withholding {
+pub(super) struct Withholding {
     /// Whether the reader may read every type, which shows it an id no item holds.
     every: bool,
     /// The types the reader may read, or `None` for every type an item holds.
@@ -94,7 +96,7 @@ struct Withholding {
 }
 
 impl Withholding {
-    fn of(read: &Reader<'_, '_>) -> Result<Withholding> {
+    pub(super) fn of(read: &Reader<'_, '_>) -> Result<Withholding> {
         let every = read.caller.may_read_every_type();
         Ok(Withholding {
             every,
@@ -115,13 +117,36 @@ impl Withholding {
         sql.push(") IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items x WHERE x.id = json_extract(r.refs, ");
         sql.bind(path);
         sql.push(")");
-        if let Some(types) = &self.readable {
-            sql.push(" AND x.type IN (");
-            sql.list(types);
-            sql.push(")");
+        if self.readable.is_some() {
+            sql.push(&format!(" AND x.type IN (SELECT type FROM {READABLE})"));
         }
         sql.push("))");
         sql
+    }
+
+    /// `query` with the types the reader may read bound once, for every column [`Self::hidden`] judges.
+    pub(super) fn query(&self, query: Sql) -> Result<Sql> {
+        let Some(types) = self.readable.as_ref().filter(|_| !self.every) else {
+            return Ok(query);
+        };
+        let mut sql = Sql::new(&format!(
+            "WITH {READABLE}(type) AS (SELECT value FROM json_each("
+        ));
+        sql.bind(
+            serde_json::to_string(types)
+                .map_err(|_| Refusal::internal("the readable types did not print"))?,
+        );
+        sql.push(")) ");
+        sql.append(&query);
+        Ok(sql)
+    }
+
+    /// The id the row records as written to a column of type `item`, and nothing where it is withheld.
+    pub(super) fn recorded(&self, column: &str) -> Sql {
+        let mut shown = Sql::new("json_extract(r.refs, ");
+        shown.bind(format!("$.{column}"));
+        shown.push(")");
+        self.masked(column, &shown)
     }
 
     fn masked(&self, column: &str, shown: &Sql) -> Sql {
@@ -140,16 +165,16 @@ impl Withholding {
         sql
     }
 
-    fn held(&self, column: &str) -> Sql {
+    pub(super) fn held(&self, column: &str) -> Sql {
         self.masked(column, &Self::on_body("json_extract", column))
     }
 
-    fn kind(&self, column: &str) -> Sql {
+    pub(super) fn kind(&self, column: &str) -> Sql {
         self.masked(column, &Self::on_body("json_type", column))
     }
 
     /// The value of a column of a kind in `KEYED_KINDS` as its sort key, and nothing for a value of another kind or a column whose name cannot be written into the SQL.
-    fn typed(&self, column: &str, kind: &str) -> Sql {
+    pub(super) fn typed(&self, column: &str, kind: &str) -> Sql {
         if !marfa_rules::schema::order_column_inlinable(column) {
             return Sql::new("NULL");
         }
@@ -173,7 +198,7 @@ impl Withholding {
     }
 }
 
-fn printed(value: &Value) -> Result<String> {
+pub(super) fn printed(value: &Value) -> Result<String> {
     marfa_rules::number::to_vec(value)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -259,7 +284,7 @@ fn conditions(sql: &mut Sql, expression: &Expression, withholding: &Withholding)
 }
 
 /// The planner passes by an index a descending page could use unless it is named.
-fn selection(
+pub(super) fn selection(
     table: Option<i64>,
     filter: Option<&Expression>,
     withholding: &Withholding,
@@ -639,19 +664,23 @@ fn keyed_page(
     kept: &Kept<'_>,
     limit: i64,
 ) -> Result<Vec<(Held, Bound)>> {
+    let w = asked.withholding;
     let after = asked
         .position
         .map(|at| (at.keys.first().cloned().unwrap_or(Bound::Null), at));
     let mut found = match &after {
         Some((value, at)) if *value != Bound::Null => {
-            store::page(tx, &kept.tied(asked, value, Some(&at.id), limit)?)?
+            store::page(tx, &w.query(kept.tied(asked, value, Some(&at.id), limit)?)?)?
         }
         _ => Vec::new(),
     };
     let left = limit - found.len() as i64;
     if left > 0 && !matches!(after, Some((Bound::Null, _))) {
         let value = after.as_ref().map(|(value, _)| value);
-        found.extend(store::page(tx, &kept.beyond(asked, value, left)?)?);
+        found.extend(store::page(
+            tx,
+            &w.query(kept.beyond(asked, value, left)?)?,
+        )?);
     }
     let left = limit - found.len() as i64;
     if left > 0 {
@@ -661,7 +690,7 @@ fn keyed_page(
         };
         let none = Bound::Blob(Vec::new());
         found.extend(
-            store::page(tx, &kept.tied(asked, &none, at, left)?)?
+            store::page(tx, &w.query(kept.tied(asked, &none, at, left)?)?)?
                 .into_iter()
                 .map(|(row, _)| (row, Bound::Null)),
         );
@@ -733,7 +762,10 @@ fn answered_page(
         None if read.faults().fail(FAIL_TABLE_ROWS_SCAN, Some(&table.name)) => {
             return Err(Refusal::internal("the scan of a page of rows failed"));
         }
-        None => store::page(read.tx, &scanned_page(&selected, &key, limit + 1)?)?,
+        None => store::page(
+            read.tx,
+            &withholding.query(scanned_page(&selected, &key, limit + 1)?)?,
+        )?,
     };
     let more = found.len() as i64 > limit;
     found.truncate(limit as usize);
@@ -837,6 +869,31 @@ fn total_value(kind: &str, way: &str, bound: &Bound) -> Value {
     }
 }
 
+/// `COUNT(*)` and each column's total, after what `head` selects first.
+pub(super) fn totals_sql(head: &str, withholding: &Withholding, adding: &[Adding]) -> Sql {
+    let mut sql = Sql::new(head);
+    sql.push("COUNT(*)");
+    for adding in adding {
+        sql.push(", ");
+        sql.append(&aggregate(withholding, adding));
+    }
+    sql
+}
+
+/// `row_count` and `totals` as the next values of a row `totals_sql` selected answer them.
+pub(super) fn totals_of(
+    found: &mut impl Iterator<Item = Bound>,
+    adding: &[Adding],
+) -> (Value, Map<String, Value>) {
+    let row_count = found.next().unwrap_or(Bound::Integer(0));
+    let mut totals = Map::new();
+    for Adding { name, kind, way } in adding {
+        let bound = found.next().unwrap_or(Bound::Null);
+        totals.insert(name.clone(), json!({ way: total_value(kind, way, &bound) }));
+    }
+    (total_value("integer", "count", &row_count), totals)
+}
+
 fn answered_totals(
     read: &Reader<'_, '_>,
     item_id: &str,
@@ -848,25 +905,12 @@ fn answered_totals(
     let filter = filter.map(|text| expression(text, &table)).transpose()?;
     let withholding = Withholding::of(read)?;
     let seq = store::table_seq(read.tx, host.seq, &table.name)?;
-    let selected = selection(seq, filter.as_ref(), &withholding, None)?;
     let adding = sql::adding(&table.columns);
-    let mut sql = Sql::new("SELECT COUNT(*)");
-    for adding in &adding {
-        sql.push(", ");
-        sql.append(&aggregate(&withholding, adding));
-    }
-    sql.append(&selected);
-    let mut found = store::single(read.tx, &sql)?.into_iter();
-    let row_count = found.next().unwrap_or(Bound::Integer(0));
-    let mut totals = Map::new();
-    for Adding { name, kind, way } in &adding {
-        let bound = found.next().unwrap_or(Bound::Null);
-        totals.insert(name.clone(), json!({ way: total_value(kind, way, &bound) }));
-    }
-    printed(&json!({
-        "row_count": total_value("integer", "count", &row_count),
-        "totals": totals,
-    }))
+    let mut sql = totals_sql("SELECT ", &withholding, &adding);
+    sql.append(&selection(seq, filter.as_ref(), &withholding, None)?);
+    let sql = withholding.query(sql)?;
+    let (row_count, totals) = totals_of(&mut store::single(read.tx, &sql)?.into_iter(), &adding);
+    printed(&json!({ "row_count": row_count, "totals": totals }))
 }
 
 pub async fn totals(
@@ -1025,6 +1069,20 @@ mod parity {
             }
             let answer = json!({ "row_count": row_count, "totals": totals });
             assert_eq!(answer, case["answer"], "{}", case["filter"]);
+        }
+    }
+
+    #[test]
+    fn the_groups_answer_what_the_working_copy_answers() {
+        let corpus: Value = serde_json::from_str(CORPUS).unwrap();
+        let columns = corpus["table"]["columns"].as_object().unwrap();
+        let db = held(&corpus);
+        let tx = db.unchecked_transaction().unwrap();
+        for case in corpus["table"]["groups"].as_array().unwrap() {
+            let body = case["body"].as_object().unwrap();
+            let answer =
+                super::super::groups::grouped(&tx, Some(1), columns, &readable(), body).unwrap();
+            assert_eq!(answer, case["answer"], "{}", case["body"]);
         }
     }
 
@@ -1277,5 +1335,42 @@ mod tests {
                 assert_eq!(ids, found.iter().map(String::as_str).collect::<Vec<_>>());
             }
         }
+    }
+
+    #[test]
+    fn a_reader_of_hundreds_of_types_totals_and_groups_a_table_of_many_item_columns() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let names: Vec<String> = (0..64).map(|n| format!("c{n}")).collect();
+        let columns: Map<String, Value> = names
+            .iter()
+            .map(|name| (name.clone(), json!({ "type": "item", "adds_up": "count" })))
+            .collect();
+        let id = "01890a5d-ac96-774b-bcce-b302099a8057";
+        let values: Map<String, Value> =
+            names.iter().map(|name| (name.clone(), json!(id))).collect();
+        db.execute(
+            "INSERT INTO table_rows (table_seq, id, updated_at, batch, refs, body) \
+             VALUES (1, 'r1', '2026-01-01T00:00:00Z', 0, jsonb(?1), jsonb(?1))",
+            [Value::Object(values).to_string()],
+        )
+        .unwrap();
+        let withholding = Withholding {
+            every: false,
+            readable: Some((0..600).map(|n| format!("user.kind-{n}")).collect()),
+        };
+        let tx = db.unchecked_transaction().unwrap();
+        let body = json!({ "group": [{ "by": "values.c0" }, { "by": "values.c63" }] });
+        let answer = super::super::groups::grouped(
+            &tx,
+            Some(1),
+            &columns,
+            &withholding,
+            body.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(answer["row_count"], json!(1));
+        assert_eq!(answer["totals"]["c5"], json!({ "count": 0 }));
+        assert_eq!(answer["groups"][0]["key"], Value::Null);
     }
 }
