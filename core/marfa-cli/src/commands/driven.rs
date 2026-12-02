@@ -639,6 +639,19 @@ impl Document {
         schema
     }
 
+    /// Whether `schema`, or a branch of its `allOf`, declares the property.
+    fn declares(&self, schema: &Value, key: &str) -> bool {
+        let schema = self.resolved(schema);
+        schema
+            .get("properties")
+            .and_then(|properties| properties.get(key))
+            .is_some()
+            || schema
+                .get("allOf")
+                .and_then(Value::as_array)
+                .is_some_and(|branches| branches.iter().any(|branch| self.declares(branch, key)))
+    }
+
     /// What is wrong with `value` against `schema`: a key the schema does not
     /// declare, or a value outside an enum. Where a schema leaves a part of
     /// the value open, as `additionalProperties: {}` does, the part is not read.
@@ -659,7 +672,16 @@ impl Document {
         }
         if let Some(branches) = schema.get("allOf").and_then(Value::as_array) {
             for branch in branches {
-                self.mismatches(branch, value, at, found);
+                let mut own = Vec::new();
+                self.mismatches(branch, value, at, &mut own);
+                // A key that a branch does not declare is declared by another.
+                own.retain(|line| {
+                    let key = line
+                        .strip_prefix(&format!("{at}: `"))
+                        .and_then(|rest| rest.strip_suffix("` is not declared"));
+                    key.is_none_or(|key| !self.declares(schema, key))
+                });
+                found.extend(own);
             }
         }
         if let Some(values) = schema.get("enum").and_then(Value::as_array)
@@ -696,6 +718,45 @@ impl Document {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// What an answer is wrong with, against the response the document
+    /// publishes for the status: a key it does not declare, or a value outside
+    /// an enum. An answer whose status the operation does not publish is wrong.
+    pub(super) fn answered(
+        &self,
+        request: &Received,
+        status: u16,
+        body: &Value,
+    ) -> Result<String, String> {
+        let method = request.method();
+        let path = request
+            .path()
+            .split_once('?')
+            .map_or(request.path(), |(path, _)| path);
+        let (template, operation) = self
+            .operation(method, path)
+            .ok_or_else(|| format!("{method} {path} is no operation the document publishes"))?;
+        let id = operation["operationId"].as_str().unwrap().to_string();
+        let responses = &operation["responses"];
+        let declared = responses
+            .get(status.to_string())
+            .or_else(|| responses.get("default"))
+            .ok_or_else(|| format!("{id}: the document publishes no {status} answer"))?;
+        let mut found = Vec::new();
+        if let Some(schema) = self
+            .resolved(declared)
+            .get("content")
+            .and_then(|content| content.get("application/json"))
+            .and_then(|json| json.get("schema"))
+        {
+            self.mismatches(schema, body, "answer", &mut found);
+        }
+        if found.is_empty() {
+            Ok(format!("{id} ({template}) {status}"))
+        } else {
+            Err(format!("{id} {status}: {}", found.join("; ")))
         }
     }
 
@@ -1010,7 +1071,7 @@ fn every_command_for_a_paged_operation_takes_the_same_paging_options() {
 /// command does not reach them.
 #[test]
 fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
-    use super::transfer::standing::{Stand, TABLE, TABLE_ITEM};
+    use super::transfer::standing::{Answered, Stand, TABLE, TABLE_ITEM};
     use marfa_transfer::stand_in::Row;
 
     let stand = Stand::start();
@@ -1069,6 +1130,64 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
     say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
     std::fs::write(path("books.csv"), "isbn,title,year,tags\n111,Dune,1966,fiction\n222,Emma,1815,fiction\n333,Persuasion,1817,\n").unwrap();
     say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
+    // A new table is made and filled, and again with the answer to its
+    // making lost, which is settled by asking for the table.
+    std::fs::write(path("cellar.csv"), "name,vintage\nAlba,2019\n").unwrap();
+    for lost in [false, true] {
+        if lost {
+            stand.with_server(|server| {
+                let next = server.requests.len() + 1;
+                server
+                    .faults
+                    .insert(next, marfa_transfer::stand_in::Fault::LoseAfter);
+            });
+        }
+        say(&[
+            "rows",
+            "import",
+            "--new-table",
+            if lost { "Second cellar" } else { "Cellar" },
+            &path("cellar.csv"),
+            "--yes",
+        ]);
+    }
+    // A page of items whose outcome is unknown is settled by reading them.
+    std::fs::write(path("more.csv"), "isbn,title,year\n444,Villette,1853\n").unwrap();
+    stand.with_server(|server| {
+        // The import reads the shelf once, then writes the page.
+        let next = server.requests.len() + 2;
+        server
+            .faults
+            .insert(next, marfa_transfer::stand_in::Fault::UnknownWritten);
+    });
+    say(&[&books[..], &[&path("more.csv"), "--yes"]].concat());
+    // Items found again by their ids are read in one question.
+    let held: Vec<String> = stand.with_server(|server| {
+        server
+            .items
+            .values()
+            .filter(|item| item.type_id == "book")
+            .map(|item| item.id.clone())
+            .collect()
+    });
+    assert!(!held.is_empty(), "the book imports made no item");
+    std::fs::write(
+        path("ids.csv"),
+        format!("id,title,year\n{},Dune,1970\n", held[0]),
+    )
+    .unwrap();
+    say(&[
+        "items",
+        "import",
+        "--type",
+        "book",
+        "--as",
+        "shelf",
+        "--match-id",
+        "id",
+        &path("ids.csv"),
+        "--yes",
+    ]);
     say(&[
         "items",
         "export",
@@ -1109,6 +1228,74 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    for needed in [
+        ("POST", "/items"),
+        ("GET", "/items/"),
+        ("POST", "/items/bulk-get"),
+    ] {
+        assert!(
+            asked.iter().any(|request| {
+                let path = request.path().split('?').next().unwrap();
+                request.method() == needed.0
+                    && (path == needed.1 || (needed.1.ends_with('/') && path.starts_with(needed.1)))
+            }),
+            "no import sent {} {}",
+            needed.0,
+            needed.1
+        );
+    }
+
+    // What the stand-in answered is held to the document too, since the
+    // import reads `results[].outcome`, `batch` and `next_cursor` from it.
+    let answers = stand.take_answers();
+    let unlike: Vec<String> = answers
+        .iter()
+        .filter(|answered| !answered.request.path().starts_with("/types/"))
+        .filter_map(|answered| {
+            document
+                .answered(&answered.request, answered.status, &answered.body)
+                .err()
+        })
+        .collect();
+    assert!(unlike.is_empty(), "{}", unlike.join("\n"));
+    let text = serde_json::to_string(&document.0).unwrap();
+    for name in ["outcome", "batch", "next_cursor"] {
+        let carriers: Vec<&Answered> = answers
+            .iter()
+            .filter(|answered| answered.body.to_string().contains(&format!("\"{name}\"")))
+            .collect();
+        assert!(!carriers.is_empty(), "no answer carried `{name}`");
+        let renamed = Document(
+            serde_json::from_str(&text.replace(&format!("\"{name}\""), &format!("\"{name}_x\"")))
+                .unwrap(),
+        );
+        assert!(
+            carriers.iter().any(|answered| renamed
+                .answered(&answered.request, answered.status, &answered.body)
+                .is_err()),
+            "renaming `{name}` in the document did not fail an answer that carries it"
+        );
+    }
+    // `details.write_outcome` is in the document's prose only, since a
+    // refusal's details are open, so the check is that the document says it
+    // and that the stand-in sent it.
+    assert!(text.contains("details.write_outcome"));
+    assert!(
+        answers
+            .iter()
+            .any(|answered| answered.body.to_string().contains("\"write_outcome\"")),
+        "no answer carried `write_outcome`"
+    );
+    // The table whose making was lost was asked for by its id.
+    assert!(
+        answers.iter().any(|answered| {
+            answered.request.method() == "GET"
+                && answered.request.path().starts_with("/items/")
+                && !answered.request.path().contains(TABLE_ITEM)
+                && answered.status == 200
+        }),
+        "no read settled the new table"
+    );
 
     // The witness: each name the import writes is sent, and renaming it in
     // the document fails the request that carries it.

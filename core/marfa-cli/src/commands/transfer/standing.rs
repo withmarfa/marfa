@@ -46,6 +46,7 @@ pub struct Stand {
     pub url: String,
     inner: Arc<Mutex<Inner>>,
     asked: Arc<Mutex<Vec<Received>>>,
+    answered: Arc<Mutex<Vec<Answered>>>,
 }
 
 fn request_of(received: &Received) -> Request {
@@ -70,7 +71,25 @@ fn request_of(received: &Received) -> Request {
     }
 }
 
-fn respond(stream: &mut std::net::TcpStream, status: u16, body: &Value) {
+/// What a request got: the status and the body.
+pub struct Answered {
+    pub request: Received,
+    pub status: u16,
+    pub body: Value,
+}
+
+fn respond(
+    stream: &mut std::net::TcpStream,
+    kept: &Mutex<Vec<Answered>>,
+    request: &Received,
+    status: u16,
+    body: &Value,
+) {
+    kept.lock().unwrap().push(Answered {
+        request: request.clone(),
+        status,
+        body: body.clone(),
+    });
     let text = body.to_string();
     let _ = write!(
         stream,
@@ -104,11 +123,17 @@ impl Stand {
         let asked: Arc<Mutex<Vec<Received>>> = Arc::default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let (served, kept) = (Arc::clone(&inner), Arc::clone(&asked));
+        let answered: Arc<Mutex<Vec<Answered>>> = Arc::default();
+        let (served, kept, replies) = (
+            Arc::clone(&inner),
+            Arc::clone(&asked),
+            Arc::clone(&answered),
+        );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
-                let (inner, asked) = (Arc::clone(&served), Arc::clone(&kept));
+                let (inner, asked, replies) =
+                    (Arc::clone(&served), Arc::clone(&kept), Arc::clone(&replies));
                 std::thread::spawn(move || {
                     let received = read_request(&mut stream);
                     asked.lock().unwrap().push(received.clone());
@@ -116,8 +141,8 @@ impl Stand {
                     let mut inner = inner.lock().unwrap();
                     if let Some(id) = request.path.strip_prefix("/types/") {
                         match definition(id) {
-                            Some(found) => respond(&mut stream, 200, &found),
-                            None => respond(&mut stream, 404, &json!({})),
+                            Some(found) => respond(&mut stream, &replies, &received, 200, &found),
+                            None => respond(&mut stream, &replies, &received, 404, &json!({})),
                         }
                         return;
                     }
@@ -130,17 +155,24 @@ impl Stand {
                     let writes = request.method == Method::Post && path != "/items/bulk-get";
                     if let (true, Some(status)) = (writes, inner.refuse_writes) {
                         let body = json!({ "error": { "code": "forbidden", "message": "No." } });
-                        respond(&mut stream, status, &body);
+                        respond(&mut stream, &replies, &received, status, &body);
                         return;
                     }
                     match inner.server.handle(&request) {
-                        Answer::Reply { status, body, .. } => respond(&mut stream, status, &body),
+                        Answer::Reply { status, body, .. } => {
+                            respond(&mut stream, &replies, &received, status, &body);
+                        }
                         Answer::Lost => {}
                     }
                 });
             }
         });
-        Stand { url, inner, asked }
+        Stand {
+            url,
+            inner,
+            asked,
+            answered,
+        }
     }
 
     /// Every write from now on is refused with `status`.
@@ -154,5 +186,10 @@ impl Stand {
 
     pub fn take(&self) -> Vec<Received> {
         std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+
+    /// What each request got, in the order they were answered.
+    pub fn take_answers(&self) -> Vec<Answered> {
+        std::mem::take(&mut *self.answered.lock().unwrap())
     }
 }
