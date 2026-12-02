@@ -411,29 +411,68 @@ describe("totals by group", () => {
   });
 
   it("counts a missing value and a value of another type in the null group", async () => {
+    const after = { ...spending, contact: { type: "email" } };
     const before = {
       ...spending,
       on: { type: "string" },
       category: { type: "integer" },
+      at: { type: "string" },
+      contact: { type: "string" },
     };
     const type = await registered(before, "forced");
     const item = await itemOf(type);
     await put(item, [
-      { on: "2026-01-05", category: 3, amount: 1 },
-      { on: "2026-02-30", category: 4, amount: 2 },
+      {
+        on: "2026-01-05",
+        category: 3,
+        amount: 1,
+        at: "2026-04-01T10:00:00Z",
+        contact: "ash@example.com",
+      },
+      {
+        on: "2026-02-30",
+        category: 4,
+        amount: 2,
+        at: "2026-04-01T24:00:00Z",
+        contact: "plain text",
+      },
       { on: "soon", amount: 4 },
       { amount: 8 },
     ]);
+    const asText = await grouped(item, {
+      group: [{ by: "values.contact" }, { by: "values.at" }],
+    });
+    expect(keys(asText.groups)).toEqual([
+      "ash@example.com",
+      "plain text",
+      null,
+    ]);
+    expect(keys(asText.groups[1].groups!)).toEqual(["2026-04-01T24:00:00Z"]);
     const forced = await client.replaceType(
       type,
       {
         id: type,
         fields: { title: { type: "string" } },
-        tables: { spend: { columns: spending } },
+        tables: { spend: { columns: after } },
       },
       true,
     );
     expect(forced.status, JSON.stringify(forced.error)).toBe(200);
+    expect(
+      counts(
+        (await grouped(item, { group: [{ by: "values.contact" }] })).groups,
+      ),
+    ).toEqual({ "ash@example.com": 1, null: 3 });
+    for (const bucket of [undefined, "day"]) {
+      const at = bucket ? { by: "values.at", bucket } : { by: "values.at" };
+      expect(
+        counts((await grouped(item, { group: [at] })).groups),
+        bucket,
+      ).toEqual({
+        [bucket ? "2026-04-01" : "2026-04-01T10:00:00.000Z"]: 1,
+        null: 3,
+      });
+    }
     const byDate = await grouped(item, { group: [{ by: "values.on" }] });
     expect(byDate.groups).toEqual([
       expect.objectContaining({ key: "2026-01-05", row_count: 1 }),
@@ -466,7 +505,8 @@ describe("totals by group", () => {
         {"op":"put","values":{"amount":1.0,"units":3.0}},
         {"op":"put","values":{"amount":1.50,"units":2.5}},
         {"op":"put","values":{"amount":2,"units":-0.0}},
-        {"op":"put","values":{"amount":0.30000000000000004}}
+        {"op":"put","values":{"amount":0.30000000000000004}},
+        {"op":"put","values":{"amount":10000000000000000000,"units":9007199254740992}}
       ]}`,
     });
     expect(raw.status, await raw.clone().text()).toBe(200);
@@ -476,7 +516,13 @@ describe("totals by group", () => {
       [1, 2],
       [1.5, 1],
       [2, 1],
+      [1e19, 1],
     ]);
+    expect(
+      (await grouped(item, { group: [{ by: "values.units" }] })).groups.map(
+        (g) => g.key,
+      ),
+    ).toContain(9007199254740992);
     const forced = await client.replaceType(
       type,
       {
@@ -491,7 +537,7 @@ describe("totals by group", () => {
     expect(byUnits.groups.map((g) => [g.key, g.row_count])).toEqual([
       [0, 1],
       [3, 2],
-      [null, 2],
+      [null, 3],
     ]);
   });
 
@@ -553,6 +599,141 @@ describe("totals by group", () => {
     );
     expect(JSON.stringify(nested)).not.toContain(hidden);
     expect(counts(nested.groups[1].groups!)).toEqual({ [shown]: 1, null: 1 });
+  });
+
+  async function plainType(name: string, title: string) {
+    const type = typeId(name);
+    const made = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    return { type, item: await itemOf(type, title) };
+  }
+
+  async function forced(type: string, columns: Record<string, unknown>) {
+    const res = await client.replaceType(
+      type,
+      {
+        id: type,
+        fields: { title: { type: "string" } },
+        tables: { spend: { columns } },
+      },
+      true,
+    );
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+  }
+
+  it("counts a value not written as an item ID in the null group after its column is forced to item", async () => {
+    const hidden = (await plainType("private", "A private letter")).item;
+    const type = await registered(
+      { ...spending, about: { type: "string" } },
+      "to-item",
+    );
+    const item = await itemOf(type);
+    await put(item, [
+      { about: "plain text", amount: 1 },
+      { about: hidden, amount: 2 },
+    ]);
+    const reader = await narrowClient({ [type]: "read" });
+    const by = { group: [{ by: "values.about" }] };
+    for (const key of [client, reader]) {
+      expect(counts((await grouped(item, by, key)).groups)).toEqual({
+        "plain text": 1,
+        [hidden]: 1,
+      });
+    }
+    await forced(type, { ...spending, about: { type: "item" } });
+    for (const key of [client, reader]) {
+      const answer = await grouped(item, by, key);
+      expect(answer.groups).toEqual([
+        expect.objectContaining({
+          key: null,
+          row_count: 2,
+          totals: expect.objectContaining({ amount: { sum: 3 } }),
+        }),
+      ]);
+    }
+    await put(item, [{ about: hidden, amount: 4 }]);
+    expect(counts((await grouped(item, by)).groups)).toEqual({
+      [hidden]: 1,
+      null: 2,
+    });
+    const seen = await grouped(item, by, reader);
+    expect(counts(seen.groups)).toEqual({ null: 3 });
+  });
+
+  it("withholds an item ID left in a column forced from item to string from a key that may not read the item", async () => {
+    const hidden = (await plainType("private", "A private letter")).item;
+    const shared = await plainType("shared", "A shared reading list");
+    const type = await registered(
+      { ...spending, about: { type: "item" } },
+      "to-string",
+    );
+    const item = await itemOf(type);
+    await put(item, [
+      { about: hidden, amount: 1 },
+      { about: shared.item, amount: 2 },
+    ]);
+    await forced(type, { ...spending, about: { type: "string" } });
+    const by = { group: [{ by: "values.about" }] };
+    expect(counts((await grouped(item, by)).groups)).toEqual({
+      [hidden]: 1,
+      [shared.item]: 1,
+    });
+    const reader = await narrowClient({
+      [type]: "read",
+      [shared.type]: "read",
+    });
+    const seen = await grouped(item, by, reader);
+    expect(counts(seen.groups)).toEqual({ [shared.item]: 1, null: 1 });
+    expect(JSON.stringify(seen)).not.toContain(hidden);
+  });
+
+  it("withholds a purged item's ID from a key that may not read every type, and keys it for one that does", async () => {
+    const type = await registered(
+      { ...spending, about: { type: "item" } },
+      "purged",
+    );
+    const item = await itemOf(type);
+    const note = await client.createItem({
+      type: "core.note",
+      properties: { title: "to purge" },
+    } as never);
+    expect(note.status, JSON.stringify(note.error)).toBe(201);
+    const gone = note.data.item.id;
+    await put(item, [{ about: gone, amount: 1 }]);
+    const reader = await narrowClient({ [type]: "read", "core.note": "read" });
+    const by = { group: [{ by: "values.about" }] };
+    expect(keys((await grouped(item, by, reader)).groups)).toEqual([gone]);
+    expect((await client.deleteItem(gone)).status).toBe(200);
+    expect((await client.purgeItem(gone)).status).toBe(200);
+    expect(keys((await grouped(item, by)).groups)).toEqual([gone]);
+    const seen = await grouped(item, by, reader);
+    expect(counts(seen.groups)).toEqual({ null: 1 });
+    expect(JSON.stringify(seen)).not.toContain(gone);
+  });
+
+  it("keys a calendar date in a datetime column by its own date, with or without a bucket", async () => {
+    const { item } = await budget();
+    await put(item, [
+      { category: "a date alone", at: "2026-03-01" },
+      { category: "an instant", at: "2026-03-01T02:00:00Z" },
+    ]);
+    const zone = { time_zone: "America/New_York" };
+    const days = await grouped(item, {
+      group: [{ by: "values.at", bucket: "day" }],
+      ...zone,
+    });
+    expect(counts(days.groups)).toEqual({ "2026-02-28": 1, "2026-03-01": 1 });
+    const alone = await grouped(item, {
+      group: [{ by: "values.at" }, { by: "values.category" }],
+      ...zone,
+    });
+    expect(alone.groups.map((g) => [g.key, keys(g.groups!)])).toEqual([
+      ["2026-03-01", ["a date alone"]],
+      ["2026-03-01T02:00:00.000Z", ["an instant"]],
+    ]);
   });
 
   it("refuses what the groups door does not take, naming it", async () => {

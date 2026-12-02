@@ -69,6 +69,16 @@ fn instant_ms() -> String {
     )
 }
 
+/// Whether the text `v` has a time the `datetime` rule takes, where [`order_value_key_sql`] has read a datetime: SQLite also reads an hour of 24 and a second of 60.
+pub fn datetime_time_sql(v: &str) -> String {
+    let t = format!("substr({v}, 12, length({v}) - CASE WHEN {v} GLOB '*Z' THEN 12 ELSE 17 END)");
+    format!(
+        "(length({v}) = 10 OR ({t} GLOB '[01][0-9]:*' OR {t} GLOB '2[0-3]:*') \
+         AND ({t} GLOB '??:[0-5][0-9]' OR {t} GLOB '??:[0-5][0-9]:[0-5][0-9]' \
+         OR {t} GLOB '??:[0-5][0-9]:[0-5][0-9].[0-9]*' AND substr({t}, 10) NOT GLOB '*[^0-9]*'))"
+    )
+}
+
 /// The last instant SQLite writes as a date, 9999-12-31T23:59:59.999Z, in milliseconds since the epoch.
 const LAST_MS: i64 = 253_402_300_799_999;
 

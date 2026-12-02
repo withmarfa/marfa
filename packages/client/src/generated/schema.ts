@@ -8824,7 +8824,7 @@ export interface components {
         };
         /** @description The rows that share one key, and their totals. */
         RowGroup: {
-            /** @description The value the rows share: the column's value, a `datetime` as its instant in UTC, or the first date of a `bucket` as `YYYY-MM-DD`. `null` is the group of rows with no value of the column's type and of item IDs you can't read. */
+            /** @description The value the rows share: the column's value, a `datetime` as its UTC instant or its date alone, or a `bucket`'s first date (`YYYY-MM-DD`). `null` groups rows with no value of the column's type and item IDs you can't read or weren't written as IDs. */
             key: string | number | boolean | null;
             /** @description How many rows the group holds. */
             row_count: number;

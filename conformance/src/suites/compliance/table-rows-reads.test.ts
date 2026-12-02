@@ -597,6 +597,66 @@ describe("reading rows", () => {
     expect(bounded.data.totals.amount).toEqual({ sum: 4 });
   });
 
+  it("totals no value a forced change left that the column's type refuses", async () => {
+    counter += 1;
+    const type = `user.rows-reads-refused-${counter}-${ctx.runId}`;
+    const made = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+      tables: {
+        spend: {
+          columns: {
+            units: { type: "number" },
+            top: { type: "number" },
+            at: { type: "string" },
+          },
+        },
+      },
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const created = await client.createItem({
+      type,
+      properties: { title: "Refused" },
+    } as never);
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    const item = created.data.item.id;
+    trackItem(ctx, item);
+    await put(item, [
+      { units: 2.5, top: 9007199254740992, at: "2026-04-01T24:00:00Z" },
+      { units: 3, top: 4, at: "2026-04-02T10:00:00Z" },
+    ]);
+    const witness = await client.rowTotals(item, "spend");
+    expect(witness.status, JSON.stringify(witness.error)).toBe(200);
+    const forced = await client.replaceType(
+      type,
+      {
+        id: type,
+        fields: { title: { type: "string" } },
+        tables: {
+          spend: {
+            columns: {
+              units: { type: "integer", adds_up: "sum" },
+              top: { type: "integer", adds_up: "max" },
+              at: { type: "datetime", adds_up: "min" },
+            },
+          },
+        },
+      },
+      true,
+    );
+    expect(forced.status, JSON.stringify(forced.error)).toBe(200);
+    const totals = await client.rowTotals(item, "spend");
+    expect(totals.status, JSON.stringify(totals.error)).toBe(200);
+    expect(totals.data).toEqual({
+      row_count: 2,
+      totals: {
+        units: { sum: 3 },
+        top: { max: 4 },
+        at: { min: "2026-04-02T10:00:00.000Z" },
+      },
+    });
+  });
+
   it("totals nothing as zero or null", async () => {
     const { item } = await spendingItem();
     const none = await client.rowTotals(item, "spend");

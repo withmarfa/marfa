@@ -116,7 +116,10 @@ fn key_sql(withholding: &Withholding, grouping: &Grouping, level: usize) -> Sql 
         grouping,
         |sql| sql.append(&withholding.held(column)),
         |sql| sql.append(&withholding.kind(column)),
-        |sql| sql.append(&withholding.typed(column, &grouping.kind)),
+        |sql| match grouping.kind.as_str() {
+            marfa_rules::schema::ITEM_KIND => sql.append(&withholding.recorded(column)),
+            kind => sql.append(&withholding.typed(column, kind)),
+        },
         |sql| sql.push("r.g0"),
     );
     out
@@ -157,7 +160,7 @@ pub(super) fn grouped(
     let mut count = Sql::new("SELECT COUNT(*) FROM (SELECT 1");
     count.append(&selected);
     count.push(&format!(" LIMIT {})", MAX_ROWS + 1));
-    if let Some(Bound::Integer(rows)) = store::single(tx, &count)?.first()
+    if let Some(Bound::Integer(rows)) = store::single(tx, &withholding.query(count)?)?.first()
         && *rows > MAX_ROWS
     {
         return Err(refusal(row_groups::too_many_rows()));
@@ -166,6 +169,7 @@ pub(super) fn grouped(
     let adding = sql::adding(columns);
     let mut whole = totals_sql("SELECT ", withholding, &adding);
     whole.append(&selected);
+    let whole = withholding.query(whole)?;
     let (row_count, totals) = totals_of(&mut store::single(tx, &whole)?.into_iter(), &adding);
 
     let groupings = asked.groupings;
@@ -187,7 +191,7 @@ pub(super) fn grouped(
             sql.push(" AS g0, r.body AS body, r.refs AS refs");
             sql.append(&selected);
             sql.push(" LIMIT -1) r GROUP BY g");
-            serving.counted(&sql, &adding)?
+            serving.counted(&withholding.query(sql)?, &adding)?
         }
     };
     let mut sql = Sql::new("SELECT ");
@@ -195,7 +199,7 @@ pub(super) fn grouped(
     sql.append(&totals_sql(" AS g, ", withholding, &adding));
     sql.append(&selected);
     sql.push(" GROUP BY g");
-    let outer = serving.counted(&sql, &adding)?;
+    let outer = serving.counted(&withholding.query(sql)?, &adding)?;
     drop(serving);
     let keys = keys
         .lock()

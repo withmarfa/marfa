@@ -369,6 +369,14 @@ pub fn row_values(
     refuse(Code::ValidationError, faults)
 }
 
+/// Whether a write would take `value` for a column of type `kind`, judging its type alone and not the column's bounds, choices or length.
+pub fn of_kind(kind: &str, value: &Value) -> bool {
+    if kind == crate::schema::ITEM_KIND {
+        return value.as_str().is_some_and(is_id);
+    }
+    matches!(field(kind, &Value::Null, value), Ok(None))
+}
+
 fn field(kind: &str, definition: &Value, value: &Value) -> Result<Option<Problem>, RuleError> {
     let expected = |kind| {
         Some(Problem::new(

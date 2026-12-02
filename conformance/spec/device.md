@@ -6998,7 +6998,7 @@ When a device answers totals by group of a table, a device MUST carry `held`, `t
 
 ### `device/table-groups-rules`
 
-When a device answers totals by group from the copy, a device MUST answer the `row_count`, `totals` and `groups` that `tables/groups-whole`, `tables/groups-totals`, `tables/groups-nested`, `tables/groups-order`, `tables/groups-equal-numbers`, `tables/groups-null`, `tables/groups-bucket`, `tables/groups-zone`, `tables/groups-own-date` and `tables/groups-instant` say, beside `held`.
+When a device answers totals by group from the copy, a device MUST answer the `row_count`, `totals` and `groups` that `tables/groups-whole`, `tables/groups-totals`, `tables/groups-nested`, `tables/groups-order`, `tables/groups-equal-numbers`, `tables/groups-null`, `tables/groups-withheld`, `tables/groups-withheld-key`, `tables/groups-bucket`, `tables/groups-zone`, `tables/groups-own-date`, `tables/groups-instant` and `tables/groups-datetime-date` say, beside `held`.
 
 **Reason:** an app groups a table one way, whether the device holds it or not.
 

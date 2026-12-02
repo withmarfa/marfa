@@ -189,31 +189,47 @@ fn whole(real: f64) -> Option<i64> {
     (real.fract() == 0.0 && real.abs() < WHOLE_BOUND).then_some(real as i64)
 }
 
-fn number_text(json_type: Option<&str>, raw: Held<'_>, integer: bool) -> Option<String> {
-    match (json_type?, raw) {
-        ("integer", Held::Integer(value)) => Some(value.to_string()),
-        ("real", Held::Real(value)) => match whole(value) {
-            Some(value) => Some(value.to_string()),
-            None if integer => None,
-            None => Some(crate::number::text(value)),
-        },
-        _ => None,
+fn number_text(value: &Value) -> Option<String> {
+    if let Some(value) = value.as_i64() {
+        return Some(value.to_string());
     }
+    let value = value.as_f64()?;
+    Some(match whole(value) {
+        Some(value) => value.to_string(),
+        None => crate::number::text(value),
+    })
 }
 
 fn quoted(text: &str) -> String {
     Value::String(text.to_string()).to_string()
 }
 
+/// The value as `json_type` and `json_extract` read it; a whole number past 64 bits reads as a real.
+fn value_of(json_type: &str, raw: Held<'_>) -> Option<Value> {
+    Some(match (json_type, raw) {
+        ("text", Held::Text(text)) => Value::String(text.to_string()),
+        ("integer", Held::Integer(value)) => Value::from(value),
+        ("integer" | "real", Held::Real(value)) => {
+            Value::Number(serde_json::Number::from_f64(value)?)
+        }
+        ("true", _) => Value::Bool(true),
+        ("false", _) => Value::Bool(false),
+        _ => return None,
+    })
+}
+
 impl Grouping {
-    /// Only a `date` or `datetime` column's key reads the value as its sort key.
+    /// A `date` or `datetime` column's key reads the value's sort key, and an `item` column's the id the row records.
     pub fn reads_typed(&self) -> bool {
-        matches!(self.kind.as_str(), "date" | "datetime")
+        matches!(
+            self.kind.as_str(),
+            "date" | "datetime" | crate::schema::ITEM_KIND
+        )
     }
 
     /// The key a row is counted under, as JSON text, or `None` for the null group.
     ///
-    /// `json_type` and `raw` are the value as `json_type` and `json_extract` read it, and `typed` is its sort key (`order_value_key_sql`): a date as itself and a datetime as UTC milliseconds.
+    /// `json_type` and `raw` are the value as `json_type` and `json_extract` read it. `typed` is a date's or datetime's sort key (`order_value_key_sql`), a date as itself and a datetime as UTC milliseconds, and for an `item` column the id the row records as written to a column of type `item`.
     pub fn key(
         &self,
         zone: &Zone,
@@ -221,14 +237,13 @@ impl Grouping {
         raw: Held<'_>,
         typed: Held<'_>,
     ) -> Option<String> {
+        let value = value_of(json_type?, raw)?;
+        if !crate::validation::of_kind(&self.kind, &value) {
+            return None;
+        }
         match self.kind.as_str() {
-            "integer" => number_text(json_type, raw, true),
-            "number" => number_text(json_type, raw, false),
-            "boolean" => match json_type? {
-                "true" => Some("true".into()),
-                "false" => Some("false".into()),
-                _ => None,
-            },
+            "integer" | "number" => number_text(&value),
+            "boolean" => Some(value.to_string()),
             "date" => {
                 let Held::Text(date) = typed else {
                     return None;
@@ -242,22 +257,28 @@ impl Grouping {
                 let Held::Integer(ms) = typed else {
                     return None;
                 };
-                let Some(bucket) = self.bucket else {
-                    return Some(quoted(&time::written(ms)));
+                let own_date = match raw {
+                    Held::Text(text) if text.len() == 10 => Some(text),
+                    _ => None,
                 };
-                let date = match raw {
-                    Held::Text(text) if text.len() == 10 => text.to_string(),
-                    _ => {
-                        let (year, month, day) = civil_from_days(zone.day_of(ms));
-                        format!("{}-{month:02}-{day:02}", time::year_text(year))
+                match (self.bucket, own_date) {
+                    (None, Some(date)) => Some(quoted(date)),
+                    (None, None) => Some(quoted(&time::written(ms))),
+                    (Some(bucket), Some(date)) => {
+                        bucket_start(date, bucket, zone).map(|start| quoted(&start))
                     }
-                };
-                bucket_start(&date, bucket, zone).map(|start| quoted(&start))
+                    (Some(bucket), None) => {
+                        let (year, month, day) = civil_from_days(zone.day_of(ms));
+                        let date = format!("{}-{month:02}-{day:02}", time::year_text(year));
+                        bucket_start(&date, bucket, zone).map(|start| quoted(&start))
+                    }
+                }
             }
-            _ => match (json_type?, raw) {
-                ("text", Held::Text(text)) => Some(quoted(text)),
+            crate::schema::ITEM_KIND => match (raw, typed) {
+                (Held::Text(id), Held::Text(recorded)) if id == recorded => Some(quoted(id)),
                 _ => None,
             },
+            _ => value.as_str().map(quoted),
         }
     }
 }
@@ -632,6 +653,67 @@ mod tests {
                 Held::Null
             ),
             None
+        );
+    }
+
+    #[test]
+    fn a_key_is_only_a_value_the_column_takes_and_an_item_id_only_as_recorded() {
+        let utc = Zone::UTC;
+        let key = |by: &str, kind: &str, raw: Held<'_>, typed: Held<'_>| {
+            one(by, None).key(&utc, Some(kind), raw, typed)
+        };
+        assert_eq!(
+            key("values.amount", "integer", Held::Real(1e19), Held::Null).as_deref(),
+            Some("10000000000000000000")
+        );
+        assert_eq!(
+            key(
+                "values.count",
+                "integer",
+                Held::Integer(9_007_199_254_740_992),
+                Held::Null
+            ),
+            None
+        );
+        assert_eq!(
+            key(
+                "values.count",
+                "integer",
+                Held::Integer(9_007_199_254_740_991),
+                Held::Null
+            )
+            .as_deref(),
+            Some("9007199254740991")
+        );
+        let late = "2026-04-01T24:00:00Z";
+        assert_eq!(
+            key("values.at", "text", Held::Text(late), Held::Integer(0)),
+            None
+        );
+        let id = "01890a5d-ac96-774b-bcce-b302099a8057";
+        assert_eq!(
+            key("values.who", "text", Held::Text(id), Held::Text(id)),
+            Some(quoted(id))
+        );
+        assert_eq!(key("values.who", "text", Held::Text(id), Held::Null), None);
+        assert_eq!(
+            key(
+                "values.who",
+                "text",
+                Held::Text("plain text"),
+                Held::Text("plain text")
+            ),
+            None
+        );
+        assert_eq!(
+            key(
+                "values.at",
+                "text",
+                Held::Text("2026-03-01"),
+                Held::Integer(time::epoch_ms("2026-03-01").unwrap())
+            )
+            .as_deref(),
+            Some("\"2026-03-01\"")
         );
     }
 
