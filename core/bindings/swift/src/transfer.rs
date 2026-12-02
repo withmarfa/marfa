@@ -320,7 +320,7 @@ pub enum TransferAnswer {
         /// The seconds of the `Retry-After` header.
         retry_after_seconds: Option<u64>,
     },
-    /// No answer came after the request was sent: a dropped connection or a timeout. The write may or may not have happened, and the machine reads Marfa to find out. A failure before the request left is not this: stop the import with `interrupt`.
+    /// No answer came once the request may have left: a dropped connection, a timeout or a cancel while it was in flight. The write may or may not have happened, and the machine reads Marfa to find out. A failure before the request left is not this: stop the import with `interrupt`.
     Lost,
 }
 
@@ -649,7 +649,7 @@ guarded! {
             step_of(self.machine()?.confirm())
         }
 
-        /// Ends the import when the app will send nothing more, such as a cancel or a failure before a request left. What was sent and answered stands, and a request still waiting for its answer stays unsettled.
+        /// Ends the import when the app will send nothing more, such as a cancel between requests or a failure before a request left. What was answered stands, and the request last returned counts as never sent: to stop while one is waiting for its answer, `feed` it `Lost` first, so a write shows as unsettled and not as not attempted.
         pub fn interrupt(&self, message: String) -> Result<TransferReport, MarfaError> {
             Ok(self.machine()?.interrupt(message).into())
         }
