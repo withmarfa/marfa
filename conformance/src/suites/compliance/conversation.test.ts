@@ -490,4 +490,56 @@ describe("pictures and files", () => {
       (await client.getRow(made.id, "messages", id)).data.values.attachment,
     ).toBe(photo);
   });
+  it("takes a message whose text is longer than a row holds when its full text is a file the message names and its text holds the start", async () => {
+    const made = await conversation("Long text");
+    const full = "A long message, kept whole in a file. ".repeat(2500);
+    expect(full.length).toBeGreaterThan(65_536);
+    const body = await client.uploadBlob(
+      new TextEncoder().encode(full),
+      "text/plain",
+    );
+    expect(body.status, JSON.stringify(body.error)).toBe(201);
+    const file = await client.createItem({
+      type: "core.file",
+      source: ctx.source,
+      properties: { blob_ref: body.data.hash, mime_type: "text/plain" },
+    } as never);
+    expect(file.status, JSON.stringify(file.error)).toBe(201);
+    trackItem(ctx, file.data.item.id);
+
+    const sentAt = new Date().toISOString();
+    const values = (text: string) => ({
+      author: "alice",
+      text,
+      sent_at: sentAt,
+      attachment: file.data.item.id,
+    });
+    const room = 65_536 - JSON.stringify(values("")).length;
+    const refused = await client.writeRows(made.id, "messages", {
+      operations: [{ op: "put", values: values(full) }],
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("validation_error");
+    expect(refused.error?.error.details).toMatchObject({
+      errors: [{ path: "operations.0.values" }],
+    });
+    expect(refused.error?.error.message).toContain("file item");
+
+    const over = await client.writeRows(made.id, "messages", {
+      operations: [{ op: "put", values: values(full.slice(0, room + 1)) }],
+    });
+    expect(over.status, "one character more than fits").toBe(400);
+    const taken = await client.writeRows(made.id, "messages", {
+      operations: [{ op: "put", values: values(full.slice(0, room)) }],
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+
+    const row = (
+      await client.getRow(made.id, "messages", taken.data.results[0]!.id)
+    ).data;
+    expect(row.values.text).toBe(full.slice(0, room));
+    expect(row.values.attachment).toBe(file.data.item.id);
+    const kept = await client.downloadBlob(body.data.hash);
+    expect(new TextDecoder().decode(kept.data)).toBe(full);
+  });
 });

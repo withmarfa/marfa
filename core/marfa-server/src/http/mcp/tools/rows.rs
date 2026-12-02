@@ -12,6 +12,7 @@ use crate::app::tables::{self, Page};
 use crate::http::mcp::results::{
     ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length,
 };
+use marfa_rules::rows::MAX_CHOSEN_COLUMNS;
 
 pub const READ_NAME: &str = "marfa_read_rows";
 pub const WRITE_NAME: &str = "marfa_write_rows";
@@ -47,6 +48,9 @@ pub fn read_definition() -> Definition {
                 "sort": { "type": "string", "minLength": 1,
                     "description": "`id`, `updated_at` or `values.<column>`. The table's own order when left out, or `id` for a table that names none." },
                 "direction": { "type": "string", "enum": ["asc", "desc"] },
+                "columns": { "type": "array", "minItems": 1, "maxItems": MAX_CHOSEN_COLUMNS,
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": "Return only these columns of each row, such as [\"memo\", \"amount\"]. Every column when left out. id and updated_at always come." },
                 "totals": { "type": "boolean",
                     "description": "Also return row_count and each adding column's total over the rows the filter selects." },
                 "group": { "type": "array", "minItems": 1, "maxItems": 2,
@@ -169,6 +173,7 @@ struct Asked {
     filter: Option<String>,
     sort: Option<String>,
     descending: bool,
+    columns: Option<Vec<String>>,
 }
 
 impl Asked {
@@ -179,6 +184,7 @@ impl Asked {
             filter: self.filter.clone(),
             sort: self.sort.clone(),
             descending: self.descending,
+            columns: self.columns.clone(),
         }
     }
 }
@@ -298,6 +304,18 @@ fn cut_row(asked: &Asked, row: &Value, next: Option<&str>, totals: Option<&Value
     }
 }
 
+fn columns(arguments: &Map<String, Value>) -> Option<Vec<String>> {
+    match arguments.get("columns") {
+        Some(Value::Array(named)) => Some(
+            named
+                .iter()
+                .map(|name| name.as_str().unwrap_or_default().to_owned())
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 pub async fn read(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
     let item = text(&arguments, "id").unwrap_or_default();
     item_id(&item)?;
@@ -315,6 +333,7 @@ pub async fn read(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
         filter: text(&arguments, "filter"),
         sort: text(&arguments, "sort"),
         descending: text(&arguments, "direction").as_deref() == Some("desc"),
+        columns: columns(&arguments),
     };
     let limit = arguments
         .get("limit")
@@ -469,7 +488,7 @@ async fn part(
     table: String,
     arguments: &Map<String, Value>,
 ) -> Outcome {
-    const LISTING: [&str; 8] = [
+    const LISTING: [&str; 9] = [
         "limit",
         "cursor",
         "filter",
@@ -478,6 +497,7 @@ async fn part(
         "totals",
         "group",
         "time_zone",
+        "columns",
     ];
     let (Some(row), Some(column)) = (text(arguments, "row"), text(arguments, "column")) else {
         return Err(Stop::invalid(
@@ -490,7 +510,7 @@ async fn part(
         )));
     }
     item_id(&row)?;
-    let read = parsed(&tables::get(app, caller, item, table, row.clone()).await?)?;
+    let read = parsed(&tables::get(app, caller, item, table, row.clone(), None).await?)?;
     let whole = match read.get("values").and_then(|values| values.get(&column)) {
         Some(Value::String(whole)) => whole.clone(),
         Some(other) => serde_json::to_string(other).unwrap_or_default(),
@@ -536,6 +556,7 @@ mod tests {
             filter: None,
             sort: None,
             descending: false,
+            columns: None,
         }
     }
 

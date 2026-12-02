@@ -18268,6 +18268,8 @@ export interface operations {
                 sort?: string;
                 /** @description The order of the sort: `asc` or `desc`. */
                 direction?: "asc" | "desc";
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way. */
+                columns?: string;
             };
             header?: {
                 /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
@@ -18312,7 +18314,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range, `filter` or `sort` names a column the table doesn't declare, or `cursor` came from another listing.
+             *     - `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty, holds an empty entry or holds more than 64 entries, or `cursor` came from another listing.
              */
             400: {
                 headers: {
@@ -18706,7 +18708,10 @@ export interface operations {
     };
     getTableRow: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back. */
+                columns?: string;
+            };
             header?: never;
             path: {
                 /** @description The ID of the item. */
@@ -18743,7 +18748,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range.
+             *     - `validation_error`: a query parameter is unknown or out of range, or `columns` is empty, holds an empty entry, holds more than 64 entries or names a column the table doesn't declare.
              */
             400: {
                 headers: {
@@ -49111,9 +49116,9 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: a file the backup names was purged or dropped while it was read, or the name is taken.
+             * @description - `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.
              *     - `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.
-             *     - `housekeeping_job_running`: a backup is running. Try again once it ends.
+             *     - `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.
              *     - `no_backup_destination`: the instance has nowhere to put backups.
              */
             409: {
@@ -49271,7 +49276,7 @@ export interface operations {
             };
             /**
              * @description - `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.
-             *     - `housekeeping_job_running`: a backup is running. Try again once it ends.
+             *     - `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.
              *     - `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.
              */
             409: {

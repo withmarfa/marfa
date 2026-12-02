@@ -24,6 +24,10 @@ pub enum RowsCommand {
         table: String,
         /// The row id.
         row: String,
+        /// Only these columns, as a comma-separated list such as
+        /// `amount,memo`. The row's `id` and `updated_at` always come back.
+        #[arg(long)]
+        columns: Option<String>,
     },
     /// Apply a batch of `put`, `patch` and `delete` operations to a table,
     /// all of them or none. The batch is a JSON object holding `operations`,
@@ -150,8 +154,18 @@ pub struct ListArgs {
     /// `asc` or `desc`; the server's default is `asc`.
     #[arg(long)]
     pub direction: Option<SortDirection>,
+    /// Only these columns of each row, as a comma-separated list such as
+    /// `amount,memo`. A row's `id` and `updated_at` always come back, and
+    /// `--filter` and `--sort` may still name any column.
+    #[arg(long)]
+    pub columns: Option<String>,
     #[command(flatten)]
     pub page: PageArgs,
+}
+
+/// A `--columns` list as the server splits it: every comma ends an entry.
+pub fn named_columns(columns: Option<&str>) -> Option<Vec<String>> {
+    columns.map(|columns| columns.split(',').map(str::to_owned).collect())
 }
 
 #[derive(Debug, Args)]
@@ -210,12 +224,14 @@ pub fn list_request(args: &ListArgs) -> Request {
         .query_opt("filter", args.filter.clone())
         .query_opt("sort", args.sort.clone())
         .query_opt("direction", args.direction.map(SortDirection::as_str))
+        .query_opt("columns", args.columns.clone())
         .query_opt("limit", args.page.limit.map(|limit| limit.to_string()))
         .query_opt("cursor", args.page.cursor.clone())
 }
 
-pub fn get_request(item: &str, table: &str, row: &str) -> Request {
+pub fn get_request(item: &str, table: &str, row: &str, columns: Option<&str>) -> Request {
     Request::get(&["items", item, "tables", table, "rows", row])
+        .query_opt("columns", columns.map(str::to_owned))
 }
 
 pub fn write_request(item: &str, table: &str, batch: Value) -> Result<Request, CliError> {
@@ -336,7 +352,12 @@ pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), C
     let one_row = matches!(command, RowsCommand::Put { .. } | RowsCommand::Patch { .. });
     let request = match &command {
         RowsCommand::List(args) => list_request(args),
-        RowsCommand::Get { item, table, row } => get_request(item, table, row),
+        RowsCommand::Get {
+            item,
+            table,
+            row,
+            columns,
+        } => get_request(item, table, row, columns.as_deref()),
         RowsCommand::Write {
             item,
             table,

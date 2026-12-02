@@ -1116,3 +1116,138 @@ async fn a_replication_run_whose_follow_fails_ends_failed_and_the_next_records_t
     assert_eq!(instance.in_use(), locator("b"));
     assert!(instance.app.blobs.settled());
 }
+
+/// How many manifests `folder` holds of `instance`.
+fn manifests_in(folder: &Path, instance: &Instance) -> usize {
+    fs::read_dir(folder.join("backups").join(&instance.app.instance_id)).map_or(0, Iterator::count)
+}
+
+/// A backup to `folder`, held with a part half stored there.
+async fn held_in_a_backup(
+    instance: &Arc<Instance>,
+    folder: &Path,
+) -> tokio::task::JoinHandle<Reply> {
+    instance.name(json!({ "backup_path": folder })).await;
+    instance.settle().await;
+    // The witness that the folder is the server's before the backup begins.
+    assert!(lock_blobs(&instance.area(folder)).is_err());
+    instance.app.faults.set("hold:backup:put", None).unwrap();
+    let taking = tokio::spawn({
+        let instance = instance.clone();
+        async move { instance.send(Method::POST, "/backups", None).await }
+    });
+    instance.reached("hold:backup:put").await;
+    taking
+}
+
+async fn released(instance: &Instance, taking: tokio::task::JoinHandle<Reply>) -> Reply {
+    instance.app.faults.clear(Some("hold:backup:put"));
+    taking.await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_keeps_its_folders_lock_until_it_ends_when_the_destination_is_removed() {
+    let parent = TempDir::new().unwrap();
+    let folder = folder_in(&parent, "backups");
+    let instance = Instance::start().await;
+    let taking = held_in_a_backup(&instance, &folder).await;
+
+    instance.name(json!({ "backup_path": "" })).await;
+    instance.settle().await;
+    assert_eq!(instance.in_use(), "disk");
+    assert!(
+        lock_blobs(&instance.area(&folder)).is_err(),
+        "another server could take the folder while a backup writes in it"
+    );
+
+    let taken = released(&instance, taking).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    assert_eq!(taken.body["outcome"], "put", "{}", taken.body);
+    assert_eq!(manifests_in(&folder, &instance), 1);
+    assert!(lock_blobs(&instance.area(&folder)).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_named_again_while_a_backup_writes_in_it_is_taken_again() {
+    let parent = TempDir::new().unwrap();
+    let folder = folder_in(&parent, "backups");
+    let instance = Instance::start().await;
+    let taking = held_in_a_backup(&instance, &folder).await;
+
+    instance.name(json!({ "backup_path": "" })).await;
+    instance.settle().await;
+    instance.name(json!({ "backup_path": folder })).await;
+    instance.settle().await;
+    assert_eq!(instance.app.blobs.trouble(), None);
+    assert_eq!(
+        instance.in_use(),
+        instance.area(&folder).display().to_string()
+    );
+    assert!(lock_blobs(&instance.area(&folder)).is_err());
+
+    let taken = released(&instance, taking).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    assert!(
+        lock_blobs(&instance.area(&folder)).is_err(),
+        "the store in use holds the folder's lock once the backup ends"
+    );
+    let next = instance.send(Method::POST, "/backups", None).await;
+    assert_eq!(next.status, StatusCode::OK, "{}", next.body);
+    assert_eq!(next.body["outcome"], "put", "{}", next.body);
+    instance.name(json!({ "backup_path": "" })).await;
+    instance.settle().await;
+    assert!(lock_blobs(&instance.area(&folder)).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_keeps_its_folders_lock_when_the_destination_moves_to_another_folder() {
+    let parent = TempDir::new().unwrap();
+    let (first, second) = (folder_in(&parent, "first"), folder_in(&parent, "second"));
+    let instance = Instance::start().await;
+    let taking = held_in_a_backup(&instance, &first).await;
+
+    instance.name(json!({ "backup_path": second })).await;
+    instance.settle().await;
+    assert!(lock_blobs(&instance.area(&first)).is_err());
+    assert!(lock_blobs(&instance.area(&second)).is_err());
+
+    let taken = released(&instance, taking).await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    assert_eq!(manifests_in(&first, &instance), 1);
+    assert!(lock_blobs(&instance.area(&first)).is_ok());
+    assert!(lock_blobs(&instance.area(&second)).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_that_fails_after_the_destination_is_removed_lets_its_folder_go() {
+    let parent = TempDir::new().unwrap();
+    let folder = folder_in(&parent, "backups");
+    let instance = Instance::start().await;
+    instance.name(json!({ "backup_path": folder })).await;
+    instance.settle().await;
+    instance.app.faults.set("hold:backup:read", None).unwrap();
+    instance
+        .app
+        .faults
+        .set("fail:backup-folder-write", None)
+        .unwrap();
+    let taking = tokio::spawn({
+        let instance = instance.clone();
+        async move { instance.send(Method::POST, "/backups", None).await }
+    });
+    instance.reached("hold:backup:read").await;
+    instance.name(json!({ "backup_path": "" })).await;
+    instance.settle().await;
+    assert!(lock_blobs(&instance.area(&folder)).is_err());
+
+    instance.app.faults.clear(Some("hold:backup:read"));
+    let failed = taking.await.unwrap();
+    assert_eq!(
+        failed.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        failed.body
+    );
+    assert_eq!(instance.fired("fail:backup-folder-write"), 1);
+    assert!(lock_blobs(&instance.area(&folder)).is_ok());
+}

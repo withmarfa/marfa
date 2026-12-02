@@ -16,7 +16,7 @@ use crate::app::tables::{self, Page};
 
 const BATCH_FIELDS: [&str; 1] = ["operations"];
 const GROUP_FIELDS: [&str; 3] = ["group", "filter", "time_zone"];
-const PAGE_KEYS: [&str; 5] = ["limit", "cursor", "filter", "sort", "direction"];
+const PAGE_KEYS: [&str; 6] = ["limit", "cursor", "filter", "sort", "direction", "columns"];
 
 pub async fn list(
     State(app): State<Arc<App>>,
@@ -59,6 +59,10 @@ fn one(uri: &Uri, name: &str) -> Result<Option<String>> {
         .map(|(_, value)| value))
 }
 
+fn columns_of(uri: &Uri) -> Result<Option<Vec<String>>> {
+    Ok(one(uri, "columns")?.map(|named| named.split(',').map(str::to_owned).collect()))
+}
+
 fn page_of(uri: &Uri) -> Result<Page> {
     query::only(uri, &PAGE_KEYS)?;
     let limit = one(uri, "limit")?
@@ -79,6 +83,7 @@ fn page_of(uri: &Uri) -> Result<Page> {
         filter: one(uri, "filter")?,
         sort: one(uri, "sort")?,
         descending,
+        columns: columns_of(uri)?,
     })
 }
 
@@ -102,9 +107,9 @@ pub async fn row(
     uri: Uri,
 ) -> Answer {
     caller.require_reach()?;
-    query::only(&uri, &[])?;
+    query::only(&uri, &["columns"])?;
     check_item_id(&id)?;
-    let answer = tables::get(&app, &caller, id, table, row).await?;
+    let answer = tables::get(&app, &caller, id, table, row, columns_of(&uri)?).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

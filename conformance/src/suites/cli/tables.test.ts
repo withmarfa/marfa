@@ -554,4 +554,62 @@ describe("tables and rows from the terminal", () => {
     expect(reused.envelope.error.server?.code).toBe("idempotency_key_reused");
     expect(await logged()).toBe(before);
   });
+  it("reads only the columns named with --columns, for a page and for a row, and refuses a column the table does not declare", async () => {
+    const made = await c.cli.json<Batch>([
+      "rows",
+      "put",
+      item,
+      "lines",
+      "--values",
+      JSON.stringify({ amount: 7, memo: "Bread", kind: "food" }),
+    ]);
+    const row = made.results[0]!.id;
+    const page = await c.cli.json<{ data: Row[] }>([
+      "rows",
+      "list",
+      item,
+      "lines",
+      "--columns",
+      "memo,amount",
+    ]);
+    const shown = page.data.find((r) => r.id === row);
+    expect(shown?.values).toEqual({ amount: 7, memo: "Bread" });
+    const narrowed = await c.cli.json<{ data: Row[] }>([
+      "rows",
+      "list",
+      item,
+      "lines",
+      "--columns",
+      "memo",
+    ]);
+    expect(narrowed.data.find((r) => r.id === row)?.values).toEqual({
+      memo: "Bread",
+    });
+    for (const r of narrowed.data) {
+      expect(Object.keys(r).sort()).toEqual(["id", "updated_at", "values"]);
+    }
+    const one = await c.cli.json<Row>([
+      "rows",
+      "get",
+      item,
+      "lines",
+      row,
+      "--columns",
+      "kind",
+    ]);
+    expect(one.values).toEqual({ kind: "food" });
+    expect(one.id).toBe(row);
+
+    for (const columns of ["colour", "memo,,kind", ""]) {
+      for (const args of [
+        ["rows", "list", item, "lines", "--columns", columns],
+        ["rows", "get", item, "lines", row, "--columns", columns],
+      ]) {
+        const refused = await c.cli.refused(args);
+        expect(refused.envelope.error.server?.code, args.join(" ")).toBe(
+          "validation_error",
+        );
+      }
+    }
+  });
 });

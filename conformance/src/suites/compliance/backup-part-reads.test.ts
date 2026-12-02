@@ -36,6 +36,8 @@ interface Arranged {
   shared: { name: string; size: number };
   keys: { older: string; shared: string };
   stored(name: string): Promise<Uint8Array>;
+  /** Writes the object `key` again under a new ETag. */
+  rewrite(key: string): Promise<void>;
 }
 
 let proxy: ObjectStoreProxy;
@@ -81,8 +83,8 @@ async function rewritten(key: string, body: Uint8Array): Promise<void> {
   );
 }
 
-/** Two backups a day apart, then two of their parts written again under new ETags. */
-async function arranged(): Promise<Arranged> {
+/** Two backups a day apart: a part only the first names, and one both name. */
+async function twoBackups(): Promise<Arranged> {
   proxy.pass();
   const store = ownObjectStore();
   const server = await bootFreshServer("backup-part-reads", {
@@ -125,16 +127,37 @@ async function arranged(): Promise<Arranged> {
     older: keyOf(partName(older)),
     shared: keyOf(partName(shared)),
   };
-  for (const key of [keys.older, keys.shared]) {
-    await rewritten(key, await bucket.get(key));
-  }
   return {
     server,
     older: partName(older),
     shared: { name: partName(shared), size: shared.size_bytes },
     keys,
     stored: (name) => bucket.get(keyOf(name)),
+    rewrite: async (key) => rewritten(key, await bucket.get(key)),
   };
+}
+
+/** Two backups, then two of their parts written again under new ETags. */
+async function arranged(): Promise<Arranged> {
+  const two = await twoBackups();
+  for (const key of [two.keys.older, two.keys.shared]) await two.rewrite(key);
+  return two;
+}
+
+/** The requests of `method` for the object `key` since `since`. */
+function sentFor(method: string, key: string, since: number): number {
+  return proxy
+    .requests()
+    .slice(since)
+    .filter((request) => request.method === method)
+    .filter((request) => request.path.endsWith(key)).length;
+}
+
+/** Takes a backup and answers the bytes it sent. */
+async function sent(server: FreshServer): Promise<number> {
+  const run = await ownerOf(server).runBackup();
+  expect(run.status, JSON.stringify(run.error)).toBe(200);
+  return run.data.sent_bytes;
 }
 
 /** The reads of either part the proxy failed since `since`. */
@@ -222,6 +245,101 @@ describe("a backup run whose read of a part the object store will not give", () 
       expect(run.status, JSON.stringify(run.error)).toBe(200);
       expect(run.data.sent_bytes).toBe(0);
       expect((await healthDetail(server)).backups.damaged_parts).toBe(0);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
+describe("a backup run that finds a part its object store keeps archived", () => {
+  it(
+    "stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention",
+    async () => {
+      const { server, older, shared, keys, stored } = await twoBackups();
+      // The witness: listed as the store lists them, nothing is sent or damaged.
+      expect(await sent(server)).toBe(0);
+      expect((await healthDetail(server)).backups.damaged_parts).toBe(0);
+      proxy.storageClass(keys.older, "GLACIER");
+      proxy.storageClass(keys.shared, "DEEP_ARCHIVE");
+      const since = proxy.requests().length;
+
+      expect(await sent(server)).toBe(shared.size);
+      expect(sentFor("GET", keys.older, since)).toBe(0);
+      expect(sentFor("GET", keys.shared, since)).toBe(0);
+      expect(sentFor("PUT", keys.shared, since)).toBe(1);
+      expect(sentFor("PUT", keys.older, since)).toBe(0);
+      expect(`${sha256Of(await stored(shared.name))}.ndjson.gz`).toBe(
+        shared.name,
+      );
+      expect(older).not.toBe(shared.name);
+      expect((await healthDetail(server)).backups).toMatchObject({
+        status: "failing",
+        damaged_parts: 1,
+      });
+      expect(
+        (await backupConcerns(server)).map((entry) => entry.reference),
+      ).toContain("parts_damaged");
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held",
+    async () => {
+      const { server, shared, keys } = await twoBackups();
+      for (const named of [
+        "INTELLIGENT_TIERING",
+        "STANDARD_IA",
+        "ONEZONE_IA",
+        "GLACIER_IR",
+        "A_CLASS_NOT_YET_NAMED",
+      ]) {
+        proxy.storageClass(keys.shared, named);
+        expect(await sent(server), named).toBe(0);
+        expect((await healthDetail(server)).backups.damaged_parts, named).toBe(
+          0,
+        );
+      }
+      for (const tier of ["ARCHIVE_ACCESS", "DEEP_ARCHIVE_ACCESS"]) {
+        // The backup that stored the part again left it in the class a write takes.
+        proxy.storageClass(keys.shared, "INTELLIGENT_TIERING");
+        proxy.archiveTier(keys.shared, tier);
+        const since = proxy.requests().length;
+        expect(await sent(server), tier).toBe(shared.size);
+        expect(sentFor("HEAD", keys.shared, since), tier).toBeGreaterThan(0);
+        expect(sentFor("GET", keys.shared, since), tier).toBe(0);
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "answers 503 blob_store_unavailable and counts no part damaged where the HEAD of an Intelligent-Tiering part is refused or does not answer, and backs up once it answers",
+    async () => {
+      const { server, keys } = await twoBackups();
+      await server.setFault("store-check-deadline=2000");
+      proxy.storageClass(keys.shared, "INTELLIGENT_TIERING");
+      const faults: [string, ReadFault][] = [
+        ["AccessDenied", { status: 403, code: "AccessDenied" }],
+        ["SlowDown", { status: 503, code: "SlowDown" }],
+        ["no answer", "silent"],
+      ];
+      for (const [said, fault] of faults) {
+        proxy.failHeads([keys.shared], fault);
+        const since = proxy.requests().length;
+        const run = await ownerOf(server).runBackup();
+        expect(run.status, `${said}: ${JSON.stringify(run.data)}`).toBe(503);
+        expect(run.error?.error.code, said).toBe("blob_store_unavailable");
+        expect(sentFor("HEAD", keys.shared, since), said).toBeGreaterThan(0);
+        expect(sentFor("PUT", keys.shared, since), said).toBe(0);
+        expect((await healthDetail(server)).backups.damaged_parts, said).toBe(
+          0,
+        );
+      }
+
+      // The witness: with the HEAD answered, the same run completes.
+      proxy.pass();
+      proxy.storageClass(keys.shared, "INTELLIGENT_TIERING");
+      expect(await sent(server)).toBe(0);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

@@ -1294,9 +1294,10 @@ impl Http {
         id: &str,
         table: &str,
         row: &str,
+        params: &[(&str, &str)],
         before: Before<'_>,
     ) -> Result<serde_json::Value, CoreError> {
-        self.get_json_checked(&["items", id, "tables", table, "rows", row], &[], before)
+        self.get_json_checked(&["items", id, "tables", table, "rows", row], params, before)
     }
 
     pub(crate) fn table_totals(

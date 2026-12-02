@@ -646,9 +646,10 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["core-checks", "core-checks-linux", ...RUST_SERVER],
   ],
   // A backup folder file's stamp takes its birth time, which only a Mac's
-  // test can set.
+  // test can set, and a disk store's test replaces a disk with a disk image,
+  // which only a Mac attaches.
   [
-    /^core\/marfa-server\/src\/app\/blobs\/folder\.rs$/,
+    /^core\/marfa-server\/src\/app\/blobs\/(folder|disk)\.rs$/,
     ["core-checks", "core-checks-linux", ...RUST_SERVER],
   ],
   // The settings are what the Dockerfile's environment names.

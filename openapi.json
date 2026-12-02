@@ -30977,6 +30977,16 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way."
+            },
+            "required": false,
+            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way.",
+            "name": "columns",
+            "in": "query"
+          },
+          {
             "name": "X-Marfa-Reach",
             "in": "header",
             "required": false,
@@ -31025,7 +31035,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter` or `sort` names a column the table doesn't declare, or `cursor` came from another listing.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty, holds an empty entry or holds more than 64 entries, or `cursor` came from another listing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31292,6 +31302,16 @@
             "description": "The ID of the row.",
             "name": "row",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back."
+            },
+            "required": false,
+            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back.",
+            "name": "columns",
+            "in": "query"
           }
         ],
         "responses": {
@@ -31322,7 +31342,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, or `columns` is empty, holds an empty entry, holds more than 64 entries or names a column the table doesn't declare.",
             "content": {
               "application/json": {
                 "schema": {
@@ -83596,7 +83616,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: a file the backup names was purged or dropped while it was read, or the name is taken.\n- `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.\n- `housekeeping_job_running`: a backup is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
+            "description": "- `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.\n- `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
             "content": {
               "application/json": {
                 "schema": {
@@ -83874,7 +83894,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.\n- `housekeeping_job_running`: a backup is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.",
+            "description": "- `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.",
             "content": {
               "application/json": {
                 "schema": {

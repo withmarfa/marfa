@@ -13,6 +13,7 @@ pub mod restore;
 mod room;
 mod rows;
 pub mod s3;
+pub mod storage_class;
 pub mod store;
 pub mod upkeep;
 
@@ -20,8 +21,8 @@ use std::fs::File;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -204,11 +205,12 @@ impl Attached {
         self.wanted == *wanted && self.trouble.is_none()
     }
 
-    /// Lets another server take the backup folder this attachment opened.
-    fn let_go(&self) {
-        if let Some(folder) = &self.folder {
-            folder.let_go();
-        }
+    /// Lets another server take the backup folder this attachment opened, once what writes there
+    /// ends. Answers the locks that hold it until then.
+    fn let_go(&self) -> Vec<Weak<disk::Area>> {
+        self.folder
+            .as_ref()
+            .map_or_else(Vec::new, |folder| folder.let_go())
     }
 
     /// What the stores record names attached beside the disk: each store's id, kind and locator.
@@ -266,6 +268,8 @@ pub struct Blobs {
     instance: String,
     /// The folders a backup folder must be outside of, each with what it is.
     kept: Vec<(&'static str, PathBuf)>,
+    /// The backup folders let go while something still writes in them.
+    lent: Arc<disk::Lent>,
     gate: Arc<Gate>,
     faults: Arc<Faults>,
     signer: link::Signer,
@@ -409,8 +413,9 @@ async fn attach(
     wanted: Wanted,
     instance: &str,
     kept: &[(&'static str, PathBuf)],
+    lent: &Arc<disk::Lent>,
 ) -> Attached {
-    match caught(taking(db, wanted.clone(), instance, kept)).await {
+    match caught(taking(db, wanted.clone(), instance, kept, lent)).await {
         Ok(attached) => attached,
         Err(_) => Attached::troubled(wanted, client_failed()),
     }
@@ -421,6 +426,7 @@ async fn taking(
     wanted: Wanted,
     instance: &str,
     kept: &[(&'static str, PathBuf)],
+    lent: &Arc<disk::Lent>,
 ) -> Attached {
     match &wanted {
         Wanted::Disk => Attached {
@@ -460,7 +466,7 @@ async fn taking(
                 })
                 .await
                 .map_err(started)??;
-                Folder::open(db, root, instance).await
+                Folder::open(db, root, instance, lent).await
             };
             match tokio::time::timeout(FOLDER_DEADLINE, taken).await {
                 Ok(Ok(opened)) => Attached {
@@ -567,13 +573,14 @@ impl Blobs {
                 .await
                 .map_err(started)?
         };
+        let lent = Arc::new(disk::Lent::default());
         let (attached, away) = match recorded {
             Some(id) => {
                 let attached = refilling(db, wanted, root).await?;
                 let away = attached.trouble.is_some().then_some(id);
                 (attached, away)
             }
-            None => (attach(db, wanted, instance, &kept).await, None),
+            None => (attach(db, wanted, instance, &kept, &lent).await, None),
         };
         if let Some(trouble) = &attached.trouble {
             tracing::error!("{trouble}");
@@ -603,6 +610,7 @@ impl Blobs {
             settings_doubted: AtomicU64::new(0),
             instance: instance.to_string(),
             kept,
+            lent,
             gate: Arc::new(Gate::default()),
             faults,
             signer,
@@ -621,7 +629,7 @@ impl Blobs {
 
     /// What keeps the blob folder from taking a file now, where something does. It blocks.
     pub fn folder_unwritable(&self) -> Option<String> {
-        self.disk.unwritable()
+        self.disk.unwritable().map(|unwritable| unwritable.why)
     }
 
     /// Why the blob folder's locks may not keep out a server on another machine.
@@ -1493,7 +1501,8 @@ impl App {
                 }
                 None => {
                     tried = Some(wanted.clone());
-                    let attached = attach(&self.db, wanted, &blobs.instance, &blobs.kept).await;
+                    let attached =
+                        attach(&self.db, wanted, &blobs.instance, &blobs.kept, &blobs.lent).await;
                     Arc::new(Attached { asks, ..attached })
                 }
             };
@@ -1525,7 +1534,7 @@ impl App {
                 Some(trouble) => tracing::error!("{trouble}"),
                 None => tracing::info!("The store beside the disk follows the settings"),
             }
-            old.let_go();
+            blobs.lent.keep(old.let_go());
         }
     }
 
@@ -1998,6 +2007,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use crate::db::migrate::MIGRATIONS;
     use crate::db::{Lock, Options};
     use crate::settings::DatabasePath;
@@ -2020,6 +2031,92 @@ mod tests {
         Db::open(&options, lock, Arc::default())
             .map_err(|failure| failure.message)
             .unwrap()
+    }
+
+    /// A backup folder in use, held by a backup that outlasts the store, and the folder named
+    /// again later: the files area at `area` and the lock the backup holds.
+    async fn held_by_a_backup(
+        db: &Db,
+        lent: &Arc<disk::Lent>,
+        root: &Path,
+    ) -> (Attached, folder::Lock) {
+        let first = attach(
+            db,
+            Wanted::Folder(root.to_path_buf()),
+            "instance",
+            &[],
+            lent,
+        )
+        .await;
+        assert!(first.trouble.is_none(), "{:?}", first.trouble);
+        let rows = first.recorded();
+        db.write(Write::own(), move |tx| {
+            write_stores(tx, &rows, "2026-01-01T00:00:00Z")
+        })
+        .await
+        .unwrap();
+        let backup = first.folder.as_ref().unwrap().hold().unwrap();
+        (first, backup)
+    }
+
+    #[tokio::test]
+    async fn a_folder_named_again_after_it_went_away_and_came_back_waits_for_the_old_backup_and_is_taken_after()
+     {
+        let (db, parent) = (database(), tempfile::tempdir().unwrap());
+        let root = parent.path().join("backups");
+        fs::create_dir(&root).unwrap();
+        let lent = Arc::new(disk::Lent::default());
+        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let area = first.folder.as_ref().unwrap().area();
+        let away = parent.path().join("away");
+        fs::rename(&area, &away).unwrap();
+        crate::folder_lock::as_removed(|| {
+            assert!(
+                first
+                    .folder
+                    .as_ref()
+                    .unwrap()
+                    .files()
+                    .unwritable()
+                    .is_some()
+            );
+        });
+        fs::rename(&away, &area).unwrap();
+        lent.keep(first.let_go());
+
+        // The witness: the folder is back and only the backup's lock keeps a store out.
+        assert!(disk::Disk::open(&area, disk::Place::BackupFiles, None).is_err());
+        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        assert!(second.trouble.is_none(), "{:?}", second.trouble);
+        let files = second.folder.as_ref().unwrap().files();
+        assert!(files.unwritable().is_some_and(|found| found.waits));
+
+        drop(backup);
+        // No attachment is troubled, so the next write takes the folder with nothing to retry.
+        assert!(second.folder.as_ref().unwrap().hold().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_folder_named_again_while_it_is_away_waits_for_the_old_backup_when_it_is_back() {
+        let (db, parent) = (database(), tempfile::tempdir().unwrap());
+        let root = parent.path().join("backups");
+        fs::create_dir(&root).unwrap();
+        let lent = Arc::new(disk::Lent::default());
+        let (first, backup) = held_by_a_backup(&db, &lent, &root).await;
+        let area = first.folder.as_ref().unwrap().area();
+        lent.keep(first.let_go());
+        let away = parent.path().join("away");
+        fs::rename(&area, &away).unwrap();
+
+        let second = attach(&db, Wanted::Folder(root.clone()), "instance", &[], &lent).await;
+        assert!(second.trouble.is_none(), "{:?}", second.trouble);
+        fs::rename(&away, &area).unwrap();
+        let folder = second.folder.as_ref().unwrap();
+        let found = folder.files().unwritable().unwrap();
+        assert!(found.waits, "{}", found.why);
+
+        drop(backup);
+        assert!(folder.hold().is_ok());
     }
 
     /// A name the region rule refuses, for settings no write could make.
@@ -2062,7 +2159,7 @@ mod tests {
     async fn a_store_client_that_fails_while_attaching_is_reported_trouble() {
         let db = database();
         let wanted = Wanted::Bucket(signed_settings(refused_region()));
-        let attached = attach(&db, wanted.clone(), "instance", &[]).await;
+        let attached = attach(&db, wanted.clone(), "instance", &[], &Arc::default()).await;
         assert!(attached.s3.is_none());
         assert_eq!(attached.wanted, wanted);
         let trouble = attached.trouble.unwrap();

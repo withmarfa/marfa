@@ -1,5 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { renameSync } from "node:fs";
+import { join } from "node:path";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { lostFiles } from "../../utils/archive.js";
 import {
@@ -15,7 +25,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { clientsFor, ownObjectStore } from "../../utils/own-blob-server.js";
+import {
+  clientsFor,
+  diskPath,
+  ownObjectStore,
+} from "../../utils/own-blob-server.js";
 
 /**
  * A backup that cannot finish: an object store the server cannot reach, a
@@ -289,5 +303,137 @@ describe("a file no store can give, in a backup to the object store", () => {
     } finally {
       await server.stop();
     }
+  });
+});
+
+describe("a scheduled run after a backup put without a file", () => {
+  const store = ownObjectStore();
+  const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
+  let server: FreshServer;
+
+  // A server each: a file one test leaves gone would be lost to the next one's backups.
+  beforeEach(async () => {
+    server = await bootFreshServer("backup-lacking", {
+      ...store,
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+    });
+    await afterFirstScheduledBackup(server);
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await server?.stop();
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  /**
+   * A file item whose bytes are gone from the disk store before any other store
+   * has a copy, and the backup put without them. Moving the file, not
+   * `lose:blob`, keeps it gone across a restart.
+   */
+  async function putWithout() {
+    await server.setFault("hold:housekeeping:blob-replicate");
+    const { working } = clientsFor(server);
+    const bytes = new TextEncoder().encode(
+      `a file whose copy went ${randomBytes(8).toString("hex")}`,
+    );
+    const uploaded = await working.uploadBlob(bytes, "text/plain");
+    expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
+    const lost = uploaded.data.hash;
+    const file = await working.createItem({
+      type: "core.file",
+      properties: { blob_ref: lost, mime_type: "text/plain" },
+    });
+    expect(file.status, JSON.stringify(file.error)).toBe(201);
+    renameSync(diskPath(server, lost), join(server.stateDir, "gone"));
+    const run = await ownerOf(server).runBackup();
+    expect(run.status, JSON.stringify(run.error)).toBe(200);
+    expect(run.data.blobs_lost).toEqual([lost]);
+    await server.clearFault();
+    return { lost, bytes, item: file.data.item };
+  }
+
+  /** What the scheduled run's job answers: how it ended and what it did. */
+  async function scheduled() {
+    const run = await clientsFor(server).operator.runHousekeeping("backup");
+    expect(run.status, JSON.stringify(run.error)).toBe(200);
+    const result = run.data.result as {
+      outcome?: string;
+      blobs_lost?: number;
+    } | null;
+    return {
+      ended: run.data.outcome,
+      did: result?.outcome,
+      lost: result?.blobs_lost,
+    };
+  }
+
+  it("puts none while nothing changed, across a restart, health still naming the file, and puts one when asked and once the file's bytes are back", async () => {
+    const { lost, bytes } = await putWithout();
+    const put = await bucket.backupKeys();
+    expect((await scheduled()).did).toBe("unchanged");
+    await server.restart();
+    expect((await scheduled()).did).toBe("unchanged");
+    expect(await bucket.backupKeys()).toEqual(put);
+    const seen = await health(server);
+    expect(seen.backups.status).toBe("failing");
+    expect(seen.backups.failures).toBe(1);
+    expect(seen.backups.last_error).toContain(lost);
+
+    const asked = await ownerOf(server).runBackup();
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    expect(asked.data.outcome).toBe("put");
+    expect((await scheduled()).did).toBe("unchanged");
+
+    // The same bytes uploaded again change nothing a backup holds.
+    const again = await clientsFor(server).working.uploadBlob(
+      bytes,
+      "text/plain",
+    );
+    expect(again.data.hash, JSON.stringify(again.error)).toBe(lost);
+    expect(await scheduled()).toEqual({
+      ended: "succeeded",
+      did: "put",
+      lost: 0,
+    });
+    expect((await health(server)).backups.failures).toBe(0);
+    expect((await scheduled()).did).toBe("unchanged");
+  });
+
+  it("puts one after a write, and once the file is removed, and tries again after a run that failed to put one", async () => {
+    const { item } = await putWithout();
+    expect((await scheduled()).did).toBe("unchanged");
+
+    const written = await clientsFor(server).working.createItem({
+      type: "core.note",
+      properties: { title: "written after the backup lacked a file" },
+    });
+    expect(written.status, JSON.stringify(written.error)).toBe(201);
+    expect(await scheduled()).toEqual({
+      ended: "succeeded",
+      did: "put",
+      lost: 1,
+    });
+
+    await server.restart({ env: { MARFA_OBJECT_STORE_ENDPOINT: UNREACHABLE } });
+    const refused = await ownerOf(server).runBackup();
+    expect(refused.status, JSON.stringify(refused.data)).toBe(503);
+    expect((await scheduled()).ended).toBe("failed");
+    await server.restart();
+    expect(await scheduled()).toEqual({
+      ended: "succeeded",
+      did: "put",
+      lost: 1,
+    });
+    expect((await scheduled()).did).toBe("unchanged");
+
+    // A restart moves the server's address, so the client is made again.
+    const { working } = clientsFor(server);
+    expect((await working.deleteItem(item.id)).ok).toBe(true);
+    expect((await working.purgeItem(item.id)).ok).toBe(true);
+    expect(await scheduled()).toEqual({
+      ended: "succeeded",
+      did: "put",
+      lost: 0,
+    });
+    expect((await health(server)).backups.failures).toBe(0);
   });
 });

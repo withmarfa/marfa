@@ -694,6 +694,14 @@ If the values of the row an operation would leave, written as JSON, are longer t
 
 **Tests:** `compliance/table-rows.test.ts › refuses a row over 64 KiB and a batch over 1000 operations`, `› refuses a patch that would leave a row over 64 KiB`.
 
+### `tables/rows-row-limit-message`
+
+If the server refuses an operation under `tables/rows-row-limit`, then the server MUST say in the refusal's message that a long text is kept in a file item that the row names in an item column.
+
+**Reason:** a person or an agent that meets the limit with a long text needs the way past it, which is a file the row points at.
+
+**Tests:** `compliance/table-rows.test.ts › refuses a row over 64 KiB and a batch over 1000 operations`, `› refuses a patch that would leave a row over 64 KiB`.
+
 ### `tables/rows-batch-answer`
 
 When a batch changes at least one row, the server MUST answer the batch's UUIDv7 in `batch`.
@@ -1030,6 +1038,62 @@ When `POST /restore` writes the rows of a table that names an `order`, the serve
 
 **Tests:** `compliance/table-rows-archive.test.ts › restores a conversation's latest messages in sent_at order straight after the restore`.
 
+### `tables/rows-columns`
+
+When `GET /items/{id}/tables/{table}/rows` or `GET /items/{id}/tables/{table}/rows/{row}` names `columns` as a comma-separated list of the table's columns, the server MUST answer each row with `values` holding only the named columns the row holds a value for, and `id` and `updated_at` as it answers them without `columns`.
+
+**Reason:** a row may hold up to 64 KiB of values, and a list that shows one column of each need not carry the rest.
+
+**Tests:** `compliance/table-rows-columns.test.ts › answers only the columns named, a row's id and updated_at always, and every column when none is named`, `cli/tables.test.ts › reads only the columns named with --columns, for a page and for a row, and refuses a column the table does not declare`.
+
+### `tables/rows-columns-repeated`
+
+When `columns` names a column more than once, the server MUST answer as though it named the column once.
+
+**Tests:** `compliance/table-rows-columns.test.ts › takes a column named more than once as named once`.
+
+### `tables/rows-columns-withheld`
+
+When `columns` names a column whose value the server withholds from the reading key, the server MUST answer the column in `withheld` and not in `values`, as `tables/rows-item-withheld` states.
+
+**Tests:** `compliance/table-rows-columns.test.ts › names a withheld column in withheld only when it is named, and never in values`.
+
+### `tables/rows-columns-withheld-unnamed`
+
+While `columns` does not name a column whose value the server withholds from the reading key, the server MUST NOT answer the column in `withheld`.
+
+**Reason:** `withheld` says what a read would have shown and did not, so a column the read did not ask for is not in it.
+
+**Tests:** `compliance/table-rows-columns.test.ts › names a withheld column in withheld only when it is named, and never in values`.
+
+### `tables/rows-columns-selection`
+
+When `GET /items/{id}/tables/{table}/rows` names `columns`, the server MUST select, order and page the rows as it does without `columns`, so a `filter` or a `sort` may name a column that `columns` leaves out.
+
+**Tests:** `compliance/table-rows-columns.test.ts › selects, orders and pages the rows as without columns, a filter or sort naming a column left out`.
+
+### `tables/rows-columns-cursor`
+
+When a read continues a listing by a `cursor`, the server MUST take the cursor whether or not the page that answered it named `columns`, and whether or not the read that continues it does.
+
+**Reason:** a cursor holds a position among the rows, and the columns a read shows do not move it.
+
+**Tests:** `compliance/table-rows-columns.test.ts › continues a cursor whether or not the page that answered it or the read that continues it names columns`.
+
+### `tables/rows-columns-refused`
+
+If `columns` names a column the table does not declare, holds an empty entry or is empty, then the server MUST answer `400 validation_error` naming `columns`.
+
+**Tests:** `compliance/table-rows-columns.test.ts › refuses columns that name a column the table does not declare, hold an empty entry or are empty, naming columns`.
+
+### `tables/rows-columns-bound`
+
+If `columns` holds more than 64 entries, then the server MUST answer `400 validation_error` naming `columns`.
+
+**Reason:** 64 is the most columns a table declares, so a longer list repeats a column.
+
+**Tests:** `compliance/table-rows-columns.test.ts › refuses a list of more than 64 columns and takes one of 64`.
+
 ### `tables/rows-get`
 
 When a caller sends `GET /items/{id}/tables/{table}/rows/{row}` for a row the table holds, the server MUST answer the row.
@@ -1278,6 +1342,14 @@ When `marfa_read_rows` names an item and a table, the server MUST answer as `row
 
 **Tests:** `compliance/table-rows-mcp.test.ts › reads rows as the page door does, by filter, sort and cursor`, `› reads a table's order column as the page door does, in either direction`.
 
+### `tables/mcp-read-columns`
+
+When `marfa_read_rows` names `columns` as a list of the table's columns, the server MUST answer each row as `GET /items/{id}/tables/{table}/rows` answers it for the same `columns`.
+
+**Reason:** an agent that reads one column of many rows keeps the answer within its budget.
+
+**Tests:** `compliance/table-rows-mcp.test.ts › reads only the columns named, as the page door does, and keeps the budget and the cut rules`.
+
 ### `tables/mcp-read-limit`
 
 When `marfa_read_rows` names a `limit` from 1 to 1000, the server MUST answer at most that many rows, and 50 where it names none.
@@ -1288,9 +1360,9 @@ When `marfa_read_rows` names a `limit` from 1 to 1000, the server MUST answer at
 
 If a `marfa_read_rows` call names what `GET /items/{id}/tables/{table}/rows` refuses, then the server MUST answer a tool error with the code that door answers.
 
-**Reason:** an item the credential may not read, a table the type does not declare, and a `filter`, `sort`, `direction`, `cursor` or `limit` the door refuses are refused the same way through either door.
+**Reason:** an item the credential may not read, a table the type does not declare, and a `filter`, `sort`, `direction`, `cursor`, `limit` or `columns` the door refuses are refused the same way through either door.
 
-**Tests:** `compliance/table-rows-mcp.test.ts › refuses a read as the page door does`.
+**Tests:** `compliance/table-rows-mcp.test.ts › refuses a read as the page door does`, `› refuses a columns list as the page door does`.
 
 ### `tables/mcp-read-totals`
 
@@ -1312,7 +1384,7 @@ When `marfa_read_rows` answers, the server MUST keep the answer's text within 40
 
 **Reason:** a client cuts or drops a tool answer past its own limit, and the agent loses what the answer held.
 
-**Tests:** `compliance/table-rows-mcp.test.ts › stops a page at the answer budget and continues by next_cursor`.
+**Tests:** `compliance/table-rows-mcp.test.ts › stops a page at the answer budget and continues by next_cursor`, `› reads only the columns named, as the page door does, and keeps the budget and the cut rules`.
 
 ### `tables/mcp-read-cursor-size`
 
@@ -1346,7 +1418,7 @@ If the first row a `marfa_read_rows` call selects does not fit alone within 40,0
 
 **Reason:** a row may hold up to 64 KiB of values, more than one answer holds.
 
-**Tests:** `compliance/table-rows-mcp.test.ts › cuts the text of a row too long to fit and reads the rest by offset`.
+**Tests:** `compliance/table-rows-mcp.test.ts › cuts the text of a row too long to fit and reads the rest by offset`, `› reads only the columns named, as the page door does, and keeps the budget and the cut rules`.
 
 ### `tables/mcp-read-cut-hint`
 
@@ -1392,7 +1464,7 @@ If a `marfa_write_rows` call names a batch that `POST /items/{id}/tables/{table}
 
 **Reason:** the checks are the door's, including a column whose value the key may not read, which the door refuses `403 forbidden`.
 
-**Tests:** `compliance/table-rows-mcp.test.ts › refuses a batch as the write door does and writes none of it`, `› refuses a batch that is not a list as the write door does`, `› refuses %s in a row as the write door does and writes none of the batch`.
+**Tests:** `compliance/table-rows-mcp.test.ts › refuses a batch as the write door does and writes none of it`, `› refuses a batch that is not a list as the write door does`, `› refuses %s in a row as the write door does and writes none of the batch`, `› refuses a row over 64 KiB as the write door does, saying a long text goes in a file item`.
 
 ### `tables/mcp-write-refused-nothing`
 

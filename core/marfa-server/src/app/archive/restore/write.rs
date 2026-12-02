@@ -1,0 +1,560 @@
+//! The write that commits a restored archive. Each step restores one kind of thing the archive
+//! holds, in the order the later steps rely on.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader};
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
+use flate2::read::MultiGzDecoder;
+use serde_json::{Value, json};
+
+use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
+use super::{checks, judge};
+use crate::app::access::Permission;
+use crate::app::blobs::Scratch;
+use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
+use crate::app::catalog::{self, Catalog, Snapshot};
+use crate::app::edges::write::Writing;
+use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
+use crate::app::items::restored::{self, Restored};
+use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::unit::Unit;
+use crate::app::{
+    App, connector_settings, connectors, edge_types, instance, plugins, sources, stored, tables,
+    types, vendors,
+};
+
+const SETTLE_EVERY: usize = 1000;
+
+#[derive(Default)]
+struct Counted {
+    added: usize,
+    skipped: usize,
+    reasons: BTreeMap<String, usize>,
+}
+
+impl Counted {
+    fn skip(&mut self, reason: &str) {
+        self.skipped += 1;
+        *self.reasons.entry(reason.to_string()).or_default() += 1;
+    }
+}
+
+/// Lines of a spooled line file, in order.
+fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
+    let file = scratch
+        .reopen()
+        .map_err(|error| Refusal::internal(&format!("a restore's spool did not open: {error}")))?;
+    let mut reader =
+        BufReader::with_capacity(256 * 1024, MultiGzDecoder::new(BufReader::new(file)));
+    let mut buffer = Vec::new();
+    Ok(std::iter::from_fn(move || {
+        loop {
+            buffer.clear();
+            match reader.read_until(b'\n', &mut buffer) {
+                Ok(0) => return None,
+                Ok(_) => {
+                    let text = buffer.strip_suffix(b"\n").unwrap_or(&buffer);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    return Some(serde_json::from_slice(text).map_err(|_| {
+                        Refusal::internal("a checked line of a restore's spool does not read")
+                    }));
+                }
+                Err(error) => {
+                    return Some(Err(Refusal::internal(&format!(
+                        "a restore's spool did not read: {error}"
+                    ))));
+                }
+            }
+        }
+    }))
+}
+
+/// What the write reads of the archive, once its files are placed.
+pub(super) struct Archive {
+    pub(super) registrations: Arc<Registrations>,
+    spools: [Scratch; LINE_FILES.len()],
+    snapshots: Ids,
+    mark_types: HashMap<String, String>,
+    skipped: Vec<String>,
+    unknown_kinds: Vec<String>,
+}
+
+impl Archive {
+    /// Splits what was received into what the write reads and the files to place.
+    pub(super) fn split(received: Received) -> (Archive, Vec<(Sealed, String)>) {
+        let Received {
+            registrations,
+            spools,
+            snapshots,
+            mark_types,
+            carried,
+            skipped,
+            unknown_kinds,
+            ..
+        } = received;
+        let archive = Archive {
+            registrations: Arc::new(registrations),
+            spools,
+            snapshots,
+            mark_types,
+            skipped,
+            unknown_kinds,
+        };
+        (archive, carried)
+    }
+}
+
+/// The one write of a restore: everything it reads, taken before it is queued.
+pub(super) struct Commit {
+    archive: Archive,
+    started_at: String,
+    copies: Vec<Copy>,
+    replicates: bool,
+    imported_blobs: usize,
+    missing: Vec<String>,
+    cache: Arc<ArcSwap<Catalog>>,
+    faults: Arc<Faults>,
+    settings: Arc<App>,
+    cap: usize,
+}
+
+/// The types and edge types the archive registers, and those it skips.
+struct Registered {
+    types_registered: usize,
+    types_skipped: usize,
+    edge_types_registered: usize,
+    edge_types_skipped: usize,
+}
+
+/// The sources, connectors and connector mappings the archive restores.
+struct Connected {
+    named: sources::Restored,
+    plugins_added: usize,
+    plugins_skipped: usize,
+    connector_secrets_to_set: Vec<Value>,
+    mappings_added: usize,
+    mappings_skipped: usize,
+}
+
+/// The settings and enforcement levers the archive restores.
+struct Configured {
+    restored_settings: stored::Restored,
+    levers: stored::RestoredLevers,
+}
+
+/// The items the write imported, and the sequence each was written at.
+struct Items {
+    imported: usize,
+    duplicates: usize,
+    written: HashMap<u128, i64>,
+}
+
+/// What each step of the write counted.
+struct Done {
+    registered: Registered,
+    icons: Counted,
+    connected: Connected,
+    configured: Configured,
+    states: Counted,
+    bound: Counted,
+    items: Items,
+    edges: Counted,
+    agreements: Counted,
+    rows_imported: usize,
+    rows_skipped: usize,
+}
+
+impl Commit {
+    /// Takes what the write reads while `placed` still holds the files it placed.
+    pub(super) fn new(
+        app: &Arc<App>,
+        started_at: String,
+        archive: Archive,
+        placed: &Placed,
+    ) -> Commit {
+        Commit {
+            archive,
+            started_at,
+            copies: placed.copies.clone(),
+            replicates: placed.replicates,
+            imported_blobs: placed.imported,
+            missing: placed.missing.clone(),
+            cache: app.catalog_handle(),
+            faults: app.faults.clone(),
+            settings: app.clone(),
+            cap: app.bulk_cap(),
+        }
+    }
+
+    /// Restores the archive inside one transaction; answers what it did and the settings it
+    /// staged.
+    pub(super) fn write(&self, unit: &Unit<'_, '_>) -> Result<(Value, Option<stored::Staged>)> {
+        let began = std::time::Instant::now();
+        unit.caller
+            .require_step_up(Permission::BackupsManage, &self.started_at)?;
+        unit.fanning(false, |unit| {
+            let tx = unit.tx();
+            let (before, types_plan, edges_plan) = judge(
+                tx,
+                &self.settings,
+                &unit.caller,
+                &self.archive.registrations,
+                &self.started_at,
+            )?;
+            let registered = self.register_types(unit, &before, types_plan, edges_plan)?;
+            let catalog = catalog::current(&self.cache, tx, Snapshot::Pending)?;
+            let icons = self.restore_icons(unit, &catalog)?;
+            let connected = self.restore_connected(unit, &catalog)?;
+            let configured = self.restore_configured(unit)?;
+            let states = self.restore_states(unit)?;
+            let bound = self.restore_vendors(unit)?;
+            blobs::record(
+                tx,
+                &self.copies,
+                self.replicates,
+                &unit.caller.credential_handle(),
+                &unit.at,
+            )?;
+            let items = self.restore_items(unit, &catalog)?;
+            let edges = self.restore_edges(unit, &catalog)?;
+            let agreements = self.restore_agreements(unit)?;
+            let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
+            let done = Done {
+                registered,
+                icons,
+                connected,
+                configured,
+                states,
+                bound,
+                items,
+                edges,
+                agreements,
+                rows_imported,
+                rows_skipped,
+            };
+            let answer = self.answer(&done);
+            unit.audit_set("restore_archive", Some(answer.clone()))?;
+            let staged = done
+                .configured
+                .restored_settings
+                .changed()
+                .then(|| stored::stage(tx, &self.settings))
+                .transpose()?;
+            self.faults.hold_writing(HOLD_RESTORE_COMMIT);
+            tracing::info!(
+                held_ms = began.elapsed().as_millis() as u64,
+                imported = done.items.imported,
+                edges = done.edges.added,
+                rows = done.rows_imported,
+                "A restore wrote its archive"
+            );
+            Ok((answer, staged))
+        })
+    }
+
+    fn register_types(
+        &self,
+        unit: &Unit<'_, '_>,
+        before: &Catalog,
+        types_plan: types::write::Restoring,
+        edges_plan: edge_types::Restoring,
+    ) -> Result<Registered> {
+        let (types_registered, types_skipped) = (types_plan.registered(), types_plan.skipped);
+        let (edge_types_registered, edge_types_skipped) =
+            (edges_plan.registered(), edges_plan.skipped);
+        types::write::write_restored(unit, &self.cache, before, types_plan)?;
+        edge_types::write_restored(unit, edges_plan)?;
+        Ok(Registered {
+            types_registered,
+            types_skipped,
+            edge_types_registered,
+            edge_types_skipped,
+        })
+    }
+
+    fn restore_icons(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Counted> {
+        let registrations = &self.archive.registrations;
+        for (type_id, _) in &registrations.icons {
+            if !catalog.holds(type_id) {
+                return Err(Refusal::new(
+                    Code::InvalidSchema,
+                    format!(
+                        "The archive carries an icon for {type_id}, which neither the archive nor this instance registers."
+                    ),
+                ));
+            }
+        }
+        let mut icons = Counted::default();
+        let drawn: Vec<(String, String)> = registrations
+            .icons
+            .iter()
+            .filter_map(|(id, icon)| match icon {
+                Some(icon) => Some((id.clone(), icon.clone())),
+                None => {
+                    icons.skip("unknown_icon");
+                    None
+                }
+            })
+            .collect();
+        let (added, held) = types::write::restore_icons(unit, catalog, &drawn)?;
+        icons.added = added;
+        for _ in 0..held {
+            icons.skip("already_set");
+        }
+        Ok(icons)
+    }
+
+    fn restore_connected(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Connected> {
+        let (tx, registrations) = (unit.tx(), &self.archive.registrations);
+        let named = sources::restore(tx, &unit.at, &registrations.sources)?;
+        let (plugins_recorded, plugins_skipped) =
+            plugins::restore(tx, &registrations.plugins, &unit.at, catalog)?;
+        let plugins_added = plugins_recorded.len();
+        let connector_secrets_to_set = connector_settings::restore(
+            tx,
+            &registrations.connector_settings,
+            &plugins_recorded,
+            &unit.at,
+        )?;
+        let (mappings_added, mappings_skipped) = crate::app::mapping::restore(
+            tx,
+            &registrations.mappings,
+            &unit.at,
+            &unit.caller,
+            &catalog.rules,
+        )?;
+        Ok(Connected {
+            named,
+            plugins_added,
+            plugins_skipped,
+            connector_secrets_to_set,
+            mappings_added,
+            mappings_skipped,
+        })
+    }
+
+    fn restore_configured(&self, unit: &Unit<'_, '_>) -> Result<Configured> {
+        let (tx, registrations) = (unit.tx(), &self.archive.registrations);
+        let restored_settings = stored::restore(
+            tx,
+            &self.settings,
+            &registrations.settings,
+            &registrations.secrets,
+        )?;
+        let levers = match &registrations.enforcement {
+            None => stored::RestoredLevers::default(),
+            Some(levers) => stored::restore_enforcement(tx, levers)?,
+        };
+        Ok(Configured {
+            restored_settings,
+            levers,
+        })
+    }
+
+    fn restore_states(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
+        let mut states = Counted::default();
+        for (source, state) in &self.archive.registrations.states {
+            if connectors::restore_state(unit.tx(), source, state, &unit.at)? {
+                states.added += 1;
+            } else {
+                states.skip("already_set");
+            }
+        }
+        Ok(states)
+    }
+
+    fn restore_vendors(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
+        let tx = unit.tx();
+        let mut bound = Counted::default();
+        let by_app = unit.caller.app_client().is_some();
+        for binding in &self.archive.registrations.vendors {
+            if by_app {
+                bound.skip("app_credential");
+            } else if vendors::restore(tx, binding)? {
+                bound.added += 1;
+            } else {
+                bound.skip("already_set");
+            }
+        }
+        if bound.added + vendors::claim_from_types(tx, by_app)? > 0 {
+            instance::raise_reach(tx)?;
+        }
+        Ok(bound)
+    }
+
+    fn restore_items(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Items> {
+        let (tx, spools, cap) = (unit.tx(), &self.archive.spools, self.cap);
+        let held = restored::held_snapshots(tx, self.archive.snapshots.each())?;
+        let (mut imported, mut duplicates) = (0usize, 0usize);
+        let mut written: HashMap<u128, i64> = HashMap::new();
+        for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
+            let line = line?;
+            checks::item(catalog, cap, &line, row + 1).map_err(|refused| refused.refusal)?;
+            self.faults.hold_writing(HOLD_RESTORE_ITEM);
+            match restored::restore(unit, catalog, &line, &self.archive.mark_types)? {
+                Restored::Written(seq) => {
+                    imported += 1;
+                    if let Some(id) = line
+                        .pointer("/item/id")
+                        .and_then(Value::as_str)
+                        .and_then(bits)
+                    {
+                        written.insert(id, seq);
+                    }
+                }
+                Restored::Duplicate => duplicates += 1,
+            }
+            if (row + 1) % SETTLE_EVERY == 0 {
+                restored::settle(tx, catalog)?;
+            }
+        }
+        for (row, line) in lines(&spools[LineFile::Versions.slot()])?.enumerate() {
+            let line = line?;
+            let key = checks::version(cap, &line, row + 1).map_err(|refused| refused.refusal)?;
+            if let Some(seq) = bits(&key.item_id).and_then(|id| written.get(&id)) {
+                restored::restore_version(tx, *seq, &line, &held)?;
+            }
+        }
+        restored::settle(tx, catalog)?;
+        Ok(Items {
+            imported,
+            duplicates,
+            written,
+        })
+    }
+
+    fn restore_edges(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Counted> {
+        let writing = Writing::of(unit, catalog, None);
+        let mut edges = Counted::default();
+        for (row, line) in lines(&self.archive.spools[LineFile::Edges.slot()])?.enumerate() {
+            let line = line?;
+            if let Err(refused) = checks::edge(catalog, self.cap, &line, row + 1, |_| None)
+                && refused.skip.is_none()
+            {
+                return Err(refused.refusal);
+            }
+            match writing.restore(&line)? {
+                None => edges.added += 1,
+                Some(reason) => edges.skip(&reason),
+            }
+        }
+        Ok(edges)
+    }
+
+    fn restore_agreements(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
+        let mut agreements = Counted::default();
+        for line in lines(&self.archive.spools[LineFile::Instance.slot()])? {
+            let line = line?;
+            let Some(agreement) = line.get("connector_agreement") else {
+                continue;
+            };
+            let text = |key: &str| {
+                agreement
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            };
+            let record = agreement
+                .get("record")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let waiting = agreement
+                .get("waiting")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if connectors::restore_agreement(
+                unit.tx(),
+                text("source"),
+                text("item_id"),
+                waiting,
+                &record,
+                &unit.at,
+            )? {
+                agreements.added += 1;
+            } else {
+                agreements.skip("already_set");
+            }
+        }
+        Ok(agreements)
+    }
+
+    fn restore_rows(
+        &self,
+        unit: &Unit<'_, '_>,
+        catalog: &Catalog,
+        items: &Items,
+    ) -> Result<(usize, usize)> {
+        let mut restoring = tables::archive::Restoring::new(unit, catalog);
+        for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()])?.enumerate() {
+            let line = line?;
+            let key = checks::row(&line, row + 1).map_err(|refused| refused.refusal)?;
+            let holds = bits(&key.item_id).is_some_and(|id| items.written.contains_key(&id));
+            restoring.row(&line, key, holds)?;
+        }
+        restoring.finish()
+    }
+
+    /// What the restore answers, in the order a reader of the answer finds it.
+    fn answer(&self, done: &Done) -> Value {
+        let Done {
+            registered,
+            icons,
+            connected,
+            configured,
+            states,
+            bound,
+            items,
+            edges,
+            agreements,
+            rows_imported,
+            rows_skipped,
+        } = done;
+        let (restored_settings, levers) = (&configured.restored_settings, &configured.levers);
+        json!({
+            "imported": items.imported,
+            "duplicates": items.duplicates,
+            "edges_imported": edges.added,
+            "edges_skipped": edges.skipped,
+            "edges_skipped_reasons": edges.reasons,
+            "blobs_imported": self.imported_blobs,
+            "blobs_missing": self.missing,
+            "types_registered": registered.types_registered,
+            "types_skipped": registered.types_skipped,
+            "edge_types_registered": registered.edge_types_registered,
+            "edge_types_skipped": registered.edge_types_skipped,
+            "type_icons_added": icons.added,
+            "type_icons_skipped": icons.skipped,
+            "type_icons_skipped_reasons": icons.reasons,
+            "sources_added": connected.named.added,
+            "sources_skipped": connected.named.skipped,
+            "sources_skipped_reasons": connected.named.reasons,
+            "plugins_added": connected.plugins_added,
+            "plugins_skipped": connected.plugins_skipped,
+            "connector_mappings_added": connected.mappings_added,
+            "connector_mappings_skipped": connected.mappings_skipped,
+            "settings_added": restored_settings.added,
+            "settings_skipped": restored_settings.skipped,
+            "settings_dropped": self.archive.registrations.dropped_settings,
+            "settings_without_receiver": restored_settings.without_receiver,
+            "secrets_to_set": restored_settings.secrets_to_set,
+            "connector_secrets_to_set": connected.connector_secrets_to_set,
+            "enforcement_added": levers.added,
+            "enforcement_skipped": levers.skipped,
+            "connector_states_added": states.added,
+            "connector_states_skipped": states.skipped,
+            "connector_agreements_added": agreements.added,
+            "connector_agreements_skipped": agreements.skipped,
+            "app_vendors_added": bound.added,
+            "app_vendors_skipped": bound.skipped,
+            "rows_imported": rows_imported,
+            "rows_skipped": rows_skipped,
+            "entries_skipped": self.archive.skipped,
+            "line_kinds_skipped": self.archive.unknown_kinds,
+        })
+    }
+}

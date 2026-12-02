@@ -693,6 +693,9 @@ describe("a write the copy shows at once", () => {
     }
     const server = sentToServer.error?.error.message ?? "";
     expect(server).toContain("operations.0.values");
+    expect(server).toContain(
+      "Keep a long text in a file item and name that item in an item column of the row.",
+    );
     const over = refused(
       await device.writeRows(item, "steps", [
         { op: "put", id: row, values: { title: "t", note: big(70_000) } },

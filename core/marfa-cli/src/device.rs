@@ -1195,6 +1195,9 @@ pub enum DeviceRowsCommand {
         table: String,
         /// The row id.
         row: String,
+        /// Only these columns, as `marfa rows get` takes them.
+        #[arg(long)]
+        columns: Option<String>,
     },
     /// How many rows a filter selects, and the total of each column that
     /// names `adds_up`.
@@ -2033,9 +2036,20 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                         filter: args.filter.clone(),
                         sort: args.sort.clone(),
                         direction: args.direction.map(|direction| direction.as_str().to_string()),
+                        columns: crate::commands::rows::named_columns(args.columns.as_deref()),
                     },
                 )?,
-                DeviceRowsCommand::Get { item, table, row } => core.table_row(&item, &table, &row)?,
+                DeviceRowsCommand::Get {
+                    item,
+                    table,
+                    row,
+                    columns,
+                } => core.table_row(
+                    &item,
+                    &table,
+                    &row,
+                    crate::commands::rows::named_columns(columns.as_deref()).as_deref(),
+                )?,
                 DeviceRowsCommand::Totals {
                     item,
                     table,

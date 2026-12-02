@@ -1837,3 +1837,47 @@ fn files_listed(folder: &Path, instance: &str, path: &Path) -> Vec<Value> {
 fn listed<'a>(files: &'a [Value], hash: &str) -> &'a Value {
     files.iter().find(|line| line["hash"] == hash).unwrap()
 }
+
+#[tokio::test]
+async fn a_backup_asked_for_during_an_adopt_says_an_adopt_is_running() {
+    let parent = TempDir::new().unwrap();
+    let folder = parent.path().join("disk");
+    fs::create_dir(&folder).unwrap();
+    let instance = Arc::new(Instance::start(&folder).await);
+    let (status, body) = instance.back_up().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    fs::rename(&folder, parent.path().join("old disk")).unwrap();
+    fs::create_dir(&folder).unwrap();
+
+    instance.app.faults.set("hold:folder-claim", None).unwrap();
+    let adopting = tokio::spawn({
+        let instance = instance.clone();
+        async move {
+            instance
+                .local(Method::POST, "/backups/folder/adopt", None)
+                .await
+        }
+    });
+    let began = std::time::Instant::now();
+    while !instance
+        .app
+        .faults
+        .list()
+        .iter()
+        .any(|fault| fault.waiting > 0)
+    {
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let (status, busy) = instance.back_up().await;
+    instance.app.faults.clear(None);
+    let (adopted, answer) = adopting.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert_eq!(
+        busy["error"]["message"],
+        "An adopt of the backup folder is running; try again once it ends."
+    );
+    assert_eq!(adopted, StatusCode::OK, "{answer}");
+    let (status, body) = instance.back_up().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

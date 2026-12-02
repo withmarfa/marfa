@@ -59,6 +59,8 @@ pub struct RowsAsked {
     pub filter: Option<String>,
     pub sort: Option<String>,
     pub direction: Option<String>,
+    /// The columns each row answers: its `values` and `withheld` hold only these.
+    pub columns: Option<Vec<String>>,
 }
 
 /// One grouping of a table's rows.
@@ -257,6 +259,7 @@ impl MarfaCore {
                 filter: asked.filter,
                 sort: asked.sort,
                 direction: asked.direction,
+                columns: asked.columns,
             }
         });
         self.table_call(Box::new(move |core| core.table_rows(&item, &table, &asked)))
@@ -297,8 +300,16 @@ impl MarfaCore {
     }
 
     #[napi(ts_return_type = "Promise<Record<string, unknown>>")]
-    pub fn table_row(&self, item: String, table: String, row: String) -> AsyncTask<TableCall> {
-        self.table_call(Box::new(move |core| core.table_row(&item, &table, &row)))
+    pub fn table_row(
+        &self,
+        item: String,
+        table: String,
+        row: String,
+        columns: Option<Vec<String>>,
+    ) -> AsyncTask<TableCall> {
+        self.table_call(Box::new(move |core| {
+            core.table_row(&item, &table, &row, columns.as_deref())
+        }))
     }
 
     #[napi(ts_return_type = "Promise<Record<string, unknown>>")]

@@ -163,6 +163,9 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             StoreFault::FolderHeld => {
                 "The backup folder is open in another Marfa server".to_string()
             }
+            StoreFault::FolderWaits => {
+                "The backup folder waits for earlier work to end".to_string()
+            }
             StoreFault::FolderSilent => "The backup folder is not answering".to_string(),
             StoreFault::Refused => format!("Files are waiting for their copy in the {place}"),
             StoreFault::Unusable => "The backup destination cannot be used".to_string(),
@@ -331,14 +334,25 @@ fn locking(files: &Disk) -> Vec<Concern> {
     let mut found: Vec<Concern> = unlocked(files).into_iter().collect();
     // A folder that is not there is the backup store's own entry.
     if files.reachable()
-        && let Some(why) = files.unwritable()
+        && let Some(unwritable) = files.unwritable()
     {
+        let (title, advice) = if unwritable.waits {
+            (
+                "The backup folder waits for earlier work to end",
+                "The server copies to it again when that work ends.",
+            )
+        } else {
+            (
+                "The backup folder is not this server's alone",
+                "Stop any other Marfa server that uses the backup folder, then restart this one.",
+            )
+        };
         found.push(backup(
             "folder_lock_lost",
-            "The backup folder is not this server's alone",
+            title,
             format!(
-                "The server stopped copying files to {folder}: {why}. Stop any other Marfa \
-                 server that uses the backup folder, then restart this one."
+                "The server stopped copying files to {folder}: {}. {advice}",
+                unwritable.why
             ),
         ));
     }
