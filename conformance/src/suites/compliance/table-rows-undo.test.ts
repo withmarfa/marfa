@@ -264,6 +264,38 @@ describe("undoing a batch", () => {
     expect(await rows(item)).toEqual({ [r1]: { amount: 1 } });
   });
 
+  it("undoes a batch where a later batch left a row as it was before the batch, the number written another way", async () => {
+    const item = await itemOf(await ledgerType());
+    const id = uuidv7();
+    await write(item, [{ op: "put", id, values: { amount: 1 } }]);
+    const batch = await write(item, [
+      { op: "patch", id, values: { amount: 2 } },
+    ]);
+    // As text, because `JSON.stringify` writes 1.0 as 1.
+    const later = await client.rawRequest<{ batch: string | null }>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":[{"op":"patch","id":"${id}","values":{"amount":1.0}}]}`,
+      },
+    );
+    expect(later.status, JSON.stringify(later.error)).toBe(200);
+    expect(later.data.batch).not.toBeNull();
+    const listed = (await client.listBatches(item, "lines")).data.data;
+
+    const answer = await undo(item, batch);
+    expect(answer.batch).toBeNull();
+    expect(answer.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(await rows(item)).toEqual({ [id]: { amount: 1 } });
+    expect((await client.listBatches(item, "lines")).data.data).toEqual(listed);
+
+    // The witness: another number is a later change, and the undo is refused.
+    await write(item, [{ op: "patch", id, values: { amount: 3 } }]);
+    const refused = await client.undoBatch(item, "lines", batch);
+    expect(refused.status).toBe(409);
+  });
+
   it("undoes an earlier batch once a later batch that left its rows as it found them is undone", async () => {
     const item = await itemOf(await ledgerType());
     const [r1, r2] = ids();
