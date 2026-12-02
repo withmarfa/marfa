@@ -1,7 +1,7 @@
 //! Turns a cell into the JSON value a column or field takes, strictly: a value that would change in the conversion is refused, never guessed.
 
 use marfa_rules::number;
-use marfa_rules::recurrence::Zone;
+use marfa_rules::recurrence::{Clash, Zone};
 use marfa_rules::time;
 use serde_json::{Number, Value};
 
@@ -200,6 +200,7 @@ impl Local {
 pub struct Convert {
     layout: Option<Layout>,
     zone: Option<Zone>,
+    zone_name: String,
 }
 
 impl Convert {
@@ -209,13 +210,18 @@ impl Convert {
             .as_deref()
             .map(Layout::parse)
             .transpose()?;
+        let zone_name = formats.time_zone.as_deref().unwrap_or_default().trim();
         let zone = match formats.time_zone.as_deref() {
             Some(name) => Some(
                 Zone::named(name.trim()).ok_or_else(|| Refusal::UnknownTimeZone(name.into()))?,
             ),
             None => None,
         };
-        Ok(Convert { layout, zone })
+        Ok(Convert {
+            layout,
+            zone,
+            zone_name: zone_name.to_string(),
+        })
     }
 
     /// The value of a cell that is not blank, for a column or field of this definition. The message says what is wrong and what to do.
@@ -292,13 +298,12 @@ impl Convert {
         match cell {
             Cell::Date(serial) => {
                 let (day, seconds) = serial_day(serial)?;
-                if seconds == 0 {
-                    return Ok(Value::String(day_text(day)));
+                let wall = day * 86_400 + seconds;
+                let shown = format!("{} {}", day_text(day), clock_text(seconds));
+                if self.zone.is_none() {
+                    return Err(need_zone(&format!("\"{shown}\"")));
                 }
-                let zone = self.zone.as_ref().ok_or_else(|| need_zone("The time"))?;
-                Ok(Value::String(time::written(
-                    zone.instant_of(day * 86_400 + seconds),
-                )))
+                self.instant(wall, &shown)
             }
             Cell::Text(source) => {
                 let source = source.trim();
@@ -313,15 +318,41 @@ impl Convert {
                         format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.")
                     }),
                 }?;
-                let zone = self
-                    .zone
-                    .as_ref()
-                    .ok_or_else(|| need_zone(&format!("\"{source}\"")))?;
-                Ok(Value::String(time::written(zone.instant_of(local.wall()))))
+                if self.zone.is_none() {
+                    return Err(need_zone(&format!("\"{source}\"")));
+                }
+                self.instant(local.wall(), source)
             }
             other => Err(not_a(other, "a date and time")),
         }
     }
+
+    /// The instant a reading of the wall clock names in the zone, refused when a clock change skips or repeats it.
+    fn instant(&self, wall: i64, shown: &str) -> Result<Value, String> {
+        let zone = self.zone.as_ref().ok_or("The time has no time zone.")?;
+        let zone_name = &self.zone_name;
+        let ms = zone.instant_of_exact(wall).map_err(|clash| match clash {
+            Clash::Skipped => format!(
+                "\"{shown}\" never happened in {zone_name}: a clock change skips it. Write the time with an offset such as +01:00, or correct it."
+            ),
+            Clash::Repeated => format!(
+                "\"{shown}\" happened twice in {zone_name}: a clock change repeats it. Write the time with an offset such as +00:00 or +01:00 to say which."
+            ),
+        })?;
+        if !(0..=9999).contains(&time::civil_date(ms).0) {
+            return Err(format!("\"{shown}\" is outside the years 0000 to 9999."));
+        }
+        Ok(Value::String(time::written(ms)))
+    }
+}
+
+fn clock_text(seconds: i64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
 }
 
 fn iso_local(source: &str) -> Option<Local> {
@@ -368,10 +399,18 @@ fn day_text(days: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The latest serial of a workbook: 31 December 9999.
+const LAST_SERIAL: f64 = 2_958_465.999_99;
+
 /// The day (days since 1970-01-01) and the seconds into it that a workbook date holds.
 fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
     if serial.duration {
         return Err("holds a length of time, not a date.".into());
+    }
+    let out_of_range =
+        || "is not a date or time a workbook can hold, which ends on 31 December 9999.".to_string();
+    if !serial.value.is_finite() || serial.value > LAST_SERIAL {
+        return Err(out_of_range());
     }
     let whole = serial.value.floor();
     let seconds = ((serial.value - whole) * 86_400.0).round() as i64;
@@ -390,10 +429,11 @@ fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
         DateSystem::Year1904 if held < 0 => return Err("holds a date before 1904.".into()),
         DateSystem::Year1904 => time::days_from_civil(1904, 1, 1) + held,
     };
-    Ok((
-        days + seconds.div_euclid(86_400),
-        seconds.rem_euclid(86_400),
-    ))
+    let days = days + seconds.div_euclid(86_400);
+    if time::civil_from_days(days).0 > 9999 {
+        return Err(out_of_range());
+    }
+    Ok((days, seconds.rem_euclid(86_400)))
 }
 
 fn not_a(cell: &Cell, wanted: &str) -> String {
@@ -425,12 +465,25 @@ pub fn unusable(cell: &Cell) -> Option<String> {
 pub(crate) fn text(cell: &Cell) -> Result<Value, String> {
     match cell {
         Cell::Text(text) => Ok(Value::String(text.clone())),
-        Cell::Integer(whole) => Ok(Value::String(whole.to_string())),
+        Cell::Integer(whole) => digits_kept(*whole, &whole.to_string()),
+        Cell::Float(value) if value.is_finite() && value.fract() == 0.0 => {
+            digits_kept(*value as i128, &number::text(*value))
+        }
         Cell::Float(value) if value.is_finite() => Ok(Value::String(number::text(*value))),
         Cell::Bool(flag) => Ok(Value::String(flag.to_string())),
         Cell::Date(_) => Err("holds a date, and the column holds text. Format the cell as text, or use a date column.".into()),
         other => Err(not_a(other, "text")),
     }
+}
+
+/// A number a workbook holds in a text column keeps its digits only while it is exact.
+fn digits_kept(held: i128, digits: &str) -> Result<Value, String> {
+    if held.unsigned_abs() > EXACT as u128 {
+        return Err(format!(
+            "{digits} is a number past 9007199254740991, which a workbook rounds to 15 digits. Format the cell as text in the workbook so its digits are kept, and try again."
+        ));
+    }
+    Ok(Value::String(digits.to_string()))
 }
 
 fn leading_zero(digits: &str) -> bool {
@@ -467,7 +520,7 @@ fn too_big(source: &str) -> String {
 }
 
 fn exact(held: i128, source: &str) -> Result<Value, String> {
-    if held.abs() > EXACT {
+    if held.unsigned_abs() > EXACT as u128 {
         return Err(too_big(source));
     }
     Ok(Value::from(held as i64))
@@ -539,15 +592,11 @@ fn float(cell: &Cell) -> Result<Value, String> {
 fn boolean(cell: &Cell) -> Result<Value, String> {
     match cell {
         Cell::Bool(flag) => Ok(Value::Bool(*flag)),
-        Cell::Integer(1) => Ok(Value::Bool(true)),
-        Cell::Integer(0) => Ok(Value::Bool(false)),
-        Cell::Float(value) if *value == 1.0 => Ok(Value::Bool(true)),
-        Cell::Float(value) if *value == 0.0 => Ok(Value::Bool(false)),
         Cell::Text(source) => match source.trim().to_ascii_lowercase().as_str() {
-            "true" | "yes" | "1" => Ok(Value::Bool(true)),
-            "false" | "no" | "0" => Ok(Value::Bool(false)),
+            "true" => Ok(Value::Bool(true)),
+            "false" => Ok(Value::Bool(false)),
             _ => Err(format!(
-                "\"{}\" is not true or false. Write true, false, yes, no, 1 or 0.",
+                "\"{}\" is not true or false. Write true or false.",
                 source.trim()
             )),
         },
@@ -675,5 +724,146 @@ mod tests {
                 "{format}"
             );
         }
+    }
+
+    fn at(value: f64, system: DateSystem) -> Cell {
+        Cell::Date(Serial {
+            value,
+            system,
+            duration: false,
+        })
+    }
+
+    #[test]
+    fn a_serial_out_of_range_is_refused_before_any_arithmetic() {
+        let kinds = ["date", "datetime"].map(|kind| serde_json::json!({ "type": kind }));
+        let convert = convert(None, Some("UTC"));
+        for system in [DateSystem::Year1900, DateSystem::Year1904] {
+            for value in [
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                -1.0,
+                3_000_000.0,
+                1e300,
+                -1e300,
+                2_958_466.0,
+            ] {
+                for kind in &kinds {
+                    assert!(
+                        convert.value(&at(value, system), kind).is_err(),
+                        "{value} {system:?}"
+                    );
+                }
+            }
+        }
+        let date = &kinds[0];
+        assert_eq!(
+            convert.value(&at(2_958_465.0, DateSystem::Year1900), date),
+            Ok(Value::String("9999-12-31".into()))
+        );
+        assert!(
+            convert
+                .value(&at(2_958_465.0, DateSystem::Year1904), date)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn every_kind_takes_extreme_cells_without_a_panic() {
+        let cells = [
+            Cell::Integer(i128::MIN),
+            Cell::Integer(i128::MAX),
+            Cell::Float(f64::NAN),
+            Cell::Float(f64::INFINITY),
+            Cell::Float(f64::MAX),
+            Cell::Float(f64::MIN),
+            Cell::Float(-0.0),
+            text("0000-01-01"),
+            text("9999-12-31T23:59:59"),
+            text("99999999999999999999999999"),
+        ];
+        let convert = convert(Some("YYYY-MM-DD HH:mm"), Some("Europe/London"));
+        for kind in [
+            "string", "integer", "number", "boolean", "date", "datetime", "array", "object",
+        ] {
+            let definition = serde_json::json!({ "type": kind });
+            for cell in &cells {
+                let _ = convert.value(cell, &definition);
+            }
+        }
+    }
+
+    #[test]
+    fn a_whole_number_past_2_to_the_53_is_not_turned_into_rounded_digits_as_text() {
+        let kind = serde_json::json!({ "type": "string" });
+        let convert = convert(None, None);
+        let refused = convert.value(&Cell::Float(1.234_567_890_123_456_7e19), &kind);
+        assert!(refused.is_err_and(|why| why.contains("as text")));
+        assert!(
+            convert
+                .value(&Cell::Integer(9_007_199_254_740_993), &kind)
+                .is_err()
+        );
+        assert_eq!(
+            convert.value(&Cell::Float(9_007_199_254_740_991.0), &kind),
+            Ok(Value::String("9007199254740991".into()))
+        );
+        assert_eq!(
+            convert.value(&Cell::Float(0.25), &kind),
+            Ok(Value::String("0.25".into()))
+        );
+    }
+
+    #[test]
+    fn only_true_and_false_are_booleans() {
+        let kind = serde_json::json!({ "type": "boolean" });
+        let convert = convert(None, None);
+        for source in ["true", "TRUE", " False ", "false"] {
+            assert!(convert.value(&text(source), &kind).is_ok(), "{source}");
+        }
+        for source in ["yes", "no", "1", "0", "y", ""] {
+            assert!(convert.value(&text(source), &kind).is_err(), "{source}");
+        }
+        for cell in [Cell::Integer(1), Cell::Integer(0), Cell::Float(1.0)] {
+            assert!(convert.value(&cell, &kind).is_err());
+        }
+        assert_eq!(
+            convert.value(&Cell::Bool(true), &kind),
+            Ok(Value::Bool(true))
+        );
+    }
+
+    #[test]
+    fn a_local_time_a_clock_change_skips_or_repeats_is_refused() {
+        let kind = serde_json::json!({ "type": "datetime" });
+        let london = convert(Some("DD/MM/YYYY HH:mm"), Some("Europe/London"));
+        let skipped = london.value(&text("29/03/2026 01:30"), &kind);
+        assert!(skipped.is_err_and(|why| why.contains("skips") && why.contains("Europe/London")));
+        let repeated = london.value(&text("25/10/2026 01:30"), &kind);
+        assert!(repeated.is_err_and(|why| why.contains("twice")));
+        assert_eq!(
+            london.value(&text("25/10/2026 02:30"), &kind),
+            Ok(Value::String("2026-10-25T02:30:00.000Z".into()))
+        );
+        let iso = convert(None, Some("Europe/London"));
+        assert!(iso.value(&text("2026-03-29 01:30:00"), &kind).is_err());
+        let skipped_in_workbook = iso.value(&at(46110.0 + 1.5 / 24.0, DateSystem::Year1900), &kind);
+        assert!(skipped_in_workbook.is_err_and(|why| why.contains("skips")));
+    }
+
+    #[test]
+    fn a_workbook_datetime_at_midnight_still_needs_the_zone() {
+        let kind = serde_json::json!({ "type": "datetime" });
+        let cell = at(46115.0, DateSystem::Year1900);
+        assert!(
+            convert(None, None)
+                .value(&cell, &kind)
+                .is_err_and(|why| why.contains("time zone"))
+        );
+        assert_eq!(
+            convert(None, Some("Europe/London")).value(&cell, &kind),
+            Ok(Value::String("2026-04-02T23:00:00.000Z".into()))
+        );
     }
 }
