@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use super::checks;
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
+use crate::app::backups::wording::{counted, first_ten};
 use crate::app::blobs::Kept;
 use crate::app::blobs::Scratch;
 use crate::app::blobs::restore as blobs;
@@ -176,25 +177,24 @@ pub(crate) fn conflicting(ids: Vec<String>) -> Refusal {
     .with_detail("conflicting_ids", ids)
 }
 
-pub(crate) fn files_missing(lacking: Vec<String>) -> Refusal {
-    const SHOWN: usize = 10;
-    let mut shown = lacking[..lacking.len().min(SHOWN)].join(", ");
-    if lacking.len() > SHOWN {
-        shown.push_str(&format!(" and {} more", lacking.len() - SHOWN));
-    }
-    let count = match lacking.len() {
-        1 => "1 file".to_string(),
-        many => format!("{many} files"),
-    };
-    Refusal::new(
-        Code::BackupFilesMissing,
-        format!(
+/// Refuses a restore of a backup that names files neither this instance nor `kept`, where the
+/// backups were read from, holds whole.
+pub(crate) fn files_missing(lacking: Vec<String>, kept: Option<&Kept>) -> Refusal {
+    let shown = first_ten(&lacking);
+    let count = counted(lacking.len(), "file", "files");
+    let message = match kept {
+        Some(Kept::Bucket { .. }) => format!(
+            "Nothing was restored: the backup names {count} that neither this instance nor the \
+             object store holds whole: {shown}. Restore an earlier backup, or restore this one \
+             with `marfa backups restore --allow-missing-files` to leave them out."
+        ),
+        _ => format!(
             "Nothing was restored: the backup names {count} that neither this instance nor the \
              backup folder holds whole: {shown}. Put them back in the backup folder, or restore \
              the backup with `marfa backups restore --allow-missing-files` to leave them out."
         ),
-    )
-    .with_detail("missing_blobs", lacking)
+    };
+    Refusal::new(Code::BackupFilesMissing, message).with_detail("missing_blobs", lacking)
 }
 
 /// A restore's body arriving: its parts go to a blocking thread that reads them in order.
@@ -419,7 +419,7 @@ impl App {
                 .cloned()
                 .collect();
             if !lacking.is_empty() {
-                return Err(files_missing(lacking));
+                return Err(files_missing(lacking, kept_here.as_ref()));
             }
             let copies = placed.copies.clone();
             let replicates = placed.replicates;

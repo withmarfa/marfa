@@ -2,12 +2,14 @@
 //! backups and copies are forgotten.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
-use super::{Destination, REPLICATION, blocking, counted, forget_backups, found, running};
+use super::destination::{Destination, blocking};
+use super::records::{forget_backups, named_in};
+use super::wording::counted;
+use super::{Flagged, REPLICATION, found, running};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::blobs::disk::{Claim, PENDING, waits};
@@ -102,7 +104,7 @@ fn forgets(tx: &Transaction<'_>, store: &str, fingerprint: &str) -> Result<Forge
     let found_backups = found::named_in(tx, store)?;
     let copies = Blobs::copies_in(tx, store)?;
     let (pending_deletions, copy_failures) = Blobs::leftovers_in(tx, store)?;
-    let named = super::named_in(tx, store)?;
+    let named = named_in(tx, store)?;
     let files_to_purge = Blobs::unkept_among(tx, named.iter().map(String::as_str))?;
     type Last = (Option<i64>, Option<i64>, Option<String>, Option<String>);
     let (backed_up, version, last_backup, last_backup_at): Last = tx
@@ -267,7 +269,7 @@ impl App {
         let _changing = self.blobs.changing().await;
         let folder = self.folder_to_adopt(&followed)?;
         if self.backups.running.try_lock().is_err() {
-            return Err(running(self.backups.restoring.load(Ordering::Acquire)));
+            return Err(running(self.backups.holder()));
         }
         self.look_to_adopt(&folder, followed).await?;
         let root = folder.root().display().to_string();
@@ -391,8 +393,9 @@ impl App {
         let _changing = self.blobs.changing().await;
         let folder = self.folder_to_adopt(&followed)?;
         let Ok(_running) = self.backups.running.try_lock() else {
-            return Err(running(self.backups.restoring.load(Ordering::Acquire)));
+            return Err(running(self.backups.holder()));
         };
+        let _adopting = Flagged::begin(&self.backups.adopting);
         self.look_to_adopt(&folder, followed).await?;
         let root = folder.root().display().to_string();
         // A claim makes folders, which a stale confirmation must not leave behind.
