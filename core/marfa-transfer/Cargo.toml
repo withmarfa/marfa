@@ -1,0 +1,22 @@
+[package]
+name = "marfa-transfer"
+description = "Reads and writes files of table rows and items, and plans an import as steps a driver runs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+marfa-rules.workspace = true
+csv = "1.4"
+# The same features `marfa-enrichment` asks for, so no second build of `zip`.
+zip = { version = "9.4", default-features = false, features = ["deflate"] }
+calamine = "0.38"
+encoding_rs = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

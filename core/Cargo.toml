@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-telemetry", "marfa-cli", "marfa-server", "marfa-enrichment", "bindings/node"]
+members = ["marfa-acl", "marfa-allocator", "marfa-rules", "marfa-core", "marfa-telemetry", "marfa-cli", "marfa-server", "marfa-enrichment", "marfa-transfer", "bindings/node"]
 exclude = ["bindings/swift"]
 
 # Every crate inherits these with `[lints] workspace = true`. `unsafe_code` in
@@ -36,6 +36,7 @@ marfa-acl = { path = "marfa-acl" }
 marfa-allocator = { path = "marfa-allocator" }
 marfa-enrichment = { path = "marfa-enrichment" }
 marfa-rules = { path = "marfa-rules" }
+marfa-transfer = { path = "marfa-transfer" }
 marfa-telemetry = { path = "marfa-telemetry" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 notify = "8"
