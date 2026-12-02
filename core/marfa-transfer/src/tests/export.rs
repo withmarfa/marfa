@@ -83,17 +83,19 @@ fn exported_items_import_back_as_nothing_to_do() {
     ]
     .into_iter()
     .enumerate()
-    .map(|(n, (title, pages, tags))| Item {
-        id: format!("01900000-0000-7000-8000-{:012x}", n + 1),
-        type_id: "book".into(),
-        source: None,
-        source_id: None,
-        properties: json!({ "title": title, "pages": pages })
-            .as_object()
-            .unwrap()
-            .clone(),
-        tags: tags.into_iter().map(String::from).collect(),
-        version: 3,
+    .map(|(n, (title, pages, tags))| {
+        Item::new(
+            &format!("01900000-0000-7000-8000-{:012x}", n + 1),
+            "book",
+            None,
+            None,
+            json!({ "title": title, "pages": pages })
+                .as_object()
+                .unwrap()
+                .clone(),
+            tags.into_iter().map(String::from).collect(),
+            3,
+        )
     })
     .collect();
     for format in FORMATS {

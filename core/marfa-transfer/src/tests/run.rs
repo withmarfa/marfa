@@ -335,8 +335,7 @@ fn an_item_changed_since_it_was_read_is_left_alone() {
                 .values_mut()
                 .filter(|item| item.source_id.as_deref() == Some("222"))
             {
-                item.properties.insert("title".into(), json!("Emma, 1815"));
-                item.version += 1;
+                item.edit("title", json!("Emma, 1815"));
             }
         }),
     );

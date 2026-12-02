@@ -22,6 +22,40 @@ pub struct Item {
     pub properties: Map<String, Value>,
     pub tags: Vec<String>,
     pub version: u64,
+    pub state: String,
+    /// The properties each version held, which a stale write is merged against.
+    history: BTreeMap<u64, Map<String, Value>>,
+}
+
+impl Item {
+    pub fn new(
+        id: &str,
+        type_id: &str,
+        source: Option<&str>,
+        source_id: Option<&str>,
+        properties: Map<String, Value>,
+        tags: Vec<String>,
+        version: u64,
+    ) -> Item {
+        Item {
+            id: id.into(),
+            type_id: type_id.into(),
+            source: source.map(str::to_string),
+            source_id: source_id.map(str::to_string),
+            history: BTreeMap::from([(version, properties.clone())]),
+            properties,
+            tags,
+            version,
+            state: "active".into(),
+        }
+    }
+
+    /// Another writer changes one property: the item moves to its next version.
+    pub fn edit(&mut self, field: &str, value: Value) {
+        self.properties.insert(field.into(), value);
+        self.version += 1;
+        self.history.insert(self.version, self.properties.clone());
+    }
 }
 
 pub enum Fault {
@@ -32,6 +66,10 @@ pub enum Fault {
     Status(u16, &'static str),
     /// Someone else changes the server just before this request is handled.
     Meddle(fn(&mut Server)),
+    /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
+    UnknownWritten,
+    /// A bulk page is not written, and each entry is reported errored with an unknown outcome.
+    UnknownNotWritten,
 }
 
 #[derive(Default)]
@@ -42,6 +80,7 @@ pub struct Server {
     pub faults: HashMap<usize, Fault>,
     /// The most a page of a list holds.
     pub page: usize,
+    unknown: Option<bool>,
     replays: HashMap<String, Value>,
 }
 
@@ -78,6 +117,7 @@ fn item_json(item: &Item) -> Value {
         "type": item.type_id,
         "properties": item.properties,
         "version": item.version,
+        "state": item.state,
     });
     if let Some(source) = &item.source {
         out["source"] = json!(source);
@@ -121,6 +161,8 @@ impl Server {
             Some(Fault::LoseBefore) => return Answer::Lost,
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
             Some(Fault::Meddle(change)) => change(self),
+            Some(Fault::UnknownWritten) => self.unknown = Some(true),
+            Some(Fault::UnknownNotWritten) => self.unknown = Some(false),
             Some(Fault::LoseAfter) => {
                 self.route(request);
                 return Answer::Lost;
@@ -253,17 +295,32 @@ impl Server {
         let id = body["id"].as_str().unwrap().to_string();
         self.items.insert(
             id.clone(),
-            Item {
-                id: id.clone(),
-                type_id: body["type"].as_str().unwrap().into(),
-                source: None,
-                source_id: None,
-                properties: body["properties"].as_object().cloned().unwrap_or_default(),
-                tags: Vec::new(),
-                version: 1,
-            },
+            Item::new(
+                &id,
+                body["type"].as_str().unwrap(),
+                None,
+                None,
+                body["properties"].as_object().cloned().unwrap_or_default(),
+                Vec::new(),
+                1,
+            ),
         );
         Answer::reply(201, json!({ "item": item_json(&self.items[&id]) }))
+    }
+
+    /// The item an entry resolves: its natural key first, then its id.
+    fn resolve(&self, entry: &Value) -> Option<String> {
+        if let (Some(source), Some(source_id)) =
+            (entry["source"].as_str(), entry["source_id"].as_str())
+            && let Some(item) = self.items.values().find(|item| {
+                item.source.as_deref() == Some(source)
+                    && item.source_id.as_deref() == Some(source_id)
+            })
+        {
+            return Some(item.id.clone());
+        }
+        let id = entry["id"].as_str()?;
+        self.items.contains_key(id).then(|| id.to_string())
     }
 
     fn bulk(&mut self, body: &Value) -> Answer {
@@ -272,60 +329,107 @@ impl Server {
             json!(false),
             "a page of items is not all or nothing"
         );
+        let unknown = self.unknown.take();
         let mut results = Vec::new();
         for (index, entry) in body["items"].as_array().unwrap().iter().enumerate() {
-            let id = entry["id"].as_str().unwrap().to_string();
-            let properties = entry["properties"].as_object().cloned().unwrap_or_default();
-            let tags: Option<Vec<String>> = entry["tags"].as_array().map(|tags| {
-                tags.iter()
-                    .map(|tag| tag.as_str().unwrap().into())
-                    .collect()
-            });
-            let result = match self.items.get_mut(&id) {
-                None if entry.get("version").is_some() => json!({
+            let mut result = self.bulk_entry(index, entry, unknown != Some(false));
+            let wrote = matches!(result["outcome"].as_str(), Some("created" | "updated"));
+            if unknown.is_some() && (wrote || unknown == Some(false)) {
+                result = json!({
                     "index": index, "outcome": "errored",
-                    "error": { "code": "version_conflict", "message": "No such item." },
-                }),
-                None => {
-                    let item = Item {
-                        id: id.clone(),
-                        type_id: entry["type"].as_str().unwrap().into(),
-                        source: entry["source"].as_str().map(str::to_string),
-                        source_id: entry["source_id"].as_str().map(str::to_string),
-                        properties,
-                        tags: tags.unwrap_or_default(),
-                        version: 1,
-                    };
-                    self.items.insert(id.clone(), item);
-                    json!({ "index": index, "outcome": "created", "id": id })
-                }
-                Some(item) if entry["version"].as_u64().is_some_and(|v| v != item.version) => {
-                    json!({
-                        "index": index, "outcome": "errored", "id": id,
-                        "error": { "code": "version_conflict", "message": "The item changed." },
-                    })
-                }
-                Some(item) => {
-                    let mut next = if entry["properties_mode"] == json!("replace") {
-                        Map::new()
-                    } else {
-                        item.properties.clone()
-                    };
-                    next.extend(properties);
-                    let next_tags = tags.unwrap_or_else(|| item.tags.clone());
-                    if next == item.properties && next_tags == item.tags {
-                        json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" })
-                    } else {
-                        item.properties = next;
-                        item.tags = next_tags;
-                        item.version += 1;
-                        json!({ "index": index, "outcome": "updated", "id": id })
-                    }
-                }
-            };
+                    "error": {
+                        "code": "internal_error", "message": "The write could not be confirmed.",
+                        "details": { "write_outcome": "unknown" },
+                    },
+                });
+            }
             results.push(result);
         }
         Answer::reply(200, json!({ "results": results }))
+    }
+
+    fn bulk_entry(&mut self, index: usize, entry: &Value, write: bool) -> Value {
+        let properties = entry["properties"].as_object().cloned().unwrap_or_default();
+        let tags: Option<Vec<String>> = entry["tags"].as_array().map(|tags| {
+            tags.iter()
+                .map(|tag| tag.as_str().unwrap().into())
+                .collect()
+        });
+        let conflict = |id: Option<&str>, message: &str| {
+            let mut out = json!({
+                "index": index, "outcome": "errored",
+                "error": { "code": "version_conflict", "message": message },
+            });
+            if let Some(id) = id {
+                out["id"] = json!(id);
+            }
+            out
+        };
+        let Some(id) = self.resolve(entry) else {
+            if entry.get("version").is_some() {
+                return conflict(None, "No such item.");
+            }
+            let id = entry["id"].as_str().unwrap().to_string();
+            if write {
+                self.items.insert(
+                    id.clone(),
+                    Item::new(
+                        &id,
+                        entry["type"].as_str().unwrap(),
+                        entry["source"].as_str(),
+                        entry["source_id"].as_str(),
+                        properties,
+                        tags.unwrap_or_default(),
+                        1,
+                    ),
+                );
+            }
+            return json!({ "index": index, "outcome": "created", "id": id });
+        };
+        let item = self.items.get_mut(&id).unwrap();
+        if item.state == "trashed" {
+            return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "trashed" });
+        }
+        let replace = entry["properties_mode"] == json!("replace");
+        if let Some(read) = entry["version"].as_u64() {
+            let Some(base) = item.history.get(&read) else {
+                return conflict(Some(&id), "That version is gone.");
+            };
+            let mut touched: Vec<&String> = properties.keys().collect();
+            if replace {
+                touched.extend(
+                    item.properties
+                        .keys()
+                        .filter(|key| !properties.contains_key(*key)),
+                );
+            }
+            for field in touched {
+                let wanted = properties.get(field);
+                let now = item.properties.get(field);
+                if wanted != now && now != base.get(field) {
+                    return conflict(Some(&id), "The item changed.");
+                }
+            }
+        }
+        let mut next = if replace {
+            Map::new()
+        } else {
+            item.properties.clone()
+        };
+        next.extend(properties);
+        let next_tags = tags.unwrap_or_else(|| item.tags.clone());
+        if next == item.properties && next_tags == item.tags {
+            return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
+        }
+        if write {
+            if next != item.properties {
+                item.properties = next;
+                item.version += 1;
+                item.history.insert(item.version, item.properties.clone());
+            }
+            item.tags = next_tags;
+        }
+        json!({ "index": index, "outcome": "updated", "id": id })
     }
 
     fn bulk_get(&self, body: &Value) -> Answer {
@@ -334,6 +438,7 @@ impl Server {
             .unwrap()
             .iter()
             .filter_map(|id| self.items.get(id.as_str().unwrap()))
+            .filter(|item| item.state != "trashed")
             .collect();
         Answer::reply(
             200,
@@ -347,9 +452,11 @@ impl Server {
     fn list_items(&self, request: &Request) -> Answer {
         let source = query(request, "source");
         let kind = query(request, "type");
+        let state = query(request, "state").unwrap_or("active");
         let all: Vec<&Item> = self
             .items
             .values()
+            .filter(|item| state == "any" || state.split(',').any(|wanted| wanted == item.state))
             .filter(|item| source.is_none_or(|wanted| item.source.as_deref() == Some(wanted)))
             .filter(|item| kind.is_none_or(|wanted| item.type_id == wanted))
             .collect();
