@@ -181,6 +181,8 @@ export interface CliDeviceOptions {
   home?: string;
   /** A keychain file in place of the run's, for a device that must meet no sign-in another file kept. */
   keychain?: string;
+  /** The IANA zone the binary reads as the machine's own, through `TZ`. */
+  timeZone?: string;
 }
 
 export function newStore(label: string): string {
@@ -1272,6 +1274,7 @@ export class CliDevice implements DeviceUnderTest {
     const env: NodeJS.ProcessEnv = { ...process.env, ...keychainEnv() };
     if (this.options.keychain !== undefined)
       env.MARFA_KEYCHAIN = this.options.keychain;
+    if (this.options.timeZone !== undefined) env.TZ = this.options.timeZone;
     if (this.options.home !== undefined) {
       env.HOME = this.options.home;
       delete env.MARFA_FOLDER_REGISTRY;
