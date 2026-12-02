@@ -324,6 +324,54 @@ describe("items import under a key and a name", () => {
     expect(again.run.report).toMatchObject({ updated: 1, unchanged: 1 });
   });
 
+  it("keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them", async () => {
+    const name = unique("tagged-same");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const made = await importing(c.cli, [
+      ...options,
+      write("tags.csv", "ID,Title,Tags\n1,Dune,old\n"),
+    ]);
+    expect(made.run.report).toMatchObject({ created: 1 });
+    const [dune] = await held(sourceOf(name));
+    let tagged = false;
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method === "POST" && path === "/items/bulk" && !tagged) {
+          tagged = true;
+          await c.cli.json([
+            "items",
+            "tags",
+            "add",
+            dune!.id,
+            "added-meanwhile",
+          ]);
+        }
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("tags.csv", "ID,Title,Tags\n1,Dune Messiah,old\n"),
+    ]);
+    expect(tagged).toBe(true);
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      complete: true,
+      changed_since_preview: [],
+    });
+    const after = await c.cli.json<ItemEnvelope>(["items", "get", dune!.id]);
+    expect(after.item.properties.title).toBe("Dune Messiah");
+    expect(after.metadata?.tags.sort()).toEqual(["added-meanwhile", "old"]);
+  });
+
   it("leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview", async () => {
     const name = unique("taken");
     const options = [

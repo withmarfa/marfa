@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackItem, trackType } from "../../utils/setup.js";
@@ -484,33 +484,139 @@ describe("rows import into a table that holds rows", () => {
     );
   });
 
-  it("refuses a key and a column of ids together, and a key for a new table, and saves nothing", async () => {
+  it("refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing", async () => {
     const item = await ledger();
     const file = write("k.csv", "Code,Name\nK1,One\n");
-    const both = await c.cli.refused([
-      "rows",
-      "import",
+    const writes: string[] = [];
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method !== "GET") writes.push(`${method} ${path}`);
+      },
+    });
+    const both = await c.cli
+      .at(proxy)
+      .refused([
+        "rows",
+        "import",
+        item,
+        "lines",
+        file,
+        "--match-key",
+        "Code",
+        "--match-id",
+        "Code",
+        "--yes",
+      ]);
+    expect(both.code).toBe(1);
+    const fresh = await c.cli
+      .at(proxy)
+      .refused([
+        "rows",
+        "import",
+        "--new-table",
+        unique("Ids"),
+        file,
+        "--match-id",
+        "Code",
+        "--yes",
+      ]);
+    expect(fresh.code).toBe(2);
+    expect(writes).toEqual([]);
+    expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+
+  it("makes a new table under a key, and a second run against that table finds its rows by the key", async () => {
+    const file = write("keyed.csv", WINES);
+    const first = await importing(c.cli, [
+      "--new-table",
+      unique("Keyed"),
+      file,
+      "--match-key",
+      "Name",
+      "--yes",
+    ]);
+    expect(first.code).toBe(0);
+    expect(first.run.report).toMatchObject({ created: 3, complete: true });
+    const table = first.run.report!.table!;
+    const again = await importing(c.cli, [
+      table,
+      "table",
+      file,
+      "--match-key",
+      "Name",
+      "--yes",
+    ]);
+    expect(again.code).toBe(0);
+    expect(again.run.preview.counts).toEqual({
+      new: 0,
+      changed: 0,
+      unchanged: 3,
+      refused: 0,
+    });
+    expect(await rowsOf(table, "table")).toHaveLength(3);
+    const repeated = await importing(c.cli, [
+      "--new-table",
+      unique("Repeated"),
+      write(
+        "repeated.csv",
+        "Name,Region\nRioja,Spain\nRioja,Chile\nCava,Spain\n",
+      ),
+      "--match-key",
+      "Name",
+      "--yes",
+    ]);
+    expect(repeated.code).toBe(1);
+    expect(repeated.run.preview.counts).toMatchObject({ new: 1, refused: 2 });
+  });
+
+  it("previews up to five new records with the values the file gives, and exits 1 for a preview that holds a refused record", async () => {
+    const wines = await importing(c.cli, [
+      "--new-table",
+      unique("Samples"),
+      write("wines.csv", WINES),
+      "--preview",
+    ]);
+    expect(wines.code).toBe(0);
+    expect(wines.run.saved).toBe(false);
+    expect(wines.run.preview.samples).toHaveLength(3);
+    expect(wines.run.preview.samples[0]).toMatchObject({
+      position: "line 2",
+      values: { name: "Rioja Reserva", region: "Spain", price: 14.5 },
+    });
+    const many = ["Code,Name"];
+    for (let n = 1; n <= 8; n++) many.push(`M${String(n)},Row ${String(n)}`);
+    const eight = await importing(c.cli, [
+      "--new-table",
+      unique("Samples"),
+      write("eight.csv", `${many.join("\n")}\n`),
+      "--preview",
+    ]);
+    expect(eight.run.preview.counts.new).toBe(8);
+    expect(eight.run.preview.samples).toHaveLength(5);
+
+    const item = await ledger();
+    const file = write("days.csv", "Code,Day\nD1,03/04/2026\n");
+    const refused = await importing(c.cli, [
       item,
       "lines",
       file,
       "--match-key",
       "Code",
-      "--match-id",
-      "Code",
-      "--yes",
+      "--preview",
     ]);
-    expect(both.code).toBe(1);
-    const fresh = await c.cli.refused([
-      "rows",
-      "import",
-      "--new-table",
-      unique("Keyed"),
+    expect(refused.code).toBe(1);
+    expect(refused.run.preview.counts).toMatchObject({ new: 0, refused: 1 });
+    const clean = await importing(c.cli, [
+      item,
+      "lines",
       file,
       "--match-key",
       "Code",
-      "--yes",
+      "--date-format",
+      "Day=DD/MM/YYYY",
+      "--preview",
     ]);
-    expect(fresh.code).toBe(2);
+    expect(clean.code).toBe(0);
     expect(await rowsOf(item, "lines")).toEqual([]);
   });
 });
@@ -797,27 +903,21 @@ describe("rows import stopped while the preview is read", () => {
 });
 
 describe("rows import of a large file that stops", () => {
-  it("stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates", async () => {
-    const item = await ledger();
+  const manyRows = (): string => {
     const lines = ["Code,Name"];
     for (let n = 1; n <= 1100; n++)
       lines.push(`C${String(n)},Row ${String(n)}`);
-    const file = write("many.csv", `${lines.join("\n")}\n`);
-    const options = [
-      "rows",
-      "import",
-      item,
-      "lines",
-      file,
-      "--match-key",
-      "Code",
-    ];
+    return `${lines.join("\n")}\n`;
+  };
 
+  /** Runs an import that gets Ctrl-C once Marfa has taken its first write. */
+  async function stoppedAfterFirstWrite(args: string[], json = true) {
     let interrupt: (() => Promise<void>) | undefined;
     let posts = 0;
     const proxy = await front({
       after: async (method, path) => {
-        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
+        if (method !== "POST" || !/\/tables\/(lines|table)\/rows$/.test(path))
+          return;
         posts += 1;
         // The answer goes back only once the command has its stop set.
         if (posts === 1) await interrupt!();
@@ -827,13 +927,22 @@ describe("rows import of a large file that stops", () => {
     const child = c.cli
       .withEnv(STOP_FAULT)
       .at(proxy)
-      .hold([...options, "--yes"]);
+      .hold(["rows", "import", ...args, "--yes"], { json });
     interrupt = interrupter(child);
     child.stdout!.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
     });
     const code = await once(child, "close");
     expect(posts).toBe(1);
+    return { code, stdout };
+  }
+
+  it("stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates", async () => {
+    const item = await ledger();
+    const file = write("many.csv", manyRows());
+    const options = [item, "lines", file, "--match-key", "Code"];
+
+    const { code, stdout } = await stoppedAfterFirstWrite(options);
     expect(code).toBe(130);
     const stopped = JSON.parse(stdout) as Run;
     expect(stopped.report).toMatchObject({
@@ -845,9 +954,80 @@ describe("rows import of a large file that stops", () => {
     expect(stopped.report!.undo.row_batches).toHaveLength(1);
     expect(await rowsOf(item, "lines")).toHaveLength(1000);
 
-    const rerun = await importing(c.cli, [
+    const rerun = await importing(c.cli, [...options, "--yes"]);
+    expect(rerun.code).toBe(0);
+    expect(rerun.run.report).toMatchObject({
+      created: 100,
+      unchanged: 1000,
+      complete: true,
+    });
+    const held = await rowsOf(item, "lines");
+    expect(held).toHaveLength(1100);
+    expect(new Set(held.map((row) => row.values.code)).size).toBe(1100);
+  });
+
+  it("prints the command that runs a stopped import again when it holds a key, as text and as the report's finish", async () => {
+    const item = await ledger();
+    const file = write("many.csv", manyRows());
+    const options = [item, "lines", file, "--match-key", "Code"];
+
+    const asJson = await stoppedAfterFirstWrite(options);
+    const finish = (JSON.parse(asJson.stdout) as Run).report!.finish!;
+    expect(finish.command).toBe(
+      `marfa rows import ${item} lines ${file} --match-key Code --yes`,
+    );
+    expect(finish.note).toContain("found again by the key");
+
+    const asText = await stoppedAfterFirstWrite(
+      [item, "lines", write("more.csv", manyRows()), "--match-key", "Code"],
+      false,
+    );
+    expect(asText.code).toBe(130);
+    expect(asText.stdout).toContain("Stopped:");
+    expect(asText.stdout).toMatch(
+      new RegExp(
+        `^  marfa rows import ${item} lines \\S+ --match-key Code --yes$`,
+        "m",
+      ),
+    );
+  });
+
+  it("says that a stopped import with no key would add the saved rows again, and prints no command", async () => {
+    const item = await ledger();
+    const { code, stdout } = await stoppedAfterFirstWrite([
       item,
       "lines",
+      write("many.csv", manyRows()),
+    ]);
+    expect(code).toBe(130);
+    const stopped = JSON.parse(stdout) as Run;
+    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
+    expect(stopped.report!.finish!.command).toBeNull();
+    expect(stopped.report!.finish!.note).toContain("would add them again");
+    expect(stopped.report!.finish!.note).toContain("--match-key");
+  });
+
+  it("prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header", async () => {
+    const file = write("many.csv", manyRows());
+    const { code, stdout } = await stoppedAfterFirstWrite([
+      "--new-table",
+      unique("Stopped"),
+      file,
+      "--match-key",
+      "Code",
+    ]);
+    expect(code).toBe(130);
+    const stopped = JSON.parse(stdout) as Run;
+    const table = stopped.report!.table!;
+    trackItem(c.ctx, table);
+    expect(stopped.report).toMatchObject({ created: 1000, not_attempted: 100 });
+    expect(stopped.report!.finish!.command).toBe(
+      `marfa rows import ${table} table ${file} --match-key Code --yes`,
+    );
+
+    const rerun = await importing(c.cli, [
+      table,
+      "table",
       file,
       "--match-key",
       "Code",
@@ -859,9 +1039,7 @@ describe("rows import of a large file that stops", () => {
       unchanged: 1000,
       complete: true,
     });
-    const held = await rowsOf(item, "lines");
-    expect(held).toHaveLength(1100);
-    expect(new Set(held.map((row) => row.values.code)).size).toBe(1100);
+    expect(await rowsOf(table, "table")).toHaveLength(1100);
   });
 });
 
@@ -952,6 +1130,38 @@ describe("rows export", () => {
       join(dir, `${randomUUID()}.json`),
     ]);
     expect(asJson.formula_cells).toBe(1);
+  });
+
+  it("refuses --guard-formulas for JSON and JSON Lines, and writes nothing", async () => {
+    const item = await ledger();
+    // The witness: the same options write a guarded CSV file.
+    const csv = join(dir, `${randomUUID()}.csv`);
+    await c.cli.json([
+      "rows",
+      "export",
+      item,
+      "lines",
+      "--output",
+      csv,
+      "--guard-formulas",
+    ]);
+    expect(existsSync(csv)).toBe(true);
+    for (const format of ["json", "jsonl"]) {
+      const path = join(dir, `${randomUUID()}.${format}`);
+      const refused = await c.cli.refused([
+        "rows",
+        "export",
+        item,
+        "lines",
+        "--format",
+        format,
+        "--output",
+        path,
+        "--guard-formulas",
+      ]);
+      expect(refused.code, format).toBe(1);
+      expect(existsSync(path), format).toBe(false);
+    }
   });
 
   it("leaves the file it was asked to write as it was when a page of rows cannot be read", async () => {

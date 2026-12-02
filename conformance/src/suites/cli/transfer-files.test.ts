@@ -487,6 +487,64 @@ describe("rows import into a new table", () => {
   });
 });
 
+describe("rows import into a new table with dates", () => {
+  it("says how to make a text column that reads as dates a date column, and makes one under --kind and --date-format", async () => {
+    const file = write(
+      "dates.csv",
+      "Name,Due,Seen\nAlpha,25/04/2026,03/04/2026\nBeta,03/05/2026,04/03/2026\n",
+    );
+    const preview = await importing([
+      "--new-table",
+      unique("Dates"),
+      file,
+      "--preview",
+    ]);
+    expect(preview.code).toBe(0);
+    expect(preview.run.preview.new_table?.columns).toEqual([
+      "name (string)",
+      "due (string)",
+      "seen (string)",
+    ]);
+    expect(preview.run.preview.column_hints).toEqual([
+      { header: "Due", column: "due", date_layouts: ["DD/MM/YYYY"] },
+      {
+        header: "Seen",
+        column: "seen",
+        date_layouts: ["DD/MM/YYYY", "MM/DD/YYYY"],
+      },
+    ]);
+    const text = await c.cli.run([
+      "rows",
+      "import",
+      "--new-table",
+      unique("Dates"),
+      file,
+      "--preview",
+    ]);
+    expect(text.stdout).toContain(
+      "Due looks like dates (DD/MM/YYYY): add --kind Due=date --date-format Due=DD/MM/YYYY to make it a date column.",
+    );
+    expect(text.stdout).toContain(
+      "Seen looks like dates, but the file does not say whether they are DD/MM/YYYY or MM/DD/YYYY",
+    );
+
+    const made = await importing([
+      "--new-table",
+      unique("Dates"),
+      file,
+      "--kind",
+      "Due=date",
+      "--date-format",
+      "Due=DD/MM/YYYY",
+      "--preview",
+    ]);
+    expect(made.run.preview.new_table?.columns).toContain("due (date)");
+    expect(made.run.preview.column_hints.map((hint) => hint.header)).toEqual([
+      "Seen",
+    ]);
+  });
+});
+
 describe("rows export", () => {
   it("refuses to write a workbook, whether the format or the file name asks for one, and writes nothing", async () => {
     const item = await ledger();

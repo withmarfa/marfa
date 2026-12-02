@@ -3084,6 +3084,20 @@ When `marfa rows import --new-table` makes a table, the CLI MUST give each colum
 
 **Tests:** `cli/transfer-files.test.ts › makes each column of the kind its values fit, or the kind --kind names, and keeps a leading zero`.
 
+### `cli/transfer-new-table-date-hint`
+
+When `marfa rows import --new-table` proposes a text column whose every value reads as a date, the CLI MUST print the `--kind` and `--date-format` options that make it a date column.
+
+**Reason:** the file may write dates two ways, so the CLI keeps the column as text until a person names the layout.
+
+**Tests:** `cli/transfer-files.test.ts › says how to make a text column that reads as dates a date column, and makes one under --kind and --date-format`.
+
+### `cli/transfer-new-table-date-hint-json`
+
+Where `--json` is given, when `marfa rows import --new-table` proposes a text column whose every value reads as a date, the CLI MUST list the column in `column_hints` with its header, its column name and the layouts every value fits.
+
+**Tests:** `cli/transfer-files.test.ts › says how to make a text column that reads as dates a date column, and makes one under --kind and --date-format`.
+
 ### `cli/transfer-key-repeats`
 
 If two records of the file hold the same key, then the CLI MUST refuse each of them.
@@ -3102,27 +3116,43 @@ If two records of the file hold the same key, then the CLI MUST save the records
 
 If `--match-key` and `--match-id` are both given, then the CLI MUST exit 1.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing`.
 
 ### `cli/transfer-key-and-ids-saves-nothing`
 
 If `--match-key` and `--match-id` are both given, then the CLI MUST save nothing.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing`.
 
-### `cli/transfer-key-new-table`
+### `cli/transfer-ids-new-table`
 
-If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST refuse the command as a usage error with exit 2.
+If `--match-id` is given with `--new-table`, then the CLI MUST refuse the command as a usage error with exit 2.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing`.
 
-### `cli/transfer-key-new-table-saves-nothing`
+### `cli/transfer-ids-new-table-saves-nothing`
 
-If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST save nothing.
+If `--match-id` is given with `--new-table`, then the CLI MUST save nothing.
 
 **Reason:** a new table holds no rows to match.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a column of ids for a new table, and saves nothing`.
+
+### `cli/transfer-new-table-keyed`
+
+Where `--match-key` is given with `--new-table`, the CLI MUST save the file's records into the table it makes.
+
+**Reason:** an import that stops can be run again against the new table, which finds the saved rows by the key.
+
+**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`.
+
+### `cli/transfer-new-table-rerun`
+
+When an import that made a new table under `--match-key` is run again against that table with the same file and key, the CLI MUST find each saved row by its key and change none.
+
+**Reason:** the columns of the new table carry the names the file's headers become, so the second run finds each by its header.
+
+**Tests:** `cli/rows-transfer.test.ts › makes a new table under a key, and a second run against that table finds its rows by the key`, `› prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`.
 
 ### `cli/transfer-items-name`
 
@@ -3181,6 +3211,22 @@ When the preview holds a changed record, the CLI MUST show each changed field wi
 Where `--preview` is given, the CLI MUST save nothing.
 
 **Tests:** `cli/rows-transfer.test.ts › previews an edit made in Marfa, saves it only with --yes, and shows each change as Marfa holds it and as the file says it`.
+
+### `cli/transfer-preview-refused-exit`
+
+Where `--preview` is given and the preview holds a refused record, the CLI MUST exit 1.
+
+**Reason:** a save exits 1 for the same record, so a script that previews first gets the answer the save would give.
+
+**Tests:** `cli/rows-transfer.test.ts › previews up to five new records with the values the file gives, and exits 1 for a preview that holds a refused record`.
+
+### `cli/transfer-preview-samples`
+
+When the preview holds a new record, the CLI MUST show the values the file gives for up to the first five new records.
+
+**Reason:** a person sees how the file's columns read before agreeing to save.
+
+**Tests:** `cli/rows-transfer.test.ts › previews up to five new records with the values the file gives, and exits 1 for a preview that holds a refused record`.
 
 ### `cli/transfer-yes-saves`
 
@@ -3332,7 +3378,7 @@ When a file sets an item's tags and no writer has changed them since the preview
 
 ### `cli/transfer-tags-guarded`
 
-If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST leave the item as it is.
+If another writer changes an item's tags after the preview and the file's tags for the item differ from the tags the preview read, then the CLI MUST leave the item as it is.
 
 **Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so the CLI names the tags the preview read (`items/bulk-read-tags-stale`), and a tag added since then is kept.
 
@@ -3340,15 +3386,33 @@ If another writer changes an item's tags after the preview and the file sets the
 
 ### `cli/transfer-tags-reported`
 
-If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST report the item as changed since the preview.
+If another writer changes an item's tags after the preview and the file's tags for the item differ from the tags the preview read, then the CLI MUST report the item as changed since the preview.
 
 **Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
 
 ### `cli/transfer-tags-exit`
 
-If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST exit 1.
+If another writer changes an item's tags after the preview and the file's tags for the item differ from the tags the preview read, then the CLI MUST exit 1.
 
 **Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
+### `cli/transfer-tags-same-kept`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the CLI MUST keep the added tag.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
+
+### `cli/transfer-tags-same-fields`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the CLI MUST write the file's other fields for the item.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
+
+### `cli/transfer-tags-same-not-reported`
+
+If another writer adds a tag to an item after the preview and the file's tags for the item are the tags the preview read, then the CLI MUST NOT report the item as changed since the preview.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
 
 ### `cli/transfer-key-taken`
 
@@ -3387,6 +3451,42 @@ If Ctrl-C ends an import between two requests or while it waits to send again, t
 If Ctrl-C ends an import between two requests or while it waits to send again, then the CLI MUST exit 130.
 
 **Tests:** `cli/rows-transfer.test.ts › stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates`, `cli/rows-transfer.test.ts › ends a wait at Ctrl-C, and sends no more`, `cli/rows-transfer.test.ts › ends a wait while the preview is read at Ctrl-C, and says nothing was saved`.
+
+### `cli/transfer-finish-command`
+
+If an import ends with a record not sent, refused by Marfa or unsettled, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
+
+**Reason:** a person who stopped an import, or whose connection dropped, finishes it by running the command, with no flag to recall.
+
+**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`.
+
+### `cli/transfer-finish-new-table`
+
+If an import into a new table ends with a record not sent after the table was made, and the import holds a key, then the CLI MUST print the command that runs the import against the table it made.
+
+**Reason:** running the import with `--new-table` again would make a second table.
+
+**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import into a new table against the table it made, and a rerun finds the columns by header`.
+
+### `cli/transfer-finish-keyless`
+
+If an import of rows with no key ends with a record not sent, refused by Marfa or unsettled after it saved a row, then the CLI MUST say that a second run would add the saved rows again and that `--match-key` names the column that prevents it.
+
+**Tests:** `cli/rows-transfer.test.ts › says that a stopped import with no key would add the saved rows again, and prints no command`.
+
+### `cli/transfer-finish-keyless-no-command`
+
+If an import of rows with no key ends with a record not sent, refused by Marfa or unsettled after it saved a row, then the CLI MUST NOT print a command that runs the import again.
+
+**Reason:** the same command would add every saved row a second time.
+
+**Tests:** `cli/rows-transfer.test.ts › says that a stopped import with no key would add the saved rows again, and prints no command`.
+
+### `cli/transfer-finish-json`
+
+Where `--json` is given, the CLI MUST carry what it says of finishing an import in the report's `finish` member, as `command` and `note`.
+
+**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`, `› says that a stopped import with no key would add the saved rows again, and prints no command`.
 
 ### `cli/transfer-rerun-after-stop`
 
@@ -3503,6 +3603,20 @@ Where `--guard-formulas` is given, the CLI MUST write a CSV cell that a spreadsh
 Where `--guard-formulas` is given, the CLI MUST count each CSV cell it guards as guarded.
 
 **Tests:** `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
+
+### `cli/transfer-guard-json-refused`
+
+If `--guard-formulas` is given for an export that writes JSON or JSON Lines, then the CLI MUST exit 1.
+
+**Reason:** JSON is written as it is, and a guard would change a value a program reads back.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses --guard-formulas for JSON and JSON Lines, and writes nothing`.
+
+### `cli/transfer-guard-json-writes-nothing`
+
+If `--guard-formulas` is given for an export that writes JSON or JSON Lines, then the CLI MUST write nothing.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses --guard-formulas for JSON and JSON Lines, and writes nothing`.
 
 ### `cli/transfer-export-atomic`
 

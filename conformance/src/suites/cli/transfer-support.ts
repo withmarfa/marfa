@@ -13,6 +13,12 @@ export interface Preview {
   counts: { new: number; changed: number; unchanged: number; refused: number };
   columns: { header: string; to: string | null }[];
   new_table: { title: string; columns: string[] } | null;
+  column_hints: { header: string; column: string; date_layouts: string[] }[];
+  samples: {
+    position: string;
+    key: string | null;
+    values: Record<string, unknown>;
+  }[];
   records: {
     position: string;
     key: string | null;
@@ -24,6 +30,7 @@ export interface Preview {
 
 /** What `--json` prints for a finished import. */
 export interface Report {
+  finish: { command: string | null; note: string } | null;
   saved: boolean;
   complete: boolean;
   created: number;
