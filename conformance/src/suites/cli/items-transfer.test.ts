@@ -1,0 +1,373 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cleanup, trackType } from "../../utils/setup.js";
+import { tempFolder } from "../../utils/temp-folder.js";
+import { cliContext, unique } from "./harness.js";
+import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
+import { transferKit } from "./transfer-support.js";
+import type { Exported, Hooks, Kit } from "./transfer-support.js";
+
+/**
+ * `marfa items import` and `marfa items export` move the items of one type
+ * through files, with made-up data: a shelf of books.
+ */
+
+interface Listed {
+  data: { id: string; properties: Record<string, unknown> }[];
+  next_cursor: string | null;
+}
+
+const BOOKS = [
+  "ID,Title,Author,Year",
+  "1,Dune,Frank Herbert,1965",
+  "2,Emma,Jane Austen,1815",
+  "",
+].join("\n");
+
+let c: CliContext;
+let dir: string;
+let bookType: string;
+let roundType: string;
+let k: Kit;
+
+const write = (name: string, text: string | Buffer) => k.write(name, text);
+const front = (hooks: Hooks = {}) => k.front(hooks);
+const importing = (cli: Cli, args: string[]) => k.importing("items", cli, args);
+
+async function held(source: string): Promise<Listed["data"]> {
+  const listed = await c.cli.json<Listed>([
+    "items",
+    "list",
+    "--type",
+    bookType,
+    "--source",
+    source,
+    "--limit",
+    "100",
+  ]);
+  return listed.data;
+}
+
+beforeAll(async () => {
+  c = await cliContext("items-transfer");
+  dir = tempFolder("marfa-cli-items-transfer-");
+  k = transferKit(c, dir);
+  bookType = `user.${unique("cli-xfer-book")}`;
+  await c.cli.json([
+    "types",
+    "register",
+    "--body",
+    JSON.stringify({
+      id: bookType,
+      fields: {
+        title: { type: "string" },
+        author: { type: "string" },
+        year: { type: "integer" },
+      },
+    }),
+  ]);
+  trackType(c.ctx, bookType);
+  roundType = `user.${unique("cli-xfer-round")}`;
+  await c.cli.json([
+    "types",
+    "register",
+    "--body",
+    JSON.stringify({
+      id: roundType,
+      fields: {
+        title: { type: "string" },
+        author: { type: "string" },
+        year: { type: "integer" },
+      },
+    }),
+  ]);
+  trackType(c.ctx, roundType);
+});
+
+afterAll(async () => {
+  k.close();
+  await cleanup(c.ctx);
+});
+
+describe("items import under a key and a name", () => {
+  it("imports books under a key and a name twice, and the second time changes nothing", async () => {
+    const name = unique("books");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const first = await importing(c.cli, [
+      ...options,
+      write("books.csv", BOOKS),
+    ]);
+    expect(first.code).toBe(0);
+    expect(first.run.report).toMatchObject({
+      created: 2,
+      updated: 0,
+      complete: true,
+    });
+    expect(first.run.report!.undo.created_items).toHaveLength(2);
+    const made = await c.cli.json<ItemEnvelope>([
+      "items",
+      "get",
+      first.run.report!.undo.created_items[0]!,
+    ]);
+    expect(made.item).toMatchObject({
+      source: `import:${name}`,
+      type: bookType,
+    });
+    expect(["1", "2"]).toContain(made.item.source_id);
+
+    const again = await importing(c.cli, [
+      ...options,
+      write("books.csv", BOOKS),
+    ]);
+    expect(again.code).toBe(0);
+    expect(again.run.preview.counts).toEqual({
+      new: 0,
+      changed: 0,
+      unchanged: 2,
+      refused: 0,
+    });
+    expect(again.run.report).toMatchObject({ created: 0, updated: 0 });
+    expect(await held(`import:${name}`)).toHaveLength(2);
+  });
+
+  it("keeps two files that both have an ID of 1 apart under different names, and finds an item again only under its own name", async () => {
+    const shelf = unique("shelf");
+    const atlas = unique("atlas");
+    const same = (name: string, title: string) => [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+      write("one.csv", `ID,Title\n1,${title}\n`),
+    ];
+    const one = await importing(c.cli, same(shelf, "Dune"));
+    const two = await importing(c.cli, same(atlas, "Atlas Shrugged"));
+    expect(one.run.report).toMatchObject({ created: 1 });
+    expect(two.run.report).toMatchObject({ created: 1 });
+    expect((await held(`import:${shelf}`))[0]!.properties.title).toBe("Dune");
+    expect((await held(`import:${atlas}`))[0]!.properties.title).toBe(
+      "Atlas Shrugged",
+    );
+
+    const edited = await importing(c.cli, same(shelf, "Dune Messiah"));
+    expect(edited.run.report).toMatchObject({ created: 0, updated: 1 });
+    expect(edited.run.report!.undo.changed_items).toMatchObject([
+      { version_before: 1, version_after: 2 },
+    ]);
+    expect((await held(`import:${shelf}`))[0]!.properties.title).toBe(
+      "Dune Messiah",
+    );
+    expect((await held(`import:${atlas}`))[0]!.properties.title).toBe(
+      "Atlas Shrugged",
+    );
+  });
+
+  it("refuses a name that cannot be a source, and each record whose key repeats in the file", async () => {
+    const bad = await c.cli.refused([
+      "items",
+      "import",
+      "--type",
+      bookType,
+      "--as",
+      "Not A Name",
+      "--yes",
+      write("books.csv", BOOKS),
+    ]);
+    expect(bad.code).toBe(1);
+
+    const name = unique("repeat");
+    const { code, run } = await importing(c.cli, [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+      write("repeat.csv", "ID,Title\n1,One\n1,Two\n2,Three\n"),
+    ]);
+    expect(code).toBe(1);
+    expect(run.preview.counts).toMatchObject({ new: 1, refused: 2 });
+    expect(
+      (await held(`import:${name}`)).map((item) => item.properties.title),
+    ).toEqual(["Three"]);
+  });
+
+  it("saves nothing without a terminal or --yes, and says so", async () => {
+    const name = unique("quiet");
+    const options = [
+      "items",
+      "import",
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      write("books.csv", BOOKS),
+    ];
+    const out = await c.cli.run(options);
+    expect(out.code).toBe(2);
+    expect(out.stderr).toContain("nothing was saved");
+    expect(await held(`import:${name}`)).toEqual([]);
+  });
+
+  it("replaces an item's tags with the file's, without the version guard that would stop it when another writer tagged the item meanwhile", async () => {
+    const name = unique("tagged");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const made = await importing(c.cli, [
+      ...options,
+      write("tags.csv", "ID,Title\n1,Dune\n"),
+    ]);
+    const id = made.run.report!.undo.created_items[0]!;
+    let tagged = false;
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method === "POST" && path === "/items/bulk" && !tagged) {
+          tagged = true;
+          await c.cli.json(["items", "tags", "add", id, "added-meanwhile"]);
+        }
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("tags.csv", 'ID,Title,Tags\n1,Dune,"classic,scifi"\n'),
+    ]);
+    expect(tagged).toBe(true);
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({ updated: 1, complete: true });
+    const after = await c.cli.json<ItemEnvelope>(["items", "get", id]);
+    expect(after.metadata?.tags.sort()).toEqual(["classic", "scifi"]);
+  });
+});
+
+describe("items export", () => {
+  const formats = ["csv", "tsv", "json", "jsonl"] as const;
+
+  it("writes each format and reads each back as nothing to change", async () => {
+    const name = unique("roundtrip");
+    await importing(c.cli, [
+      "--type",
+      roundType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+      write(
+        "books.csv",
+        'ID,Title,Author,Year,Tags\n1,Dune,Frank Herbert,1965,"classic,scifi"\n2,Emma,Jane Austen,1815,\n',
+      ),
+    ]);
+    const listed = async () =>
+      (
+        await c.cli.run([
+          "items",
+          "export",
+          "--type",
+          roundType,
+          "--format",
+          "jsonl",
+        ])
+      ).stdout;
+    const before = await listed();
+    expect(before.trim().split("\n")).toHaveLength(2);
+    expect(before).toContain("classic");
+    for (const format of formats) {
+      const path = join(dir, `${randomUUID()}.${format}`);
+      const written = await c.cli.json<Exported>([
+        "items",
+        "export",
+        "--type",
+        roundType,
+        "--format",
+        format,
+        "--output",
+        path,
+      ]);
+      expect(written, format).toMatchObject({
+        records: 2,
+        format,
+        output: path,
+      });
+      const back = await importing(c.cli, [
+        "--type",
+        roundType,
+        "--as",
+        name,
+        "--yes",
+        path,
+      ]);
+      expect(back.code, format).toBe(0);
+      expect(back.run.preview.counts, format).toEqual({
+        new: 0,
+        changed: 0,
+        unchanged: 2,
+        refused: 0,
+      });
+    }
+    expect(await listed()).toEqual(before);
+  });
+
+  it("exports the items of a type to standard output, and the same to a file", async () => {
+    const name = unique("shown");
+    await importing(c.cli, [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+      write("books.csv", BOOKS),
+    ]);
+    const out = await c.cli.run([
+      "items",
+      "export",
+      "--type",
+      bookType,
+      "--format",
+      "jsonl",
+    ]);
+    expect(out.code).toBe(0);
+    const lines = out.stdout.trim().split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.parse(lines[0]!)).toHaveProperty("title");
+    expect(out.stderr).toContain("Exported");
+    const csv = await c.cli.run(["items", "export", "--type", bookType]);
+    expect(csv.stdout.split("\r\n")[0]).toBe("id,title,author,year,tags");
+    const path = join(dir, `${randomUUID()}.jsonl`);
+    await c.cli.json([
+      "items",
+      "export",
+      "--type",
+      bookType,
+      "--format",
+      "jsonl",
+      "--output",
+      path,
+    ]);
+    expect(readFileSync(path, "utf8")).toBe(out.stdout);
+  });
+});
