@@ -407,16 +407,38 @@ describe("it installs nothing it cannot vouch for", () => {
 });
 
 describe("it checks who made the release before it installs anything", () => {
-  const WORKFLOW = "withmarfa/marfa/.github/workflows/release.yml";
   const SIGNER =
     "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v0.0.23";
 
-  /** A program that logs its arguments and exits as asked. `gh auth token` always answers. */
-  function standIn(path: string, name: string, log: string, exit: number) {
+  type Stand = {
+    /** An older gh has no `attestation` command; an older cosign cannot read GitHub's bundles. */
+    old?: boolean;
+    /** gh answers `gh auth token` with an error when it is not signed in. */
+    signedIn?: boolean;
+  };
+
+  /** A program that logs its arguments and exits as asked. */
+  function standIn(
+    path: string,
+    name: string,
+    log: string,
+    exit: number,
+    options: Stand = {},
+  ) {
     const body =
       name === "gh"
-        ? `if [ "$1" = auth ]; then exit 0; fi\n`
-        : `case "$*" in *--help*) echo "--new-bundle-format"; exit 0 ;; esac\n`;
+        ? `if [ "$1" = auth ]; then exit ${options.signedIn === false ? 1 : 0}; fi
+case "$*" in *--help*) ${
+            options.old
+              ? 'echo "unknown command attestation" >&2; exit 1'
+              : 'echo "--repo --cert-identity --cert-oidc-issuer --source-ref --deny-self-hosted-runners"; exit 0'
+          } ;; esac\n`
+        : `case "$*" in *--help*) ${
+            options.old
+              ? 'echo "--certificate-github-workflow-trigger"'
+              : 'echo "--new-bundle-format --certificate-github-workflow-trigger"'
+          }; exit 0 ;; esac
+case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac\n`;
     writeFileSync(
       join(path, name),
       `#!/bin/sh\n${body}echo "$*" >> "${log}"\nexit ${exit}\n`,
@@ -424,8 +446,8 @@ describe("it checks who made the release before it installs anything", () => {
     chmodSync(join(path, name), 0o755);
   }
 
-  /** The real curl, except that GitHub's attestation API answers with one bundle. */
-  function curlStandIn(path: string, log: string) {
+  /** The real curl, except that GitHub's attestation API answers with one bundle, or with `status`. */
+  function curlStandIn(path: string, log: string, status = 200) {
     const real = execFileSync("sh", ["-c", "command -v curl"], {
       encoding: "utf8",
     }).trim();
@@ -437,6 +459,7 @@ case "$*" in
     echo "$*" >> "${log}.curl"
     while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
     printf '{"attestations":[{"bundle":{"mediaType":"bundle"}}]}' > "$out"
+    printf '%s' ${status}
     exit 0 ;;
 esac
 exec "${real}" "$@"
@@ -445,11 +468,15 @@ exec "${real}" "$@"
     chmodSync(join(path, "curl"), 0o755);
   }
 
-  function withTools(names: Array<"gh" | "cosign">, exit: number) {
+  function withTools(
+    names: Array<"gh" | "cosign">,
+    exit: number,
+    options: Stand & { api?: number } = {},
+  ) {
     const path = folder();
     const log = join(folder(), "calls");
-    for (const name of names) standIn(path, name, log, exit);
-    if (names.includes("cosign")) curlStandIn(path, log);
+    for (const name of names) standIn(path, name, log, exit, options);
+    if (names.includes("cosign")) curlStandIn(path, log, options.api);
     return { env: { PATH: `${path}:${systemTools()}` }, log };
   }
 
@@ -471,7 +498,7 @@ exec "${real}" "$@"
     for (const line of lines) {
       expect(line).toContain("attestation verify");
       expect(line).toContain("--repo withmarfa/marfa");
-      expect(line).toContain(`--signer-workflow ${WORKFLOW}`);
+      expect(line).toContain(`--cert-identity ${SIGNER}`);
       expect(line).toContain("--source-ref refs/tags/v0.0.23");
       expect(line).toContain(
         "--cert-oidc-issuer https://token.actions.githubusercontent.com",
@@ -549,7 +576,7 @@ exec "${real}" "$@"
     expect(installed(done.dir)).toBe(true);
     expect(done.out).toContain("could not check who made this release");
     expect(done.out).toContain(
-      `gh attestation verify marfa-0.0.23-checksums.txt --repo withmarfa/marfa --signer-workflow ${WORKFLOW} --source-ref refs/tags/v0.0.23 --deny-self-hosted-runners`,
+      `gh attestation verify marfa-0.0.23-checksums.txt --repo withmarfa/marfa --cert-identity ${SIGNER} --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/tags/v0.0.23 --deny-self-hosted-runners`,
     );
   });
 
@@ -570,4 +597,100 @@ exec "${real}" "$@"
     expect(done.status, done.err).toBe(0);
     expect(calls(log)).toEqual([]);
   });
+
+  it("ignores MARFA_SKIP_PROOF for a download from GitHub itself", () => {
+    const path = folder();
+    const log = join(folder(), "calls");
+    standIn(path, "gh", log, 1);
+    const base = release("0.0.23");
+    const real = execFileSync("sh", ["-c", "command -v curl"], {
+      encoding: "utf8",
+    }).trim();
+    // GitHub's address answers from the local release, as the script's own tests do not.
+    writeFileSync(
+      join(path, "curl"),
+      `#!/bin/sh
+for last; do :; done
+case "$last" in
+  https://github.com/withmarfa/marfa/releases/download/v0.0.23/*)
+    file=\${last##*/}
+    while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+    exec "${real}" -fsSL -o "$out" "file://${base}/$file" ;;
+esac
+exec "${real}" "$@"
+`,
+    );
+    chmodSync(join(path, "curl"), 0o755);
+    const done = install(base, {
+      env: {
+        PATH: `${path}:${systemTools()}`,
+        MARFA_SKIP_PROOF: "1",
+        MARFA_DOWNLOAD_BASE: "",
+      },
+    });
+    expect(done.out).not.toContain("Skipping");
+    expect(calls(log).some((line) => line.includes("attestation"))).toBe(true);
+    expect(done.status).not.toBe(0);
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("falls through from a gh too old to check proofs to cosign", () => {
+    const path = folder();
+    const log = join(folder(), "calls");
+    standIn(path, "gh", log, 1, { old: true });
+    standIn(path, "cosign", log, 0);
+    curlStandIn(path, log);
+    const done = install(release("0.0.23"), {
+      env: { PATH: `${path}:${systemTools()}` },
+    });
+    expect(done.status, done.err).toBe(0);
+    expect(done.out).toContain("with cosign");
+    expect(calls(log).some((line) => line.startsWith("attestation"))).toBe(
+      false,
+    );
+  });
+
+  it("falls through from a gh that is not signed in to cosign", () => {
+    const path = folder();
+    const log = join(folder(), "calls");
+    standIn(path, "gh", log, 1, { signedIn: false });
+    standIn(path, "cosign", log, 0);
+    curlStandIn(path, log);
+    const done = install(release("0.0.23"), {
+      env: { PATH: `${path}:${systemTools()}` },
+    });
+    expect(done.status, done.err).toBe(0);
+    expect(done.out).toContain("with cosign");
+  });
+
+  it("warns and installs when gh is too old and there is no cosign", () => {
+    const { env } = withTools(["gh"], 1, { old: true });
+    const done = install(release("0.0.23"), { env });
+    expect(done.status, done.err).toBe(0);
+    expect(done.out).toContain("could not check who made this release");
+  });
+
+  it("treats a cosign that cannot read GitHub's bundles as absent", () => {
+    const { env } = withTools(["cosign"], 0, { old: true });
+    const done = install(release("0.0.23"), { env });
+    expect(done.status, done.err).toBe(0);
+    expect(done.out).toContain("could not check who made this release");
+  });
+
+  it.each([
+    [403, "asked it too often"],
+    [429, "asked it too often"],
+    [404, "has no proof"],
+    [500, "answered 500"],
+  ])(
+    "refuses with a true reason when GitHub answers %i for the proof",
+    (api, said) => {
+      const { env } = withTools(["cosign"], 0, { api });
+      const done = install(release("0.0.23"), { env });
+      expect(done.status).not.toBe(0);
+      expect(done.err).toContain(said);
+      expect(done.err).toContain("Nothing was installed");
+      expect(installed(done.dir)).toBe(false);
+    },
+  );
 });
