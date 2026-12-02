@@ -88,6 +88,35 @@ describe("connectors from the terminal", () => {
       withProblems.data.find((row) => row.id === registered.id)?.problems,
     ).toEqual({ feed: "Feed unavailable" });
 
+    const plain = await c.operator.run(["connectors", "list"]);
+    expect(plain.code).toBe(0);
+    const plainRow = plain.stdout
+      .split("\n")
+      .find((line) => line.startsWith(registered.id));
+    expect(plainRow).toContain("feed: Feed unavailable");
+    await connector.json([
+      "connectors",
+      "state",
+      "put",
+      registered.id,
+      "--process",
+      "problems-test",
+      "--body",
+      "{}",
+      "--problems",
+      "{}",
+    ]);
+    const clearedPlain = await c.operator.run(["connectors", "list"]);
+    expect(clearedPlain.code).toBe(0);
+    expect(clearedPlain.stdout).not.toContain("Feed unavailable");
+    const cleared = await c.operator.json<{ data: Connector[] }>([
+      "connectors",
+      "list",
+    ]);
+    expect(
+      cleared.data.find((row) => row.id === registered.id)?.problems,
+    ).toEqual({});
+
     // The same key registering again is the same connector, renamed.
     const renamed = await connector.json<Connector>([
       "connectors",

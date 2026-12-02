@@ -2468,7 +2468,7 @@ When a caller runs `marfa --socket PATH items summaries`, the CLI MUST send the 
 
 ### `cli/problems-cli`
 
-When `marfa connectors list` returns a registration, the CLI MUST include its current problems.
+When `marfa connectors list` returns a registration, the CLI MUST show its current problems in its plain output and include them in its JSON output.
 
 **Tests:** `cli/connectors.test.ts › registers, heartbeats, reports a run, and is removed by the operator`.
 

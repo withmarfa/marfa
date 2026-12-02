@@ -1155,6 +1155,7 @@ fn record_columns(record: &Value) -> Cols {
                 "last run",
                 "finished",
                 "note",
+                "problems",
                 "host sandbox",
             ],
             vec![
@@ -1164,6 +1165,7 @@ fn record_columns(record: &Value) -> Cols {
                 outcome.to_string(),
                 when.to_string(),
                 said.to_string(),
+                current_problems(record),
                 host_sandbox_status(record),
             ],
         );
@@ -1564,6 +1566,22 @@ fn delivery_answer(delivery: &Value) -> String {
         (None, Some(error)) => error.to_string(),
         (None, None) => "no answer yet".to_string(),
     }
+}
+
+/// A connector's saved problems as `key: message` pairs in key order, empty when it has none.
+fn current_problems(record: &Value) -> String {
+    record
+        .get("problems")
+        .and_then(Value::as_object)
+        .map(|problems| {
+            let mut pairs: Vec<_> = problems
+                .iter()
+                .map(|(key, message)| format!("{key}: {}", message.as_str().unwrap_or("")))
+                .collect();
+            pairs.sort();
+            pairs.join("; ")
+        })
+        .unwrap_or_default()
 }
 
 fn run_note(run: &Value) -> &str {
@@ -2217,6 +2235,28 @@ pub(crate) mod tests {
             "id  source  name     last run   finished              note          host sandbox\n\
              c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited  unreported\n\
              c2  linear  Tickets  never run                                      unreported"
+        );
+    }
+
+    #[test]
+    fn a_connector_shows_its_current_problems_by_key() {
+        let text = describe(&json!({
+            "data": [
+                {
+                    "id": "c1", "key_id": "k1", "source": "github", "name": "Issues",
+                    "last_run": null,
+                    "problems": {"feed": "Feed unavailable", "auth": "Token expired"},
+                },
+                {"id": "c2", "key_id": "k1", "source": "linear", "name": "Tickets", "last_run": null, "problems": {}},
+            ],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "id  source  name     last run   problems                                     host sandbox\n\
+             c1  github  Issues   never run  auth: Token expired; feed: Feed unavailable  unreported\n\
+             c2  linear  Tickets  never run                                               unreported"
         );
     }
 
