@@ -166,23 +166,23 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
         .collect()
 }
 
-/// The first whole number a float would change in an operation's `values`, read as written in `text`, with the batch at `root`.
+/// The first whole number a float would change in an operation's `values` or `expect`, read as written in `text`, with the batch at `root`.
 pub fn refuse_inexact_text(text: &str, root: &[&str]) -> Result<(), Refused> {
-    match integers::inexact_entry_under(text, root, "operations", "values") {
-        Some((index, error)) => Err(inexact(index, error)),
+    match integers::inexact_entry_under(text, root, "operations", &["values", "expect"]) {
+        Some((index, bag, error)) => Err(inexact(index, &bag, error)),
         None => Ok(()),
     }
 }
 
 /// As [`refuse_inexact_text`], for the `values` of operation `index` already parsed.
 pub fn refuse_inexact_values(index: usize, values: &Map<String, Value>) -> Result<(), Refused> {
-    integers::refuse_in_value(values).map_err(|error| inexact(index, error))
+    integers::refuse_in_value(values).map_err(|error| inexact(index, "values", error))
 }
 
-fn inexact(index: usize, error: RuleError) -> Refused {
+fn inexact(index: usize, bag: &str, error: RuleError) -> Refused {
     match error.fields.into_iter().next() {
-        Some(field) => Refused::at(index, &format!("values.{}", field.path), field.message),
-        None => Refused::at(index, "values", error.message),
+        Some(field) => Refused::at(index, &format!("{bag}.{}", field.path), field.message),
+        None => Refused::at(index, bag, error.message),
     }
 }
 

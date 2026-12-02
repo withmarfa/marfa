@@ -28,7 +28,8 @@ const ICON_SETS: [(&str, &str); 2] = [
 
 pub const FIELDS: [&str; 2] = ["name", "mark"];
 
-/// A source no credential holds, which any credential that may write a type may name.
+/// `import:<type>/<name>`: a source no credential holds, which any credential that may write
+/// `<type>` may name.
 const IMPORT: &str = "import:";
 const IMPORT_NAME_MAX: usize = 64;
 /// What a connector host's key holds as its own source, before the host's id.
@@ -48,23 +49,47 @@ pub fn names_import(source: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMPORT))
 }
 
-pub fn is_import(source: &str) -> bool {
-    source.strip_prefix(IMPORT).is_some_and(|name| {
-        (1..=IMPORT_NAME_MAX).contains(&name.len())
-            && name.bytes().all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-            })
-    })
+/// The type an import source is bound to, where the grammar admits the source.
+pub fn import_type(source: &str) -> Option<&str> {
+    let (type_id, name) = source.strip_prefix(IMPORT)?.split_once('/')?;
+    let named = (1..=IMPORT_NAME_MAX).contains(&name.len())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        });
+    (named && marfa_rules::grammar::type_id(type_id).unwrap_or(false)).then_some(type_id)
 }
 
-pub fn check_import(source: &str) -> Result<()> {
-    if !names_import(source) || is_import(source) {
+/// Refuses a source naming `import:` that the grammar does not admit or that is bound to a
+/// type other than `type_id`.
+pub fn check_import(source: &str, type_id: &str) -> Result<()> {
+    if !names_import(source) {
         return Ok(());
     }
-    let message = "An import source is import: followed by 1 to 64 lowercase letters, digits, dots, underscores or hyphens.";
-    Err(Refusal::validation(message)
+    match import_type(source) {
+        Some(bound) if bound == type_id => Ok(()),
+        Some(bound) => Err(source_invalid(format!(
+            "This import source is for {bound} items, not {type_id}."
+        ))),
+        None => Err(source_invalid(
+            "An import source is import: followed by a type identifier, a slash, and a name of 1 to 64 lowercase letters, digits, dots, underscores or hyphens.".to_string(),
+        )),
+    }
+}
+
+fn source_invalid(message: String) -> Refusal {
+    let errors = json!([{ "path": "source", "message": message }]);
+    Refusal::validation(message)
         .with_detail("field", "source")
-        .with_detail("errors", json!([{ "path": "source", "message": message }])))
+        .with_detail("errors", errors)
+}
+
+/// Whether a key, a plugin's connector or a connector registration holds `source`, as one did
+/// that took an import source before the prefix was reserved.
+pub fn import_held(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
+    Ok(keys::oldest_holding(tx, source, at)?.is_some()
+        || super::connector_hosts::plugin_holding(tx, source)?.is_some()
+        || !super::connectors::of_source(tx, source)?.is_empty()
+        || super::connectors::source_held(tx, source)?)
 }
 
 pub fn length(text: &str) -> usize {
@@ -421,26 +446,38 @@ mod tests {
     }
 
     #[test]
-    fn an_import_source_is_one_lowercase_name_and_reserved() {
-        let longest = format!("import:{}", "a".repeat(64));
-        for (source, named) in [
-            ("import:notes", true),
-            ("import:a-b_c.9", true),
-            (longest.as_str(), true),
-            ("import:", false),
-            ("import:Notes", false),
-            ("Import:notes", false),
-            ("import:a b", false),
-            ("import:a:b", false),
-            ("import:é", false),
+    fn an_import_source_is_one_type_and_one_lowercase_name_and_reserved() {
+        let longest = format!("import:core.note/{}", "a".repeat(64));
+        for (source, bound) in [
+            ("import:core.note/notes", Some("core.note")),
+            ("import:core.note/a-b_c.9", Some("core.note")),
+            ("import:app.acme.thing/x", Some("app.acme.thing")),
+            (longest.as_str(), Some("core.note")),
+            ("import:notes", None),
+            ("import:core.note", None),
+            ("import:core.note/", None),
+            ("import:/notes", None),
+            ("import:core/notes", None),
+            ("import:Core.note/notes", None),
+            ("import:core.note/Notes", None),
+            ("Import:core.note/notes", None),
+            ("import:core.note/a b", None),
+            ("import:core.note/a/b", None),
+            ("import:core.note/a:b", None),
+            ("import:core.note/é", None),
         ] {
-            assert_eq!(is_import(source), named, "{source}");
-            assert_eq!(check_import(source).is_ok(), named, "{source}");
+            assert_eq!(import_type(source), bound, "{source}");
+            assert_eq!(
+                check_import(source, "core.note").is_ok(),
+                bound == Some("core.note"),
+                "{source}"
+            );
             assert!(reserved(source), "{source}");
         }
-        assert!(check_import(&format!("{longest}a")).is_err());
-        assert!(check_import("imports:notes").is_ok());
-        assert!(check_import("im").is_ok());
+        assert_eq!(import_type(&format!("{longest}a")), None);
+        assert!(check_import("import:core.note/x", "core.note.child").is_err());
+        assert!(check_import("imports:notes", "core.note").is_ok());
+        assert!(check_import("im", "core.note").is_ok());
         assert!(!reserved("imports:notes"));
     }
 

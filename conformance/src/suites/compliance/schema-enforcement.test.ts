@@ -851,8 +851,8 @@ describe("source_allowlist lever", () => {
 
   it("refuses an import source the allow-list does not name, and takes one it names", async () => {
     const own = `${ctx.source}-import-own`;
-    const listed = `import:${ctx.runId}.listed`;
-    const unlisted = `import:${ctx.runId}.unlisted`;
+    const listed = `import:core.note/${ctx.runId.toLowerCase()}.listed`;
+    const unlisted = `import:core.note/${ctx.runId.toLowerCase()}.unlisted`;
     await setConfig({
       enforcement: {
         source_allowlist: { types: ["core.note"], sources: [own, listed] },
@@ -899,6 +899,74 @@ describe("source_allowlist lever", () => {
     expect(landed.status, JSON.stringify(landed.error)).toBe(201);
     trackItem(ctx, landed.data.item.id);
     expect(landed.data.item.source).toBe(listed);
+  });
+
+  it("asks it of the source an item holds when a bulk entry updates the item by its id", async () => {
+    const own = `${ctx.source}-held-own`;
+    await setConfig(originalConfig);
+    const elsewhere = await client.createItem({
+      type: "core.note",
+      properties: { body: "under the file's source" },
+    });
+    expect(elsewhere.status, JSON.stringify(elsewhere.error)).toBe(201);
+    trackItem(ctx, elsewhere.data.item.id);
+    const writer = await clientWithSource("allowlist-held", own);
+    const mine = await writer.createItem({
+      type: "core.note",
+      properties: { body: "under the writer's source" },
+    });
+    expect(mine.status, JSON.stringify(mine.error)).toBe(201);
+    trackItem(ctx, mine.data.item.id);
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [own] },
+      },
+    });
+
+    const refused = await writer.bulkItems({
+      items: [
+        {
+          id: elsewhere.data.item.id,
+          type: "core.note",
+          properties: { body: "updated past the list" },
+        },
+      ],
+      atomic: false,
+    });
+    expect(refused.status, JSON.stringify(refused.error)).toBe(200);
+    expect(refused.data.results[0]?.outcome).toBe("errored");
+    expect(refused.data.results[0]?.error?.code).toBe("forbidden");
+    expect(refused.data.results[0]?.error?.details).toMatchObject({
+      type: "core.note",
+      source: ctx.source,
+      allowed: [own],
+    });
+    const rolled = await writer.bulkItems({
+      items: [
+        {
+          id: elsewhere.data.item.id,
+          type: "core.note",
+          properties: { body: "updated past the list" },
+        },
+      ],
+    });
+    expect(rolled.status).toBe(403);
+    expect(rolled.error?.error.details?.code).toBe("forbidden");
+    const kept = await writer.getItem(elsewhere.data.item.id);
+    expect(kept.data.item.properties.body).toBe("under the file's source");
+
+    // The witness: the same entry for an item under the listed source lands.
+    const landed = await writer.bulkItems({
+      items: [
+        {
+          id: mine.data.item.id,
+          type: "core.note",
+          properties: { body: "updated under the list" },
+        },
+      ],
+    });
+    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+    expect(landed.data.results[0]?.outcome).toBe("updated");
   });
 });
 

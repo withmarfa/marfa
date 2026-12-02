@@ -13,6 +13,7 @@ mod undo;
 
 use std::collections::{HashMap, HashSet};
 
+use marfa_rules::number;
 use marfa_rules::rows;
 use marfa_rules::schema::Registry;
 use marfa_rules::validation;
@@ -98,7 +99,10 @@ pub(crate) fn not_found_table(table: &str) -> Refusal {
 /// A column the row holds no value for compares as `null`, as `expect` names it.
 fn refuse_changed(index: usize, id: &str, held: &Held, expect: &Map<String, Value>) -> Result<()> {
     let now = |column: &str| held.values.get(column).cloned().unwrap_or(Value::Null);
-    if expect.iter().all(|(column, value)| now(column) == *value) {
+    if expect
+        .iter()
+        .all(|(column, value)| number::same_value(&now(column), value))
+    {
         return Ok(());
     }
     let values: Map<String, Value> = expect

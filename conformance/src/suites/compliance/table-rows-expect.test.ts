@@ -358,9 +358,80 @@ describe("a row operation that names what its writer last read", () => {
     expect(res.status, JSON.stringify(res.error)).toBe(200);
     expect(res.data.results[0]?.outcome).toBe("patched");
   });
+  it("takes an expect of 1 as holding for a stored 1.0", async () => {
+    const item = await itemOf(await ledgerType());
+    const row = uuidv7();
+    // As text, because `JSON.stringify` writes 1.0 as 1.
+    const put = await client.rawRequest<unknown>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":[{"op":"put","id":"${row}","values":{"amount":1.0}}]}`,
+      },
+    );
+    expect(put.status, JSON.stringify(put.error)).toBe(200);
+    expect(await valuesOf(item, row)).toEqual({ amount: 1 });
+
+    const patched = await client.writeRows(item, "lines", {
+      operations: [
+        { op: "patch", id: row, values: { amount: 2 }, expect: { amount: 1 } },
+      ],
+    });
+    expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+    expect(patched.data.results).toEqual([{ id: row, outcome: "patched" }]);
+    expect(await valuesOf(item, row)).toEqual({ amount: 2 });
+
+    // The witness: a number the row does not hold still refuses.
+    const refused = await client.writeRows(item, "lines", {
+      operations: [
+        { op: "patch", id: row, values: { amount: 3 }, expect: { amount: 1 } },
+      ],
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("row_changed");
+  });
 });
 
 describe("refusing an expect", () => {
+  it("refuses a whole number in expect that a float does not keep, naming the value", async () => {
+    const { item, row } = await ledgerWithRow({ amount: 1 });
+    for (const [expectText, path] of [
+      ['{"amount":9223372036854775807}', "operations.1.expect.amount"],
+      [
+        '{"memo":{"a":[1,1152921504606846976]}}',
+        "operations.1.expect.memo.a.1",
+      ],
+    ] as const) {
+      const res = await client.rawRequest<unknown>(
+        `/items/${item}/tables/lines/rows`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: `{"operations":[{"op":"put","values":{"amount":5}},{"op":"delete","id":"${row}","expect":${expectText}}]}`,
+        },
+      );
+      expect(res.status, expectText).toBe(400);
+      expect(refusedPaths(res)).toEqual({
+        code: "validation_error",
+        operation: 1,
+        paths: [path],
+      });
+    }
+    expect(await valuesOf(item, row)).toEqual({ amount: 1 });
+
+    // The witness: digits a float keeps are taken.
+    const kept = await client.rawRequest<unknown>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":[{"op":"patch","id":"${row}","values":{"amount":2},"expect":{"amount":1}}]}`,
+      },
+    );
+    expect(kept.status, JSON.stringify(kept.error)).toBe(200);
+  });
+
   it("refuses expect on a put, naming it", async () => {
     const { item, row } = await ledgerWithRow({ amount: 1 });
     for (const id of [row, undefined]) {

@@ -1000,7 +1000,7 @@ If a mint names as the new key's own `source` one another key claims, and the ca
 
 If a mint or an update names a claim or an own `source` that, after trimming whitespace and ignoring case, starts with `oauth:`, `restored:`, `connector-host:` or `import:`, then the server MUST answer `400 validation_error`, whoever the caller is.
 
-**Reason:** An OAuth source names an app's identity, which no key earns by naming it. A restored source records history without granting any credential authority over it. A connector host's source names the host whose key holds it (`plugins/host-key-holds`). An import source belongs to no credential: every credential that may write a type may already name one (`items/source-import`).
+**Reason:** An OAuth source names an app's identity, which no key earns by naming it. A restored source records history without granting any credential authority over it. A connector host's source names the host whose key holds it (`plugins/host-key-holds`). An import source belongs to no credential: every credential that may write its type may already name one (`items/source-import`). A key keeps an own source or a claim it held before a prefix was reserved.
 
 **Tests:** `compliance/claimed-sources.test.ts › refuses a reserved prefix, even to the owner`, `compliance/owner-keys.test.ts › refuses a reserved prefix through keys.manage`.
 

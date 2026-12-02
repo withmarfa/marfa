@@ -684,6 +684,9 @@ export interface BulkItemInput {
   /** The version this entry was based on, where it resolves an item that
    *  already exists. Optional, as on the create door. */
   version?: number;
+  /** The tags the writer read, which the item must still hold for the entry
+   *  to be written (`items/bulk-read-tags-stale`). */
+  read_tags?: string[];
   edges?: Record<string, string[]>;
 }
 
