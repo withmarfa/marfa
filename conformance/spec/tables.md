@@ -618,9 +618,9 @@ When a `patch` or a `delete` names `expect`, an object that maps column names to
 
 If a `patch` or a `delete` names in `expect` a column whose value in the row differs from the value `expect` names, then the server MUST answer `409 row_changed` with `details.operation` naming the operation and `details.row` holding the row's `id` and, in `values`, its value now of each column `expect` names, `null` where it holds none.
 
-**Reason:** the server compares the values as `tables/rows-patch-same` compares them, and refuses the batch whole (`tables/rows-all-or-none`). The answer holds only columns the writer named and may read (`tables/rows-withheld-write`), so the writer can show what changed and read the row again.
+**Reason:** the server compares a number by the value it reads as, so `1` in `expect` holds for a stored `1.0`, and refuses the batch whole (`tables/rows-all-or-none`). The answer holds only columns the writer named and may read (`tables/rows-withheld-write`), so the writer can show what changed and read the row again.
 
-**Tests:** `compliance/table-rows-expect.test.ts › refuses a patch whose expect names a value the row no longer holds, answering row_changed with the row's values now`, `› refuses a delete whose expect no longer holds, and keeps the row`, `› refuses a whole batch for one operation whose expect no longer holds, and writes none of it`.
+**Tests:** `compliance/table-rows-expect.test.ts › refuses a patch whose expect names a value the row no longer holds, answering row_changed with the row's values now`, `› refuses a delete whose expect no longer holds, and keeps the row`, `› refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `› takes an expect of 1 as holding for a stored 1.0`.
 
 ### `tables/rows-expect-unnamed`
 
@@ -722,11 +722,11 @@ If a value breaks a rule its column states, in its `type`, `enum_values`, `forma
 
 ### `tables/rows-number-exact`
 
-If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `operations.<index>.values.<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
+If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values` or its `expect`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `operations.<index>.values.<column>` or `operations.<index>.expect.<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
 
 **Reason:** a row holds a number as the double a JSON client holds, so `1152921504606846976` would be stored and served back as `1152921504606847000` with nothing said. A column that takes text takes the digits as a string, and an integer column holds only whole numbers up to 2^53 - 1. The batch is refused whole (`tables/rows-all-or-none`).
 
-**Tests:** `compliance/table-rows.test.ts › refuses %s in a put, a patch and a nested value, naming the operation and the value, and writes none of the batch`, `› refuses a whole number of 400 digits, which no float holds, naming the value`.
+**Tests:** `compliance/table-rows.test.ts › refuses %s in a put, a patch and a nested value, naming the operation and the value, and writes none of the batch`, `› refuses a whole number of 400 digits, which no float holds, naming the value`, `compliance/table-rows-expect.test.ts › refuses a whole number in expect that a float does not keep, naming the value`, `compliance/table-rows-mcp.test.ts › refuses a whole number in expect that a float does not keep, as the write door does`.
 
 ### `tables/rows-number-kept`
 
