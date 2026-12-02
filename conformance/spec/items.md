@@ -3042,7 +3042,7 @@ When the server writes a keep-both copy of an item (`versions/copy-written`), th
 
 **Reason:** a device writes the edges of a body it sends to the item, and takes them out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so nothing else links the copy to what its body names.
 
-**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› links a conflicted copy to its original by id, and not by the title they share`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`, `› announces a conflicted copy's references after its creation and before the original's update`.
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› links a conflicted copy to its original by id, and not by the title they share`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
 
 ### `items/tombstone`
 
