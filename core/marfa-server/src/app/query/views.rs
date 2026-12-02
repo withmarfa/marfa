@@ -21,7 +21,7 @@ pub struct ViewPage {
     pub cursor: Option<String>,
 }
 
-fn unlistable(id: &str) -> Refusal {
+pub(super) fn unlistable(id: &str) -> Refusal {
     Refusal::validation(format!("View {id} holds a setting that can't be listed"))
 }
 
@@ -35,7 +35,7 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 }
 
 /// A type deleted since the view was saved stays named, and selects what rows of it are left.
-fn ask_of(id: &str, settings: &Map<String, Json>) -> Result<Ask> {
+pub(super) fn ask_of(id: &str, settings: &Map<String, Json>) -> Result<Ask> {
     let query = settings.get("query").and_then(Json::as_object);
     let member = |name: &str| query.and_then(|query| query.get(name));
     let text = |name: &str| member(name).and_then(Json::as_str).map(str::to_string);
@@ -142,35 +142,31 @@ fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog) -> Result
     Ok(Order::view(keys, tie_descending))
 }
 
-fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Result<String> {
-    let reach = Reach::of(read)?;
-    let row = items::row(read.tx, &view.id)?
+/// The view's version and settings, where the caller may read it and it is active.
+pub(super) fn held(read: &Reader<'_, '_>, id: &str) -> Result<(i64, Map<String, Json>)> {
+    let row = items::row(read.tx, id)?
         .filter(|row| {
             row.type_id == VIEW_TYPE
                 && row.state != "trashed"
                 && read.caller.may_read_type(&row.type_id)
         })
-        .ok_or_else(|| Refusal::new(Code::ItemNotFound, format!("View {} not found", view.id)))?;
+        .ok_or_else(|| Refusal::new(Code::ItemNotFound, format!("View {id} not found")))?;
     if row.state == "revoked" {
         return Err(Refusal::new(
             Code::InvalidTransition,
-            format!(
-                "View {} is revoked, and a revoked view lists nothing",
-                view.id
-            ),
+            format!("View {id} is revoked, and a revoked view lists nothing"),
         ));
     }
-    let settings = items::parsed(&row.properties)?;
+    Ok((row.version, items::parsed(&row.properties)?))
+}
+
+fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Result<String> {
+    let reach = Reach::of(read)?;
+    let (version, settings) = held(read, &view.id)?;
     let ask = ask_of(&view.id, &settings)?;
     judge_terms(read, &ask)?;
     let order = order_of(&view.id, &settings, &read.catalog)?;
-    let scope = json!([
-        "view",
-        read.caller.credential_handle(),
-        view.id,
-        row.version
-    ])
-    .to_string();
+    let scope = json!(["view", read.caller.credential_handle(), view.id, version]).to_string();
     let position = view
         .cursor
         .as_deref()

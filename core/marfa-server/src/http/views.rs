@@ -8,16 +8,17 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::Bag;
-use super::items::{Named, Sent, check_item_id, keyed, version_of};
+use super::items::{Named, Sent, check_item_id, invalid_field, keyed, version_of};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::{self, Change, ViewChange};
-use crate::app::query::{ViewPage, view_items};
+use crate::app::query::{ViewPage, view_groups, view_items};
 use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
 use crate::app::views::{SETTINGS, refuse_null, undeclared};
+use marfa_rules::recurrence::Zone;
 
 const VIEW_PAGE: i64 = 50;
 const MAX_VIEW_PAGE: i64 = 200;
@@ -130,5 +131,27 @@ pub async fn items(
         cursor: params.one("cursor")?.map(str::to_string),
     };
     let answer = view_items(&app, &caller, page).await?;
+    Ok(text_answer(StatusCode::OK, answer))
+}
+
+pub async fn groups(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Named(id): Named<String>,
+    uri: Uri,
+) -> Answer {
+    caller.require_reach()?;
+    let params = Params::read(&uri, &["time_zone"], false)?;
+    check_item_id(&id)?;
+    let zone = match params.one("time_zone")? {
+        None => Zone::UTC,
+        Some(name) => Zone::named(name).ok_or_else(|| {
+            invalid_field(
+                "time_zone",
+                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris."),
+            )
+        })?,
+    };
+    let answer = view_groups(&app, &caller, id, zone).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }

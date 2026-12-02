@@ -267,6 +267,7 @@ fn item_doors(app: Arc<App>) -> Routes {
         .route("/views", post(views::create))
         .route("/views/{id}", patch(views::update).delete(views::delete))
         .route("/views/{id}/items", get(views::items))
+        .route("/views/{id}/groups", get(views::groups))
         .route("/items/bulk", post(bulk::write))
         .route("/items/bulk-actions", post(jobs::queue))
         .route("/items/bulk-get", post(items::bulk_get))

@@ -2422,6 +2422,14 @@ When a caller lists a saved view's items from a copy that holds the view, the vi
 
 **Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`.
 
+### `device/view-groups-parity`
+
+When a caller reads a saved view's groups from a copy that holds the view, the view's types and the edge type the view groups by whole, naming a time zone, a device MUST answer the same groups, with the same counts and in the same order, as `GET /views/{id}/groups` answers for that time zone to the credential the copy was made with.
+
+**Reason:** a view that groups one way on the server and another on a device would give a person two answers under one name.
+
+**Tests:** `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
+
 ### `device/view-narrowed-copy`
 
 If a caller lists or searches a saved view's items from a copy whose slice has a query, and the copy's query has a filter that the view's query does not name with the same member states, or the copy's query has no filter and the view's query names a member state the copy's query does not, then a device MUST refuse the call with `invalid`.

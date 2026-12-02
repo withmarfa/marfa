@@ -260,7 +260,7 @@ fn beneath(sql: &mut Sql, root: &str, reach: &Reach) {
     sql.push(") SELECT id FROM beneath)");
 }
 
-fn expression(
+pub(super) fn expression(
     sql: &mut Sql,
     expression: &Expression,
     reach: &Reach,
