@@ -1574,12 +1574,13 @@ fn current_problems(record: &Value) -> String {
         .get("problems")
         .and_then(Value::as_object)
         .map(|problems| {
-            let mut pairs: Vec<_> = problems
+            let mut pairs: Vec<_> = problems.iter().collect();
+            pairs.sort_by_key(|(key, _)| key.as_str());
+            pairs
                 .iter()
                 .map(|(key, message)| format!("{key}: {}", message.as_str().unwrap_or("")))
-                .collect();
-            pairs.sort();
-            pairs.join("; ")
+                .collect::<Vec<_>>()
+                .join("; ")
         })
         .unwrap_or_default()
 }
@@ -2257,6 +2258,15 @@ pub(crate) mod tests {
             "id  source  name     last run   problems                                     host sandbox\n\
              c1  github  Issues   never run  auth: Token expired; feed: Feed unavailable  unreported\n\
              c2  linear  Tickets  never run                                               unreported"
+        );
+    }
+
+    #[test]
+    fn current_problems_are_in_key_order_not_in_the_order_of_their_messages() {
+        let record = json!({"problems": {"feed-2": "b", "feed": "a", "a b": "c"}});
+        assert_eq!(
+            crate::output::current_problems(&record),
+            "a b: c; feed: a; feed-2: b"
         );
     }
 

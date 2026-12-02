@@ -90,10 +90,9 @@ describe("connectors from the terminal", () => {
 
     const plain = await c.operator.run(["connectors", "list"]);
     expect(plain.code).toBe(0);
-    const plainRow = plain.stdout
-      .split("\n")
-      .find((line) => line.startsWith(registered.id));
-    expect(plainRow).toContain("feed: Feed unavailable");
+    const rowOf = (stdout: string) =>
+      stdout.split("\n").find((line) => line.startsWith(registered.id));
+    expect(rowOf(plain.stdout)).toContain("feed: Feed unavailable");
     await connector.json([
       "connectors",
       "state",
@@ -108,7 +107,9 @@ describe("connectors from the terminal", () => {
     ]);
     const clearedPlain = await c.operator.run(["connectors", "list"]);
     expect(clearedPlain.code).toBe(0);
-    expect(clearedPlain.stdout).not.toContain("Feed unavailable");
+    const clearedRow = rowOf(clearedPlain.stdout);
+    expect(clearedRow).toBeDefined();
+    expect(clearedRow).not.toContain("Feed unavailable");
     const cleared = await c.operator.json<{ data: Connector[] }>([
       "connectors",
       "list",
