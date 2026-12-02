@@ -298,10 +298,10 @@ install_programs() {
   step "Install the programs through scripts/install.sh"
   if grep -qx native-root <<<"$(printf '%s\n' "${modes[@]}")"; then
     dir=/usr/local/bin
-    sudo env MARFA_DOWNLOAD_BASE="file://$archives" MARFA_VERSION="$version" MARFA_INSTALL_DIR="$dir" \
+    sudo env MARFA_SKIP_PROOF=1 MARFA_DOWNLOAD_BASE="file://$archives" MARFA_VERSION="$version" MARFA_INSTALL_DIR="$dir" \
       sh "$repo/scripts/install.sh"
   else
-    MARFA_DOWNLOAD_BASE="file://$archives" MARFA_VERSION="$version" MARFA_INSTALL_DIR="$dir" \
+    MARFA_SKIP_PROOF=1 MARFA_DOWNLOAD_BASE="file://$archives" MARFA_VERSION="$version" MARFA_INSTALL_DIR="$dir" \
       sh "$repo/scripts/install.sh"
   fi
   marfa=$dir/marfa

@@ -8,7 +8,9 @@ This page covers a server on a Mac or a Linux machine, natively or in Docker, an
 
 Each release has one archive per platform, `marfa-<version>-<platform>.tar.gz`, where `<platform>` is `darwin-arm64`, `linux-x86_64` or `linux-aarch64`. An archive holds `marfa`, `marfa-server`, `cloudflared` and `NOTICES.txt`, the licenses of what the programs contain. Intel Macs aren't supported.
 
-`scripts/install.sh` downloads the archive for your machine, checks it against the release's checksum file, and installs `marfa`, `marfa-server` and the tunnel connector `cloudflared` side by side, in `~/.local/bin` unless `MARFA_INSTALL_DIR` names another folder. `MARFA_VERSION` chooses a release; without it, the script installs the latest.
+`scripts/install.sh` downloads the archive for your machine, checks it against the release's checksum file, checks GitHub's proof that Marfa's release workflow made the release, and installs `marfa`, `marfa-server` and the tunnel connector `cloudflared` side by side, in `~/.local/bin` unless `MARFA_INSTALL_DIR` names another folder. `MARFA_VERSION` chooses a release; without it, the script installs the latest.
+
+The proof check uses the GitHub CLI (`gh`, 2.68 or later, signed in) or, without it, a recent `cosign` with `jq`. A tool too old to make the whole check counts as missing. It holds the proof to the repository `withmarfa/marfa`, the workflow `.github/workflows/release.yml` and the release's tag, as the server's own update does, and refuses a release whose proof doesn't hold. A machine with neither usable tool installs on the checksum alone, says so, and prints the `gh attestation verify` command to run by hand; `MARFA_REQUIRE_PROOF=1` makes the script refuse instead. An owner whose server is too old to know Sigstore's current keys can update with this script.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | sh
