@@ -224,7 +224,7 @@ pub(crate) fn row_counts(read: &Reader<'_, '_>, ids: &[String], name: &str) -> R
         .collect()
 }
 
-pub(super) fn expression(filter: &str, table: &Table) -> Result<Expression> {
+fn expression(filter: &str, table: &Table) -> Result<Expression> {
     sql::table_filter(filter, |name| table.columns.contains_key(name))
         .map_err(|error| invalid("filter", error.message))
 }
@@ -1015,6 +1015,20 @@ mod parity {
             }
             let answer = json!({ "row_count": row_count, "totals": totals });
             assert_eq!(answer, case["answer"], "{}", case["filter"]);
+        }
+    }
+
+    #[test]
+    fn the_groups_answer_what_the_working_copy_answers() {
+        let corpus: Value = serde_json::from_str(CORPUS).unwrap();
+        let columns = corpus["table"]["columns"].as_object().unwrap();
+        let db = held(&corpus);
+        let tx = db.unchecked_transaction().unwrap();
+        for case in corpus["table"]["groups"].as_array().unwrap() {
+            let body = case["body"].as_object().unwrap();
+            let answer =
+                super::super::groups::grouped(&tx, Some(1), columns, &readable(), body).unwrap();
+            assert_eq!(answer, case["answer"], "{}", case["body"]);
         }
     }
 

@@ -12,7 +12,7 @@ use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::types::{Value as Bound, ValueRef};
 use serde_json::{Map, Value};
 
-use super::read::{Withholding, expression, invalid, printed, selection, totals_of, totals_sql};
+use super::read::{Withholding, invalid, printed, selection, totals_of, totals_sql};
 use super::{store, table_of};
 use crate::app::App;
 use crate::app::access::Caller;
@@ -130,43 +130,57 @@ fn answered_groups(
 ) -> Result<String> {
     let host = items::readable_host(read, item_id)?;
     let table = table_of(&read.catalog, &host, table)?;
-    let asked = row_groups::asked(body, &table.columns).map_err(refusal)?;
+    let withholding = Withholding::of(read)?;
+    let seq = store::table_seq(read.tx, host.seq, &table.name)?;
+    printed(&grouped(read.tx, seq, &table.columns, &withholding, body)?)
+}
+
+/// The groups `body` asks for over the rows of table `seq`, as the groups door answers them.
+pub(super) fn grouped(
+    tx: &Transaction<'_>,
+    seq: Option<i64>,
+    columns: &Map<String, Value>,
+    withholding: &Withholding,
+    body: &Map<String, Value>,
+) -> Result<Value> {
+    let asked = row_groups::asked(body, columns).map_err(refusal)?;
     let filter = asked
         .filter
         .as_deref()
-        .map(|text| expression(text, &table))
+        .map(|text| {
+            sql::table_filter(text, |name| columns.contains_key(name))
+                .map_err(|error| invalid("filter", error.message))
+        })
         .transpose()?;
-    let withholding = Withholding::of(read)?;
-    let seq = store::table_seq(read.tx, host.seq, &table.name)?;
-    let selected = selection(seq, filter.as_ref(), &withholding, None)?;
+    let selected = selection(seq, filter.as_ref(), withholding, None)?;
 
     let mut count = Sql::new("SELECT COUNT(*) FROM (SELECT 1");
     count.append(&selected);
     count.push(&format!(" LIMIT {})", MAX_ROWS + 1));
-    if let Some(Bound::Integer(rows)) = store::single(read.tx, &count)?.first()
+    if let Some(Bound::Integer(rows)) = store::single(tx, &count)?.first()
         && *rows > MAX_ROWS
     {
         return Err(refusal(row_groups::too_many_rows()));
     }
 
-    let adding = sql::adding(&table.columns);
-    let mut whole = totals_sql("SELECT ", &withholding, &adding);
+    let adding = sql::adding(columns);
+    let mut whole = totals_sql("SELECT ", withholding, &adding);
     whole.append(&selected);
-    let (row_count, totals) = totals_of(&mut store::single(read.tx, &whole)?.into_iter(), &adding);
+    let (row_count, totals) = totals_of(&mut store::single(tx, &whole)?.into_iter(), &adding);
 
     let groupings = asked.groupings;
     let keys = Arc::new(Mutex::new(Keys::new(groupings.clone(), asked.zone)));
-    let serving = Serving::start(read.tx, keys.clone())?;
+    let serving = Serving::start(tx, keys.clone())?;
     let first = groupings
         .first()
         .ok_or_else(|| Refusal::internal("a read named no grouping"))?;
-    let outer_key = key_sql(&withholding, first, 0);
+    let outer_key = key_sql(withholding, first, 0);
     let inner = match groupings.get(1) {
         None => Vec::new(),
         Some(grouping) => {
             let mut sql = Sql::new("SELECT ");
-            sql.append(&key_sql(&withholding, grouping, 1));
-            sql.append(&totals_sql(" AS g, ", &withholding, &adding));
+            sql.append(&key_sql(withholding, grouping, 1));
+            sql.append(&totals_sql(" AS g, ", withholding, &adding));
             // The LIMIT keeps SQLite from flattening the subquery, which would key each row's outer group twice.
             sql.push(" FROM (SELECT ");
             sql.append(&outer_key);
@@ -178,7 +192,7 @@ fn answered_groups(
     };
     let mut sql = Sql::new("SELECT ");
     sql.append(&outer_key);
-    sql.append(&totals_sql(" AS g, ", &withholding, &adding));
+    sql.append(&totals_sql(" AS g, ", withholding, &adding));
     sql.append(&selected);
     sql.push(" GROUP BY g");
     let outer = serving.counted(&sql, &adding)?;
@@ -186,9 +200,7 @@ fn answered_groups(
     let keys = keys
         .lock()
         .map_err(|_| Refusal::internal("group keys unavailable"))?;
-    printed(&row_groups::answer(
-        &keys, row_count, totals, &outer, &inner,
-    ))
+    Ok(row_groups::answer(&keys, row_count, totals, &outer, &inner))
 }
 
 pub async fn groups(
