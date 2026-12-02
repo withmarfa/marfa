@@ -155,7 +155,7 @@ pub fn run(
         };
         let stopped = || watching && interrupt::stop().load(Ordering::Acquire);
         if stopped() {
-            return Ended::Stopped(Box::new(machine.interrupt(STOPPED.into())));
+            return Ended::Stopped(Box::new(machine.interrupt_unsent(STOPPED.into())));
         }
         if request.delay_secs > 0 {
             said(&format!(
@@ -163,7 +163,7 @@ pub fn run(
                 request.delay_secs
             ));
             if !wait(request.delay_secs, watching) {
-                return Ended::Stopped(Box::new(machine.interrupt(STOPPED.into())));
+                return Ended::Stopped(Box::new(machine.interrupt_unsent(STOPPED.into())));
             }
         }
         let answered = match answer(remote, &request) {
@@ -173,7 +173,9 @@ pub fn run(
                 // batches after it are never sent.
                 let report = match machine.feed(reply) {
                     Step::Done(report) => *report,
-                    Step::Send(_) => machine.interrupt(format!("The import ended early: {error}")),
+                    Step::Send(_) => {
+                        machine.interrupt_unsent(format!("The import ended early: {error}"))
+                    }
                 };
                 return Ended::Failed(Box::new(report), error);
             }
@@ -183,7 +185,9 @@ pub fn run(
                 // with that write's records unsettled.
                 let report = match machine.feed(Answer::Lost) {
                     Step::Done(report) => *report,
-                    Step::Send(_) => machine.interrupt(format!("The import ended early: {error}")),
+                    Step::Send(_) => {
+                        machine.interrupt_unsent(format!("The import ended early: {error}"))
+                    }
                 };
                 return Ended::Failed(Box::new(report), error);
             }
@@ -199,7 +203,10 @@ pub fn run(
         if written && accepted {
             saved += records_in(&request);
             if saved > 0 {
-                said(&format!("sent {saved} records so far"));
+                said(&format!(
+                    "sent {} so far",
+                    super::show::counted(saved, "records")
+                ));
             }
         }
         step = machine.feed(answered);

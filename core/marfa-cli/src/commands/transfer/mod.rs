@@ -29,7 +29,7 @@ use crate::output::Printer;
 use crate::remote::Remote;
 use args::{ImportArgs, path_piece, refused};
 use drive::Ended;
-use show::{Plan, Undoing};
+use show::{Finishing, Plan, Undoing, qualified};
 
 const STOPPED_BEFORE_SAVING: &str =
     "Stopped by Ctrl-C while Marfa was being read for the preview. Nothing was saved.";
@@ -48,6 +48,13 @@ impl Place {
             _ => "rows",
         }
     }
+}
+
+/// What the person gave an import to read, kept to print the command that
+/// finishes it.
+struct Given<'a> {
+    file: &'a str,
+    flags: &'a ImportArgs,
 }
 
 pub fn rows_import(args: RowsImportArgs, remote: &Remote, out: &Printer) -> Result<Exit, CliError> {
@@ -91,15 +98,11 @@ pub fn rows_import(args: RowsImportArgs, remote: &Remote, out: &Printer) -> Resu
         },
         _ => return Err(CliError::Usage("name a table or give --new-table".into())),
     };
-    import(
-        sheet,
-        import_target,
-        options,
-        place,
-        &args.file,
-        remote,
-        out,
-    )
+    let given = Given {
+        file,
+        flags: &args.file,
+    };
+    import(sheet, import_target, options, place, &given, remote, out)
 }
 
 pub fn items_import(
@@ -117,15 +120,12 @@ pub fn items_import(
         type_id: args.type_id,
         name: args.name,
     };
-    import(
-        sheet,
-        import_target,
-        options,
-        place,
-        &args.options,
-        remote,
-        out,
-    )
+    let file = args.file.to_string_lossy();
+    let given = Given {
+        file: &file,
+        flags: &args.options,
+    };
+    import(sheet, import_target, options, place, &given, remote, out)
 }
 
 fn agrees(answer: &str) -> bool {
@@ -187,7 +187,130 @@ fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
         )),
         _ => None,
     };
-    Plan { routing, new_table }
+    Plan {
+        routing,
+        new_table,
+        hints: import.column_hints().to_vec(),
+    }
+}
+
+/// The options of the import that carry over to running it again: how the
+/// file is read and how its columns go, not what only the first run decided.
+fn options_again(flags: &ImportArgs) -> Vec<String> {
+    use clap::ValueEnum;
+    let word = crate::hint::shell_word;
+    let mut words: Vec<String> = Vec::new();
+    let mut put = |name: &str, value: &str| {
+        words.push(name.to_string());
+        words.push(word(value));
+    };
+    if let Some(format) = flags.format.and_then(|format| format.to_possible_value()) {
+        put("--format", format.get_name());
+    }
+    if let Some(sheet) = &flags.sheet {
+        put("--sheet", sheet);
+    }
+    if let Some(encoding) = &flags.encoding {
+        put("--encoding", encoding);
+    }
+    for map in &flags.map {
+        put("--map", map);
+    }
+    for skip in &flags.skip {
+        put("--skip", skip);
+    }
+    if let Some(key) = &flags.match_key {
+        put("--match-key", key);
+    }
+    if let Some(id) = &flags.match_id {
+        put("--match-id", id);
+    }
+    for format in &flags.date_format {
+        put("--date-format", format);
+    }
+    if let Some(zone) = &flags.time_zone {
+        put("--time-zone", zone);
+    }
+    if flags.blanks == args::Blanks::Clear {
+        put("--blanks", "clear");
+    }
+    if flags.yes {
+        words.push("--yes".into());
+    }
+    words
+}
+
+/// How to finish an import that stopped or lost records, none where nothing
+/// is left to send.
+fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Option<Finishing> {
+    let unfinished = report.stopped.is_some()
+        || !report.failed.is_empty()
+        || !report.unsettled.is_empty()
+        || report.not_attempted > 0;
+    if !unfinished {
+        return None;
+    }
+    let word = crate::hint::shell_word;
+    let holds_rows = report.created + report.updated > 0 || !report.unsettled.is_empty();
+    let options = options_again(given.flags).join(" ");
+    let command = |head: String| {
+        let tail = if options.is_empty() {
+            String::new()
+        } else {
+            format!(" {options}")
+        };
+        format!("{head} {}{tail}", word(given.file))
+    };
+    let rows_into = |item: &str, table: &str| {
+        command(format!("marfa rows import {} {}", word(item), word(table)))
+    };
+    Some(match place {
+        Place::Items { type_id, name } => Finishing {
+            command: Some(command(format!(
+                "marfa items import --type {} --as {}",
+                word(type_id),
+                word(name)
+            ))),
+            note: "Items already saved are found again by their key under the import's source, and are left as they are. To send the rest, run the import again:".into(),
+        },
+        Place::Rows { .. } | Place::NewTable if holds_rows && !keyed => {
+            let start = match (place, &report.table) {
+                (Place::NewTable, Some(table)) => format!(
+                    " To start again, undo what was saved with the commands above, and marfa items trash {} moves the table that was made to the bin.",
+                    word(table)
+                ),
+                _ => " To start again, undo what was saved with the commands above.".into(),
+            };
+            Finishing {
+                command: None,
+                note: format!(
+                    "The table now holds rows from this import, and without a key a second run would add them again. To finish, run the import again with --match-key and the file's column that tells each row apart (the key finds the saved rows and leaves them as they are).{start}"
+                ),
+            }
+        }
+        Place::Rows { item, table } => Finishing {
+            command: Some(rows_into(item, table)),
+            note: if keyed {
+                "Rows already saved are found again by the key, and are left as they are. To send the rest, run the import again:".into()
+            } else {
+                "Nothing was saved, so the same command can be run again:".into()
+            },
+        },
+        Place::NewTable => match &report.table {
+            Some(table) => Finishing {
+                command: Some(rows_into(table, OWN_TABLE)),
+                note: if keyed {
+                    "The new table was made and holds the saved rows, which the key finds again. To send the rest into it, run the import against that table:".into()
+                } else {
+                    "The new table was made and holds no rows. To send them into it, run the import against that table:".into()
+                },
+            },
+            None => Finishing {
+                command: None,
+                note: "No table was made and nothing was saved, so the same command can be run again.".into(),
+            },
+        },
+    })
 }
 
 fn print_lines(out: &Printer, lines: &[String]) -> Result<(), CliError> {
@@ -197,10 +320,15 @@ fn print_lines(out: &Printer, lines: &[String]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn document(preview: &Value, report: Option<&Report>, saved: bool) -> Value {
+fn document(
+    preview: &Value,
+    report: Option<&Report>,
+    saved: bool,
+    finishing: Option<&Finishing>,
+) -> Value {
     let mut document = json!({ "preview": preview, "saved": saved });
     if let Some(report) = report {
-        document["report"] = show::report_json(report, saved);
+        document["report"] = show::report_json(report, saved, finishing);
     }
     document
 }
@@ -228,16 +356,18 @@ fn import(
     target: Target,
     options: Options,
     place: Place,
-    flags: &ImportArgs,
+    given: &Given,
     remote: &Remote,
     out: &Printer,
 ) -> Result<Exit, CliError> {
+    let flags = given.flags;
     let title = match &target {
         Target::NewTable { title } => Some(title.clone()),
         _ => None,
     };
     let import = Import::new(sheet, target, options).map_err(refused)?;
     let plan = plan_of(&import, &place, title.as_deref());
+    let keyed = import.key_header().is_some();
     let noun = place.noun();
 
     // Ctrl-C raises a stop from here on, so that no request is cut off and a
@@ -250,12 +380,14 @@ fn import(
         Ended::Finished(report) => report,
         Ended::Stopped(mut report) => {
             report.stopped = Some(STOPPED_BEFORE_SAVING.into());
+            let finish = finishing(&report, &place, given, keyed);
             if out.json {
                 let preview = report.preview.clone().unwrap_or_default();
                 let shown = show::preview_json(&preview, &plan);
-                out.value(&document(&shown, Some(&report), false))?;
+                out.value(&document(&shown, Some(&report), false, finish.as_ref()))?;
             } else {
-                let lines = show::report_text(&report, noun, &undoing(&place, &report));
+                let lines =
+                    show::report_text(&report, noun, &undoing(&place, &report), finish.as_ref());
                 print_lines(out, &lines)?;
             }
             interrupt::ended_by_interrupt();
@@ -276,24 +408,30 @@ fn import(
     let writes = counts.new + counts.changed > 0 || matches!(place, Place::NewTable);
     if flags.preview {
         if out.json {
-            out.value(&document(&preview_value, None, false))?;
+            out.value(&document(&preview_value, None, false, None))?;
         } else {
             out.line("Nothing was saved: --preview only shows what would change.")?;
         }
-        return Ok(Exit::Done);
+        // A save refuses the same records, and exits the same way.
+        return Ok(if counts.refused > 0 {
+            Exit::Refused
+        } else {
+            Exit::Done
+        });
     }
     if writes && !flags.yes {
         if !at_terminal(out) {
             if out.json {
-                out.value(&document(&preview_value, None, false))?;
+                out.value(&document(&preview_value, None, false, None))?;
             }
             return Err(CliError::Usage(
                 "nothing was saved: add --yes to save what the preview shows (no prompt is shown with --json or without a terminal), or --preview to look only".into(),
             ));
         }
         let question = format!(
-            "Save {} new and {} changed {noun}?",
-            counts.new, counts.changed
+            "Save {} and {}?",
+            qualified(counts.new, "new", noun),
+            qualified(counts.changed, "changed", noun)
         );
         match ask(&question)? {
             Some(true) => {}
@@ -316,12 +454,18 @@ fn import(
         Ended::Stopped(report) => (report, None, true),
         Ended::Failed(report, error) => (report, Some(error), false),
     };
+    let finish = finishing(&report, &place, given, keyed);
     if out.json {
-        out.value(&document(&preview_value, Some(&report), true))?;
+        out.value(&document(
+            &preview_value,
+            Some(&report),
+            true,
+            finish.as_ref(),
+        ))?;
     } else {
         print_lines(
             out,
-            &show::report_text(&report, noun, &undoing(&place, &report)),
+            &show::report_text(&report, noun, &undoing(&place, &report), finish.as_ref()),
         )?;
     }
     if let Some(error) = error {

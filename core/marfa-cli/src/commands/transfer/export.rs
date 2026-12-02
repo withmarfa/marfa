@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::args::{
     ExportOptions, ItemsExportArgs, RowsExportArgs, export_format, path_piece, refused,
 };
+use super::show::counted;
 use super::target;
 use crate::commands::owner_file::Partial;
 use crate::error::CliError;
@@ -155,7 +156,10 @@ fn exporter_for(
 
 /// What an export says when it is done, for a person and as JSON.
 struct Summary {
-    what: String,
+    /// What was written, in the plural: `rows` or `items`.
+    noun: &'static str,
+    /// Where they come from, such as `of type note`.
+    from: String,
     format: Format,
     output: Option<PathBuf>,
     written: Written,
@@ -172,15 +176,18 @@ impl Summary {
         };
         let mut lines = vec![format!(
             "Exported {} {} to {to} as {}.",
-            self.written.records,
-            self.what,
+            counted(self.written.records as usize, self.noun),
+            self.from,
             self.format.name()
         )];
         let cells = self.written.formula_cells;
         if self.guard && self.written.guarded > 0 {
             lines.push(format!(
-                "{} text cells that a spreadsheet would read as formulas have an apostrophe before them, so an import of this file keeps the apostrophe and does not read them back unchanged.",
-                self.written.guarded
+                "{} that a spreadsheet would read as formulas {} an apostrophe before {}, so an import of this file keeps the apostrophe and does not read {} back unchanged.",
+                counted(self.written.guarded as usize, "text cells"),
+                if self.written.guarded == 1 { "has" } else { "have" },
+                if self.written.guarded == 1 { "it" } else { "them" },
+                if self.written.guarded == 1 { "it" } else { "them" },
             ));
         } else if cells > 0 {
             let advice = if matches!(self.format, Format::Csv | Format::Tsv) {
@@ -189,7 +196,9 @@ impl Summary {
                 "JSON is written as it is."
             };
             lines.push(format!(
-                "{cells} text cells start with =, +, -, @, a tab or a carriage return, which a spreadsheet may run as a formula when it opens the file. {advice}"
+                "{} {} with =, +, -, @, a tab or a carriage return, which a spreadsheet may run as a formula when it opens the file. {advice}",
+                counted(cells as usize, "text cells"),
+                if cells == 1 { "starts" } else { "start" }
             ));
         }
         lines.extend(self.notes.iter().cloned());
@@ -300,17 +309,36 @@ pub fn rows_export(args: RowsExportArgs, remote: &Remote, out: &Printer) -> Resu
     let mut notes = Vec::new();
     if withheld > 0 {
         notes.push(format!(
-            "{withheld} rows name an item this credential cannot read in an item column, so those cells are empty."
+            "{} {} an item this credential cannot read in an item column, so {} empty.",
+            counted(withheld, "rows"),
+            if withheld == 1 { "names" } else { "name" },
+            if withheld == 1 {
+                "that cell is"
+            } else {
+                "those cells are"
+            },
         ));
     }
     if undeclared_rows > 0 {
         notes.push(format!(
-            "{undeclared_rows} rows hold values for columns the table does not declare ({}); they are not in the file.",
-            names(&undeclared)
+            "{} {} values for columns the table does not declare ({}); {} not in the file.",
+            counted(undeclared_rows, "rows"),
+            if undeclared_rows == 1 {
+                "holds"
+            } else {
+                "hold"
+            },
+            names(&undeclared),
+            if undeclared_rows == 1 {
+                "it is"
+            } else {
+                "they are"
+            }
         ));
     }
     Summary {
-        what: format!("rows of the table \"{}\"", printable(&args.table)),
+        noun: "rows",
+        from: format!("of the table \"{}\"", printable(&args.table)),
         format,
         output,
         written: exporter.written(),
@@ -521,14 +549,25 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
     }
     if run.undeclared_items > 0 {
         notes.push(format!(
-            "{} items hold properties their type does not declare ({}); they are not in the file.",
-            run.undeclared_items,
-            names(&run.undeclared)
+            "{} {} properties their type does not declare ({}); {} not in the file.",
+            counted(run.undeclared_items, "items"),
+            if run.undeclared_items == 1 {
+                "holds"
+            } else {
+                "hold"
+            },
+            names(&run.undeclared),
+            if run.undeclared_items == 1 {
+                "it is"
+            } else {
+                "they are"
+            }
         ));
     }
     Summary {
-        what: format!(
-            "items of type {}",
+        noun: "items",
+        from: format!(
+            "of type {}",
             printable(run.type_id.as_deref().unwrap_or_default())
         ),
         format,

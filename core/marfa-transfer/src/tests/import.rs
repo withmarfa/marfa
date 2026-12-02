@@ -500,3 +500,172 @@ fn an_import_name_follows_the_grammar_a_source_name_has() {
         );
     }
 }
+
+fn refusals(shown: &Preview) -> Vec<String> {
+    shown
+        .records
+        .iter()
+        .flat_map(|record| match &record.outcome {
+            Outcome::Refused(reasons) => reasons.iter().map(ToString::to_string).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_table_says_which_text_columns_read_as_dates_and_in_which_layouts() {
+    let text = "Name,Drunk,Either,Mixed,Plain,Iso
+\
+         Rioja,13/04/2026,03/04/2026,13/04/2026,Dry,2026-04-13\n\
+         Fino,02/05/2026,05/06/2026,2026-05-02,Sweet,2026-05-02\n";
+    let import = new_table(text, Options::default()).unwrap();
+    let shown: Vec<(&str, &str, Vec<&str>)> = import
+        .column_hints()
+        .iter()
+        .map(|hint| {
+            (
+                hint.header.as_str(),
+                hint.column.as_str(),
+                hint.layouts.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Drunk", "drunk", vec!["DD/MM/YYYY"]),
+            ("Either", "either", vec!["DD/MM/YYYY", "MM/DD/YYYY"]),
+        ]
+    );
+    let kind = |name: &str| import.new_columns().unwrap()[name]["type"].clone();
+    assert_eq!(kind("drunk"), json!("string"), "still proposed as text");
+    assert_eq!(kind("iso"), json!("date"));
+
+    // Asked for as a date, with its layout, the column is one and carries no hint.
+    let chosen = new_table(
+        text,
+        Options {
+            kinds: [("drunk".to_string(), "date".to_string())].into(),
+            formats: Formats {
+                column_date_formats: [("Drunk".to_string(), "DD/MM/YYYY".to_string())].into(),
+                ..Formats::default()
+            },
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        chosen.new_columns().unwrap()["drunk"]["type"],
+        json!("date")
+    );
+    assert!(
+        chosen
+            .column_hints()
+            .iter()
+            .all(|hint| hint.column != "drunk")
+    );
+    // Asked for as text, it says nothing.
+    let text_kind = new_table(
+        text,
+        Options {
+            kinds: [("drunk".to_string(), "string".to_string())].into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        text_kind
+            .column_hints()
+            .iter()
+            .all(|hint| hint.column != "drunk")
+    );
+}
+
+#[test]
+fn a_missing_required_column_names_the_column() {
+    let missing = plan("Vintage\n2019\n", cellar(), Options::default()).unwrap();
+    let shown = refusals(&preview(missing, &mut Server::new()));
+    assert!(
+        shown
+            .iter()
+            .any(|why| why.contains("\"name\"") && why.contains("required")),
+        "{shown:?}"
+    );
+    let blank = plan("Name,Vintage\n,2019\n", cellar(), Options::default()).unwrap();
+    let shown = refusals(&preview(blank, &mut Server::new()));
+    assert!(
+        shown
+            .iter()
+            .any(|why| why.contains("\"Name\"") && why.contains("\"name\" is required")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn an_unmatched_id_says_how_to_match_on_the_columns_own_values() {
+    let text = format!("ID,Name\n{CELLAR},Rioja\n");
+    let rows = refusals(&preview(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        &mut Server::new(),
+    ));
+    assert!(
+        rows[0].contains("--match-key ID --map ID=<column>") && rows[0].contains("own values"),
+        "{rows:?}"
+    );
+    let books = refusals(&preview(
+        plan(
+            &format!("ID,Title\n{CELLAR},Dune\n"),
+            shelf_books(),
+            match_options("ID"),
+        )
+        .unwrap(),
+        &mut Server::new(),
+    ));
+    assert!(books[0].contains("--match-key ID --as <name>"), "{books:?}");
+}
+
+#[test]
+fn a_new_table_may_name_a_key_that_checks_the_keys_of_the_file() {
+    let text = "Name,Price\nRioja,12\nRioja,13\nFino,9\n";
+    let keyed_import = new_table(text, keyed("Name")).unwrap();
+    let shown = preview(keyed_import, &mut Server::new());
+    let counts = shown.counts();
+    assert_eq!((counts.new, counts.refused), (1, 2), "{shown:?}");
+    assert!(
+        refusals(&shown)[0].contains("appears in"),
+        "{:?}",
+        refusals(&shown)
+    );
+    let missing = new_table(text, keyed("Nope")).unwrap_err();
+    assert!(matches!(missing, Refusal::Choice(_)), "{missing}");
+}
+
+#[test]
+fn a_preview_carries_the_values_of_its_first_five_new_records_only() {
+    let mut text = String::from("Name,Price\n");
+    for n in 1..=7 {
+        text.push_str(&format!("Wine {n},{n}\n"));
+    }
+    let shown = preview(new_table(&text, keyed("Name")).unwrap(), &mut Server::new());
+    assert_eq!(shown.counts().new, 7);
+    let samples: Vec<(Option<&str>, &Value)> = shown
+        .samples
+        .iter()
+        .map(|sample| (sample.key.as_deref(), &sample.values["price"]))
+        .collect();
+    assert_eq!(
+        samples,
+        [
+            (Some("Wine 1"), &json!(1)),
+            (Some("Wine 2"), &json!(2)),
+            (Some("Wine 3"), &json!(3)),
+            (Some("Wine 4"), &json!(4)),
+            (Some("Wine 5"), &json!(5)),
+        ]
+    );
+    assert_eq!(shown.samples[0].position, Position::Line(2));
+    assert_eq!(
+        new_table("Name\nA\n", keyed("Name")).unwrap().key_header(),
+        Some("Name")
+    );
+}

@@ -269,6 +269,45 @@ impl Convert {
         }
     }
 
+    /// The common layouts in which every cell is text that reads as a date, none where the cells are not all text or no common layout fits them all. Padded layouts (`DD/MM/YYYY`) are tried first, and the ones that do not pad (`D/M/YYYY`) only where no padded one fits.
+    pub fn date_layouts(&self, cells: &[&Cell]) -> Vec<&'static str> {
+        const PADDED: [&str; 6] = [
+            "DD/MM/YYYY",
+            "MM/DD/YYYY",
+            "DD-MM-YYYY",
+            "MM-DD-YYYY",
+            "DD.MM.YYYY",
+            "YYYY/MM/DD",
+        ];
+        const PLAIN: [&str; 5] = ["D/M/YYYY", "M/D/YYYY", "D-M-YYYY", "M-D-YYYY", "D.M.YYYY"];
+        let texts: Vec<&str> = cells
+            .iter()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.trim()),
+                _ => None,
+            })
+            .collect();
+        if texts.is_empty() || texts.len() != cells.len() {
+            return Vec::new();
+        }
+        let fitting = |layouts: &[&'static str]| -> Vec<&'static str> {
+            layouts
+                .iter()
+                .copied()
+                .filter(|format| {
+                    Layout::parse(format)
+                        .is_ok_and(|layout| texts.iter().all(|text| layout.read(text).is_ok()))
+                })
+                .collect()
+        };
+        let found = fitting(&PADDED);
+        if found.is_empty() {
+            fitting(&PLAIN)
+        } else {
+            found
+        }
+    }
+
     /// Whether a column of `kind` holds every cell exactly.
     pub fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
         let definition = serde_json::json!({ "type": kind });

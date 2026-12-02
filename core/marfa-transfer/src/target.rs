@@ -346,12 +346,23 @@ pub(crate) fn route(
     Ok(routes)
 }
 
+/// A column of a new table proposed as text whose every value reads as a date in the layouts named: one where only one fits, several where the file does not say which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnHint {
+    /// The column's header in the file.
+    pub header: String,
+    /// The name the column has in the new table.
+    pub column: String,
+    /// The layouts every value fits, such as `DD/MM/YYYY`.
+    pub layouts: Vec<String>,
+}
+
 /// The slots for a new table, with a column for each header: its name, and the kind its values fit.
 pub(crate) fn propose(
     sheet: &Sheet,
     options: &Options,
     convert: &Convert,
-) -> Result<(Vec<Slot>, Vec<Option<usize>>), Refusal> {
+) -> Result<(Vec<Slot>, Vec<Option<usize>>, Vec<ColumnHint>), Refusal> {
     let headers = &sheet.headers;
     let ids = id_columns(sheet);
     for header in options.skip.iter().chain(options.map.keys()) {
@@ -432,6 +443,7 @@ pub(crate) fn propose(
         })
         .collect();
     let mut columns = Map::new();
+    let mut hints = Vec::new();
     for (index, name) in &names {
         if !api_name(name) {
             return Err(Refusal::Choice(format!(
@@ -457,11 +469,23 @@ pub(crate) fn propose(
                     NEW_COLUMN_KINDS.join(", ")
                 )));
             }
-            None => ["integer", "number", "boolean", "date", "datetime"]
+            None => match ["integer", "number", "boolean", "date", "datetime"]
                 .into_iter()
                 .find(|kind| !cells.is_empty() && convert.fits(kind, &cells, &headers[*index]))
-                .unwrap_or("string")
-                .to_string(),
+            {
+                Some(kind) => kind.to_string(),
+                None => {
+                    let layouts = convert.date_layouts(&cells);
+                    if !layouts.is_empty() {
+                        hints.push(ColumnHint {
+                            header: headers[*index].clone(),
+                            column: name.clone(),
+                            layouts: layouts.into_iter().map(str::to_string).collect(),
+                        });
+                    }
+                    "string".to_string()
+                }
+            },
         };
         let label: String = headers[*index].trim().chars().take(100).collect();
         columns.insert(name.clone(), json!({ "type": kind, "label": label }));
@@ -498,7 +522,7 @@ pub(crate) fn propose(
         slots.push(slot(name, &columns[name]));
         routes[*index] = Some(slots.len() - 1);
     }
-    Ok((slots, routes))
+    Ok((slots, routes, hints))
 }
 
 #[cfg(test)]

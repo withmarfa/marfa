@@ -106,9 +106,14 @@ impl Exporter {
     }
 
     /// Starts a delimited file with a UTF-8 byte order mark, which Excel needs to read accents. An import reads past it.
-    pub fn with_byte_order_mark(mut self) -> Exporter {
+    pub fn with_byte_order_mark(mut self) -> Result<Exporter, Refusal> {
+        if self.delimiter().is_none() {
+            return Err(Refusal::Export(
+                "A byte order mark is for CSV and TSV files, which a spreadsheet opens. JSON is written as it is.".into(),
+            ));
+        }
         self.bom = true;
-        self
+        Ok(self)
     }
 
     fn headers(&self) -> Vec<&str> {

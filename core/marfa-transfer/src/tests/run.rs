@@ -955,7 +955,7 @@ fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
         };
         if request.method == Method::Post {
             if writes == 1 {
-                break machine.interrupt("Stopped.".into());
+                break machine.interrupt_unsent("Stopped.".into());
             }
             writes += 1;
         }
@@ -969,6 +969,144 @@ fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
     assert!(report.unsettled.is_empty());
     assert_eq!(report.stopped.as_deref(), Some("Stopped."));
     accounted(&report, 1500);
+}
+
+fn in_flight(id: u64) -> Machine {
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(id)),
+    );
+    let mut server = Server::new();
+    let mut step = machine.start();
+    loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before its write");
+        };
+        if request.method == Method::Post {
+            return machine;
+        }
+        step = machine.feed(server.handle(&request));
+    }
+}
+
+#[test]
+fn an_interrupt_with_a_write_sent_leaves_its_records_unsettled() {
+    let mut sent = in_flight(0);
+    let report = sent.interrupt("Cut off.".into());
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (1, 0),
+        "{report:?}"
+    );
+    accounted(&report, 1);
+
+    // The control: the same write, held unsent, was never sent.
+    let mut held = in_flight(0);
+    let report = held.interrupt_unsent("Cut off.".into());
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (0, 1),
+        "{report:?}"
+    );
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_write_whose_key_was_in_flight_stays_unsettled_when_the_resend_is_held_unsent() {
+    let mut server = Server::new();
+    server.faults.insert(2, Fault::InFlight(1));
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    let mut step = machine.start();
+    let report = loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before the resend");
+        };
+        if request.method == Method::Post && request.delay_secs > 0 {
+            break machine.interrupt_unsent("Cut off.".into());
+        }
+        step = machine.feed(server.handle(&request));
+    };
+    assert_eq!(
+        (report.unsettled.len(), report.not_attempted),
+        (1, 0),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn an_interrupt_with_the_table_made_keeps_the_new_tables_id_in_the_report() {
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let crate::Step::Done(_) = machine.start() else {
+        panic!("a preview sends nothing");
+    };
+    let crate::Step::Send(make) = machine.confirm() else {
+        panic!("the table is made first");
+    };
+    let table = make.body.as_ref().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = machine.interrupt("Cut off.".into());
+    assert!(report.table.is_none());
+    let stopped = report.stopped.as_deref().unwrap();
+    assert!(stopped.contains(&table), "{stopped}");
+    assert!(stopped.contains("may or may not exist"), "{stopped}");
+}
+
+#[test]
+fn an_interrupt_before_the_table_is_sent_names_no_table() {
+    let mut machine = previewed(new_table_import("Name,Price\nRioja,12\n"), 0);
+    let _ = machine.start();
+    let crate::Step::Send(_) = machine.confirm() else {
+        panic!("the table is made first");
+    };
+    let report = machine.interrupt_unsent("Cut off.".into());
+    assert_eq!(report.stopped.as_deref(), Some("Cut off."));
+}
+
+#[test]
+fn a_second_start_returns_the_step_already_pending_and_makes_nothing_new() {
+    let mut server = Server::new();
+    let mut machine = Machine::with_ids(
+        new_table_import("Name,Price\nRioja,12\n"),
+        true,
+        Box::new(Counter(0)),
+    );
+    let first = machine.start();
+    let again = machine.start();
+    assert_eq!(first, again);
+    let mut step = again;
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    };
+    let tables = server
+        .posts()
+        .iter()
+        .filter(|request| request.path == "/items")
+        .count();
+    assert_eq!((tables, report.created), (1, 1), "{report:?}");
+    match machine.start() {
+        crate::Step::Done(second) => assert_eq!(*second, report),
+        crate::Step::Send(request) => panic!("a finished import sent {request:?}"),
+    }
+}
+
+#[test]
+fn a_second_start_of_a_read_returns_the_same_read() {
+    let mut machine = Machine::with_ids(
+        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    assert_eq!(machine.start(), machine.start());
 }
 
 fn first_entries(server: &Server) -> Vec<Value> {

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
+use marfa_rules::error::field_code;
 use marfa_rules::rows::MAX_ROW_BYTES;
 use marfa_rules::{integers, number, validation};
 use serde_json::{Map, Value};
@@ -11,7 +12,7 @@ use crate::convert::{Convert, json_text, unusable};
 use crate::error::Refusal;
 use crate::sheet::{Cell, Position, Sheet, is_blank};
 use crate::target::{
-    ID, Options, Role, Slot, Target, find_header, id_columns, propose, route, slots_of,
+    ColumnHint, ID, Options, Role, Slot, Target, find_header, id_columns, propose, route, slots_of,
 };
 
 /// Why one cell, or one record, is refused.
@@ -56,9 +57,22 @@ pub struct Previewed {
     pub outcome: Outcome,
 }
 
+/// The most new records a preview carries the values of.
+pub const SAMPLES: usize = 5;
+
+/// A new record, with the values the file gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub position: Position,
+    pub key: Option<String>,
+    pub values: Map<String, Value>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
     pub records: Vec<Previewed>,
+    /// The first new records, up to `SAMPLES`, with their values.
+    pub samples: Vec<Sample>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -162,6 +176,8 @@ pub struct Import {
     pub(crate) records: Vec<Prepared>,
     /// The columns of the table made for the file.
     pub(crate) new_columns: Option<Map<String, Value>>,
+    /// The new columns proposed as text whose values read as dates.
+    pub(crate) hints: Vec<ColumnHint>,
 }
 
 fn source_name(name: &str) -> bool {
@@ -176,6 +192,19 @@ pub(crate) fn key_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         other => number::json(other),
+    }
+}
+
+/// A word as a shell takes it whole: bare where it holds only plain characters, else in single quotes.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }
 
@@ -265,15 +294,15 @@ impl Import {
                 "Name a key or a column of ids to match on, not both.".into(),
             ));
         }
-        let (slots, routes, new_columns) = match &target {
+        let (slots, routes, new_columns, hints) = match &target {
             Target::NewTable { .. } => {
-                let (slots, routes) = propose(&sheet, &options, &convert)?;
+                let (slots, routes, hints) = propose(&sheet, &options, &convert)?;
                 let columns = slots
                     .iter()
                     .filter(|slot| slot.role == Role::Value)
                     .map(|slot| (slot.name.clone(), slot.definition.clone()))
                     .collect();
-                (slots, routes, Some(columns))
+                (slots, routes, Some(columns), hints)
             }
             Target::Rows { table, .. } => {
                 let slots = slots_of(&target);
@@ -285,7 +314,7 @@ impl Import {
                     &ids,
                     (None, match_header),
                 )?;
-                (slots, routes, None)
+                (slots, routes, None, Vec::new())
             }
             Target::Items { type_id, .. } => {
                 let slots = slots_of(&target);
@@ -297,7 +326,7 @@ impl Import {
                     &ids,
                     (key_header, match_header),
                 )?;
-                (slots, routes, None)
+                (slots, routes, None, Vec::new())
             }
         };
         let role_at = |header: usize| routes[header].map(|at| slots[at].role);
@@ -331,18 +360,10 @@ impl Import {
                 .find(|header| role_at(*header) == Some(Role::Id))
                 .map(|header| Key::Id { header }),
         };
-        match (&target, key) {
-            (Target::NewTable { .. }, Some(Key::Column { .. } | Key::Source { .. })) => {
-                return Err(Refusal::Choice(
-                    "A new table holds no rows yet, so there is nothing to match on. Leave the key out.".into(),
-                ));
-            }
-            (Target::Items { .. }, None) => {
-                return Err(Refusal::Choice(
-                    "An import of items needs a key, the file's column that finds each item again on a later import. Name it as the key, or add a column of Marfa ids and match on it.".into(),
-                ));
-            }
-            _ => {}
+        if matches!(target, Target::Items { .. }) && key.is_none() {
+            return Err(Refusal::Choice(
+                "An import of items needs a key, the file's column that finds each item again on a later import. Name it as the key, or add a column of Marfa ids and match on it.".into(),
+            ));
         }
         let mut import = Import {
             target,
@@ -354,6 +375,7 @@ impl Import {
             clear: options.clear,
             records: Vec::with_capacity(sheet.records.len()),
             new_columns,
+            hints,
         };
         for record in &sheet.records {
             let prepared =
@@ -384,6 +406,11 @@ impl Import {
     /// The columns of the table that will be made, for a new table.
     pub fn new_columns(&self) -> Option<&Map<String, Value>> {
         self.new_columns.as_ref()
+    }
+
+    /// The new table's columns proposed as text whose every value reads as a date, with the layouts that fit.
+    pub fn column_hints(&self) -> &[ColumnHint] {
+        &self.hints
     }
 
     pub(crate) fn columns(&self) -> Option<&Map<String, Value>> {
@@ -635,6 +662,11 @@ impl Import {
                     message: error.message,
                 });
             }
+            let noun = if matches!(self.target, Target::Items { .. }) {
+                "field"
+            } else {
+                "column"
+            };
             for field in error.fields {
                 let column = field
                     .path
@@ -647,10 +679,25 @@ impl Import {
                     .iter()
                     .position(|slot| slot.name == column)
                     .and_then(|at| self.header_of(at));
+                let message = match (&header, field.code == field_code::REQUIRED) {
+                    (None, true) => {
+                        format!(
+                            "The {noun} \"{column}\" is required, and no column of the file goes to it."
+                        )
+                    }
+                    (Some(_), true) => {
+                        format!("is blank, and the {noun} \"{column}\" is required.")
+                    }
+                    (None, false) => format!(
+                        "The {noun} \"{column}\": {}.",
+                        field.message.trim_end_matches('.')
+                    ),
+                    (Some(_), false) => format!("{}.", field.message.trim_end_matches('.')),
+                };
                 reasons.push(Reason {
                     header,
                     column: Some(column),
-                    message: format!("{}.", field.message.trim_end_matches('.')),
+                    message,
                 });
             }
         }
@@ -769,11 +816,24 @@ impl Import {
             _ => None,
         };
         if let (Some(what), Some(key)) = (what, self.key) {
+            let header = &self.headers[key.header()];
+            let word = shell_word(header);
+            let by_values = match &self.target {
+                Target::Items { .. } => {
+                    format!(
+                        "--match-key {word} --as <name> matches records by that column's own values"
+                    )
+                }
+                _ => format!(
+                    "--match-key {word} --map {}=<column> matches records by that column's own values",
+                    shell_word(header)
+                ),
+            };
             return Class::Refused(vec![Reason {
-                header: Some(self.headers[key.header()].clone()),
+                header: Some(header.clone()),
                 column: Some(ID.into()),
                 message: format!(
-                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column.",
+                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column; {by_values}.",
                     record.key.as_deref().unwrap_or_default()
                 ),
             }]);
@@ -861,8 +921,30 @@ impl Import {
         changes
     }
 
+    /// The header of the file's column that finds each record again, where there is one.
+    pub fn key_header(&self) -> Option<&str> {
+        self.key.map(|key| self.headers[key.header()].as_str())
+    }
+
     pub(crate) fn preview(&self, classes: &[Class]) -> Preview {
         Preview {
+            samples: self
+                .records
+                .iter()
+                .zip(classes)
+                .filter(|(_, class)| matches!(class, Class::New))
+                .take(SAMPLES)
+                .map(|(record, _)| Sample {
+                    position: record.position,
+                    key: record.key.clone(),
+                    values: record
+                        .values
+                        .iter()
+                        .filter(|(_, value)| !value.is_null())
+                        .map(|(name, value)| (name.clone(), value.clone()))
+                        .collect(),
+                })
+                .collect(),
             records: self
                 .records
                 .iter()

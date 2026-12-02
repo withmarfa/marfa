@@ -410,10 +410,28 @@ enum ReadFor {
 
 enum Pending {
     Idle,
-    Make { id: String, key: String, tries: u8 },
-    SettleMake { id: String, key: String, tries: u8 },
-    Read { reader: Reader, then: ReadFor },
-    Write { batch: Batch, tries: u8 },
+    /// `maybe` is true once an earlier send with this key may still be saved.
+    Make {
+        id: String,
+        key: String,
+        tries: u8,
+        maybe: bool,
+    },
+    SettleMake {
+        id: String,
+        key: String,
+        tries: u8,
+    },
+    Read {
+        reader: Reader,
+        then: ReadFor,
+    },
+    /// `maybe` is true once an earlier send with this key may still be saved.
+    Write {
+        batch: Batch,
+        tries: u8,
+        maybe: bool,
+    },
     Done,
 }
 
@@ -499,6 +517,9 @@ pub struct Machine {
     sends: Vec<Option<Dispatch>>,
     queue: VecDeque<Batch>,
     pending: Pending,
+    /// The request the last step handed out, until its answer is fed.
+    outstanding: Option<Request>,
+    started: bool,
     preview: Option<Preview>,
     table: Option<String>,
     stopped: Option<String>,
@@ -526,6 +547,8 @@ impl Machine {
             sends: vec![None; count],
             queue: VecDeque::new(),
             pending: Pending::Idle,
+            outstanding: None,
+            started: false,
             preview: None,
             table: None,
             stopped: None,
@@ -536,7 +559,29 @@ impl Machine {
         }
     }
 
+    /// The first step. Called again, it returns the step already handed out, or the end, and mints no id and sends nothing new.
     pub fn start(&mut self) -> Step {
+        if self.started {
+            return match &self.outstanding {
+                Some(request) => Step::Send(request.clone()),
+                None => self.finish(),
+            };
+        }
+        self.started = true;
+        let step = self.begin();
+        self.handed(step)
+    }
+
+    /// Keeps the request a step hands out, so that a second `start` can return it.
+    fn handed(&mut self, step: Step) -> Step {
+        self.outstanding = match &step {
+            Step::Send(request) => Some(request.clone()),
+            Step::Done(_) => None,
+        };
+        step
+    }
+
+    fn begin(&mut self) -> Step {
         if matches!(self.import.target, Target::NewTable { .. }) {
             if !self.apply {
                 return self.plan(Existing::new());
@@ -556,6 +601,7 @@ impl Machine {
                 id,
                 key: key.clone(),
                 tries: 0,
+                maybe: false,
             };
             return Step::Send(Request::post("/items".into(), body, Some(key)));
         }
@@ -568,21 +614,62 @@ impl Machine {
             return self.finish();
         }
         self.apply = true;
-        if self.fresh {
-            return self.start();
-        }
-        self.queue = self.batches().into();
-        self.next_batch()
+        let step = if self.fresh {
+            self.begin()
+        } else {
+            self.queue = self.batches().into();
+            self.next_batch()
+        };
+        self.handed(step)
     }
 
-    /// Ends the import when the driver will send nothing more, with the step it held unsent. What was sent and answered stands; what was never sent is not attempted, and a request whose outcome is not known stays unsettled.
+    /// Ends the import when the driver will send nothing more and the request of the last step may have been sent: a write or a table made then stays unsettled, as does anything whose outcome is not known. What was answered stands, and what was never sent is not attempted.
     pub fn interrupt(&mut self, message: String) -> Report {
+        self.end(message, true)
+    }
+
+    /// As `interrupt`, for a driver that holds the request of the last step unsent. A write or a table made is unsettled only where an earlier send with its key may still be saved.
+    pub fn interrupt_unsent(&mut self, message: String) -> Report {
+        self.end(message, false)
+    }
+
+    fn end(&mut self, message: String, sent: bool) -> Report {
+        self.outstanding = None;
+        let mut message = message;
         self.pending = match std::mem::replace(&mut self.pending, Pending::Idle) {
-            keep @ (Pending::SettleMake { .. }
-            | Pending::Read {
+            keep @ Pending::SettleMake { .. } => {
+                if let Pending::SettleMake { id, .. } = &keep {
+                    message = format!("{message} The table with id {id} may or may not exist.");
+                }
+                keep
+            }
+            Pending::Make {
+                id,
+                key,
+                tries,
+                maybe,
+            } if sent || maybe => {
+                message = format!("{message} The table with id {id} may or may not exist.");
+                Pending::Make {
+                    id,
+                    key,
+                    tries,
+                    maybe,
+                }
+            }
+            Pending::Write {
+                batch,
+                tries,
+                maybe,
+            } if sent || maybe => Pending::Write {
+                batch,
+                tries,
+                maybe,
+            },
+            keep @ Pending::Read {
                 then: ReadFor::Settle(_),
                 ..
-            }) => keep,
+            } => keep,
             _ => Pending::Idle,
         };
         self.halt(message);
@@ -625,16 +712,26 @@ impl Machine {
     }
 
     pub fn feed(&mut self, answer: Answer) -> Step {
-        match std::mem::replace(&mut self.pending, Pending::Idle) {
-            Pending::Make { id, key, tries } => self.made(answer, id, key, tries),
+        let step = match std::mem::replace(&mut self.pending, Pending::Idle) {
+            Pending::Make {
+                id,
+                key,
+                tries,
+                maybe,
+            } => self.made(answer, id, key, tries, maybe),
             Pending::SettleMake { id, key, tries } => self.made_settled(answer, id, key, tries),
             Pending::Read { reader, then } => self.read(answer, reader, then),
-            Pending::Write { batch, tries } => self.written(answer, batch, tries),
+            Pending::Write {
+                batch,
+                tries,
+                maybe,
+            } => self.written(answer, batch, tries, maybe),
             Pending::Idle | Pending::Done => self.finish(),
-        }
+        };
+        self.handed(step)
     }
 
-    fn made(&mut self, answer: Answer, id: String, key: String, tries: u8) -> Step {
+    fn made(&mut self, answer: Answer, id: String, key: String, tries: u8, maybe: bool) -> Step {
         match verdict(answer, tries) {
             Verdict::Ok(_) => self.table_ready(id),
             Verdict::Refused { message, .. } => {
@@ -647,8 +744,12 @@ impl Machine {
                 "{} The table with id {id} may or may not exist.",
                 too_long(asked)
             )),
-            Verdict::Again(wait) | Verdict::InFlight(wait) if tries < MAX_TRIES => {
-                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1 };
+            Verdict::Again(wait) if tries < MAX_TRIES => {
+                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1, maybe };
+                Step::Send(self.make_request(&id, &key, wait))
+            }
+            Verdict::InFlight(wait) if tries < MAX_TRIES => {
+                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1, maybe: true };
                 Step::Send(self.make_request(&id, &key, wait))
             }
             Verdict::Unknown if tries < MAX_TRIES => {
@@ -680,7 +781,7 @@ impl Machine {
         match verdict(answer, tries) {
             Verdict::Ok(_) => self.table_ready(id),
             Verdict::Refused { status: 404, .. } if tries <= MAX_TRIES => {
-                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries };
+                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries, maybe: false };
                 Step::Send(self.make_request(&id, &key, 0))
             }
             Verdict::Later(asked) => self.stop(format!(
@@ -1020,7 +1121,11 @@ impl Machine {
             return self.drained();
         };
         let request = self.batch_request(&batch);
-        self.pending = Pending::Write { batch, tries: 0 };
+        self.pending = Pending::Write {
+            batch,
+            tries: 0,
+            maybe: false,
+        };
         Step::Send(request)
     }
 
@@ -1043,13 +1148,13 @@ impl Machine {
         self.finish()
     }
 
-    fn written(&mut self, answer: Answer, batch: Batch, tries: u8) -> Step {
+    fn written(&mut self, answer: Answer, batch: Batch, tries: u8, maybe: bool) -> Step {
         match verdict(answer, tries) {
             Verdict::Ok(body) => self.landed(batch, &body),
             Verdict::Again(wait) if tries < MAX_TRIES => {
                 let mut request = self.batch_request(&batch);
                 request.delay_secs = wait;
-                self.pending = Pending::Write { batch, tries: tries + 1 };
+                self.pending = Pending::Write { batch, tries: tries + 1, maybe };
                 Step::Send(request)
             }
             Verdict::Again(_) => {
@@ -1058,7 +1163,7 @@ impl Machine {
             Verdict::InFlight(wait) if tries < MAX_TRIES => {
                 let mut request = self.batch_request(&batch);
                 request.delay_secs = wait;
-                self.pending = Pending::Write { batch, tries: tries + 1 };
+                self.pending = Pending::Write { batch, tries: tries + 1, maybe: true };
                 Step::Send(request)
             }
             // An earlier send with the key may still be saved, so what the table holds says what was.

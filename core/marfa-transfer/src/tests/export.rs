@@ -24,7 +24,7 @@ fn rows() -> Vec<Row> {
 fn written(format: Format, rows: &[Row], bom: bool) -> Vec<u8> {
     let mut out = Exporter::rows(format, &columns()).unwrap();
     if bom {
-        out = out.with_byte_order_mark();
+        out = out.with_byte_order_mark().unwrap();
     }
     let mut bytes = out.start().unwrap();
     for row in rows {
@@ -205,4 +205,38 @@ fn cells_a_spreadsheet_may_run_are_counted_and_guarded_on_request() {
             .with_formula_guard()
             .is_err()
     );
+}
+
+#[test]
+fn a_byte_order_mark_and_a_formula_guard_are_refused_alike_for_json() {
+    for format in [Format::Json, Format::JsonLines] {
+        let mark = Exporter::rows(format, &columns())
+            .unwrap()
+            .with_byte_order_mark()
+            .err()
+            .unwrap()
+            .to_string();
+        let guard = Exporter::rows(format, &columns())
+            .unwrap()
+            .with_formula_guard()
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            mark.contains("byte order mark") && mark.contains("CSV and TSV"),
+            "{mark}"
+        );
+        assert!(
+            guard.contains("formula guard") && guard.contains("CSV and TSV"),
+            "{guard}"
+        );
+    }
+    for format in [Format::Csv, Format::Tsv] {
+        assert!(
+            Exporter::rows(format, &columns())
+                .unwrap()
+                .with_byte_order_mark()
+                .is_ok()
+        );
+    }
 }

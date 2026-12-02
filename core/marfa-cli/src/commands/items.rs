@@ -264,9 +264,13 @@ pub enum ItemsCommand {
     /// a column of item ids headed `id` is matched. Shows what would change
     /// first and asks before it saves, or saves at once with `--yes`.
     /// With `--json`, or without a terminal, and without `--yes`, nothing is
-    /// saved. An item whose fields or tags another writer changed after the
-    /// preview, or whose key another item took, is left as it is and reported
-    /// as changed since the preview.
+    /// saved. An item whose fields another writer changed after the preview,
+    /// or whose key another item took, is left as it is and reported as
+    /// changed since the preview. Tags are checked only when the file changes
+    /// them: tags added in Marfa since the preview are kept, and the file's
+    /// other fields are written, when the file's tags are the item's tags at
+    /// the preview; when the file changes the tags and the item's tags changed
+    /// since the preview, the item is left as it is and reported.
     Import(transfer::ItemsImportArgs),
     /// Write the items of one type, the items a filter selects or the items
     /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which

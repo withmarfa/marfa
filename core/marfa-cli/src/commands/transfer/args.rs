@@ -78,7 +78,10 @@ pub struct ImportArgs {
     #[arg(long, value_name = "HEADER")]
     pub skip: Vec<String>,
     /// The file's column whose values find each record again: a column of
-    /// the table for rows, and the identifier at the source for items.
+    /// the table for rows, and the identifier at the source for items. With
+    /// `--new-table`, it checks that no two rows of the file share a key, and
+    /// it lets a run that stopped be run again against the new table, which
+    /// finds the saved rows by the key.
     #[arg(long, value_name = "HEADER")]
     pub match_key: Option<String>,
     /// The file's column that holds the ids of the rows or items to change.
@@ -98,7 +101,8 @@ pub struct ImportArgs {
     /// leaves the value as it is, and `clear` clears it.
     #[arg(long, value_enum, default_value = "skip")]
     pub blanks: Blanks,
-    /// Show what the import would do and save nothing.
+    /// Show what the import would do and save nothing. It exits with status 1
+    /// when any record is refused, as a save does.
     #[arg(long)]
     pub preview: bool,
     /// Save without asking, after showing what will change. Without it, a
@@ -120,7 +124,7 @@ pub struct RowsImportArgs {
     pub target: Vec<String>,
     /// Make a new table with this title, holding a column for each column of
     /// the file, and put the file's rows in it.
-    #[arg(long, value_name = "TITLE", conflicts_with_all = ["match_key", "match_id"])]
+    #[arg(long, value_name = "TITLE", conflicts_with = "match_id")]
     pub new_table: Option<String>,
     /// The kind of a column of a new table, named by its header in the file, as `HEADER=KIND`: `string`,
     /// `number`, `integer`, `boolean`, `url`, `email`, `date` or `datetime`.

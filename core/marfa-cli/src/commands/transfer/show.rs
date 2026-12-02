@@ -1,7 +1,7 @@
 //! What an import prints: the preview before anything is saved and the
 //! report after.
 
-use marfa_transfer::{Change, Counts, Outcome, Preview, Report};
+use marfa_transfer::{Change, ColumnHint, Counts, Outcome, Preview, Report, Sample};
 use serde_json::{Value, json};
 
 use crate::output::printable;
@@ -10,8 +10,40 @@ use crate::output::printable;
 const LISTED: usize = 25;
 /// How many ids of each kind the undo list names in text.
 const LISTED_IDS: usize = 50;
+/// How many values of a new record the preview text shows.
+const SAMPLE_VALUES: usize = 4;
 /// The most characters of a value the text shows.
 const VALUE_WIDTH: usize = 60;
+
+/// A count with its noun, the noun given in the plural: `1 row`, `2 rows`.
+pub fn counted(count: usize, plural: &str) -> String {
+    qualified(count, "", plural)
+}
+
+/// As `counted`, with a word before the noun: `1 new row`, `2 new rows`.
+pub fn qualified(count: usize, before: &str, plural: &str) -> String {
+    let before = if before.is_empty() {
+        String::new()
+    } else {
+        format!("{before} ")
+    };
+    if count == 1 {
+        format!("1 {before}{}", plural.strip_suffix('s').unwrap_or(plural))
+    } else {
+        format!("{count} {before}{plural}")
+    }
+}
+
+fn were(count: usize) -> &'static str {
+    if count == 1 { "was" } else { "were" }
+}
+
+/// How to finish an import that stopped or lost records: the command to run,
+/// where one finishes it, and what to know before running it.
+pub struct Finishing {
+    pub command: Option<String>,
+    pub note: String,
+}
 
 /// Where to undo what an import wrote.
 pub enum Undoing {
@@ -38,6 +70,64 @@ pub struct Plan {
     pub routing: Vec<(String, Option<String>)>,
     /// The title and columns of a table the import makes.
     pub new_table: Option<(String, Vec<String>)>,
+    /// Columns of a new table whose values read as dates but are proposed as
+    /// text.
+    pub hints: Vec<ColumnHint>,
+}
+
+fn flag_word(word: &str) -> String {
+    crate::hint::shell_word(word)
+}
+
+/// What to say of a column proposed as text whose values read as dates.
+fn hint_text(hint: &ColumnHint) -> String {
+    let header = flag_word(&hint.header);
+    let name = printable(&hint.header);
+    match hint.layouts.as_slice() {
+        [layout] => format!(
+            "{name} looks like dates ({layout}): add --kind {header}=date --date-format {header}={layout} to make it a date column."
+        ),
+        layouts => format!(
+            "{name} looks like dates, but the file does not say whether they are {}: add --kind {header}=date --date-format {header}=LAYOUT with the one that is right to make it a date column.",
+            layouts.join(" or ")
+        ),
+    }
+}
+
+fn hints_json(hints: &[ColumnHint]) -> Value {
+    hints
+        .iter()
+        .map(|hint| json!({ "header": hint.header, "column": hint.column, "date_layouts": hint.layouts }))
+        .collect()
+}
+
+fn sample_json(sample: &Sample) -> Value {
+    json!({
+        "position": sample.position.to_string(),
+        "key": sample.key,
+        "values": sample.values,
+    })
+}
+
+fn sample_text(sample: &Sample) -> String {
+    let values: Vec<String> = sample
+        .values
+        .iter()
+        .take(SAMPLE_VALUES)
+        .map(|(name, value)| format!("{} {}", printable(name), shown(value)))
+        .collect();
+    let rest = sample.values.len().saturating_sub(SAMPLE_VALUES);
+    let tail = if rest > 0 {
+        format!(", and {rest} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "  {}{}: {}{tail}",
+        sample.position,
+        keyed(&sample.key),
+        values.join(", ")
+    )
 }
 
 fn keyed(key: &Option<String>) -> String {
@@ -97,14 +187,16 @@ pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
         "counts": counts_json(preview.counts()),
         "columns": plan.routing.iter().map(|(header, to)| json!({ "header": header, "to": to })).collect::<Vec<_>>(),
         "new_table": plan.new_table.as_ref().map(|(title, columns)| json!({ "title": title, "columns": columns })),
+        "column_hints": hints_json(&plan.hints),
+        "samples": preview.samples.iter().map(sample_json).collect::<Vec<_>>(),
         "records": records,
     })
 }
 
-fn more(total: usize, listed: usize, lines: &mut Vec<String>) {
+fn more(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
     if total > listed {
         lines.push(format!(
-            "  and {} more; --json lists every record",
+            "  and {} more; --json lists every {what}",
             total - listed
         ));
     }
@@ -113,8 +205,8 @@ fn more(total: usize, listed: usize, lines: &mut Vec<String>) {
 pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
     let counts = preview.counts();
     let mut lines = vec![format!(
-        "{} {noun} read: {} new, {} changed, {} already as the file says, {} refused.",
-        preview.records.len(),
+        "{} read: {} new, {} changed, {} already as the file says, {} refused.",
+        counted(preview.records.len(), noun),
         counts.new,
         counts.changed,
         counts.unchanged,
@@ -136,6 +228,23 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
         })
         .collect();
     lines.push(format!("The file's columns: {}.", routing.join(", ")));
+    lines.extend(plan.hints.iter().map(hint_text));
+    if !preview.samples.is_empty() {
+        lines.push(if counts.new > preview.samples.len() {
+            format!(
+                "To be added ({}), the first {} with the values the file gives:",
+                counts.new,
+                preview.samples.len()
+            )
+        } else {
+            format!(
+                "To be added ({}), with the values the file gives:",
+                counts.new
+            )
+        });
+        lines.extend(preview.samples.iter().map(sample_text));
+        more(counts.new, preview.samples.len(), "record", &mut lines);
+    }
     let changed: Vec<_> = preview
         .records
         .iter()
@@ -157,7 +266,7 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
                 ));
             }
         }
-        more(changed.len(), LISTED, &mut lines);
+        more(changed.len(), LISTED, "record", &mut lines);
     }
     let refused: Vec<_> = preview
         .records
@@ -175,7 +284,7 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
                 lines.push(format!("    {}", printable(&reason.to_string())));
             }
         }
-        more(refused.len(), LISTED, &mut lines);
+        more(refused.len(), LISTED, "record", &mut lines);
     }
     lines
 }
@@ -193,8 +302,12 @@ fn marks_json(marks: &[marfa_transfer::Mark]) -> Value {
         .collect()
 }
 
-pub fn report_json(report: &Report, saved: bool) -> Value {
+pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) -> Value {
     json!({
+        "finish": finishing.map(|finishing| json!({
+            "command": finishing.command,
+            "note": finishing.note,
+        })),
         "saved": saved,
         "complete": report.complete(),
         "created": report.created,
@@ -236,17 +349,24 @@ fn listed_marks(heading: &str, marks: &[marfa_transfer::Mark], lines: &mut Vec<S
             printable(&mark.note)
         ));
     }
-    more(marks.len(), LISTED, lines);
+    more(marks.len(), LISTED, "record", lines);
 }
 
-pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String> {
+pub fn report_text(
+    report: &Report,
+    noun: &str,
+    undoing: &Undoing,
+    finishing: Option<&Finishing>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(table) = &report.table {
         lines.push(format!("Made the table {}.", printable(table)));
     }
     lines.push(format!(
-        "Saved {} new and {} changed {noun}; {} were already as the file says.",
-        report.created, report.updated, report.unchanged
+        "Saved {} and {}; {} already as the file says.",
+        qualified(report.created, "new", noun),
+        qualified(report.updated, "changed", noun),
+        counted(report.unchanged, noun),
     ));
     if !report.refused.is_empty() {
         lines.push(format!(
@@ -261,7 +381,7 @@ pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String
                 .collect();
             lines.push(format!("  {}: {}", rejected.position, reasons.join(" ")));
         }
-        more(report.refused.len(), LISTED, &mut lines);
+        more(report.refused.len(), LISTED, "record", &mut lines);
     }
     listed_marks(
         "Changed in Marfa after the preview, so left as they are",
@@ -275,7 +395,11 @@ pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String
         &mut lines,
     );
     if report.not_attempted > 0 {
-        lines.push(format!("{} {noun} were never sent.", report.not_attempted));
+        lines.push(format!(
+            "{} {} never sent.",
+            counted(report.not_attempted, noun),
+            were(report.not_attempted)
+        ));
     }
     if let Some(stopped) = &report.stopped {
         lines.push(format!("Stopped: {}", printable(stopped)));
@@ -293,21 +417,17 @@ pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String
                 printable(batch)
             ));
         }
-        more(undo.row_batches.len(), LISTED_IDS, &mut lines);
+        more(undo.row_batches.len(), LISTED_IDS, "batch", &mut lines);
     }
     if !undo.created_items.is_empty() {
         lines.push(format!(
             "Items created ({}); marfa items trash moves them to the bin:",
             undo.created_items.len()
         ));
-        let ids: Vec<&str> = undo
-            .created_items
-            .iter()
-            .take(LISTED_IDS)
-            .map(String::as_str)
-            .collect();
-        lines.push(format!("  {}", ids.join(" ")));
-        more(undo.created_items.len(), LISTED_IDS, &mut lines);
+        for id in undo.created_items.iter().take(LISTED_IDS) {
+            lines.push(format!("  {}", printable(id)));
+        }
+        more(undo.created_items.len(), LISTED_IDS, "id", &mut lines);
         if let Undoing::Items { type_id, name } = undoing
             && undo.created_items.len() > LISTED_IDS
         {
@@ -334,13 +454,25 @@ pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String
                 version(item.after)
             ));
         }
-        more(undo.changed_items.len(), LISTED_IDS, &mut lines);
+        more(undo.changed_items.len(), LISTED_IDS, "id", &mut lines);
     }
     if undo.unrecorded > 0 {
         lines.push(format!(
-            "{} saved with an answer that was lost, so they are in no list above.",
-            undo.unrecorded
+            "{} {} saved with an answer that was lost, so {} in no list above.",
+            counted(undo.unrecorded, "records"),
+            were(undo.unrecorded),
+            if undo.unrecorded == 1 {
+                "it is"
+            } else {
+                "they are"
+            }
         ));
+    }
+    if let Some(finishing) = finishing {
+        lines.push(finishing.note.clone());
+        if let Some(command) = &finishing.command {
+            lines.push(format!("  {command}"));
+        }
     }
     lines
 }
