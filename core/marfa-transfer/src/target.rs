@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::convert::{Convert, Formats};
 use crate::error::Refusal;
-use crate::sheet::{Sheet, is_blank};
+use crate::sheet::{Cell, Sheet, is_blank};
 
 /// What an import writes to.
 #[derive(Debug, Clone)]
@@ -19,7 +19,7 @@ pub enum Target {
         table: String,
         columns: Map<String, Value>,
     },
-    /// Items of a type, with the fields it declares.
+    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, and the item's version does not guard them.
     Items {
         type_id: String,
         fields: Map<String, Value>,
@@ -37,7 +37,7 @@ pub struct Options {
     pub map: BTreeMap<String, String>,
     /// Headers left out of the import.
     pub skip: Vec<String>,
-    /// The column or field, or `id`, that finds the row or item a record is for. A file that sends a column to `id` is matched on it. Without a key every record is new.
+    /// The file's column that finds the row or item a record is for. A column of Marfa ids (UUIDv7) goes to `id` and is matched on without being named. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<name>`, and the column fills a field only when a mapping sends it to one. Without a key, rows are imported only into an empty table and items are refused.
     pub key: Option<String>,
     /// For a new table, the kind of a column by its name, over the kind the values fit.
     pub kinds: BTreeMap<String, String>,
@@ -196,12 +196,62 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
         .join(", ")
 }
 
-/// A slot for each header, or none where the header is skipped.
+/// Whether each column holds only Marfa ids, and at least one.
+pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
+    (0..sheet.headers.len())
+        .map(|index| {
+            let mut found = false;
+            for record in &sheet.records {
+                match &record.cells[index] {
+                    cell if is_blank(cell) => {}
+                    Cell::Text(text) if marfa_rules::validation::is_id(text.trim()) => {
+                        found = true;
+                    }
+                    _ => return false,
+                }
+            }
+            found
+        })
+        .collect()
+}
+
+/// The header a name finds: exactly, then without surrounding space, then folded the way a header finds a column.
+pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refusal> {
+    let folded = fold(name.trim());
+    let tiers: [&dyn Fn(&String) -> bool; 3] = [
+        &|header| header == name,
+        &|header| header.trim() == name.trim(),
+        &|header| !folded.is_empty() && fold(header.trim()) == folded,
+    ];
+    for tier in tiers {
+        let hits: Vec<usize> = (0..headers.len())
+            .filter(|at| tier(&headers[*at]))
+            .collect();
+        match hits.as_slice() {
+            [] => continue,
+            [only] => return Ok(*only),
+            _ => {
+                return Err(Refusal::Choice(format!(
+                    "\"{name}\" names more than one column of the file. Its columns are: {}.",
+                    listed(headers)
+                )));
+            }
+        }
+    }
+    Err(Refusal::Choice(format!(
+        "The file has no column \"{name}\" to match on. Its columns are: {}.",
+        listed(headers)
+    )))
+}
+
+/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header, with no mapping, goes only to `id` and is left unrouted otherwise.
 pub(crate) fn route(
     headers: &[String],
     slots: &[Slot],
     options: &Options,
     what: &str,
+    ids: &[bool],
+    key: Option<usize>,
 ) -> Result<Vec<Option<usize>>, Refusal> {
     for header in options.skip.iter().chain(options.map.keys()) {
         if !headers.contains(header) {
@@ -213,11 +263,12 @@ pub(crate) fn route(
     }
     let mut routes = Vec::with_capacity(headers.len());
     let mut unmatched = Vec::new();
-    for header in headers {
+    for (index, header) in headers.iter().enumerate() {
         if options.skip.contains(header) {
             routes.push(None);
             continue;
         }
+        let only_ids = key == Some(index) && !options.map.contains_key(header);
         let wanted = header.trim();
         if let Some(chosen) = options.map.get(header) {
             let Some(at) = slots.iter().position(|slot| slot.name == *chosen) else {
@@ -230,10 +281,18 @@ pub(crate) fn route(
             continue;
         }
         let folded = fold(wanted);
-        let matches = |tier: usize, slot: &Slot| match tier {
-            0 => slot.name == wanted,
-            1 => slot.label == wanted,
-            _ => !folded.is_empty() && (fold(&slot.name) == folded || fold(&slot.label) == folded),
+        let matches = |tier: usize, slot: &Slot| {
+            if (slot.role == Role::Id && !ids[index]) || (only_ids && slot.role != Role::Id) {
+                return false;
+            }
+            match tier {
+                0 => slot.name == wanted,
+                1 => slot.label == wanted,
+                _ => {
+                    !folded.is_empty()
+                        && (fold(&slot.name) == folded || fold(&slot.label) == folded)
+                }
+            }
         };
         let mut found = None;
         for tier in 0..3 {
@@ -254,6 +313,7 @@ pub(crate) fn route(
         }
         match found {
             Some(at) => routes.push(Some(at)),
+            None if only_ids => routes.push(None),
             None => {
                 unmatched.push(header.clone());
                 routes.push(None);
@@ -262,7 +322,7 @@ pub(crate) fn route(
     }
     if !unmatched.is_empty() {
         return Err(Refusal::Choice(format!(
-            "The file's columns {} match no column of {what}. Send each to a column with a mapping, or skip it. The columns are: {}.",
+            "The file's columns {} match no column of {what}. Send each to a column with a mapping, or skip it. A column named ID goes to the id only when every value in it is a Marfa id. The columns are: {}.",
             listed(&unmatched),
             listed(slots.iter().map(|slot| &slot.name))
         )));
@@ -286,6 +346,7 @@ pub(crate) fn propose(
     convert: &Convert,
 ) -> Result<(Vec<Slot>, Vec<Option<usize>>), Refusal> {
     let headers = &sheet.headers;
+    let ids = id_columns(sheet);
     for header in options.skip.iter().chain(options.map.keys()) {
         if !headers.contains(header) {
             return Err(Refusal::Choice(format!(
@@ -307,7 +368,17 @@ pub(crate) fn propose(
         }
         let name = match options.map.get(header) {
             Some(name) => name.clone(),
-            None if header.trim().eq_ignore_ascii_case(ID) && id_header.is_none() => {
+            None if header.trim().eq_ignore_ascii_case(ID) && !ids[index] => {
+                return Err(Refusal::Choice(format!(
+                    "The column \"{header}\" holds values that are not Marfa ids, and a table has no column named id. Send it to a column of its own with a mapping, or skip it."
+                )));
+            }
+            None if header.trim().eq_ignore_ascii_case(ID) => {
+                if id_header.is_some() {
+                    return Err(Refusal::Choice(format!(
+                        "Two columns of the file go to the id, and \"{header}\" is the second. Skip one."
+                    )));
+                }
                 id_header = Some(index);
                 routes.push(Some(0));
                 continue;
@@ -328,6 +399,11 @@ pub(crate) fn propose(
             }
         };
         if name == ID {
+            if id_header.is_some() {
+                return Err(Refusal::Choice(format!(
+                    "Two columns of the file go to the id, and \"{header}\" is the second. Skip one."
+                )));
+            }
             id_header = Some(index);
             routes.push(Some(0));
             continue;

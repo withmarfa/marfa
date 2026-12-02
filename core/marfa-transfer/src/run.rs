@@ -1,15 +1,15 @@
 //! The import as steps: it says what to send and takes what came back, and does no I/O of its own.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::import::{Change, Class, Existing, Held, Import, Preview, Reason, key_text};
+use crate::import::{Change, Class, Existing, Held, Import, Key, Preview, Reason};
 use crate::sheet::Position;
-use crate::target::{Role, Target};
+use crate::target::Target;
 
 /// The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
 pub const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
@@ -119,6 +119,29 @@ pub struct Rejected {
     pub reasons: Vec<Reason>,
 }
 
+/// An item an import changed, with its version before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemVersions {
+    pub id: String,
+    /// The version the import read and wrote over.
+    pub before: Option<u64>,
+    /// The version Marfa held after the import, where a final read found it.
+    pub after: Option<u64>,
+}
+
+/// What undoing an import needs, kept from the answers Marfa gave.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Undo {
+    /// The batch each answered write of rows made, in the order sent.
+    pub row_batches: Vec<String>,
+    /// The ids of the items the import created.
+    pub created_items: Vec<String>,
+    /// The items the import changed.
+    pub changed_items: Vec<ItemVersions>,
+    /// Records written whose answer was lost, for which no batch or version was kept.
+    pub unrecorded: usize,
+}
+
 /// What an import did, true at any point it stopped: every record is in exactly one place.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
@@ -141,6 +164,7 @@ pub struct Report {
     /// The id of the table made for the file.
     pub table: Option<String>,
     pub preview: Option<Preview>,
+    pub undo: Undo,
 }
 
 impl Report {
@@ -175,8 +199,11 @@ enum Fate {
     Refused(Vec<Reason>),
     Changed,
     Failed(String),
-    Unsettled,
+    Unsettled(&'static str),
 }
+
+const NO_ANSWER: &str = "No answer came, and Marfa could not be read to find out whether it was written. Check it before importing again.";
+const IN_FLIGHT: &str = "The request that carried it had no answer yet when the import was cut off, so it may or may not have been saved. Check it before importing again.";
 
 /// What to send for one record.
 #[derive(Debug, Clone)]
@@ -234,6 +261,7 @@ impl Reader {
                 let mut query = vec![
                     ("source".to_string(), format!("import:{name}")),
                     ("type".to_string(), type_id.clone()),
+                    ("state".to_string(), "any".to_string()),
                     ("include".to_string(), "metadata".to_string()),
                     ("limit".to_string(), "500".to_string()),
                 ];
@@ -284,6 +312,7 @@ impl Reader {
                         tags: Vec::new(),
                         version: None,
                         source_id: None,
+                        state: None,
                     });
                 }
                 self.cursor = body
@@ -353,12 +382,21 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
             .get("source_id")
             .and_then(Value::as_str)
             .map(str::to_string),
+        state: item
+            .get("state")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
 enum ReadFor {
     Plan,
+    /// What a batch with no answer did.
     Settle(Batch),
+    /// Which rows of a refused batch changed since they were read.
+    Recheck(Batch),
+    /// The versions of the items the import changed.
+    Versions,
 }
 
 enum Pending {
@@ -432,6 +470,10 @@ pub struct Machine {
     preview: Option<Preview>,
     table: Option<String>,
     stopped: Option<String>,
+    row_batches: Vec<String>,
+    made: Vec<Option<String>>,
+    after: Vec<Option<u64>>,
+    unrecorded: usize,
 }
 
 impl Machine {
@@ -454,6 +496,10 @@ impl Machine {
             preview: None,
             table: None,
             stopped: None,
+            row_batches: Vec::new(),
+            made: vec![None; count],
+            after: vec![None; count],
+            unrecorded: 0,
         }
     }
 
@@ -491,14 +537,13 @@ impl Machine {
             .filter(|record| record.reasons.is_empty())
             .filter_map(|record| record.key.clone())
             .collect();
-        let source = match (&self.import.target, self.import.key_role()) {
-            (_, None) => return self.plan(Existing::new()),
-            (Target::Rows { item, table, .. }, Some(_)) => Source::Rows {
+        let source = match (&self.import.target, self.import.key) {
+            (Target::Rows { item, table, .. }, _) => Source::Rows {
                 item: item.clone(),
                 table: table.clone(),
             },
-            (Target::Items { .. }, Some(Role::Id)) => Source::Get { ids },
-            (Target::Items { type_id, .. }, Some(_)) => Source::List {
+            (Target::Items { .. }, Some(Key::Id { .. })) => Source::Get { ids },
+            (Target::Items { type_id, .. }, _) => Source::List {
                 name: self.import.name.clone(),
                 type_id: type_id.clone(),
             },
@@ -632,10 +677,14 @@ impl Machine {
     }
 
     fn stop_reading(&mut self, message: String, then: ReadFor) -> Step {
-        if let ReadFor::Settle(batch) = then {
-            for index in batch.indices {
-                self.fates[index] = Fate::Unsettled;
+        match then {
+            ReadFor::Settle(batch) => {
+                for index in batch.indices {
+                    self.fates[index] = Fate::Unsettled(NO_ANSWER);
+                }
             }
+            ReadFor::Versions => return self.finish(),
+            ReadFor::Plan | ReadFor::Recheck(_) => {}
         }
         self.stop(message)
     }
@@ -643,25 +692,36 @@ impl Machine {
     fn read_done(&mut self, held: Vec<Held>, then: ReadFor) -> Step {
         match then {
             ReadFor::Plan => {
+                if self.import.key.is_none()
+                    && matches!(self.import.target, Target::Rows { .. })
+                    && !held.is_empty()
+                {
+                    return self.stop("The table already holds rows, and the file has no column to find them by, so every record would be added again. Name a column to match on, or import into an empty table.".into());
+                }
                 let mut existing = Existing::new();
-                let key_name = self.import.key.map(|at| self.import.slots[at].name.clone());
-                let is_items = matches!(self.import.target, Target::Items { .. });
                 for one in held {
-                    let key = match (self.import.key_role(), &key_name) {
-                        (Some(Role::Id), _) => Some(one.id.clone()),
-                        (Some(_), Some(_)) if is_items => one.source_id.clone(),
-                        (Some(_), Some(name)) => {
-                            one.values.get(name).filter(|v| !v.is_null()).map(key_text)
-                        }
-                        _ => None,
-                    };
-                    if let Some(key) = key {
+                    if let Some(key) = self.import.held_key(&one) {
                         existing.entry(key).or_default().push(one);
                     }
                 }
                 self.plan(existing)
             }
             ReadFor::Settle(batch) => self.settle(batch, held),
+            ReadFor::Recheck(batch) => self.recheck(batch, held),
+            ReadFor::Versions => {
+                let versions: HashMap<&str, u64> = held
+                    .iter()
+                    .filter_map(|one| Some((one.id.as_str(), one.version?)))
+                    .collect();
+                for index in 0..self.fates.len() {
+                    if let (Fate::Updated, Some(Class::Changed(before, _))) =
+                        (&self.fates[index], self.classes.get(index))
+                    {
+                        self.after[index] = versions.get(before.id.as_str()).copied();
+                    }
+                }
+                self.finish()
+            }
         }
     }
 
@@ -703,12 +763,12 @@ impl Machine {
 
     fn send_for(&mut self, index: usize) -> Dispatch {
         let record = &self.import.records[index];
-        let (id, held) = match &self.classes[index] {
-            Class::Changed(held, _) => (held.id.clone(), Some(held.clone())),
-            _ => (
-                record.id.clone().unwrap_or_else(|| self.ids.next_id()),
-                None,
-            ),
+        let (id, held) = match (&self.classes[index], self.import.key) {
+            (Class::Changed(held, _), _) => (held.id.clone(), Some(held.clone())),
+            (_, Some(Key::Id { .. })) if record.key.is_some() => {
+                (record.key.clone().unwrap_or_default(), None)
+            }
+            _ => (self.ids.next_id(), None),
         };
         let record = &self.import.records[index];
         let present: Map<String, Value> = record
@@ -722,7 +782,7 @@ impl Machine {
                 let mut entry = Map::new();
                 entry.insert("id".into(), id.clone().into());
                 entry.insert("type".into(), type_id.clone().into());
-                let source_id_key = self.import.key_role() == Some(Role::Value);
+                let source_id_key = matches!(self.import.key, Some(Key::Source { .. }));
                 if held.is_none() || source_id_key {
                     entry.insert(
                         "source".into(),
@@ -756,8 +816,9 @@ impl Machine {
                                 .collect();
                             entry.insert("properties".into(), Value::Object(changed));
                         }
-                        let tags = record.tags.clone().unwrap_or_else(|| held.tags.clone());
-                        entry.insert("tags".into(), tags.into());
+                        if let Some(tags) = &record.tags {
+                            entry.insert("tags".into(), tags.clone().into());
+                        }
                         if let Some(version) = held.version {
                             entry.insert("version".into(), version.into());
                         }
@@ -851,11 +912,30 @@ impl Machine {
 
     fn next_batch(&mut self) -> Step {
         let Some(batch) = self.queue.pop_front() else {
-            return self.finish();
+            return self.drained();
         };
         let request = self.batch_request(&batch);
         self.pending = Pending::Write { batch, tries: 0 };
         Step::Send(request)
+    }
+
+    /// Every batch is done: the items changed are read once more for the versions they now hold.
+    fn drained(&mut self) -> Step {
+        if matches!(self.import.target, Target::Items { .. }) {
+            let ids: Vec<String> = self
+                .fates
+                .iter()
+                .zip(&self.classes)
+                .filter_map(|(fate, class)| match (fate, class) {
+                    (Fate::Updated, Class::Changed(held, _)) => Some(held.id.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !ids.is_empty() {
+                return self.read_next(Reader::new(Source::Get { ids }), ReadFor::Versions);
+            }
+        }
+        self.finish()
     }
 
     fn written(&mut self, answer: Answer, batch: Batch, tries: u8) -> Step {
@@ -890,19 +970,12 @@ impl Machine {
             .and_then(Value::as_u64)
             .and_then(|at| batch.indices.get(at as usize).copied());
         let rows = matches!(self.import.target, Target::Rows { .. });
+        if rows && code == "row_changed" {
+            return self.begin_recheck(batch);
+        }
         match at {
-            Some(index)
-                if rows
-                    && (code == "row_changed"
-                        || status == 400
-                        || status == 404
-                        || status == 409) =>
-            {
-                self.fates[index] = if code == "row_changed" {
-                    Fate::Changed
-                } else {
-                    Fate::Failed(message)
-                };
+            Some(index) if rows && (status == 400 || status == 404 || status == 409) => {
+                self.fates[index] = Fate::Failed(message);
                 let rest: Vec<usize> = batch
                     .indices
                     .into_iter()
@@ -927,15 +1000,64 @@ impl Machine {
         }
     }
 
+    /// A batch was refused because a row changed: the table is read once, every row it would patch is checked, and the rest go again in one batch.
+    fn begin_recheck(&mut self, batch: Batch) -> Step {
+        if batch.settles >= MAX_SETTLES {
+            for index in &batch.indices {
+                self.fates[*index] = Fate::Failed(
+                    "Rows kept changing while the import ran, so this one was not written.".into(),
+                );
+            }
+            return self.stop("Rows kept changing while the import ran, so it stopped.".into());
+        }
+        let Target::Rows { item, table, .. } = &self.import.target else {
+            return self.stop("Marfa refused the import.".into());
+        };
+        let source = Source::Rows {
+            item: item.clone(),
+            table: table.clone(),
+        };
+        self.read_next(Reader::new(source), ReadFor::Recheck(batch))
+    }
+
+    fn recheck(&mut self, batch: Batch, held: Vec<Held>) -> Step {
+        let by_id: HashMap<&str, &Held> = held.iter().map(|one| (one.id.as_str(), one)).collect();
+        let mut rest = Vec::new();
+        for &index in &batch.indices {
+            let Some(send) = &self.sends[index] else {
+                continue;
+            };
+            match (&self.classes[index], by_id.get(send.id.as_str())) {
+                (Class::Changed(_, changes), Some(now)) if self.still_as_read(changes, now) => {
+                    rest.push(index);
+                }
+                (Class::Changed(..), _) => self.fates[index] = Fate::Changed,
+                _ => rest.push(index),
+            }
+        }
+        if !rest.is_empty() {
+            self.queue.push_front(Batch {
+                indices: rest,
+                key: self.ids.next_id(),
+                settles: batch.settles + 1,
+            });
+        }
+        self.next_batch()
+    }
+
     fn landed(&mut self, batch: Batch, body: &Value) -> Step {
         let rows = matches!(self.import.target, Target::Rows { .. });
         let results = body.get("results").and_then(Value::as_array);
         let Some(results) = results.filter(|results| results.len() == batch.indices.len()) else {
             for index in &batch.indices {
-                self.fates[*index] = Fate::Unsettled;
+                self.fates[*index] = Fate::Unsettled(NO_ANSWER);
             }
             return self.stop("Marfa's answer did not match what was sent, so the last batch is not known to have been written.".into());
         };
+        if rows && let Some(made) = body.get("batch").and_then(Value::as_str) {
+            self.row_batches.push(made.to_string());
+        }
+        let mut unknown = Vec::new();
         for (index, result) in batch.indices.iter().zip(results) {
             let outcome = result
                 .get("outcome")
@@ -963,7 +1085,15 @@ impl Machine {
                     _ => {
                         let error = result.get("error");
                         let code = error.and_then(|e| e.get("code")).and_then(Value::as_str);
-                        if code == Some("version_conflict") {
+                        let lost = error
+                            .and_then(|e| e.get("details"))
+                            .and_then(|d| d.get("write_outcome"))
+                            .and_then(Value::as_str)
+                            == Some("unknown");
+                        if lost {
+                            unknown.push(*index);
+                            Fate::Waiting
+                        } else if code == Some("version_conflict") {
                             Fate::Changed
                         } else {
                             Fate::Failed(
@@ -977,6 +1107,21 @@ impl Machine {
                     }
                 }
             };
+            if !rows && self.fates[*index] == Fate::Created {
+                self.made[*index] = result
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| self.sends[*index].as_ref().map(|send| send.id.clone()));
+            }
+        }
+        if !unknown.is_empty() {
+            let key = self.ids.next_id();
+            return self.begin_settle(Batch {
+                indices: unknown,
+                key,
+                settles: 0,
+            });
         }
         self.next_batch()
     }
@@ -1039,6 +1184,7 @@ impl Machine {
     /// Reads settled what a batch with no answer did: each record is saved, not saved, or changed by someone else.
     fn settle(&mut self, batch: Batch, held: Vec<Held>) -> Step {
         let by_id: HashMap<&str, &Held> = held.iter().map(|one| (one.id.as_str(), one)).collect();
+        let rows = matches!(self.import.target, Target::Rows { .. });
         let mut again = Vec::new();
         for &index in &batch.indices {
             let Some(send) = &self.sends[index] else {
@@ -1056,7 +1202,15 @@ impl Machine {
                 _ => None,
             };
             match fate {
-                Some(fate) => self.fates[index] = fate,
+                Some(fate) => {
+                    if matches!(fate, Fate::Created | Fate::Updated) {
+                        self.unrecorded += usize::from(rows);
+                    }
+                    if !rows && fate == Fate::Created {
+                        self.made[index] = Some(send.id.clone());
+                    }
+                    self.fates[index] = fate;
+                }
                 None => again.push(index),
             }
         }
@@ -1090,7 +1244,7 @@ impl Machine {
         self.finish()
     }
 
-    /// What has happened so far, true at any moment, including when the driver gives up on the import.
+    /// What has happened so far, true at any moment, including when the driver gives up on the import: the records of a request still waiting for its answer are unsettled, because they may or may not have been saved.
     pub fn report(&self) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
@@ -1098,16 +1252,46 @@ impl Machine {
             preview: self.preview.clone(),
             ..Report::default()
         };
-        for (record, fate) in self.import.records.iter().zip(&self.fates) {
+        if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {
+            report.stopped.get_or_insert_with(|| {
+                format!("The import was cut off while the table with id {id} was being made, so it may or may not exist.")
+            });
+        }
+        let in_flight: HashSet<usize> = match &self.pending {
+            Pending::Write { batch, .. }
+            | Pending::Read {
+                then: ReadFor::Settle(batch),
+                ..
+            } => batch.indices.iter().copied().collect(),
+            _ => HashSet::new(),
+        };
+        for (index, (record, fate)) in self.import.records.iter().zip(&self.fates).enumerate() {
             let mark = |note: String| Mark {
                 position: record.position,
                 key: record.key.clone(),
                 note,
             };
             match fate {
+                Fate::Waiting if in_flight.contains(&index) => {
+                    report.unsettled.push(mark(IN_FLIGHT.into()));
+                }
                 Fate::Waiting => report.not_attempted += 1,
-                Fate::Created => report.created += 1,
-                Fate::Updated => report.updated += 1,
+                Fate::Created => {
+                    report.created += 1;
+                    report.undo.created_items.extend(self.made[index].clone());
+                }
+                Fate::Updated => {
+                    report.updated += 1;
+                    if let Some(Class::Changed(before, _)) = self.classes.get(index)
+                        && matches!(self.import.target, Target::Items { .. })
+                    {
+                        report.undo.changed_items.push(ItemVersions {
+                            id: before.id.clone(),
+                            before: before.version,
+                            after: self.after[index],
+                        });
+                    }
+                }
                 Fate::Unchanged => report.unchanged += 1,
                 Fate::Refused(reasons) => report.refused.push(Rejected {
                     position: record.position,
@@ -1117,11 +1301,11 @@ impl Machine {
                     "It changed after the preview, so it was left as it is. Run the import again to see the difference.".into(),
                 )),
                 Fate::Failed(note) => report.failed.push(mark(note.clone())),
-                Fate::Unsettled => report.unsettled.push(mark(
-                    "No answer came, and Marfa could not be read to find out whether it was written. Check it before importing again.".into(),
-                )),
+                Fate::Unsettled(note) => report.unsettled.push(mark((*note).into())),
             }
         }
+        report.undo.row_batches.clone_from(&self.row_batches);
+        report.undo.unrecorded = self.unrecorded;
         report
     }
 }

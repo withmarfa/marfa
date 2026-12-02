@@ -208,7 +208,7 @@ fn a_refusal_stops_the_import_and_the_report_stays_true() {
         .chain((0..1001).map(|n| format!("Wine {n}\n")))
         .collect();
     let mut server = Server::new();
-    server.faults.insert(1, Fault::Status(403, "forbidden"));
+    server.faults.insert(2, Fault::Status(403, "forbidden"));
     let report = run(
         plan(&text, cellar(), Options::default()).unwrap(),
         &mut server,
@@ -379,4 +379,292 @@ fn a_blank_cell_clears_only_when_asked() {
     let sent = &server.posts().last().unwrap().body.as_ref().unwrap()["items"][0];
     assert_eq!(sent["properties_mode"], json!("replace"));
     assert!(book(&server, "111").properties.get("pages").is_none());
+}
+
+fn shelved(server: &mut Server, isbn: &str, title: &str, tags: &[&str], state: &str) -> String {
+    let id = id(900 + server.items.len() as u64);
+    let mut item = Item::new(
+        &id,
+        "book",
+        Some("import:shelf"),
+        Some(isbn),
+        json!({ "title": title }).as_object().unwrap().clone(),
+        tags.iter().map(ToString::to_string).collect(),
+        1,
+    );
+    item.state = state.into();
+    server.items.insert(id.clone(), item);
+    id
+}
+
+fn entry(server: &Server, at: usize) -> Value {
+    server.posts().last().unwrap().body.as_ref().unwrap()["items"][at].clone()
+}
+
+#[test]
+fn tags_are_sent_only_when_the_file_maps_tags() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &["sf"], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.tags = vec!["sf".into(), "read".into()];
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title\n111,Dune Messiah\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert!(entry(&server, 0).get("tags").is_none());
+    assert_eq!(book(&server, "111").tags, ["sf", "read"], "kept");
+
+    let report = run(
+        plan(
+            "ISBN,Title,Tags\n111,Dune Messiah,\"sf, classic\"\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        100,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert_eq!(entry(&server, 0)["tags"], json!(["sf", "classic"]));
+    assert_eq!(book(&server, "111").tags, ["sf", "classic"]);
+}
+
+#[test]
+fn rows_with_no_key_go_only_into_an_empty_table() {
+    let text = "Name,Price\nRioja,1\nFino,2\n";
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 1 }))]);
+    let report = run(
+        plan(text, cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert!(
+        report
+            .stopped
+            .as_deref()
+            .is_some_and(|why| why.contains("already holds rows")),
+        "{report:?}"
+    );
+    assert_eq!((report.created, report.not_attempted), (0, 2));
+    assert!(server.posts().is_empty());
+    assert_eq!(server.rows[&rows_key()].len(), 1);
+
+    let mut empty = Server::new();
+    let report = run(
+        plan(text, cellar(), Options::default()).unwrap(),
+        &mut empty,
+        0,
+    );
+    assert_eq!((report.created, report.complete()), (2, true));
+}
+
+#[test]
+fn items_with_no_key_are_refused_before_anything_is_read() {
+    let options = Options {
+        name: "shelf".into(),
+        ..Options::default()
+    };
+    let refused = plan("Title\nDune\n", books(), options).unwrap_err();
+    assert!(
+        matches!(&refused, Refusal::Choice(why) if why.contains("needs a key")),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_id_that_matches_nothing_is_refused_and_one_that_matches_is_patched() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 1 }))]);
+    let text = format!("ID,Price\n{},5\n{},6\n", id(1), id(77));
+    let report = run(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert_eq!((report.updated, report.refused.len()), (1, 1));
+    assert!(
+        report.refused[0].reasons[0]
+            .message
+            .contains("matches no row")
+    );
+    let posts = server.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(ops(posts[0]).len(), 1);
+    assert_eq!(ops(posts[0])[0]["op"], json!("patch"));
+    assert!(ops(posts[0])[0].get("expect").is_some());
+    assert_eq!(
+        server.rows[&rows_key()].len(),
+        1,
+        "no row is made under the file's id"
+    );
+
+    let mut items = Server::new();
+    let held = shelved(&mut items, "111", "Dune", &[], "active");
+    let text = format!("ID,Title\n{held},Dune Messiah\n{},Emma\n", id(78));
+    let report = run(
+        plan(
+            &text,
+            books(),
+            Options {
+                name: "shelf".into(),
+                ..Options::default()
+            },
+        )
+        .unwrap(),
+        &mut items,
+        0,
+    );
+    assert_eq!((report.updated, report.refused.len()), (1, 1), "{report:?}");
+    assert_eq!(items.items.len(), 1, "no item is made under the file's id");
+}
+
+#[test]
+fn an_archived_item_is_changed_and_one_in_the_bin_is_refused() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &[], "archived");
+    shelved(&mut server, "222", "Emma", &[], "trashed");
+    let text = "ISBN,Title\n111,Dune Messiah\n222,Persuasion\n333,Kim\n";
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+    accounted(&report, 3);
+    assert_eq!(
+        (report.updated, report.created, report.refused.len()),
+        (1, 1, 1),
+        "{report:?}"
+    );
+    assert!(report.refused[0].reasons[0].message.contains("in the bin"));
+    assert_eq!(server.items.len(), 3, "no copy of an item is made");
+    assert_eq!(
+        book(&server, "111").properties["title"],
+        json!("Dune Messiah")
+    );
+    assert_eq!(book(&server, "111").state, "archived");
+    let list = &server.requests[0];
+    assert!(list.query.contains(&("state".into(), "any".into())));
+    assert_eq!(entry(&server, 0)["version"], json!(1));
+}
+
+#[test]
+fn an_entry_with_an_unknown_outcome_is_settled_by_a_read() {
+    let text = "ISBN,Title\n111,Dune\n222,Emma\n";
+    // Written, and reported unknown: the read finds both, so nothing is sent again.
+    let mut written = Server::new();
+    written.faults.insert(2, Fault::UnknownWritten);
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut written, 0);
+    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+    assert_eq!(written.posts().len(), 1);
+    assert_eq!(written.items.len(), 2);
+
+    // Not written, and reported unknown: the read finds nothing, so the entries go again.
+    let mut unwritten = Server::new();
+    unwritten.faults.insert(2, Fault::UnknownNotWritten);
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut unwritten, 0);
+    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+    assert_eq!(unwritten.posts().len(), 2);
+    assert_eq!(unwritten.items.len(), 2);
+    assert!(report.failed.is_empty());
+}
+
+#[test]
+fn the_report_marks_the_request_in_flight_unsettled() {
+    let text: String = std::iter::once("Name\n".to_string())
+        .chain((0..1500).map(|n| format!("Wine {n}\n")))
+        .collect();
+    let mut machine = Machine::with_ids(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        true,
+        Box::new(Counter(0)),
+    );
+    let mut server = Server::new();
+    let mut step = machine.start();
+    loop {
+        let crate::Step::Send(request) = step else {
+            panic!("the import ended before a write");
+        };
+        if request.method == Method::Post {
+            break;
+        }
+        step = machine.feed(server.handle(&request));
+    }
+    let report = machine.report();
+    assert_eq!(report.unsettled.len(), 1000, "{report:?}");
+    assert_eq!(report.not_attempted, 500);
+    accounted(&report, 1500);
+}
+
+#[test]
+fn the_report_keeps_what_undoing_the_import_needs() {
+    let mut server = Server::new();
+    let text = "Name,Price\nRioja,1\nFino,2\n";
+    let report = run(
+        plan(text, cellar(), Options::default()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.undo.row_batches, ["b"]);
+
+    let mut items = Server::new();
+    shelved(&mut items, "111", "Dune", &[], "active");
+    let text = "ISBN,Title\n111,Dune Messiah\n222,Emma\n";
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut items, 0);
+    assert_eq!((report.created, report.updated), (1, 1), "{report:?}");
+    assert_eq!(report.undo.created_items, [book(&items, "222").id.clone()]);
+    let changed = &report.undo.changed_items;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].id, book(&items, "111").id);
+    assert_eq!((changed[0].before, changed[0].after), (Some(1), Some(2)));
+}
+
+#[test]
+fn many_changed_rows_cost_one_read_and_one_resend_not_one_resend_each() {
+    let mut server = Server::new();
+    let rows: Vec<(u64, Value)> = (1..=300)
+        .map(|n| (n, json!({ "name": format!("Wine {n}"), "price": 1 })))
+        .collect();
+    seed(&mut server, &rows);
+    let text: String = std::iter::once("Name,Price\n".to_string())
+        .chain((1..=300).map(|n| format!("Wine {n},2\n")))
+        .collect();
+    // 100 pages are read, so the write is the 101st request.
+    server.faults.insert(
+        101,
+        Fault::Meddle(|server| {
+            for row in server
+                .rows
+                .get_mut(&rows_key())
+                .unwrap()
+                .iter_mut()
+                .take(50)
+            {
+                row.values.insert("price".into(), json!(9));
+            }
+        }),
+    );
+    let report = run(
+        plan(&text, cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 300);
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (250, 50),
+        "{report:?}"
+    );
+    assert_eq!(server.posts().len(), 2, "the batch is sent again once");
+    assert!(
+        server.requests.len() <= 101 + 1 + 100 + 1,
+        "{} requests",
+        server.requests.len()
+    );
 }

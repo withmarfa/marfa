@@ -16,8 +16,8 @@ pub use error::Refusal;
 pub use export::Exporter;
 pub use import::{Change, Counts, Import, Outcome, Preview, Previewed, Reason};
 pub use run::{
-    Answer, IdSource, MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, MAX_ROW_BATCH_BYTES, Machine, Mark,
-    Method, Rejected, Report, Request, Step, Uuids,
+    Answer, IdSource, ItemVersions, MAX_ITEM_PAGE, MAX_ITEM_PAGE_BYTES, MAX_ROW_BATCH_BYTES,
+    Machine, Mark, Method, Rejected, Report, Request, Step, Undo, Uuids,
 };
 pub use sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, is_blank};
 pub use target::{NEW_COLUMN_KINDS, Options, Target, default_label, fit_name};

@@ -263,3 +263,126 @@ fn blank_repeated_and_doubled_keys_are_refused() {
     let blank = plan("Name,Vintage\n,2019\n", cellar(), keyed("name")).unwrap();
     assert!(blank.records[0].reasons[0].message.contains("blank"));
 }
+
+fn shelf_books() -> Target {
+    let Value::Object(fields) = json!({
+        "isbn": { "type": "string", "label": "ISBN" },
+        "title": { "type": "string", "label": "Title", "required": true },
+    }) else {
+        unreachable!()
+    };
+    Target::Items {
+        type_id: "book".into(),
+        fields,
+    }
+}
+
+fn shelf_options(key: &str) -> Options {
+    Options {
+        name: "shelf".into(),
+        key: Some(key.into()),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn an_item_key_sets_the_source_id_and_fills_a_field_only_when_mapped() {
+    let text = "ISBN,Title\n111,Dune\n";
+    let import = plan(text, shelf_books(), shelf_options("ISBN")).unwrap();
+    assert_eq!(import.routing()[0], ("ISBN", None));
+    assert!(!import.records[0].values.contains_key("isbn"));
+    assert_eq!(import.records[0].key.as_deref(), Some("111"));
+
+    let mapped = Options {
+        map: [("ISBN".to_string(), "isbn".to_string())].into(),
+        ..shelf_options("ISBN")
+    };
+    let import = plan(text, shelf_books(), mapped).unwrap();
+    assert_eq!(import.routing()[0], ("ISBN", Some("isbn")));
+    assert_eq!(import.records[0].values["isbn"], json!("111"));
+    assert_eq!(import.records[0].key.as_deref(), Some("111"));
+
+    let missing = plan(text, shelf_books(), shelf_options("Code")).unwrap_err();
+    assert!(missing.to_string().contains("\"Code\""), "{missing}");
+}
+
+#[test]
+fn a_column_named_id_goes_to_the_id_only_when_it_holds_ids() {
+    let ids = format!("ID,Title\n{},Dune\n", CELLAR);
+    let by_id = plan(&ids, shelf_books(), shelf_options("ID")).unwrap();
+    assert_eq!(by_id.routing()[0], ("ID", Some("id")));
+
+    let codes = "ID,Title\n123,Dune\n";
+    let keyed_on_it = plan(codes, shelf_books(), shelf_options("ID")).unwrap();
+    assert_eq!(keyed_on_it.routing()[0], ("ID", None));
+    assert_eq!(keyed_on_it.records[0].key.as_deref(), Some("123"));
+
+    let loose = plan(codes, cellar(), Options::default()).unwrap_err();
+    assert!(loose.to_string().contains("\"ID\""), "{loose}");
+
+    let table = new_table(codes, Options::default()).unwrap_err();
+    assert!(matches!(table, Refusal::Choice(why) if why.contains("not Marfa ids")));
+
+    let table = new_table(&ids, Options::default()).unwrap();
+    assert_eq!(table.routing()[0], ("ID", Some("id")));
+}
+
+#[test]
+fn a_key_with_spaces_around_it_is_refused_and_a_time_key_compares_by_instant() {
+    let import = plan(
+        "Name,Vintage\n Rioja,2019\nFino ,2020\nCava,2021\n",
+        cellar(),
+        keyed("name"),
+    )
+    .unwrap();
+    let reasons: Vec<bool> = import
+        .records
+        .iter()
+        .map(|record| {
+            record
+                .reasons
+                .iter()
+                .any(|reason| reason.message.contains("spaces around"))
+        })
+        .collect();
+    assert_eq!(reasons, [true, true, false]);
+
+    let Value::Object(columns) =
+        json!({ "at": { "type": "datetime", "label": "At" }, "note": { "type": "string" } })
+    else {
+        unreachable!()
+    };
+    let target = Target::Rows {
+        item: CELLAR.into(),
+        table: "log".into(),
+        columns,
+    };
+    let mut server = Server::new();
+    server.rows.insert(
+        format!("{CELLAR}/log"),
+        vec![server::Row {
+            id: "01900000-0000-7000-8000-000000000001".into(),
+            values: json!({ "at": "2026-07-03T09:30:00+01:00", "note": "a" })
+                .as_object()
+                .unwrap()
+                .clone(),
+        }],
+    );
+    let preview = preview(
+        plan(
+            "At,Note\n2026-07-03T08:30:00Z,b\n",
+            target,
+            Options {
+                name: "log".into(),
+                key: Some("at".into()),
+                ..Options::default()
+            },
+        )
+        .unwrap(),
+        &mut server,
+    );
+    assert!(
+        matches!(preview.records[0].outcome, Outcome::Changed(_)),
+        "{preview:?}"
+    );
+}
