@@ -147,15 +147,19 @@ export function transferKit(c: CliContext, dir: string) {
               res.end(text);
               return;
             }
-            const origin = new URL(c.apiUrl).origin;
-            const target = new URL(path, origin);
-            if (!path.startsWith("/") || target.origin !== origin) {
+            const server = new URL(c.apiUrl);
+            if (!path.startsWith("/") || path.startsWith("//")) {
               res.writeHead(400).end();
               return;
             }
             const forwarded = httpRequest(
-              target,
-              { method, headers: { ...req.headers, host: target.host } },
+              {
+                hostname: server.hostname,
+                port: server.port,
+                path,
+                method,
+                headers: { ...req.headers, host: server.host },
+              },
               (answer) => {
                 const parts: Buffer[] = [];
                 answer.on("data", (chunk: Buffer) => parts.push(chunk));
