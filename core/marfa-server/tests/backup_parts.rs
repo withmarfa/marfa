@@ -2713,7 +2713,7 @@ async fn two_backups(origin: &Instance, place: &Place) -> (String, String, Vec<S
 }
 
 #[tokio::test]
-async fn a_part_and_a_file_restored_from_an_archive_are_read_again_where_their_class_stays() {
+async fn a_restored_part_is_stored_again_for_good_and_a_restored_file_copy_counts_intact() {
     let place = Place::bucket().await;
     let Place::Bucket(store) = &place else {
         unreachable!()
@@ -2723,17 +2723,15 @@ async fn a_part_and_a_file_restored_from_an_archive_are_read_again_where_their_c
     let (_, items, _) = two_backups(&origin, &place).await;
     let key = Place::key("backup-parts", &id, &part_name(&items));
     archive(store, &key);
-    origin.item("core.note", json!({ "title": "third" })).await;
-    origin.back_up().await;
-    assert_eq!(origin.backups_health().await["damaged_parts"], 1);
-
-    store.restore_from_archive(&key);
     origin.app.clock.advance(DAY_MS).unwrap();
-    origin.item("core.note", json!({ "title": "fourth" })).await;
+    store.restore_from_archive(&key);
+    // The next backup names the same part, restored but still in its archived class.
     origin.back_up().await;
     let health = origin.backups_health().await;
     assert_eq!(health["damaged_parts"], 0, "{health}");
     assert_eq!(health["status"], "ok", "{health}");
+    // A restore lapses, so the part is written again in a class that lasts.
+    assert_ne!(store.class_of(&key).as_deref(), Some("GLACIER"));
 
     let hash = origin
         .file(b"a file the store restored from an archive")

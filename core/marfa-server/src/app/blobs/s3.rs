@@ -24,7 +24,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::hash::Hash;
-use super::storage_class::{Class, Classed, Classes, InArchiveTier};
+use super::storage_class::{Class, Classed, Classes, InArchiveTier, Restored};
 use super::store::Answer;
 use crate::app::faults::Faults;
 use crate::app::outbound::store::{Guarded, METADATA_ENDPOINT, PublicOnly, Refused};
@@ -592,7 +592,10 @@ impl S3 {
             ..GetOptions::default()
         };
         match self.client.get_opts(&self.blob_path(object), options).await {
-            Ok(found) if found.extensions.get::<InArchiveTier>().is_some() => {
+            Ok(found)
+                if found.extensions.get::<InArchiveTier>().is_some()
+                    && found.extensions.get::<Restored>().is_none() =>
+            {
                 Ok(Answer::Archived(found.meta.size))
             }
             Ok(found) => {

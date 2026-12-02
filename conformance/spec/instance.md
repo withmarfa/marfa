@@ -1152,9 +1152,9 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 ### `instance/backup-part-in-archive`
 
-Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, and not answering that `HEAD` with `x-amz-restore` of `ongoing-request="false"`, then the server MUST store that part there again.
+Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, then the server MUST store that part there again.
 
-**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A listing cannot show a restore, so a `HEAD` decides: an object restored from an archive keeps its class, reads again and says so in `x-amz-restore`, and counts as held while it does.
+**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A temporarily restored object keeps its class and counts as archived, since the restored copy goes again.
 
 **Tests:** `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`, `› takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
 

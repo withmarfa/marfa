@@ -671,6 +671,14 @@ impl FakeS3 {
         held.objects.get(key).map(|object| object.bytes.clone())
     }
 
+    /// The storage class the object at `key` lists in; none where it names none or it is absent.
+    pub fn class_of(&self, key: &str) -> Option<String> {
+        let held = self.held.lock().unwrap();
+        held.objects
+            .get(key)
+            .and_then(|object| object.class.clone())
+    }
+
     /// The object at `key` as the store holds it, metadata included.
     pub fn stored(&self, key: &str) -> Option<Object> {
         self.held.lock().unwrap().objects.get(key).cloned()

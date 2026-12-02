@@ -199,8 +199,7 @@ impl Destination {
     }
 
     /// Whether the store keeps the part `name` of `instance`, listed in `class`, where no read
-    /// answers until it is restored; `None` where it holds none. A bucket's listing cannot show
-    /// a restore, so a `HEAD` decides for an archived or tiered class. It waits at most `limit`.
+    /// answers until it is restored; `None` where it holds none. It waits at most `limit`.
     pub(super) async fn archived(
         &self,
         instance: &str,
@@ -209,7 +208,7 @@ impl Destination {
         limit: Duration,
     ) -> std::io::Result<Option<bool>> {
         match (self, class) {
-            (Destination::Bucket(bucket), Class::Tiered | Class::Archived) => {
+            (Destination::Bucket(bucket), Class::Tiered) => {
                 let key = key_of(Area::Parts, instance, name);
                 blobs::store::within(limit, bucket.in_archive_tier(&key)).await
             }
