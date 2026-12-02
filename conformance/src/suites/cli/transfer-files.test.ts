@@ -21,11 +21,23 @@ interface Row {
   values: Record<string, unknown>;
 }
 
-/** A workbook of the sheets given, each a list of rows of text or numbers. */
+/**
+ * A workbook of the sheets given, each a list of rows. A cell is a text or a
+ * number, or one of `{ date: serial }` (a number the date format shows),
+ * `{ formula, result }` (a formula with the result the file saved, or none) and
+ * `{ error }` (an error cell).
+ */
 const WORKBOOK = `
 import sys, json, zipfile
 path, sheets = sys.argv[1], json.loads(sys.argv[2])
 def cell(ref, value):
+    if isinstance(value, dict):
+        if "date" in value:
+            return '<c r="%s" s="1"><v>%s</v></c>' % (ref, value["date"])
+        if "formula" in value:
+            saved = "" if value.get("result") is None else "<v>%s</v>" % value["result"]
+            return '<c r="%s"><f>%s</f>%s</c>' % (ref, value["formula"], saved)
+        return '<c r="%s" t="e"><v>%s</v></c>' % (ref, value["error"])
     if isinstance(value, (int, float)):
         return '<c r="%s"><v>%s</v></c>' % (ref, value)
     return '<c r="%s" t="inlineStr"><is><t>%s</t></is></c>' % (ref, value)
@@ -36,10 +48,11 @@ def sheet(rows):
     return '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + body + "</sheetData></worksheet>"
 names = list(sheets)
 with zipfile.ZipFile(path, "w") as z:
-    z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % (i + 1) for i in range(len(names))) + "</Types>")
+    z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % (i + 1) for i in range(len(names))) + "</Types>")
     z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
     z.writestr("xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (n, i + 1, i + 1) for i, n in enumerate(names)) + "</sheets></workbook>")
-    z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join('<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>' % (i + 1, i + 1) for i in range(len(names))) + "</Relationships>")
+    z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join('<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>' % (i + 1, i + 1) for i in range(len(names))) + '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+    z.writestr("xl/styles.xml", '<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>')
     for i, n in enumerate(names):
         z.writestr("xl/worksheets/sheet%d.xml" % (i + 1), sheet(sheets[n]))
 `;
@@ -78,7 +91,14 @@ async function rowsOf(item: string): Promise<Record<string, unknown>[]> {
   return listed.data.map((row) => row.values);
 }
 
-function workbook(sheets: Record<string, (string | number)[][]>): string {
+type Cell =
+  | string
+  | number
+  | { date: number }
+  | { formula: string; result?: number }
+  | { error: string };
+
+function workbook(sheets: Record<string, Cell[][]>): string {
   const path = join(dir, `${randomUUID()}.xlsx`);
   const made = spawnSync("python3", [
     "-I",
@@ -170,6 +190,41 @@ describe("rows import reads a file", () => {
     expect(code).toBe(0);
     expect(await rowsOf(item)).toEqual([
       { code: "W1", name: "Bolts", qty: 12, amount: 2.5 },
+    ]);
+  });
+
+  it("reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record", async () => {
+    const item = await ledger();
+    const file = workbook({
+      Lines: [
+        ["Code", "Name", "Qty", "Amount", "Day"],
+        ["X1", "Bolts", 12, { formula: "C2*2.5", result: 30 }, { date: 46023 }],
+        ["X2", "Nuts", 4, { error: "#DIV/0!" }, { date: 46024 }],
+        ["X3", "Washers", 2, { formula: "C4*2.5" }, { date: 46025 }],
+      ],
+    });
+    const { code, run } = await importing([
+      item,
+      "lines",
+      "--match-key",
+      "Code",
+      file,
+      "--yes",
+    ]);
+    expect(code).toBe(1);
+    expect(run.preview.counts).toEqual({
+      new: 1,
+      changed: 0,
+      unchanged: 0,
+      refused: 2,
+    });
+    expect(run.report).toMatchObject({ created: 1 });
+    const reasons = run.report!.refused.map((one) => one.reasons.join(" "));
+    expect(reasons[0]).toContain("Amount");
+    expect(reasons[0]).toContain("#DIV/0!");
+    expect(reasons[1]).toContain("never saved its result");
+    expect(await rowsOf(item)).toEqual([
+      { code: "X1", name: "Bolts", qty: 12, amount: 30, day: "2026-01-01" },
     ]);
   });
 

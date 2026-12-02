@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanup, trackType } from "../../utils/setup.js";
+import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
@@ -35,6 +35,9 @@ let k: Kit;
 const write = (name: string, text: string | Buffer) => k.write(name, text);
 const front = (hooks: Hooks = {}) => k.front(hooks);
 const importing = (cli: Cli, args: string[]) => k.importing("items", cli, args);
+
+/** The source an import named `name` writes the books under. */
+const sourceOf = (name: string, type = bookType) => `import:${type}/${name}`;
 
 async function held(source: string): Promise<Listed["data"]> {
   const listed = await c.cli.json<Listed>([
@@ -120,7 +123,7 @@ describe("items import under a key and a name", () => {
       first.run.report!.undo.created_items[0]!,
     ]);
     expect(made.item).toMatchObject({
-      source: `import:${name}`,
+      source: sourceOf(name),
       type: bookType,
     });
     expect(["1", "2"]).toContain(made.item.source_id);
@@ -137,7 +140,7 @@ describe("items import under a key and a name", () => {
       refused: 0,
     });
     expect(again.run.report).toMatchObject({ created: 0, updated: 0 });
-    expect(await held(`import:${name}`)).toHaveLength(2);
+    expect(await held(sourceOf(name))).toHaveLength(2);
   });
 
   it("keeps two files that both have an ID of 1 apart under different names, and finds an item again only under its own name", async () => {
@@ -157,8 +160,8 @@ describe("items import under a key and a name", () => {
     const two = await importing(c.cli, same(atlas, "Atlas Shrugged"));
     expect(one.run.report).toMatchObject({ created: 1 });
     expect(two.run.report).toMatchObject({ created: 1 });
-    expect((await held(`import:${shelf}`))[0]!.properties.title).toBe("Dune");
-    expect((await held(`import:${atlas}`))[0]!.properties.title).toBe(
+    expect((await held(sourceOf(shelf)))[0]!.properties.title).toBe("Dune");
+    expect((await held(sourceOf(atlas)))[0]!.properties.title).toBe(
       "Atlas Shrugged",
     );
 
@@ -167,10 +170,10 @@ describe("items import under a key and a name", () => {
     expect(edited.run.report!.undo.changed_items).toMatchObject([
       { version_before: 1, version_after: 2 },
     ]);
-    expect((await held(`import:${shelf}`))[0]!.properties.title).toBe(
+    expect((await held(sourceOf(shelf)))[0]!.properties.title).toBe(
       "Dune Messiah",
     );
-    expect((await held(`import:${atlas}`))[0]!.properties.title).toBe(
+    expect((await held(sourceOf(atlas)))[0]!.properties.title).toBe(
       "Atlas Shrugged",
     );
   });
@@ -202,7 +205,7 @@ describe("items import under a key and a name", () => {
     expect(code).toBe(1);
     expect(run.preview.counts).toMatchObject({ new: 1, refused: 2 });
     expect(
-      (await held(`import:${name}`)).map((item) => item.properties.title),
+      (await held(sourceOf(name))).map((item) => item.properties.title),
     ).toEqual(["Three"]);
   });
 
@@ -222,10 +225,10 @@ describe("items import under a key and a name", () => {
     const out = await c.cli.run(options);
     expect(out.code).toBe(2);
     expect(out.stderr).toContain("nothing was saved");
-    expect(await held(`import:${name}`)).toEqual([]);
+    expect(await held(sourceOf(name))).toEqual([]);
   });
 
-  it("replaces an item's tags with the file's, without the version guard that would stop it when another writer tagged the item meanwhile", async () => {
+  it("replaces an item's tags with the file's when nobody tagged the item since the preview", async () => {
     const name = unique("tagged");
     const options = [
       "--type",
@@ -238,27 +241,133 @@ describe("items import under a key and a name", () => {
     ];
     const made = await importing(c.cli, [
       ...options,
-      write("tags.csv", "ID,Title\n1,Dune\n"),
+      write("tags.csv", "ID,Title,Tags\n1,Dune,old\n"),
     ]);
     const id = made.run.report!.undo.created_items[0]!;
+    const { code, run } = await importing(c.cli, [
+      ...options,
+      write("tags.csv", 'ID,Title,Tags\n1,Dune,"classic,scifi"\n'),
+    ]);
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({ updated: 1, complete: true });
+    const after = await c.cli.json<ItemEnvelope>(["items", "get", id]);
+    expect(after.metadata?.tags.sort()).toEqual(["classic", "scifi"]);
+  });
+
+  it("keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags", async () => {
+    const name = unique("tagged-meanwhile");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const made = await importing(c.cli, [
+      ...options,
+      write("tags.csv", "ID,Title,Tags\n1,Dune,old\n2,Emma,old\n"),
+    ]);
+    expect(made.run.report).toMatchObject({ created: 2 });
+    const [dune] = (await held(sourceOf(name))).filter(
+      (item) => item.properties.title === "Dune",
+    );
     let tagged = false;
     const proxy = await front({
       before: async (method, path) => {
         if (method === "POST" && path === "/items/bulk" && !tagged) {
           tagged = true;
-          await c.cli.json(["items", "tags", "add", id, "added-meanwhile"]);
+          await c.cli.json([
+            "items",
+            "tags",
+            "add",
+            dune!.id,
+            "added-meanwhile",
+          ]);
         }
       },
     });
     const { code, run } = await importing(c.cli.at(proxy), [
       ...options,
-      write("tags.csv", 'ID,Title,Tags\n1,Dune,"classic,scifi"\n'),
+      write(
+        "tags.csv",
+        'ID,Title,Tags\n1,Dune,"classic,scifi"\n2,Emma,"classic,romance"\n',
+      ),
     ]);
     expect(tagged).toBe(true);
-    expect(code).toBe(0);
-    expect(run.report).toMatchObject({ updated: 1, complete: true });
-    const after = await c.cli.json<ItemEnvelope>(["items", "get", id]);
-    expect(after.metadata?.tags.sort()).toEqual(["classic", "scifi"]);
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      complete: false,
+      changed_since_preview: [{ key: "1" }],
+    });
+    const after = await c.cli.json<ItemEnvelope>(["items", "get", dune!.id]);
+    expect(after.metadata?.tags.sort()).toEqual(["added-meanwhile", "old"]);
+    const emma = (await held(sourceOf(name))).find(
+      (item) => item.properties.title === "Emma",
+    )!;
+    const emmaAfter = await c.cli.json<ItemEnvelope>(["items", "get", emma.id]);
+    expect(emmaAfter.metadata?.tags.sort()).toEqual(["classic", "romance"]);
+
+    const again = await importing(c.cli, [
+      ...options,
+      write(
+        "tags.csv",
+        'ID,Title,Tags\n1,Dune,"classic,scifi"\n2,Emma,"classic,romance"\n',
+      ),
+    ]);
+    expect(again.code).toBe(0);
+    expect(again.run.report).toMatchObject({ updated: 1, unchanged: 1 });
+  });
+
+  it("leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview", async () => {
+    const name = unique("taken");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    let made = false;
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method === "POST" && path === "/items/bulk" && !made) {
+          made = true;
+          const other = await c.cli.json<ItemEnvelope>([
+            "items",
+            "create",
+            "--type",
+            bookType,
+            "--source",
+            sourceOf(name),
+            "--source-id",
+            "1",
+            "--prop",
+            "title=Dune, from someone else",
+          ]);
+          trackItem(c.ctx, other.item.id);
+        }
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("taken.csv", "ID,Title\n1,Dune\n2,Emma\n"),
+    ]);
+    expect(made).toBe(true);
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      created: 1,
+      complete: false,
+      changed_since_preview: [{ key: "1" }],
+    });
+    const titles = (await held(sourceOf(name)))
+      .map((item) => item.properties.title)
+      .sort();
+    expect(titles).toEqual(["Dune, from someone else", "Emma"]);
   });
 });
 
