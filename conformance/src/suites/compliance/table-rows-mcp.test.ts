@@ -268,6 +268,92 @@ describe("marfa_read_rows", () => {
     }
   });
 
+  it("reads only the columns named, as the page door does, and keeps the budget and the cut rules", async () => {
+    const { item } = await ledger();
+    const wide = "w".repeat(54_000);
+    const rows = await put(item, [
+      { amount: 3, memo: wide, kind: "food" },
+      { amount: 4, memo: "tea" },
+    ]);
+
+    const narrowed = toolResult(
+      await callTool(mcp, "marfa_read_rows", {
+        id: item,
+        table: "lines",
+        columns: ["amount", "kind", "amount"],
+        sort: "values.memo",
+      }),
+    );
+    const door = (
+      await client.listRows(item, "lines", {
+        columns: "amount,kind",
+        sort: "values.memo",
+      })
+    ).data;
+    expect(narrowed.rows).toEqual(door.data);
+    expect(narrowed.next_cursor).toBe(door.next_cursor);
+    expect(narrowed.cut).toBeUndefined();
+    expect(
+      (narrowed.rows as { values: Record<string, unknown> }[]).map(
+        (row) => row.values,
+      ),
+    ).toEqual([{ amount: 4 }, { amount: 3, kind: "food" }]);
+
+    const answered = await callTool(mcp, "marfa_read_rows", {
+      id: item,
+      table: "lines",
+      columns: ["memo"],
+      filter: `id eq "${rows[0]}"`,
+    });
+    expect(answered.text.length).toBeLessThanOrEqual(BUDGET);
+    const cut = toolResult(answered);
+    expect(cut.cut).toHaveLength(1);
+    expect(cut.cut).toEqual([
+      expect.objectContaining({
+        id: rows[0],
+        column: "memo",
+        total_chars: 54_000,
+      }),
+    ]);
+    const shown = (cut.rows as { values: Record<string, unknown> }[])[0];
+    expect(Object.keys(shown?.values ?? {})).toEqual(["memo"]);
+    expect(cut.hint).toEqual(expect.stringContaining("next_offset"));
+  });
+
+  it("refuses a columns list as the page door does", async () => {
+    const { item } = await ledger();
+    await put(item, [{ amount: 1 }]);
+    const unknown = await client.listRows(item, "lines", { columns: "colour" });
+    expect(unknown.error?.error.code).toBe("validation_error");
+    const refused = toolError(
+      await callTool(mcp, "marfa_read_rows", {
+        id: item,
+        table: "lines",
+        columns: ["amount", "colour"],
+      }),
+    );
+    expect(refused.code).toBe(unknown.error?.error.code);
+    expect(refused.details).toMatchObject({ field: "columns" });
+    for (const columns of [[], [""], ["amount", ""]]) {
+      const answer = await callTool(mcp, "marfa_read_rows", {
+        id: item,
+        table: "lines",
+        columns,
+      });
+      expect(toolError(answer).code, JSON.stringify(columns)).toBe(
+        "validation_error",
+      );
+    }
+    const part = await callTool(mcp, "marfa_read_rows", {
+      id: item,
+      table: "lines",
+      row: uuidv7(),
+      column: "memo",
+      columns: ["memo"],
+    });
+    expect(toolError(part).code).toBe("validation_error");
+  });
+
   it("answers totals only when asked", async () => {
     const { item } = await ledger();
     await put(item, [{ amount: 1 }, { amount: 2 }, { amount: 4 }]);
@@ -705,6 +791,32 @@ describe("marfa_write_rows", () => {
     } finally {
       await connection.close();
     }
+    expect((await client.listRows(item, "lines")).data.data).toHaveLength(0);
+  });
+
+  it("refuses a row over 64 KiB as the write door does, saying a long text goes in a file item", async () => {
+    const { item } = await ledger();
+    const operations = [
+      { op: "put", values: { amount: 1, memo: "small" } },
+      { op: "put", values: { amount: 2, memo: "x".repeat(70_000) } },
+    ] as RowOperation[];
+    const door = await client.writeRows(item, "lines", { operations });
+    expect(door.status).toBe(400);
+    const refused = toolError(
+      await callTool(mcp, "marfa_write_rows", {
+        id: item,
+        table: "lines",
+        operations,
+      }),
+    );
+    expect(refused.code).toBe("validation_error");
+    expect(refused.message).toBe(door.error?.error.message);
+    expect(refused.message).toEqual(
+      expect.stringContaining(
+        "Keep a long text in a file item and name that item in an item column of the row.",
+      ),
+    );
+    expect(refused.details).toMatchObject({ operation: 1 });
     expect((await client.listRows(item, "lines")).data.data).toHaveLength(0);
   });
 

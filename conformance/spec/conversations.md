@@ -64,6 +64,14 @@ If a message names in `attachment` the ID of an item that is not a `core.file` o
 
 **Tests:** `compliance/conversation.test.ts › refuses an attachment that is not a file`.
 
+### `conversations/long-text-attached`
+
+When a message holds in `text` the start of a text and names in `attachment` a `core.file` that holds the whole text, the server MUST take the message however much longer than 65536 bytes the whole text is, if the message's row, written as JSON, is no longer than 65536 bytes.
+
+**Reason:** a row holds at most 64 KiB (`tables/rows-row-limit`), and `tables/rows-row-limit-message` points the writer of a longer text to a file. An app that keeps a long message this way puts as much of the start of the text in `text` as the row holds, so a list of messages shows it without reading the file, and the whole text in a `core.file` that `attachment` names. An app that finds a message with an `attachment` of a `text/plain` file whose text is longer than `text` reads the rest from the file.
+
+**Tests:** `compliance/conversation.test.ts › takes a message whose text is longer than a row holds when its full text is a file the message names and its text holds the start`.
+
 ### `conversations/attachment-withheld`
 
 When a message names in `attachment` the ID of a file the reading key may not read, the server MUST answer the message without `attachment` in `values` and with `attachment` in `withheld`, as `tables/rows-item-withheld` states.

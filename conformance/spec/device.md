@@ -6968,9 +6968,23 @@ When a device answers a page of a table's rows from the copy with a `next_cursor
 
 ### `device/table-read-refused`
 
-If a read of a table the copy holds names a `limit`, `filter`, `sort` or `cursor` the server would refuse, then a device MUST refuse it `validation` with the code `validation_error`, naming it.
+If a read of a table the copy holds names a `limit`, `filter`, `sort`, `cursor` or `columns` the server would refuse, then a device MUST refuse it `validation` with the code `validation_error`, naming it.
 
-**Tests:** `device/tables-live.test.ts › refuses from the copy what the server refuses`.
+**Tests:** `device/tables-live.test.ts › refuses from the copy what the server refuses`, `› refuses from the copy a columns list the server refuses, naming columns`.
+
+### `device/table-read-columns`
+
+When a read of a table's rows or of a row names `columns`, a device MUST answer the rows as `tables/rows-columns`, `tables/rows-columns-repeated`, `tables/rows-columns-withheld`, `tables/rows-columns-withheld-unnamed` and `tables/rows-columns-selection` say, from the copy and from the server alike.
+
+**Reason:** an app reads a table one way, whether the device holds it or not.
+
+**Tests:** `device/tables-live.test.ts › answers only the columns named from the copy as the server does, a withheld column named in withheld only when it is named`, `› asks the server for the columns when the copy does not hold the table`.
+
+### `device/table-read-columns-cursor`
+
+When a read of a table's rows from the copy continues a listing by a `cursor`, a device MUST take the cursor whether or not the page that answered it named `columns`, and whether or not the read that continues it does, as `tables/rows-columns-cursor` says.
+
+**Tests:** `device/tables-live.test.ts › continues a cursor from the copy whether or not the page that answered it or the read that continues it names columns`.
 
 ### `device/table-read-bin`
 
@@ -7011,6 +7025,14 @@ If the server would refuse an operation of a batch under `tables/rows-operations
 **Reason:** the device holds the table's columns and the rows it holds, so a write the server cannot take is refused while the person who made it is still there. The rules of a batch and the size of a row are the server's own (`marfa-rules`), so the two never differ.
 
 **Tests:** `device/table-writes-live.test.ts › refuses a write whose operations the server would refuse, naming the operation`, `› refuses a row over the size limit and a put without a required column, as the server does, queueing nothing`.
+
+### `device/table-write-limit-message`
+
+If a device refuses an operation of a write under `tables/rows-row-limit`, then a device MUST say in the refusal what `tables/rows-row-limit-message` says the server's refusal says.
+
+**Reason:** the size of a row is judged by one rule on the device and on the server, so a person gets the same way past it.
+
+**Tests:** `device/table-writes-live.test.ts › refuses a row over the size limit and a put without a required column, as the server does, queueing nothing`.
 
 ### `device/table-write-size-unjudged`
 

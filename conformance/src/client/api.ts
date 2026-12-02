@@ -272,6 +272,7 @@ export class MarfaClient {
       filter?: string;
       sort?: string;
       direction?: "asc" | "desc";
+      columns?: string;
     } = {},
   ): Promise<ApiResponse<{ data: TableRow[]; next_cursor: string | null }>> {
     const search = new URLSearchParams();
@@ -288,9 +289,14 @@ export class MarfaClient {
     itemId: string,
     table: string,
     rowId: string,
+    columns?: string,
   ): Promise<ApiResponse<TableRow>> {
+    const tail =
+      columns === undefined
+        ? ""
+        : `?${new URLSearchParams({ columns }).toString()}`;
     return this.request<TableRow>(
-      `/items/${itemId}/tables/${table}/rows/${rowId}`,
+      `/items/${itemId}/tables/${table}/rows/${rowId}${tail}`,
     );
   }
 
