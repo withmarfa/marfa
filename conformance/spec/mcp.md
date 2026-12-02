@@ -554,6 +554,42 @@ If the items `marfa_get` reads do not fit within 40,000 characters with every fi
 
 **Tests:** `compliance/mcp.test.ts › leaves out the items that do not fit and names them`.
 
+### `mcp/get-groups`
+
+When `marfa_get` names one ID with `groups` set to `true`, the server MUST answer `id` and `groups`, holding the groups that `GET /views/{id}/groups` answers for that ID and `time_zone`, in the same order.
+
+**Reason:** an agent can say how many items each of a view's groups holds without reading every item.
+
+**Tests:** `compliance/mcp-view-groups.test.ts › answers a view's groups as the API does, in the time zone asked, for the owner and for a key that reads less`.
+
+### `mcp/get-groups-refused`
+
+If `GET /views/{id}/groups` would refuse a `marfa_get` call with `groups` set to `true`, then the server MUST answer a tool error carrying the same error code.
+
+**Tests:** `compliance/mcp-view-groups.test.ts › answers the error the API answers for an unknown time zone, an item that is not a view and a view the key cannot read`.
+
+### `mcp/get-groups-left-out`
+
+If the groups `marfa_get` answers do not fit within 40,000 characters, then the server MUST leave out the last groups and answer how many it left out in `left_out`.
+
+**Reason:** a view's groups can hold up to 1,000 keys of any length (`views/groups-count-bound`), and an agent that reads a part as the whole miscounts.
+
+**Tests:** `compliance/mcp-view-groups.test.ts › leaves out the groups that do not fit and says how many`.
+
+### `mcp/get-groups-alone`
+
+If `marfa_get` is called with `groups` set to `true` and more than one ID, or with `edges`, `file_link`, `field` or `offset`, then the server MUST answer a tool error carrying `validation_error`.
+
+**Reason:** a view's groups are not part of an item, so an option that reads an item would be ignored.
+
+**Tests:** `compliance/mcp-view-groups.test.ts › refuses groups with more than one ID or with an option that reads items, and a time zone without groups`.
+
+### `mcp/get-time-zone-groups`
+
+If `marfa_get` is called with `time_zone` and without `groups` set to `true`, then the server MUST answer a tool error carrying `validation_error`.
+
+**Tests:** `compliance/mcp-view-groups.test.ts › refuses groups with more than one ID or with an option that reads items, and a time zone without groups`.
+
 ## Saving edges with items
 
 `marfa_create` and each `marfa_bulk_save` entry take `edges`, each name with a list of item IDs, and `marfa_update` takes `add_edges` and `remove_edges`. A name is an edge type's ID, for edges that run from the item written, or its reverse name, such as `child-of` for `parent-of`, for edges that run to it.
