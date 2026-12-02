@@ -835,3 +835,67 @@ fn an_in_flight_run_ends_with_a_verdict_and_with_a_release() {
         "a fresh key kept the run of the one it replaced"
     );
 }
+
+#[test]
+fn an_in_flight_run_ends_with_any_answer_that_is_not_in_flight() {
+    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+    let met = LastFailure::of(Some(503), b"unavailable");
+    type End = fn(&Connection, &str, &LastFailure);
+    let ends: [(&str, End); 3] = [
+        ("an environmental failure", |conn, id, met| {
+            count_environmental(conn, id, met).unwrap();
+        }),
+        ("an answer that counts nothing", |conn, id, met| {
+            note_last_failure(conn, id, met).unwrap();
+        }),
+        ("a counted refusal", |conn, id, _| {
+            count_refusal(conn, id).unwrap();
+        }),
+    ];
+    for (name, end) in ends {
+        let conn = conn();
+        let id = in_flight_write(&conn);
+        note_in_flight(&conn, &id).unwrap();
+        move_in_flight_run_back(&conn, &id, claim + 5_000);
+        end(&conn, &id, &met);
+        assert_eq!(
+            in_flight_run(&conn, &id),
+            (None, None),
+            "{name} left the run of a claim it may have replaced"
+        );
+        assert!(
+            !note_in_flight(&conn, &id).unwrap(),
+            "{name} left the next in-flight answer counting at once, behind a claim that may stand"
+        );
+    }
+}
+
+#[test]
+fn an_in_flight_answer_between_environmental_failures_does_not_end_their_streak() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    let met = LastFailure::of(Some(503), b"unavailable");
+    for turn in 1..=4 {
+        assert!(!note_in_flight(&conn, &id).unwrap());
+        let streak = count_environmental(&conn, &id, &met).unwrap();
+        assert_eq!(
+            streak.count, turn,
+            "an in-flight answer between failures began the streak again, so a write that times out and is held in flight in turn is never set aside"
+        );
+    }
+}
+
+#[test]
+fn a_write_sent_back_unsent_begins_its_in_flight_run_again() {
+    let claim = marfa_rules::idempotency::CLAIM_MILLIS;
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    note_in_flight(&conn, &id).unwrap();
+    move_in_flight_run_back(&conn, &id, claim + 5_000);
+    mark_unsent(&conn, &id).unwrap();
+    assert_eq!(
+        in_flight_run(&conn, &id),
+        (None, None),
+        "a write sent back unsent kept the run of a key the answer proved took nothing"
+    );
+}

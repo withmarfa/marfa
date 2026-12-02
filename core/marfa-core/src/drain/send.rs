@@ -829,7 +829,7 @@ pub(super) fn send_queue(
                 if row.kind.rows() {
                     let members = rows::joined(&*core.conn()?, &row.id)?;
                     let writes: Vec<&QueuedWrite> = std::iter::once(row).chain(&members).collect();
-                    rows::counted(core, &writes, envelope.as_deref(), Some(reason))?
+                    rows::counted(core, &writes, envelope.as_deref(), Some(reason), true)?
                 } else {
                     let refusals = store::count_refusal(&*core.conn()?, &row.id)?;
                     let mut settled = finish_counted(core, row, refusals, envelope)?;

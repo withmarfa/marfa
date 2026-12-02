@@ -1412,7 +1412,7 @@ When a write meets an environmental failure that is counted and the write's prev
 
 ### `queue-and-verdicts/streak-cleared`
 
-When a write is answered in a way that is not an environmental failure, or is released, a device MUST clear its environmental streak and the times of the first and the latest failure of its run.
+When a write is answered in a way that is not an environmental failure and not a `409 idempotency_key_in_flight` that counts nothing (`queue-and-verdicts/in-flight-counted`), or is released, a device MUST clear its environmental streak and the times of the first and the latest failure of its run.
 
 **Reason:** the streak counts drains in a row, so a drain in which the write was answered ends the run.
 
@@ -1574,9 +1574,9 @@ When a write is answered `2xx` with a body the device cannot read as its operati
 
 When the server answers a write `409 idempotency_key_in_flight`, a device MUST leave the write unblocked and uncounted until the server's claim on its key could have lapsed, and count a refusal against it with each such answer after that.
 
-**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it. The device gets its answer at once, so five drains in a few seconds are one claim answering five times, and counting each would make a write the server is about to finish `dead`. The claim lasts 60 seconds (`marfa_rules::idempotency::CLAIM_MILLIS`) and was taken before the first such answer in a run, so it has lapsed 60 seconds after that answer. A run ends when a later answer comes more than 15 minutes after the one before it. The server takes the claim over after it lapses, so an answer past that point means the write never finished, and counting from there brings it to the ceiling instead of retrying for good.
+**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it. The device gets its answer at once, so five drains in a few seconds are one claim answering five times, and counting each would make a write the server is about to finish `dead`. The claim lasts 60 seconds (`marfa_rules::idempotency::CLAIM_MILLIS`) and was taken before the first such answer in a run, so it has lapsed 60 seconds after that answer. A run ends when a later answer comes more than 15 minutes after the one before it, and when the server answers any send of the write with something else, an environmental failure included, because that send may have taken the claim over and its claim is the one the next answer meets. An in-flight answer leaves the environmental streak as it was, so a write that times out and is held in flight in turn still reaches the streak that sets it aside (`queue-and-verdicts/stuck-write-set-aside`). The server takes the claim over after it lapses, so an answer past that point means the write never finished, and counting from there brings it to the ceiling instead of retrying for good.
 
-**Tests:** `device/classification.test.ts › leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing`, `› counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling`.
+**Tests:** `device/classification.test.ts › leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing`, `› counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling`, `› begins the count of a key held in flight again after a send that met another answer, which may have taken the claim over`.
 
 ### `queue-and-verdicts/counted-goes-on`
 

@@ -2296,3 +2296,81 @@ fn a_refill_lets_go_of_a_hidden_row_the_slice_no_longer_keeps() {
 
     assert_eq!(core.get("app-kept").unwrap(), None);
 }
+
+fn binned_hidden_row(id: &str, version: i64) -> Value {
+    let mut row = hidden_row(id, version);
+    row["item"]["state"] = "trashed".into();
+    row
+}
+
+/// The version and state the copy holds `id` at, which a read by id leaves
+/// out where the row is in the bin.
+fn binned_in(core: &Core, id: &str) -> Option<(i64, String)> {
+    core.conn()
+        .unwrap()
+        .query_row(
+            "SELECT version, state FROM items WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()
+}
+
+#[test]
+fn a_refill_keeps_a_held_hidden_row_in_the_bin_which_the_bulk_read_leaves_out() {
+    let server = Scripted::start();
+    let core = holding_hidden(&server, "[\"*\"]");
+    put(&core, &[binned_hidden_row("app-binned", 1)]);
+    server.on(
+        "/items",
+        vec![
+            page(vec![row("kept", 1, &[])], None),
+            page(vec![binned_hidden_row("app-binned", 4)], None),
+        ],
+    );
+    server.on(
+        "/items/bulk-get",
+        vec![pinned_row(), read_by_id(&[hidden_row("app-kept", 3)])],
+    );
+    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+
+    let report = hydrate_every_type(&core).unwrap();
+
+    assert!(report.in_place);
+    assert_eq!(
+        binned_in(&core, "app-binned"),
+        Some((4, "trashed".to_string())),
+        "a held hidden row in the bin was let go, or kept at the version it held"
+    );
+    assert_eq!(
+        core.get("app-purged").unwrap(),
+        None,
+        "a hidden row the server answers nowhere, the bin included, stayed"
+    );
+}
+
+#[test]
+fn an_ordinary_catch_up_keeps_a_held_hidden_row_in_the_bin() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    crate::stop_tests::holding_a_catalog(&core);
+    store::meta_set(&core.conn().unwrap(), store::META_SLICE_TYPES, "[\"*\"]").unwrap();
+    put(&core, &[binned_hidden_row("app-binned", 1)]);
+    server.on(
+        "/events",
+        vec![scripted::stream(
+            vec![
+                scripted::copy_marker("stream_cursor", "10"),
+                scripted::copy_marker("stream_live", "10"),
+            ],
+            Then::End,
+        )],
+    );
+
+    core.catch_up().unwrap();
+
+    assert_eq!(
+        binned_in(&core, "app-binned"),
+        Some((1, "trashed".to_string()))
+    );
+}

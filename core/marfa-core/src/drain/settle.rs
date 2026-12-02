@@ -1065,7 +1065,7 @@ pub(super) fn settle(
             if !store::note_in_flight(&conn, &row.id)? {
                 return Ok(Settled::plain(None, None, row.refusals));
             }
-            let refusals = store::count_refusal(&conn, &row.id)?;
+            let refusals = store::count_lapsed_in_flight(&conn, &row.id)?;
             drop(conn);
             finish_counted(core, row, refusals, envelope)
         }

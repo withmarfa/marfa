@@ -177,8 +177,14 @@ pub(super) fn mark_joined(
     members: &[QueuedWrite],
 ) -> Result<()> {
     for member in members {
+        // The batch goes under the lead's key, so a member takes the lead's run
+        // of in-flight answers, not one it met under a key of its own.
         conn.execute(
-            "UPDATE queue SET batched_with = ?2 WHERE id = ?1",
+            "UPDATE queue
+                SET batched_with = ?2,
+                    in_flight_since = (SELECT in_flight_since FROM queue WHERE id = ?2),
+                    in_flight_last = (SELECT in_flight_last FROM queue WHERE id = ?2)
+              WHERE id = ?1",
             params![member.id, lead.id],
         )?;
         store::mark_sent(conn, &member.id)?;
@@ -243,14 +249,14 @@ pub(super) fn settle(
         (WriteKind::UndoRows, Classified::Success, Ok(answer)) => {
             match undo_answer(row, &answer.body) {
                 Ok(()) => undone(core, row, Some(answer)),
-                Err(why) => counted(core, &writes, Some(&answer.body), Some(why)),
+                Err(why) => counted(core, &writes, Some(&answer.body), Some(why), true),
             }
         }
         (WriteKind::UndoRows, Classified::Delivered, Ok(_)) => undone(core, row, None),
         (WriteKind::WriteRows, Classified::Success, Ok(answer)) => {
             match rows_answer(&writes, &answer.body) {
                 Ok(read) => taken(core, &writes, Some((answer, read))),
-                Err(why) => counted(core, &writes, Some(&answer.body), Some(why)),
+                Err(why) => counted(core, &writes, Some(&answer.body), Some(why), true),
             }
         }
         (WriteKind::WriteRows, Classified::Delivered, Ok(_)) => taken(core, &writes, None),
@@ -416,12 +422,15 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
     })
 }
 
-/// One refusal counted against each write, and `dead` at the ceiling.
+/// One refusal counted against each write, and `dead` at the ceiling. The
+/// run of in-flight answers ends with the count unless the count is the
+/// run's own (`ends_run` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],
     envelope: Option<&str>,
     reason: Option<String>,
+    ends_run: bool,
 ) -> Result<Settled> {
     let ends = recorded(core, || {
         let mut conn = core.conn()?;
@@ -429,7 +438,11 @@ pub(super) fn counted(
         let mut ends = Vec::with_capacity(writes.len());
         for write in writes {
             same_attempt(&tx, write)?;
-            let refusals = store::count_refusal(&tx, &write.id)?;
+            let refusals = if ends_run {
+                store::count_refusal(&tx, &write.id)?
+            } else {
+                store::count_lapsed_in_flight(&tx, &write.id)?
+            };
             let dead = refusals >= store::CEILING;
             if dead {
                 store::record_verdict(
@@ -757,9 +770,9 @@ fn whole(
                 let told = told_as(core, writes, |now| Settled::plain(None, None, now.refusals))?;
                 return lead_with_joined(told);
             }
-            return counted(core, writes, envelope, None);
+            return counted(core, writes, envelope, None, false);
         }
-        _ => return counted(core, writes, envelope, None),
+        _ => return counted(core, writes, envelope, None, true),
     };
     recorded(core, || {
         let mut conn = core.conn()?;

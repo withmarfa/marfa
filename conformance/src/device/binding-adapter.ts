@@ -895,6 +895,18 @@ export class BindingDevice {
       (await this.control("clock", "waits")) as ClockWait[],
   };
 
+  /**
+   * The debug build's `MARFA_TEST_FAULT`, set in the host from the next call
+   * on, or taken away with `null`. The host is one process for the whole
+   * fixture, so the test's own environment does not reach it.
+   */
+  async fault(fault: string | null): Promise<void> {
+    const reply = await this.request({ op: "fault", fault });
+    if (!reply.ok) {
+      throw new Error(`fault failed: ${JSON.stringify(reply.error)}`);
+    }
+  }
+
   private async control(
     op: "hook" | "clock",
     name: string,

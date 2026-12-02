@@ -1170,9 +1170,9 @@ When an event changes a hidden item that a working copy holds, a device MUST app
 
 ### `device/keep-held-hidden-refill`
 
-When a stale copy is filled again in place, a device MUST keep each hidden item the copy holds that its slice keeps held, at the version the server holds, and let go of one the server no longer answers.
+When a stale copy is filled again in place, a device MUST keep each hidden item the copy holds that its slice keeps held, in the bin or out of it, at the version the server holds, and let go of one the server no longer answers.
 
-**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. A hidden item the server purged, or its key can no longer read, is not answered, and goes with the rows the refill did not bring.
+**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. The bulk read leaves out an item in the bin, which a catch-up keeps, so a refill asks the bin for each hidden item the bulk read did not answer. A hidden item the server purged, or its key can no longer read, is answered by neither, and goes with the rows the refill did not bring.
 
 **Tests:** `device/refill.test.ts › keeps a hidden item the copy held, at the version the server holds, and lets go of one the server no longer answers`.
 
@@ -7398,7 +7398,7 @@ If the preview's `takes` for any item was cut at its limit and a write to any it
 
 When a device refuses a several-item trash with the code `writes_waiting`, a device MUST list in the refusal's details each waiting write's `id` and the `item` it waits for.
 
-**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make.
+**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make. Where the preview was cut, no listed item can be named, so each waiting write gives the item it is for, and a create gives the new item it makes.
 
 **Tests:** `device/trash-several.test.ts › lists a waiting edit and a waiting create under a listed item's natural key, each with its item`, `› refuses a trash over %s, sending nothing and keeping the queue`.
 

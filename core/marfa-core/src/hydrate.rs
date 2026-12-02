@@ -695,7 +695,7 @@ fn attempt(
                 let mut hidden = HashSet::new();
                 if in_place {
                     for id in store::held_hidden(&conn, &catalog)? {
-                        if !crate::reach::answered(&conn, &id)? && !unheld.contains(&id) {
+                        if !crate::reach::answered(&conn, &id)? {
                             hidden.insert(id.clone());
                             unheld.push(id);
                         }
@@ -741,6 +741,29 @@ fn attempt(
                     }
                     Ok(())
                 })?;
+                // The bulk read leaves out an item in the bin, which a
+                // catch-up keeps (`device/keep-held-hidden`): each hidden
+                // row it did not answer is asked of the bin.
+                let answered: HashSet<&str> = rows.iter().map(|row| row.item.id.as_str()).collect();
+                for id in ids.iter().filter(|id| hidden.contains(*id)) {
+                    if answered.contains(id.as_str()) {
+                        continue;
+                    }
+                    crate::catch_up::refuse_if_stopped(stop)?;
+                    let Some(row) = http.trashed_item(id)? else {
+                        continue;
+                    };
+                    store::with_page_write(&mut *core.conn()?, |tx| {
+                        context.check(tx)?;
+                        crate::reach::set_listed(
+                            tx,
+                            &row.item.id,
+                            row.listed.ok_or_else(crate::reach::invalid)?,
+                        )?;
+                        store::take_server_item(tx, &row.item, Some(&row.metadata.tags), &catalog)?;
+                        store::let_go_unless_kept(tx, &catalog, &row.item.id)
+                    })?;
+                }
             }
             let conn = core.conn()?;
             context.check(&conn)?;

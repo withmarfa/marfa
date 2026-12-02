@@ -73,7 +73,10 @@ pub fn last_sent_seq(conn: &Connection, id: &str) -> Result<Option<i64>, CoreErr
 
 /// Only on an answer that proves the attempt was not applied anywhere.
 pub fn mark_unsent(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    conn.execute_cached("UPDATE queue SET sent = 0 WHERE id = ?1", [id])?;
+    conn.execute_cached(
+        "UPDATE queue SET sent = 0, in_flight_since = NULL, in_flight_last = NULL WHERE id = ?1",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -223,7 +226,8 @@ pub fn count_environmental(
                                             THEN 1
                                             ELSE environmental_streak + 1 END,
                 environmental_last = ?3,
-                last_failure = ?2
+                last_failure = ?2,
+                in_flight_since = NULL, in_flight_last = NULL
           WHERE id = ?1",
         params![
             id,
@@ -248,14 +252,16 @@ pub fn count_environmental(
 
 /// Records what the write met when it was answered and the answer says
 /// nothing of it that counts: the streak, and so the start of it, stand as
-/// they were.
+/// they were. The run of in-flight answers ends all the same, for the send
+/// may have taken the claim the run was waiting out.
 pub fn note_last_failure(
     conn: &Connection,
     id: &str,
     failure: &crate::model::LastFailure,
 ) -> Result<(), CoreError> {
     conn.execute_cached(
-        "UPDATE queue SET last_failure = ?2 WHERE id = ?1",
+        "UPDATE queue SET last_failure = ?2, in_flight_since = NULL, in_flight_last = NULL
+          WHERE id = ?1",
         params![id, serde_json::to_string(failure)?],
     )?;
     Ok(())
@@ -309,7 +315,20 @@ pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(now - since >= marfa_rules::idempotency::CLAIM_MILLIS)
 }
 
+/// Counts a refusal the server's answer earned. The run of in-flight answers
+/// ends: the server answered something else, so the claim it was waiting out
+/// is not the one the next answer meets.
 pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET in_flight_since = NULL, in_flight_last = NULL WHERE id = ?1",
+        [id],
+    )?;
+    count_lapsed_in_flight(conn, id)
+}
+
+/// Counts a refusal for an in-flight answer that came after the claim lapsed.
+/// The run stands, so the next answer counts at once while the key stays held.
+pub fn count_lapsed_in_flight(conn: &Connection, id: &str) -> Result<i64, CoreError> {
     clear_environmental(conn, id)?;
     conn.execute_cached(
         "UPDATE queue SET refusals = MIN(refusals + 1, ?2) WHERE id = ?1",

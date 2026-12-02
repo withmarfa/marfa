@@ -947,6 +947,77 @@ describe("the class that is neither retries and is counted", () => {
       [5, "dead"],
     ]);
   });
+
+  it("begins the count of a key held in flight again after a send that met another answer, which may have taken the claim over", async () => {
+    harness = await hydratedHarness("class-in-flight-timeout", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        inFlight,
+        refusal(503, "unavailable", "the server timed out"),
+        ...Array.from({ length: 6 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number): Promise<DrainReport> => {
+      clockAt(minutes);
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    const counted = await drain(2);
+    expect(
+      counted.verdicts[0]?.refusals,
+      "the answer after the claim lapsed was not counted",
+    ).toBe(1);
+    // The send that met a failure may have taken the lapsed claim over, so
+    // the answers after it wait out the new claim.
+    await drain(3);
+    const waiting: DrainReport[] = [];
+    for (const minutes of [3.1, 3.4, 3.8]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer after a failed send was counted at once, behind a claim that send may have taken",
+    ).toEqual([
+      [1, null],
+      [1, null],
+      [1, null],
+    ]);
+    const lapsed = await drain(5);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not resume once the new claim could have lapsed",
+    ).toBe(2);
+  });
 });
 
 describe("the three refusals that park a write", () => {

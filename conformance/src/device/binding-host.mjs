@@ -245,6 +245,10 @@ async function handle(message) {
       return debugOnly("testHooks")[message.name](message.point, message.arg);
     case "clock":
       return debugOnly("testClock")[message.name](message.arg);
+    case "fault":
+      if (message.fault === null) delete process.env.MARFA_TEST_FAULT;
+      else process.env.MARFA_TEST_FAULT = message.fault;
+      return null;
     case "exit":
       setImmediate(() => process.exit(0));
       return null;

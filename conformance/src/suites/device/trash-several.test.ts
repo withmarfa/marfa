@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BindingDevice,
@@ -499,16 +498,16 @@ async function settleAs(
     return;
   }
   // A key reported in flight counts only once the server's claim on it has
-  // lapsed. The first drain starts the count; the claim is then put a minute
-  // back, so each of the five drains after it counts, and the fifth is the end.
+  // lapsed. The first drain starts the count; the store's clock is then put
+  // two minutes on, so each of the five drains after it counts, and the fifth
+  // is the end.
   await value(device.drain());
-  const store = new DatabaseSync(device.store);
+  await device.fault("clock-offset=120000");
   try {
-    store.exec("UPDATE queue SET in_flight_since = in_flight_since - 61000");
+    for (let pass = 0; pass < 5; pass += 1) await value(device.drain());
   } finally {
-    store.close();
+    await device.fault(null);
   }
-  for (let pass = 0; pass < 5; pass += 1) await value(device.drain());
 }
 
 const verdicts = async (device: BindingDevice) =>
