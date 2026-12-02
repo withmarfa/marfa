@@ -10,6 +10,7 @@ use marfa_rules::conflict::{
 use marfa_rules::error::RuleError;
 use marfa_rules::schema::keeps_own_table;
 use marfa_rules::{number, validation};
+use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -63,6 +64,8 @@ pub struct Put {
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     pub tags: Option<Vec<String>>,
+    /// The tags the writer read, which a bulk entry's item must still hold.
+    pub read_tags: Option<Vec<String>>,
     pub edges: Option<Inline>,
 }
 
@@ -681,6 +684,61 @@ pub(super) fn stale_bare(row: &Item, named: i64) -> Result<Refusal> {
     .with_member("current", row.state_named()?))
 }
 
+fn refuse_version_missing(put: &Put) -> Result<()> {
+    if put.version.is_some_and(|version| version != 0) {
+        return Err(Refusal::new(
+            Code::ItemNotFound,
+            "No item holds this id or natural key, so there is nothing at the version named. \
+             Name version 0, or none, to create it.",
+        ));
+    }
+    Ok(())
+}
+
+fn stale_read_tags(tx: &Transaction<'_>, row: Option<&Item>, read: &[String]) -> Result<()> {
+    let held = match row {
+        Some(row) => rows::tags(tx, row.seq)?,
+        None => Vec::new(),
+    };
+    let read: std::collections::HashSet<&String> = read.iter().collect();
+    if read == held.iter().collect() {
+        return Ok(());
+    }
+    Err(match row {
+        Some(row) => stale_tags(row)?,
+        None => Refusal::new(
+            Code::VersionConflict,
+            "No item holds this id or natural key, so it holds none of the tags named as read. \
+             Name no tags as read to create it.",
+        ),
+    })
+}
+
+fn id_mismatch(id: &str, row: &Item, source: &str, source_id: Option<&str>) -> Refusal {
+    Refusal::validation("Request `id` does not match the item resolved by (source, source_id)")
+        .with_detail("field", "id")
+        .with_detail("requested_id", id)
+        .with_detail("existing_id", row.id.as_str())
+        .with_detail("source", source)
+        .with_detail("source_id", source_id)
+}
+
+fn source_forbidden(source: &str, import: bool) -> Refusal {
+    let kinds = if import {
+        "its credential's own source, one that credential claims, or an import source no key \
+         or connector holds"
+    } else {
+        "its credential's own source or one that credential claims"
+    };
+    Refusal::new(
+        Code::Forbidden,
+        format!(
+            "This credential may not write under the source \"{source}\". A write may name {kinds}."
+        ),
+    )
+    .with_detail("source", source)
+}
+
 fn stale_tags(row: &Item) -> Result<Refusal> {
     Ok(Refusal::new(
         Code::VersionConflict,
@@ -972,31 +1030,44 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.unit.caller.writer()
     }
 
-    fn source_of(&self, named: Option<&str>) -> Result<String> {
+    /// The source a written item of `type_id` is stamped with: the caller's own, one it
+    /// claims, or an import source of that type no key or connector holds.
+    fn source_of(&self, type_id: &str, named: Option<&str>) -> Result<String> {
         let Some(name) = named else {
             return Ok(self.caller().own_source().to_string());
         };
-        sources::check_import(name)?;
-        self.may_write_under(name, true)?;
-        Ok(name.to_string())
+        let caller = self.caller();
+        let import = !caller.holds_source(name) && sources::names_import(name);
+        if import {
+            sources::check_import(name, type_id)?;
+        }
+        self.gate().note(Need::Source {
+            name: name.to_string(),
+            disclosed: true,
+            import,
+        });
+        if caller.holds_source(name)
+            || (import
+                && caller.names_imports()
+                && !sources::import_held(self.unit.tx(), name, &self.unit.at)?)
+        {
+            return Ok(name.to_string());
+        }
+        Err(source_forbidden(name, true))
     }
 
-    fn may_write_under(&self, source: &str, disclosed: bool) -> Result<()> {
+    /// Refuses what only a credential owning or claiming `source` may do to its natural keys.
+    fn may_own(&self, source: &str, disclosed: bool) -> Result<()> {
         self.gate().note(Need::Source {
             name: source.to_string(),
             disclosed,
+            import: false,
         });
-        if self.caller().writes_under(source) {
-            return Ok(());
+        if self.caller().holds_source(source) {
+            Ok(())
+        } else {
+            Err(source_forbidden(source, false))
         }
-        Err(Refusal::new(
-            Code::Forbidden,
-            format!(
-                "This credential may not write under the source \"{source}\". A write names its \
-                 own credential's source, one that credential claims, or an import source."
-            ),
-        )
-        .with_detail("source", source))
     }
 
     fn refuse_unlisted_source(&self, type_id: &str, source: &str) -> Result<()> {
@@ -1090,7 +1161,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         match change {
             ViewChange::Create { settings } => {
                 views::check(&settings, &self.catalog)?;
-                let source = self.source_of(None)?;
+                let source = self.caller().own_source().to_string();
                 let item = self.created(
                     Put {
                         type_id: VIEW_TYPE.to_string(),
@@ -1154,7 +1225,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             FolderChange::Create { settings, patterns } => {
                 folders::check(&settings, &self.catalog, &patterns)?;
                 folders::judge(&settings, &self.catalog)?;
-                let source = self.source_of(None)?;
+                let source = self.caller().own_source().to_string();
                 let item = self.created(
                     Put {
                         type_id: FOLDER_TYPE.to_string(),
@@ -1283,13 +1354,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             }
             return self.acknowledge(&row);
         }
+        refuse_version_missing(&put)?;
         self.create(put, &source)
     }
 
     fn put_gates(&self, put: &Put) -> Result<String> {
         let named = put.source.as_deref().unwrap_or(self.caller().own_source());
         self.gate().type_gate_under(&put.type_id, Some(named))?;
-        let source = self.source_of(put.source.as_deref())?;
+        let source = self.source_of(&put.type_id, put.source.as_deref())?;
         self.refuse_unlisted_source(&put.type_id, &source)?;
         Ok(source)
     }
@@ -1312,14 +1384,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if let Some(id) = put.id.as_deref()
             && id != row.id
         {
-            return Err(Refusal::validation(
-                "Request `id` does not match the item resolved by (source, source_id)",
-            )
-            .with_detail("field", "id")
-            .with_detail("requested_id", id)
-            .with_detail("existing_id", row.id.as_str())
-            .with_detail("source", source)
-            .with_detail("source_id", put.source_id.as_deref()));
+            return Err(id_mismatch(id, &row, source, put.source_id.as_deref()));
         }
         require_declared(&put.type_id, &row)?;
         self.change_row(
@@ -1544,13 +1609,19 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             )
             .with_detail("type", destination));
         }
+        if let Some(destination) = writing.destination.as_deref()
+            && sources::import_type(&row.source).is_some()
+            && !self.caller().holds_source(&row.source)
+        {
+            sources::check_import(&row.source, destination)?;
+        }
         if (writing.writes_row() || writing.exact) && !rules.known(&row.type_id) {
             return Err(unknown_type(&row.type_id));
         }
         if let Some(source_id) = writing.source_id.as_deref()
             && Some(source_id) != row.source_id.as_deref()
         {
-            self.may_write_under(&row.source, false)?;
+            self.may_own(&row.source, false)?;
             if rows::by_natural_key(tx, &row.source, source_id)?
                 .is_some_and(|holder| holder.id != row.id)
             {
@@ -2298,6 +2369,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 )
             });
         }
+        if let Some(id) = put.id.as_deref()
+            && id != row.id
+            && put.version.is_some_and(|version| version != 0)
+        {
+            return Err(id_mismatch(id, &row, &source, put.source_id.as_deref()));
+        }
         if retype {
             self.gate().moving_gate(&row, &put.type_id)?;
         } else {
@@ -2311,6 +2388,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 id: Some(row.id),
                 reason: "trashed",
             });
+        }
+        if let Some(read) = &put.read_tags {
+            stale_read_tags(tx, Some(&row), read)?;
         }
         let id = row.id.clone();
         match self.entry_row(row, put, replace, retype, named_by_id) {
@@ -2349,12 +2429,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn new_entry(&self, put: Put, source: &str) -> Result<Entered> {
-        if put.version.is_some_and(|version| version != 0) {
-            return Err(Refusal::new(
-                Code::ItemNotFound,
-                "No item holds this id or natural key, so there is nothing at the version named. \
-                 Name version 0, or none, to create it.",
-            ));
+        refuse_version_missing(&put)?;
+        if let Some(read) = &put.read_tags {
+            stale_read_tags(self.unit.tx(), None, read)?;
         }
         refuse_uncreatable(&put)?;
         Ok(Entered::Created(self.created(put, source)?.id))
@@ -2375,6 +2452,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         } else {
             refuse_other_type(&row, &put.type_id, named_by_id)?;
         }
+        self.refuse_unlisted_source(&put.type_id, &row.source)?;
         let writing = Writing {
             properties: put.properties,
             replace,
@@ -2788,7 +2866,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 }
             }
             Keys::Natural { source, source_ids } => {
-                self.may_write_under(source, true)?;
+                self.may_own(source, true)?;
                 for source_id in source_ids {
                     rows::settle_key(tx, type_id, source, source_id, settled_at)?;
                 }

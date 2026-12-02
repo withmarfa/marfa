@@ -54,6 +54,10 @@ pub enum Need {
     Source {
         name: String,
         disclosed: bool,
+        /// Admitted as an import source when the write chose it, which a replay takes from
+        /// any key or app; moving a natural key or settling a tombstone never sets it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        import: bool,
     },
     Edge {
         name: String,
@@ -381,8 +385,12 @@ fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Res
                 Some(source) => caller.require_cascade_onto(&name, &source)?,
                 None => caller.require_cascade_to(&name)?,
             },
-            Need::Source { name, disclosed } => {
-                if caller.writes_under(&name) {
+            Need::Source {
+                name,
+                disclosed,
+                import,
+            } => {
+                if caller.holds_source(&name) || (import && caller.names_imports()) {
                     continue;
                 }
                 let refusal = if disclosed {
@@ -584,7 +592,9 @@ fn visit(tx: &Transaction<'_>, claim: &Claim, value: &Value) -> Result<()> {
 fn disclose_source(claim: &Claim, source: &str) {
     let mut needs = claim.needs.lock().unwrap_or_else(PoisonError::into_inner);
     for need in needs.iter_mut() {
-        if let Need::Source { name, disclosed } = need
+        if let Need::Source {
+            name, disclosed, ..
+        } = need
             && name == source
         {
             *disclosed = true;

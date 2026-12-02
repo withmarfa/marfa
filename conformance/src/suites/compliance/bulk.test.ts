@@ -769,6 +769,114 @@ describe("bulk", () => {
     expect(created.data.results[0]?.id).toBe(missingId);
   });
 
+  it("refuses an entry naming a version and an id when its natural key resolves another item, and writes neither", async () => {
+    const sourceId = `versioned-other-${randomUUID()}`;
+    const byKey = await client.createItem(
+      createNote({ source: ctx.source, source_id: sourceId }),
+    );
+    expect(byKey.status, JSON.stringify(byKey.error)).toBe(201);
+    trackItem(ctx, byKey.data.item.id);
+    const byId = await client.createItem(createNote({}));
+    expect(byId.status, JSON.stringify(byId.error)).toBe(201);
+    trackItem(ctx, byId.data.item.id);
+    const entry = {
+      ...createNote({ id: byId.data.item.id, source_id: sourceId }),
+      properties: { title: "read as the other item", body: "stale" },
+      version: byId.data.item.version,
+    };
+
+    const errored = await client.bulkItems({ items: [entry], atomic: false });
+    expect(errored.status, JSON.stringify(errored.error)).toBe(200);
+    expect(errored.data.results[0]).toMatchObject({
+      outcome: "errored",
+      error: {
+        code: "validation_error",
+        details: {
+          field: "id",
+          requested_id: byId.data.item.id,
+          existing_id: byKey.data.item.id,
+        },
+      },
+    });
+    const rolled = await client.bulkItems({ items: [entry] });
+    expect(rolled.status).toBe(400);
+    expect(rolled.error?.error.details?.code).toBe("validation_error");
+    for (const held of [byKey, byId]) {
+      const read = await client.getItem(held.data.item.id);
+      expect(read.data.item.version).toBe(held.data.item.version);
+      expect(read.data.item.properties.body).not.toBe("stale");
+    }
+
+    // The witness: the entry naming the id its natural key resolves lands.
+    const landed = await client.bulkItems({
+      items: [
+        {
+          ...entry,
+          id: byKey.data.item.id,
+          version: byKey.data.item.version,
+        },
+      ],
+    });
+    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+    expect(landed.data.results[0]).toMatchObject({
+      outcome: "updated",
+      id: byKey.data.item.id,
+    });
+  });
+
+  it("writes an entry only when the tags it names as read are the item's, in any order", async () => {
+    const sourceId = `read-tags-${randomUUID()}`;
+    const created = await client.createItem(
+      createNote({ source: ctx.source, source_id: sourceId, tags: ["a", "b"] }),
+    );
+    expect(created.status, JSON.stringify(created.error)).toBe(201);
+    trackItem(ctx, created.data.item.id);
+    const entry = (readTags: string[], body: string) => ({
+      ...createNote({ source_id: sourceId, tags: ["c"] }),
+      properties: { title: "tagged", body },
+      read_tags: readTags,
+    });
+
+    for (const stale of [["a"], ["a", "b", "c"], []]) {
+      const errored = await client.bulkItems({
+        items: [entry(stale, "stale")],
+        atomic: false,
+      });
+      expect(errored.status, JSON.stringify(errored.error)).toBe(200);
+      expect(errored.data.results[0]?.outcome, stale.join()).toBe("errored");
+      expect(errored.data.results[0]?.error?.code).toBe("version_conflict");
+      const rolled = await client.bulkItems({ items: [entry(stale, "stale")] });
+      expect(rolled.status).toBe(409);
+      expect(rolled.error?.error.details?.code).toBe("version_conflict");
+    }
+    const kept = await client.getItem(created.data.item.id);
+    expect([...kept.data.metadata.tags].sort()).toEqual(["a", "b"]);
+    expect(kept.data.item.properties.body).not.toBe("stale");
+
+    const landed = await client.bulkItems({
+      items: [entry(["b", "a", "a"], "current")],
+    });
+    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+    expect(landed.data.results[0]?.outcome).toBe("updated");
+    const read = await client.getItem(created.data.item.id);
+    expect(read.data.metadata.tags).toEqual(["c"]);
+    expect(read.data.item.properties.body).toBe("current");
+
+    // An entry that creates an item read no tags.
+    const fresh = `read-tags-new-${randomUUID()}`;
+    const refused = await client.bulkItems({
+      items: [{ ...entry(["c"], "new"), source_id: fresh }],
+      atomic: false,
+    });
+    expect(refused.data.results[0]?.error?.code).toBe("version_conflict");
+    const made = await client.bulkItems({
+      items: [{ ...entry([], "new"), source_id: fresh }],
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(200);
+    expect(made.data.results[0]?.outcome).toBe("created");
+    trackItem(ctx, made.data.results[0]?.id ?? "");
+  });
+
   it("reads a natural key over trashed items, as the single create does", async () => {
     const sourceId = `trashed-${ctx.runId}`;
     const created = await client.createItem({

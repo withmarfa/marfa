@@ -228,29 +228,47 @@ When `POST /items` or a `POST /items/bulk` entry names no `source`, or the crede
 
 When `POST /items` or a `POST /items/bulk` entry names a source the credential's key claims (`keys-and-oauth/claims-answered`), the server MUST stamp the item with that source.
 
-**Tests:** `compliance/claimed-sources.test.ts › writes under a source the key claims, and the item carries it`.
+**Reason:** a key keeps writing under a claim it held before a prefix was reserved, whatever its spelling, an import source's included.
+
+**Tests:** `compliance/claimed-sources.test.ts › writes under a source the key claims, and the item carries it`, `compliance/import-sources.test.ts › keeps an import source a key claimed before it was reserved for that key alone`.
 
 ### `items/source-unclaimed`
 
 If `POST /items` or a `POST /items/bulk` entry names a source that is neither the credential's own, nor one its key claims, nor an import source `items/source-import` admits, then the server MUST refuse it `403 forbidden` with `details.source` naming that source.
 
-**Tests:** `compliance/field-enforcement.test.ts › source: a body naming a source the key does not claim is refused, naming it`, `compliance/claimed-sources.test.ts › refuses a source the key does not claim, naming it`, `› refuses a bulk entry naming a source its key does not claim, and rolls an atomic page back`.
+**Tests:** `compliance/field-enforcement.test.ts › source: a body naming a source the key does not claim is refused, naming it`, `compliance/claimed-sources.test.ts › refuses a source the key does not claim, naming it`, `› refuses a bulk entry naming a source its key does not claim, and rolls an atomic page back`, `compliance/import-sources.test.ts › keeps an import source a key claimed before it was reserved for that key alone`.
 
 ### `items/source-import`
 
-When a key or an app that may write an item's type names on `POST /items` or a `POST /items/bulk` entry a source that is `import:` followed by a name `items/source-import-name` admits, the server MUST stamp the item with that source.
+When a key or an app that may write an item's type names on `POST /items` or a `POST /items/bulk` entry an import source that `items/source-import-name` admits, whose type is the type the write declares, and that no key holds as its own source or claims and no connector holds, the server MUST stamp the item with that source.
 
-**Reason:** an import source belongs to no credential, so two machines that import one export under one name land on one item without a claim. It grants nothing beyond what the credential holds. The type gate, the type's source allow-list (`items/source-allow-list`) and every read stay as they are: a source filter (`types/source-filter`) names an import source to show its items, and a connector's mapping holds only under the connector key's own source. A credential that may write a type can already change any item of that type it may read, by its `id`, so landing on such an item by its natural key adds nothing, and an item it may not read answers only that the key is taken (`items/natural-key-unreadable`). No key may take or claim an import source (`keys-and-oauth/claims-reserved`), so naming, marking or listing one stays with `keys.manage`. A restore keeps it unchanged, as it keeps every source but an app's. A browser session writes under no source it names, an import source included.
+**Reason:** an import source belongs to no credential, so two machines that import one export under one name land on one item without a claim. It is bound to one type, so it reaches only items of that type. It does give a writer of that type something its credential alone does not: the writer can learn that an import natural key of that type is taken, even where it may not read the item (`items/natural-key-unreadable`), and it can take a natural key first, so that a later import under that name lands on the item it made. The type gate, the type's source allow-list (`items/source-allow-list`) and every read stay as they are: a source filter (`types/source-filter`) names an import source to show its items, and a connector's mapping holds only under the connector key's own source. Moving an item's `source_id` and settling a tombstone stay with a credential that owns or claims the source (`items/update-source-id-forbidden`, `items/tombstone-settle-source`). No new key, claim or plugin may take an import source (`keys-and-oauth/claims-reserved`); a key or a connector that held one before the prefix was reserved keeps it as its own, and the import exception does not reach it. Changing an import source's name or mark requires `keys.manage`; a reader can list it when a visible item carries it. A restore keeps it unchanged, as it keeps every source but an app's. A browser session writes under no source it names, an import source included.
 
-**Tests:** `compliance/import-sources.test.ts › lands one import source written by two keys on one item, with no claim`, `› refuses an import source to a key that may not write the entry's type`.
+**Tests:** `compliance/import-sources.test.ts › lands one import source written by two keys on one item, with no claim`, `› refuses an import source to a key that may not write the entry's type`, `› lands an OAuth app's write under an import source on the item a key's write made`, `› keeps an import source a key claimed before it was reserved for that key alone`.
 
 ### `items/source-import-name`
 
-If `POST /items` or a `POST /items/bulk` entry names a source that starts with `import:`, ignoring case, and is not `import:` followed by 1 to 64 characters that are each a lowercase letter `a` to `z`, a digit, `.`, `_` or `-`, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
+If `POST /items` or a `POST /items/bulk` entry names a source that starts with `import:`, ignoring case, that the credential neither holds as its own nor claims, and that is not `import:` followed by a type identifier `types/id-grammar` admits, `/`, and a name of 1 to 64 characters that are each a lowercase letter `a` to `z`, a digit, `.`, `_` or `-`, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
 
-**Reason:** one import is one name, so `Import:Notes` and `import:notes` are never two natural keys, and the name is safe in a path, a file name and a command line.
+**Reason:** one import is one name in one type, so `Import:core.note/Notes` and `import:core.note/notes` are never two natural keys, and the name is safe in a path, a file name and a command line. A type identifier of at most 128 characters and a name of at most 64 keep the source within its 200 characters.
 
 **Tests:** `compliance/import-sources.test.ts › refuses an import source name outside its grammar, naming source`.
+
+### `items/source-import-type`
+
+If `POST /items` or a `POST /items/bulk` entry names an import source that the credential neither holds as its own nor claims, whose type is not exactly the type the write declares, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
+
+**Reason:** an import source is bound to one type, so a writer of one type learns nothing of the natural keys of another. A type under it, or the type it is under, is another type.
+
+**Tests:** `compliance/import-sources.test.ts › refuses an import source bound to another type, a type under it included, naming source`.
+
+### `items/source-import-retype`
+
+If `PATCH /items/{id}` or a `POST /items/bulk` entry under `retype: true` moves an item under an import source to another type, and the credential neither holds that source as its own nor claims it, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
+
+**Reason:** an item under an import source stays of the type the source is bound to (`items/source-import-type`).
+
+**Tests:** `compliance/import-sources.test.ts › refuses to move an item under an import source to another type, naming source`.
 
 ### `items/source-allow-list`
 
@@ -259,6 +277,14 @@ When the server asks a type's source allow-list (`types/source-allowlist`) of a 
 **Reason:** a source a key claims carries no write past the allow-list.
 
 **Tests:** `compliance/schema-enforcement.test.ts › asks it of every bulk entry, under the source the entry resolves to`, `› refuses an import source the allow-list does not name, and takes one it names`.
+
+### `items/source-allow-list-item`
+
+If a `POST /items/bulk` entry would change an item it resolves by its `id` or its natural key, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+
+**Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source too.
+
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when a bulk entry updates the item by its id`.
 
 ### `items/source-fixed`
 
@@ -322,6 +348,14 @@ When a create names neither a `source_id` that an item holds under its source no
 
 **Tests:** `correctness/dedup.test.ts › same source but different source_id is not a duplicate`, `› items without source/source_id are never duplicates`.
 
+### `items/create-version-missing`
+
+If `POST /items` names a `version` other than 0, and neither its `id` nor its natural key resolves an item, in the bin or out of it, then the server MUST answer `404 item_not_found` and create nothing, under `mode: upsert` and under `mode: create_only`.
+
+**Reason:** a version names an item the writer read, as `items/bulk-version-missing` says for a bulk entry. A version of 0 says the writer read no item (`versions/create-claim-none`).
+
+**Tests:** `sync/idempotency.test.ts › refuses a create naming a version for an item no id or natural key resolves, item_not_found, and creates nothing`.
+
 ### `items/natural-key-id-mismatch`
 
 If `POST /items`, without `mode: create_only`, names a natural key that resolves an item and an `id` that is not that item's, then the server MUST answer `400 validation_error` with `details.field` `id`, `details.requested_id`, `details.existing_id`, `details.source` and `details.source_id`.
@@ -336,7 +370,7 @@ If the natural key of `POST /items`, or of a `POST /items/bulk` entry under `mod
 
 **Reason:** a key that shares a source with another can reach an item of a type it holds nothing on, and learns only that its natural key is taken.
 
-**Tests:** `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `› refuses a create naming another id than the item its natural key resolves, to a key that may not read the item, without naming it`, `compliance/import-sources.test.ts › tells a key that may not read an import source's item only that its natural key is taken`.
+**Tests:** `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `› refuses a create naming another id than the item its natural key resolves, to a key that may not read the item, without naming it`.
 
 ### `items/natural-key-trashed`
 
@@ -1080,9 +1114,9 @@ When `PATCH /items/{id}` names a `source_id` on an item under the credential's o
 
 If a write gives a new `source_id` to an item under a source that is neither the credential's own nor one its key claims, then the server MUST answer `403 forbidden` with `details.source` naming the item's source.
 
-**Reason:** a natural key belongs to its source, and moving it takes the item from the key that syncs it.
+**Reason:** a natural key belongs to its source, and moving it takes the item from the key that syncs it. An import source is neither the credential's own nor one its key claims, so a writer that may land items under one may not move their natural keys.
 
-**Tests:** `compliance/claimed-sources.test.ts › refuses a key moving a natural key under a source it does not write under`.
+**Tests:** `compliance/claimed-sources.test.ts › refuses a key moving a natural key under a source it does not write under`, `compliance/import-sources.test.ts › refuses to move a natural key or settle a tombstone under an import source, which no credential owns`.
 
 ### `items/update-source-id-taken`
 
@@ -2138,15 +2172,39 @@ If a `POST /items/bulk` entry under `mode: upsert` names a `version` that the it
 
 If a `POST /items/bulk` entry names a `version` other than 0, and neither its `id` nor its natural key resolves an item, in the bin or out of it, then the server MUST refuse the entry `item_not_found`, under `mode: upsert` and under `mode: create_only`.
 
-**Reason:** a version names an item the writer read, so an entry that names one for an item that is gone, a purged one included, is never a create. A version of 0 is the claim that there is no item (`versions/bulk-claim-none`), and an item in the bin answers `skipped` with the reason `trashed`. Under `atomic: true` the page is refused `bulk_atomic_rollback` with status 404.
+**Reason:** a version names an item the writer read, so an entry that names one for an item that is gone, a purged one included, is never a create. A version of 0 says the writer read no item, and creates one only where neither key matches (`versions/bulk-claim-none`). Under `mode: upsert` an item in the bin answers `skipped` with the reason `trashed` (`items/bulk-trashed`); under `mode: create_only` it answers `duplicate_source` or `duplicate_id`. Under `atomic: true` the page is refused `bulk_atomic_rollback` with status 404.
 
 **Tests:** `compliance/bulk.test.ts › refuses an entry naming a version for an item no id or natural key resolves, item_not_found, and creates nothing`, `sync/idempotency.test.ts › takes a bulk entry's version of zero as the claim that there is no item, in both modes`.
 
+### `items/bulk-version-other-item`
+
+If a `POST /items/bulk` entry names a `version` other than 0 and an `id`, and its natural key resolves an item that is not the item that `id` names, then the server MUST refuse the entry `validation_error` with `details.field` `id`, `details.requested_id` and `details.existing_id`.
+
+**Reason:** a version is the version of the item the writer read, and that item is the one its `id` names, so the entry lands on no other. `POST /items` refuses a natural key and an `id` that name two items whatever the version (`items/natural-key-id-mismatch`). A natural key that resolves an item the key may not read answers `type_not_permitted` first (`items/natural-key-unreadable`).
+
+**Tests:** `compliance/bulk.test.ts › refuses an entry naming a version and an id when its natural key resolves another item, and writes neither`.
+
+### `items/bulk-read-tags-stale`
+
+If a `POST /items/bulk` entry names `read_tags` that are not the same set of tags as the item it writes now holds, or names a tag where it creates an item, then the server MUST refuse the entry `version_conflict`.
+
+**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so an entry's `version` cannot tell that another writer changed the tags since the reader read them, as `items/tags-replace-read-stale` says for `PUT /items/{id}/tags`. The server compares the tags in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error, and under `atomic: true` it rolls the page back. An entry the server reports `skipped` writes nothing, so it is not compared.
+
+**Tests:** `compliance/bulk.test.ts › writes an entry only when the tags it names as read are the item's, in any order`.
+
+### `items/bulk-read-tags-current`
+
+When a `POST /items/bulk` entry names `read_tags` that are the same set of tags as the item it writes now holds, whatever their order and however often one is named, or names none where it creates an item, the server MUST write the entry as it writes one that names no `read_tags`.
+
+**Tests:** `compliance/bulk.test.ts › writes an entry only when the tags it names as read are the item's, in any order`.
+
 ### `items/bulk-source-id-move`
 
-If a `POST /items/bulk` entry resolves an item by its `id` and names another `source_id` for an item under a source the key does not write under, then the server MUST refuse the entry `forbidden` with `details.source`.
+If a `POST /items/bulk` entry resolves an item by its `id` and names another `source_id` for an item under a source that is neither the credential's own nor one its key claims, then the server MUST refuse the entry `forbidden` with `details.source`.
 
-**Tests:** `compliance/claimed-sources.test.ts › refuses a key moving a natural key under a source it does not write under`.
+**Reason:** an import source is neither, as `items/update-source-id-forbidden` says.
+
+**Tests:** `compliance/claimed-sources.test.ts › refuses a key moving a natural key under a source it does not write under`, `compliance/import-sources.test.ts › refuses to move a natural key or settle a tombstone under an import source, which no credential owns`.
 
 ### `items/bulk-properties-mode`
 
@@ -3062,7 +3120,9 @@ If a key that may not write the `type` sends `POST /items/tombstones`, other tha
 
 If `POST /items/tombstones` names a `source` that is neither the key's own nor one it claims, then the server MUST answer `403 forbidden` with `details.source` naming it.
 
-**Tests:** `compliance/links.test.ts › refuses to move a natural key's tombstone under a source the key does not claim`.
+**Reason:** an import source is neither, so a writer that may land items under one may not move their tombstones.
+
+**Tests:** `compliance/links.test.ts › refuses to move a natural key's tombstone under a source the key does not claim`, `compliance/import-sources.test.ts › refuses to move a natural key or settle a tombstone under an import source, which no credential owns`.
 
 ### `items/tombstone-settle-refused`
 

@@ -529,7 +529,7 @@ impl Caller {
     }
 
     /// The caller's own source or one it claims.
-    fn holds_source(&self, source: &str) -> bool {
+    pub fn holds_source(&self, source: &str) -> bool {
         match self {
             Caller::Local(_) | Caller::Server => true,
             Caller::Owner(_) => false,
@@ -539,10 +539,9 @@ impl Caller {
         }
     }
 
-    /// A write names a source the caller holds, or an import source, which no credential holds.
-    pub fn writes_under(&self, source: &str) -> bool {
-        self.holds_source(source)
-            || (matches!(self, Caller::Key(_) | Caller::App { .. }) && sources::is_import(source))
+    /// A key or an app, which may choose an import source no credential holds for a write.
+    pub fn names_imports(&self) -> bool {
+        matches!(self, Caller::Key(_) | Caller::App { .. })
     }
 
     /// Whoever reaches every key may hand any of them any source the server does not keep for itself.
@@ -1544,23 +1543,24 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(!both.writes_under("theirs"));
-        assert!(both.writes_under("b"));
+        assert!(!both.holds_source("theirs"));
+        assert!(both.holds_source("b"));
         assert!(both.sees_source("oauth:client"));
 
         for (name, caller) in [("a key", &minter), ("an app", &app_both)] {
-            assert!(caller.writes_under("import:notes-2026.v1"), "{name}");
-            assert!(!caller.may_grant("import:notes-2026.v1"), "{name}");
+            assert!(caller.names_imports(), "{name}");
+            assert!(!caller.holds_source("import:core.note/notes"), "{name}");
+            assert!(!caller.may_grant("import:core.note/notes"), "{name}");
             assert!(
-                caller.check_ceiling(&claiming(&["import:notes"])).is_err(),
+                caller
+                    .check_ceiling(&claiming(&["import:core.note/notes"]))
+                    .is_err(),
                 "{name}"
             );
-            for unnamed in ["import:", "import:Notes", "Import:notes", "import:a/b"] {
-                assert!(!caller.writes_under(unnamed), "{name} {unnamed}");
-            }
         }
-        assert!(!both.may_grant("import:notes"));
-        assert!(!browser.writes_under("import:notes"));
+        assert!(!both.may_grant("import:core.note/notes"));
+        assert!(!browser.names_imports());
+        assert!(!Caller::local().names_imports());
     }
 
     #[test]

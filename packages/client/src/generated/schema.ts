@@ -3401,7 +3401,7 @@ export interface components {
             version: number;
             /** @description The `version` the item's type had when the item was created. Marfa never changes it, even when the item moves to another type, and doesn't act on it. */
             schema_version: number;
-            /** @description The source the item was written under: the writer's own, or one its key claims. It never changes. */
+            /** @description The source the item was written under: the writer's own, one its key claims, or an import source of the item's type. It never changes. */
             source: string;
             /**
              * @description The item's identifier at its source. With `source`, it is the item's natural key. Absent if the writer set none.
@@ -6993,7 +6993,7 @@ export interface components {
             key: string;
             /** @description A name for the key, to tell it apart from your other keys. */
             label: string;
-            /** @description The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired has it as its own, and it can't change. */
+            /** @description The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired has it as its own, and it can't change. */
             source: string;
             /** @description Sources the key may also write under, besides its own `source`. Several keys may claim one source, so their writes share natural keys. Empty if the key claims none. */
             sources: string[];
@@ -7060,7 +7060,7 @@ export interface components {
             id: string;
             /** @description A name for the key, to tell it apart from your other keys. */
             label: string;
-            /** @description The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired has it as its own, and it can't change. */
+            /** @description The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired has it as its own, and it can't change. */
             source: string;
             /** @description Sources the key may also write under, besides its own `source`. Several keys may claim one source, so their writes share natural keys. Empty if the key claims none. */
             sources: string[];
@@ -11374,7 +11374,7 @@ export interface operations {
                      * @example 2026-10-03T09:30:00.000Z
                      */
                     occurred_at?: string;
-                    /** @description The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. Any credential that may write the type can also name `import:` followed by 1 to 64 lowercase letters, digits, `.`, `_` or `-`, such as `import:notes-export`, so several writers importing one export land on one item. An item's source never changes. */
+                    /** @description The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. A key or an app that may write the type can also name an import source of that type: `import:`, the exact type identifier, `/`, and a name of 1 to 64 lowercase letters, digits, `.`, `_` or `-`, such as `import:core.note/notes-export`, so several writers importing one export land on one item. An import source that a key or a connector held before `import:` was reserved stays theirs. An item's source never changes. */
                     source?: string;
                     /**
                      * @description The item's identifier at its source, such as a vendor's record ID. With `source`, it is the item's natural key: creating with a key that exists updates that item.
@@ -11386,7 +11386,7 @@ export interface operations {
                      * @enum {string}
                      */
                     mode?: "upsert" | "create_only";
-                    /** @description The version you read. Used only when `source_id` matches a live item: the update then applies only if the item is still at this version. Ignored otherwise. */
+                    /** @description The version you read. When `source_id` matches a live item, the update applies only if the item is still at this version. `0` says you read no item. Any other version where neither `source_id` nor `id` matches an item is refused as `item_not_found`, and nothing is created. */
                     version?: number;
                     tier?: components["schemas"]["Tier"] & unknown;
                     /** @description The latitude where the item was captured. */
@@ -11530,7 +11530,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: `source` is not your credential's own or one of your key's `sources` (`details.source` names it), or the source allow-list excludes it.
+             * @description - `forbidden`: `source` is not your credential's own, one of your key's `sources` or an import source no key or connector holds (`details.source` names it), or the source allow-list excludes it.
              *     - `type_not_permitted`: you don't have write on the item's type, or on the type `source_id` resolves to.
              *     - `edge_type_not_permitted`: you don't have write on an edge's type.
              */
@@ -11547,7 +11547,7 @@ export interface operations {
             };
             /**
              * @description - `edge_type_not_found`: an edge names an edge type that doesn't exist.
-             *     - `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read.
+             *     - `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read, or `version` is not `0` and no item matches `source_id` or `id`.
              *     - `blob_not_found`: `blob_ref` names bytes you didn't upload and can't read.
              */
             404: {
@@ -14850,17 +14850,19 @@ export interface operations {
                         tier?: components["schemas"]["Tier"];
                         /** @example 2026-10-03T09:30:00.000Z */
                         occurred_at?: string;
-                        /** @description The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`, or an `import:` source. */
+                        /** @description The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`, or an import source of the entry's type. */
                         source?: string;
                         /**
                          * @description The item's identifier at its source. With `source`, it is the natural key that matches an existing item.
                          * @example deal-1042
                          */
                         source_id?: string;
-                        /** @description The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item: the entry creates one where nothing matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. */
+                        /** @description The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item; it creates one only where neither key matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. With an `id` and a version other than `0`, an entry whose natural key matches another item is refused as `validation_error`. */
                         version?: number;
                         /** @description Tags to put on the item: at most 100, each up to 128 characters. */
                         tags?: string[];
+                        /** @description The tags you read on the item. If the item now holds a different set, the entry is refused as `version_conflict` and writes nothing; order and repeats don't count. An entry that matches no item holds no tags, so only an empty list lets it create one. Leave it out to write whatever tags the item holds. */
+                        read_tags?: string[];
                         /** @description Edge types to set, each mapped to the IDs of the items the item should now point to. An edge to an ID you still list stays as it is, with its properties. Types you don't name are untouched. A new edge made this way carries no properties, so an edge type that requires one refuses the write. */
                         edges?: {
                             [key: string]: string[];
@@ -39627,7 +39629,7 @@ export interface operations {
                 "application/json": {
                     /** @description A name for the key, to tell it apart from your other keys. */
                     label: string;
-                    /** @description The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired may have it as its own, and it can't change later. */
+                    /** @description The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired may have it as its own, and it can't change later. */
                     source: string;
                     /** @description Sources the key may also write under, besides its own `source`. Several keys may claim one source, so their writes share natural keys. You can grant your own `source` and your claims, or with `keys.manage` any source; the local command can grant any. */
                     sources?: string[];
