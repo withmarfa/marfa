@@ -85,9 +85,9 @@ impl<'a> Shown<'a> {
     }
 }
 
-/// Filters and totals treat values withheld from this reader as absent.
 const READABLE: &str = "readable_types";
 
+/// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
     /// Whether the reader may read every type, which shows it an id no item holds.
     every: bool,
