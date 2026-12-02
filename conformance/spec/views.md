@@ -1,6 +1,6 @@
 # Views
 
-A view is a saved list of items, held as a `system.view` item and shared by every app: its `query` says which items it lists, and its `sort` and `group` say in what order and how they group. How an app shows the items is the app's own, so a view holds no layout. A view is written only through `/views` and read through the item operations. `GET /views/{id}/items` answers the items a view lists.
+A view is a saved list of items, held as a `system.view` item and shared by every app: its `query` says which items it lists, and its `sort` and `group` say in what order and how they group. How an app shows the items is the app's own, so a view holds no layout. A view is written only through `/views` and read through the item operations. `GET /views/{id}/items` answers the items a view lists, and `GET /views/{id}/groups` their groups.
 
 ## Writing a view
 
@@ -304,7 +304,7 @@ Where a view has no sort, the server MUST list items that share an `occurred_at`
 
 Where a view holds a `group`, the server MUST answer `GET /views/{id}/items` with the items it lists for that view with no `group`, in the same order, on a page that holds no groups.
 
-**Reason:** the server stores a `group` for each client to apply to the items it reads. `device/view-group-value`, `device/view-group-tags`, `device/view-group-order`, `device/view-group-hidden`, `device/view-group-edge`, `device/view-group-presence`, `device/view-group-status`, `device/view-group-status-order`, `device/view-group-source`, `device/view-group-unknown`, `device/view-group-unknown-items`, `device/view-date-bucket` and `device/view-date-missing` state what its parts mean, and an app with no working copy gives them the same meaning.
+**Reason:** the server answers a view's groups at `GET /views/{id}/groups` (`views/groups`), so a page of items stays the same page whatever the view's `group`.
 
 **Tests:** `compliance/views-items.test.ts › lists the same flat page with a group that would hide and reorder items as without one`.
 
@@ -375,6 +375,136 @@ If no view the key can read has the ID, then the server MUST answer `GET /views/
 If a view is revoked, then the server MUST answer `GET /views/{id}/items` with `400 invalid_transition`.
 
 **Tests:** `compliance/views-items.test.ts › refuses a listing of a view whose parent was deleted`.
+
+## Reading a view's groups
+
+`GET /views/{id}/groups` answers each group of the items `GET /views/{id}/items` lists to the key, and how many items it holds, with the meanings a device gives a view's `group` from its working copy.
+
+### `views/groups`
+
+When a key sends `GET /views/{id}/groups` for a view it can read, the server MUST answer `200` with `groups`, a list that holds for each group a `key` and a `count` of the items in it.
+
+**Tests:** `compliance/views-groups.test.ts › answers each tag, source and property group with its count, in the shape the document declares`.
+
+### `views/groups-items`
+
+The server MUST count in a view's groups each item that `GET /views/{id}/items` lists to the same key, and no other item.
+
+**Reason:** a count beside a list that the list does not hold would tell a person about items they cannot open.
+
+**Tests:** `compliance/views-groups.test.ts › counts only the items the view lists to the key, leaving out the types it cannot read`, `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
+
+### `views/groups-meaning`
+
+The server MUST put each item in the groups that `device/view-group-value`, `device/view-group-tags`, `device/view-group-edge`, `device/view-group-presence`, `device/view-group-status`, `device/view-group-source`, `device/view-date-bucket` and `device/view-date-missing` state for the view's `group.by` and `group.bucket`.
+
+**Reason:** a view groups its items the same way in an app with a working copy and in an app without one.
+
+**Tests:** `compliance/views-groups.test.ts › answers each tag, source and property group with its count, in the shape the document declares`, `› puts each item in its status group by its type's own words, with no status last`, `› puts each item in a presence group by whether the field exists`, `› keeps a missing or invalid date in the null group`, `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
+
+### `views/groups-order`
+
+The server MUST answer a view's groups in the order that `device/view-group-order` and `device/view-group-status-order` state.
+
+**Tests:** `compliance/views-groups.test.ts › puts the groups group.order names first and leaves out the groups group.hidden names`, `› puts each item in its status group by its type's own words, with no status last`.
+
+### `views/groups-hidden`
+
+The server MUST leave out of a view's groups each group that `group.hidden` names, where `null` names the null group.
+
+**Tests:** `compliance/views-groups.test.ts › puts the groups group.order names first and leaves out the groups group.hidden names`.
+
+### `views/groups-ungrouped`
+
+Where a view lists at least one item to the key and holds no `group.by`, the server MUST answer one group, whose `key` is `null` and whose `count` is the number of items the view lists to the key.
+
+**Tests:** `compliance/views-groups.test.ts › answers one null group for a view with no group, and no group for a view that lists nothing`.
+
+### `views/groups-empty`
+
+If a view lists no item to the key, then the server MUST answer `groups` as an empty list.
+
+**Tests:** `compliance/views-groups.test.ts › answers one null group for a view with no group, and no group for a view that lists nothing`.
+
+### `views/groups-time-zone`
+
+When `GET /views/{id}/groups` names a `time_zone`, the server MUST bucket a date in that IANA time zone.
+
+**Tests:** `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
+
+### `views/groups-utc`
+
+If `GET /views/{id}/groups` names no `time_zone`, then the server MUST bucket a date in UTC.
+
+**Reason:** the server has no zone of the caller's own, and UTC answers the same groups to every caller.
+
+**Tests:** `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
+
+### `views/groups-time-zone-unknown`
+
+If `GET /views/{id}/groups` names a `time_zone` that is not the name of an IANA time zone, then the server MUST answer `400 validation_error` naming `time_zone`.
+
+**Tests:** `compliance/views-groups.test.ts › refuses a time zone that is not an IANA name, naming time_zone`.
+
+### `views/groups-edge-to`
+
+Where a view groups by `edge[<type>]` with no bucket, the server MUST count each edge of that type from a listed item under its `to_id`, whether or not the key can read the to item's type.
+
+**Reason:** the server names a to item's ID on every read of the edge (`edges/to-named`), and a working copy made with the key's credential holds the edge, so a device's groups count it too (`device/view-groups-parity`).
+
+**Tests:** `compliance/views-groups.test.ts › counts an edge group by the far end, an edge to an item the key cannot read under its ID, and no backref from one`, `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
+
+### `views/groups-backref-from`
+
+Where a view groups by `backref[<type>]`, the server MUST NOT count an edge whose from item the key cannot read or the source filter that applies to the key leaves out.
+
+**Reason:** `GET /items/{id}/backrefs` and `GET /edges` leave the edge out (`edges/read-source-filter`), so a copy made with the key's credential does not hold it.
+
+**Tests:** `compliance/views-groups.test.ts › counts an edge group by the far end, an edge to an item the key cannot read under its ID, and no backref from one`, `› leaves out a backref from an item the key's source filter leaves out`, `device/views-groups-live.test.ts › answers a view's groups as a copy does, for the owner and for a key that reads less`.
+
+### `views/groups-edge-read`
+
+If a view groups by `edge[<type>]` or `backref[<type>]` and the key cannot read edges of that type, then the server MUST answer `GET /views/{id}/groups` with `403 edge_type_not_permitted`.
+
+**Tests:** `compliance/views-groups.test.ts › refuses an edge group to a key that cannot read the edge type`.
+
+### `views/groups-items-bound`
+
+If a view lists more than 100,000 items to the key, then the server MUST answer `GET /views/{id}/groups` with `400 validation_error` naming `group`.
+
+**Reason:** the server counts every item a view lists on each request, so the bound keeps one request from holding up the others; a caller narrows the view's `query` to read its groups.
+
+**Tests:** `compliance/views-groups-bounds.test.ts › refuses the groups of a view that lists more than 100,000 items, and answers one that lists 100,000`.
+
+### `views/groups-count-bound`
+
+If a view's groups, once `group.hidden` leaves its groups out, number more than 1,000, then the server MUST answer `GET /views/{id}/groups` with `400 validation_error` naming `group.by`.
+
+**Reason:** an answer that dropped groups to stay small would leave out items with no sign that it had. A view with an item whose stored properties do not read is answered by `views/groups-properties-unreadable` first.
+
+**Tests:** `compliance/views-groups-bounds.test.ts › refuses more than 1,000 groups, naming group.by, and answers 1,000`.
+
+### `views/groups-properties-unreadable`
+
+If a view groups by `title`, `status_group` or `properties.<name>` and the stored properties of an item the view lists to the key do not read as a JSON object, then the server MUST answer `GET /views/{id}/groups` with `500 internal_error`.
+
+**Reason:** a count never moves an item into the null group because its properties were damaged, and a working copy refuses to group such an item too. The server decides this before it counts groups, so a damaged item gives `500 internal_error` whether or not the view's groups pass 1,000, and after the bound on the items a view lists, so `views/groups-items-bound` is answered first.
+
+**Tests:** `compliance/views-groups-stored.test.ts › answers 500 internal_error when a listed item's stored properties do not read and the view groups by a property, and counts it when the view groups by tags`, `compliance/views-groups-stored.test.ts › answers 500 internal_error for a damaged item whatever the count of groups, even when the view has more than 1,000 groups`.
+
+### `views/groups-not-found`
+
+If no view the key can read has the ID, then the server MUST answer `GET /views/{id}/groups` with `404 item_not_found`.
+
+**Tests:** `compliance/views-groups.test.ts › answers 404 for a view the key cannot read, an item that is not a view and an ID nothing holds`.
+
+### `views/groups-refused`
+
+If the server refuses `GET /views/{id}/items` with no `limit` or `cursor` for a view and a key with a status of `400` or `403`, then the server MUST answer `GET /views/{id}/groups` for the same view and key with the same status and code.
+
+**Reason:** a view's groups are read from the items it lists, so a key that cannot read that list cannot read its groups.
+
+**Tests:** `compliance/views-groups.test.ts › refuses the groups of a revoked view, a view beneath an item to a key that cannot read parent-of edges and a key that reads no type, as it refuses their items`, `compliance/views-groups-stored.test.ts › refuses the groups of a view whose stored sort it cannot list, as it refuses its items`.
 
 ## Who may read and write a view
 

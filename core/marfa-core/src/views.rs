@@ -12,8 +12,8 @@ use crate::store::Unreadable;
 use crate::{Core, CoreError, Result, search, store};
 use marfa_rules::catalog::{Catalog, STATUS_GROUPS};
 use marfa_rules::filter::parse;
-use marfa_rules::recurrence::{DAY, Zone, week_start};
-use marfa_rules::time::{self, civil_from_days, days_from_civil};
+use marfa_rules::group::{self, Bucket, EdgeField, Grouping, Tally};
+use marfa_rules::recurrence::Zone;
 
 pub const VIEW_TYPE: &str = "system.view";
 
@@ -171,43 +171,12 @@ impl Core {
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
             let scope = scope(conn, id, completeness)?;
             let group = scope.view.settings.get("group");
-            let by = named_setting(group, "by")?;
-            let bucket = named_setting(group, "bucket")?;
-            if let Some(field) = by
-                && !groups_by(field)
-            {
-                return Err(invalid(&format!("unsupported group.by {field:?}")));
-            }
-            if let Some(bucket) = bucket {
-                match bucket {
-                    "day" | "week" | "month" | "year" => {
-                        if !by.is_some_and(|field| {
-                            matches!(field, "created_at" | "updated_at" | "occurred_at")
-                                || field.starts_with("properties.")
-                        }) {
-                            return Err(invalid(&format!(
-                                "group.bucket {bucket:?} requires a date field in group.by"
-                            )));
-                        }
-                    }
-                    "presence" => {
-                        if !by.is_some_and(|field| {
-                            field == "tags"
-                                || field.starts_with("properties.")
-                                || edge_ref(field).is_some()
-                        }) {
-                            return Err(invalid(
-                                "group.bucket \"presence\" requires tags, a property or an edge type in group.by",
-                            ));
-                        }
-                    }
-                    other => return Err(invalid(&format!("unsupported group.bucket {other:?}"))),
-                }
-            }
+            let grouping = Grouping::read(group).map_err(|message| invalid(&message))?;
+            let by = grouping.by;
             let mut key_values = Vec::new();
             let (key_sql, join) = match by {
                 None => ("'null'".into(), String::new()),
-                Some(field) if bucket == Some("presence") => (
+                Some(field) if grouping.bucket == Some(Bucket::Presence) => (
                     presence_sql(conn, field, &scope.catalog, &mut key_values)?,
                     String::new(),
                 ),
@@ -219,10 +188,9 @@ impl Core {
                     "json_quote(view_tags.tag)".into(),
                     "LEFT JOIN tags view_tags ON view_tags.item_id = items.id".into(),
                 ),
-                Some(field) if edge_ref(field).is_some() => {
-                    let (backref, edge_type) = edge_ref(field).expect("matched edge field");
-                    require_whole(conn, field, edge_type)?;
-                    let (own, other) = if backref {
+                Some(field) if let Some(edge) = grouping.edge() => {
+                    require_whole(conn, field, edge.edge_type)?;
+                    let (own, other) = if edge.backref {
                         ("to_id", "from_id")
                     } else {
                         ("from_id", "to_id")
@@ -231,16 +199,13 @@ impl Core {
                         format!("json_quote(view_edges.{other})"),
                         format!(
                             "LEFT JOIN (SELECT DISTINCT from_id,to_id FROM edges WHERE edge_type = {}) view_edges ON view_edges.{own} = items.id",
-                            quoted(edge_type)
+                            quoted(edge.edge_type)
                         ),
                     )
                 }
                 Some(field) => (field_sql(field, &scope.catalog, true)?, String::new()),
             };
-            let reads_properties = by.is_some_and(|field| {
-                matches!(field, "title" | "status_group") || field.starts_with("properties.")
-            });
-            let readable = if reads_properties {
+            let readable = if grouping.reads_properties() {
                 "CASE WHEN json_valid(items.properties) THEN json_type(items.properties) = 'object' ELSE 0 END"
             } else {
                 "1"
@@ -249,9 +214,8 @@ impl Core {
                 "SELECT {key_sql}, {readable}, items.id FROM items {join} WHERE {}",
                 scope.clauses.join(" AND ")
             );
-            let zone = bucket
-                .filter(|bucket| *bucket != "presence")
-                .map(|_| named.clone().unwrap_or_else(device_zone));
+            let date_bucket = grouping.date_bucket();
+            let zone = date_bucket.map(|_| named.clone().unwrap_or_else(device_zone));
             let mut statement = conn.prepare(&sql)?;
             let params = key_values
                 .iter()
@@ -259,7 +223,7 @@ impl Core {
                 .map(store::sql_value)
                 .collect::<Vec<_>>();
             let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
-            let mut groups: HashMap<String, ViewGroup> = HashMap::new();
+            let mut tally = Tally::new(group);
             while let Some(row) = rows.next()? {
                 if !row.get::<_, bool>(1)? {
                     let item_id: String = row.get(2)?;
@@ -271,50 +235,18 @@ impl Core {
                 let mut key: Value = serde_json::from_str(&raw).map_err(|error| {
                     CoreError::Store(format!("cannot read view group: {error}"))
                 })?;
-                if let (Some(bucket), Some(zone)) = (bucket, zone.as_ref()) {
-                    key = date_bucket(&key, bucket, zone);
+                if let (Some(bucket), Some(zone)) = (date_bucket, zone.as_ref()) {
+                    key = group::date_key(&key, bucket, zone);
                 }
-                let entry = groups
-                    .entry(group_identity(&key))
-                    .or_insert_with(|| ViewGroup { key, count: 0 });
-                entry.count = entry
-                    .count
-                    .checked_add(1)
+                tally
+                    .add(key, 1)
                     .ok_or_else(|| invalid("view group count exceeds its range"))?;
             }
-            let hidden: std::collections::HashSet<String> = group
-                .and_then(|g| g.get("hidden"))
-                .and_then(Value::as_array)
+            let rows = tally
+                .arranged(group, by)
                 .into_iter()
-                .flatten()
-                .map(group_identity)
+                .map(|(key, count)| ViewGroup { key, count })
                 .collect();
-            let mut order = HashMap::new();
-            for (index, key) in group
-                .and_then(|g| g.get("order"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                order.entry(group_identity(key)).or_insert(index);
-            }
-            let mut rows: Vec<ViewGroup> = groups
-                .into_values()
-                .filter(|g| !hidden.contains(&group_identity(&g.key)))
-                .collect();
-            rows.sort_by(|a, b| {
-                let rank = |key: &Value| {
-                    order
-                        .get(&group_identity(key))
-                        .copied()
-                        .unwrap_or(usize::MAX)
-                };
-                rank(&a.key).cmp(&rank(&b.key)).then_with(|| match by {
-                    Some("status_group") => status_rank(&a.key).cmp(&status_rank(&b.key)),
-                    _ => compare_keys(&a.key, &b.key),
-                })
-            });
             Ok(Rows { rows, completeness })
         })
     }
@@ -375,31 +307,6 @@ fn scope(conn: &Connection, id: &str, completeness: Completeness) -> Result<Scop
     })
 }
 
-fn named_setting<'a>(group: Option<&'a Value>, name: &str) -> Result<Option<&'a str>> {
-    match group.and_then(|g| g.get(name)) {
-        None => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        Some(other) => Err(invalid(&format!("unsupported group.{name} {other}"))),
-    }
-}
-
-fn groups_by(field: &str) -> bool {
-    matches!(
-        field,
-        "tags"
-            | "title"
-            | "created_at"
-            | "updated_at"
-            | "occurred_at"
-            | "type"
-            | "state"
-            | "tier"
-            | "source"
-            | "status_group"
-    ) || edge_ref(field).is_some()
-        || (field.starts_with("properties.") && property_name(field).is_ok())
-}
-
 fn require_whole(conn: &Connection, field: &str, edge_type: &str) -> Result<()> {
     if store::whole_edge_types(conn)?
         .iter()
@@ -424,7 +331,7 @@ fn presence_sql(
     values: &mut Vec<Value>,
 ) -> Result<String> {
     let held = store::whole_edge_types(conn)?;
-    if let Some((_, edge_type)) = edge_ref(field)
+    if let Some(EdgeField { edge_type, .. }) = group::edge_field(field)
         && !held.iter().any(|whole| whole == edge_type)
     {
         return Err(not_held_whole(field, edge_type));
@@ -449,12 +356,6 @@ fn status_group_sql(catalog: &Catalog, values: &mut Vec<Value>) -> Result<String
     Ok(format!("CASE{cases} ELSE 'null' END"))
 }
 
-fn status_rank(key: &Value) -> usize {
-    key.as_str()
-        .and_then(|group| STATUS_GROUPS.iter().position(|named| *named == group))
-        .unwrap_or(STATUS_GROUPS.len())
-}
-
 fn view_error(error: CoreError) -> CoreError {
     match error {
         CoreError::Invalid(message) => invalid(&message.replace("folder", "view")),
@@ -466,21 +367,6 @@ fn invalid(message: &str) -> CoreError {
 }
 fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
-}
-
-fn property_name(field: &str) -> Result<&str> {
-    let name = field
-        .strip_prefix("properties.")
-        .ok_or_else(|| invalid("a property field starts with properties."))?;
-    let mut bytes = name.bytes();
-    if !bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return Err(invalid(&format!("invalid property field {field:?}")));
-    }
-    Ok(name)
 }
 
 fn property_sql(name: &str, json: bool) -> String {
@@ -505,7 +391,10 @@ fn property_sql(name: &str, json: bool) -> String {
 
 fn field_sql(field: &str, catalog: &Catalog, json: bool) -> Result<String> {
     if field.starts_with("properties.") {
-        return Ok(property_sql(property_name(field)?, json));
+        return Ok(property_sql(
+            group::property_name(field).map_err(|message| invalid(&message))?,
+            json,
+        ));
     }
     let column = match field {
         "created_at" | "updated_at" | "occurred_at" | "type" | "state" | "tier" | "source" => {
@@ -581,46 +470,6 @@ fn sort_sql(settings: &Map<String, Value>, catalog: &Catalog) -> Result<String> 
     Ok(format!("ORDER BY {}", order.join(", ")))
 }
 
-fn edge_ref(field: &str) -> Option<(bool, &str)> {
-    let (backref, rest) = if let Some(rest) = field.strip_prefix("edge[") {
-        (false, rest)
-    } else {
-        (true, field.strip_prefix("backref[")?)
-    };
-    let name = rest.strip_suffix(']')?;
-    (!name.is_empty() && !name.contains([']', '[']) && !name.chars().any(char::is_whitespace))
-        .then_some((backref, name))
-}
-
-fn group_identity(value: &Value) -> String {
-    match value {
-        Value::Number(number) if number.is_f64() => {
-            let number = number.as_f64().expect("floating-point number");
-            format!("number:{}", if number == 0.0 { 0.0 } else { number })
-        }
-        Value::Number(number) => format!("number:{number}"),
-        _ => value.to_string(),
-    }
-}
-
-fn compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
-    let rank = |v: &Value| match v {
-        Value::Bool(_) | Value::Number(_) => 0,
-        Value::String(_) => 1,
-        _ => 2,
-    };
-    let number = |v: &Value| {
-        v.as_f64()
-            .unwrap_or_else(|| if v == &Value::Bool(true) { 1.0 } else { 0.0 })
-    };
-    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
-        (Value::String(a), Value::String(b)) => a.cmp(b),
-        _ => number(a)
-            .total_cmp(&number(b))
-            .then_with(|| a.to_string().cmp(&b.to_string())),
-    })
-}
-
 fn device_zone() -> Zone {
     jiff::tz::reset_system_time_zone_cache();
     jiff::tz::TimeZone::try_system()
@@ -632,32 +481,6 @@ fn device_zone() -> Zone {
                 .and_then(|name| Zone::named(&name))
         })
         .unwrap_or(Zone::UTC)
-}
-
-fn day_of_text(text: &str, zone: &Zone) -> Option<i64> {
-    if text.len() == 10 {
-        return time::epoch_ms(text).map(|ms| ms.div_euclid(DAY * 1000));
-    }
-    time::epoch_ms(text).map(|ms| zone.day_of(ms))
-}
-
-fn date_bucket(value: &Value, bucket: &str, zone: &Zone) -> Value {
-    let Some(day) = value.as_str().and_then(|text| day_of_text(text, zone)) else {
-        return Value::Null;
-    };
-    let (year, month, day_of_month) = civil_from_days(match bucket {
-        "week" => week_start(day, 0),
-        "month" => {
-            let (year, month, _) = civil_from_days(day);
-            days_from_civil(year, month, 1)
-        }
-        "year" => days_from_civil(civil_from_days(day).0, 1, 1),
-        _ => day,
-    });
-    Value::String(format!(
-        "{}-{month:02}-{day_of_month:02}",
-        time::year_text(year)
-    ))
 }
 
 #[cfg(test)]

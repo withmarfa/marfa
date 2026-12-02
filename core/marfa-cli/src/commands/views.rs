@@ -39,6 +39,17 @@ pub enum ViewsCommand {
         #[command(flatten)]
         page: PageArgs,
     },
+    /// A view's groups on the server, each with the count of items the view
+    /// lists to the key, in the view's group order and without its hidden
+    /// groups.
+    Groups {
+        /// The view's `system.view` id.
+        id: String,
+        /// An IANA time zone for date buckets, such as `Europe/Paris`; UTC if
+        /// not given.
+        #[arg(long, value_name = "ZONE")]
+        time_zone: Option<String>,
+    },
 }
 
 /// A view's settings, from a JSON document and from flags laid over it.
@@ -166,6 +177,10 @@ pub fn items_request(id: &str, page: &PageArgs) -> Request {
         .query_opt("cursor", page.cursor.clone())
 }
 
+pub fn groups_request(id: &str, time_zone: Option<&str>) -> Request {
+    Request::get(&["views", id, "groups"]).query_opt("time_zone", time_zone.map(str::to_string))
+}
+
 pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     let request = match &command {
         ViewsCommand::Create(args) => create_request(args)?,
@@ -173,6 +188,7 @@ pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ViewsCommand::Delete { id, idempotency } => delete_request(id, idempotency),
         ViewsCommand::Items { id, page } => items_request(id, page),
         ViewsCommand::Get { id } => get_request(id),
+        ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref()),
     };
     let all = matches!(&command, ViewsCommand::Items { page, .. } if page.all);
     let answer = remote.pages(&request, all)?;

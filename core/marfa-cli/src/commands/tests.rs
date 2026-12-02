@@ -243,6 +243,13 @@ fn an_item_history_pages_by_limit_and_cursor() {
     let paged = items::versions_request("i", &page);
     assert_eq!(query(&paged, "limit").as_deref(), Some("2"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
+
+    let grouped = views::groups_request("v1", None);
+    assert_eq!(grouped.method, Method::Get);
+    assert_eq!(grouped.path(), "/views/v1/groups");
+    assert_eq!(query(&grouped, "time_zone"), None);
+    let zoned = views::groups_request("v1", Some("Europe/Paris"));
+    assert_eq!(query(&zoned, "time_zone").as_deref(), Some("Europe/Paris"));
 }
 
 #[test]

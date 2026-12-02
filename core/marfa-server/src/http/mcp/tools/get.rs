@@ -7,12 +7,19 @@ use std::collections::HashMap;
 use marfa_rules::schema::OWN_TABLE;
 use serde_json::{Map, Value, json};
 
+use marfa_rules::recurrence::Zone;
+
 use super::{Definition, item_id, parsed, text, texts};
 use crate::app::access::Caller;
 use crate::app::blobs::Hash;
 use crate::app::items::{self, Detail, Door, Many, file_fields};
+use crate::app::query::view_groups;
+use crate::app::refusal::Refusal;
 use crate::app::{App, tables, types};
-use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, json_length};
+use crate::http::items::check_item_id;
+use crate::http::mcp::results::{
+    ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length,
+};
 
 pub const NAME: &str = "marfa_get";
 
@@ -23,6 +30,7 @@ const FILE_LINK_TTL_SECONDS: u64 = 3600;
 
 const CUT_HINT: &str = "Some fields were cut. Read the rest with marfa_get, one ID, field and offset set to next_offset. A cut marked json is the field's value as JSON text.";
 const COLUMNS_HINT: &str = "Column lists were left out of the tables to fit. Read a table's columns with marfa_overview and the type.";
+const GROUPS_HINT: &str = "Some groups did not fit; left_out says how many. Read them all with `marfa views groups` or GET /views/{id}/groups.";
 const NOT_RETURNED_HINT: &str = "The items in not_returned did not fit. Read them with marfa_get a few at a time, without edges, or one field at a time.";
 
 pub fn definition() -> Definition {
@@ -44,6 +52,10 @@ pub fn definition() -> Definition {
                     "description": "With one ID, only this field as text, from offset, to read the rest of a cut field." },
                 "offset": { "type": "integer", "minimum": 0,
                     "description": "Where in field to start, in characters; 0 when left out." },
+                "groups": { "type": "boolean",
+                    "description": "With one saved view's ID, return only the view's groups, each with the count of items it lists to you, in the view's group order." },
+                "time_zone": { "type": "string", "minLength": 1,
+                    "description": "With groups, the IANA time zone date groups are read in, such as Europe/Paris; UTC when left out." },
             },
             "required": ["ids"],
             "additionalProperties": false,
@@ -96,6 +108,14 @@ pub fn definition() -> Definition {
                 "offset": { "type": "integer" },
                 "next_offset": { "type": ["integer", "null"] },
                 "total_chars": { "type": "integer" },
+                "groups": { "type": "array", "items": { "type": "object",
+                    "properties": {
+                        "key": {},
+                        "count": { "type": "integer" },
+                    },
+                    "required": ["key", "count"],
+                } },
+                "left_out": { "type": "integer" },
             },
         }),
         annotations: super::reads(),
@@ -320,6 +340,42 @@ fn compact(item: &Value, tags: Vec<String>) -> Value {
     Value::Object(out)
 }
 
+async fn groups_of(
+    app: &Arc<App>,
+    caller: &Caller,
+    ids: &[String],
+    zone: Option<String>,
+) -> Outcome {
+    let [id] = ids else {
+        return Err(Stop::invalid("Reading a view's groups takes one ID."));
+    };
+    check_item_id(id)?;
+    let zone = match zone {
+        None => Zone::UTC,
+        Some(name) => Zone::named(&name).ok_or_else(|| {
+            let message =
+                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris.");
+            Refusal::invalid_at("time_zone", &message).with_detail("field", "time_zone")
+        })?,
+    };
+    let answered = parsed(&view_groups(app, caller, id.clone(), zone).await?)?;
+    let groups = answered
+        .get("groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let whole = json!({ "id": id, "groups": groups });
+    if json_length(&whole) <= ANSWER_BUDGET_CHARS {
+        return Ok(whole);
+    }
+    let total = groups.len();
+    let frame = json_length(&json!({
+        "id": id, "groups": [], "left_out": total, "hint": GROUPS_HINT,
+    }));
+    let (kept, left_out) = fit_list(groups, (ANSWER_BUDGET_CHARS + 2).saturating_sub(frame));
+    Ok(json!({ "id": id, "groups": kept, "left_out": left_out, "hint": GROUPS_HINT }))
+}
+
 async fn field_part(
     app: &Arc<App>,
     caller: &Caller,
@@ -442,12 +498,32 @@ async fn list_tables(app: &Arc<App>, caller: &Caller, shown: &mut [Value]) -> Re
 }
 
 pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
+    let grouped = arguments.get("groups").and_then(Value::as_bool) == Some(true);
     let mut unique: Vec<String> = Vec::new();
     for id in texts(&arguments, "ids") {
-        item_id(&id)?;
+        if !grouped {
+            item_id(&id)?;
+        }
         if !unique.contains(&id) {
             unique.push(id);
         }
+    }
+    let zone = text(&arguments, "time_zone");
+    if grouped {
+        let on = |name: &str| arguments.get(name).and_then(Value::as_bool) == Some(true);
+        if on("edges")
+            || on("file_link")
+            || arguments.contains_key("field")
+            || arguments.contains_key("offset")
+        {
+            return Err(Stop::invalid(
+                "groups is sent without field or offset, and without edges or file_link set to true.",
+            ));
+        }
+        return groups_of(app, caller, &unique, zone).await;
+    }
+    if zone.is_some() {
+        return Err(Stop::invalid("time_zone is sent only with groups."));
     }
     let field = text(&arguments, "field");
     let offset = arguments

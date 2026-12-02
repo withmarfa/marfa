@@ -530,6 +530,19 @@ export class MarfaClient {
     );
   }
 
+  async listViewGroups(
+    id: string,
+    timeZone?: string,
+  ): Promise<ApiResponse<{ groups: { key: unknown; count: number }[] }>> {
+    const query =
+      timeZone === undefined
+        ? ""
+        : `?${new URLSearchParams({ time_zone: timeZone })}`;
+    return this.request<{ groups: { key: unknown; count: number }[] }>(
+      `/views/${id}/groups${query}`,
+    );
+  }
+
   async updateView(
     id: string,
     changes: Record<string, unknown> & { version: number },

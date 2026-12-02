@@ -17,6 +17,7 @@ pub mod error;
 pub mod filter;
 pub mod folder;
 pub mod grammar;
+pub mod group;
 pub mod integers;
 pub mod json_text;
 pub mod names;
