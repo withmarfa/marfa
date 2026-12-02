@@ -514,9 +514,9 @@ When a `put` sends `null` for a column, the server MUST hold the row without a v
 
 When the values a `put` would leave in the row it names are exactly those the row holds, the server MUST leave the row as it is, its `updated_at` included.
 
-**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing.
+**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing. A number is the same when it reads as the same value, so a `put` of `1` leaves a stored `1.0` as it is.
 
-**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`.
+**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`.
 
 ### `tables/rows-put-unchanged`
 
@@ -564,7 +564,9 @@ When a `patch` changes a row's values, the server MUST answer its outcome `patch
 
 When every column a `patch` names already holds the value it sends, or holds no value where it sends `null`, the server MUST leave the row as it is, its `updated_at` included.
 
-**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`.
+**Reason:** a number is the same when it reads as the same value, so a `patch` of `1` leaves a stored `1.0` as it is.
+
+**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`.
 
 ### `tables/rows-patch-unchanged`
 

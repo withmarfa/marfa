@@ -252,6 +252,44 @@ describe("writing rows", () => {
     expect((await client.getRow(item, "lines", id)).data).toEqual(before);
   });
 
+  it("leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged", async () => {
+    const item = await itemOf(await ledgerType());
+    const id = rowId();
+    // As text, because `JSON.stringify` writes 1.0 as 1.
+    const put = await client.rawRequest<unknown>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":[{"op":"put","id":"${id}","values":{"amount":1.0,"memo":"a"}}]}`,
+      },
+    );
+    expect(put.status, JSON.stringify(put.error)).toBe(200);
+    const before = (await client.getRow(item, "lines", id)).data;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const patched = await client.writeRows(item, "lines", {
+      operations: [{ op: "patch", id, values: { amount: 1 } }],
+    });
+    expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+    expect(patched.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(patched.data.batch).toBeNull();
+
+    const replaced = await client.writeRows(item, "lines", {
+      operations: [{ op: "put", id, values: { amount: 1, memo: "a" } }],
+    });
+    expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
+    expect(replaced.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(replaced.data.batch).toBeNull();
+    expect((await client.getRow(item, "lines", id)).data).toEqual(before);
+
+    // The witness: another number changes the row.
+    const changed = await client.writeRows(item, "lines", {
+      operations: [{ op: "patch", id, values: { amount: 2 } }],
+    });
+    expect(changed.data.results).toEqual([{ id, outcome: "patched" }]);
+  });
+
   it("refuses a patch of a row the table does not hold, and writes nothing of its batch", async () => {
     const item = await itemOf(await ledgerType());
     const res = await client.writeRows(item, "lines", {
