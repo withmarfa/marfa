@@ -38,6 +38,8 @@ pub struct Page {
     pub filter: Option<String>,
     pub sort: Option<String>,
     pub descending: bool,
+    /// The columns each row answers, named as the reader sent them.
+    pub columns: Option<Vec<String>>,
 }
 
 fn invalid(field: &str, message: impl Into<String>) -> Refusal {
@@ -52,22 +54,28 @@ struct Shown<'a> {
     tx: &'a Transaction<'a>,
     caller: &'a Caller,
     sight: Sight,
+    chosen: Option<Vec<String>>,
 }
 
 impl<'a> Shown<'a> {
-    fn of(read: &'a Reader<'_, '_>) -> Shown<'a> {
+    fn of(read: &'a Reader<'_, '_>, chosen: Option<Vec<String>>) -> Shown<'a> {
         Shown {
             tx: read.tx,
             caller: &read.caller,
             sight: Sight::of(&read.caller),
+            chosen,
         }
     }
 
     fn row(&mut self, held: Held) -> Result<Value> {
         let mut values = held.values;
-        let withheld = self.sight.withheld(self.tx, self.caller, &held.refs)?;
+        let mut withheld = self.sight.withheld(self.tx, self.caller, &held.refs)?;
         for column in &withheld {
             values.remove(column);
+        }
+        if let Some(chosen) = &self.chosen {
+            values.retain(|column, _| chosen.contains(column));
+            withheld.retain(|column| chosen.contains(column));
         }
         let mut row = json!({ "id": held.id, "values": values, "updated_at": held.updated_at });
         if !withheld.is_empty() {
@@ -222,6 +230,16 @@ pub(crate) fn row_counts(read: &Reader<'_, '_>, ids: &[String], name: &str) -> R
                 .map_or(0, |summary| summary.row_count))
         })
         .collect()
+}
+
+/// The columns a read names, each once, and a refusal naming `columns` for a list the table cannot answer.
+fn chosen(named: Option<&Vec<String>>, table: &Table) -> Result<Option<Vec<String>>> {
+    named
+        .map(|named| {
+            marfa_rules::rows::chosen_columns(named, |name| table.columns.contains_key(name))
+                .map_err(|message| invalid("columns", message))
+        })
+        .transpose()
 }
 
 fn expression(filter: &str, table: &Table) -> Result<Expression> {
@@ -665,6 +683,7 @@ fn answered_page(
     }
     let host = items::readable_host(read, item_id)?;
     let table = table_of(&read.catalog, &host, table)?;
+    let chosen = chosen(asked.columns.as_ref(), &table)?;
     let limit = limit_of(asked.limit)?;
     let filter = asked
         .filter
@@ -722,7 +741,7 @@ fn answered_page(
         Some((row, key)) => Value::String(issued(&read.cursors, &scope, &row.id, key)?),
         None => Value::Null,
     };
-    let mut shown = Shown::of(read);
+    let mut shown = Shown::of(read, chosen);
     let data = found
         .into_iter()
         .map(|(row, _)| shown.row(row))
@@ -780,13 +799,15 @@ pub async fn get(
     item_id: String,
     table: String,
     row_id: String,
+    columns: Option<Vec<String>>,
 ) -> Result<String> {
     reading(app, caller, move |read| {
         let host = items::readable_host(read, &item_id)?;
         let table = table_of(&read.catalog, &host, &table)?;
+        let chosen = chosen(columns.as_ref(), &table)?;
         let seq = store::table_seq(read.tx, host.seq, &table.name)?;
         let held = store::row(read.tx, seq, &row_id)?.ok_or_else(not_found_row)?;
-        printed(&Shown::of(read).row(held)?)
+        printed(&Shown::of(read, chosen).row(held)?)
     })
     .await
 }

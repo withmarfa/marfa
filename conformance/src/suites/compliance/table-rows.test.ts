@@ -655,6 +655,9 @@ describe("writing rows", () => {
       operation: 1,
       paths: ["operations.1.values"],
     });
+    expect(over.error?.error.message).toContain(
+      "Keep a long text in a file item and name that item in an item column of the row.",
+    );
 
     const many = (count: number): RowOperation[] =>
       Array.from({ length: count }, (_, n) => ({
@@ -718,6 +721,7 @@ describe("writing rows", () => {
       operation: 1,
       paths: ["operations.1.values"],
     });
+    expect(over.error?.error.message).toContain("file item");
     expect((await client.getRow(item, "notes", id)).data.values).toEqual({
       one: half,
       two: fits,

@@ -114,6 +114,8 @@ pub struct RowsAsked {
     pub filter: Option<String>,
     pub sort: Option<String>,
     pub direction: Option<String>,
+    /// The columns each row answers; every column when `None`.
+    pub columns: Option<Vec<String>>,
 }
 
 fn choices(conn: &Connection) -> Result<Vec<(String, String)>> {
@@ -1650,11 +1652,38 @@ fn opened(scope: &[u8; SCOPE_BYTES], cursor: &str) -> Result<(Value, String)> {
     Ok((key, id))
 }
 
-fn shown(id: String, body: &str, withheld: Option<String>, updated_at: String) -> Result<Value> {
-    let values: Value = serde_json::from_str(body)?;
+/// The columns a read names, each once, or a refusal naming `columns`.
+fn chosen(named: Option<&[String]>, columns: &Map<String, Value>) -> Result<Option<Vec<String>>> {
+    named
+        .map(|named| {
+            marfa_rules::rows::chosen_columns(named, |name| columns.contains_key(name))
+                .map_err(|message| refused("columns", message))
+        })
+        .transpose()
+}
+
+fn shown(
+    id: String,
+    body: &str,
+    withheld: Option<String>,
+    updated_at: String,
+    chosen: Option<&[String]>,
+) -> Result<Value> {
+    let mut values: Value = serde_json::from_str(body)?;
+    let mut withheld: Option<Vec<String>> = withheld
+        .map(|withheld| serde_json::from_str(&withheld))
+        .transpose()?;
+    if let Some(chosen) = chosen {
+        if let Value::Object(values) = &mut values {
+            values.retain(|column, _| chosen.contains(column));
+        }
+        if let Some(withheld) = &mut withheld {
+            withheld.retain(|column| chosen.contains(column));
+        }
+    }
     let mut row = json!({ "id": id, "values": values, "updated_at": updated_at });
-    if let Some(withheld) = withheld {
-        row["withheld"] = serde_json::from_str(&withheld)?;
+    if let Some(withheld) = withheld.filter(|withheld| !withheld.is_empty()) {
+        row["withheld"] = json!(withheld);
     }
     Ok(row)
 }
@@ -1667,6 +1696,7 @@ fn page_from_copy(
     asked: &RowsAsked,
 ) -> Result<Value> {
     let columns = columns(definition);
+    let chosen = chosen(asked.columns.as_deref(), &columns)?;
     let limit = match asked.limit {
         None => FIRST_PAGE,
         Some(limit) if (1..=MAX_PAGE).contains(&limit) => limit,
@@ -1754,7 +1784,10 @@ fn page_from_copy(
         })?
         .map(|row| {
             let (id, body, withheld, updated_at, key) = row?;
-            Ok((shown(id, &body, withheld, updated_at)?, key))
+            Ok((
+                shown(id, &body, withheld, updated_at, chosen.as_deref())?,
+                key,
+            ))
         })
         .collect::<Result<_>>()?;
     let more = found.len() as i64 > limit;
@@ -1877,12 +1910,14 @@ pub(crate) fn rows(core: &Core, item: &str, table: &str, asked: &RowsAsked) -> R
     }
     let mut params: Vec<(&str, &str)> = Vec::new();
     let limit = asked.limit.map(|limit| limit.to_string());
+    let columns = asked.columns.as_ref().map(|named| named.join(","));
     for (name, value) in [
         ("limit", limit.as_deref()),
         ("cursor", asked.cursor.as_deref()),
         ("filter", asked.filter.as_deref()),
         ("sort", asked.sort.as_deref()),
         ("direction", asked.direction.as_deref()),
+        ("columns", columns.as_deref()),
     ] {
         if let Some(value) = value {
             params.push((name, value));
@@ -1896,11 +1931,18 @@ pub(crate) fn rows(core: &Core, item: &str, table: &str, asked: &RowsAsked) -> R
     ))
 }
 
-pub(crate) fn row(core: &Core, item: &str, table: &str, row: &str) -> Result<Value> {
+pub(crate) fn row(
+    core: &Core,
+    item: &str,
+    table: &str,
+    row: &str,
+    columns: Option<&[String]>,
+) -> Result<Value> {
     core.lay_rows()?;
     {
         let conn = core.conn()?;
-        if local_table(&conn, item, table)?.is_some() {
+        if let Some(definition) = local_table(&conn, item, table)? {
+            let chosen = chosen(columns, &self::columns(&definition))?;
             let held: Option<(String, Option<String>, String)> = conn
                 .query_row(
                     "SELECT body, withheld, updated_at FROM table_rows
@@ -1911,7 +1953,7 @@ pub(crate) fn row(core: &Core, item: &str, table: &str, row: &str) -> Result<Val
                 .optional()?;
             return match held {
                 Some((body, withheld, updated_at)) => Ok(marked(
-                    shown(row.into(), &body, withheld, updated_at)?,
+                    shown(row.into(), &body, withheld, updated_at, chosen.as_deref())?,
                     true,
                 )),
                 None => Err(CoreError::NotFound {
@@ -1922,10 +1964,16 @@ pub(crate) fn row(core: &Core, item: &str, table: &str, row: &str) -> Result<Val
             };
         }
     }
+    let joined = columns.map(|named| named.join(","));
+    let params: Vec<(&str, &str)> = joined
+        .as_deref()
+        .map(|joined| ("columns", joined))
+        .into_iter()
+        .collect();
     let http = core.http()?;
     let confirm = crate::catch_up::confirm_each_attempt(core, http);
     Ok(marked(
-        http.table_row(item, table, row, Some(&confirm))?,
+        http.table_row(item, table, row, &params, Some(&confirm))?,
         false,
     ))
 }
@@ -2150,6 +2198,7 @@ mod tests {
             filter: None,
             sort: sort.map(str::to_string),
             direction: None,
+            columns: None,
         }
     }
 

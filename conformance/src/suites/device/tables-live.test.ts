@@ -1395,6 +1395,256 @@ describe("applying rows.changed", () => {
   });
 });
 
+describe("choosing the columns of a read on a device", () => {
+  let item: string;
+  let rows: string[];
+  let secret: string;
+  let reader: MarfaClient;
+  let held: CliDevice;
+  let unheld: CliDevice;
+
+  beforeAll(async () => {
+    const type = await tableType({ steps: NAMED });
+    item = await itemOf(type);
+    secret = await note("kept from the reader");
+    const open = await note("open to the reader");
+    rows = (
+      await write(
+        item,
+        Array.from({ length: 7 }, (_, at) => ({
+          op: "put",
+          values: {
+            count: at,
+            ...(at % 2 === 0 ? { ref: secret } : { ref: open }),
+          },
+        })),
+      )
+    ).map((result) => result.id);
+    const narrow = await keyFor({ [type]: "read", "core.note": "read" });
+    const hidden = await keyFor({ [type]: "read" });
+    reader = new MarfaClient({ baseUrl: server.apiUrl, apiKey: hidden.key });
+    held = await hydrated([type], "columns-held", hidden.key);
+    value(await held.holdTable(type, "steps"));
+    unheld = await hydrated([type], "columns-unheld", narrow.key);
+  });
+
+  async function walked(
+    device: CliDevice,
+    flags: string[],
+    query: Record<string, string>,
+  ): Promise<{ local: Page["data"]; remote: Page["data"] }> {
+    const local: Page["data"] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: Page & { held: boolean } = value(
+        await device.tableRead<Page>([
+          "list",
+          item,
+          "steps",
+          ...flags,
+          ...(cursor === null ? [] : ["--cursor", cursor]),
+        ]),
+      );
+      local.push(...page.data);
+      cursor = page.next_cursor;
+      pages += 1;
+    } while (cursor !== null && pages < 20);
+    const remote: Page["data"] = [];
+    let next: string | null = null;
+    do {
+      const page: Page = await serverPage(
+        item,
+        { ...query, ...(next === null ? {} : { cursor: next }) },
+        reader,
+      );
+      remote.push(...page.data);
+      next = page.next_cursor;
+    } while (next !== null);
+    return { local, remote };
+  }
+
+  it("answers only the columns named from the copy as the server does, a withheld column named in withheld only when it is named", async () => {
+    const asked: [string[], Record<string, string>][] = [
+      [["--columns", "count"], { columns: "count" }],
+      [["--columns", "ref"], { columns: "ref" }],
+      [["--columns", "ref,count,ref"], { columns: "ref,count,ref" }],
+      [
+        ["--columns", "count", "--sort", "values.ref", "--limit", "3"],
+        { columns: "count", sort: "values.ref", limit: "3" },
+      ],
+      [
+        [
+          "--columns",
+          "ref",
+          "--filter",
+          "values.count gt 2",
+          "--sort",
+          "values.count",
+          "--direction",
+          "desc",
+          "--limit",
+          "2",
+        ],
+        {
+          columns: "ref",
+          filter: "values.count gt 2",
+          sort: "values.count",
+          direction: "desc",
+          limit: "2",
+        },
+      ],
+    ];
+    for (const [flags, query] of asked) {
+      const { local, remote } = await walked(held, flags, query);
+      expect(local, JSON.stringify(query)).toEqual(remote);
+      expect(local.length, JSON.stringify(query)).toBeGreaterThan(0);
+    }
+    const onlyCount = await walked(held, ["--columns", "count"], {
+      columns: "count",
+    });
+    for (const row of onlyCount.local) {
+      expect(Object.keys(row.values)).toEqual(["count"]);
+      expect(row).not.toHaveProperty("withheld");
+    }
+    const onlyRef = await walked(held, ["--columns", "ref"], {
+      columns: "ref",
+    });
+    const closed = onlyRef.local.filter((row) => row.withheld !== undefined);
+    expect(closed.length).toBeGreaterThan(0);
+    for (const row of closed) {
+      expect(row.withheld).toEqual(["ref"]);
+      expect(row.values).toEqual({});
+    }
+    for (const row of rows) {
+      for (const columns of ["count", "ref", "ref,count"]) {
+        const local = value(
+          await held.tableRead<Page["data"][number]>([
+            "get",
+            item,
+            "steps",
+            row,
+            "--columns",
+            columns,
+          ]),
+        );
+        const remote = await reader.getRow(item, "steps", row, columns);
+        expect(remote.status, JSON.stringify(remote.error)).toBe(200);
+        expect(local, columns).toEqual({ ...remote.data, held: true });
+      }
+    }
+  });
+
+  it("continues a cursor from the copy whether or not the page that answered it or the read that continues it names columns", async () => {
+    const baseline = (await serverRows(item, reader)).map((row) => row.id);
+    for (const [first, then] of [
+      ["count", undefined],
+      [undefined, "ref"],
+      ["ref", "count"],
+    ]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        const columns = page === 0 ? first : then;
+        const read: Page & { held: boolean } = value(
+          await held.tableRead<Page>([
+            "list",
+            item,
+            "steps",
+            "--limit",
+            "3",
+            ...(columns === undefined ? [] : ["--columns", columns]),
+            ...(cursor === null ? [] : ["--cursor", cursor]),
+          ]),
+        );
+        expect(read.held).toBe(true);
+        seen.push(...read.data.map((row) => row.id));
+        cursor = read.next_cursor;
+        if (cursor === null) break;
+      }
+      expect(seen, `${String(first)} then ${String(then)}`).toEqual(baseline);
+    }
+  });
+
+  it("refuses from the copy a columns list the server refuses, naming columns", async () => {
+    const lists = ["nothing", "count,", ",count", "count,,ref", "", "id"];
+    for (const columns of lists) {
+      const remote = await reader.rawRequest(
+        `/items/${item}/tables/steps/rows?${new URLSearchParams({ columns }).toString()}`,
+      );
+      expect(remote.status, `the server refuses ${columns}`).toBe(400);
+      for (const args of [
+        ["list", item, "steps", "--columns", columns],
+        ["get", item, "steps", rows[0]!, "--columns", columns],
+      ]) {
+        const local = await held.tableRead(args);
+        expect(local.ok, JSON.stringify(args)).toBe(false);
+        if (!local.ok) {
+          expect(local.refusal.code, local.refusal.raw).toBe("validation");
+          expect(local.refusal.raw).toContain("validation_error");
+          expect(local.refusal.raw).toContain("columns");
+        }
+      }
+    }
+    const long = Array(65).fill("count").join(",");
+    expect(
+      (await held.tableRead(["list", item, "steps", "--columns", long])).ok,
+    ).toBe(false);
+    expect(
+      (
+        await held.tableRead([
+          "list",
+          item,
+          "steps",
+          "--columns",
+          Array(64).fill("count").join(","),
+        ])
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("asks the server for the columns when the copy does not hold the table", async () => {
+    const page = value(
+      await unheld.tableRead<Page>([
+        "list",
+        item,
+        "steps",
+        "--columns",
+        "ref",
+        "--limit",
+        "7",
+      ]),
+    );
+    expect(page.held).toBe(false);
+    const expected = await serverPage(item, { columns: "ref", limit: "7" });
+    expect(page.data).toEqual(expected.data);
+    for (const row of page.data)
+      expect(Object.keys(row.values)).toEqual(["ref"]);
+    const one = value(
+      await unheld.tableRead<Page["data"][number]>([
+        "get",
+        item,
+        "steps",
+        rows[0]!,
+        "--columns",
+        "count",
+      ]),
+    );
+    expect(one.held).toBe(false);
+    expect(one.values).toEqual({ count: 0 });
+    const refused = await unheld.tableRead([
+      "get",
+      item,
+      "steps",
+      rows[0]!,
+      "--columns",
+      "nothing",
+    ]);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.refusal.raw).toContain("columns");
+  });
+});
+
 describe("reading a table on a device", () => {
   let item: string;
   let device: CliDevice;

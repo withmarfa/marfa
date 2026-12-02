@@ -108,6 +108,9 @@ pub struct RowsAsked {
     pub sort: Option<String>,
     #[uniffi(default = None)]
     pub direction: Option<SortDirection>,
+    /// The columns each row answers: its `values` and `withheld` hold only these.
+    #[uniffi(default = None)]
+    pub columns: Option<Vec<String>>,
 }
 
 impl From<RowsAsked> for marfa_core::RowsAsked {
@@ -124,6 +127,7 @@ impl From<RowsAsked> for marfa_core::RowsAsked {
                 }
                 .to_string()
             }),
+            columns: asked.columns,
         }
     }
 }
@@ -231,13 +235,20 @@ guarded! {
             answer(self.inner.table_rows(&item_id, &table, &asked)?)
         }
 
+        /// One row, from the copy where it holds the table whole; `columns`
+        /// names the only columns its `values` and `withheld` hold.
+        #[uniffi::method(default(columns = None))]
         pub fn table_row(
             &self,
             item_id: String,
             table: String,
             row: String,
+            columns: Option<Vec<String>>,
         ) -> Result<JsonObject, MarfaError> {
-            answer(self.inner.table_row(&item_id, &table, &row)?)
+            answer(
+                self.inner
+                    .table_row(&item_id, &table, &row, columns.as_deref())?,
+            )
         }
 
         #[uniffi::method(default(filter = None))]
@@ -541,13 +552,14 @@ mod tests {
                     filter: None,
                     sort: None,
                     direction: Some(crate::SortDirection::Descending),
+                    columns: None,
                 }),
             )
             .unwrap();
         assert_eq!(held(&page), json!(true));
         assert_eq!(ids(&page), vec![HELD_ROW.to_string()]);
         let row = core
-            .table_row(ITEM.into(), "steps".into(), HELD_ROW.into())
+            .table_row(ITEM.into(), "steps".into(), HELD_ROW.into(), None)
             .unwrap();
         assert_eq!(held(&row), json!(true));
         let totals = core

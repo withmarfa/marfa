@@ -164,6 +164,40 @@ fn inexact(index: usize, error: RuleError) -> Refused {
     }
 }
 
+/// The most entries a `columns` list holds: the most columns a table declares.
+pub const MAX_CHOSEN_COLUMNS: usize = crate::schema::MAX_COLUMNS_PER_TABLE;
+
+/// The columns a read names, each once in the order first named, or the sentence that says what is wrong with the list.
+pub fn chosen_columns(
+    named: &[String],
+    declared: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    if named.is_empty() {
+        return Err("columns names at least one column.".into());
+    }
+    if named.len() > MAX_CHOSEN_COLUMNS {
+        return Err(format!(
+            "columns holds at most {MAX_CHOSEN_COLUMNS} entries; this holds {}.",
+            named.len()
+        ));
+    }
+    let mut chosen: Vec<String> = Vec::new();
+    for name in named {
+        if name.is_empty() {
+            return Err("columns holds an empty entry.".into());
+        }
+        if !declared(name) {
+            return Err(format!(
+                "columns names \"{name}\", which the table does not declare."
+            ));
+        }
+        if !chosen.contains(name) {
+            chosen.push(name.clone());
+        }
+    }
+    Ok(chosen)
+}
+
 /// A row's size: its values written as compact JSON.
 pub fn printed_len(values: &Map<String, Value>) -> usize {
     serde_json::to_string(values).map_or(0, |text| text.len())
@@ -176,7 +210,7 @@ pub fn refuse_wide(index: usize, values: &Map<String, Value>) -> Result<(), Refu
             index,
             "values",
             format!(
-                "A row holds at most {MAX_ROW_BYTES} bytes of values as JSON; this operation leaves {bytes}."
+                "A row holds at most {MAX_ROW_BYTES} bytes of values as JSON; this operation leaves {bytes}. Keep a long text in a file item and name that item in an item column of the row."
             ),
         ));
     }
@@ -241,6 +275,29 @@ mod tests {
         let refused = refuse_wide(3, &values).unwrap_err();
         assert_eq!(refused.path, "operations.3.values");
         assert!(refused.message.contains("leaves 65537"), "{refused:?}");
+        assert!(
+            refused.message.contains("file item") && refused.message.contains("item column"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_list_of_columns_is_taken_once_each_and_refused_when_empty_unknown_or_long() {
+        let named = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let declared = |name: &str| matches!(name, "a" | "b");
+        assert_eq!(
+            chosen_columns(&named(&["b", "a", "b"]), declared).unwrap(),
+            vec!["b", "a"]
+        );
+        for refused in [
+            named(&[]),
+            named(&["a", "", "b"]),
+            named(&["a", "c"]),
+            vec!["a".to_string(); MAX_CHOSEN_COLUMNS + 1],
+        ] {
+            assert!(chosen_columns(&refused, declared).is_err(), "{refused:?}");
+        }
+        assert!(chosen_columns(&vec!["a".to_string(); MAX_CHOSEN_COLUMNS], declared).is_ok());
     }
 
     #[test]

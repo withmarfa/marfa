@@ -30818,6 +30818,16 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way."
+            },
+            "required": false,
+            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way.",
+            "name": "columns",
+            "in": "query"
+          },
+          {
             "name": "X-Marfa-Reach",
             "in": "header",
             "required": false,
@@ -30866,7 +30876,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter` or `sort` names a column the table doesn't declare, or `cursor` came from another listing.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty, holds an empty entry or holds more than 64 entries, or `cursor` came from another listing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31133,6 +31143,16 @@
             "description": "The ID of the row.",
             "name": "row",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back."
+            },
+            "required": false,
+            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back.",
+            "name": "columns",
+            "in": "query"
           }
         ],
         "responses": {
@@ -31163,7 +31183,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: a query parameter is unknown or out of range, or `columns` is empty, holds an empty entry, holds more than 64 entries or names a column the table doesn't declare.",
             "content": {
               "application/json": {
                 "schema": {

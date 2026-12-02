@@ -2198,6 +2198,7 @@ marfa rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -2215,6 +2216,10 @@ marfa rows get [OPTIONS] <ID> <TABLE> <ROW>
 | `<ID>` | The item id. |
 | `<TABLE>` | The table name. |
 | `<ROW>` | The row id. |
+
+| Option | Description |
+| --- | --- |
+| `--columns <COLUMNS>` | Only these columns, as a comma-separated list such as `amount,memo`. The row's `id` and `updated_at` always come back. |
 
 ### marfa rows write
 
@@ -4313,6 +4318,7 @@ marfa device rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -4368,6 +4374,10 @@ marfa device rows get [OPTIONS] <ID> <TABLE> <ROW>
 | `<ID>` | The item id. |
 | `<TABLE>` | The table name. |
 | `<ROW>` | The row id. |
+
+| Option | Description |
+| --- | --- |
+| `--columns <COLUMNS>` | Only these columns, as `marfa rows get` takes them. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
