@@ -71,7 +71,7 @@ function systemTools(): string {
       "jq",
       "gzip",
     ]) {
-      let found = "";
+      let found: string;
       try {
         found = execFileSync("sh", ["-c", `command -v ${name}`], {
           encoding: "utf8",
@@ -410,12 +410,12 @@ describe("it checks who made the release before it installs anything", () => {
   const SIGNER =
     "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v0.0.23";
 
-  type Stand = {
+  interface Stand {
     /** An older gh has no `attestation` command; an older cosign cannot read GitHub's bundles. */
     old?: boolean;
     /** gh answers `gh auth token` with an error when it is not signed in. */
     signedIn?: boolean;
-  };
+  }
 
   /** A program that logs its arguments and exits as asked. */
   function standIn(
@@ -427,7 +427,7 @@ describe("it checks who made the release before it installs anything", () => {
   ) {
     const body =
       name === "gh"
-        ? `if [ "$1" = auth ]; then exit ${options.signedIn === false ? 1 : 0}; fi
+        ? `if [ "$1" = auth ]; then exit ${options.signedIn === false ? "1" : "0"}; fi
 case "$*" in *--help*) ${
             options.old
               ? 'echo "unknown command attestation" >&2; exit 1'
@@ -441,7 +441,7 @@ case "$*" in *--help*) ${
 case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac\n`;
     writeFileSync(
       join(path, name),
-      `#!/bin/sh\n${body}echo "$*" >> "${log}"\nexit ${exit}\n`,
+      `#!/bin/sh\n${body}echo "$*" >> "${log}"\nexit ${String(exit)}\n`,
     );
     chmodSync(join(path, name), 0o755);
   }
@@ -459,7 +459,7 @@ case "$*" in
     echo "$*" >> "${log}.curl"
     while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
     printf '{"attestations":[{"bundle":{"mediaType":"bundle"}}]}' > "$out"
-    printf '%s' ${status}
+    printf '%s' ${String(status)}
     exit 0 ;;
 esac
 exec "${real}" "$@"
@@ -469,7 +469,7 @@ exec "${real}" "$@"
   }
 
   function withTools(
-    names: Array<"gh" | "cosign">,
+    names: ("gh" | "cosign")[],
     exit: number,
     options: Stand & { api?: number } = {},
   ) {
