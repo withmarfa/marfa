@@ -67,6 +67,8 @@ pub enum Fault {
     Status(u16, &'static str),
     /// The request is not handled, and the answer asks to wait this many seconds.
     Wait(u16, u64),
+    /// The request is not handled, because an earlier send with its key is still running, and the answer asks to wait this many seconds.
+    InFlight(u64),
     /// Someone else changes the server just before this request is handled.
     Meddle(fn(&mut Server)),
     /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
@@ -169,6 +171,13 @@ impl Server {
                 return Answer::Reply {
                     status,
                     body: json!({ "error": { "code": "rate_limited", "message": "Wait." } }),
+                    retry_after: Some(seconds),
+                };
+            }
+            Some(Fault::InFlight(seconds)) => {
+                return Answer::Reply {
+                    status: 409,
+                    body: json!({ "error": { "code": "idempotency_key_in_flight", "message": "In flight." } }),
                     retry_after: Some(seconds),
                 };
             }
@@ -320,7 +329,11 @@ impl Server {
                 1,
             ),
         );
-        Answer::reply(201, json!({ "item": item_json(&self.items[&id]) }))
+        let made = &self.items[&id];
+        Answer::reply(
+            201,
+            json!({ "item": item_json(made), "metadata": metadata_json(made) }),
+        )
     }
 
     /// The item an entry's natural key resolves.
@@ -538,9 +551,17 @@ impl Server {
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
         let end = (from + self.page).min(all.len());
+        let with_metadata =
+            query(request, "include").is_some_and(|include| include.contains("metadata"));
         let data: Vec<Value> = all[from..end]
             .iter()
-            .map(|item| json!({ "item": item_json(item), "metadata": metadata_json(item) }))
+            .map(|item| {
+                if with_metadata {
+                    json!({ "item": item_json(item), "metadata": metadata_json(item) })
+                } else {
+                    item_json(item)
+                }
+            })
             .collect();
         Answer::reply(
             200,

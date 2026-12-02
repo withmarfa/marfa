@@ -424,6 +424,10 @@ enum Verdict {
     Again(u64),
     /// Nothing was done, and Marfa asked for a wait longer than the import's most.
     Later(u64),
+    /// An earlier send with the same key is still running, so it may yet be saved; send it again after this many seconds.
+    InFlight(u64),
+    /// As `InFlight`, with a wait longer than the import's most.
+    InFlightLater(u64),
     /// It may or may not have been done.
     Unknown,
     Refused {
@@ -453,10 +457,14 @@ fn verdict(answer: Answer, tries: u8) -> Verdict {
         Some(asked) if asked > MAX_WAIT_SECS => Verdict::Later(asked),
         _ => Verdict::Again(wait),
     };
+    let in_flight = || match retry_after {
+        Some(asked) if asked > MAX_WAIT_SECS => Verdict::InFlightLater(asked),
+        _ => Verdict::InFlight(wait),
+    };
     match status {
         200 | 201 => Verdict::Ok(body),
         408 | 429 | 503 => again(),
-        409 if code == "idempotency_key_in_flight" => again(),
+        409 if code == "idempotency_key_in_flight" => in_flight(),
         500..=599 => Verdict::Unknown,
         _ => Verdict::Refused {
             status,
@@ -635,7 +643,11 @@ impl Machine {
             Verdict::Later(asked) => {
                 self.stop(format!("{} The table was not made.", too_long(asked)))
             }
-            Verdict::Again(wait) if tries < MAX_TRIES => {
+            Verdict::InFlightLater(asked) => self.stop(format!(
+                "{} The table with id {id} may or may not exist.",
+                too_long(asked)
+            )),
+            Verdict::Again(wait) | Verdict::InFlight(wait) if tries < MAX_TRIES => {
                 self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1 };
                 Step::Send(self.make_request(&id, &key, wait))
             }
@@ -1043,6 +1055,14 @@ impl Machine {
             Verdict::Again(_) => {
                 self.stop("Marfa kept asking the import to wait, so it stopped. Nothing in the last batch was written.".into())
             }
+            Verdict::InFlight(wait) if tries < MAX_TRIES => {
+                let mut request = self.batch_request(&batch);
+                request.delay_secs = wait;
+                self.pending = Pending::Write { batch, tries: tries + 1 };
+                Step::Send(request)
+            }
+            // An earlier send with the key may still be saved, so what the table holds says what was.
+            Verdict::InFlight(_) | Verdict::InFlightLater(_) => self.begin_settle(batch),
             Verdict::Later(asked) => self.stop(format!(
                 "{} Nothing in the last batch was written.",
                 too_long(asked)

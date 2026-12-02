@@ -1396,3 +1396,87 @@ fn a_wait_past_five_minutes_when_the_table_is_made_says_it_was_not_made() {
     assert!(report.table.is_none());
     assert!(server.items.is_empty());
 }
+
+fn in_flight_every_time(server: &mut Server, from: usize, seconds: u64) {
+    for request in from..from + 5 {
+        server.faults.insert(request, Fault::InFlight(seconds));
+    }
+}
+
+#[test]
+fn a_key_still_in_flight_after_every_try_is_settled_by_a_read_that_finds_it_written() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    in_flight_every_time(&mut server, 2, 1);
+    server.faults.insert(
+        7,
+        Fault::Meddle(|server| {
+            server.rows.get_mut(&rows_key()).unwrap()[0]
+                .values
+                .insert("price".into(), json!(5));
+        }),
+    );
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(server.requests[6].method, Method::Get, "a read follows");
+    assert_eq!((report.updated, report.not_attempted), (1, 0), "{report:?}");
+    assert!(
+        report.unsettled.is_empty() && report.failed.is_empty(),
+        "{report:?}"
+    );
+    assert!(report.complete(), "{report:?}");
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_key_still_in_flight_after_every_try_whose_read_fails_is_unsettled_not_unwritten() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    in_flight_every_time(&mut server, 2, 1);
+    for request in 7..12 {
+        server
+            .faults
+            .insert(request, Fault::Status(500, "unavailable"));
+    }
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+    assert_eq!((report.updated, report.not_attempted), (0, 0), "{report:?}");
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        !stopped.contains("Nothing in the last batch was written"),
+        "{stopped}"
+    );
+    assert!(!report.complete());
+    accounted(&report, 1);
+}
+
+#[test]
+fn a_wait_past_five_minutes_for_a_key_in_flight_is_settled_by_a_read_not_called_unwritten() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::InFlight(600));
+    for request in 3..8 {
+        server
+            .faults
+            .insert(request, Fault::Status(500, "unavailable"));
+    }
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.unsettled.len(), 1, "{report:?}");
+    let stopped = report.stopped.as_deref().unwrap_or_default();
+    assert!(
+        !stopped.contains("Nothing in the last batch was written"),
+        "{stopped}"
+    );
+    accounted(&report, 1);
+}
