@@ -306,7 +306,9 @@ pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
         )
         .optional()?
         .ok_or_else(|| {
-            CoreError::Store(format!("no queued write {id} to note an in-flight answer on"))
+            CoreError::Store(format!(
+                "no queued write {id} to note an in-flight answer on"
+            ))
         })?;
     Ok(now - since >= marfa_rules::idempotency::CLAIM_MILLIS)
 }

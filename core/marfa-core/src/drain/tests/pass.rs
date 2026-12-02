@@ -605,7 +605,11 @@ fn a_key_in_flight_counts_only_once_it_has_stayed_so_past_the_servers_claim() {
             "drain {drain} counted an answer the server's claim could still stand behind"
         );
     }
-    assert_eq!(server.seen("/items/a").len(), 5, "the write was not sent each drain");
+    assert_eq!(
+        server.seen("/items/a").len(),
+        5,
+        "the write was not sent each drain"
+    );
 
     core.conn()
         .unwrap()
