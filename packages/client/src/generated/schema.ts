@@ -18175,6 +18175,8 @@ export interface operations {
                 sort?: string;
                 /** @description The order of the sort: `asc` or `desc`. */
                 direction?: "asc" | "desc";
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. Each row's `values` and `withheld` then hold only these columns. `filter` and `sort` may name any column, and a cursor works either way. */
+                columns?: string;
             };
             header?: {
                 /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
@@ -18219,7 +18221,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range, `filter` or `sort` names a column the table doesn't declare, or `cursor` came from another listing.
+             *     - `validation_error`: a query parameter is unknown or out of range, `filter`, `sort` or `columns` names a column the table doesn't declare, `columns` is empty or holds more than 64 entries, or `cursor` came from another listing.
              */
             400: {
                 headers: {
@@ -18613,7 +18615,10 @@ export interface operations {
     };
     getTableRow: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back. */
+                columns?: string;
+            };
             header?: never;
             path: {
                 /** @description The ID of the item. */
@@ -18650,7 +18655,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: a query parameter is unknown or out of range.
+             *     - `validation_error`: a query parameter is unknown or out of range, or `columns` is empty or names a column the table doesn't declare.
              */
             400: {
                 headers: {
