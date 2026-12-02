@@ -258,6 +258,7 @@ impl Core {
         stop: &AtomicBool,
     ) -> Result<Option<String>> {
         let deadline = std::time::Instant::now() + within;
+        let late_at = crate::clock::now() + within;
         let _ends_by = http::EndsBy::hold(Some(deadline));
         let target = match catch_up::last_carried(self, self.http()?, deadline, stop) {
             Ok(target) => target,
@@ -281,12 +282,13 @@ impl Core {
         };
         while !self.applied_through(target)? {
             catch_up::refuse_if_stopped(stop)?;
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = late_at.saturating_duration_since(crate::clock::now());
             if left.is_zero() {
                 return Ok(Some(late()));
             }
             if streaming_of(&self.streaming).holder.is_some() {
-                std::thread::sleep(left.min(Duration::from_millis(20)));
+                let nap = left.min(Duration::from_millis(20));
+                crate::clock::wait(stop, nap, nap);
                 continue;
             }
             match self.catch_up_by(deadline, stop) {
