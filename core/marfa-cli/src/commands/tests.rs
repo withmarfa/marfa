@@ -637,6 +637,7 @@ fn tables_and_rows_are_reached_at_their_doors() {
         filter: Some("values.amount gt 3".into()),
         sort: Some("values.amount".into()),
         direction: Some(crate::values::SortDirection::Desc),
+        columns: Some("amount,memo".into()),
         page: PageArgs {
             all: false,
             limit: Some(5),
@@ -646,6 +647,7 @@ fn tables_and_rows_are_reached_at_their_doors() {
     assert_eq!(list.method, Method::Get);
     assert_eq!(list.path(), "/items/i/tables/lines/rows");
     for (key, value) in [
+        ("columns", "amount,memo"),
         ("filter", "values.amount gt 3"),
         ("sort", "values.amount"),
         ("direction", "desc"),
@@ -660,9 +662,13 @@ fn tables_and_rows_are_reached_at_their_doors() {
         ..Default::default()
     });
     assert_eq!(query(&bare, "filter"), None);
+    assert_eq!(query(&bare, "columns"), None);
+    let row = rows::get_request("i", "lines", "r", Some("memo"));
+    assert_eq!(row.path(), "/items/i/tables/lines/rows/r");
+    assert_eq!(query(&row, "columns").as_deref(), Some("memo"));
     assert_eq!(
-        rows::get_request("i", "lines", "r").path(),
-        "/items/i/tables/lines/rows/r"
+        query(&rows::get_request("i", "lines", "r", None), "columns"),
+        None
     );
     let totals = rows::totals_request("i", "lines", Some("values.kind eq \"food\""));
     assert_eq!(totals.path(), "/items/i/tables/lines/totals");
@@ -741,7 +747,7 @@ fn every_row_write_takes_an_idempotency_key() {
             | rows::RowsCommand::Undo { idempotency, .. } => idempotency,
             _ => panic!("a read takes no key"),
         };
-        let sent = idempotency.apply(rows::get_request("i", "t", "r"));
+        let sent = idempotency.apply(rows::get_request("i", "t", "r", None));
         sent.headers
             .iter()
             .find(|(name, _)| name == "Idempotency-Key")
