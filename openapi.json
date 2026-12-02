@@ -1771,6 +1771,26 @@
                 "minimum": 0,
                 "description": "How many parts a check found altered or, in a backup folder, unreadable, and not since stored again or found whole, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.",
                 "example": 0
+              },
+              "archived_files": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "How many file copies the last check found the object store keeping archived, which no read answers until they are restored, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.",
+                "example": 0
+              },
+              "archived_backups": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "The name of each backup whose manifest the last clean-up of parts found archived, or `null` when unknown. No part is deleted while one is listed. Present only for a caller that holds `instance.read`, and only when a destination is set.",
+                "example": []
               }
             },
             "required": [
@@ -1909,7 +1929,9 @@
             "copies_waiting": 0,
             "last_backup_files_waiting": 0,
             "store_error": null,
-            "damaged_parts": 0
+            "damaged_parts": 0,
+            "archived_files": 0,
+            "archived_backups": []
           }
         }
       },
@@ -11922,6 +11944,13 @@
                       "type": "string"
                     },
                     "description": "The hash of each file the backup names that neither the backup folder nor this instance holds whole."
+                  },
+                  "archived_blobs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Of those files, the hash of each that the object store keeps archived, which must be restored there before a restore can read it. Present only when there is one."
                   }
                 },
                 "required": [
@@ -83907,7 +83936,7 @@
             }
           },
           "409": {
-            "description": "- `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent or altered.\n- `conflict`: the archive redefines a type registered here differently, carries a core edge type, or reuses a snapshot ID.\n- `link_taken`: the archive's type names a `link_field` two items share.\n- `no_backup_destination`: there is nowhere to put backups.",
+            "description": "- `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.\n- `conflict`: the archive redefines a type registered here, carries a core edge type, or reuses a snapshot ID.\n- `link_taken`: the archive's type names a `link_field` two items share.\n- `no_backup_destination`: there is nowhere to put backups.",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,6 +1,6 @@
 //! Whether an object store gives an object's bytes at once. `object_store` passes on neither the
-//! storage class a listing names nor the archive tier a `HEAD` does, so both are read from the
-//! answers to its own requests.
+//! storage class a listing names nor the class or archive tier a `HEAD` does, so they are read
+//! from the answers to its own requests.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ pub enum Class {
     /// so: a read of an object it keeps archived still answers that it is.
     #[default]
     AtOnce,
-    /// No read answers until the object is restored; a restored copy goes again.
+    /// No read answers until the object is restored; a restored copy goes again, so a part in it is stored again.
     Archived,
     /// Intelligent-Tiering, which lists one class whatever the tier: only a `HEAD` says whether
     /// the object is in an archive tier.
@@ -82,11 +82,19 @@ impl Classes {
     }
 }
 
-/// Marks the answer to a `HEAD` of an object in an archive tier.
+/// Marks the answer to a `HEAD` of an object that gives no bytes until it is restored: one in an
+/// archive tier, or in an archived storage class.
 #[derive(Clone, Copy, Debug)]
 pub struct InArchiveTier;
 
+/// Marks the answer to a `HEAD` of an archived object whose restore has completed: it reads until
+/// the restore lapses.
+#[derive(Clone, Copy, Debug)]
+pub struct Restored;
+
 const ARCHIVE_STATUS: &str = "x-amz-archive-status";
+const STORAGE_CLASS: &str = "x-amz-storage-class";
+const RESTORE: &str = "x-amz-restore";
 
 /// The connections of `C`, whose answers carry what the store says of an object's class.
 #[derive(Debug)]
@@ -101,6 +109,27 @@ impl<C: HttpConnector> HttpConnector for Classed<C> {
 #[derive(Debug)]
 struct Reading(HttpClient);
 
+/// Whether a `HEAD` answer names an archive tier, or an archived storage class, which a store
+/// names on a `HEAD` unless it is the default class.
+fn gives_no_bytes(answer: &HttpResponse) -> bool {
+    let headers = answer.headers();
+    headers.contains_key(ARCHIVE_STATUS)
+        || headers
+            .get(STORAGE_CLASS)
+            .and_then(|class| class.to_str().ok())
+            .is_some_and(|class| Class::named(class) == Class::Archived)
+}
+
+/// Whether a `HEAD` answer says the object was restored from an archive and reads again until the
+/// restore lapses: it keeps its class and says `ongoing-request="false"` in `x-amz-restore`.
+fn restored(answer: &HttpResponse) -> bool {
+    answer
+        .headers()
+        .get(RESTORE)
+        .and_then(|restore| restore.to_str().ok())
+        .is_some_and(|restore| restore.contains("ongoing-request=\"false\""))
+}
+
 #[async_trait]
 impl HttpService for Reading {
     async fn call(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
@@ -111,8 +140,11 @@ impl HttpService for Reading {
                 .query()
                 .is_some_and(|query| query.split('&').any(|pair| pair == "list-type=2"));
         let mut answer = self.0.execute(request).await?;
-        if head && answer.headers().contains_key(ARCHIVE_STATUS) {
+        if head && gives_no_bytes(&answer) {
             answer.extensions_mut().insert(InArchiveTier);
+            if restored(&answer) {
+                answer.extensions_mut().insert(Restored);
+            }
         }
         if !listing || !answer.status().is_success() {
             return Ok(answer);

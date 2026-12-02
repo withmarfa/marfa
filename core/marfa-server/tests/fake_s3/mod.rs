@@ -58,6 +58,8 @@ pub struct Object {
     class: Option<String>,
     /// The Intelligent-Tiering archive tier a `HEAD` of it answers.
     tier: Option<String>,
+    /// Restored from an archive: it keeps its class, and a `HEAD` answers `x-amz-restore`.
+    restored: bool,
 }
 
 #[derive(Default)]
@@ -103,6 +105,7 @@ impl Held {
             etag: format!("\"w{}\"", self.writes),
             class: Some("STANDARD".to_string()),
             tier: None,
+            restored: false,
         }
     }
 }
@@ -515,8 +518,9 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                 bytes: object,
                 metadata,
                 etag,
+                class,
                 tier,
-                ..
+                restored,
             } = object;
             let size = object.len();
             let mut builder = Response::builder()
@@ -529,6 +533,16 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
             }
             if let Some(tier) = tier {
                 builder = builder.header("x-amz-archive-status", tier);
+            }
+            if restored {
+                builder = builder.header(
+                    "x-amz-restore",
+                    "ongoing-request=\"false\", expiry-date=\"Fri, 21 Dec 2040 00:00:00 GMT\"",
+                );
+            }
+            // A store names a class on a `HEAD` unless it is the default one.
+            if let Some(class) = class.filter(|class| class != "STANDARD") {
+                builder = builder.header("x-amz-storage-class", class);
             }
             if method == Method::HEAD {
                 if mode == Mode::SwapAfterHead {
@@ -657,6 +671,14 @@ impl FakeS3 {
         held.objects.get(key).map(|object| object.bytes.clone())
     }
 
+    /// The storage class the object at `key` lists in; none where it names none or it is absent.
+    pub fn class_of(&self, key: &str) -> Option<String> {
+        let held = self.held.lock().unwrap();
+        held.objects
+            .get(key)
+            .and_then(|object| object.class.clone())
+    }
+
     /// The object at `key` as the store holds it, metadata included.
     pub fn stored(&self, key: &str) -> Option<Object> {
         self.held.lock().unwrap().objects.get(key).cloned()
@@ -684,6 +706,15 @@ impl FakeS3 {
             .unwrap()
             .failing_gets
             .push((key.to_string(), status, code.to_string()));
+    }
+
+    /// Answers every `GET` of `key` as the object's own again, after `fail_gets`.
+    pub fn answer_gets(&self, key: &str) {
+        self.held
+            .lock()
+            .unwrap()
+            .failing_gets
+            .retain(|(at, ..)| at != key);
     }
 
     /// Puts bytes at `key` with no metadata, as a write the server did not make.
@@ -739,6 +770,14 @@ impl FakeS3 {
     pub fn set_class(&self, key: &str, class: Option<&str>) {
         let held = &mut *self.held.lock().unwrap();
         held.objects.get_mut(key).unwrap().class = class.map(str::to_string);
+    }
+
+    /// Restores the object at `key` from an archive as a store does: it keeps its class and says
+    /// so in `x-amz-restore`, and reads answer again.
+    pub fn restore_from_archive(&self, key: &str) {
+        let held = &mut *self.held.lock().unwrap();
+        held.objects.get_mut(key).unwrap().restored = true;
+        held.failing_gets.retain(|(at, ..)| at != key);
     }
 
     /// Moves the object at `key` to the Intelligent-Tiering archive tier `tier`, or back.

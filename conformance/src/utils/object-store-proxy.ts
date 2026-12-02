@@ -17,10 +17,15 @@ export interface ObjectStoreProxy {
   failReads(keys: string[], fault: ReadFault): void;
   /** From now, a `HEAD` of an object whose path ends with one of `keys` is answered with `fault`. */
   failHeads(keys: string[], fault: ReadFault): void;
-  /** From now, a listing names the object whose key ends with `key` in the storage class `named`. */
+  /** From now, a listing and a `HEAD` name the object whose key ends with `key` in the storage class `named`. */
   storageClass(key: string, named: string): void;
   /** From now, a `HEAD` of the object whose path ends with `key` answers the archive tier `tier`. */
   archiveTier(key: string, tier: string): void;
+  /**
+   * From now, the object whose path ends with `key` is read again as a store reads one it restored
+   * from an archive: it keeps its class and a `HEAD` answers `x-amz-restore`.
+   */
+  restoreFromArchive(key: string): void;
   /** Every request reaches the store again, answered as the store answers it. */
   pass(): void;
   /** Each request taken, as its method and path without the query. */
@@ -37,6 +42,7 @@ export async function objectStoreProxy(
   let failingHeads: Failing | undefined;
   const classes = new Map<string, string>();
   const tiers = new Map<string, string>();
+  const restores = new Set<string>();
   const matched = <T>(held: Map<string, T>, path: string) =>
     [...held].find(([key]) => path.endsWith(key))?.[1];
   const taken: { method: string; path: string; failed: boolean }[] = [];
@@ -47,7 +53,10 @@ export async function objectStoreProxy(
     const path = decodeURIComponent(url.pathname);
     const set =
       method === "GET" ? failing : method === "HEAD" ? failingHeads : undefined;
-    const fault = set?.keys.some((key) => path.endsWith(key))
+    const fault = set?.keys.some(
+      (key) =>
+        path.endsWith(key) && ![...restores].some((r) => path.endsWith(r)),
+    )
       ? set.fault
       : undefined;
     taken.push({ method, path, failed: fault !== undefined });
@@ -99,9 +108,19 @@ export async function objectStoreProxy(
           }
         }
         const tier = method === "HEAD" ? matched(tiers, path) : undefined;
+        const named = method === "HEAD" ? matched(classes, path) : undefined;
         answer.writeHead(status, {
           ...found.headers,
           ...(tier === undefined ? {} : { "x-amz-archive-status": tier }),
+          ...(method === "HEAD" && [...restores].some((r) => path.endsWith(r))
+            ? {
+                "x-amz-restore":
+                  'ongoing-request="false", expiry-date="Fri, 21 Dec 2040 00:00:00 GMT"',
+              }
+            : {}),
+          ...(named === undefined || named === "STANDARD"
+            ? {}
+            : { "x-amz-storage-class": named }),
         });
         found.pipe(answer);
       },
@@ -135,7 +154,11 @@ export async function objectStoreProxy(
     archiveTier(key, tier) {
       tiers.set(key, tier);
     },
+    restoreFromArchive(key) {
+      restores.add(key);
+    },
     pass() {
+      restores.clear();
       failing = undefined;
       failingHeads = undefined;
       classes.clear();

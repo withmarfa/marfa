@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 
 use super::disk::{Disk, Staged};
 use super::folder::Folder;
+use super::s3::names_one_object;
 use super::store::{self, Answer, Failed, Held, Store};
 use super::{App, Blob, Hash, REPLICATE, Scratch, joined, room, rows, unavailable, unwritable};
 use crate::app::faults::{Faults, HOLD_BLOB_HAS, Lie};
@@ -98,6 +99,9 @@ enum Absent {
     Held,
     /// The object store holds it under its name, checked against the name.
     Found(Copy),
+    /// The object store keeps every copy it has of it archived, which no read answers until it
+    /// is restored there.
+    Archived,
     Missing,
 }
 
@@ -107,6 +111,8 @@ pub struct Placed {
     pub copies: Vec<Copy>,
     pub imported: usize,
     pub missing: Vec<String>,
+    /// The blobs of `missing` the object store holds, but archived.
+    pub archived: Vec<String>,
     pub replicates: bool,
     _held: Vec<Held>,
 }
@@ -270,11 +276,15 @@ impl App {
                 replaces: None,
             });
         }
-        let mut missing = Vec::new();
+        let (mut missing, mut archived) = (Vec::new(), Vec::new());
         for named in absent {
             match self.find_absent(&named).await? {
                 Absent::Held => {}
                 Absent::Found(copy) => copies.push(copy),
+                Absent::Archived => {
+                    archived.push(named.hash.as_str().to_string());
+                    missing.push(named.hash.as_str().to_string());
+                }
                 Absent::Missing => missing.push(named.hash.as_str().to_string()),
             }
         }
@@ -282,6 +292,7 @@ impl App {
             copies,
             imported,
             missing,
+            archived,
             _held: held,
             replicates: self.blobs.replicates(),
         })
@@ -478,6 +489,7 @@ impl App {
         let listed = async {
             faults.hold(HOLD_BLOB_HAS, None).await;
             let mut whole = Vec::new();
+            let mut archived = false;
             for (object, size) in s3.objects_of(&hash).await? {
                 let named = object
                     .strip_prefix(hash.hex())
@@ -485,20 +497,23 @@ impl App {
                     .is_some_and(|write| {
                         !write.is_empty() && write.bytes().all(|byte| byte.is_ascii_hexdigit())
                     });
-                if named
-                    && matches!(s3.answer_for(&object).await?, Answer::Holds(held) if held == size)
-                {
-                    whole.push((object, size));
+                if !named {
+                    continue;
+                }
+                match s3.answer_for(&object).await? {
+                    Answer::Holds(held) if held == size => whole.push((object, size)),
+                    Answer::Archived(_) => archived = true,
+                    _ => {}
                 }
             }
-            Ok::<_, io::Error>(whole)
+            Ok::<_, io::Error>((whole, archived))
         };
         let silent = || io::Error::new(io::ErrorKind::TimedOut, "no answer in time");
         let listed = tokio::time::timeout(check, listed)
             .await
             .unwrap_or_else(|_| Err(silent()));
         let mut found = None;
-        let mut candidates = listed.map_err(|error| {
+        let (mut candidates, mut archived) = listed.map_err(|error| {
             tracing::warn!(%error, "The object store did not answer for a restored blob");
             unavailable()
         })?;
@@ -527,6 +542,7 @@ impl App {
                     break;
                 }
                 Ok(false) => {}
+                Err(error) if names_one_object(&error) => archived = true,
                 Err(error) => {
                     tracing::warn!(%error, "The object store did not answer for a restored blob");
                     return Err(unavailable());
@@ -534,7 +550,11 @@ impl App {
             }
         }
         let Some((object, size)) = found else {
-            return Ok(Absent::Missing);
+            return Ok(if archived {
+                Absent::Archived
+            } else {
+                Absent::Missing
+            });
         };
         let replaces = holders
             .into_iter()

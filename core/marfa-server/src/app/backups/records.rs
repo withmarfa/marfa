@@ -118,6 +118,30 @@ pub(super) fn record_failure(
     Ok(())
 }
 
+/// Records which of the store's backups were found archived by the last look: those named in
+/// `archived`, and no other.
+pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[String]) -> Result<()> {
+    tx.prepare_cached("DELETE FROM archived_manifests WHERE store_id = ?1")?
+        .execute([store])?;
+    let mut insert = tx.prepare_cached(
+        "INSERT OR IGNORE INTO archived_manifests (store_id, name) VALUES (?1, ?2)",
+    )?;
+    for name in archived {
+        insert.execute(params![store, name])?;
+    }
+    Ok(())
+}
+
+/// The names of the store's backups last found archived.
+pub(super) fn archived_backups(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>> {
+    let mut statement =
+        tx.prepare_cached("SELECT name FROM archived_manifests WHERE store_id = ?1 ORDER BY name")?;
+    let names = statement
+        .query_map([store], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
 /// Files the backup names with no recorded copy in its store; `None` if it is not recorded.
 pub(super) fn files_waiting(tx: &Transaction<'_>, store: &str, name: &str) -> Result<Option<u64>> {
     let seq: Option<i64> = tx

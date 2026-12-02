@@ -774,6 +774,30 @@ When a run of `blob-integrity` cannot reach a store, such as a disk store whose 
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `› strikes nothing while an empty folder stands where the store was, as a mount point does without its drive`, `compliance/blob-store-silent.test.ts › finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer`.
 
+### `stores/integrity-archived-kept`
+
+When a run of `blob-integrity` checks an object-store copy whose object the store keeps archived, answering a `HEAD` of it with its size and `x-amz-storage-class` `GLACIER` or `DEEP_ARCHIVE`, or with `x-amz-archive-status`, and not with `x-amz-restore` of `ongoing-request="false"`, the server MUST leave the copy and its object as they were, and strike no copy and queue no deletion for it.
+
+**Reason:** no read of an archived object answers until the owner restores it, so its bytes are neither proved nor lost. A `HEAD` of it answers with its size, which would otherwise count it intact.
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
+### `stores/integrity-archived-intact-again`
+
+When a run of `blob-integrity` checks an object-store copy it found archived, and the store now answers a `HEAD` of its object without naming an archived class or tier, or with `x-amz-restore` of `ongoing-request="false"`, the server MUST count the copy in the run's `verified`.
+
+**Reason:** an object the owner restored keeps its archived class while the restored copy lasts, and one moved to a class that reads at once holds its bytes again.
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
+### `stores/marker-archived-said`
+
+If an object store answers the read of its `.marfa-store` marker with the error code `InvalidObjectState`, then the server MUST say in `backups.store_error` of `GET /health` that the marker is archived, naming `.marfa-store`.
+
+**Reason:** the marker names the store, so the server cannot use the store until the owner restores the marker, and a refusal that names no cause leaves the owner to find it.
+
+**Tests:** `compliance/backup-archived.test.ts › says the object store's marker is archived, and names it, where the marker is in an archived storage class`.
+
 ### `stores/integrity-unreachable-reported`
 
 When a run of `blob-integrity` cannot reach a store, the server MUST count the store in the run's `unreachable`.

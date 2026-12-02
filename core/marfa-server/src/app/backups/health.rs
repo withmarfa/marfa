@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::destination::{Destination, claim_waits, folder_not_there};
-use super::records::{files_waiting, state};
+use super::records::{archived_backups, files_waiting, state};
 use super::{REPLICATION, stock};
 use crate::app::App;
 use crate::app::blobs::folder::Folder;
@@ -171,32 +171,40 @@ impl App {
                     (Some(store), Some(name)) => files_waiting(tx, store, name)?,
                     _ => None,
                 };
-                let damaged = match &store {
-                    Some(store) => Some(stock::damaged(tx, store)?),
-                    None => None,
+                let (damaged, archived) = match &store {
+                    Some(store) => (
+                        Some(stock::damaged(tx, store)?),
+                        Some((
+                            blobs::archived_count(tx, store)?,
+                            archived_backups(tx, store)?,
+                        )),
+                    ),
+                    None => (None, None),
                 };
                 Ok((
                     state,
                     housekeeping::last_run(tx, REPLICATION)?,
                     files_waiting,
                     damaged,
+                    archived,
                 ))
             }),
         );
         let (read, looked) = tokio::join!(read, look);
-        let (state, replication, files_waiting, damaged) = match read {
-            Ok(Ok((state, replication, files_waiting, damaged))) => {
-                (Some(state), replication, files_waiting, damaged)
+        let (state, replication, files_waiting, damaged, archived) = match read {
+            Ok(Ok((state, replication, files_waiting, damaged, archived))) => {
+                (Some(state), replication, files_waiting, damaged, archived)
             }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "The backup state did not read for health");
-                (None, None, None, None)
+                (None, None, None, None, None)
             }
             Err(_) => {
                 tracing::warn!("The backup state did not read for health in time");
-                (None, None, None, None)
+                (None, None, None, None, None)
             }
         };
+        let archived_files = archived.as_ref().map(|(files, _)| *files);
         let waiting = replication
             .as_ref()
             .and_then(|run| run.result.as_ref())
@@ -233,7 +241,8 @@ impl App {
         let turned_off = self.settings.live().get(BACKUP_INTERVAL_SECONDS) == 0;
         let failing = state.as_ref().is_none_or(|state| state.failures > 0);
         let incomplete = files_waiting.is_some_and(|waiting| waiting > 0);
-        let damage = damaged.is_some_and(|damaged| damaged > 0);
+        let damage = damaged.is_some_and(|damaged| damaged > 0)
+            || archived_files.is_some_and(|files| files > 0);
         if refused {
             health.insert("reason".into(), "destination_unusable".into());
         } else if destination.is_some() && turned_off {
@@ -269,6 +278,11 @@ impl App {
             health.insert("last_backup_files_waiting".into(), files_waiting.into());
             health.insert("store_error".into(), store_error.into());
             health.insert("damaged_parts".into(), damaged.into());
+            health.insert("archived_files".into(), archived_files.into());
+            health.insert(
+                "archived_backups".into(),
+                archived.map(|(_, backups)| backups).into(),
+            );
         }
         BackupHealth {
             report: Value::Object(health),

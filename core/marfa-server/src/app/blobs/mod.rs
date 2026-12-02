@@ -54,7 +54,8 @@ pub use restore::stored_size;
 pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, shortfall};
 use rows::Held;
 pub use rows::{
-    CopyRecord, Lender, OrphanRecord, StoreRecord, find as blob_record, held_in, registered,
+    CopyRecord, Lender, OrphanRecord, StoreRecord, archived_count, find as blob_record, held_in,
+    registered,
 };
 pub use s3::ObjectStoreSettings;
 use s3::{Marker, S3, Unaddressable};
@@ -369,6 +370,20 @@ async fn object_store(
                     upkeep::object_store_said(&error)
                 ))),
             }
+        }
+        Marker::Archived => {
+            let key = bucket.marker_key();
+            if let Some(root) = unfilled {
+                return Err(folder_missing(
+                    root,
+                    &format!(", and the object store's marker {key} is archived"),
+                ));
+            }
+            Err(refused(format!(
+                "did not say which store it is: its marker {key} is in an archived storage \
+                 class, and no read of it answers until it is restored. Restore it, then start \
+                 again."
+            )))
         }
         Marker::Refused(error) => {
             tracing::warn!(%error, "The object store did not say which store it is");

@@ -24,7 +24,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::hash::Hash;
-use super::storage_class::{Class, Classed, Classes, InArchiveTier};
+use super::storage_class::{Class, Classed, Classes, InArchiveTier, Restored};
 use super::store::Answer;
 use crate::app::faults::Faults;
 use crate::app::outbound::store::{Guarded, METADATA_ENDPOINT, PublicOnly, Refused};
@@ -178,6 +178,24 @@ pub fn names_one_object(error: &io::Error) -> bool {
         .is_some_and(|(code, _)| OBJECT_CODES.contains(&code))
 }
 
+/// Whether the store answered a read with a refusal of that request, not of the store: a client
+/// error other than a timeout or a throttle. It answered, so other objects can still be read.
+pub fn refused_one_object(error: &io::Error) -> bool {
+    const SAID: &str = "non-2xx status code: ";
+    let Some(said) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<object_store::Error>())
+        .and_then(std::error::Error::source)
+        .map(ToString::to_string)
+    else {
+        return false;
+    };
+    said.split_once(SAID)
+        .and_then(|(_, rest)| rest.get(..3))
+        .and_then(|status| status.parse::<u16>().ok())
+        .is_some_and(|status| (400..500).contains(&status) && ![408, 429].contains(&status))
+}
+
 type Checked<'a> = Option<(&'a mut super::store::Hasher, &'a Hash, u64)>;
 
 fn seen(checked: &mut Checked<'_>, chunk: &Bytes) {
@@ -278,6 +296,8 @@ pub enum Marker {
     Silent(io::Error),
     /// An answer that names no store: a refusal, an error or a marker that does not read.
     Refused(io::Error),
+    /// The marker object is archived, so no read answers until it is restored.
+    Archived,
 }
 
 /// The bytes of one blob as an object store takes them back, naming the store that wrote them.
@@ -494,8 +514,20 @@ impl S3 {
             },
             Err(error) if is_missing(&error) => Marker::None,
             Err(error) if is_silent(&error) => Marker::Silent(failed(error)),
-            Err(error) => Marker::Refused(failed(error)),
+            Err(error) => {
+                let error = failed(error);
+                if names_one_object(&error) {
+                    Marker::Archived
+                } else {
+                    Marker::Refused(error)
+                }
+            }
         }
+    }
+
+    /// Where the marker object is, as the store's key.
+    pub fn marker_key(&self) -> String {
+        self.marker_path().to_string()
     }
 
     /// Writes this store's id as the marker object.
@@ -516,6 +548,7 @@ impl S3 {
             Marker::Id(id) if id == self.id => Ok(()),
             Marker::Id(_) => Err(io::Error::other("the store's marker names another store")),
             Marker::None => Err(io::Error::other("the store holds no marker")),
+            Marker::Archived => Err(io::Error::other("the store's marker is archived")),
             Marker::Silent(error) | Marker::Refused(error) => Err(error),
         }
     }
@@ -559,6 +592,12 @@ impl S3 {
             ..GetOptions::default()
         };
         match self.client.get_opts(&self.blob_path(object), options).await {
+            Ok(found)
+                if found.extensions.get::<InArchiveTier>().is_some()
+                    && found.extensions.get::<Restored>().is_none() =>
+            {
+                Ok(Answer::Archived(found.meta.size))
+            }
             Ok(found) => {
                 let writer = found.attributes.get(&Attribute::Metadata(WRITER.into()));
                 if writer.is_some_and(|writer| writer.as_ref() == self.id) {
@@ -766,8 +805,8 @@ impl S3 {
         }
     }
 
-    /// Whether the object at `key` is in an archive tier, as a `HEAD` of it says; `None` where
-    /// the store holds none.
+    /// Whether the object at `key` is in an archive tier or an archived class, as a `HEAD` of it
+    /// says; `None` where the store holds none.
     pub async fn in_archive_tier(&self, key: &str) -> io::Result<Option<bool>> {
         let options = GetOptions {
             head: true,
@@ -912,6 +951,21 @@ mod tests {
         assert!(!names_one_object(&io::Error::other(
             "<Code>InvalidObjectState</Code>"
         )));
+    }
+
+    #[test]
+    fn refused_one_object_takes_a_client_error_that_is_not_a_timeout_or_a_throttle() {
+        let said = |status: &str| {
+            answered(&format!(
+                "Server returned non-2xx status code: {status}: <Error><Code>AccessDenied</Code></Error>"
+            ))
+        };
+        assert!(refused_one_object(&said("403 Forbidden")));
+        assert!(refused_one_object(&said("400 Bad Request")));
+        assert!(!refused_one_object(&said("429 Too Many Requests")));
+        assert!(!refused_one_object(&said("408 Request Timeout")));
+        assert!(!refused_one_object(&said("503 Service Unavailable")));
+        assert!(!refused_one_object(&io::Error::other("connection reset")));
     }
 
     fn settings(endpoint: &str, path_style: bool) -> ObjectStoreSettings {

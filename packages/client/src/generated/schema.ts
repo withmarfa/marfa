@@ -3879,7 +3879,9 @@ export interface components {
          *         "copies_waiting": 0,
          *         "last_backup_files_waiting": 0,
          *         "store_error": null,
-         *         "damaged_parts": 0
+         *         "damaged_parts": 0,
+         *         "archived_files": 0,
+         *         "archived_backups": []
          *       }
          *     }
          */
@@ -4011,6 +4013,16 @@ export interface components {
                  * @example 0
                  */
                 damaged_parts?: number | null;
+                /**
+                 * @description How many file copies the last check found the object store keeping archived, which no read answers until they are restored, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @example 0
+                 */
+                archived_files?: number | null;
+                /**
+                 * @description The name of each backup whose manifest the last clean-up of parts found archived, or `null` when unknown. No part is deleted while one is listed. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @example []
+                 */
+                archived_backups?: string[] | null;
             };
             /** @description What needs attention in the background work. Present only for a caller that holds `instance.read`. */
             housekeeping?: {
@@ -8481,6 +8493,8 @@ export interface components {
                 details?: {
                     /** @description The hash of each file the backup names that neither the backup folder nor this instance holds whole. */
                     missing_blobs: string[];
+                    /** @description Of those files, the hash of each that the object store keeps archived, which must be restored there before a restore can read it. Present only when there is one. */
+                    archived_blobs?: string[];
                 };
             };
         };
@@ -49239,8 +49253,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent or altered.
-             *     - `conflict`: the archive redefines a type registered here differently, carries a core edge type, or reuses a snapshot ID.
+             * @description - `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.
+             *     - `conflict`: the archive redefines a type registered here, carries a core edge type, or reuses a snapshot ID.
              *     - `link_taken`: the archive's type names a `link_field` two items share.
              *     - `no_backup_destination`: there is nowhere to put backups.
              */

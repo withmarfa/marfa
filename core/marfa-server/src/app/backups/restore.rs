@@ -72,6 +72,7 @@ impl App {
             if whole && !unread.is_empty() {
                 return Err(archive::restore::files_missing(
                     unread,
+                    Vec::new(),
                     Some(&Kept::Folder(folder.clone())),
                 ));
             }
@@ -245,6 +246,7 @@ impl App {
         if whole && !lacking.is_empty() {
             return Err(archive::restore::files_missing(
                 lacking,
+                Vec::new(),
                 Some(&Kept::Folder(folder.clone())),
             ));
         }
