@@ -7,7 +7,7 @@ use serde_json::{Value as Json, json};
 
 use super::compile::{Sql, expression, judge_terms, selection_shown};
 use super::reach::Reach;
-use super::views::{ask_of, held, unlistable};
+use super::views::{ask_of, held, order_of, unlistable};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
 use crate::app::catalog::Catalog;
@@ -126,6 +126,7 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     let (_, settings) = held(read, id)?;
     let ask = ask_of(id, &settings)?;
     judge_terms(read, &ask)?;
+    order_of(id, &settings, &read.catalog)?;
     let setting = settings.get("group");
     let grouping = Grouping::read(setting).map_err(|_| unlistable(id))?;
     if let Some(edge) = grouping.edge() {
@@ -161,34 +162,40 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     let (key, join) = key_of(&grouping, &reach, &read.catalog)?;
     let mut sql = Sql::new("SELECT ");
     sql.append(&key);
-    sql.push(", count(*) FROM items i");
+    sql.push(if grouping.reads_properties() {
+        ", json_type(i.properties) = 'object'"
+    } else {
+        ", 1"
+    });
+    sql.push(" FROM items i");
     sql.append(&join);
     sql.push(" WHERE ");
     sql.append(&selected);
-    sql.push(" GROUP BY 1");
     let date = grouping.date_bucket();
-    let mut tally = Tally::default();
+    let mut tally = Tally::new(setting);
     let mut statement = read.tx.prepare(&sql.text)?;
     let mut rows = statement.query(rusqlite::params_from_iter(&sql.values))?;
     while let Some(row) = rows.next()? {
+        if !row.get::<_, bool>(1)? {
+            return Err(Refusal::internal("stored properties do not read"));
+        }
         let text: String = row.get(0)?;
-        let count: i64 = row.get(1)?;
         let mut key: Json = serde_json::from_str(&text)
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;
         if let Some(bucket) = date {
             key = group::date_key(&key, bucket, zone);
         }
         tally
-            .add(key, u64::try_from(count).unwrap_or_default())
+            .add(key, 1)
             .ok_or_else(|| Refusal::internal("a group count passed its range"))?;
+        if tally.len() > MAX_GROUPS {
+            return Err(bound(
+                "group.by",
+                &format!("View {id} has more than {MAX_GROUPS} groups, too many to answer."),
+            ));
+        }
     }
     let arranged = tally.arranged(setting, grouping.by);
-    if arranged.len() > MAX_GROUPS {
-        return Err(bound(
-            "group.by",
-            &format!("View {id} has more than {MAX_GROUPS} groups, too many to answer."),
-        ));
-    }
     let groups: Vec<Json> = arranged
         .into_iter()
         .map(|(key, count)| json!({ "key": key, "count": count }))

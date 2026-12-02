@@ -416,7 +416,7 @@ The server MUST leave out of a view's groups each group that `group.hidden` name
 
 ### `views/groups-ungrouped`
 
-Where a view holds no `group.by`, the server MUST answer one group, whose `key` is `null` and whose `count` is the number of items the view lists to the key.
+Where a view lists at least one item to the key and holds no `group.by`, the server MUST answer one group, whose `key` is `null` and whose `count` is the number of items the view lists to the key.
 
 **Tests:** `compliance/views-groups.test.ts › answers one null group for a view with no group, and no group for a view that lists nothing`.
 
@@ -448,7 +448,7 @@ If `GET /views/{id}/groups` names a `time_zone` that is not the name of an IANA 
 
 ### `views/groups-edge-to`
 
-Where a view groups by `edge[<type>]`, the server MUST count each edge of that type from a listed item under its `to_id`, whether or not the key can read the to item's type.
+Where a view groups by `edge[<type>]` with no bucket, the server MUST count each edge of that type from a listed item under its `to_id`, whether or not the key can read the to item's type.
 
 **Reason:** the server names a to item's ID on every read of the edge (`edges/to-named`), and a working copy made with the key's credential holds the edge, so a device's groups count it too (`device/view-groups-parity`).
 
@@ -484,6 +484,14 @@ If a view's groups, once `group.hidden` leaves its groups out, number more than 
 
 **Tests:** `compliance/views-groups-bounds.test.ts › refuses more than 1,000 groups, naming group.by, and answers 1,000`.
 
+### `views/groups-properties-unreadable`
+
+If a view groups by `title`, `status_group` or `properties.<name>` and the stored properties of an item the view lists to the key do not read as a JSON object, then the server MUST answer `GET /views/{id}/groups` with `500 internal_error`.
+
+**Reason:** a stored value that does not read is refused, never read as having no value, so a count never moves an item into the null group because its properties were damaged. A working copy refuses to group such an item too.
+
+**Tests:** `compliance/views-groups-stored.test.ts › answers 500 internal_error when a listed item's stored properties do not read and the view groups by a property, and counts it when the view groups by tags`.
+
 ### `views/groups-not-found`
 
 If no view the key can read has the ID, then the server MUST answer `GET /views/{id}/groups` with `404 item_not_found`.
@@ -496,7 +504,7 @@ If the server refuses `GET /views/{id}/items` with no `limit` or `cursor` for a 
 
 **Reason:** a view's groups are read from the items it lists, so a key that cannot read that list cannot read its groups.
 
-**Tests:** `compliance/views-groups.test.ts › refuses the groups of a revoked view, a view beneath an item to a key that cannot read parent-of edges and a key that reads no type, as it refuses their items`.
+**Tests:** `compliance/views-groups.test.ts › refuses the groups of a revoked view, a view beneath an item to a key that cannot read parent-of edges and a key that reads no type, as it refuses their items`, `compliance/views-groups-stored.test.ts › refuses the groups of a view whose stored sort it cannot list, as it refuses its items`.
 
 ## Who may read and write a view
 

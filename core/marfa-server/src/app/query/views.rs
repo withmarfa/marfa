@@ -110,7 +110,7 @@ fn key_of(by: &str, descending: bool, catalog: &Catalog) -> Option<Key> {
 }
 
 /// A tie breaks by id ascending, or in the key's direction where one time is the only key.
-fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog) -> Result<Order> {
+pub(super) fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog) -> Result<Order> {
     let named = settings
         .get("sort")
         .and_then(Json::as_array)
