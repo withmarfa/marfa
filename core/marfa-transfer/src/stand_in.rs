@@ -64,6 +64,8 @@ pub enum Fault {
     LoseAfter,
     /// The answer is lost and nothing was done.
     LoseBefore,
+    /// The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
+    LandLate,
     Status(u16, &'static str),
     /// The request is not handled, and the answer asks to wait this many seconds.
     Wait(u16, u64),
@@ -89,6 +91,9 @@ pub struct Server {
     pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
+    /// Requests whose answer was lost and which land after the next one.
+    late: Vec<Request>,
+    batches: u64,
 }
 
 pub struct Counter(pub u64);
@@ -163,9 +168,22 @@ impl Server {
     }
 
     pub fn handle(&mut self, request: &Request) -> Answer {
+        let landing = std::mem::take(&mut self.late);
+        let answer = self.handle_now(request);
+        for held in landing {
+            self.route(&held);
+        }
+        answer
+    }
+
+    fn handle_now(&mut self, request: &Request) -> Answer {
         self.requests.push(request.clone());
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
+            Some(Fault::LandLate) => {
+                self.late.push(request.clone());
+                return Answer::Lost;
+            }
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
             Some(Fault::Wait(status, seconds)) => {
                 return Answer::Reply {
@@ -309,9 +327,10 @@ impl Server {
             results.push(json!({ "id": id, "outcome": outcome }));
         }
         self.rows.insert(key.into(), staged);
+        self.batches += 1;
         Answer::reply(
             200,
-            json!({ "batch": "b", "last_activity_at": "2026-01-01T00:00:00Z", "results": results }),
+            json!({ "batch": format!("batch-{}", self.batches), "last_activity_at": "2026-01-01T00:00:00Z", "results": results }),
         )
     }
 

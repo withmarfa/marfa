@@ -165,6 +165,8 @@ pub struct Report {
     pub stopped: Option<String>,
     /// The id of the table made for the file.
     pub table: Option<String>,
+    /// The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
+    pub table_maybe: Option<String>,
     pub preview: Option<Preview>,
     pub undo: Undo,
 }
@@ -224,6 +226,8 @@ struct Batch {
     indices: Vec<usize>,
     key: String,
     settles: u8,
+    /// Whether an earlier send with this key may still be saved, so that a read showing it unwritten does not prove it never will be.
+    maybe: bool,
 }
 
 enum Source {
@@ -522,6 +526,7 @@ pub struct Machine {
     started: bool,
     preview: Option<Preview>,
     table: Option<String>,
+    maybe_table: Option<String>,
     stopped: Option<String>,
     row_batches: Vec<String>,
     made: Vec<Option<String>>,
@@ -551,6 +556,7 @@ impl Machine {
             started: false,
             preview: None,
             table: None,
+            maybe_table: None,
             stopped: None,
             row_batches: Vec::new(),
             made: vec![None; count],
@@ -586,24 +592,16 @@ impl Machine {
             if !self.apply {
                 return self.plan(Existing::new());
             }
-            let Target::NewTable { title } = &self.import.target else {
-                return self.stop("The target changed while the import started.".into());
-            };
-            let columns = self.import.new_columns.clone().unwrap_or_default();
             let id = self.ids.next_id();
             let key = self.ids.next_id();
-            let body = json!({
-                "id": id,
-                "type": OWN_TABLE_TYPE,
-                "properties": { "title": title, OWN_COLUMNS: columns },
-            });
+            let request = self.make_request(&id, &key, 0);
             self.pending = Pending::Make {
                 id,
-                key: key.clone(),
+                key,
                 tries: 0,
                 maybe: false,
             };
-            return Step::Send(Request::post("/items".into(), body, Some(key)));
+            return Step::Send(request);
         }
         self.begin_read()
     }
@@ -623,12 +621,12 @@ impl Machine {
         self.handed(step)
     }
 
-    /// Ends the import when the driver will send nothing more and the request of the last step may have been sent: a write or a table made then stays unsettled, as does anything whose outcome is not known. What was answered stands, and what was never sent is not attempted.
+    /// Ends the import when the driver will send nothing more and the request of the last step may have been sent, as when a binding stops waiting for an answer: a write or a table made then stays unsettled, as does anything whose outcome is not known. What was answered stands, and what was never sent is not attempted. A driver that stops between requests, with the next one unsent, calls `interrupt_unsent`.
     pub fn interrupt(&mut self, message: String) -> Report {
         self.end(message, true)
     }
 
-    /// As `interrupt`, for a driver that holds the request of the last step unsent. A write or a table made is unsettled only where an earlier send with its key may still be saved.
+    /// As `interrupt`, for a driver that holds the request of the last step unsent, as when Ctrl-C or a cancel comes between two requests. A write or a table made is unsettled only where an earlier send with its key may still be saved.
     pub fn interrupt_unsent(&mut self, message: String) -> Report {
         self.end(message, false)
     }
@@ -640,6 +638,7 @@ impl Machine {
             keep @ Pending::SettleMake { .. } => {
                 if let Pending::SettleMake { id, .. } = &keep {
                     message = format!("{message} The table with id {id} may or may not exist.");
+                    self.maybe_table = Some(id.clone());
                 }
                 keep
             }
@@ -650,6 +649,7 @@ impl Machine {
                 maybe,
             } if sent || maybe => {
                 message = format!("{message} The table with id {id} may or may not exist.");
+                self.maybe_table = Some(id.clone());
                 Pending::Make {
                     id,
                     key,
@@ -672,10 +672,28 @@ impl Machine {
             } => keep,
             _ => Pending::Idle,
         };
+        // What was sent and has no answer stays unsettled in every report after this one.
+        for index in self.in_flight() {
+            if self.fates[index] == Fate::Waiting {
+                self.fates[index] = Fate::Unsettled(IN_FLIGHT);
+            }
+        }
         self.halt(message);
         let report = self.report();
         self.pending = Pending::Done;
         report
+    }
+
+    /// The records of the request still waiting for its answer.
+    fn in_flight(&self) -> Vec<usize> {
+        match &self.pending {
+            Pending::Write { batch, .. }
+            | Pending::Read {
+                then: ReadFor::Settle(batch),
+                ..
+            } => batch.indices.clone(),
+            _ => Vec::new(),
+        }
     }
 
     fn begin_read(&mut self) -> Step {
@@ -734,32 +752,58 @@ impl Machine {
     fn made(&mut self, answer: Answer, id: String, key: String, tries: u8, maybe: bool) -> Step {
         match verdict(answer, tries) {
             Verdict::Ok(_) => self.table_ready(id),
+            Verdict::Refused { message, .. } if maybe => self.stop_unsure(
+                id,
+                format!("Marfa refused the table when it was sent again: {message}"),
+            ),
             Verdict::Refused { message, .. } => {
                 self.stop(format!("The table could not be made: {message}"))
             }
+            Verdict::Later(asked) if maybe => self.stop_unsure(id, too_long(asked)),
             Verdict::Later(asked) => {
                 self.stop(format!("{} The table was not made.", too_long(asked)))
             }
-            Verdict::InFlightLater(asked) => self.stop(format!(
-                "{} The table with id {id} may or may not exist.",
-                too_long(asked)
-            )),
+            Verdict::InFlightLater(asked) => self.stop_unsure(id, too_long(asked)),
             Verdict::Again(wait) if tries < MAX_TRIES => {
-                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1, maybe };
+                self.pending = Pending::Make {
+                    id: id.clone(),
+                    key: key.clone(),
+                    tries: tries + 1,
+                    maybe,
+                };
                 Step::Send(self.make_request(&id, &key, wait))
             }
             Verdict::InFlight(wait) if tries < MAX_TRIES => {
-                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries: tries + 1, maybe: true };
+                self.pending = Pending::Make {
+                    id: id.clone(),
+                    key: key.clone(),
+                    tries: tries + 1,
+                    maybe: true,
+                };
                 Step::Send(self.make_request(&id, &key, wait))
             }
             Verdict::Unknown if tries < MAX_TRIES => {
-                self.pending = Pending::SettleMake { id: id.clone(), key, tries: tries + 1 };
+                self.pending = Pending::SettleMake {
+                    id: id.clone(),
+                    key,
+                    tries: tries + 1,
+                };
                 Step::Send(Request::get(format!("/items/{id}"), Vec::new()))
             }
-            _ => self.stop(format!(
-                "No answer came when the table was made, so the table with id {id} may or may not exist."
-            )),
+            Verdict::Again(_) if !maybe => self.stop(
+                "Marfa kept asking the import to wait, so it stopped. The table was not made."
+                    .into(),
+            ),
+            _ => self.stop_unsure(id, "No answer came when the table was made.".into()),
         }
+    }
+
+    /// Ends the import with a table that may or may not have been made, and says so in the report.
+    fn stop_unsure(&mut self, id: String, message: String) -> Step {
+        self.maybe_table = Some(id.clone());
+        self.stop(format!(
+            "{message} The table with id {id} may or may not exist."
+        ))
     }
 
     fn make_request(&self, id: &str, key: &str, delay_secs: u64) -> Request {
@@ -780,27 +824,39 @@ impl Machine {
     fn made_settled(&mut self, answer: Answer, id: String, key: String, tries: u8) -> Step {
         match verdict(answer, tries) {
             Verdict::Ok(_) => self.table_ready(id),
+            // The table is not there yet, but the request that was lost may still land: it is sent again under its own key.
             Verdict::Refused { status: 404, .. } if tries <= MAX_TRIES => {
-                self.pending = Pending::Make { id: id.clone(), key: key.clone(), tries, maybe: false };
+                self.pending = Pending::Make {
+                    id: id.clone(),
+                    key: key.clone(),
+                    tries,
+                    maybe: true,
+                };
                 Step::Send(self.make_request(&id, &key, 0))
             }
-            Verdict::Later(asked) => self.stop(format!(
-                "{} The table with id {id} may or may not exist.",
-                too_long(asked)
-            )),
+            Verdict::Later(asked) => self.stop_unsure(id, too_long(asked)),
             Verdict::Again(wait) if tries < MAX_TRIES => {
-                self.pending = Pending::SettleMake { id: id.clone(), key, tries: tries + 1 };
+                self.pending = Pending::SettleMake {
+                    id: id.clone(),
+                    key,
+                    tries: tries + 1,
+                };
                 let mut request = Request::get(format!("/items/{id}"), Vec::new());
                 request.delay_secs = wait;
                 Step::Send(request)
             }
             Verdict::Unknown if tries < MAX_TRIES => {
-                self.pending = Pending::SettleMake { id: id.clone(), key, tries: tries + 1 };
+                self.pending = Pending::SettleMake {
+                    id: id.clone(),
+                    key,
+                    tries: tries + 1,
+                };
                 Step::Send(Request::get(format!("/items/{id}"), Vec::new()))
             }
-            _ => self.stop(format!(
-                "Marfa could not be asked whether the table was made, so the table with id {id} may or may not exist."
-            )),
+            _ => self.stop_unsure(
+                id,
+                "Marfa could not be asked whether the table was made.".into(),
+            ),
         }
     }
 
@@ -1080,6 +1136,7 @@ impl Machine {
                     indices: std::mem::take(&mut indices),
                     key: self.ids.next_id(),
                     settles: 0,
+                    maybe: false,
                 });
                 bytes = overhead;
             }
@@ -1091,6 +1148,7 @@ impl Machine {
                 indices,
                 key: self.ids.next_id(),
                 settles: 0,
+                maybe: false,
             });
         }
         batches
@@ -1121,10 +1179,11 @@ impl Machine {
             return self.drained();
         };
         let request = self.batch_request(&batch);
+        let maybe = batch.maybe;
         self.pending = Pending::Write {
             batch,
             tries: 0,
-            maybe: false,
+            maybe,
         };
         Step::Send(request)
     }
@@ -1157,6 +1216,8 @@ impl Machine {
                 self.pending = Pending::Write { batch, tries: tries + 1, maybe };
                 Step::Send(request)
             }
+            // An earlier send with this key may still be saved, so a wait that never ends is settled by reading.
+            Verdict::Again(_) if maybe => self.begin_settle(batch),
             Verdict::Again(_) => {
                 self.stop("Marfa kept asking the import to wait, so it stopped. Nothing in the last batch was written.".into())
             }
@@ -1168,11 +1229,14 @@ impl Machine {
             }
             // An earlier send with the key may still be saved, so what the table holds says what was.
             Verdict::InFlight(_) | Verdict::InFlightLater(_) => self.begin_settle(batch),
+            Verdict::Later(_) if maybe => self.begin_settle(batch),
             Verdict::Later(asked) => self.stop(format!(
                 "{} Nothing in the last batch was written.",
                 too_long(asked)
             )),
             Verdict::Unknown => self.begin_settle(batch),
+            // A refusal of the retry says nothing of the send before it, which may have been saved: the table says what was.
+            Verdict::Refused { .. } if maybe => self.begin_settle(batch),
             Verdict::Refused { status, code, message, details } => {
                 self.refused(batch, status, &code, message, &details)
             }
@@ -1208,6 +1272,7 @@ impl Machine {
                         indices: rest,
                         key: self.ids.next_id(),
                         settles: batch.settles,
+                        maybe: false,
                     };
                     self.queue.push_front(again);
                 }
@@ -1262,6 +1327,7 @@ impl Machine {
                 indices: rest,
                 key: self.ids.next_id(),
                 settles: batch.settles + 1,
+                maybe: false,
             });
         }
         self.next_batch()
@@ -1343,6 +1409,7 @@ impl Machine {
                 indices: unknown,
                 key,
                 settles: batch.settles + 1,
+                maybe: false,
             });
         }
         self.next_batch()
@@ -1463,16 +1530,21 @@ impl Machine {
         }
         if batch.settles + 1 > MAX_SETTLES {
             for index in &again {
-                self.fates[*index] = Fate::Failed(
-                    "Marfa could not confirm the write, and a read showed this record was not written.".into(),
-                );
+                self.fates[*index] = Fate::Unsettled(NO_ANSWER);
             }
-            return self.stop("Marfa could not confirm the writes, so the import stopped. A read showed the records left were not written.".into());
+            return self.stop("Marfa could not confirm the writes, so the import stopped. The reads showed the records left were not written yet, and a write sent earlier may still be saved.".into());
         }
+        // The same records go again in the same body under the same key, so a send that lands late and this one are one write. A smaller set is a different body, which the key would refuse.
+        let key = if again == batch.indices {
+            batch.key
+        } else {
+            self.ids.next_id()
+        };
         self.queue.push_front(Batch {
             indices: again,
-            key: self.ids.next_id(),
+            key,
             settles: batch.settles + 1,
+            maybe: true,
         });
         self.next_batch()
     }
@@ -1498,22 +1570,17 @@ impl Machine {
         let mut report = Report {
             stopped: self.stopped.clone(),
             table: self.table.clone(),
+            table_maybe: self.maybe_table.clone(),
             preview: self.preview.clone(),
             ..Report::default()
         };
         if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {
+            report.table_maybe = Some(id.clone());
             report.stopped.get_or_insert_with(|| {
                 format!("The import was cut off while the table with id {id} was being made, so it may or may not exist.")
             });
         }
-        let in_flight: HashSet<usize> = match &self.pending {
-            Pending::Write { batch, .. }
-            | Pending::Read {
-                then: ReadFor::Settle(batch),
-                ..
-            } => batch.indices.iter().copied().collect(),
-            _ => HashSet::new(),
-        };
+        let in_flight: HashSet<usize> = self.in_flight().into_iter().collect();
         for (index, (record, fate)) in self.import.records.iter().zip(&self.fates).enumerate() {
             let mark = |note: String| Mark {
                 position: record.position,
