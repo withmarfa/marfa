@@ -1201,6 +1201,7 @@ const invocations: Record<string, () => string[]> = {
   "views update": () => [ID, "--version", "1", "--title", "Notes"],
   "views delete": () => [ID],
   "views items": () => [ID],
+  "views groups": () => [ID],
   "webhooks create": () => [
     "--delivery-url",
     "https://example.com/hook",
