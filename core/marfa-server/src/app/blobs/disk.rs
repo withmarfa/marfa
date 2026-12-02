@@ -37,7 +37,7 @@ pub struct Disk {
 /// A folder the store took, with what it opened inside it.
 #[derive(Debug)]
 pub struct Area {
-    folder: Held,
+    folder: Arc<Held>,
     /// The store whose marker the folder held when it was taken.
     id: String,
     /// Where the folder was taken.
@@ -62,7 +62,7 @@ fn identity(dir: &File) -> Option<(u64, u64)> {
 }
 
 impl Area {
-    fn new(folder: Held, private: bool, id: &str, root: &Path) -> Area {
+    fn new(folder: Arc<Held>, private: bool, id: &str, root: &Path) -> Area {
         let identity = identity(folder.dir());
         Area {
             folder,
@@ -256,7 +256,8 @@ impl Returning {
         }
     }
 
-    /// The locks of folders that went away which work under way still holds.
+    /// The locks work under way still holds that the store waits for before it takes the folder
+    /// again.
     fn held(&self) -> Vec<Weak<Area>> {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         gone.retain(|held| held.strong_count() > 0);
@@ -264,16 +265,16 @@ impl Returning {
     }
 }
 
-/// Why a store takes no write: work that began before its folder went away has not ended, or
-/// something else.
+/// Why a store takes no write: work that began in an earlier folder of the store, or of the one
+/// it replaced, still holds that folder's lock, or something else.
 #[derive(Debug)]
 pub struct Unwritable {
     pub waits: bool,
     pub why: String,
 }
 
-/// The reason a store waits for work that began before its folder went away, which
-/// [`Disk::unwritable`] tells from the others.
+/// The reason a store waits for earlier work of this server, which [`waits`] and
+/// [`Disk::unwritable`] tell from another server's lock.
 #[derive(Debug)]
 struct Waits(String);
 
@@ -284,6 +285,11 @@ impl std::fmt::Display for Waits {
 }
 
 impl std::error::Error for Waits {}
+
+/// Whether `error` is a store's refusal while it waits for earlier work to end.
+pub fn waits(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Waits>())
+}
 
 /// Which folder a disk store is, for what the server says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,8 +500,11 @@ impl Holding {
     /// The area of the store `id`, which the folder holds or is claimed for.
     fn into_area(self, id: &str, root: &Path) -> Arc<Area> {
         match self {
-            Holding::Own(area) => area,
-            Holding::Locked(folder) => Arc::new(Area::new(folder, true, id, root)),
+            // Work begun for another store keeps its own area, so that it is not taken for this
+            // store's once the marker names it.
+            Holding::Own(area) if area.id == id => area,
+            Holding::Own(area) => Arc::new(Area::new(area.folder.clone(), true, id, root)),
+            Holding::Locked(folder) => Arc::new(Area::new(Arc::new(folder), true, id, root)),
         }
     }
 }
@@ -548,7 +557,7 @@ impl Disk {
                 refused(place, root, "has a tmp folder that did not empty", error)
             })?;
         }
-        let area = Area::new(folder, true, &id, root);
+        let area = Area::new(Arc::new(folder), true, &id, root);
         area.tmp()
             .map_err(|error| refused(place, root, "has no tmp folder", error))?;
         Ok(Disk {
@@ -563,13 +572,22 @@ impl Disk {
     /// The store of the files area `root` through the lock work under way still holds on it
     /// since its store was let go for a change of settings. A lock still holding the folder at
     /// `root` is shared. One found gone is not: the store waits for the work that holds it, as
-    /// for any folder that went away. A lent folder that is another folder now, or lost its lock
-    /// file, gives nothing. Only the lock whose saved device and inode match the folder is
-    /// looked at. Nothing is changed: that work may be writing in `tmp`. It blocks.
+    /// for any folder that went away, and so does a folder with the same marker at the path of
+    /// one found gone whose device number differs. A lent folder that is another folder now, or
+    /// lost its lock file, gives nothing. Only the lock whose saved device and inode match the
+    /// folder is looked at; the others are read only for whether they were found gone. Nothing
+    /// is changed: that work may be writing in `tmp`. It blocks.
     pub fn shared_from(root: &Path, lent: &Lent) -> Option<Disk> {
         let dir = folder_lock::open_dir(root).ok()?;
-        let area = lent.alive().into_iter().find(|area| area.is_at(&dir))?;
         let id = marker_in(&dir, root, Place::BackupFiles).ok()??;
+        let held = lent.alive();
+        let Some(area) = held.iter().find(|area| area.is_at(&dir)) else {
+            // A disk that came back can have another device number.
+            return held
+                .iter()
+                .any(|area| area.is_gone() && area.root == root && area.id == id)
+                .then(|| Disk::unmounted_beside(id, root.to_path_buf(), Place::BackupFiles, lent));
+        };
         if area.id != id {
             return None;
         }
@@ -578,12 +596,12 @@ impl Disk {
                 id,
                 root: root.to_path_buf(),
                 place: Place::BackupFiles,
-                held: Mutex::new(Some(area)),
+                held: Mutex::new(Some(area.clone())),
                 returning: Returning::default(),
             }),
             Standing::Moved { gone: true } => {
                 let disk = Disk::unmounted(id, root.to_path_buf(), Place::BackupFiles);
-                disk.returning.note(&area);
+                disk.returning.note(area);
                 Some(disk)
             }
             Standing::Moved { gone: false } | Standing::Lost(_) => None,
@@ -605,15 +623,33 @@ impl Disk {
     }
 
     /// As [`Disk::unmounted`], for a folder named again: it waits for the work `lent` holds that
-    /// began in the folder at `root` before it went away.
+    /// began in the folder at `root`.
     pub fn unmounted_beside(id: String, root: PathBuf, place: Place, lent: &Lent) -> Disk {
         let disk = Disk::unmounted(id, root, place);
-        *disk
+        disk.wait_for(lent.at(&disk.root));
+        disk
+    }
+
+    /// The locks work may still hold: the folder's, and those of a folder found gone or of a
+    /// store this one replaced.
+    pub fn locks(&self) -> Vec<Weak<Area>> {
+        let mut locks = self.returning.held();
+        locks.extend(self.area().as_ref().map(Arc::downgrade));
+        locks
+    }
+
+    /// Before the folder is taken again, waits for the work that holds `areas`.
+    pub fn wait_for(&self, areas: Vec<Weak<Area>>) {
+        let mut gone = self
             .returning
             .gone
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = lent.at(&disk.root);
-        disk
+            .unwrap_or_else(PoisonError::into_inner);
+        for area in areas {
+            if area.strong_count() > 0 && !gone.iter().any(|held| held.ptr_eq(&area)) {
+                gone.push(area);
+            }
+        }
     }
 
     /// The id the marker in the backup folder's files area `root` holds, where it holds one. It
@@ -629,16 +665,14 @@ impl Disk {
             .clone()
     }
 
-    /// The folder at `root` as this store holds it, or newly locked. Refused while work that
-    /// began before the folder went away has not ended. It blocks.
+    /// The folder at `root` as this store holds it, or newly locked. The store's own lock is
+    /// looked at first, since a disk that replaced the one it was taken on can have the same
+    /// device and inode. It blocks.
     fn hold_at(&self, root: &Path) -> io::Result<Holding> {
         if let Some(area) = self.area()
-            && area.is_gone()
+            && area.standing(root) == (Standing::Moved { gone: true })
         {
             self.gone(&area);
-        }
-        if self.place == Place::BackupFiles && !self.returning.held().is_empty() {
-            return Err(self.waiting());
         }
         let dir = folder_lock::open_dir(root)?;
         if let Some(area) = self.area()
@@ -652,6 +686,16 @@ impl Disk {
                 dir,
                 format!("its file system takes no locks ({error})"),
             )),
+            Err((Untaken::Held, dir))
+                if self
+                    .returning
+                    .held()
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .any(|area| area.is_at(&dir)) =>
+            {
+                return Err(self.waiting());
+            }
             Err((why, _)) => Err(why),
         }
         .map_err(|why| io::Error::other(untaken(Place::BackupFiles, root, why).message))?;
@@ -820,7 +864,8 @@ impl Disk {
 
     /// Reaches the files area as [`Disk::reached`] does. Fails with why the area could not take
     /// this store's pending marker where it holds one, and with `None` otherwise. The failure is
-    /// of kind `ResourceBusy` where another server holds the folder's lock. It blocks.
+    /// of kind `ResourceBusy` where another server holds the folder's lock, or earlier work of
+    /// this server does. It blocks.
     pub fn reach(&self) -> Result<(), Option<io::Error>> {
         if self.reachable() {
             return Ok(());
@@ -842,7 +887,7 @@ impl Disk {
     /// back is taken by the look. It blocks.
     pub fn unwritable(&self) -> Option<Unwritable> {
         self.writable().err().map(|error| Unwritable {
-            waits: error.get_ref().is_some_and(|inner| inner.is::<Waits>()),
+            waits: waits(&error),
             why: error.to_string(),
         })
     }
@@ -903,10 +948,10 @@ impl Disk {
         }
     }
 
-    /// The refusal while work that began before the folder went away has not ended.
+    /// The refusal while earlier work of this server still holds the folder's lock.
     fn waiting(&self) -> io::Error {
         let why = format!(
-            "work that began in {} before it went away has not ended, so the server waits for it \
+            "work that began in {} earlier has not ended, so the server waits for it \
              before it takes the folder again",
             self.root.display()
         );
@@ -1005,7 +1050,7 @@ impl Disk {
             tracing::info!("The backup folder took the store an earlier adopt recorded");
         }
         let area = Arc::new(Area::new(
-            folder,
+            Arc::new(folder),
             self.place == Place::BackupFiles,
             &self.id,
             &self.root,
@@ -1681,10 +1726,264 @@ mod tests {
         let lent = Lent::default();
         lent.keep(disk.let_go());
         let other = Disk::open(&second, Place::BackupFiles, None).unwrap();
-        // A folder the lock was not taken on matches nothing, whatever the lock's state.
+        // A folder the lock was not taken on matches nothing, whatever the lock's state, and the
+        // lock of another folder is not looked at: a look would find it gone.
         folder_lock::as_removed(|| assert!(Disk::shared_from(&second, &lent).is_none()));
-        assert!(Disk::shared_from(&first, &lent).is_some());
+        assert!(!held.is_gone());
+        let shared = Disk::shared_from(&first, &lent).unwrap();
+        assert!(Arc::ptr_eq(&held, &shared.hold().unwrap()));
         drop((held, other));
+    }
+
+    #[test]
+    fn a_lent_folder_is_shared_only_while_it_holds_the_marker_of_the_store_it_was_taken_for() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        let lent = Lent::default();
+        lent.keep(disk.let_go());
+        // The witness: the same folder is shared while its marker names the store.
+        assert!(Disk::shared_from(&root, &lent).is_some());
+
+        let other = Uuid::now_v7().to_string();
+        fs::write(root.join(MARKER), &other).unwrap();
+        assert!(Disk::shared_from(&root, &lent).is_none());
+        drop(held);
+    }
+
+    /// The folder `disk` held, moved away and found gone, and another folder holding the same
+    /// marker now at its path: a disk that came back with another device number.
+    fn gone_and_replaced_by_a_copy(parent: &Path, disk: &Disk, root: &Path) -> PathBuf {
+        let away = parent.join("away");
+        fs::rename(root, &away).unwrap();
+        folder_lock::as_removed(|| assert!(disk.unwritable().is_some()));
+        fs::create_dir(root).unwrap();
+        fs::copy(away.join(MARKER), root.join(MARKER)).unwrap();
+        fs::create_dir(root.join(TMP)).unwrap();
+        fs::write(root.join(TMP).join("half"), b"x").unwrap();
+        away
+    }
+
+    #[test]
+    fn a_folder_named_again_that_is_another_folder_than_the_one_found_gone_waits_for_that_work() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        gone_and_replaced_by_a_copy(parent.path(), &disk, &root);
+        let lent = Lent::default();
+        lent.keep(disk.let_go());
+
+        let named = Disk::shared_from(&root, &lent).unwrap();
+        assert!(named.unwritable().is_some_and(|found| found.waits));
+        assert!(root.join(TMP).join("half").exists(), "tmp was emptied");
+        // The witness: a store opened on the folder takes it at once and empties its tmp.
+        let opened = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        assert!(!root.join(TMP).join("half").exists());
+        drop(opened);
+
+        drop(held);
+        assert!(named.hold().is_ok());
+    }
+
+    #[test]
+    fn a_folder_named_again_that_holds_another_stores_marker_is_not_taken_for_the_one_found_gone() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        gone_and_replaced_by_a_copy(parent.path(), &disk, &root);
+        let lent = Lent::default();
+        lent.keep(disk.let_go());
+        // The witness: with its own marker the folder is taken for that store.
+        assert!(Disk::shared_from(&root, &lent).is_some());
+
+        fs::write(root.join(MARKER), Uuid::now_v7().to_string()).unwrap();
+        assert!(Disk::shared_from(&root, &lent).is_none());
+        drop(held);
+    }
+
+    #[test]
+    fn a_claim_of_a_folder_the_store_holds_is_for_the_new_store_and_not_for_work_begun_before() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let before = disk.hold().unwrap();
+        fs::remove_file(root.join(MARKER)).unwrap();
+        let id = Uuid::now_v7().to_string();
+
+        let claim = disk.claim(&root, &id).unwrap();
+        assert!(
+            Arc::ptr_eq(&claim.area.folder, &before.folder),
+            "a second lock was taken"
+        );
+        let adopted = claim.promote().unwrap();
+        let after = adopted.hold().unwrap();
+        assert!(after.kept(&root).is_ok());
+        let said = before.kept(&root).unwrap_err().to_string();
+        assert!(said.contains("does not hold this store's marker"), "{said}");
+    }
+
+    #[test]
+    fn an_adopt_of_another_unmarked_folder_does_not_wait_for_work_begun_in_the_one_gone() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let before = disk.hold().unwrap();
+        fs::rename(&root, parent.path().join("away")).unwrap();
+        fs::create_dir(&root).unwrap();
+        folder_lock::as_removed(|| assert!(disk.unwritable().is_some()));
+        // The witness: the work that began in the folder gone still holds its lock.
+        assert!(!disk.locks().is_empty());
+
+        let id = Uuid::now_v7().to_string();
+        let claim = disk.claim(&root, &id).unwrap();
+        claim.undo().unwrap();
+        // That work checks the marker of its own store, so it writes nothing there.
+        assert!(before.kept(&root).is_err());
+    }
+
+    #[test]
+    fn an_adopt_of_the_folder_work_found_gone_still_holds_waits_and_does_not_blame_another_server()
+    {
+        let (parent, disk, held) = gone_and_back_while_held();
+        let root = parent.path().join("files");
+        fs::remove_file(root.join(MARKER)).unwrap();
+        let id = Uuid::now_v7().to_string();
+
+        let refused = disk.claim(&root, &id).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
+        assert!(waits(&refused), "{refused}");
+        assert!(!refused.to_string().contains("another Marfa server"));
+        // The witness: another server's lock is told apart.
+        let other = folder_lock::lock_dir(folder_lock::open_dir(&root).unwrap());
+        assert!(other.is_err());
+
+        drop(held);
+        disk.claim(&root, &id).unwrap().undo().unwrap();
+    }
+
+    #[test]
+    fn a_pending_claim_that_waits_for_earlier_work_is_told_from_another_servers_lock() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        let (id, lent) = (Uuid::now_v7().to_string(), Lent::default());
+        lent.keep(disk.let_go());
+        fs::remove_file(root.join(MARKER)).unwrap();
+        fs::write(root.join(PENDING), &id).unwrap();
+
+        let again = Disk::unmounted_beside(id.clone(), root.clone(), Place::BackupFiles, &lent);
+        let earlier = again.reach().unwrap_err().unwrap();
+        assert_eq!(earlier.kind(), io::ErrorKind::ResourceBusy, "{earlier}");
+        assert!(waits(&earlier), "{earlier}");
+        drop(held);
+        assert!(again.reach().is_ok());
+
+        // The witness: a lock of another server is `ResourceBusy` too, and does not wait.
+        let other = parent.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join(PENDING), &id).unwrap();
+        let server = folder_lock::lock_dir(folder_lock::open_dir(&other).unwrap()).unwrap();
+        let alone = Disk::unmounted(id, other, Place::BackupFiles);
+        let busy = alone.reach().unwrap_err().unwrap();
+        assert_eq!(busy.kind(), io::ErrorKind::ResourceBusy, "{busy}");
+        assert!(!waits(&busy), "{busy}");
+        drop(server);
+    }
+
+    /// A disk image mounted at a path of the test's own, detached when this is dropped.
+    #[cfg(target_os = "macos")]
+    struct Mounted(PathBuf);
+
+    #[cfg(target_os = "macos")]
+    impl Mounted {
+        fn hdiutil(args: &[&std::ffi::OsStr]) {
+            let out = std::process::Command::new("hdiutil")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        fn made(image: &Path) {
+            Self::hdiutil(&[
+                "create".as_ref(),
+                "-quiet".as_ref(),
+                "-size".as_ref(),
+                "8m".as_ref(),
+                "-fs".as_ref(),
+                "APFS".as_ref(),
+                "-volname".as_ref(),
+                "marfa".as_ref(),
+                image.as_os_str(),
+            ]);
+        }
+
+        fn attach(image: &Path, at: &Path) -> Mounted {
+            Self::hdiutil(&[
+                "attach".as_ref(),
+                "-quiet".as_ref(),
+                "-noverify".as_ref(),
+                "-nobrowse".as_ref(),
+                "-noautoopen".as_ref(),
+                "-mountpoint".as_ref(),
+                at.as_os_str(),
+                image.as_os_str(),
+            ]);
+            Mounted(at.to_path_buf())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("hdiutil")
+                .args(["detach", "-quiet", "-force"])
+                .arg(&self.0)
+                .output();
+        }
+    }
+
+    /// A disk that replaced the one a store holds can get its device and inode, so only a look
+    /// at the store's own lock shows it is dead.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_adopt_of_a_replacement_disk_with_the_old_disks_device_and_inode_takes_a_lock_of_its_own()
+    {
+        let parent = TempDir::new().unwrap();
+        let (mount, root) = (
+            parent.path().join("mount"),
+            parent.path().join("mount/files"),
+        );
+        fs::create_dir(&mount).unwrap();
+        let images = ["old", "new"].map(|name| parent.path().join(format!("{name}.dmg")));
+        images.iter().for_each(|image| Mounted::made(image));
+
+        // Another disk mounted meanwhile can take the number, so the test tries again.
+        let (disk, _new) = (0..5)
+            .find_map(|_| {
+                let old = Mounted::attach(&images[0], &mount);
+                let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+                let numbers = identity(&folder_lock::open_dir(&root).unwrap());
+                drop(old);
+                let new = Mounted::attach(&images[1], &mount);
+                fs::create_dir(&root).unwrap();
+                (identity(&folder_lock::open_dir(&root).unwrap()) == numbers).then_some((disk, new))
+            })
+            .expect("no replacement disk got the old disk's device and inode");
+
+        let id = Uuid::now_v7().to_string();
+        let claim = disk.claim(&root, &id).unwrap();
+        assert!(claim.held());
+        claim.undo().unwrap();
+        assert!(!root.join(PENDING).exists());
     }
 
     #[test]

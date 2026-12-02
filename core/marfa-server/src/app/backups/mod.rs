@@ -517,6 +517,30 @@ enum Look {
     Gone,
     /// Another Marfa server holds the folder while this store's claim waits, as the words say.
     Held(String),
+    /// Earlier work of this server holds the folder while this store's claim waits, as the words
+    /// say.
+    Waits(String),
+}
+
+/// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
+/// unless the store says it waits for earlier work of this server.
+fn look_at(folder: &Folder) -> Look {
+    match folder.files().reach() {
+        Ok(()) => Look::There,
+        Err(Some(untaken)) if untaken.kind() == std::io::ErrorKind::ResourceBusy => {
+            let why = format!(
+                "The backup folder {} takes no copies: {}",
+                folder.root().display(),
+                claim_waits(&untaken)
+            );
+            if super::blobs::disk::waits(&untaken) {
+                Look::Waits(why)
+            } else {
+                Look::Held(why)
+            }
+        }
+        Err(_) => Look::Gone,
+    }
 }
 
 /// A file the destination holds, as one read of it answers.
@@ -1395,17 +1419,7 @@ impl App {
         let (folder, faults) = (folder.clone(), self.faults.clone());
         let answered = super::health::bounded(move || {
             faults.hold_blocking(HOLD_DISK_PROBE);
-            let there = match folder.files().reach() {
-                Ok(()) => Look::There,
-                Err(Some(untaken)) if untaken.kind() == std::io::ErrorKind::ResourceBusy => {
-                    Look::Held(format!(
-                        "The backup folder {} takes no copies: {}",
-                        folder.root().display(),
-                        claim_waits(&untaken)
-                    ))
-                }
-                Err(_) => Look::Gone,
-            };
+            let there = look_at(&folder);
             looking.store(false, Ordering::Release);
             there
         })
@@ -1672,6 +1686,8 @@ pub enum StoreFault {
     FolderGone,
     /// Another Marfa server holds the backup folder while this store's adopt claim waits.
     FolderHeld,
+    /// Earlier work of this server holds the backup folder while this store's adopt claim waits.
+    FolderWaits,
     /// A look at the backup folder did not answer in time.
     FolderSilent,
     /// The last run of `blob-replicate` copied nothing because the destination refused.
@@ -1711,6 +1727,7 @@ fn store_trouble(
                 return Some((StoreFault::FolderGone, folder_not_there(folder)));
             }
             Some(Some(Look::Held(error))) => return Some((StoreFault::FolderHeld, error)),
+            Some(Some(Look::Waits(error))) => return Some((StoreFault::FolderWaits, error)),
             Some(None) => {
                 let error = format!(
                     "The backup folder {} did not answer in time.",
@@ -2495,6 +2512,43 @@ mod tests {
 
     fn numbered(index: usize) -> Hash {
         Hash::parse(&format!("sha256:{index:064x}")).unwrap()
+    }
+
+    #[test]
+    fn a_claim_that_waits_for_earlier_work_is_not_called_held_by_another_server() {
+        use crate::app::blobs::disk::{self, Disk, Place};
+        use crate::folder_lock::{lock_dir, open_dir};
+        let root = tempfile::TempDir::new().unwrap();
+        let folder = backup_folder::unmounted_at(root.path());
+        let area = root.path().join("files").join("instance");
+        std::fs::create_dir_all(&area).unwrap();
+        let id = folder.files().id().to_string();
+        std::fs::write(area.join(disk::PENDING), &id).unwrap();
+
+        // The witness: another server's lock on the folder is held by that server.
+        let server = lock_dir(open_dir(&area).unwrap()).ok().unwrap();
+        let look = look_at(&folder);
+        assert!(matches!(look, Look::Held(_)), "{look:?}");
+        let destination = Destination::Folder(folder.clone());
+        let (fault, _) = store_trouble(&destination, Some(Some(look)), None).unwrap();
+        assert_eq!(fault, StoreFault::FolderHeld);
+        drop(server);
+
+        // Earlier work of this server holds it, and the store waits for that work.
+        let work = Disk::open(&area, Place::BackupFiles, None).unwrap();
+        let held = work.hold().unwrap();
+        std::fs::remove_file(area.join(disk::MARKER)).unwrap();
+        let waiting = Disk::unmounted(id, area, Place::BackupFiles);
+        waiting.wait_for(work.let_go());
+        folder.swap(waiting);
+        let look = look_at(&folder);
+        let Look::Waits(said) = &look else {
+            panic!("{look:?}");
+        };
+        assert!(!said.contains("another Marfa server"), "{said}");
+        let (fault, error) = store_trouble(&destination, Some(Some(look)), None).unwrap();
+        assert_eq!(fault, StoreFault::FolderWaits, "{error}");
+        drop(held);
     }
 
     /// `hours` after the first backup.

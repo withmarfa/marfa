@@ -126,7 +126,7 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 
 Where `backup_path` is set, while the folder at `<backup_path>/files/<instance id>/` holds the marker of the store the server recorded there but is not the folder the server took for that store, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `folder_lock_lost`.
 
-**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until it has the folder it took again, and the owner learns why the copies and backups wait. A folder that went away and is back at its path stays refused while work that began in it before it went away has not ended (`instance/backup-folder-lock-until-end`), and the entry then says that the server waits for that work, not that another server holds the folder.
+**Reason:** a folder moved away and another put at its path, or a lock file another server holds, means the folder may be another server's. The server copies nothing into it and writes no backup there (`instance/backup-folder-lock-lost-run`) until it has the folder it took again, and the owner learns why the copies and backups wait. A folder the server found gone, and that is back at its path, stays refused while work that began in it earlier has not ended (`instance/backup-folder-lock-until-end`), and the entry then says that the server waits for that work, not that another server holds the folder.
 
 **Tests:** `compliance/backup-folder.test.ts › lists in attention a files folder put in place of the one the server took, copies no file into it, and copies again once that folder is back`.
 
@@ -838,7 +838,7 @@ Where `backup_path` is set, when the server runs a backup, the server MUST first
 
 Where the file system takes file locks and keeps them, while a backup the server began to write in a backup folder has not ended, the server MUST keep any other process from taking an exclusive lock on that folder's `files/<instance id>/`, even once `backup_path` names another folder or none.
 
-**Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The backup keeps its own handle on the folder's lock to its end, whether it was put, failed or was given up, and the server lets the folder go then. A folder that went away and came back is taken by the store again only once that work ends, since the server cannot tell whether a share it lost took its locks with it; it neither looks at the old lock nor lends it again in the meantime. The server checks that the folder at the path is the one the lock was taken on (`instance/backup-folder-lock-lost-run`). That check does not show that a network share still honors the lock.
+**Reason:** a server that took the folder meanwhile could find a half-written backup beside its own work. The backup keeps its own handle on the folder's lock to its end, whether it was put, failed or was given up, and the server lets the folder go then. A folder the server found gone, and that came back, is taken by the store again only once that work ends, since the server cannot tell whether a share it lost took its locks with it; it neither looks at the old lock nor lends it again in the meantime. Work that never ends, such as a call stuck on a share that stopped answering, keeps the folder from being taken until that call returns or the server restarts. The server checks that the folder at the path is the one the lock was taken on (`instance/backup-folder-lock-lost-run`). That check does not show that a network share still honors the lock.
 
 **Tests:** `compliance/backup-folder.test.ts › keeps another process off its files folder until a backup ends, though backup_path was removed while it was written`.
 
@@ -852,9 +852,9 @@ Where `backup_path` is set, while the folder at `<backup_path>/files/<instance i
 
 ### `instance/backup-folder-named-again`
 
-If `backup_path` names a folder again while a backup the server began to write there has not ended, then the server MUST take that folder into use, unless the folder has gone away since that backup began.
+If `backup_path` names a folder again while a backup the server began to write there has not ended, then the server MUST take that folder into use, unless the server found that folder gone after that backup began.
 
-**Reason:** the lock the backup holds is the server's own, so no other server has the folder open. A folder that has gone away since is one the old lock may no longer cover, so the server takes it into use but writes in it only once the backup ends (`instance/backup-folder-lock-until-end`). No door or fault makes a folder go away and return as the same folder, so server tests, not a fixture, hold that exception.
+**Reason:** the lock the backup holds is the server's own, so no other server has the folder open. The old lock may no longer cover a folder the server found gone, so the server attaches that folder but writes nothing in it until the work that began in it ends (`instance/backup-folder-lock-until-end`). Server tests, not a fixture, hold that exception.
 
 **Tests:** `compliance/backup-folder.test.ts › takes its folder into use again when backup_path names it while a backup begun there is still being written`.
 
@@ -884,9 +884,11 @@ Where `backup_path` is set, if a backup run fails because `<backup_path>/files/<
 
 ### `instance/backup-folder-adopt`
 
-Where `backup_path` is set, when a caller holding `backups.manage` sends `POST /backups/folder/adopt` while the folder `backup_path` names exists and `<backup_path>/files/<instance id>/` holds no store marker, the server MUST take that files folder as a store of kind `folder` with an id no store had before, which it answers in `store_id`.
+Where `backup_path` is set, when a caller holding `backups.manage` sends `POST /backups/folder/adopt` while the folder `backup_path` names exists and `<backup_path>/files/<instance id>/` holds no store marker, the server MUST take that files folder as a store of kind `folder` with an id no store had before, which it answers in `store_id`, unless the server found the folder the store held gone and work that began in that folder earlier has not ended.
 
-**Tests:** `compliance/backup-folder.test.ts › refuses to back up into a files folder that lost its marker, names the adopt command, and adopts it afresh, changing no other store`.
+**Reason:** that work still holds the folder's lock, which the adopt cannot take, so the server answers `503 blob_store_unavailable` naming the work, and the adopt goes through once that work ends. Work that began in a folder the server found gone is not waited for when the adopt names another folder, since that work writes only where the folder holds its own store's marker. Server tests, not a fixture, hold that exception.
+
+**Tests:** `compliance/backup-folder.test.ts › refuses to back up into a files folder that lost its marker, names the adopt command, and adopts it afresh, changing no other store`, `› backs up after an adopt of the files folder the server still holds, whose marker was removed`.
 
 ### `instance/backup-folder-adopt-forgets`
 

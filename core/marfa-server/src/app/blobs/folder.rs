@@ -637,6 +637,7 @@ impl Folder {
 
     /// Makes `disk` the files area's store, and lets the one it replaces go.
     pub fn swap(&self, disk: Disk) {
+        disk.wait_for(self.files().locks());
         let old = std::mem::replace(
             &mut *self.files.write().unwrap_or_else(PoisonError::into_inner),
             Arc::new(disk),
@@ -1124,6 +1125,65 @@ mod tests {
         assert!(folder.delete(Area::Parts, "none").is_err(), "deleted");
         assert!(folder.clear_leftovers().is_err(), "cleared");
         assert!(begun.place().is_err(), "placed");
+    }
+
+    #[test]
+    fn a_backup_runs_in_a_folder_the_store_held_when_an_adopt_of_it_changed_the_store() {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
+        let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
+        folder.promote(claim, |_| ()).0.unwrap();
+
+        let _lock = folder.hold().unwrap();
+        let mut begun = folder.partial(Area::Parts, "begun").unwrap();
+        begun.append(b"x").unwrap();
+        begun.place().unwrap();
+        assert!(folder.reachable());
+    }
+
+    #[test]
+    fn a_folder_named_again_after_an_adopt_of_the_folder_the_store_held_is_shared_under_the_new_store()
+     {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
+        let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
+        folder.promote(claim, |_| ()).0.unwrap();
+        let backup = folder.hold().unwrap();
+        let lent = Lent::default();
+        lent.keep(folder.let_go());
+
+        let shared = Disk::shared_from(&folder.area(), &lent).unwrap();
+        assert!(shared.unwritable().is_none());
+        assert!(Arc::ptr_eq(&backup, &shared.hold().unwrap()));
+    }
+
+    #[test]
+    fn a_follow_to_the_store_the_record_names_keeps_waiting_for_the_work_that_held_the_folder() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("disk");
+        fs::create_dir(&root).unwrap();
+        let folder = opened(&root);
+        let backup = folder.hold().unwrap();
+        let away = parent.path().join("away");
+        fs::rename(&root, &away).unwrap();
+        folder_lock::as_removed(|| assert!(folder.files().unwritable().is_some()));
+        let recorded = Uuid::now_v7().to_string();
+        folder.settle(Some(recorded.clone())).unwrap();
+        assert_eq!(folder.files().id(), recorded);
+
+        // The folder is back with the claim for the store the record names.
+        fs::rename(&away, &root).unwrap();
+        fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
+        fs::write(folder.area().join(disk::PENDING), &recorded).unwrap();
+        let said = folder.files().unwritable().unwrap();
+        assert!(said.waits, "{}", said.why);
+        assert!(!said.why.contains("another Marfa server"), "{}", said.why);
+
+        drop(backup);
+        assert!(folder.files().unwritable().is_none());
+        assert!(folder.reachable());
     }
 
     #[test]

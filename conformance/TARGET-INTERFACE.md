@@ -322,9 +322,11 @@ stays because that thing is what it checks.
   lock file in the files folder again", move the files folder away while the
   server runs and put a folder holding its marker at the path, or remove its
   lock file. No door or fault does either, and the folder's device, inode and
-  marker are the subject. A folder that goes away and returns as the same
-  folder, while a backup still holds its lock, cannot be made through any door
-  or fault, so the server's own tests hold what the server does then.
+  marker are the subject. A folder that goes away and returns while a backup
+  still holds its lock could be made on macOS with a disk image, but no fixture
+  does: the device number a disk gets depends on what else is mounted, so a
+  fixture could not hold it reliably. The server's own tests hold what the
+  server does then, and use disk images for a replacement disk.
   "gives the files folder the store an adopt recorded once its disk is back"
   moves the files folder away while the server is stopped and back while it
   runs, and reads the adopt's claim in it, because only a disk that goes away

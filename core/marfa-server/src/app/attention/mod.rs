@@ -163,6 +163,9 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             StoreFault::FolderHeld => {
                 "The backup folder is open in another Marfa server".to_string()
             }
+            StoreFault::FolderWaits => {
+                "The backup folder waits for earlier work to end".to_string()
+            }
             StoreFault::FolderSilent => "The backup folder is not answering".to_string(),
             StoreFault::Refused => format!("Files are waiting for their copy in the {place}"),
             StoreFault::Unusable => "The backup destination cannot be used".to_string(),

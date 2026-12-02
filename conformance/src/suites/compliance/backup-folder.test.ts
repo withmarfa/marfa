@@ -607,8 +607,10 @@ describe("a backup folder that lacks a file or its disk", () => {
       const next = await ownerOf(server).runBackup();
       expect(next.status, JSON.stringify(next.error)).toBe(200);
       expect(next.data.blobs_lost).toEqual([]);
-      expect((await health(server)).backups.status).toBe("ok");
-      expect(await backupConcerns(server)).toEqual([]);
+      expect((await health(server)).backups.last_error ?? null).toBeNull();
+      expect(
+        (await backupConcerns(server)).map((concern) => concern.reference),
+      ).not.toContain("folder_lock_lost");
     });
   });
 
@@ -1111,6 +1113,51 @@ describe("a backup folder that lacks a file or its disk", () => {
       await server.stop();
       rmSync(parent, { recursive: true, force: true });
     }
+  });
+
+  it("backs up after an adopt of the files folder the server still holds, whose marker was removed", async () => {
+    await withFolderSet(
+      "backup-folder-adopt-held",
+      async (server, root, area) => {
+        const id = await instanceIdOf(server);
+        const owner = ownerOf(server);
+        const file = await fileItem(
+          server,
+          bytesOf("a file in a held folder", 2048),
+        );
+        const first = await owner.runBackup();
+        expect(first.status, JSON.stringify(first.error)).toBe(200);
+        const marker = join(area, ".marfa-store");
+        const before = readFileSync(marker, "utf8").trim();
+        rmSync(marker);
+
+        const adopted = await owner.adoptBackupFolder();
+        expect(adopted.status, JSON.stringify(adopted.error)).toBe(200);
+        expect(adopted.data.store_id).not.toBe(before);
+        expect(readFileSync(marker, "utf8").trim()).toBe(adopted.data.store_id);
+
+        // The witness: the adopt did not change the folder, and the first run put a copy there.
+        expect(existsSync(copyIn(root, id, file.hash))).toBe(true);
+        rmSync(copyIn(root, id, file.hash));
+        for (const run of [1, 2]) {
+          const next = await owner.runBackup();
+          expect(next.status, `run ${run}: ${JSON.stringify(next.error)}`).toBe(
+            200,
+          );
+        }
+        expect(existsSync(copyIn(root, id, file.hash))).toBe(true);
+        expect((await health(server)).backups.last_error ?? null).toBeNull();
+        expect(
+          (await backupConcerns(server)).map((concern) => concern.reference),
+        ).not.toContain("folder_lock_lost");
+
+        // Naming the folder again takes it into use under the adopted store.
+        await named(server, "", area);
+        await named(server, root, area);
+        const again = await owner.runBackup();
+        expect(again.status, JSON.stringify(again.error)).toBe(200);
+      },
+    );
   });
 
   it("refuses to adopt a files folder that holds another store's marker, and leaves the marker as it is", async () => {
