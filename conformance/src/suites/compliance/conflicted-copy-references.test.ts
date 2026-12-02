@@ -91,7 +91,7 @@ async function referenced(copy: string): Promise<string[]> {
 }
 
 describe("a conflicted copy's references", () => {
-  it("links the copy to each item its body names, once, by title, id, alias and heading", async () => {
+  it("links a conflicted copy to each item its body names, once each, by title, id, alias or heading", async () => {
     const [byTitle, byId, byAlias, byHeading, repeated] = await Promise.all([
       note(named("by title")),
       note(named("by id")),
@@ -128,7 +128,7 @@ describe("a conflicted copy's references", () => {
     trackEdge(ctx, derived.data.data[0]!.id);
   });
 
-  it("links the copy to nothing a link in code, a comment or a heading, or a name that names no item, names", async () => {
+  it("does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds", async () => {
     const solo = await note(named("solo"));
     const soloTitle = (await client.getItem(solo)).data.item.properties
       .title as string;
@@ -160,7 +160,7 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(afterwards.copy)).toEqual([arrived]);
   });
 
-  it("links the copy to nothing a name that names more than one item names, whole or in part", async () => {
+  it("does not link a conflicted copy to a title more than one item holds, whole or before its heading", async () => {
     const pair = named("pair");
     const first = await note(pair);
     const whole = named("whole");
@@ -177,7 +177,7 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(ambiguous.copy)).toEqual([]);
   });
 
-  it("links the copy to its original by id, and not by the title the two share", async () => {
+  it("links a conflicted copy to its original by id, and not by the title they share", async () => {
     const title = named("shared title");
     const probe = await conflict("a body that names nothing", { title });
     // The witness: the original is linkable from a copy, by its id.
@@ -188,7 +188,7 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(byTitle.copy)).toEqual([]);
   });
 
-  it("links the copy to no item in the bin, and to none its writer may not read", async () => {
+  it("does not link a conflicted copy to an item in the bin, or to one its writer may not read", async () => {
     const live = await note(named("live"));
     const binned = await note(named("binned"));
     const liveTitle = (await client.getItem(live)).data.item.properties
@@ -236,7 +236,9 @@ describe("a conflicted copy's references", () => {
       task.data.item.properties.title as string,
     ]
       .map((title) => `[[${title}]]`)
-      .concat([bookmark.data.item.id, task.data.item.id].map((id) => `[[${id}]]`))
+      .concat(
+        [bookmark.data.item.id, task.data.item.id].map((id) => `[[${id}]]`),
+      )
       .join(" ");
 
     // The witness: a writer holding the edge grant and read on the target.
@@ -247,21 +249,17 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(withheld.copy)).toEqual([]);
   });
 
-  it("announces each of the copy's references after the copy's create and before the original's update", async ({
+  it("announces a conflicted copy's references after its creation and before the original's update", async ({
     signal,
   }) => {
     const target = await note(named("announced"));
     const title = (await client.getItem(target)).data.item.properties
       .title as string;
-    const original = await conflict("a first body, to read the copy's title", {
-      title: named("announced original"),
-    });
-    expect(original.copy).not.toBe("");
 
     const made = await client.createItem({
       type: "core.note",
       source: ctx.source,
-      properties: { title: named("announcing original"), body: "before" },
+      properties: { title: named("announced original"), body: "before" },
     });
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
     const id = made.data.item.id;

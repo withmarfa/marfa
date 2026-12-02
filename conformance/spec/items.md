@@ -3036,6 +3036,14 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 **Tests:** `compliance/links.test.ts › does not resolve into a copy where the type requires its link`.
 
+### `items/conflicted-copy-references`
+
+When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST, in the transaction that writes the copy, write a `references` edge from the copy to each item that a link in the copy's body names, once each, where the link names by its ID or by its title one active or archived item other than the copy that the writer may read, and where the writer may write the edge.
+
+**Reason:** a device writes the edges of a body it sends to the item, and takes them out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so nothing else links the copy to what its body names.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› links a conflicted copy to its original by id, and not by the title they share`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`, `› announces a conflicted copy's references after its creation and before the original's update`.
+
 ### `items/tombstone`
 
 When the server purges an item through `POST /items/{id}/purge` or a bulk `purge`, the server MUST record under its type a tombstone of its link and of its natural key, each it held, with `purged_at` and `settled_at` both the purge time.
