@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{Destination, REPLICATION, blocking, counted, forget_backups, found, running};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
-use crate::app::blobs::disk::{Claim, PENDING};
+use crate::app::blobs::disk::{Claim, PENDING, waits};
 use crate::app::blobs::folder::{Adoptable, Folder, Unanswered};
 use crate::app::blobs::{Attached, Blobs, unsettled};
 use crate::app::faults::{
@@ -447,16 +447,7 @@ impl App {
                     ),
                 ));
             }
-            Ok(Err(error)) => {
-                return Err(Refusal::new(
-                    Code::BlobStoreUnavailable,
-                    format!(
-                        "The backup folder {root} could not be claimed, so nothing was adopted: \
-                         {error}. Check that the folder is writable and its disk has room, then \
-                         try again."
-                    ),
-                ));
-            }
+            Ok(Err(error)) => return Err(not_claimed(&root, &error)),
             Err(Unanswered::Busy) => {
                 return Err(unanswered(
                     &root,
@@ -634,6 +625,23 @@ impl App {
              not undone: {why}. The server removes it once the folder answers."
         ))
     }
+}
+
+/// The refusal for a folder that took no claim: earlier work of this server holds its lock, or
+/// the folder could not be written.
+pub(crate) fn not_claimed(root: &str, error: &std::io::Error) -> Refusal {
+    let advice = if waits(error) {
+        "Try again once that work ends."
+    } else {
+        "Check that the folder is writable and its disk has room, then try again."
+    };
+    Refusal::new(
+        Code::BlobStoreUnavailable,
+        format!(
+            "The backup folder {root} could not be claimed, so nothing was adopted: {error}. \
+             {advice}"
+        ),
+    )
 }
 
 /// `refusal`, or where the folder keeps the adopt's claim, the refusal saying so.

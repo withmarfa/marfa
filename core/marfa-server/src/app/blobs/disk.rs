@@ -571,7 +571,8 @@ impl Disk {
 
     /// The store of the files area `root` through the lock work under way still holds on it
     /// since its store was let go for a change of settings. A lock still holding the folder at
-    /// `root` is shared. One found gone is not: the store waits for the work that holds it, as
+    /// `root` is shared, under a new area for the store the marker names where the folder was
+    /// adopted since. One found gone is not: the store waits for the work that holds it, as
     /// for any folder that went away, and so does a folder with the same marker at the path of
     /// one found gone whose device number differs. A lent folder that is another folder now, or
     /// lost its lock file, gives nothing. Only the lock whose saved device and inode match the
@@ -581,24 +582,39 @@ impl Disk {
         let dir = folder_lock::open_dir(root).ok()?;
         let id = marker_in(&dir, root, Place::BackupFiles).ok()??;
         let held = lent.alive();
-        let Some(area) = held.iter().find(|area| area.is_at(&dir)) else {
+        let at: Vec<&Arc<Area>> = held.iter().filter(|area| area.is_at(&dir)).collect();
+        let Some(area) = at.iter().find(|area| area.id == id).or(at.first()).copied() else {
             // A disk that came back can have another device number.
             return held
                 .iter()
                 .any(|area| area.is_gone() && area.root == root && area.id == id)
                 .then(|| Disk::unmounted_beside(id, root.to_path_buf(), Place::BackupFiles, lent));
         };
-        if area.id != id {
-            return None;
-        }
         match area.standing(root) {
-            Standing::Kept => Some(Disk {
+            Standing::Kept if area.id == id => Some(Disk {
                 id,
                 root: root.to_path_buf(),
                 place: Place::BackupFiles,
                 held: Mutex::new(Some(area.clone())),
                 returning: Returning::default(),
             }),
+            // The folder was adopted since the work that holds its lock began.
+            Standing::Kept => {
+                let disk = Disk {
+                    held: Mutex::new(Some(Arc::new(Area::new(
+                        area.folder.clone(),
+                        true,
+                        &id,
+                        root,
+                    )))),
+                    id,
+                    root: root.to_path_buf(),
+                    place: Place::BackupFiles,
+                    returning: Returning::default(),
+                };
+                disk.wait_for(lent.at(root));
+                Some(disk)
+            }
             Standing::Moved { gone: true } => {
                 let disk = Disk::unmounted(id, root.to_path_buf(), Place::BackupFiles);
                 disk.returning.note(area);
@@ -1736,7 +1752,8 @@ mod tests {
     }
 
     #[test]
-    fn a_lent_folder_is_shared_only_while_it_holds_the_marker_of_the_store_it_was_taken_for() {
+    fn a_lent_folder_whose_marker_names_another_store_is_shared_over_the_same_lock_for_that_store()
+    {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("files");
         let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
@@ -1748,7 +1765,10 @@ mod tests {
 
         let other = Uuid::now_v7().to_string();
         fs::write(root.join(MARKER), &other).unwrap();
-        assert!(Disk::shared_from(&root, &lent).is_none());
+        let shared = Disk::shared_from(&root, &lent).unwrap();
+        assert_eq!(shared.id(), other);
+        assert!(Arc::ptr_eq(&shared.hold().unwrap().folder, &held.folder));
+        assert!(held.kept(&root).is_err());
         drop(held);
     }
 
@@ -1865,6 +1885,68 @@ mod tests {
     }
 
     #[test]
+    fn an_adopt_of_a_folder_named_again_while_work_holds_its_lock_waits_though_it_was_never_found_gone()
+     {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let recorded = disk.id().to_string();
+        let held = disk.hold().unwrap();
+        let lent = Lent::default();
+        lent.keep(disk.let_go());
+        fs::remove_file(root.join(MARKER)).unwrap();
+        let again = Disk::unmounted_beside(recorded, root.clone(), Place::BackupFiles, &lent);
+        assert!(!held.is_gone());
+        let id = Uuid::now_v7().to_string();
+
+        let refused = again.claim(&root, &id).unwrap_err();
+        assert!(waits(&refused), "{refused}");
+        assert!(!refused.to_string().contains("another Marfa server"));
+
+        drop(held);
+        again.claim(&root, &id).unwrap().undo().unwrap();
+    }
+
+    #[test]
+    fn an_adopt_refused_for_waiting_says_to_try_again_and_not_to_check_the_folder() {
+        use crate::app::backups::adopt::not_claimed;
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("files");
+        let disk = Disk::open(&root, Place::BackupFiles, None).unwrap();
+        let held = disk.hold().unwrap();
+        let lent = Lent::default();
+        lent.keep(disk.let_go());
+        fs::remove_file(root.join(MARKER)).unwrap();
+        let again = Disk::unmounted_beside(
+            disk.id().to_string(),
+            root.clone(),
+            Place::BackupFiles,
+            &lent,
+        );
+        let waiting = again.claim(&root, &Uuid::now_v7().to_string()).unwrap_err();
+        assert!(waits(&waiting), "{waiting}");
+        let refusal = not_claimed("the folder", &waiting);
+        assert!(
+            refusal.message.ends_with("Try again once that work ends."),
+            "{}",
+            refusal.message
+        );
+        assert!(!refusal.message.contains("writable"), "{}", refusal.message);
+
+        // The witness: a folder that cannot be written is still told to be checked.
+        let full = io::Error::other("no space left");
+        let refusal = not_claimed("the folder", &full);
+        assert!(
+            refusal
+                .message
+                .contains("Check that the folder is writable"),
+            "{}",
+            refusal.message
+        );
+        drop(held);
+    }
+
+    #[test]
     fn a_pending_claim_that_waits_for_earlier_work_is_told_from_another_servers_lock() {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("files");
@@ -1974,7 +2056,7 @@ mod tests {
                 let numbers = identity(&folder_lock::open_dir(&root).unwrap());
                 drop(old);
                 let new = Mounted::attach(&images[1], &mount);
-                fs::create_dir(&root).unwrap();
+                fs::create_dir_all(&root).unwrap();
                 (identity(&folder_lock::open_dir(&root).unwrap()) == numbers).then_some((disk, new))
             })
             .expect("no replacement disk got the old disk's device and inode");

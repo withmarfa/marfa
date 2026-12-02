@@ -1160,6 +1160,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_named_again_is_shared_while_work_begun_before_its_adopt_and_work_of_the_new_store_run()
+     {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        let old_work = folder.files().hold().unwrap();
+        fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
+        let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
+        folder.promote(claim, |_| ()).0.unwrap();
+        let new_work = folder.files().hold().unwrap();
+        let lent = Lent::default();
+        lent.keep(folder.let_go());
+        assert!(Disk::shared_from(&folder.area(), &lent).is_some());
+        drop((old_work, new_work));
+    }
+
+    #[test]
+    fn a_folder_named_again_is_shared_while_only_work_begun_before_its_adopt_runs() {
+        let root = TempDir::new().unwrap();
+        let folder = opened(root.path());
+        let old_work = folder.files().hold().unwrap();
+        fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
+        let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
+        folder.promote(claim, |_| ()).0.unwrap();
+        let lent = Lent::default();
+        lent.keep(folder.let_go());
+        assert!(Disk::shared_from(&folder.area(), &lent).is_some());
+        drop(old_work);
+    }
+
+    #[test]
     fn a_follow_to_the_store_the_record_names_keeps_waiting_for_the_work_that_held_the_folder() {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("disk");

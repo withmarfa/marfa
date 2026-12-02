@@ -884,9 +884,9 @@ Where `backup_path` is set, if a backup run fails because `<backup_path>/files/<
 
 ### `instance/backup-folder-adopt`
 
-Where `backup_path` is set, when a caller holding `backups.manage` sends `POST /backups/folder/adopt` while the folder `backup_path` names exists and `<backup_path>/files/<instance id>/` holds no store marker, the server MUST take that files folder as a store of kind `folder` with an id no store had before, which it answers in `store_id`, unless the server found the folder the store held gone and work that began in that folder earlier has not ended.
+Where `backup_path` is set, when a caller holding `backups.manage` sends `POST /backups/folder/adopt` while the folder `backup_path` names exists and `<backup_path>/files/<instance id>/` holds no store marker, the server MUST take that files folder as a store of kind `folder` with an id no store had before, which it answers in `store_id`, unless the server does not hold that files folder for the store in use and work that began there earlier still holds its lock.
 
-**Reason:** that work still holds the folder's lock, which the adopt cannot take, so the server answers `503 blob_store_unavailable` naming the work, and the adopt goes through once that work ends. Work that began in a folder the server found gone is not waited for when the adopt names another folder, since that work writes only where the folder holds its own store's marker. Server tests, not a fixture, hold that exception.
+**Reason:** that work still holds the folder's lock, which the adopt cannot take, such as work that began in a folder the server found gone or in one named again while that work ran, so the server answers `503 blob_store_unavailable` naming the work, and the adopt goes through once that work ends. Work that began in a folder the server found gone is not waited for when the adopt names another folder, since that work writes only where the folder holds its own store's marker. Server tests, not a fixture, hold that exception.
 
 **Tests:** `compliance/backup-folder.test.ts › refuses to back up into a files folder that lost its marker, names the adopt command, and adopts it afresh, changing no other store`, `› backs up after an adopt of the files folder the server still holds, whose marker was removed`.
 
