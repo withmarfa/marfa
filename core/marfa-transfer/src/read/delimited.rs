@@ -1,13 +1,14 @@
 //! CSV and TSV, read strictly: an unterminated quote or text after a closing quote is refused, not guessed.
 
 use crate::error::Refusal;
-use crate::read::Limits;
+use crate::read::{Budget, Limits};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers, is_blank};
 
 struct Rows<'a> {
     chars: std::iter::Peekable<std::str::Chars<'a>>,
     delimiter: char,
     line: u64,
+    budget: Budget,
 }
 
 impl Rows<'_> {
@@ -37,6 +38,8 @@ impl Rows<'_> {
         let mut fields = Vec::new();
         loop {
             let (field, end) = self.field()?;
+            self.budget.cells(1)?;
+            self.budget.text(field.len())?;
             fields.push(field);
             match end {
                 End::Delimiter => {}
@@ -132,11 +135,14 @@ pub(super) fn read(text: &str, delimiter: u8, limits: &Limits) -> Result<Sheet, 
         chars: text.chars().peekable(),
         delimiter: delimiter as char,
         line: 1,
+        budget: Budget::new(limits),
     };
     let (_, headers) = rows.next_record()?.ok_or(Refusal::NoHeader)?;
     check_headers(&headers)?;
     let mut records = Vec::new();
     while let Some((line, mut fields)) = rows.next_record()? {
+        rows.budget
+            .cells(headers.len().saturating_sub(fields.len()))?;
         let overflow = fields
             .split_off(fields.len().min(headers.len()))
             .iter()

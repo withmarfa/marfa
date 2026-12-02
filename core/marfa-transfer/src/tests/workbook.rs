@@ -5,6 +5,7 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+#[derive(Clone)]
 pub enum X {
     Blank,
     T(&'static str),
@@ -15,6 +16,8 @@ pub enum X {
     E(&'static str),
     /// A formula and the result the file saved, if any.
     F(&'static str, Option<f64>),
+    /// A cell that names a shared string by its place in the list.
+    S(usize),
 }
 
 fn address(row: usize, column: usize) -> String {
@@ -38,6 +41,7 @@ fn sheet_xml(rows: &[Vec<X>]) -> String {
                 X::E(e) => format!(r#"<c r="{at}" t="e"><v>{e}</v></c>"#),
                 X::F(f, Some(v)) => format!(r#"<c r="{at}"><f>{f}</f><v>{v}</v></c>"#),
                 X::F(f, None) => format!(r#"<c r="{at}"><f>{f}</f></c>"#),
+                X::S(index) => format!(r#"<c r="{at}" t="s"><v>{index}</v></c>"#),
             };
         }
         out += "</row>";
@@ -46,6 +50,15 @@ fn sheet_xml(rows: &[Vec<X>]) -> String {
 }
 
 pub fn workbook(sheets: &[(&str, Vec<Vec<X>>)], date1904: bool) -> Vec<u8> {
+    workbook_sharing(sheets, date1904, &[])
+}
+
+/// A workbook whose cells may name strings held once in the shared list.
+pub fn workbook_sharing(
+    sheets: &[(&str, Vec<Vec<X>>)],
+    date1904: bool,
+    shared: &[String],
+) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut part = |name: &str, body: String| {
@@ -58,7 +71,7 @@ pub fn workbook(sheets: &[(&str, Vec<Vec<X>>)], date1904: bool) -> Vec<u8> {
     part(
         "[Content_Types].xml",
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>{overrides}</Types>"#
+            r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>{overrides}</Types>"#
         ),
     );
     part(
@@ -88,7 +101,18 @@ pub fn workbook(sheets: &[(&str, Vec<Vec<X>>)], date1904: bool) -> Vec<u8> {
     part(
         "xl/_rels/workbook.xml.rels",
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relations}<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relations}<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId98" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#
+        ),
+    );
+    let strings: String = shared
+        .iter()
+        .map(|text| format!("<si><t>{text}</t></si>"))
+        .collect();
+    part(
+        "xl/sharedStrings.xml",
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{0}" uniqueCount="{0}">{strings}</sst>"#,
+            shared.len()
         ),
     );
     part(

@@ -7,7 +7,7 @@ use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
-use crate::read::Limits;
+use crate::read::{Budget, Limits};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
 /// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
@@ -115,6 +115,13 @@ fn sheet(objects: Vec<(Position, Map<String, Value>)>, limits: &Limits) -> Resul
             }
         }
     }
+    let cells = objects
+        .len()
+        .checked_mul(headers.len())
+        .ok_or(Refusal::TooManyCells {
+            limit: limits.max_cells,
+        })?;
+    Budget::new(limits).cells(cells)?;
     check_headers(&headers)?;
     let records = objects
         .into_iter()

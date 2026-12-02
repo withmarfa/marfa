@@ -8,7 +8,7 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::error::Refusal;
-use crate::read::{Limits, ReadOptions};
+use crate::read::{Budget, Limits, ReadOptions};
 use crate::sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, check_headers, is_blank};
 
 /// Excel's last column, XFD.
@@ -146,6 +146,7 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         DateSystem::Year1900
     };
     let mut rows: BTreeMap<u32, BTreeMap<u32, Cell>> = BTreeMap::new();
+    let mut budget = Budget::new(limits);
     {
         let malformed = |error: XlsxError| {
             Refusal::Malformed(format!(
@@ -166,6 +167,10 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
             };
             if is_blank(&cell) {
                 continue;
+            }
+            budget.cells(1)?;
+            if let Cell::Text(text) = &cell {
+                budget.text(text.len())?;
             }
             rows.entry(row).or_default().insert(column, cell);
             if rows.len() > limits.max_records + 1 {
@@ -195,6 +200,7 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         })
         .collect::<Result<Vec<_>, _>>()?;
     check_headers(&headers)?;
+    budget.cells(rows.len().saturating_mul(width))?;
     let records = rows
         .iter()
         .skip(1)

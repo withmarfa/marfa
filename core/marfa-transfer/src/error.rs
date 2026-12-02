@@ -52,6 +52,14 @@ pub enum Refusal {
         "The workbook holds more than {limit} parts, which an import does not open. Save the sheet you need as CSV."
     )]
     WorkbookTooManyParts { limit: usize },
+    #[error(
+        "The file holds more than {limit} cells, counting the empty ones a row is padded with, and an import takes at most that many. Split it into smaller files."
+    )]
+    TooManyCells { limit: usize },
+    #[error(
+        "The file's text comes to more than {limit} bytes once every cell holds its own copy, and an import takes at most that much. Split it into smaller files."
+    )]
+    TooMuchText { limit: u64 },
     #[error("The workbook is protected by a password. Remove the password and try again.")]
     Encrypted,
     #[error(

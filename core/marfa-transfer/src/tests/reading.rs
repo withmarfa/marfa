@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::workbook::{X, workbook, zeros};
+use super::workbook::{X, workbook, workbook_sharing, zeros};
 use crate::read::{Format, Limits, ReadOptions, read};
 use crate::{Cell, DateSystem, Position, Refusal, Sheet};
 
@@ -244,5 +244,101 @@ fn a_zip_that_inflates_past_the_budget_is_refused_unopened() {
     assert!(matches!(
         read(&zeros(100, 5), Format::Xlsx, &options),
         Err(Refusal::WorkbookTooManyParts { limit: 3 })
+    ));
+}
+
+fn tight(cells: usize, inflated: u64) -> ReadOptions {
+    ReadOptions {
+        limits: Limits {
+            max_cells: cells,
+            max_inflated_bytes: inflated,
+            ..Limits::default()
+        },
+        ..ReadOptions::default()
+    }
+}
+
+#[test]
+fn one_shared_string_used_by_many_cells_counts_every_time() {
+    let big = "x".repeat(200 * 1024);
+    let sheet = |uses: usize| {
+        let mut rows = vec![vec![X::T("note")]];
+        rows.extend((0..uses).map(|_| vec![X::S(0)]));
+        workbook_sharing(&[("Cellar", rows)], false, std::slice::from_ref(&big))
+    };
+    let options = tight(1000, 1 << 20);
+    assert!(read(&sheet(3), Format::Xlsx, &options).is_ok());
+    assert!(matches!(
+        read(&sheet(10), Format::Xlsx, &options),
+        Err(Refusal::TooMuchText { .. })
+    ));
+}
+
+#[test]
+fn a_workbook_with_too_many_cells_is_refused() {
+    let rows: Vec<Vec<X>> = (0..60).map(|_| vec![X::T("a"), X::T("b")]).collect();
+    let bytes = workbook(&[("Cellar", rows)], false);
+    assert!(read(&bytes, Format::Xlsx, &tight(1000, 1 << 20)).is_ok());
+    assert!(matches!(
+        read(&bytes, Format::Xlsx, &tight(100, 1 << 20)),
+        Err(Refusal::TooManyCells { limit: 100 })
+    ));
+}
+
+#[test]
+fn a_workbook_row_is_not_padded_past_the_cell_budget() {
+    // Sparse rows under a full header are each padded to the header's width.
+    let names = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+        "s", "t", "u", "v", "w", "x", "y", "z",
+    ];
+    let mut rows: Vec<Vec<X>> = vec![names.iter().map(|name| X::T(name)).collect()];
+    rows.extend((1..200).map(|_| {
+        let mut row = vec![X::Blank; 26];
+        row[0] = X::T("a");
+        row[25] = X::T("b");
+        row
+    }));
+    let bytes = workbook(&[("Cellar", rows)], false);
+    assert!(read(&bytes, Format::Xlsx, &tight(6000, 1 << 20)).is_ok());
+    let got = read(&bytes, Format::Xlsx, &tight(5000, 1 << 20));
+    assert!(
+        matches!(got, Err(Refusal::TooManyCells { .. })),
+        "{:?}",
+        got.map(|s| s.records.len())
+    );
+}
+
+#[test]
+fn a_file_of_only_commas_is_refused_by_cell_count() {
+    let commas = format!("a\n{}\n", ",".repeat(10_000));
+    assert!(matches!(
+        read(commas.as_bytes(), Format::Csv, &tight(100, 1 << 20)),
+        Err(Refusal::TooManyCells { limit: 100 })
+    ));
+    let tabs = format!("a\n{}\n", "\t".repeat(10_000));
+    assert!(matches!(
+        read(tabs.as_bytes(), Format::Tsv, &tight(100, 1 << 20)),
+        Err(Refusal::TooManyCells { .. })
+    ));
+    let header = format!("{}\n", ",".repeat(10_000));
+    assert!(matches!(
+        read(header.as_bytes(), Format::Csv, &tight(100, 1 << 20)),
+        Err(Refusal::TooManyCells { .. })
+    ));
+}
+
+#[test]
+fn json_with_a_different_key_in_each_object_is_refused_before_it_is_padded() {
+    let objects: Vec<String> = (0..100).map(|n| format!("{{\"k{n}\":1}}")).collect();
+    let array = format!("[{}]", objects.join(","));
+    assert!(matches!(
+        read(array.as_bytes(), Format::Json, &tight(1000, 1 << 20)),
+        Err(Refusal::TooManyCells { .. })
+    ));
+    let lines = objects.join("\n");
+    assert!(matches!(
+        read(lines.as_bytes(), Format::JsonLines, &tight(1000, 1 << 20)),
+        Err(Refusal::TooManyCells { .. })
     ));
 }

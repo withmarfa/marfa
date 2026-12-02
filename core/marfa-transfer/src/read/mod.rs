@@ -66,8 +66,11 @@ pub struct Limits {
     /// What a workbook may inflate to, counted before a reader opens it.
     pub max_inflated_bytes: u64,
     pub max_parts: usize,
+    /// Every cell of the file, the empty ones a short record is padded with included.
+    pub max_cells: usize,
 }
 
+pub const MAX_CELLS: usize = 5_000_000;
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_RECORDS: usize = 100_000;
 pub const MAX_INFLATED_BYTES: u64 = 256 * 1024 * 1024;
@@ -80,7 +83,42 @@ impl Default for Limits {
             max_records: MAX_RECORDS,
             max_inflated_bytes: MAX_INFLATED_BYTES,
             max_parts: MAX_PARTS,
+            max_cells: MAX_CELLS,
         }
+    }
+}
+
+/// What a reader may still build: cells, and bytes of text that each cell holds its own copy of.
+pub(crate) struct Budget {
+    cells: usize,
+    bytes: u64,
+    limits: Limits,
+}
+
+impl Budget {
+    pub(crate) fn new(limits: &Limits) -> Budget {
+        Budget {
+            cells: limits.max_cells,
+            bytes: limits.max_inflated_bytes,
+            limits: *limits,
+        }
+    }
+
+    pub(crate) fn cells(&mut self, count: usize) -> Result<(), Refusal> {
+        self.cells = self.cells.checked_sub(count).ok_or(Refusal::TooManyCells {
+            limit: self.limits.max_cells,
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn text(&mut self, bytes: usize) -> Result<(), Refusal> {
+        self.bytes = self
+            .bytes
+            .checked_sub(bytes as u64)
+            .ok_or(Refusal::TooMuchText {
+                limit: self.limits.max_inflated_bytes,
+            })?;
+        Ok(())
     }
 }
 
