@@ -1608,12 +1608,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             )
             .with_detail("type", destination));
         }
-        if let Some(destination) = writing.destination.as_deref()
-            && sources::import_type(&row.source).is_some()
-            && !self.caller().holds_source(&row.source)
-        {
-            sources::check_import(&row.source, destination)?;
-        }
         if (writing.writes_row() || writing.exact) && !rules.known(&row.type_id) {
             return Err(unknown_type(&row.type_id));
         }

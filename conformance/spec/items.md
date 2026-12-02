@@ -258,17 +258,9 @@ If `POST /items` or a `POST /items/bulk` entry names a source that starts with `
 
 If `POST /items` or a `POST /items/bulk` entry names an import source that the credential neither holds as its own nor claims, whose type is not exactly the type the write declares, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
 
-**Reason:** an import source is bound to one type, so a writer of one type learns nothing of the natural keys of another. A type under it, or the type it is under, is another type.
+**Reason:** an import source is bound to one type, so a writer of one type learns nothing of the natural keys of another. A type under it, or the type it is under, is another type. An item may be moved to another type and keeps its source; an import of that natural key under the old type then answers as `items/natural-key-unreadable` says, or `409 type_mismatch` to a key that may read the item (`items/natural-key-other-type`).
 
 **Tests:** `compliance/import-sources.test.ts › refuses an import source bound to another type, a type under it included, naming source`.
-
-### `items/source-import-retype`
-
-If `PATCH /items/{id}` or a `POST /items/bulk` entry under `retype: true` moves an item under an import source to another type, and the credential neither holds that source as its own nor claims it, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
-
-**Reason:** an item under an import source stays of the type the source is bound to (`items/source-import-type`).
-
-**Tests:** `compliance/import-sources.test.ts › refuses to move an item under an import source to another type, naming source`.
 
 ### `items/source-allow-list`
 
