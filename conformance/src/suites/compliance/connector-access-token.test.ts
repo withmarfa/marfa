@@ -1146,10 +1146,11 @@ describe("a refresh that outlasts what it answers", () => {
         expect((await page).status).toBe(200);
       };
     }
-    // Five minutes and two seconds of life: more than five minutes on arrival.
+    // Five minutes and ten seconds of life: more than five minutes on arrival, and less once
+    // the held wait below has spent twelve.
     refresh = () => {
       const answer = refreshed();
-      (answer.body as Record<string, unknown>).expires_in = 302;
+      (answer.body as Record<string, unknown>).expires_in = 310;
       return answer;
     };
     try {
@@ -1158,7 +1159,7 @@ describe("a refresh that outlasts what it answers", () => {
       const waiting = connector.client.getConnectorAccessToken(connector.id);
       await server.waitForQueuedWrite("connector.token_refreshed");
       // The wait is real time: the held writer stops the clock's own write too.
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
       await release();
       const answered = await waiting;
       expect(answered.status, JSON.stringify(answered.error)).toBe(503);
