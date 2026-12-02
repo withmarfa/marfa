@@ -144,7 +144,9 @@ mod tests {
     #[test]
     fn a_reading_a_clock_change_skips_or_repeats_names_no_instant() {
         let london = Zone::named("Europe/London").expect("a zone");
-        let wall = |y, m, d, h, min| days_from_civil(y, m, d) * DAY + h * 3600 + min * 60;
+        let wall = |y: i64, m: i64, d: i64, h: i64, min: i64| {
+            days_from_civil(y, m, d) * DAY + h * 3600 + min * 60
+        };
         assert_eq!(
             london.instant_of_exact(wall(2026, 3, 29, 1, 30)),
             Err(Clash::Skipped)
