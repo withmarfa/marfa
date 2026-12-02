@@ -153,9 +153,10 @@ fn grouping(at: usize, entry: &Value, columns: &Map<String, Value>) -> Result<Gr
         None => None,
         Some(bucket) => {
             let field = format!("group.{at}.bucket");
-            let named = bucket.as_str().and_then(DateBucket::named).ok_or_else(|| {
-                refused(&field, "bucket is day, week, month or year.")
-            })?;
+            let named = bucket
+                .as_str()
+                .and_then(DateBucket::named)
+                .ok_or_else(|| refused(&field, "bucket is day, week, month or year."))?;
             if !matches!(kind, "date" | "datetime") {
                 return Err(refused(
                     &field,
@@ -261,7 +262,7 @@ impl Grouping {
     }
 }
 
-/// `KEY_FUNCTION(level, json_type, raw, typed)` for grouping `level`, the caller writing each value of the column.
+/// `KEY_FUNCTION(level, json_type, raw, typed, outer)` for grouping `level`, the caller writing each value of the column and, for the inner grouping, the outer key's number.
 pub fn key_sql<S: Sink>(
     out: &mut S,
     level: usize,
@@ -269,6 +270,7 @@ pub fn key_sql<S: Sink>(
     held: impl Fn(&mut S),
     kind: impl Fn(&mut S),
     typed: impl Fn(&mut S),
+    outer: impl Fn(&mut S),
 ) {
     out.push(&format!("{KEY_FUNCTION}({level}, "));
     kind(out);
@@ -280,20 +282,90 @@ pub fn key_sql<S: Sink>(
     } else {
         out.push("NULL");
     }
+    out.push(", ");
+    if level == 0 {
+        out.push("NULL");
+    } else {
+        outer(out);
+    }
     out.push(")");
 }
 
-/// One group as counted: its keys as JSON text, outer first, and its count and totals as answered.
-#[derive(Clone, Debug)]
-pub struct Counted {
-    pub keys: Vec<Option<String>>,
-    pub row_count: Value,
-    pub totals: Map<String, Value>,
+/// A read met more than [`MAX_GROUPS`] groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooMany;
+
+/// The groups a read meets, each numbered as it first appears so SQL groups by a small integer, and refused at the first group past [`MAX_GROUPS`].
+#[derive(Debug)]
+pub struct Keys {
+    groupings: Vec<Grouping>,
+    zone: Zone,
+    numbers: HashMap<(Option<i64>, String), i64>,
+    placed: Vec<(Option<i64>, String)>,
 }
 
-fn key_of(text: Option<&str>) -> Value {
-    text.and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or(Value::Null)
+impl Keys {
+    pub fn new(groupings: Vec<Grouping>, zone: Zone) -> Self {
+        Keys {
+            groupings,
+            zone,
+            numbers: HashMap::new(),
+            placed: Vec::new(),
+        }
+    }
+
+    pub fn groupings(&self) -> &[Grouping] {
+        &self.groupings
+    }
+
+    /// The number of the group a value falls in at `level`, within the outer group numbered `outer` for the inner level; the null group is a group too.
+    pub fn number(
+        &mut self,
+        level: usize,
+        outer: Option<i64>,
+        json_type: Option<&str>,
+        raw: Held<'_>,
+        typed: Held<'_>,
+    ) -> Result<i64, TooMany> {
+        let grouping = self.groupings.get(level).ok_or(TooMany)?;
+        let text = grouping
+            .key(&self.zone, json_type, raw, typed)
+            .unwrap_or_else(|| "null".into());
+        let place = (if level == 0 { None } else { outer }, text);
+        if let Some(number) = self.numbers.get(&place) {
+            return Ok(*number);
+        }
+        if self.placed.len() >= MAX_GROUPS {
+            return Err(TooMany);
+        }
+        let number = self.placed.len() as i64;
+        self.placed.push(place.clone());
+        self.numbers.insert(place, number);
+        Ok(number)
+    }
+
+    fn key(&self, number: i64) -> Value {
+        usize::try_from(number)
+            .ok()
+            .and_then(|at| self.placed.get(at))
+            .and_then(|(_, text)| serde_json::from_str(text).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    fn outer_of(&self, number: i64) -> Option<i64> {
+        usize::try_from(number)
+            .ok()
+            .and_then(|at| self.placed.get(at))
+            .and_then(|(outer, _)| *outer)
+    }
+}
+
+/// One group as SQL counted it: the number [`Keys::number`] gave its key, its count and its totals as answered.
+#[derive(Clone, Debug)]
+pub struct Counted {
+    pub number: i64,
+    pub row_count: Value,
+    pub totals: Map<String, Value>,
 }
 
 fn arranged(mut groups: Vec<(Value, Value)>) -> Vec<Value> {
@@ -309,29 +381,33 @@ fn group_of(key: &Value, counted: &Counted) -> Value {
     Value::Object(group)
 }
 
-/// The answer: `row_count` and `totals` over every row selected, and the groups in key order, the null group last, each outer group holding its inner ones.
+/// The answer: `row_count` and `totals` over every row selected, and the groups in key order, the null group last, each outer group holding its inner ones where the read names two groupings.
 pub fn answer(
+    keys: &Keys,
     row_count: Value,
     totals: Map<String, Value>,
     outer: &[Counted],
     inner: &[Counted],
 ) -> Value {
-    let mut nested: HashMap<Option<&str>, Vec<(Value, Value)>> = HashMap::new();
+    let nested = keys.groupings.len() > 1;
+    let mut within: HashMap<i64, Vec<(Value, Value)>> = HashMap::new();
     for counted in inner {
-        let key = key_of(counted.keys.get(1).and_then(Option::as_deref));
-        nested
-            .entry(counted.keys.first().and_then(Option::as_deref))
-            .or_default()
-            .push((key.clone(), group_of(&key, counted)));
+        let key = keys.key(counted.number);
+        if let Some(outer) = keys.outer_of(counted.number) {
+            within
+                .entry(outer)
+                .or_default()
+                .push((key.clone(), group_of(&key, counted)));
+        }
     }
     let groups: Vec<(Value, Value)> = outer
         .iter()
         .map(|counted| {
-            let text = counted.keys.first().and_then(Option::as_deref);
-            let key = key_of(text);
+            let key = keys.key(counted.number);
             let mut group = group_of(&key, counted);
-            if !inner.is_empty() {
-                group["groups"] = Value::Array(arranged(nested.remove(&text).unwrap_or_default()));
+            if nested {
+                group["groups"] =
+                    Value::Array(arranged(within.remove(&counted.number).unwrap_or_default()));
             }
             (key, group)
         })
@@ -402,7 +478,9 @@ mod tests {
         };
         assert_eq!(refuse(json!({ "group": [] })), "group");
         assert_eq!(
-            refuse(json!({ "group": [{"by": "values.on"}, {"by": "values.at"}, {"by": "values.amount"}] })),
+            refuse(
+                json!({ "group": [{"by": "values.on"}, {"by": "values.at"}, {"by": "values.amount"}] })
+            ),
             "group"
         );
         assert_eq!(refuse(json!({ "group": ["values.on"] })), "group.0");
@@ -451,18 +529,31 @@ mod tests {
         let utc = Zone::UTC;
         let number = one("values.amount", None);
         let integer = one("values.count", None);
-        let key = |g: &Grouping, kind: &str, raw: Held<'_>| g.key(&utc, Some(kind), raw, Held::Null);
-        assert_eq!(key(&number, "integer", Held::Integer(1)).as_deref(), Some("1"));
+        let key =
+            |g: &Grouping, kind: &str, raw: Held<'_>| g.key(&utc, Some(kind), raw, Held::Null);
+        assert_eq!(
+            key(&number, "integer", Held::Integer(1)).as_deref(),
+            Some("1")
+        );
         assert_eq!(key(&number, "real", Held::Real(1.0)).as_deref(), Some("1"));
         assert_eq!(key(&number, "real", Held::Real(-0.0)).as_deref(), Some("0"));
-        assert_eq!(key(&number, "real", Held::Real(0.1)).as_deref(), Some("0.1"));
-        assert_eq!(key(&number, "real", Held::Real(1e300)).as_deref(), Some("1e+300"));
+        assert_eq!(
+            key(&number, "real", Held::Real(0.1)).as_deref(),
+            Some("0.1")
+        );
+        assert_eq!(
+            key(&number, "real", Held::Real(1e300)).as_deref(),
+            Some("1e+300")
+        );
         assert_eq!(key(&number, "text", Held::Text("1")), None);
         assert_eq!(key(&integer, "real", Held::Real(2.5)), None);
         assert_eq!(key(&integer, "real", Held::Real(2.0)).as_deref(), Some("2"));
         assert_eq!(key(&integer, "true", Held::Integer(1)), None);
         let paid = one("values.paid", None);
-        assert_eq!(key(&paid, "false", Held::Integer(0)).as_deref(), Some("false"));
+        assert_eq!(
+            key(&paid, "false", Held::Integer(0)).as_deref(),
+            Some("false")
+        );
         assert_eq!(key(&paid, "integer", Held::Integer(0)), None);
         let category = one("values.category", None);
         assert_eq!(
@@ -510,7 +601,14 @@ mod tests {
             Some("\"2026-03-01\"")
         );
         let exact = one("values.at", None);
-        let instant = |raw: &str| exact.key(&london, Some("text"), Held::Text(raw), Held::Integer(ms(raw)));
+        let instant = |raw: &str| {
+            exact.key(
+                &london,
+                Some("text"),
+                Held::Text(raw),
+                Held::Integer(ms(raw)),
+            )
+        };
         assert_eq!(
             instant("2026-01-01T10:00:00+05:00"),
             instant("2026-01-01T05:00:00Z")
@@ -521,43 +619,139 @@ mod tests {
         );
         let on = one("values.on", Some("year"));
         assert_eq!(
-            on.key(&new_york, Some("text"), Held::Text("2026-05-05"), Held::Text("2026-05-05"))
-                .as_deref(),
+            on.key(
+                &new_york,
+                Some("text"),
+                Held::Text("2026-05-05"),
+                Held::Text("2026-05-05")
+            )
+            .as_deref(),
             Some("\"2026-01-01\"")
         );
         assert_eq!(
-            on.key(&new_york, Some("text"), Held::Text("2026-02-30"), Held::Null),
+            on.key(
+                &new_york,
+                Some("text"),
+                Held::Text("2026-02-30"),
+                Held::Null
+            ),
             None
         );
     }
 
+    fn two() -> Vec<Grouping> {
+        groupings(
+            Some(&json!([{ "by": "values.category" }, { "by": "values.count" }])),
+            &columns(),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn groups_answer_in_key_order_the_null_group_last_each_holding_its_own() {
-        let counted = |keys: &[Option<&str>], rows: i64| Counted {
-            keys: keys.iter().map(|key| key.map(str::to_string)).collect(),
-            row_count: json!(rows),
+        let mut keys = Keys::new(two(), Zone::UTC);
+        let mut row = |category: Option<&str>, count: Option<i64>| {
+            let outer = match category {
+                Some(text) => keys.number(0, None, Some("text"), Held::Text(text), Held::Null),
+                None => keys.number(0, None, None, Held::Null, Held::Null),
+            }
+            .unwrap();
+            let inner = match count {
+                Some(n) => keys.number(
+                    1,
+                    Some(outer),
+                    Some("integer"),
+                    Held::Integer(n),
+                    Held::Null,
+                ),
+                None => keys.number(1, Some(outer), None, Held::Null, Held::Null),
+            }
+            .unwrap();
+            (outer, inner)
+        };
+        let rows = [
+            row(None, Some(1)),
+            row(Some("b"), None),
+            row(Some("a"), Some(10)),
+            row(Some("a"), Some(2)),
+            row(Some("a"), Some(10)),
+        ];
+        assert_eq!(rows[2], rows[4]);
+        assert_ne!(rows[0].1, row(Some("b"), Some(1)).1);
+        let counted = |number: i64| Counted {
+            number,
+            row_count: json!(1),
             totals: Map::new(),
         };
-        let outer = [
-            counted(&[None], 1),
-            counted(&[Some("\"b\"")], 2),
-            counted(&[Some("\"a\"")], 3),
-        ];
-        let inner = [
-            counted(&[Some("\"a\""), Some("2")], 1),
-            counted(&[Some("\"a\""), Some("10")], 2),
-            counted(&[Some("\"b\""), None], 2),
-            counted(&[None, Some("1")], 1),
-        ];
-        let answered = answer(json!(6), Map::new(), &outer, &inner);
-        let keys = |groups: &Value| -> Vec<Value> {
-            groups.as_array().unwrap().iter().map(|g| g["key"].clone()).collect()
+        let outer: Vec<Counted> = [rows[0].0, rows[1].0, rows[2].0].map(counted).into();
+        let inner: Vec<Counted> = rows
+            .iter()
+            .take(4)
+            .map(|(_, inner)| counted(*inner))
+            .collect();
+        let answered = answer(&keys, json!(5), Map::new(), &outer, &inner);
+        let keys_of = |groups: &Value| -> Vec<Value> {
+            groups
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|g| g["key"].clone())
+                .collect()
         };
-        assert_eq!(keys(&answered["groups"]), [json!("a"), json!("b"), Value::Null]);
-        assert_eq!(keys(&answered["groups"][0]["groups"]), [json!(2), json!(10)]);
-        assert_eq!(keys(&answered["groups"][1]["groups"]), [Value::Null]);
-        assert_eq!(keys(&answered["groups"][2]["groups"]), [json!(1)]);
-        let flat = answer(json!(6), Map::new(), &outer, &[]);
-        assert!(flat["groups"][0].get("groups").is_none());
+        assert_eq!(
+            keys_of(&answered["groups"]),
+            [json!("a"), json!("b"), Value::Null]
+        );
+        assert_eq!(
+            keys_of(&answered["groups"][0]["groups"]),
+            [json!(2), json!(10)]
+        );
+        assert_eq!(keys_of(&answered["groups"][1]["groups"]), [Value::Null]);
+        assert_eq!(keys_of(&answered["groups"][2]["groups"]), [json!(1)]);
+        let flat = Keys::new(two()[..1].to_vec(), Zone::UTC);
+        let answered = answer(&flat, json!(0), Map::new(), &[], &[]);
+        assert_eq!(answered["groups"], json!([]));
+    }
+
+    #[test]
+    fn the_group_past_the_limit_is_refused_as_it_appears_counting_both_levels() {
+        let mut keys = Keys::new(two(), Zone::UTC);
+        let outer = keys
+            .number(0, None, Some("text"), Held::Text("food"), Held::Null)
+            .unwrap();
+        for n in 0..(MAX_GROUPS as i64 - 1) {
+            keys.number(
+                1,
+                Some(outer),
+                Some("integer"),
+                Held::Integer(n),
+                Held::Null,
+            )
+            .unwrap();
+        }
+        assert!(
+            keys.number(
+                1,
+                Some(outer),
+                Some("integer"),
+                Held::Integer(0),
+                Held::Null
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            keys.number(
+                1,
+                Some(outer),
+                Some("integer"),
+                Held::Integer(-1),
+                Held::Null
+            ),
+            Err(TooMany)
+        );
+        assert_eq!(
+            keys.number(0, None, Some("text"), Held::Text("rent"), Held::Null),
+            Err(TooMany)
+        );
     }
 }
