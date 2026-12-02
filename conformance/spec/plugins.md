@@ -188,7 +188,7 @@ If `POST /plugins` sends a bundle whose `connector` object lacks a field `Plugin
 
 ### `plugins/connector-source`
 
-If a bundle's `connector.source` has Unicode `White_Space` at either end, is empty, is longer than 200 characters, is `.` or `..`, or, ignoring case, starts with `oauth:`, `restored:` or `connector-host:`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.source`.
+If a bundle's `connector.source` has Unicode `White_Space` at either end, is empty, is longer than 200 characters, is `.` or `..`, or, ignoring case, starts with `oauth:`, `restored:`, `connector-host:` or `import:`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.source`.
 
 **Reason:** the connector's key holds the source as its own, so it follows the rules a key's source follows (`keys-and-oauth/claims-reserved`).
 

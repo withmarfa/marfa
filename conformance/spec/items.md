@@ -232,9 +232,25 @@ When `POST /items` or a `POST /items/bulk` entry names a source the credential's
 
 ### `items/source-unclaimed`
 
-If `POST /items` or a `POST /items/bulk` entry names a source that is neither the credential's own nor one its key claims, then the server MUST refuse it `403 forbidden` with `details.source` naming that source.
+If `POST /items` or a `POST /items/bulk` entry names a source that is neither the credential's own, nor one its key claims, nor an import source `items/source-import` admits, then the server MUST refuse it `403 forbidden` with `details.source` naming that source.
 
 **Tests:** `compliance/field-enforcement.test.ts › source: a body naming a source the key does not claim is refused, naming it`, `compliance/claimed-sources.test.ts › refuses a source the key does not claim, naming it`, `› refuses a bulk entry naming a source its key does not claim, and rolls an atomic page back`.
+
+### `items/source-import`
+
+When a key or an app that may write an item's type names on `POST /items` or a `POST /items/bulk` entry a source that is `import:` followed by a name `items/source-import-name` admits, the server MUST stamp the item with that source.
+
+**Reason:** an import source belongs to no credential, so two machines that import one export under one name land on one item without a claim. It grants nothing beyond what the credential holds. The type gate, the type's source allow-list (`items/source-allow-list`) and every read stay as they are: a source filter (`types/source-filter`) names an import source to show its items, and a connector's mapping holds only under the connector key's own source. A credential that may write a type can already change any item of that type it may read, by its `id`, so landing on such an item by its natural key adds nothing, and an item it may not read answers only that the key is taken (`items/natural-key-unreadable`). No key may take or claim an import source (`keys-and-oauth/claims-reserved`), so naming, marking or listing one stays with `keys.manage`. A restore keeps it unchanged, as it keeps every source but an app's. A browser session writes under no source it names, an import source included.
+
+**Tests:** `compliance/import-sources.test.ts › lands one import source written by two keys on one item, with no claim`, `› refuses an import source to a key that may not write the entry's type`.
+
+### `items/source-import-name`
+
+If `POST /items` or a `POST /items/bulk` entry names a source that starts with `import:`, ignoring case, and is not `import:` followed by 1 to 64 characters that are each a lowercase letter `a` to `z`, a digit, `.`, `_` or `-`, then the server MUST refuse it `400 validation_error` with `details.field` naming `source`.
+
+**Reason:** one import is one name, so `Import:Notes` and `import:notes` are never two natural keys, and the name is safe in a path, a file name and a command line.
+
+**Tests:** `compliance/import-sources.test.ts › refuses an import source name outside its grammar, naming source`.
 
 ### `items/source-allow-list`
 
@@ -242,7 +258,7 @@ When the server asks a type's source allow-list (`types/source-allowlist`) of a 
 
 **Reason:** a source a key claims carries no write past the allow-list.
 
-**Tests:** `compliance/schema-enforcement.test.ts › asks it of every bulk entry, under the source the entry resolves to`.
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of every bulk entry, under the source the entry resolves to`, `› refuses an import source the allow-list does not name, and takes one it names`.
 
 ### `items/source-fixed`
 
@@ -320,7 +336,7 @@ If the natural key of `POST /items`, or of a `POST /items/bulk` entry under `mod
 
 **Reason:** a key that shares a source with another can reach an item of a type it holds nothing on, and learns only that its natural key is taken.
 
-**Tests:** `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `› refuses a create naming another id than the item its natural key resolves, to a key that may not read the item, without naming it`.
+**Tests:** `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `› refuses a create naming another id than the item its natural key resolves, to a key that may not read the item, without naming it`, `compliance/import-sources.test.ts › tells a key that may not read an import source's item only that its natural key is taken`.
 
 ### `items/natural-key-trashed`
 

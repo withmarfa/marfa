@@ -528,8 +528,8 @@ impl Caller {
         }
     }
 
-    /// A write names the caller's own source or one it claims.
-    pub fn writes_under(&self, source: &str) -> bool {
+    /// The caller's own source or one it claims.
+    fn holds_source(&self, source: &str) -> bool {
         match self {
             Caller::Local(_) | Caller::Server => true,
             Caller::Owner(_) => false,
@@ -539,9 +539,15 @@ impl Caller {
         }
     }
 
+    /// A write names a source the caller holds, or an import source, which no credential holds.
+    pub fn writes_under(&self, source: &str) -> bool {
+        self.holds_source(source)
+            || (matches!(self, Caller::Key(_) | Caller::App { .. }) && sources::is_import(source))
+    }
+
     /// Whoever reaches every key may hand any of them any source the server does not keep for itself.
     pub fn may_grant(&self, source: &str) -> bool {
-        self.writes_under(source) || (self.manages_keys() && !sources::reserved(source))
+        self.holds_source(source) || (self.manages_keys() && !sources::reserved(source))
     }
 
     pub fn check_own_source(&self, source: &str, claimed_elsewhere: bool) -> Result<()> {
@@ -1541,6 +1547,20 @@ mod tests {
         assert!(!both.writes_under("theirs"));
         assert!(both.writes_under("b"));
         assert!(both.sees_source("oauth:client"));
+
+        for (name, caller) in [("a key", &minter), ("an app", &app_both)] {
+            assert!(caller.writes_under("import:notes-2026.v1"), "{name}");
+            assert!(!caller.may_grant("import:notes-2026.v1"), "{name}");
+            assert!(
+                caller.check_ceiling(&claiming(&["import:notes"])).is_err(),
+                "{name}"
+            );
+            for unnamed in ["import:", "import:Notes", "Import:notes", "import:a/b"] {
+                assert!(!caller.writes_under(unnamed), "{name} {unnamed}");
+            }
+        }
+        assert!(!both.may_grant("import:notes"));
+        assert!(!browser.writes_under("import:notes"));
     }
 
     #[test]

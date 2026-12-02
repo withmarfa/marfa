@@ -40,6 +40,7 @@ use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
 use crate::app::query::VIEW_TYPE;
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::sources;
 use crate::app::unit::Unit;
 use crate::app::views;
 
@@ -975,6 +976,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let Some(name) = named else {
             return Ok(self.caller().own_source().to_string());
         };
+        sources::check_import(name)?;
         self.may_write_under(name, true)?;
         Ok(name.to_string())
     }

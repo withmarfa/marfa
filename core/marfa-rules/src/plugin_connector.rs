@@ -15,7 +15,8 @@ pub const SOURCE_CAP: usize = 200;
 pub const LABEL_CAP: usize = 100;
 pub const NAME_CAP: usize = 64;
 /// What a source may not start with, ignoring case: the server keeps these for itself.
-pub const RESERVED_SOURCE_PREFIXES: [&str; 3] = ["oauth:", "restored:", "connector-host:"];
+pub const RESERVED_SOURCE_PREFIXES: [&str; 4] =
+    ["oauth:", "restored:", "connector-host:", "import:"];
 
 const SECTION_KEYS: [&str; 9] = [
     "source",
@@ -991,6 +992,7 @@ mod tests {
             ("Restored:x", false),
             ("OAUTH:x", false),
             ("connector-host:x", false),
+            ("Import:x", false),
             (" rss", false),
             ("", false),
             ("..", false),
