@@ -54,8 +54,7 @@ pub enum Need {
     Source {
         name: String,
         disclosed: bool,
-        /// Admitted as an import source when the write chose it, which a replay takes from
-        /// any key or app; moving a natural key or settling a tombstone never sets it.
+        /// The write chose an unheld import source, which a replay admits for any key or app.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         import: bool,
     },

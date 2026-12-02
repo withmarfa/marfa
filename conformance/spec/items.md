@@ -2188,7 +2188,7 @@ If a `POST /items/bulk` entry names a `version` other than 0 and an `id`, and it
 
 If a `POST /items/bulk` entry names `read_tags` that are not the same set of tags as the item it writes now holds, or names a tag where it creates an item, then the server MUST refuse the entry `version_conflict`.
 
-**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so an entry's `version` cannot tell that another writer changed the tags since the reader read them, as `items/tags-replace-read-stale` says for `PUT /items/{id}/tags`. The server compares the tags in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error, and under `atomic: true` it rolls the page back. An entry the server reports `skipped` writes nothing, so it is not compared.
+**Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so an entry's `version` cannot tell that another writer changed the tags since the reader read them, as `items/tags-replace-read-stale` says for `PUT /items/{id}/tags`. The server compares the tags in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error, and under `atomic: true` it rolls the page back. An entry skipped for an item in the bin (`items/bulk-trashed`) or as a duplicate under `mode: create_only` writes nothing, so it is not compared. An entry that would leave the item unchanged is compared.
 
 **Tests:** `compliance/bulk.test.ts › writes an entry only when the tags it names as read are the item's, in any order`.
 

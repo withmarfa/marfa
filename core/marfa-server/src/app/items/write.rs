@@ -1030,8 +1030,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.unit.caller.writer()
     }
 
-    /// The source a written item of `type_id` is stamped with: the caller's own, one it
-    /// claims, or an import source of that type no key or connector holds.
+    /// The caller's own source, one it claims, or an unheld import source of `type_id`.
     fn source_of(&self, type_id: &str, named: Option<&str>) -> Result<String> {
         let Some(name) = named else {
             return Ok(self.caller().own_source().to_string());
