@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanup, trackItem, trackType } from "../../utils/setup.js";
+import { cleanup, trackItem, trackType, trackView } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
@@ -478,5 +478,140 @@ describe("items export", () => {
       path,
     ]);
     expect(readFileSync(path, "utf8")).toBe(out.stdout);
+  });
+});
+
+describe("items export of what a selection holds", () => {
+  /** A type of its own, so a selection holds only what a scenario made. */
+  async function shelf(): Promise<string> {
+    const id = `user.${unique("cli-xfer-shelf")}`;
+    await c.cli.json([
+      "types",
+      "register",
+      "--body",
+      JSON.stringify({
+        id,
+        fields: { title: { type: "string" }, year: { type: "integer" } },
+      }),
+    ]);
+    trackType(c.ctx, id);
+    return id;
+  }
+
+  async function made(
+    type: string,
+    title: string,
+    year: number,
+  ): Promise<string> {
+    const created = await c.cli.json<ItemEnvelope>([
+      "items",
+      "create",
+      "--type",
+      type,
+      "--properties",
+      JSON.stringify({ title, year }),
+    ]);
+    trackItem(c.ctx, created.item.id);
+    return created.item.id;
+  }
+
+  async function viewOf(query: Record<string, unknown>): Promise<string> {
+    const created = await c.cli.json<ItemEnvelope>([
+      "views",
+      "create",
+      "--title",
+      unique("Shelf"),
+      "--query",
+      JSON.stringify(query),
+      "--sort",
+      JSON.stringify([{ by: "title", direction: "desc" }]),
+    ]);
+    trackView(c.ctx, created.item.id);
+    return created.item.id;
+  }
+
+  const titles = (jsonl: string): string[] =>
+    jsonl
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { title: string }).title);
+
+  const exported = (args: string[]) =>
+    c.cli.run(["items", "export", ...args, "--format", "jsonl"]);
+
+  it("writes archived items with the active ones and leaves out items in the bin", async () => {
+    const type = await shelf();
+    await made(type, "Active", 2001);
+    const archived = await made(type, "Archived", 2002);
+    const binned = await made(type, "Binned", 2003);
+    const before = await exported(["--type", type]);
+    expect(titles(before.stdout).sort()).toEqual([
+      "Active",
+      "Archived",
+      "Binned",
+    ]);
+    for (const [id, state] of [
+      [archived, "archived"],
+      [binned, "trashed"],
+    ] as const)
+      await c.cli.json(["items", "transition", id, "--state", state]);
+    const after = await exported(["--type", type]);
+    expect(after.code).toBe(0);
+    expect(titles(after.stdout).sort()).toEqual(["Active", "Archived"]);
+  });
+
+  it("writes the items a view of one type lists in the view's order, and refuses a view of several types naming them", async () => {
+    const one = await shelf();
+    const other = await shelf();
+    await made(one, "Alpha", 1);
+    await made(one, "Beta", 2);
+    await made(other, "Gamma", 3);
+    const single = await exported(["--view", await viewOf({ types: [one] })]);
+    expect(single.code).toBe(0);
+    expect(titles(single.stdout)).toEqual(["Beta", "Alpha"]);
+
+    const path = join(dir, `${randomUUID()}.jsonl`);
+    const several = await c.cli.run([
+      "items",
+      "export",
+      "--view",
+      await viewOf({ types: [one, other] }),
+      "--output",
+      path,
+    ]);
+    expect(several.code).toBe(1);
+    expect(several.stderr).toContain(one);
+    expect(several.stderr).toContain(other);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("writes the items a filter selects, and refuses a filter that reaches several types naming them", async () => {
+    const one = await shelf();
+    const other = await shelf();
+    await made(one, "Same", 1966);
+    await made(one, "Different", 1967);
+    await made(other, "Same", 1966);
+    const narrowed = await exported([
+      "--type",
+      one,
+      "--filter",
+      'properties.title eq "Same"',
+    ]);
+    expect(narrowed.code).toBe(0);
+    expect(titles(narrowed.stdout)).toEqual(["Same"]);
+
+    const path = join(dir, `${randomUUID()}.jsonl`);
+    const several = await c.cli.run([
+      "items",
+      "export",
+      "--filter",
+      'properties.title eq "Same"',
+      "--output",
+      path,
+    ]);
+    expect(several.code).toBe(1);
+    expect(several.stderr).toContain(one);
+    expect(several.stderr).toContain(other);
+    expect(existsSync(path)).toBe(false);
   });
 });

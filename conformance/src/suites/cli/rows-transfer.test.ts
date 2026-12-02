@@ -188,6 +188,18 @@ describe("rows import into a new table", () => {
     });
     expect(again.run.report!.undo.row_batches).toEqual([]);
     expect(await rowsOf(table, "table")).toEqual(before);
+    // With nothing to save there is nothing to ask, so no --yes is needed.
+    const quiet = await c.cli.run([
+      "rows",
+      "import",
+      table,
+      "table",
+      write("wines.csv", WINES),
+      "--match-key",
+      "Name",
+    ]);
+    expect(quiet.code).toBe(0);
+    expect(quiet.stderr).not.toContain("nothing was saved");
   });
 });
 
@@ -485,6 +497,7 @@ describe("rows import without a person at the keys", () => {
     const plain = await c.cli.run(["rows", "import", ...options]);
     expect(plain.code).toBe(2);
     expect(plain.stderr).toContain("nothing was saved");
+    expect(plain.stderr).toContain("--yes");
     expect(await rowsOf(item, "lines")).toEqual([]);
 
     const json = await importing(c.cli, options);
@@ -496,6 +509,21 @@ describe("rows import without a person at the keys", () => {
     const yes = await importing(c.cli, [...options, "--yes"]);
     expect(yes.code).toBe(0);
     expect(await rowsOf(item, "lines")).toHaveLength(1);
+  });
+
+  it("never asks under --json, even at a terminal, and saves nothing without --yes", async () => {
+    const item = await ledger();
+    const file = write("k.csv", "Code,Name\nK1,One\n");
+    const args = ["rows", "import", item, "lines", file, "--match-key", "Code"];
+    // The witness: the same command at a terminal without --json asks.
+    const asked = await c.cli.runAtTerminal(args, "n");
+    expect(asked.stdout).toContain("[y/N]");
+    const out = await c.cli.runAtTerminal(["--json", ...args], "y");
+    expect(out.code).toBe(2);
+    expect(out.stdout).not.toContain("[y/N]");
+    expect(out.stdout).toContain("nothing was saved");
+    expect(out.stdout).toContain("--yes");
+    expect(await rowsOf(item, "lines")).toEqual([]);
   });
 
   it("asks on a terminal, and saves only on a yes", async () => {
@@ -547,6 +575,138 @@ describe("rows import when an answer is lost", () => {
       "K2",
       "K3",
     ]);
+  });
+});
+
+describe("rows import when the key is refused", () => {
+  it("records the rows of a write the key may not make as failed, sends no more, and saves nothing", async () => {
+    const item = await ledger();
+    const lines = ["Code,Name"];
+    for (let n = 1; n <= 1100; n++)
+      lines.push(`C${String(n)},Row ${String(n)}`);
+    let posts = 0;
+    const proxy = await front({
+      reply: async (method, path) => {
+        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
+        posts += 1;
+        return {
+          status: 403,
+          body: {
+            error: { code: "forbidden", message: "This key may not write." },
+          },
+        };
+      },
+    });
+    const out = await c.cli
+      .at(proxy)
+      .run([
+        "--json",
+        "rows",
+        "import",
+        item,
+        "lines",
+        write("many.csv", `${lines.join("\n")}\n`),
+        "--match-key",
+        "Code",
+        "--yes",
+      ]);
+    expect(posts).toBe(1);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("This key may not write.");
+    const run = JSON.parse(out.stdout) as Run;
+    expect(run.report!.failed).toHaveLength(1000);
+    expect(run.report!.unsettled).toEqual([]);
+    expect(run.report).toMatchObject({
+      created: 0,
+      not_attempted: 100,
+      complete: false,
+    });
+    expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+});
+
+describe("rows import when Marfa asks it to wait", () => {
+  const limited = (seconds: number, times: number): Hooks => {
+    let sent = 0;
+    return {
+      reply: async (method, path) => {
+        if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
+        if (sent >= times) return;
+        sent += 1;
+        return {
+          status: 429,
+          headers: { "retry-after": String(seconds) },
+          body: { error: { code: "rate_limited", message: "Slow down." } },
+        };
+      },
+    };
+  };
+  const options = (item: string, file: string) => [
+    "rows",
+    "import",
+    item,
+    "lines",
+    file,
+    "--match-key",
+    "Code",
+    "--yes",
+  ];
+
+  it("prints each wait, and sends the batch again after it", async () => {
+    const item = await ledger();
+    const proxy = await front(limited(1, 1));
+    const out = await c.cli
+      .at(proxy)
+      .run(["--json", ...options(item, write("k.csv", "Code,Name\nK1,One\n"))]);
+    expect(out.code).toBe(0);
+    expect(out.stderr).toContain("Waiting 1 s before sending again.");
+    expect(await rowsOf(item, "lines")).toHaveLength(1);
+  });
+
+  it("stops when Marfa asks it to wait more than 5 minutes, and says what it asked", async () => {
+    const item = await ledger();
+    const proxy = await front(limited(301, 1));
+    const started = Date.now();
+    const out = await c.cli
+      .at(proxy)
+      .run(["--json", ...options(item, write("k.csv", "Code,Name\nK1,One\n"))]);
+    expect(Date.now() - started).toBeLessThan(60_000);
+    expect(out.code).toBe(1);
+    expect(out.stderr).not.toContain("Waiting");
+    const run = JSON.parse(out.stdout) as Run;
+    expect(run.report!.stopped).toContain("301 s");
+    expect(run.report).toMatchObject({ created: 0, not_attempted: 1 });
+    expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+
+  it("ends a wait at Ctrl-C, and sends no more", async () => {
+    const item = await ledger();
+    const proxy = await front(limited(120, 1));
+    const child = c.cli
+      .at(proxy)
+      .hold(options(item, write("k.csv", "Code,Name\nK1,One\n")));
+    let stdout = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    await new Promise<void>((resolve, reject) => {
+      const limit = setTimeout(() => {
+        reject(new Error("the import never said it was waiting"));
+      }, 30_000);
+      child.stderr!.on("data", (chunk: Buffer) => {
+        if (chunk.toString().includes("Waiting 120 s")) {
+          clearTimeout(limit);
+          resolve();
+        }
+      });
+    });
+    child.kill("SIGINT");
+    const code = await once(child, "close");
+    expect(code).toBe(130);
+    const run = JSON.parse(stdout) as Run;
+    expect(run.report!.stopped).toContain("Ctrl-C");
+    expect(run.report).toMatchObject({ created: 0, not_attempted: 1 });
+    expect(await rowsOf(item, "lines")).toEqual([]);
   });
 });
 

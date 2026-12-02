@@ -265,6 +265,41 @@ describe("rows import reads a file", () => {
     );
   });
 
+  it("refuses --sheet for a file that is not a workbook and --encoding for a workbook, as a usage error that saves nothing", async () => {
+    const item = await ledger();
+    const options = [item, "lines", "--match-key", "Code", "--yes"];
+    const text = write("one.csv", "Code,Name\nS1,Text\n");
+    const book = workbook({
+      Lines: [
+        ["Code", "Name"],
+        ["S2", "Book"],
+      ],
+    });
+    const sheet = await importing([...options, text, "--sheet", "Lines"]);
+    expect(sheet.code).toBe(2);
+    expect(sheet.stderr).toContain("--sheet");
+    const encoding = await importing([
+      ...options,
+      book,
+      "--encoding",
+      "windows-1252",
+    ]);
+    expect(encoding.code).toBe(2);
+    expect(encoding.stderr).toContain("--encoding");
+    expect(await rowsOf(item)).toEqual([]);
+    // The witnesses: each flag fits the kind of file it names.
+    const sheeted = await importing([...options, book, "--sheet", "Lines"]);
+    expect(sheeted.code).toBe(0);
+    const encoded = await importing([
+      ...options,
+      text,
+      "--encoding",
+      "windows-1252",
+    ]);
+    expect(encoded.code).toBe(0);
+    expect(await rowsOf(item)).toHaveLength(2);
+  });
+
   it("refuses a header row that leaves a column unnamed or names one twice, and saves nothing", async () => {
     const item = await ledger();
     const empty = await importing([
@@ -374,7 +409,7 @@ describe("rows import reads a file", () => {
     expect(await rowsOf(item)).toEqual([]);
   });
 
-  it("refuses a file of more than 64 MiB before it reads any of it", async () => {
+  it("refuses a file of more than 64 MiB, and saves nothing", async () => {
     const item = await ledger();
     const { code, stderr } = await importing([
       item,

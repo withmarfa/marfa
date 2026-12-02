@@ -88,8 +88,7 @@ export function transferKit(c: CliContext, dir: string) {
   const servers: Server[] = [];
   let contract: string | undefined;
   const contractOf = async (): Promise<string> => {
-    contract ??=
-      (await fetch(c.apiUrl)).headers.get("x-marfa-contract") ?? "";
+    contract ??= (await fetch(c.apiUrl)).headers.get("x-marfa-contract") ?? "";
     return contract;
   };
 

@@ -1347,7 +1347,7 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 
 ### marfa items import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved. An item whose fields or tags another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved. An item whose fields or tags another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview.
 
 ```text
 marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
@@ -1372,11 +1372,11 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
 | `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
 | `--preview` | Show what the import would do and save nothing. |
-| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked, and a command with no terminal saves nothing. |
+| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 
 ### marfa items export
 
-Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is.
+Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is. Active and archived items are written; items in the bin are left out. The items a view or a filter selects must all be of one type, or `--type` must name the one to write.
 
 ```text
 marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
@@ -2417,7 +2417,7 @@ marfa rows undo [OPTIONS] <ID> <TABLE> <BATCH>
 
 ### marfa rows import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its rows into a table, or into a new table that `--new-table` makes. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its rows into a table, or into a new table that `--new-table` makes. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved.
 
 ```text
 marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
@@ -2442,7 +2442,7 @@ marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
 | `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
 | `--preview` | Show what the import would do and save nothing. |
-| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked, and a command with no terminal saves nothing. |
+| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 
 ### marfa rows export
 

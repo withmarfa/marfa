@@ -2854,15 +2854,27 @@ When `marfa rows import` or `marfa items import` is given a file, the CLI MUST r
 
 ### `cli/transfer-format-unnamed`
 
-If the file's extension names no format and `--format` is not given, then the CLI MUST refuse the command as a usage error with exit 2 and save nothing.
+If the file's extension names no format and `--format` is not given, then the CLI MUST refuse the command as a usage error with exit 2.
+
+**Tests:** `cli/transfer-files.test.ts › reads TSV, JSON and JSON Lines files by their extension, and a format that is named over a name that says none`.
+
+### `cli/transfer-format-unnamed-saves-nothing`
+
+If the file's extension names no format and `--format` is not given, then the CLI MUST save nothing.
 
 **Tests:** `cli/transfer-files.test.ts › reads TSV, JSON and JSON Lines files by their extension, and a format that is named over a name that says none`.
 
 ### `cli/transfer-sheet-named`
 
-If an Excel file holds several sheets and `--sheet` is not given, then the CLI MUST exit 1 and save nothing.
+If an Excel file holds several sheets and `--sheet` is not given, then the CLI MUST exit 1.
 
 **Reason:** the CLI does not choose which sheet a person meant.
+
+**Tests:** `cli/transfer-files.test.ts › reads a workbook, asks for its sheet when it has several, and keeps a number and a text as they are`.
+
+### `cli/transfer-sheet-named-saves-nothing`
+
+If an Excel file holds several sheets and `--sheet` is not given, then the CLI MUST save nothing.
 
 **Tests:** `cli/transfer-files.test.ts › reads a workbook, asks for its sheet when it has several, and keeps a number and a text as they are`.
 
@@ -2872,11 +2884,31 @@ Where `--encoding` names an encoding, the CLI MUST read the file's text in that 
 
 **Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
 
+### `cli/transfer-sheet-not-workbook`
+
+If `--sheet` is given for a file that is not an Excel file, then the CLI MUST refuse the command as a usage error with exit 2.
+
+**Tests:** `cli/transfer-files.test.ts › refuses --sheet for a file that is not a workbook and --encoding for a workbook, as a usage error that saves nothing`.
+
+### `cli/transfer-encoding-workbook`
+
+If `--encoding` is given for an Excel file, then the CLI MUST refuse the command as a usage error with exit 2.
+
+**Reason:** a workbook holds its text in a form of its own, so no encoding applies.
+
+**Tests:** `cli/transfer-files.test.ts › refuses --sheet for a file that is not a workbook and --encoding for a workbook, as a usage error that saves nothing`.
+
 ### `cli/transfer-encoding-invalid`
 
-If the file's text is not valid in the encoding it is read in, UTF-8 where `--encoding` is not given, then the CLI MUST exit 1 and save nothing.
+If the file's text is not valid in the encoding it is read in, UTF-8 where `--encoding` is not given, then the CLI MUST exit 1.
 
 **Reason:** a guessed encoding would store the wrong characters without saying so.
+
+**Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
+
+### `cli/transfer-encoding-invalid-saves-nothing`
+
+If the file's text is not valid in the encoding it is read in, UTF-8 where `--encoding` is not given, then the CLI MUST save nothing.
 
 **Tests:** `cli/transfer-files.test.ts › reads a file in the encoding it is named in, ignores a byte order mark, and refuses a file that is not in the encoding it is read as`.
 
@@ -2888,27 +2920,57 @@ The CLI MUST NOT treat a UTF-8 byte order mark at the start of a file as part of
 
 ### `cli/transfer-header-refused`
 
-If the file's header row leaves a column unnamed or names two columns alike, then the CLI MUST exit 1 and save nothing.
+If the file's header row leaves a column unnamed or names two columns alike, then the CLI MUST exit 1.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a header row that leaves a column unnamed or names one twice, and saves nothing`.
+
+### `cli/transfer-header-refused-saves-nothing`
+
+If the file's header row leaves a column unnamed or names two columns alike, then the CLI MUST save nothing.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a header row that leaves a column unnamed or names one twice, and saves nothing`.
 
 ### `cli/transfer-record-limit`
 
-If a file holds more than 100,000 records, then the CLI MUST exit 1 and save nothing.
+If a file holds more than 100,000 records, then the CLI MUST exit 1.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a file of more than 100,000 records before it saves any`.
+
+### `cli/transfer-record-limit-saves-nothing`
+
+If a file holds more than 100,000 records, then the CLI MUST save nothing.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a file of more than 100,000 records before it saves any`.
 
 ### `cli/transfer-size-limit`
 
-If a file is larger than 64 MiB, then the CLI MUST exit 1 without reading it and save nothing.
+If a file is larger than 64 MiB, then the CLI MUST exit 1.
 
-**Reason:** a file is read into memory whole, so its size is bounded before it is opened.
+**Reason:** a file is read into memory whole, so its size is bounded.
 
-**Tests:** `cli/transfer-files.test.ts › refuses a file of more than 64 MiB before it reads any of it`.
+**Tests:** `cli/transfer-files.test.ts › refuses a file of more than 64 MiB, and saves nothing`.
+
+### `cli/transfer-size-limit-saves-nothing`
+
+If a file is larger than 64 MiB, then the CLI MUST save nothing.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a file of more than 64 MiB, and saves nothing`.
 
 ### `cli/transfer-column-unmatched`
 
-If a column of the file matches no column of the table or field of the type, then the CLI MUST exit 1, name the column, and save nothing until the column is mapped or skipped.
+If a column of the file matches no column of the table or field of the type, then the CLI MUST exit 1.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `cli/transfer-column-named`
+
+If a column of the file matches no column of the table or field of the type, then the CLI MUST name the column.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `cli/transfer-column-held`
+
+If a column of the file matches no column of the table or field of the type, then the CLI MUST save nothing until the column is mapped or skipped.
 
 **Reason:** a column that is dropped without a word is data a person thinks was imported.
 
@@ -2922,7 +2984,13 @@ Where `--map HEADER=NAME` or `--skip HEADER` names a column of the file, the CLI
 
 ### `cli/transfer-keyless-refused`
 
-If a table already holds rows and the import names no key and the file has no column of row ids, then the CLI MUST exit 1 and save nothing.
+If a table already holds rows and the import names no key and the file has no column of row ids, then the CLI MUST exit 1.
+
+**Tests:** `cli/transfer-files.test.ts › refuses a file with no key for a table that already holds rows, rather than add every record again`.
+
+### `cli/transfer-keyless-refused-saves-nothing`
+
+If a table already holds rows and the import names no key and the file has no column of row ids, then the CLI MUST save nothing.
 
 **Reason:** importing the same file twice would otherwise add every record twice.
 
@@ -2930,9 +2998,21 @@ If a table already holds rows and the import names no key and the file has no co
 
 ### `cli/transfer-value-refused`
 
-If a value in the file does not fit its column, then the CLI MUST refuse that record alone, name the column in its reason, and save the records that fit.
+If a value in the file does not fit its column, then the CLI MUST refuse that record alone.
 
 **Reason:** a value is never guessed: a refused record is told to the person, and a changed value would be stored without a trace.
+
+**Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
+
+### `cli/transfer-value-named`
+
+If a value in the file does not fit its column, then the CLI MUST name the column in the reason it gives for the record.
+
+**Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
+
+### `cli/transfer-value-others-saved`
+
+If a value in the file does not fit its column, then the CLI MUST save the records that fit.
 
 **Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
 
@@ -2946,9 +3026,21 @@ When an Excel file holds a date, or a formula with a result the file saved, the 
 
 ### `cli/transfer-workbook-refused`
 
-If an Excel cell holds an error, or a formula the file saved no result for, then the CLI MUST refuse that record alone, name the column and the reason, and save the records that fit.
+If an Excel cell holds an error, or a formula the file saved no result for, then the CLI MUST refuse that record alone.
 
 **Reason:** an error or a result that is not there has no value to store, and a value is never guessed.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `cli/transfer-workbook-named`
+
+If an Excel cell holds an error, or a formula the file saved no result for, then the CLI MUST name the column and the reason in the reason it gives for the record.
+
+**Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `cli/transfer-workbook-others-saved`
+
+If an Excel cell holds an error, or a formula the file saved no result for, then the CLI MUST save the records that fit.
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
 
@@ -2982,21 +3074,39 @@ When `marfa rows import --new-table` makes a table, the CLI MUST give each colum
 
 ### `cli/transfer-key-repeats`
 
-If the file holds two records with the same key, then the CLI MUST refuse each of them and save the records whose keys are not repeated.
+If two records of the file hold the same key, then the CLI MUST refuse each of them.
 
 **Reason:** the file does not say which of the two the person means.
 
 **Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
 
+### `cli/transfer-key-repeats-others`
+
+If two records of the file hold the same key, then the CLI MUST save the records whose keys are not repeated.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+
 ### `cli/transfer-key-and-ids`
 
-If `--match-key` and `--match-id` are both given, then the CLI MUST exit 1 and save nothing.
+If `--match-key` and `--match-id` are both given, then the CLI MUST exit 1.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+
+### `cli/transfer-key-and-ids-saves-nothing`
+
+If `--match-key` and `--match-id` are both given, then the CLI MUST save nothing.
 
 **Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
 
 ### `cli/transfer-key-new-table`
 
-If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST refuse the command as a usage error with exit 2 and save nothing.
+If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST refuse the command as a usage error with exit 2.
+
+**Tests:** `cli/rows-transfer.test.ts › refuses a key and a column of ids together, and a key for a new table, and saves nothing`.
+
+### `cli/transfer-key-new-table-saves-nothing`
+
+If `--match-key` or `--match-id` is given with `--new-table`, then the CLI MUST save nothing.
 
 **Reason:** a new table holds no rows to match.
 
@@ -3020,13 +3130,31 @@ While two imports use different `--as` names, the CLI MUST keep the items of one
 
 ### `cli/transfer-items-name-refused`
 
-If `--as` names something that cannot be a source name, then the CLI MUST exit 1 and save nothing.
+If `--as` names something that cannot be a source name, then the CLI MUST exit 1.
+
+**Tests:** `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+
+### `cli/transfer-items-name-saves-nothing`
+
+If `--as` names something that cannot be a source name, then the CLI MUST save nothing.
 
 **Tests:** `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
 
 ### `cli/transfer-rerun-unchanged`
 
-If every record of the file already says what Marfa holds, then the CLI MUST change nothing, count the records as unchanged, and list nothing to undo.
+If every record of the file already says what Marfa holds, then the CLI MUST change nothing.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `cli/transfer-rerun-counted`
+
+If every record of the file already says what Marfa holds, then the CLI MUST count the records as unchanged.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
+
+### `cli/transfer-rerun-no-undo`
+
+If every record of the file already says what Marfa holds, then the CLI MUST list nothing to undo.
 
 **Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
 
@@ -3050,23 +3178,63 @@ Where `--yes` is given, the CLI MUST save what the preview showed without asking
 
 ### `cli/transfer-no-terminal`
 
-If an import has no terminal and no `--yes`, then the CLI MUST save nothing, exit 2, and say that nothing was saved.
+If an import whose preview holds a record to save has no terminal and no `--yes`, then the CLI MUST save nothing.
 
 **Reason:** nobody is there to answer, so the safe answer is no.
 
 **Tests:** `cli/rows-transfer.test.ts › saves nothing without a terminal or --yes, and says so`, `cli/items-transfer.test.ts › saves nothing without a terminal or --yes, and says so`.
 
+### `cli/transfer-no-terminal-exit`
+
+If an import whose preview holds a record to save has no terminal and no `--yes`, then the CLI MUST exit 2.
+
+**Tests:** `cli/rows-transfer.test.ts › saves nothing without a terminal or --yes, and says so`, `cli/items-transfer.test.ts › saves nothing without a terminal or --yes, and says so`.
+
+### `cli/transfer-no-terminal-message`
+
+If an import whose preview holds a record to save has no terminal and no `--yes`, then the CLI MUST say that nothing was saved and that `--yes` saves.
+
+**Tests:** `cli/rows-transfer.test.ts › saves nothing without a terminal or --yes, and says so`, `cli/items-transfer.test.ts › saves nothing without a terminal or --yes, and says so`.
+
 ### `cli/transfer-no-terminal-json`
 
-If an import under `--json` has no terminal and no `--yes`, then the CLI MUST print the preview with `saved` false.
+If an import under `--json` is not saved for want of `--yes`, then the CLI MUST print the preview with `saved` false.
 
 **Tests:** `cli/rows-transfer.test.ts › saves nothing without a terminal or --yes, and says so`.
 
+### `cli/transfer-json-needs-yes`
+
+If an import whose preview holds a record to save runs under `--json` without `--yes`, then the CLI MUST save nothing, even at a terminal.
+
+**Reason:** a machine reading the output cannot answer a question, so `--json` never asks.
+
+**Tests:** `cli/rows-transfer.test.ts › never asks under --json, even at a terminal, and saves nothing without --yes`.
+
+### `cli/transfer-json-no-prompt`
+
+If an import runs under `--json` without `--yes`, then the CLI MUST NOT ask whether to save.
+
+**Tests:** `cli/rows-transfer.test.ts › never asks under --json, even at a terminal, and saves nothing without --yes`.
+
+### `cli/transfer-json-needs-yes-exit`
+
+If an import whose preview holds a record to save runs under `--json` without `--yes`, then the CLI MUST exit 2.
+
+**Tests:** `cli/rows-transfer.test.ts › never asks under --json, even at a terminal, and saves nothing without --yes`.
+
 ### `cli/transfer-asks-terminal`
 
-While an import has a terminal and no `--yes`, the CLI MUST ask before it saves and save only when the answer is yes.
+While an import has a terminal and neither `--json` nor `--yes`, the CLI MUST ask before it saves and save only when the answer is yes.
 
 **Tests:** `cli/rows-transfer.test.ts › asks on a terminal, and saves only on a yes`.
+
+### `cli/transfer-nothing-to-ask`
+
+If the preview of an import holds no record to save and `--yes` is not given, then the CLI MUST exit 0 without asking.
+
+**Reason:** a run that would change nothing needs no answer, so a script can rerun an import safely.
+
+**Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`.
 
 ### `cli/transfer-undo-rows`
 
@@ -3098,9 +3266,21 @@ When `marfa rows import --new-table` saves, the CLI MUST report the id of the it
 
 ### `cli/transfer-changed-since`
 
-If a row's value in a column the import writes differs from what the preview read, then the CLI MUST leave the row as it is, report it as changed since the preview, and exit 1.
+If a row's value in a column the import writes differs from what the preview read, then the CLI MUST leave the row as it is.
 
 **Reason:** the person agreed to a change from the value the preview showed, not from a newer one.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves a row edited after the preview as it is, and reports it as changed since the preview`.
+
+### `cli/transfer-changed-reported`
+
+If a row's value in a column the import writes differs from what the preview read, then the CLI MUST report the row as changed since the preview.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves a row edited after the preview as it is, and reports it as changed since the preview`.
+
+### `cli/transfer-changed-exit`
+
+If a row's value in a column the import writes differs from what the preview read, then the CLI MUST exit 1.
 
 **Tests:** `cli/rows-transfer.test.ts › leaves a row edited after the preview as it is, and reports it as changed since the preview`.
 
@@ -3128,25 +3308,61 @@ When a file sets an item's tags and no writer has changed them since the preview
 
 ### `cli/transfer-tags-guarded`
 
-If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST leave the item as it is, report it as changed since the preview, and exit 1.
+If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST leave the item as it is.
 
 **Reason:** a tag write leaves the item's version as it is (`versions/metadata-keeps-version`), so the CLI names the tags the preview read (`items/bulk-read-tags-stale`), and a tag added since then is kept.
 
 **Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
 
+### `cli/transfer-tags-reported`
+
+If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST report the item as changed since the preview.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
+### `cli/transfer-tags-exit`
+
+If another writer changes an item's tags after the preview and the file sets the item's tags, then the CLI MUST exit 1.
+
+**Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview, and reports the item as changed since the preview when the file sets its tags`.
+
 ### `cli/transfer-key-taken`
 
-If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST leave that item as it is, report the file's record as changed since the preview, and exit 1.
+If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST leave that item as it is.
 
 **Reason:** the person agreed to add an item, not to replace one that was not there to read (`versions/bulk-ancestor-none`), and two items never share a natural key.
 
 **Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
 
+### `cli/transfer-key-taken-reported`
+
+If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST report the file's record as changed since the preview.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
+
+### `cli/transfer-key-taken-exit`
+
+If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST exit 1.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview`.
+
 ### `cli/transfer-stop`
 
-If Ctrl-C ends an import between two requests, then the CLI MUST send no more, print the report of what was saved and what was not tried, and exit 130.
+If Ctrl-C ends an import between two requests or while it waits to send again, then the CLI MUST send no more.
 
-**Tests:** `cli/rows-transfer.test.ts › stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates`.
+**Tests:** `cli/rows-transfer.test.ts › stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates`, `cli/rows-transfer.test.ts › ends a wait at Ctrl-C, and sends no more`.
+
+### `cli/transfer-stop-report`
+
+If Ctrl-C ends an import between two requests or while it waits to send again, then the CLI MUST print the report of what was saved and what was not tried.
+
+**Tests:** `cli/rows-transfer.test.ts › stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates`, `cli/rows-transfer.test.ts › ends a wait at Ctrl-C, and sends no more`.
+
+### `cli/transfer-stop-exit`
+
+If Ctrl-C ends an import between two requests or while it waits to send again, then the CLI MUST exit 130.
+
+**Tests:** `cli/rows-transfer.test.ts › stops at Ctrl-C after the first batch, reports what was saved, and a rerun completes it with no duplicates`, `cli/rows-transfer.test.ts › ends a wait at Ctrl-C, and sends no more`.
 
 ### `cli/transfer-rerun-after-stop`
 
@@ -3161,6 +3377,64 @@ If the answer to a write is lost, then the CLI MUST read what the table holds to
 **Reason:** a lost answer does not say whether the write was done.
 
 **Tests:** `cli/rows-transfer.test.ts › settles a batch whose answer never came by reading what the table holds, and adds no row twice`.
+
+### `cli/transfer-refused-failed`
+
+If Marfa answers a write of an import with 403, then the CLI MUST report each record of that write as failed and none as unsettled.
+
+**Reason:** a refusal says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
+
+**Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-refused-sends-no-more`
+
+If Marfa answers a write of an import with 403, then the CLI MUST send no further write.
+
+**Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-refused-message`
+
+If Marfa answers a write of an import with 403, then the CLI MUST print the message Marfa sent.
+
+**Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-refused-exit`
+
+If Marfa answers a write of an import with 403, then the CLI MUST exit 1.
+
+**Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-wait-printed`
+
+When Marfa answers a request of an import with 429 and `Retry-After`, the CLI MUST print the seconds it waits on standard error before it waits.
+
+**Tests:** `cli/rows-transfer.test.ts › prints each wait, and sends the batch again after it`.
+
+### `cli/transfer-wait-resends`
+
+When Marfa answers a request of an import with 429 and `Retry-After`, the CLI MUST send the request again after the wait.
+
+**Tests:** `cli/rows-transfer.test.ts › prints each wait, and sends the batch again after it`.
+
+### `cli/transfer-wait-cap`
+
+If Marfa asks an import to wait more than 5 minutes with `Retry-After`, then the CLI MUST stop the import without waiting.
+
+**Reason:** an import that waits for hours looks hung, and the person can run it again.
+
+**Tests:** `cli/rows-transfer.test.ts › stops when Marfa asks it to wait more than 5 minutes, and says what it asked`.
+
+### `cli/transfer-wait-cap-said`
+
+If Marfa asks an import to wait more than 5 minutes with `Retry-After`, then the CLI MUST report the seconds Marfa asked for as the reason it stopped.
+
+**Tests:** `cli/rows-transfer.test.ts › stops when Marfa asks it to wait more than 5 minutes, and says what it asked`.
+
+### `cli/transfer-wait-cap-exit`
+
+If Marfa asks an import to wait more than 5 minutes with `Retry-After`, then the CLI MUST exit 1.
+
+**Tests:** `cli/rows-transfer.test.ts › stops when Marfa asks it to wait more than 5 minutes, and says what it asked`.
 
 ### `cli/transfer-export-formats`
 
@@ -3210,7 +3484,13 @@ If an export stops before every record is read, then the CLI MUST leave the file
 
 ### `cli/transfer-export-no-workbook-name`
 
-If the file name `--output` gives asks for an Excel workbook, then the CLI MUST exit 1 and write nothing.
+If the file name `--output` gives asks for an Excel workbook, then the CLI MUST exit 1.
+
+**Tests:** `cli/transfer-files.test.ts › refuses to write a workbook, whether the format or the file name asks for one, and writes nothing`.
+
+### `cli/transfer-export-name-writes-nothing`
+
+If the file name `--output` gives asks for an Excel workbook, then the CLI MUST write nothing.
 
 **Tests:** `cli/transfer-files.test.ts › refuses to write a workbook, whether the format or the file name asks for one, and writes nothing`.
 
@@ -3219,3 +3499,43 @@ If the file name `--output` gives asks for an Excel workbook, then the CLI MUST 
 If `--format xlsx` is given to an export, then the CLI MUST refuse the command as a usage error with exit 2.
 
 **Tests:** `cli/transfer-files.test.ts › refuses to write a workbook, whether the format or the file name asks for one, and writes nothing`.
+
+### `cli/transfer-export-archived`
+
+When `marfa items export` writes the items of a type, the CLI MUST include the archived items.
+
+**Reason:** an archived item is still held, and a person exporting a type expects all of it.
+
+**Tests:** `cli/items-transfer.test.ts › writes archived items with the active ones and leaves out items in the bin`.
+
+### `cli/transfer-export-bin-left`
+
+When `marfa items export` writes the items of a type, the CLI MUST NOT include an item in the bin.
+
+**Tests:** `cli/items-transfer.test.ts › writes archived items with the active ones and leaves out items in the bin`.
+
+### `cli/transfer-export-view`
+
+Where `marfa items export` is given `--view` and the view's items are all of one type, the CLI MUST write the items the view lists, in the view's order.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`.
+
+### `cli/transfer-export-filter`
+
+Where `--filter` is given and the items it selects are all of one type, the CLI MUST write the items the filter selects.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+
+### `cli/transfer-export-types-refused`
+
+If the items a view or a filter selects are of more than one type, then the CLI MUST exit 1.
+
+**Reason:** a file holds one type's fields, so a mixed selection has no single set of columns.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+
+### `cli/transfer-export-types-named`
+
+If the items a view or a filter selects are of more than one type, then the CLI MUST name the types.
+
+**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
