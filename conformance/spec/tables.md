@@ -1068,6 +1068,180 @@ When no row the `filter` selects holds a value for a column that names `adds_up`
 
 **Tests:** `compliance/table-rows-reads.test.ts › totals nothing as zero or null`.
 
+## Totals by group
+
+`POST /items/{id}/tables/{table}/groups` reads the rows a `filter` selects in groups: by one column named in `group`, or by two, each group of the first holding the groups of the second. A group's `key` is the value its rows hold in the column, or the first date of a `bucket`.
+
+### `tables/groups`
+
+When a caller sends `POST /items/{id}/tables/{table}/groups`, the server MUST answer in `groups` one group for each key that the column of the first grouping takes among the rows the `filter` selects under `tables/rows-filter`, each with its `key`, `row_count` and `totals`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › groups rows by a column, totaling each group as the totals door totals its rows`.
+
+### `tables/groups-whole`
+
+When the server answers `POST /items/{id}/tables/{table}/groups`, the server MUST answer `row_count` and `totals` as `GET /items/{id}/tables/{table}/totals` answers them for the same `filter`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › groups rows by a column, totaling each group as the totals door totals its rows`.
+
+### `tables/groups-totals`
+
+The server MUST answer each group's `row_count` and `totals` as `GET /items/{id}/tables/{table}/totals` answers them over the rows of that group alone.
+
+**Reason:** a group's totals keep the meanings of `tables/totals-meaning`, `tables/totals-own-type` and `tables/totals-empty`, so a client reads a subtotal as it reads a total.
+
+**Tests:** `compliance/table-rows-groups.test.ts › groups rows by a column, totaling each group as the totals door totals its rows`, `› nests the second grouping in each group of the first, with exact subtotals`.
+
+### `tables/groups-nested`
+
+When `group` names two groupings, the server MUST answer in each group's `groups` the groups of the second grouping among the rows of that group, each with its `key`, `row_count` and `totals`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › nests the second grouping in each group of the first, with exact subtotals`.
+
+### `tables/groups-order`
+
+The server MUST answer groups in ascending order of `key`, `false` before `true`, numbers by value and text by its bytes, with the group whose `key` is `null` last.
+
+**Tests:** `compliance/table-rows-groups.test.ts › orders groups by key with the null group last`.
+
+### `tables/groups-equal-numbers`
+
+The server MUST count values of a `number` column that are equal as numbers, such as `1` and `1.0`, in one group.
+
+**Tests:** `compliance/table-rows-groups.test.ts › counts equal numbers in one group and whole numbers in an integer column`.
+
+### `tables/groups-null`
+
+The server MUST count in the group whose `key` is `null` each row whose value in the column is missing or is not of the column's type, such as a text that is not a calendar date in a `date` column or a fraction in an `integer` column.
+
+**Reason:** a forced change can leave values of another type in a column, and they fall in no group of the column's own type.
+
+**Tests:** `compliance/table-rows-groups.test.ts › counts a missing value and a value of another type in the null group`, `› counts equal numbers in one group and whole numbers in an integer column`.
+
+### `tables/groups-withheld`
+
+When a row holds in a column the ID of an item the reading key may not read, the server MUST count the row in the group whose `key` is `null` for that column.
+
+**Tests:** `compliance/table-rows-groups.test.ts › counts an item ID withheld from the key in the null group`.
+
+### `tables/groups-withheld-key`
+
+The server MUST NOT answer as a group's `key` the ID of an item the reading key may not read.
+
+**Reason:** a key would show the reader an item it may not see, as a row's value would (`tables/rows-item-withheld`).
+
+**Tests:** `compliance/table-rows-groups.test.ts › counts an item ID withheld from the key in the null group`.
+
+### `tables/groups-bucket`
+
+When a grouping names a `bucket` of `day`, `week`, `month` or `year`, the server MUST answer as each `key` the first date of the bucket as `YYYY-MM-DD`, a week starting on a Monday.
+
+**Tests:** `compliance/table-rows-groups.test.ts › buckets a datetime by its date in the named time zone, and in UTC when none is named`, `› buckets a date by its own date whatever the time zone`.
+
+### `tables/groups-zone`
+
+When a grouping names a `bucket` on a `datetime` column, the server MUST bucket each value by its date in the `time_zone` the request names, or in UTC where it names none.
+
+**Tests:** `compliance/table-rows-groups.test.ts › buckets a datetime by its date in the named time zone, and in UTC when none is named`.
+
+### `tables/groups-own-date`
+
+When a grouping names a `bucket` on a `date` column, the server MUST bucket each value by its own date, whatever the `time_zone`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › buckets a date by its own date whatever the time zone`.
+
+### `tables/groups-instant`
+
+When a grouping names a `datetime` column with no `bucket`, the server MUST answer each `key` as the value's instant in UTC, as `YYYY-MM-DDTHH:MM:SS.sssZ`.
+
+**Reason:** one instant written with different offsets is one group.
+
+**Tests:** `compliance/table-rows-groups.test.ts › buckets a datetime by its date in the named time zone, and in UTC when none is named`.
+
+### `tables/groups-group-refused`
+
+If `group` is not a list of one or two groupings, then the server MUST answer `400 validation_error` naming `group`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-by-refused`
+
+If a grouping's `by` names a column the table does not declare, or a field other than `values.<column>`, then the server MUST answer `400 validation_error` naming `group.<index>.by`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-bucket-refused`
+
+If a grouping names a `bucket` other than `day`, `week`, `month` and `year`, or a `bucket` on a column that is not of type `date` or `datetime`, then the server MUST answer `400 validation_error` naming `group.<index>.bucket`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-zone-refused`
+
+If `time_zone` is not an IANA time zone name, then the server MUST answer `400 validation_error` naming `time_zone`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-filter-refused`
+
+If the `filter` of `POST /items/{id}/tables/{table}/groups` is one `tables/rows-filter-refused` refuses, then the server MUST answer `400 validation_error` naming `filter`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-field-refused`
+
+If the body of `POST /items/{id}/tables/{table}/groups` names a member other than `group`, `filter` and `time_zone`, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-read-refused`
+
+If a caller sends `POST /items/{id}/tables/{table}/groups` for an item or a table that `GET /items/{id}/tables/{table}/totals` refuses, then the server MUST answer the code that door answers.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
+### `tables/groups-row-limit`
+
+If the `filter` selects more than 100,000 rows, then the server MUST answer `400 validation_error` naming `filter`.
+
+**Reason:** a read groups every row it selects at once, and a narrower filter keeps it quick.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses more than 100,000 rows, naming filter`.
+
+### `tables/groups-limit`
+
+If the rows the `filter` selects fall in more than 1,000 groups, counting the groups of both groupings, then the server MUST answer `400 validation_error` naming `group`.
+
+**Reason:** the server answers every group whole or refuses, and never a cut answer.
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses more than 1,000 groups across both groupings, naming group`.
+
+### `tables/mcp-read-groups`
+
+When `marfa_read_rows` names `group`, the server MUST answer `groups` as `POST /items/{id}/tables/{table}/groups` answers them for the same `group`, `filter` and `time_zone`.
+
+**Tests:** `compliance/table-rows-groups-mcp.test.ts › answers groups as the groups door does, only when asked`.
+
+### `tables/mcp-read-groups-unasked`
+
+While a `marfa_read_rows` call names no `group`, the server MUST NOT answer `groups`.
+
+**Tests:** `compliance/table-rows-groups-mcp.test.ts › answers groups as the groups door does, only when asked`.
+
+### `tables/mcp-read-groups-refused`
+
+If a `marfa_read_rows` call names a `group` or `time_zone` that `POST /items/{id}/tables/{table}/groups` refuses, then the server MUST answer a tool error with the code that door answers.
+
+**Tests:** `compliance/table-rows-groups-mcp.test.ts › refuses groups as the groups door does`.
+
+### `tables/mcp-read-groups-too-large`
+
+If the answer of a `marfa_read_rows` call that names `group` would pass 40,000 characters with its `groups` and no row, then the server MUST answer a tool error with a `hint` that asks for a narrower `filter` or fewer groups.
+
+**Reason:** an agent reads every group or none, and a cut list of groups would misreport the rows.
+
+**Tests:** `compliance/table-rows-groups-mcp.test.ts › refuses groups too large for one answer, with a hint`.
+
 ## Rows through MCP
 
 `marfa_read_rows` reads an item's rows and `marfa_write_rows` writes them, each for one item and one table named in `id` and `table`, with the credential's own access: the doors under the item decide, so a refusal below is the one that door answers, carried as a tool error. `marfa_get` lists an item's tables without their rows.

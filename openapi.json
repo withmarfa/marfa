@@ -12690,6 +12690,131 @@
           "totals"
         ]
       },
+      "RowGroup": {
+        "type": "object",
+        "description": "The rows that share one key, and their totals.",
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "description": "The value the rows share: the column's value, or for a `bucket`, the first date of the bucket as `YYYY-MM-DD`. `null` is the group of rows with no value of the column's type and of item IDs you can't read."
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many rows the group holds."
+          },
+          "totals": {
+            "type": "object",
+            "description": "Each column's total over the group's rows, as `totals` at the top of the answer.",
+            "additionalProperties": {
+              "type": "object",
+              "description": "The column's total, under its `adds_up`.",
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RowSubgroup"
+            },
+            "description": "With two groupings, the groups of the second over this group's rows, in the same order."
+          }
+        },
+        "required": [
+          "key",
+          "row_count",
+          "totals"
+        ]
+      },
+      "RowGroups": {
+        "type": "object",
+        "description": "The totals of a table's columns that add up, over the rows a filter selects and over each group of them.",
+        "properties": {
+          "row_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many rows the filter selects."
+          },
+          "totals": {
+            "type": "object",
+            "description": "For each column that names `adds_up`, an object with that way as its one key: `sum` and `count` are `0` over no values, and `average`, `min` and `max` are `null`.",
+            "additionalProperties": {
+              "type": "object",
+              "description": "The column's total, under its `adds_up`.",
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RowGroup"
+            },
+            "description": "The groups of the first grouping, ordered by key: `false` before `true`, numbers by value, text by its bytes, and `null` last."
+          }
+        },
+        "required": [
+          "row_count",
+          "totals",
+          "groups"
+        ]
+      },
+      "RowSubgroup": {
+        "type": "object",
+        "description": "The rows of a group that share one key of the second grouping, and their totals.",
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "description": "The value the rows share, as a group's `key`."
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many rows the group holds."
+          },
+          "totals": {
+            "type": "object",
+            "description": "Each column's total over the group's rows, as `totals` at the top of the answer.",
+            "additionalProperties": {
+              "type": "object",
+              "description": "The column's total, under its `adds_up`.",
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "key",
+          "row_count",
+          "totals"
+        ]
+      },
       "RowsChangedFrame": {
         "type": "object",
         "description": "One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. Copy streams never receive it.",
@@ -31856,6 +31981,467 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/items/{id}/tables/{table}/groups": {
+      "post": {
+        "operationId": "getTableGroups",
+        "tags": [
+          "Tables"
+        ],
+        "summary": "Get table totals by group",
+        "description": "Returns the totals `/totals` returns, and the same totals for each group of rows that share a column's value or the start of a date's day, week, month or year.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The ID of the item."
+            },
+            "required": true,
+            "description": "The ID of the item.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The name of the table."
+            },
+            "required": true,
+            "description": "The name of the table.",
+            "name": "table",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "How to group the rows, and which rows to group.",
+                "properties": {
+                  "group": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "description": "One or two groupings. The second groups the rows of each group of the first.",
+                    "items": {
+                      "type": "object",
+                      "description": "One grouping.",
+                      "properties": {
+                        "by": {
+                          "type": "string",
+                          "description": "The column to group by, as `values.<column>`.",
+                          "example": "values.category"
+                        },
+                        "bucket": {
+                          "type": "string",
+                          "enum": [
+                            "day",
+                            "week",
+                            "month",
+                            "year"
+                          ],
+                          "description": "For a `date` or `datetime` column, groups by the first day of the value's day, week, month or year instead of the value. Weeks start on Monday."
+                        }
+                      },
+                      "required": [
+                        "by"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "filter": {
+                    "type": "string",
+                    "description": "Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+                  },
+                  "time_zone": {
+                    "type": "string",
+                    "description": "The IANA time zone in which a `datetime` falls on a date, for a `bucket`. Defaults to UTC.",
+                    "example": "Europe/London"
+                  }
+                },
+                "required": [
+                  "group"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "group": [
+                  {
+                    "by": "values.category"
+                  },
+                  {
+                    "by": "values.spent_at",
+                    "bucket": "month"
+                  }
+                ],
+                "time_zone": "Europe/London"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns how many rows the filter selects, each column's total, and the same for each group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowGroups"
+                },
+                "example": {
+                  "row_count": 3,
+                  "totals": {
+                    "amount": {
+                      "sum": 62.5
+                    },
+                    "category": {
+                      "count": 3
+                    }
+                  },
+                  "groups": [
+                    {
+                      "key": "books",
+                      "row_count": 1,
+                      "totals": {
+                        "amount": {
+                          "sum": 18
+                        },
+                        "category": {
+                          "count": 1
+                        }
+                      },
+                      "groups": [
+                        {
+                          "key": "2026-11-01",
+                          "row_count": 1,
+                          "totals": {
+                            "amount": {
+                              "sum": 18
+                            },
+                            "category": {
+                              "count": 1
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "key": "groceries",
+                      "row_count": 2,
+                      "totals": {
+                        "amount": {
+                          "sum": 44.5
+                        },
+                        "category": {
+                          "count": 2
+                        }
+                      },
+                      "groups": [
+                        {
+                          "key": "2026-10-01",
+                          "row_count": 1,
+                          "totals": {
+                            "amount": {
+                              "sum": 12.5
+                            },
+                            "category": {
+                              "count": 1
+                            }
+                          }
+                        },
+                        {
+                          "key": "2026-11-01",
+                          "row_count": 1,
+                          "totals": {
+                            "amount": {
+                              "sum": 32
+                            },
+                            "category": {
+                              "count": 1
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: the body names a field the operation doesn't take, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` is not an IANA name, `filter` is malformed, the filter selects more than 100000 rows, or the groups number more than 1000. `details.field` names the field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidIdOrValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `type_not_permitted`: your credential reaches no type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeNotPermittedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "404": {
+            "description": "- `item_not_found`: no item has this ID, the item is in the trash (`details.trashed` is `true` if you can read its type), or its type is one you can't read.\n- `table_not_found`: the item's type declares no table of this name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemNotFoundOrTableNotFoundRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTimeoutRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "409": {
+            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceChangedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "413": {
+            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
                 }
               }
             },
@@ -84237,6 +84823,7 @@
         "listTableRows",
         "listItemTables",
         "getTableTotals",
+        "getTableGroups",
         "listTableBatches",
         "undoTableBatch"
       ]
