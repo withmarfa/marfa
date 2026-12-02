@@ -1155,8 +1155,8 @@ fn record_columns(record: &Value) -> Cols {
                 "last run",
                 "finished",
                 "note",
-                "problems",
                 "host sandbox",
+                "problems",
             ],
             vec![
                 owned("id"),
@@ -1165,8 +1165,8 @@ fn record_columns(record: &Value) -> Cols {
                 outcome.to_string(),
                 when.to_string(),
                 said.to_string(),
-                current_problems(record),
                 host_sandbox_status(record),
+                current_problems(record),
             ],
         );
     }
@@ -2255,9 +2255,9 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             text,
-            "id  source  name     last run   problems                                     host sandbox\n\
-             c1  github  Issues   never run  auth: Token expired; feed: Feed unavailable  unreported\n\
-             c2  linear  Tickets  never run                                               unreported"
+            "id  source  name     last run   host sandbox  problems\n\
+             c1  github  Issues   never run  unreported    auth: Token expired; feed: Feed unavailable\n\
+             c2  linear  Tickets  never run  unreported"
         );
     }
 
