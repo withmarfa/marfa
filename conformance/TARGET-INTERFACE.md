@@ -205,6 +205,10 @@ stays because that thing is what it checks.
   held across a catch-up, and lists or finds it only where its exact type is
   named", removes a pin row from the device's store. A copy an earlier release made holds a hidden item
   that no door of this release leaves unpinned and held.
+- `device/refill.test.ts`, "keeps a hidden item the copy held, at the version
+  the server holds, and lets go of one the server no longer answers", removes
+  the pin rows from the device's store and marks the items listed, for the same
+  reason.
 - `device/catalog.test.ts`, "keeps the catalog version where it was when a
   copy that held a type's creator catches up against the same catalog", adds
   `provenance.created_by` to a held type. A current hydration omits the creator,
