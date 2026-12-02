@@ -638,6 +638,23 @@ describe("marfa_write_rows", () => {
         "a patch of a row the table lacks",
         { op: "patch", id: uuidv7(), values: {} },
       ],
+      [
+        "an expect the row no longer holds",
+        {
+          op: "patch",
+          id: existing,
+          values: { amount: 3 },
+          expect: { amount: 5 },
+        },
+      ],
+      [
+        "an expect on a put",
+        { op: "put", id: fresh, values: { amount: 3 }, expect: { amount: 2 } },
+      ],
+      [
+        "an expect naming an unknown column",
+        { op: "delete", id: existing, expect: { colour: null } },
+      ],
     ];
     for (const [label, op] of bad) {
       const operations = [{ op: "put", id: fresh, values: { amount: 2 } }, op];

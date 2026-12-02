@@ -7,6 +7,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { MarfaClient } from "../../client/api.js";
 import type {
   TestContext,
@@ -704,6 +706,67 @@ describe("bulk", () => {
     });
     const row = binned.data.data.find((item) => item.id === id);
     expect(row?.properties.body).toBe("binned");
+  });
+
+  it("refuses an entry naming a version for an item no id or natural key resolves, item_not_found, and creates nothing", async () => {
+    const purged = await client.createItem(createNote({ source: ctx.source }));
+    expect(purged.status).toBe(201);
+    const purgedId = purged.data.item.id;
+    expect((await client.deleteItem(purgedId)).ok).toBe(true);
+    expect((await client.purgeItem(purgedId)).ok).toBe(true);
+
+    const missingId = uuidv7();
+    const sourceId = `versioned-missing-${randomUUID()}`;
+    const entries = [
+      { ...createNote({ id: missingId }), version: 3 },
+      { ...createNote({ source_id: sourceId }), version: 2 },
+      { ...createNote({ id: purgedId }), version: purged.data.item.version },
+    ];
+    for (const mode of ["upsert", "create_only"] as const) {
+      for (const [index, entry] of entries.entries()) {
+        const errored = await client.bulkItems({
+          items: [entry],
+          mode,
+          atomic: false,
+        });
+        expect(errored.status, JSON.stringify(errored.error)).toBe(200);
+        expect(errored.data.results[0], `${mode} ${index}`).toMatchObject({
+          outcome: "errored",
+          error: { code: "item_not_found" },
+        });
+        expect(errored.data.counts.created).toBe(0);
+
+        const rolled = await client.bulkItems({ items: [entry], mode });
+        expect(rolled.status, `${mode} ${index}`).toBe(404);
+        expect(rolled.error?.error.code).toBe("bulk_atomic_rollback");
+        expect(rolled.error?.error.details?.code).toBe("item_not_found");
+      }
+    }
+    expect((await client.getItem(missingId)).status).toBe(404);
+    expect((await client.getItem(purgedId)).status).toBe(404);
+    const listed = await client.listItems({
+      source: ctx.source,
+      tier: "all",
+      limit: 500,
+    });
+    expect(
+      listed.data.data.filter((item) => item.source_id === sourceId),
+    ).toEqual([]);
+
+    // The witness: the same entries without a version create their items.
+    const created = await client.bulkItems({
+      items: [
+        createNote({ id: missingId }),
+        createNote({ source_id: sourceId }),
+      ],
+    });
+    expect(created.status, JSON.stringify(created.error)).toBe(200);
+    expect(created.data.results.map((r) => r.outcome)).toEqual([
+      "created",
+      "created",
+    ]);
+    for (const r of created.data.results) trackItem(ctx, r.id!);
+    expect(created.data.results[0]?.id).toBe(missingId);
   });
 
   it("reads a natural key over trashed items, as the single create does", async () => {

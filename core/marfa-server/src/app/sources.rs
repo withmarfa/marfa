@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
+use marfa_rules::plugin_connector::RESERVED_SOURCE_PREFIXES;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
@@ -27,14 +28,43 @@ const ICON_SETS: [(&str, &str); 2] = [
 
 pub const FIELDS: [&str; 2] = ["name", "mark"];
 
-/// The server's own prefixes, which no key may take or claim.
-const RESERVED: [&str; 3] = ["oauth:", RESTORED, CONNECTOR_HOST];
+/// A source no credential holds, which any credential that may write a type may name.
+const IMPORT: &str = "import:";
+const IMPORT_NAME_MAX: usize = 64;
 /// What a connector host's key holds as its own source, before the host's id.
 pub const CONNECTOR_HOST: &str = "connector-host:";
 
 pub fn reserved(source: &str) -> bool {
     let lowered = source.to_ascii_lowercase();
-    RESERVED.iter().any(|prefix| lowered.starts_with(prefix))
+    RESERVED_SOURCE_PREFIXES
+        .iter()
+        .any(|prefix| lowered.starts_with(prefix))
+}
+
+/// Names the `import:` prefix in any case, so the grammar judges it.
+pub fn names_import(source: &str) -> bool {
+    source
+        .get(..IMPORT.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMPORT))
+}
+
+pub fn is_import(source: &str) -> bool {
+    source.strip_prefix(IMPORT).is_some_and(|name| {
+        (1..=IMPORT_NAME_MAX).contains(&name.len())
+            && name.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            })
+    })
+}
+
+pub fn check_import(source: &str) -> Result<()> {
+    if !names_import(source) || is_import(source) {
+        return Ok(());
+    }
+    let message = "An import source is import: followed by 1 to 64 lowercase letters, digits, dots, underscores or hyphens.";
+    Err(Refusal::validation(message)
+        .with_detail("field", "source")
+        .with_detail("errors", json!([{ "path": "source", "message": message }])))
 }
 
 pub fn length(text: &str) -> usize {
@@ -388,6 +418,30 @@ mod tests {
         assert!(check_code(&"x".repeat(201)).is_err());
         assert!(check_code(&format!("restored:{}", "x".repeat(200))).is_ok());
         assert!(check_code(&format!("restored:{}", "x".repeat(201))).is_err());
+    }
+
+    #[test]
+    fn an_import_source_is_one_lowercase_name_and_reserved() {
+        let longest = format!("import:{}", "a".repeat(64));
+        for (source, named) in [
+            ("import:notes", true),
+            ("import:a-b_c.9", true),
+            (longest.as_str(), true),
+            ("import:", false),
+            ("import:Notes", false),
+            ("Import:notes", false),
+            ("import:a b", false),
+            ("import:a:b", false),
+            ("import:é", false),
+        ] {
+            assert_eq!(is_import(source), named, "{source}");
+            assert_eq!(check_import(source).is_ok(), named, "{source}");
+            assert!(reserved(source), "{source}");
+        }
+        assert!(check_import(&format!("{longest}a")).is_err());
+        assert!(check_import("imports:notes").is_ok());
+        assert!(check_import("im").is_ok());
+        assert!(!reserved("imports:notes"));
     }
 
     #[test]

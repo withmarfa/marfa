@@ -40,6 +40,7 @@ use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
 use crate::app::query::VIEW_TYPE;
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::sources;
 use crate::app::unit::Unit;
 use crate::app::views;
 
@@ -975,6 +976,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let Some(name) = named else {
             return Ok(self.caller().own_source().to_string());
         };
+        sources::check_import(name)?;
         self.may_write_under(name, true)?;
         Ok(name.to_string())
     }
@@ -2347,6 +2349,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn new_entry(&self, put: Put, source: &str) -> Result<Entered> {
+        if put.version.is_some_and(|version| version != 0) {
+            return Err(Refusal::new(
+                Code::ItemNotFound,
+                "No item holds this id or natural key, so there is nothing at the version named. \
+                 Name version 0, or none, to create it.",
+            ));
+        }
         refuse_uncreatable(&put)?;
         Ok(Entered::Created(self.created(put, source)?.id))
     }

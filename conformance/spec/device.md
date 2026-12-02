@@ -7074,6 +7074,14 @@ If the server would refuse an operation of a batch under `tables/rows-operations
 
 **Tests:** `device/table-writes-live.test.ts › refuses a write whose operations the server would refuse, naming the operation`, `› refuses a row over the size limit and a put without a required column, as the server does, queueing nothing`.
 
+### `device/table-write-expect-refused`
+
+If an operation of a row write names `expect`, then a device MUST refuse the write `validation` with the code `validation_error`, naming `operations.<index>.expect`.
+
+**Reason:** a device judges a write against the rows it holds and reports a value it replaced as `conflicted` after the server takes it (`queue-and-verdicts/rows-conflicted`), so it never sends `expect`; a write the server refused `row_changed` would be work the person loses. A tool that must not overwrite what it read writes to the server, where `tables/rows-expect-changed` holds.
+
+**Tests:** `device/table-writes-live.test.ts › refuses a write naming expect, naming the operation, queueing nothing`.
+
 ### `device/table-write-limit-message`
 
 If a device refuses an operation of a write under `tables/rows-row-limit`, then a device MUST say in the refusal what `tables/rows-row-limit-message` says the server's refusal says.
@@ -7108,9 +7116,9 @@ If an operation of a batch names in `values` a column that the row the device ho
 
 ### `device/table-write-refused-unqueued`
 
-When a device refuses a row write under `device/table-write-unheld-item`, `device/table-write-undeclared`, `device/table-write-judged` or `device/table-write-withheld`, a device MUST NOT queue it.
+When a device refuses a row write under `device/table-write-unheld-item`, `device/table-write-undeclared`, `device/table-write-judged`, `device/table-write-expect-refused` or `device/table-write-withheld`, a device MUST NOT queue it.
 
-**Tests:** `device/table-writes-live.test.ts › refuses a write to an item the copy does not hold or a table its item does not have`, `› refuses a write whose operations the server would refuse, naming the operation`, `› refuses a write naming a column the row it holds withholds`.
+**Tests:** `device/table-writes-live.test.ts › refuses a write to an item the copy does not hold or a table its item does not have`, `› refuses a write whose operations the server would refuse, naming the operation`, `› refuses a write naming expect, naming the operation, queueing nothing`, `› refuses a write naming a column the row it holds withholds`.
 
 ### `device/table-write-shown`
 

@@ -149,7 +149,7 @@ fn held_source(text: &str, field: &str) -> Result<String> {
     }
     if sources::reserved(trimmed) {
         return Err(Refusal::validation(format!(
-            "{field} can't start with oauth:, restored: or connector-host:."
+            "{field} can't start with oauth:, restored:, connector-host: or import:."
         )));
     }
     Ok(trimmed.to_string())

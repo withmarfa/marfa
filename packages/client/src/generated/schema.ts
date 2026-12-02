@@ -8798,6 +8798,10 @@ export interface components {
             values?: {
                 [key: string]: unknown;
             };
+            /** @description The values you read, keyed by column, for a `patch` or `delete`. `null` expects no value. If the row holds another value, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` takes none. */
+            expect?: {
+                [key: string]: unknown;
+            };
         };
         /** @description What a batch of row changes did. */
         RowBatchResult: {
@@ -9029,6 +9033,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "undo_conflict";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        RowChangedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "row_changed";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -10097,7 +10118,7 @@ export interface components {
          */
         PluginConnector: {
             /**
-             * @description The source the connector writes under, which its key holds. No space at either end, not `.` or `..`, and not starting with `oauth:`, `restored:` or `connector-host:`.
+             * @description The source the connector writes under, which its key holds. No space at either end, not `.` or `..`, and not starting with `oauth:`, `restored:`, `connector-host:` or `import:`.
              * @example rss
              */
             source: string;
@@ -11353,7 +11374,7 @@ export interface operations {
                      * @example 2026-10-03T09:30:00.000Z
                      */
                     occurred_at?: string;
-                    /** @description The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. An item's source never changes. */
+                    /** @description The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. Any credential that may write the type can also name `import:` followed by 1 to 64 lowercase letters, digits, `.`, `_` or `-`, such as `import:notes-export`, so several writers importing one export land on one item. An item's source never changes. */
                     source?: string;
                     /**
                      * @description The item's identifier at its source, such as a vendor's record ID. With `source`, it is the item's natural key: creating with a key that exists updates that item.
@@ -14829,14 +14850,14 @@ export interface operations {
                         tier?: components["schemas"]["Tier"];
                         /** @example 2026-10-03T09:30:00.000Z */
                         occurred_at?: string;
-                        /** @description The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`. */
+                        /** @description The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`, or an `import:` source. */
                         source?: string;
                         /**
                          * @description The item's identifier at its source. With `source`, it is the natural key that matches an existing item.
                          * @example deal-1042
                          */
                         source_id?: string;
-                        /** @description The version you read, used when the entry matches an existing item: the update then applies only if the item is still at this version. */
+                        /** @description The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item, so the entry creates one. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. */
                         version?: number;
                         /** @description Tags to put on the item: at most 100, each up to 128 characters. */
                         tags?: string[];
@@ -14939,7 +14960,7 @@ export interface operations {
                     "application/json": components["schemas"]["BulkAtomicRollbackOrForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
-            /** @description - `bulk_atomic_rollback`: with `atomic` true, an entry names an item or edge type that isn't there, such as an item an edge points to. `details.code` is `item_not_found` or `edge_type_not_found`. */
+            /** @description - `bulk_atomic_rollback`: with `atomic` true, an entry names an item or edge type that isn't there, such as an item an edge points to, or a `version` other than `0` for an item no `id` or natural key matches. `details.code` is `item_not_found` or `edge_type_not_found`. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18490,6 +18511,9 @@ export interface operations {
                  *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
                  *           "values": {
                  *             "memo": null
+                 *           },
+                 *           "expect": {
+                 *             "memo": "Lunch"
                  *           }
                  *         },
                  *         {
@@ -18540,7 +18564,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: an operation is malformed, names a column the table doesn't declare, breaks a column's rule, holds a whole number a 64-bit float can't keep or names an item you can't read, or the batch holds no operations or more than 1000. `details.operation` names the operation.
+             *     - `validation_error`: an operation is malformed, names a column the table doesn't declare in `values` or `expect`, puts `expect` on a `put`, breaks a column's rule, holds a whole number a 64-bit float can't keep or names an item you can't read, or the batch holds no operations or more than 1000. `details.operation` names the operation.
              */
             400: {
                 headers: {
@@ -18568,7 +18592,7 @@ export interface operations {
             };
             /**
              * @description - `type_not_permitted`: you can't write the item's type, or your credential reaches no type.
-             *     - `forbidden`: a `put` or `patch` names a column whose value names an item you can't read. `details.operation` names the operation and `details.column` the column.
+             *     - `forbidden`: a `put` or `patch` names a column whose value names an item you can't read, or an `expect` names a column whose value in the row does. `details.operation` names the operation and `details.column` the column.
              */
             403: {
                 headers: {
@@ -18610,7 +18634,10 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry. */
+            /**
+             * @description - `row_changed`: a row doesn't hold a value an operation's `expect` names. Marfa wrote nothing. `details.operation` names the operation, and `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value.
+             *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18620,7 +18647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["RowChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

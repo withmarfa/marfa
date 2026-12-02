@@ -95,6 +95,24 @@ pub(crate) fn not_found_table(table: &str) -> Refusal {
     .with_detail("table", table)
 }
 
+/// A column the row holds no value for compares as `null`, as `expect` names it.
+fn refuse_changed(index: usize, id: &str, held: &Held, expect: &Map<String, Value>) -> Result<()> {
+    let now = |column: &str| held.values.get(column).cloned().unwrap_or(Value::Null);
+    if expect.iter().all(|(column, value)| now(column) == *value) {
+        return Ok(());
+    }
+    let values: Map<String, Value> = expect
+        .keys()
+        .map(|column| (column.clone(), now(column)))
+        .collect();
+    Err(Refusal::new(
+        Code::RowChanged,
+        "The row no longer holds the values expect names, so nothing of the batch was written. Read the row again.",
+    )
+    .with_detail("operation", index)
+    .with_detail("row", json!({ "id": id, "values": values })))
+}
+
 pub(crate) fn not_found_row() -> Refusal {
     Refusal::new(Code::RowNotFound, "The table holds no row with this id.")
 }
@@ -319,6 +337,20 @@ impl Batch<'_, '_> {
             .with_detail("operation", index)
             .with_detail("column", column.as_str())),
             None => Ok(withheld),
+        }
+    }
+
+    fn refuse_undeclared_expected(&self, index: usize, expect: &Map<String, Value>) -> Result<()> {
+        match expect
+            .keys()
+            .find(|column| !self.table.columns.contains_key(column.as_str()))
+        {
+            Some(column) => Err(refused_at(
+                index,
+                &format!("expect.{column}"),
+                "The table declares no such column.",
+            )),
+            None => Ok(()),
         }
     }
 
@@ -578,13 +610,20 @@ impl Batch<'_, '_> {
                 };
                 Ok((id, outcome))
             }
-            Op::Patch { id, values } => {
+            Op::Patch { id, values, expect } => {
+                if let Some(expect) = &expect {
+                    self.refuse_undeclared_expected(index, expect)?;
+                }
                 let Some(held) = store::row(tx, self.table_seq, &id)? else {
                     return Err(not_found_row()
                         .with_detail("operation", index)
                         .with_detail("id", id.as_str()));
                 };
                 self.refuse_withheld(index, &held, &values)?;
+                if let Some(expect) = &expect {
+                    self.refuse_withheld(index, &held, expect)?;
+                    refuse_changed(index, &id, &held, expect)?;
+                }
                 self.refuse_references(index, &values, Some(&held.refs))?;
                 self.refuse_values(index, &values, false, &[])?;
                 let mut refs = held.refs.clone();
@@ -604,10 +643,19 @@ impl Batch<'_, '_> {
                 self.store_row(&id, Some(held.bytes), next, refs, None)?;
                 Ok((id, Outcome::Patched))
             }
-            Op::Delete { id } => match self.remove_row(&id)? {
-                true => Ok((id, Outcome::Deleted)),
-                false => Ok((id, Outcome::Absent)),
-            },
+            Op::Delete { id, expect } => {
+                if let Some(expect) = &expect {
+                    self.refuse_undeclared_expected(index, expect)?;
+                    if let Some(held) = store::row(tx, self.table_seq, &id)? {
+                        self.refuse_withheld(index, &held, expect)?;
+                        refuse_changed(index, &id, &held, expect)?;
+                    }
+                }
+                match self.remove_row(&id)? {
+                    true => Ok((id, Outcome::Deleted)),
+                    false => Ok((id, Outcome::Absent)),
+                }
+            }
         }
     }
 

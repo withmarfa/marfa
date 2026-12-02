@@ -1302,6 +1302,8 @@ describe("a key's claims", () => {
       "OAuth:client:person",
       "restored:oauth:client",
       " Restored:oauth:client ",
+      "import:notes",
+      " Import:notes ",
     ]) {
       const refused = await owner.createKey({
         label: "reserved",

@@ -848,6 +848,58 @@ describe("source_allowlist lever", () => {
     ).toContain(`${own}-bulk`);
     expect(relisted).not.toContain(`${own}-atomic`);
   });
+
+  it("refuses an import source the allow-list does not name, and takes one it names", async () => {
+    const own = `${ctx.source}-import-own`;
+    const listed = `import:${ctx.runId}.listed`;
+    const unlisted = `import:${ctx.runId}.unlisted`;
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [own, listed] },
+      },
+    });
+    const minted = await getOwnerClient().createKey({
+      label: "allowlist-import",
+      source: own,
+      permissions: [],
+      type_permissions: { "core.note": "write" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    trackKey(ctx, minted.data.id);
+    const writer = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
+    const note = (source: string) => ({
+      type: "core.note",
+      properties: { body: `under ${source}` },
+      source,
+      source_id: uuidv7(),
+    });
+
+    const refused = await writer.createItem(note(unlisted));
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.details).toMatchObject({
+      type: "core.note",
+      source: unlisted,
+      allowed: [own, listed],
+    });
+    const bulk = await writer.bulkItems({
+      items: [note(unlisted)],
+      atomic: false,
+    });
+    expect(bulk.ok, JSON.stringify(bulk.error)).toBe(true);
+    expect(bulk.data.results[0]?.outcome).toBe("errored");
+    expect(bulk.data.results[0]?.error?.details).toMatchObject({
+      source: unlisted,
+    });
+
+    // The witness: the import source the list names lands for the same key.
+    const landed = await writer.createItem(note(listed));
+    expect(landed.status, JSON.stringify(landed.error)).toBe(201);
+    trackItem(ctx, landed.data.item.id);
+    expect(landed.data.item.source).toBe(listed);
+  });
 });
 
 describe("source_filter lever", () => {
