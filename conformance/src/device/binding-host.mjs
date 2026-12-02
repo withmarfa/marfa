@@ -246,6 +246,7 @@ async function handle(message) {
     case "clock":
       return debugOnly("testClock")[message.name](message.arg);
     case "fault":
+      debugOnly("testHooks");
       if (message.fault === null) delete process.env.MARFA_TEST_FAULT;
       else process.env.MARFA_TEST_FAULT = message.fault;
       return null;

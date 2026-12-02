@@ -1064,9 +1064,15 @@ device is judged by the binding fixtures when it supplies what follows.
   grace, supervision, and handover deadlines use it too. The rename journal
   uses a wall timestamp derived from the same manual elapsed time. Filesystem
   events remain real; advancing the clock does not manufacture them.
+- **Faults.** `fault(faults)` sets the debug build's `MARFA_TEST_FAULT` in
+  the host from the next call on, in the form the `marfa` binary reads from
+  its environment, and `fault(null)` takes it away. The host is one process
+  for the whole fixture, so a fault set in the fixture's own environment does
+  not reach it. `clock-offset=<ms>` moves the clock the store stamps its
+  times by, so a fixture can let a claim lapse.
 
-A release build has no `testHooks` and no `testClock`: a fixture that uses
-them fails on a module built `--release`, naming that. The module's build
+A release build has no `testHooks`, no `testClock` and no faults: a fixture
+that uses them fails on a module built `--release`, naming that. The module's build
 needs the `napi` command its `pnpm-lock.yaml` pins, and the fixtures refuse a
 module older than the binding's or the engine's source.
 
