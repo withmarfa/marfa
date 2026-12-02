@@ -7,6 +7,8 @@ mod drive;
 mod export;
 mod show;
 mod target;
+#[cfg(test)]
+mod tests;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
