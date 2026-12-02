@@ -466,3 +466,37 @@ fn a_key_with_spaces_around_it_is_refused_and_a_time_key_compares_by_instant() {
         "{preview:?}"
     );
 }
+
+#[test]
+fn an_import_name_follows_the_grammar_a_source_name_has() {
+    let ok = "x".repeat(64);
+    for name in ["shelf", "shelf.2026_q1-a", ok.as_str()] {
+        let options = Options {
+            name: name.into(),
+            ..shelf_options("isbn")
+        };
+        assert!(
+            plan("ISBN,Title\n1,Dune\n", shelf_books(), options).is_ok(),
+            "{name}"
+        );
+    }
+    let too_long = "x".repeat(65);
+    for name in [
+        "",
+        "Shelf",
+        "my shelf",
+        "book/shelf",
+        "shelf:2",
+        too_long.as_str(),
+    ] {
+        let options = Options {
+            name: name.into(),
+            ..shelf_options("isbn")
+        };
+        let refused = plan("ISBN,Title\n1,Dune\n", shelf_books(), options).unwrap_err();
+        assert!(
+            matches!(&refused, Refusal::Choice(why) if why.contains("import:<type>/<name>")),
+            "{name}: {refused}"
+        );
+    }
+}

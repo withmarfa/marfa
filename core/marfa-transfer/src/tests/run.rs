@@ -297,7 +297,7 @@ fn items_are_matched_on_a_field_and_changed_by_version() {
     let first = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
     assert_eq!((first.created, first.complete()), (2, true));
     let dune = book(&server, "111");
-    assert_eq!(dune.source.as_deref(), Some("import:shelf"));
+    assert_eq!(dune.source.as_deref(), Some("import:book/shelf"));
     assert_eq!(dune.tags, ["sf", "classic"]);
     let body = server.posts()[0].body.clone().unwrap();
     assert_eq!(
@@ -386,7 +386,7 @@ fn shelved(server: &mut Server, isbn: &str, title: &str, tags: &[&str], state: &
     let mut item = Item::new(
         &id,
         "book",
-        Some("import:shelf"),
+        Some("import:book/shelf"),
         Some(isbn),
         json!({ "title": title }).as_object().unwrap().clone(),
         tags.iter().map(ToString::to_string).collect(),
@@ -434,6 +434,7 @@ fn tags_are_sent_only_when_the_file_maps_tags() {
     );
     assert_eq!(report.updated, 1, "{report:?}");
     assert_eq!(entry(&server, 0)["tags"], json!(["sf", "classic"]));
+    assert_eq!(entry(&server, 0)["read_tags"], json!(["sf", "read"]));
     assert_eq!(book(&server, "111").tags, ["sf", "classic"]);
 }
 
@@ -752,7 +753,7 @@ fn an_import_that_stops_still_reads_the_versions_of_the_items_it_changed() {
         let item = Item::new(
             &id(10_000 + n),
             "book",
-            Some("import:shelf"),
+            Some("import:book/shelf"),
             Some(&n.to_string()),
             json!({ "title": "Old" }).as_object().unwrap().clone(),
             Vec::new(),
@@ -788,8 +789,8 @@ fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
         path: "/items/bulk".into(),
         query: Vec::new(),
         body: Some(json!({ "mode": "upsert", "atomic": false, "items": [
-            { "id": id(1), "type": "book", "source": "import:shelf", "source_id": "111", "properties": { "title": "Dune" } },
-            { "id": id(2), "type": "book", "source": "import:shelf", "source_id": "222", "properties": { "title": "Emma" } },
+            { "id": id(1), "type": "book", "source": "import:book/shelf", "source_id": "111", "properties": { "title": "Dune" } },
+            { "id": id(2), "type": "book", "source": "import:book/shelf", "source_id": "222", "properties": { "title": "Emma" } },
         ] })),
         idempotency_key: None,
         delay_secs: 0,
@@ -968,4 +969,343 @@ fn an_interrupt_between_requests_reports_the_unsent_batch_as_not_attempted() {
     assert!(report.unsettled.is_empty());
     assert_eq!(report.stopped.as_deref(), Some("Stopped."));
     accounted(&report, 1500);
+}
+
+fn first_entries(server: &Server) -> Vec<Value> {
+    server.posts()[0].body.as_ref().unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn items_are_read_and_written_under_a_source_bound_to_their_type() {
+    let mut server = Server::new();
+    let report = run(
+        plan("ISBN,Title\n111,Dune\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.created, 1, "{report:?}");
+    assert!(
+        server.requests[0]
+            .query
+            .contains(&("source".into(), "import:book/shelf".into())),
+        "{:?}",
+        server.requests[0].query
+    );
+    assert_eq!(
+        first_entries(&server)[0]["source"],
+        json!("import:book/shelf")
+    );
+    assert_eq!(
+        book(&server, "111").source.as_deref(),
+        Some("import:book/shelf")
+    );
+
+    // The same name under another type is another source: nothing of the books is found or touched.
+    let Value::Object(fields) = json!({ "title": { "type": "string", "label": "Title" } }) else {
+        unreachable!()
+    };
+    let films = Target::Items {
+        type_id: "film".into(),
+        fields,
+    };
+    let report = run(
+        plan("ISBN,Title\n111,Dune\n", films, shelf()).unwrap(),
+        &mut server,
+        100,
+    );
+    assert_eq!((report.created, report.updated), (1, 0), "{report:?}");
+    assert_eq!(server.items.len(), 2);
+}
+
+#[test]
+fn every_create_names_version_zero_and_no_tags_read() {
+    let mut server = Server::new();
+    let text = "ISBN,Title,Tags\n111,Dune,sf\n222,Emma,\n";
+    run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+    for entry in first_entries(&server) {
+        assert_eq!(entry["version"], json!(0), "{entry}");
+        assert!(entry.get("read_tags").is_none(), "{entry}");
+    }
+    assert_eq!(server.items.len(), 2);
+}
+
+#[test]
+fn a_key_taken_after_the_preview_is_reported_changed_and_nothing_is_overwritten() {
+    let mut server = Server::new();
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            let mut item = Item::new(
+                &id(700),
+                "book",
+                Some("import:book/shelf"),
+                Some("111"),
+                json!({ "title": "Dune, from someone else" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                Vec::new(),
+                1,
+            );
+            item.edit("pages", json!(9));
+            server.items.insert(item.id.clone(), item);
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title\n111,Dune\n222,Emma\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert_eq!(
+        (
+            report.created,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("111"));
+    assert!(
+        report.changed_since_preview[0]
+            .note
+            .contains("took its key"),
+        "{}",
+        report.changed_since_preview[0].note
+    );
+    assert!(!report.complete(), "{report:?}");
+    assert_eq!(server.items.len(), 2, "no second item for the key");
+    assert_eq!(
+        book(&server, "111").properties["title"],
+        json!("Dune, from someone else")
+    );
+}
+
+#[test]
+fn every_update_names_the_version_and_id_read_and_the_tags_it_replaces() {
+    let mut server = Server::new();
+    let held = shelved(&mut server, "111", "Dune", &["sf", "read"], "active");
+    let report = run(
+        plan(
+            "ISBN,Title,Tags\n111,Dune Messiah,\"sf, classic\"\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    let sent = entry(&server, 0);
+    assert_eq!(sent["id"], json!(held));
+    assert_eq!(sent["version"], json!(1));
+    assert_eq!(sent["tags"], json!(["sf", "classic"]));
+    assert_eq!(sent["read_tags"], json!(["sf", "read"]));
+    assert_eq!(book(&server, "111").tags, ["sf", "classic"]);
+
+    // Tags the file leaves as they are are not sent, so nothing is read for them either.
+    let report = run(
+        plan(
+            "ISBN,Title,Tags\n111,Dune,\"sf, classic\"\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        100,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    let sent = entry(&server, 0);
+    assert!(
+        sent.get("tags").is_none() && sent.get("read_tags").is_none(),
+        "{sent}"
+    );
+}
+
+#[test]
+fn a_tag_added_after_the_preview_stops_a_tag_change_and_is_kept() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &["sf"], "active");
+    shelved(&mut server, "222", "Emma", &["classic"], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for item in server
+                .items
+                .values_mut()
+                .filter(|item| item.source_id.as_deref() == Some("111"))
+            {
+                item.tags.push("read".into());
+            }
+        }),
+    );
+    let report = run(
+        plan(
+            "ISBN,Title,Tags\n111,Dune,\"sf, classic\"\n222,Emma,\"classic, 19c\"\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert_eq!(
+        (
+            report.updated,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("111"));
+    assert_eq!(
+        book(&server, "111").tags,
+        ["sf", "read"],
+        "the tag added meanwhile stays"
+    );
+    assert_eq!(book(&server, "222").tags, ["classic", "19c"]);
+    assert!(!report.complete(), "{report:?}");
+}
+
+#[test]
+fn an_item_removed_after_the_preview_is_reported_changed_not_failed() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &[], "active");
+    shelved(&mut server, "222", "Emma", &[], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            server
+                .items
+                .retain(|_, item| item.source_id.as_deref() != Some("111"));
+        }),
+    );
+    let report = run(
+        plan(
+            "ISBN,Title\n111,Dune Messiah\n222,Persuasion\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert_eq!(
+        (
+            report.updated,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert!(
+        report.changed_since_preview[0].note.contains("removed"),
+        "{}",
+        report.changed_since_preview[0].note
+    );
+    assert!(
+        server
+            .items
+            .values()
+            .all(|item| item.source_id.as_deref() != Some("111"))
+    );
+    assert!(!report.complete(), "{report:?}");
+}
+
+#[test]
+fn a_key_moved_to_another_item_after_the_preview_is_reported_changed_not_failed() {
+    let mut server = Server::new();
+    let moved = shelved(&mut server, "111", "Dune", &[], "active");
+    shelved(&mut server, "222", "Emma", &[], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            // The item the preview read gives its key up, and another item takes it.
+            for item in server.items.values_mut() {
+                if item.source_id.as_deref() == Some("111") {
+                    item.source_id = Some("111-old".into());
+                }
+            }
+            let taker = Item::new(
+                &id(701),
+                "book",
+                Some("import:book/shelf"),
+                Some("111"),
+                json!({ "title": "Dune, the new copy" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                Vec::new(),
+                1,
+            );
+            server.items.insert(taker.id.clone(), taker);
+        }),
+    );
+    let report = run(
+        plan(
+            "ISBN,Title\n111,Dune Messiah\n222,Persuasion\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert_eq!(
+        (
+            report.updated,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert!(
+        report.changed_since_preview[0]
+            .note
+            .contains("another item"),
+        "{}",
+        report.changed_since_preview[0].note
+    );
+    assert_eq!(server.items[&moved].properties["title"], json!("Dune"));
+    assert_eq!(
+        server.items[&id(701)].properties["title"],
+        json!("Dune, the new copy")
+    );
+}
+
+#[test]
+fn a_number_spelt_another_way_after_the_read_is_not_a_change() {
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for row in server.rows.get_mut(&rows_key()).unwrap() {
+                row.values.insert("price".into(), json!(2.0));
+            }
+        }),
+    );
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert!(report.changed_since_preview.is_empty(), "{report:?}");
+    assert_eq!(
+        server.posts().len(),
+        1,
+        "one batch, not a read and a resend"
+    );
+    assert_eq!(price_of(&server, "Rioja"), json!(5));
 }

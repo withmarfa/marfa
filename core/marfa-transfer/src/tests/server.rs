@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use marfa_rules::number::{same_object, same_value};
 use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
@@ -257,7 +258,7 @@ impl Server {
                     });
                     "created"
                 }
-                ("put", Some(row)) if staged[row].values == values => "unchanged",
+                ("put", Some(row)) if same_object(&staged[row].values, &values) => "unchanged",
                 ("put", Some(row)) => {
                     staged[row].values = values;
                     "replaced"
@@ -268,7 +269,10 @@ impl Server {
                 ("patch", Some(row)) => {
                     if let Some(expect) = op["expect"].as_object() {
                         for (column, wanted) in expect {
-                            if staged[row].values.get(column).unwrap_or(&Value::Null) != wanted {
+                            if !same_value(
+                                staged[row].values.get(column).unwrap_or(&Value::Null),
+                                wanted,
+                            ) {
                                 return failure(409, "row_changed", json!({ "operation": at }));
                             }
                         }
@@ -310,17 +314,19 @@ impl Server {
         Answer::reply(201, json!({ "item": item_json(&self.items[&id]) }))
     }
 
-    /// The item an entry resolves: its natural key first, then its id.
-    fn resolve(&self, entry: &Value) -> Option<String> {
-        if let (Some(source), Some(source_id)) =
-            (entry["source"].as_str(), entry["source_id"].as_str())
-            && let Some(item) = self.items.values().find(|item| {
+    /// The item an entry's natural key resolves.
+    fn by_key(&self, entry: &Value) -> Option<String> {
+        let (source, source_id) = (entry["source"].as_str()?, entry["source_id"].as_str()?);
+        self.items
+            .values()
+            .find(|item| {
                 item.source.as_deref() == Some(source)
                     && item.source_id.as_deref() == Some(source_id)
             })
-        {
-            return Some(item.id.clone());
-        }
+            .map(|item| item.id.clone())
+    }
+
+    fn by_id(&self, entry: &Value) -> Option<String> {
         let id = entry["id"].as_str()?;
         self.items.contains_key(id).then(|| id.to_string())
     }
@@ -357,19 +363,72 @@ impl Server {
                 .map(|tag| tag.as_str().unwrap().into())
                 .collect()
         });
-        let conflict = |id: Option<&str>, message: &str| {
+        let refuse = |id: Option<&str>, code: &str, details: Value| {
             let mut out = json!({
                 "index": index, "outcome": "errored",
-                "error": { "code": "version_conflict", "message": message },
+                "error": { "code": code, "message": format!("{code}."), "details": details },
             });
             if let Some(id) = id {
                 out["id"] = json!(id);
             }
             out
         };
-        let Some(id) = self.resolve(entry) else {
-            if entry.get("version").is_some() {
-                return conflict(None, "No such item.");
+        // `items/source-import-name` and `items/source-import-type`: an import source is
+        // `import:<type>/<name>`, and only an entry of that type may name it.
+        if let Some(source) = entry["source"].as_str()
+            && source.to_ascii_lowercase().starts_with("import:")
+        {
+            let kind = entry["type"].as_str().unwrap_or_default();
+            let named = source
+                .strip_prefix("import:")
+                .and_then(|rest| rest.split_once('/'));
+            let well_formed = named.is_some_and(|(_, name)| {
+                (1..=64).contains(&name.len())
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+                    })
+            });
+            if !well_formed || named.is_some_and(|(of, _)| of != kind) {
+                return refuse(None, "validation_error", json!({ "field": "source" }));
+            }
+        }
+        let version = entry["version"].as_u64();
+        let (key, named) = (self.by_key(entry), self.by_id(entry));
+        // `items/bulk-version-other-item`: a version is the version of the item the id names.
+        if version.is_some_and(|version| version != 0)
+            && let (Some(by_key), Some(by_id)) = (&key, &named)
+            && by_key != by_id
+        {
+            return refuse(
+                None,
+                "validation_error",
+                json!({ "field": "id", "requested_id": by_id, "existing_id": by_key }),
+            );
+        }
+        let read_tags: Option<Vec<String>> = entry["read_tags"].as_array().map(|tags| {
+            tags.iter()
+                .map(|tag| tag.as_str().unwrap().into())
+                .collect()
+        });
+        let same_tags = |held: &[String]| {
+            read_tags.as_ref().is_none_or(|read| {
+                let mut read = read.clone();
+                let mut held = held.to_vec();
+                read.sort();
+                read.dedup();
+                held.sort();
+                held.dedup();
+                read == held
+            })
+        };
+        let Some(id) = key.or(named) else {
+            // `items/bulk-version-missing`: a version other than 0 names an item that is not there.
+            if version.is_some_and(|version| version != 0) {
+                return refuse(None, "item_not_found", Value::Null);
+            }
+            // `items/bulk-read-tags-stale`: an item that is made holds no tags to have read.
+            if !same_tags(&[]) {
+                return refuse(None, "version_conflict", Value::Null);
             }
             let id = entry["id"].as_str().unwrap().to_string();
             if write {
@@ -393,9 +452,10 @@ impl Server {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "trashed" });
         }
         let replace = entry["properties_mode"] == json!("replace");
-        if let Some(read) = entry["version"].as_u64() {
+        if let Some(read) = version {
+            // `versions/bulk-ancestor-none`: version 0 and a version no snapshot covers have no ancestor.
             let Some(base) = item.history.get(&read) else {
-                return conflict(Some(&id), "That version is gone.");
+                return refuse(Some(&id), "ancestor_unavailable", Value::Null);
             };
             let mut touched: Vec<&String> = properties.keys().collect();
             if replace {
@@ -408,10 +468,17 @@ impl Server {
             for field in touched {
                 let wanted = properties.get(field);
                 let now = item.properties.get(field);
-                if wanted != now && now != base.get(field) {
-                    return conflict(Some(&id), "The item changed.");
+                let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
+                    (Some(a), Some(b)) => same_value(a, b),
+                    (a, b) => a == b,
+                };
+                if !same(wanted, now) && !same(now, base.get(field)) {
+                    return refuse(Some(&id), "version_conflict", Value::Null);
                 }
             }
+        }
+        if !same_tags(&item.tags) {
+            return refuse(Some(&id), "version_conflict", Value::Null);
         }
         let mut next = if replace {
             Map::new()
@@ -420,7 +487,7 @@ impl Server {
         };
         next.extend(properties);
         let next_tags = tags.unwrap_or_else(|| item.tags.clone());
-        if next == item.properties && next_tags == item.tags {
+        if same_object(&next, &item.properties) && next_tags == item.tags {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
         }
         if write {

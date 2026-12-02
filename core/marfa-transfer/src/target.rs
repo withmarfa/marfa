@@ -19,7 +19,7 @@ pub enum Target {
         table: String,
         columns: Map<String, Value>,
     },
-    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, and the item's version does not guard them.
+    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, guarded by the tags the preview read.
     Items {
         type_id: String,
         fields: Map<String, Value>,
@@ -31,13 +31,13 @@ pub enum Target {
 /// What a person chose, beyond what the file and target settle themselves.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Names the import. Items are written under the source `import:<name>`.
+    /// Names the import. Items are written under the source `import:<type>/<name>`, bound to the target's type.
     pub name: String,
     /// Sends a header to the column, field or new column of this name.
     pub map: BTreeMap<String, String>,
     /// Headers left out of the import.
     pub skip: Vec<String>,
-    /// The file's column that finds the row or item a record is for. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<name>`, and the column fills a field only when a mapping sends it to one. With neither a key nor a `match_id`, a column of Marfa ids that goes to `id` is matched on as ids; without one, rows are imported only into an empty table and items are refused.
+    /// The file's column that finds the row or item a record is for. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<type>/<name>`, and the column fills a field only when a mapping sends it to one. With neither a key nor a `match_id`, a column of Marfa ids that goes to `id` is matched on as ids; without one, rows are imported only into an empty table and items are refused.
     pub key: Option<String>,
     /// The file's column of Marfa row or item ids (UUIDv7) to match on, instead of a key. It goes to the id.
     pub match_id: Option<String>,
