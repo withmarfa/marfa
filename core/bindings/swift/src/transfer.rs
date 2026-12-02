@@ -132,10 +132,19 @@ guarded! {
                     to: to.map(Into::into),
                 })
                 .collect();
+            let date_hints = import
+                .column_hints()
+                .iter()
+                .map(|hint| DateColumnHint {
+                    header: hint.header.clone(),
+                    column: hint.column.clone(),
+                    layouts: hint.layouts.clone(),
+                })
+                .collect();
             Ok(Arc::new(ImportMachine {
                 routing,
                 new_columns: import.new_columns().cloned().map(JsonObject::from),
-                records: import.len() as u64,
+                date_hints,
                 machine: Mutex::new(transfer::Machine::new(import, apply)),
             }))
         }
@@ -276,6 +285,17 @@ impl From<ImportOptions> for transfer::Options {
     }
 }
 
+/// A column of a new table proposed as text whose every value reads as a date.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DateColumnHint {
+    /// The column's header in the file.
+    pub header: String,
+    /// The name the column has in the new table.
+    pub column: String,
+    /// The layouts every value fits, such as `DD/MM/YYYY`: one where only one fits, several where the file does not say which.
+    pub layouts: Vec<String>,
+}
+
 /// Where a header goes. `to` is `nil` where it is not imported.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ColumnRoute {
@@ -320,7 +340,7 @@ pub enum TransferAnswer {
         /// The seconds of the `Retry-After` header.
         retry_after_seconds: Option<u64>,
     },
-    /// No answer came once the request may have left: a dropped connection, a timeout or a cancel while it was in flight. The write may or may not have happened, and the machine reads Marfa to find out. A failure before the request left is not this: stop the import with `interrupt`.
+    /// No answer came once the request may have left: a dropped connection, a timeout or a cancel while it was in flight. The write may or may not have happened, and the machine reads Marfa to find out. A failure before the request left is not this: stop the import with `interrupt_unsent`.
     Lost,
 }
 
@@ -370,9 +390,8 @@ fn step_of(step: transfer::Step) -> Result<TransferStep, MarfaError> {
                     .body
                     .map(|body| serde_json::to_string(&body))
                     .transpose()
-                    .map_err(|error| MarfaError::Invalid {
-                        message: error.to_string(),
-                    })?,
+                    // The machine has moved, so a step the app never sees is a fault, not a refusal it could retry.
+                    .map_err(|_| MarfaError::faulted())?,
                 idempotency_key: request.idempotency_key,
                 delay_seconds: request.delay_secs,
             },
@@ -459,6 +478,16 @@ pub struct PreviewCounts {
 pub struct TransferPreview {
     pub counts: PreviewCounts,
     pub records: Vec<PreviewedRecord>,
+    /// The first new records, up to five, with the values the file gives them.
+    pub samples: Vec<PreviewSample>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PreviewSample {
+    pub place: RecordPlace,
+    pub key: Option<String>,
+    /// By column or field.
+    pub values: JsonObject,
 }
 
 impl From<transfer::Preview> for TransferPreview {
@@ -471,6 +500,15 @@ impl From<transfer::Preview> for TransferPreview {
                 unchanged: counts.unchanged as u64,
                 refused: counts.refused as u64,
             },
+            samples: preview
+                .samples
+                .into_iter()
+                .map(|sample| PreviewSample {
+                    place: sample.position.into(),
+                    key: sample.key,
+                    values: sample.values.into(),
+                })
+                .collect(),
             records: preview
                 .records
                 .into_iter()
@@ -567,6 +605,8 @@ pub struct TransferReport {
     pub stopped: Option<String>,
     /// The id of the table made for the file.
     pub table: Option<String>,
+    /// The id of a table the import tried to make where no answer says whether it was made. It may exist, and nothing is known to be saved in it. Never set with `table`.
+    pub table_maybe: Option<String>,
     /// Every record written or already held, and nothing refused, failed or left.
     pub complete: bool,
     pub undo: TransferUndo,
@@ -597,6 +637,7 @@ impl From<transfer::Report> for TransferReport {
             not_attempted: report.not_attempted as u64,
             stopped: report.stopped,
             table: report.table,
+            table_maybe: report.table_maybe,
             undo: TransferUndo {
                 row_batches: report.undo.row_batches,
                 created_items: report.undo.created_items,
@@ -621,7 +662,7 @@ impl From<transfer::Report> for TransferReport {
 pub struct ImportMachine {
     routing: Vec<ColumnRoute>,
     new_columns: Option<JsonObject>,
-    records: u64,
+    date_hints: Vec<DateColumnHint>,
     machine: Mutex<transfer::Machine>,
 }
 
@@ -635,7 +676,7 @@ impl ImportMachine {
 guarded! {
     #[uniffi::export]
     impl ImportMachine {
-        /// Call once, first.
+        /// The first step. Called again, it gives the step already handed out and sends nothing new, so a repeat call cannot send a write twice.
         pub fn start(&self) -> Result<TransferStep, MarfaError> {
             step_of(self.machine()?.start())
         }
@@ -649,9 +690,14 @@ guarded! {
             step_of(self.machine()?.confirm())
         }
 
-        /// Ends the import when the app will send nothing more, such as a cancel between requests or a failure before a request left. What was answered stands, and the request last returned counts as never sent: to stop while one is waiting for its answer, `feed` it `Lost` first, so a write shows as unsettled and not as not attempted.
+        /// Ends the import when the app will send nothing more and the request of the last step may have been sent: the person cancels while it is waiting for its answer, or the app gives up on it. What was answered stands. A write or a table made in that request stays unsettled, and the table is reported in `table_maybe`, because Marfa may have saved it. Any other record never sent is `not_attempted`. It needs no `feed(Lost)` first.
         pub fn interrupt(&self, message: String) -> Result<TransferReport, MarfaError> {
             Ok(self.machine()?.interrupt(message).into())
+        }
+
+        /// Ends the import when the app holds the request of the last step unsent: the person cancels between two requests, or the app failed before the request left (no network, a connection that could not open, a missing credential). What was answered stands, and the records of that request are `not_attempted`. Only a write whose earlier send may still be saved stays unsettled. Never call it for a request that may have left.
+        pub fn interrupt_unsent(&self, message: String) -> Result<TransferReport, MarfaError> {
+            Ok(self.machine()?.interrupt_unsent(message).into())
         }
 
         /// What has happened so far.
@@ -678,17 +724,18 @@ impl ImportMachine {
         self.new_columns.clone()
     }
 
-    pub fn record_count(&self) -> u64 {
-        self.records
+    /// For a new table, each column proposed as text whose every value reads as a date, with the layouts that fit. To make one a date column, set its kind to `date` in `ImportOptions.kinds` and give the layout in `date_format` or `column_date_formats`.
+    pub fn column_hints(&self) -> Vec<DateColumnHint> {
+        self.date_hints.clone()
     }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
 pub struct ExportOptions {
-    /// Puts `'` in front of each text cell a spreadsheet may run as a formula, in CSV and TSV only. The cell is changed, and `ExportCounts.guarded` counts them.
+    /// Puts `'` in front of each text cell a spreadsheet may run as a formula, in CSV and TSV only: JSON and JSON Lines refuse it. The cell is changed, and `ExportCounts.guarded` counts them.
     #[uniffi(default = false)]
     pub guard_formulas: bool,
-    /// Starts a CSV or TSV file with a UTF-8 byte order mark, which Excel needs to read accents.
+    /// Starts a CSV or TSV file with a UTF-8 byte order mark, which Excel needs to read accents. JSON and JSON Lines refuse it.
     #[uniffi(default = false)]
     pub byte_order_mark: bool,
 }
@@ -717,7 +764,7 @@ fn configured(
         exporter = exporter.with_formula_guard()?;
     }
     if options.byte_order_mark {
-        exporter = exporter.with_byte_order_mark();
+        exporter = exporter.with_byte_order_mark()?;
     }
     Ok(Arc::new(TransferExporter {
         exporter: Mutex::new(exporter),
@@ -947,7 +994,6 @@ mod tests {
             }
         );
         let machine = file.begin_import(cellar(), keyed("name"), false).unwrap();
-        assert_eq!(machine.record_count(), 2);
         assert_eq!(
             machine.routing()[1],
             ColumnRoute {
@@ -1110,11 +1156,197 @@ mod tests {
         let TransferStep::Send { .. } = machine.start().unwrap() else {
             panic!("the first step sends a read");
         };
-        let report = machine.interrupt("Cancelled.".into()).unwrap();
+        let report = machine.interrupt_unsent("Cancelled.".into()).unwrap();
         assert_eq!(report.not_attempted, 2);
         assert_eq!(report.stopped.as_deref(), Some("Cancelled."));
         assert!(!report.complete);
         assert_eq!(machine.report().unwrap(), report);
+    }
+
+    /// Answers requests until the machine asks for one that writes, and returns it unanswered.
+    fn until_a_write(machine: &ImportMachine, marfa: &mut Marfa) -> TransferRequest {
+        let mut step = machine.start().unwrap();
+        loop {
+            let TransferStep::Send { request } = step else {
+                panic!("the import ended before a write: {step:?}");
+            };
+            if request.method == TransferMethod::Post {
+                return request;
+            }
+            let answer = marfa.answer(&request);
+            step = machine.feed(answer).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_second_start_gives_the_same_step_and_sends_no_second_write() {
+        let machine = file("Name,Vintage\nRioja,2019\n")
+            .begin_import(
+                ImportTarget::NewTable {
+                    title: "Cellar".into(),
+                },
+                ImportOptions::default(),
+                true,
+            )
+            .unwrap();
+        let first = machine.start().unwrap();
+        assert_eq!(machine.start().unwrap(), first);
+        let TransferStep::Send { request } = &first else {
+            panic!("{first:?}");
+        };
+        assert_eq!(request.path, "/items");
+    }
+
+    #[test]
+    fn a_stop_while_a_write_is_in_flight_leaves_it_unsettled_and_a_stop_before_it_left_does_not() {
+        let stopped = |in_flight: bool| {
+            let mut marfa = Marfa::default();
+            let machine = file("Name,Vintage\nRioja,2019\nFino,2020\n")
+                .begin_import(cellar(), keyed("name"), true)
+                .unwrap();
+            until_a_write(&machine, &mut marfa);
+            let report = if in_flight {
+                machine.interrupt("Cancelled.".into())
+            } else {
+                machine.interrupt_unsent("Cancelled.".into())
+            }
+            .unwrap();
+            assert_eq!(machine.report().unwrap(), report, "true after the stop");
+            assert_eq!(report.stopped.as_deref(), Some("Cancelled."));
+            report
+        };
+        let sent = stopped(true);
+        assert_eq!(
+            (sent.unsettled.len(), sent.not_attempted),
+            (2, 0),
+            "{sent:?}"
+        );
+        let unsent = stopped(false);
+        assert_eq!(
+            (unsent.unsettled.len(), unsent.not_attempted),
+            (0, 2),
+            "{unsent:?}"
+        );
+    }
+
+    #[test]
+    fn a_stop_while_a_table_is_being_made_names_the_table_that_may_exist() {
+        let machine = file("Name\nRioja\n")
+            .begin_import(
+                ImportTarget::NewTable {
+                    title: "Cellar".into(),
+                },
+                ImportOptions::default(),
+                true,
+            )
+            .unwrap();
+        let TransferStep::Send { request } = machine.start().unwrap() else {
+            panic!("the first step makes the table");
+        };
+        let body: Value = serde_json::from_str(request.body.as_ref().unwrap()).unwrap();
+        let report = machine.interrupt("Cancelled.".into()).unwrap();
+        assert_eq!(report.table, None);
+        assert_eq!(report.table_maybe, body["id"].as_str().map(String::from));
+        assert!(!report.complete);
+    }
+
+    #[test]
+    fn a_wait_marfa_asks_for_is_passed_on_up_to_five_minutes_and_longer_stops_the_import() {
+        let waits = |seconds: u64| {
+            let machine = file("Name\nRioja\n")
+                .begin_import(cellar(), keyed("name"), true)
+                .unwrap();
+            machine.start().unwrap();
+            machine
+                .feed(TransferAnswer::Reply {
+                    status: 429,
+                    body: json!({ "error": { "code": "rate_limited", "message": "slow down" } })
+                        .to_string(),
+                    retry_after_seconds: Some(seconds),
+                })
+                .unwrap()
+        };
+        let TransferStep::Send { request } = waits(300) else {
+            panic!("a wait of five minutes is kept");
+        };
+        assert_eq!(request.delay_seconds, 300);
+        let TransferStep::Done { report } = waits(301) else {
+            panic!("a longer wait stops the import");
+        };
+        assert!(report.stopped.unwrap().contains("5 minutes"));
+        assert_eq!(report.not_attempted, 1);
+    }
+
+    #[test]
+    fn a_preview_carries_sample_new_records_and_a_new_table_hints_at_its_dates() {
+        let machine = file("Name,Opened\nRioja,03/04/2026\nFino,04/05/2026\n")
+            .begin_import(
+                ImportTarget::NewTable {
+                    title: "Cellar".into(),
+                },
+                ImportOptions::default(),
+                false,
+            )
+            .unwrap();
+        let hints = machine.column_hints();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert_eq!(
+            (hints[0].header.as_str(), hints[0].column.as_str()),
+            ("Opened", "opened")
+        );
+        assert!(hints[0].layouts.contains(&"DD/MM/YYYY".to_string()));
+        let mut marfa = Marfa::default();
+        let first = machine.start().unwrap();
+        drive(&machine, first, &mut marfa);
+        let preview = machine.preview().unwrap().unwrap();
+        assert_eq!(preview.counts.new, 2);
+        assert_eq!(preview.samples.len(), 2);
+        assert_eq!(preview.samples[0].place, RecordPlace::Line { number: 2 });
+        assert_eq!(
+            preview.samples[0].values.clone().into_map().unwrap()["name"],
+            json!("Rioja")
+        );
+    }
+
+    #[test]
+    fn a_poisoned_machine_answers_fault_and_never_a_report_that_could_be_untrue() {
+        let machine = file("Name,Vintage\nRioja,2019\n")
+            .begin_import(cellar(), keyed("name"), true)
+            .unwrap();
+        let held = machine.clone();
+        std::thread::spawn(move || {
+            let _held = held.machine.lock().unwrap();
+            panic!("a panic while the machine is locked");
+        })
+        .join()
+        .unwrap_err();
+        let fault = |result: Result<(), MarfaError>| {
+            assert!(
+                matches!(result, Err(MarfaError::Fault { .. })),
+                "{result:?}"
+            );
+        };
+        fault(machine.start().map(|_| ()));
+        fault(machine.feed(TransferAnswer::Lost).map(|_| ()));
+        fault(machine.confirm().map(|_| ()));
+        fault(machine.interrupt("Cancelled.".into()).map(|_| ()));
+        fault(machine.interrupt_unsent("Cancelled.".into()).map(|_| ()));
+        fault(machine.report().map(|_| ()));
+        fault(machine.preview().map(|_| ()));
+    }
+
+    #[test]
+    fn a_poisoned_exporter_answers_fault() {
+        let exporter = TransferExporter::for_rows(TransferFormat::Csv, columns(), None).unwrap();
+        let held = exporter.clone();
+        std::thread::spawn(move || {
+            let _held = held.exporter.lock().unwrap();
+            panic!("a panic while the exporter is locked");
+        })
+        .join()
+        .unwrap_err();
+        assert!(matches!(exporter.start(), Err(MarfaError::Fault { .. })));
+        assert!(matches!(exporter.counts(), Err(MarfaError::Fault { .. })));
     }
 
     #[test]
@@ -1284,6 +1516,26 @@ mod tests {
             .map(|_| ())
             .unwrap_err();
         assert!(matches!(refused, MarfaError::Invalid { .. }));
+        for format in [TransferFormat::Json, TransferFormat::JsonLines] {
+            for options in [
+                ExportOptions {
+                    guard_formulas: true,
+                    byte_order_mark: false,
+                },
+                ExportOptions {
+                    guard_formulas: false,
+                    byte_order_mark: true,
+                },
+            ] {
+                let refused = TransferExporter::for_rows(format, columns(), Some(options))
+                    .map(|_| ())
+                    .unwrap_err();
+                assert!(
+                    matches!(refused, MarfaError::Invalid { .. }),
+                    "{format:?} {options:?}"
+                );
+            }
+        }
     }
 
     #[test]
