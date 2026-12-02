@@ -126,6 +126,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("adoptBackupFolder", "backups folder adopt"),
     reached("createView", "views create"),
     reached("listViewItems", "views items"),
+    reached("listViewGroups", "views groups"),
     reached("updateView", "views update"),
     reached("deleteView", "views delete"),
     reached("createWebhook", "webhooks create"),
