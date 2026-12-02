@@ -978,15 +978,16 @@ describe("rows import of a large file that stops", () => {
     );
     expect(finish.note).toContain("found again by the key");
 
+    const other = await ledger();
     const asText = await stoppedAfterFirstWrite(
-      [item, "lines", write("more.csv", manyRows()), "--match-key", "Code"],
+      [other, "lines", write("more.csv", manyRows()), "--match-key", "Code"],
       false,
     );
     expect(asText.code).toBe(130);
     expect(asText.stdout).toContain("Stopped:");
     expect(asText.stdout).toMatch(
       new RegExp(
-        `^  marfa rows import ${item} lines \\S+ --match-key Code --yes$`,
+        `^  marfa rows import ${other} lines \\S+ --match-key Code --yes$`,
         "m",
       ),
     );
