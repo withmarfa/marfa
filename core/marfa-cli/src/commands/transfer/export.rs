@@ -475,10 +475,17 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
         }
     }
 
+    let narrow = if args.view.is_some() {
+        "A view is exported only when its items are all of one type"
+    } else {
+        "Name the one to export with --type"
+    };
     let Some(mut exporter) = run.exporter.take() else {
-        return Err(CliError::Invalid(
-            "no item matched, so there is no type to take the columns from. Name the type with --type".into(),
-        ));
+        return Err(CliError::Invalid(if args.view.is_some() {
+            "the view lists no item, so there is no type to take the columns from".into()
+        } else {
+            "no item matched, so there is no type to take the columns from. Name the type with --type".into()
+        }));
     };
     if args.type_id.is_none() && !run.left_out.is_empty() {
         let mut seen = vec![format!(
@@ -492,7 +499,7 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
                 .map(|(name, count)| format!("{name} ({count})")),
         );
         return Err(CliError::Invalid(format!(
-            "the items are of more than one type: {}. Name the one to export with --type, and nothing was written",
+            "the items are of more than one type: {}. {narrow}, and nothing was written",
             printable(&seen.join(", "))
         )));
     }

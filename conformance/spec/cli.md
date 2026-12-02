@@ -2584,7 +2584,7 @@ When `marfa export --output <path>` has received an archive whose `files.ndjson.
 
 ### `cli/cli-export-whole`
 
-When `marfa export --output <path>` receives an export that ends whole and, for an archive, has a readable manifest followed by a readable `files.ndjson.gz` that names no file as `not_carried` or `lost`, the CLI MUST replace `<path>` with it.
+When `marfa export --output <path>` receives an archive that ends whole and has a readable manifest followed by a readable `files.ndjson.gz` that names no file as `not_carried` or `lost`, the CLI MUST replace `<path>` with it.
 
 **Reason:** the earlier backup is replaced only by one that is at least as complete.
 
@@ -2842,7 +2842,7 @@ If the person answers anything but yes to the question about putting the sign-in
 
 `marfa rows import`, `marfa rows export`, `marfa items import` and `marfa items export` move one table's rows or one type's items through a file. An import reads the whole file, shows what it would change, and saves only on a yes. `marfa export` writes the archive of a whole instance and is in "Export and restore".
 
-Three things an import cannot prevent, each stated below: two writers adding a row with the same key (`cli/transfer-same-key-added`), an edit to a column the import does not write (`cli/transfer-other-column-kept`), and a write a working copy queued while offline, which lands when the copy next syncs, after an import that ran in the meantime, and which the import's report does not include. An item's tags are guarded like its fields: a tag changed after the preview stops the import's write to that item (`cli/transfer-tags-guarded`).
+An import cannot prevent three things: two writers adding a row with the same key (`cli/transfer-same-key-added`), an edit to a column the import does not write (`cli/transfer-other-column-kept`), and a write a working copy queued while offline, which lands when the copy next syncs, after an import that ran in the meantime, and which the import's report does not include.
 
 ### `cli/transfer-formats`
 

@@ -258,8 +258,10 @@ pub enum ItemsCommand {
         command: BulkActionCommand,
     },
     /// Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records
-    /// as items of one type. Items are found again by the column `--match-key`
-    /// names, or by an `id` column, under the name `--as` gives. Shows what would change
+    /// as items of one type. A record finds its item again by the column
+    /// `--match-key` names, under the source `import:TYPE/NAME` that `--as`
+    /// names, or by a column of item ids that `--match-id` names. With neither,
+    /// a column of item ids headed `id` is matched. Shows what would change
     /// first and asks before it saves, or saves at once with `--yes`.
     /// Without a terminal and without `--yes`, nothing is saved. An item whose
     /// fields or tags another writer changed after the preview, or whose key
