@@ -11,7 +11,7 @@ use super::drive::call_of;
 use super::show::{
     Plan, Undoing, counted, preview_json, preview_text, qualified, report_json, report_text,
 };
-use super::{Given, Place, finishing};
+use super::{Given, Place, Rerun, finishing, rerun_maps};
 use crate::error::CliError;
 
 fn parse(words: &[&str]) -> Result<crate::Cli, clap::Error> {
@@ -246,6 +246,44 @@ fn stored_text_with_control_characters_never_reaches_the_terminal_raw() {
         }],
     };
     assert!(!text(&preview).join("\n").contains('\u{1b}'));
+
+    // A header a hint names is printed inside a command to copy: with a control
+    // character in it, no command is offered, and nothing raw is printed.
+    let plan = Plan {
+        routing: Vec::new(),
+        new_table: None,
+        hints: vec![
+            ColumnHint {
+                header: "Due\u{1b}[2J".into(),
+                column: "due".into(),
+                layouts: vec!["DD/MM/YYYY".into()],
+            },
+            ColumnHint {
+                header: "Paid\u{202e}".into(),
+                column: "paid".into(),
+                layouts: vec!["DD/MM/YYYY".into(), "MM/DD/YYYY".into()],
+            },
+            ColumnHint {
+                header: "Sent".into(),
+                column: "sent".into(),
+                layouts: vec!["DD/MM/YYYY".into()],
+            },
+        ],
+    };
+    let shown = preview_text(&Preview::default(), &plan, "rows").join("\n");
+    assert!(
+        !shown.contains('\u{1b}') && !shown.contains('\u{202e}'),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.contains("--kind Due") && !shown.contains("--kind 'Due"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("--kind Paid") && !shown.contains("--kind 'Paid"),
+        "{shown}"
+    );
+    assert!(shown.contains("--kind Sent=date"), "{shown}");
 }
 
 #[test]
@@ -541,6 +579,24 @@ fn stopped_after_saving() -> Report {
     }
 }
 
+fn new_place() -> Place {
+    Place::NewTable {
+        title: "Wine list".into(),
+        kinds: vec!["Year=integer".into()],
+    }
+}
+
+fn keyed() -> Rerun {
+    Rerun {
+        keyed: true,
+        ..Rerun::default()
+    }
+}
+
+fn unkeyed() -> Rerun {
+    Rerun::default()
+}
+
 fn rows_place() -> Place {
     Place::Rows {
         item: "it".into(),
@@ -563,7 +619,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
         file: "my wines.csv",
         flags: &args,
     };
-    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, true).unwrap();
+    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, &keyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some(
@@ -584,7 +640,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
         file: "books.csv",
         flags: &args,
     };
-    let finish = finishing(&stopped_after_saving(), &items, &given, true).unwrap();
+    let finish = finishing(&stopped_after_saving(), &items, &given, &keyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some(
@@ -599,7 +655,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
             item: "it".into(),
             table: "wines".into(),
         },
-        Some(&finishing(&stopped_after_saving(), &rows_place(), &given, true).unwrap()),
+        Some(&finishing(&stopped_after_saving(), &rows_place(), &given, &keyed()).unwrap()),
     );
     let last = lines.last().unwrap();
     assert!(
@@ -609,11 +665,11 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
     let document = report_json(
         &stopped_after_saving(),
         true,
-        finishing(&stopped_after_saving(), &rows_place(), &given, true).as_ref(),
+        finishing(&stopped_after_saving(), &rows_place(), &given, &keyed()).as_ref(),
     );
     assert_eq!(
         document["finish"]["command"].as_str(),
-        finishing(&stopped_after_saving(), &rows_place(), &given, true)
+        finishing(&stopped_after_saving(), &rows_place(), &given, &keyed())
             .unwrap()
             .command
             .as_deref()
@@ -628,7 +684,7 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
         file: "wine.csv",
         flags: &args,
     };
-    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, false).unwrap();
+    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, &unkeyed()).unwrap();
     assert_eq!(finish.command, None);
     assert!(
         finish.note.contains("would add them again"),
@@ -641,7 +697,7 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
         table: Some("table-1".into()),
         ..stopped_after_saving()
     };
-    let finish = finishing(&made, &Place::NewTable, &given, false).unwrap();
+    let finish = finishing(&made, &new_place(), &given, &unkeyed()).unwrap();
     assert_eq!(finish.command, None);
     assert!(
         finish.note.contains("marfa items trash table-1"),
@@ -655,7 +711,7 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
         stopped: Some("Stopped by Ctrl-C.".into()),
         ..Report::default()
     };
-    let finish = finishing(&unsent, &rows_place(), &given, false).unwrap();
+    let finish = finishing(&unsent, &rows_place(), &given, &unkeyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some("marfa rows import it wines wine.csv")
@@ -678,19 +734,172 @@ fn a_new_table_that_was_made_is_finished_against_that_table_and_one_that_was_not
         table: Some("table-1".into()),
         ..stopped_after_saving()
     };
-    let finish = finishing(&made, &Place::NewTable, &given, true).unwrap();
+    let finish = finishing(&made, &new_place(), &given, &keyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some("marfa rows import table-1 table wine.csv --match-key Name")
     );
+    // Known not made: the whole command is printed, so it can be run again.
     let unmade = Report {
         stopped: Some("Stopped by Ctrl-C.".into()),
         not_attempted: 5,
         ..Report::default()
     };
-    let finish = finishing(&unmade, &Place::NewTable, &given, true).unwrap();
-    assert_eq!(finish.command, None);
+    let finish = finishing(&unmade, &new_place(), &given, &keyed()).unwrap();
+    assert_eq!(
+        finish.command.as_deref(),
+        Some(
+            "marfa rows import --new-table 'Wine list' --kind Year=integer wine.csv --match-key Name"
+        )
+    );
     assert!(finish.note.contains("No table was made"), "{}", finish.note);
+}
+
+#[test]
+fn a_table_that_may_have_been_made_is_checked_before_any_command_is_offered() {
+    let args = flags(&["--match-key", "Name"]);
+    let given = Given {
+        file: "wine.csv",
+        flags: &args,
+    };
+    let maybe = Report {
+        table_maybe: Some("table-9".into()),
+        stopped: Some("No answer came when the table was made.".into()),
+        not_attempted: 5,
+        ..Report::default()
+    };
+    let finish = finishing(&maybe, &new_place(), &given, &keyed()).unwrap();
+    assert_eq!(finish.command, None);
+    assert!(
+        finish.note.contains("marfa items get table-9"),
+        "{}",
+        finish.note
+    );
+    assert!(!finish.note.contains("run again"), "{}", finish.note);
+    assert!(!finish.note.contains("same command"), "{}", finish.note);
+}
+
+#[test]
+fn a_new_table_keyed_by_its_id_column_is_started_again_not_run_into_the_table() {
+    let args = flags(&[]);
+    let given = Given {
+        file: "wine.csv",
+        flags: &args,
+    };
+    let by_id = Rerun {
+        id_keyed: true,
+        ..Rerun::default()
+    };
+    let made = Report {
+        table: Some("table-1".into()),
+        ..stopped_after_saving()
+    };
+    let finish = finishing(&made, &new_place(), &given, &by_id).unwrap();
+    assert_eq!(finish.command, None);
+    assert!(
+        finish.note.contains("commands above") && finish.note.contains("marfa items trash table-1"),
+        "{}",
+        finish.note
+    );
+    assert!(finish.note.contains("same command"), "{}", finish.note);
+
+    let empty = Report {
+        table: Some("table-1".into()),
+        not_attempted: 3,
+        stopped: Some("Stopped by Ctrl-C.".into()),
+        ..Report::default()
+    };
+    let finish = finishing(&empty, &new_place(), &given, &by_id).unwrap();
+    assert_eq!(finish.command, None);
+    assert!(!finish.note.contains("commands above"), "{}", finish.note);
+    assert!(
+        finish.note.contains("marfa items trash table-1"),
+        "{}",
+        finish.note
+    );
+}
+
+#[test]
+fn a_new_table_run_against_the_table_names_the_columns_the_first_run_made() {
+    let args = flags(&["--match-key", "Name"]);
+    let given = Given {
+        file: "wine.csv",
+        flags: &args,
+    };
+    let made = Report {
+        table: Some("table-1".into()),
+        ..stopped_after_saving()
+    };
+    let rerun = Rerun {
+        keyed: true,
+        maps: vec![("A very long header".into(), "a_very_long_header".into())],
+        ..Rerun::default()
+    };
+    let finish = finishing(&made, &new_place(), &given, &rerun).unwrap();
+    assert_eq!(
+        finish.command.as_deref(),
+        Some(
+            "marfa rows import table-1 table wine.csv --map 'A very long header=a_very_long_header' --match-key Name"
+        )
+    );
+    // The run from the start makes the columns the same way, so it needs none.
+    let unmade = Report {
+        stopped: Some("Stopped by Ctrl-C.".into()),
+        not_attempted: 5,
+        ..Report::default()
+    };
+    let finish = finishing(&unmade, &new_place(), &given, &rerun).unwrap();
+    assert!(
+        !finish.command.unwrap().contains("--map"),
+        "{}",
+        finish.note
+    );
+
+    // A header holding a control character cannot be printed in a command.
+    let rerun = Rerun {
+        keyed: true,
+        maps: vec![("Bad\u{1b}[2J".into(), "bad".into())],
+        ..Rerun::default()
+    };
+    let finish = finishing(&made, &new_place(), &given, &rerun).unwrap();
+    assert_eq!(finish.command, None);
+    assert!(!finish.note.contains('\u{1b}'));
+}
+
+#[test]
+fn a_rerun_names_a_header_the_table_would_not_find_and_leaves_the_rest() {
+    use marfa_transfer::read::{ReadOptions, read};
+    use marfa_transfer::{Import, Options, Target};
+    let sheet = |text: &str| read(text.as_bytes(), Format::Csv, &ReadOptions::default()).unwrap();
+    let new_table = || Target::NewTable { title: "T".into() };
+    let long = "x".repeat(120);
+
+    // A header past 100 characters is cut in its label, so only its name
+    // finds the column; a header that folds to another's name keeps its label.
+    let import = Import::new(
+        sheet(&format!("Name,Order date,{long},a b,A-B\n1,2,3,4,5\n")),
+        new_table(),
+        Options::default(),
+    )
+    .unwrap();
+    let maps = rerun_maps(&import, &flags(&[]));
+    let named: Vec<&str> = maps.iter().map(|(header, _)| header.as_str()).collect();
+    assert_eq!(named, [long.as_str()], "{maps:?}");
+    assert_eq!(maps[0].1.len(), 64);
+
+    let import = Import::new(
+        sheet("Name,Year\n1,2\n"),
+        new_table(),
+        Options {
+            map: [("Name".to_string(), "wine_name".to_string())].into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rerun_maps(&import, &flags(&["--map", "Name=wine_name"])),
+        [("Name".to_string(), "wine_name".to_string())]
+    );
 }
 
 #[test]
@@ -714,13 +923,13 @@ fn a_record_marfa_refused_or_left_unsettled_leaves_a_finishing_command_and_a_com
         ..Report::default()
     };
     for report in [&failed, &unsettled] {
-        assert!(finishing(report, &rows_place(), &given, true).is_some());
+        assert!(finishing(report, &rows_place(), &given, &keyed()).is_some());
     }
     let done = Report {
         created: 2,
         ..Report::default()
     };
-    assert!(finishing(&done, &rows_place(), &given, true).is_none());
+    assert!(finishing(&done, &rows_place(), &given, &keyed()).is_none());
     let lines = report_text(
         &done,
         "rows",

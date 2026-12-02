@@ -81,8 +81,14 @@ fn flag_word(word: &str) -> String {
 
 /// What to say of a column proposed as text whose values read as dates.
 fn hint_text(hint: &ColumnHint) -> String {
-    let header = flag_word(&hint.header);
     let name = printable(&hint.header);
+    // An option names the header as it is, which a terminal cannot be shown raw.
+    if name != hint.header {
+        return format!(
+            "{name} looks like dates, but its header holds a control character, so no option can name it: rename the header in the file to make it a date column."
+        );
+    }
+    let header = flag_word(&hint.header);
     match hint.layouts.as_slice() {
         [layout] => format!(
             "{name} looks like dates ({layout}): add --kind {header}=date --date-format {header}={layout} to make it a date column."
@@ -323,6 +329,7 @@ pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) 
         "not_attempted": report.not_attempted,
         "stopped": report.stopped,
         "table": report.table,
+        "table_maybe": report.table_maybe,
         "undo": {
             "row_batches": report.undo.row_batches,
             "created_items": report.undo.created_items,

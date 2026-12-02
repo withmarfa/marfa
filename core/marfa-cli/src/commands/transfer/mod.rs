@@ -25,7 +25,7 @@ pub use export::{items_export, rows_export};
 
 use crate::error::{CliError, Exit};
 use crate::interrupt;
-use crate::output::Printer;
+use crate::output::{Printer, printable};
 use crate::remote::Remote;
 use args::{ImportArgs, path_piece, refused};
 use drive::Ended;
@@ -37,7 +37,7 @@ const STOPPED_BEFORE_SAVING: &str =
 /// What an import writes to, for what it says and prints to undo it.
 enum Place {
     Rows { item: String, table: String },
-    NewTable,
+    NewTable { title: String, kinds: Vec<String> },
     Items { type_id: String, name: String },
 }
 
@@ -57,10 +57,89 @@ struct Given<'a> {
     flags: &'a ImportArgs,
 }
 
+/// What the first run decided that a second run has to repeat.
+#[derive(Default)]
+struct Rerun {
+    /// Rows or items that were saved are found again by a key the person gave.
+    keyed: bool,
+    /// A new table whose file's id column gave each row its id, so a second run into that table would refuse the rows not yet sent.
+    id_keyed: bool,
+    /// For a new table, each header with the column the first run made for it, where a second run would not find the column by the header's own text.
+    maps: Vec<(String, String)>,
+}
+
+impl Rerun {
+    fn of(import: &Import, place: &Place, flags: &ImportArgs) -> Rerun {
+        if !matches!(place, Place::NewTable { .. }) {
+            return Rerun {
+                keyed: import.key_header().is_some(),
+                ..Rerun::default()
+            };
+        }
+        let by_flag = flags.match_key.is_some();
+        Rerun {
+            keyed: by_flag,
+            id_keyed: !by_flag && import.key_header().is_some(),
+            maps: rerun_maps(import, flags),
+        }
+    }
+}
+
+/// The headers of a new table's file that the table's columns would not be found by in a second run, each with its column. A header the person mapped is always named, so the second run does not depend on how a name was fitted. The columns of a table are found by name, then by label, and a label holds only the first 100 characters of its header.
+fn rerun_maps(import: &Import, flags: &ImportArgs) -> Vec<(String, String)> {
+    let Some(columns) = import.new_columns() else {
+        return Vec::new();
+    };
+    let label = |name: &str| {
+        columns
+            .get(name)
+            .and_then(|column| column.get("label"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let found = |wanted: &str| -> Vec<&str> {
+        let names: Vec<&str> = columns
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name == wanted)
+            .collect();
+        if names.is_empty() {
+            columns
+                .keys()
+                .map(String::as_str)
+                .filter(|name| label(name) == wanted)
+                .collect()
+        } else {
+            names
+        }
+    };
+    let mapped = |header: &str| {
+        flags
+            .map
+            .iter()
+            .any(|map| map.rsplit_once('=').is_some_and(|(held, _)| held == header))
+    };
+    import
+        .routing()
+        .into_iter()
+        .filter_map(|(header, to)| {
+            let to = to.filter(|to| columns.contains_key(*to))?;
+            (mapped(header) || found(header.trim()) != [to])
+                .then(|| (header.to_string(), to.to_string()))
+        })
+        .collect()
+}
+
 pub fn rows_import(args: RowsImportArgs, remote: &Remote, out: &Printer) -> Result<Exit, CliError> {
     let target = args.target.as_slice();
     let (place, file) = match (&args.new_table, target) {
-        (Some(_), [file]) => (Place::NewTable, file),
+        (Some(title), [file]) => (
+            Place::NewTable {
+                title: title.clone(),
+                kinds: args.kind.clone(),
+            },
+            file,
+        ),
         (None, [item, table, file]) => {
             path_piece(item, "the item id")?;
             path_piece(table, "the table name")?;
@@ -172,7 +251,7 @@ fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
         .map(|(header, to)| (header.to_string(), to.map(str::to_string)))
         .collect();
     let new_table = match (place, import.new_columns()) {
-        (Place::NewTable, Some(columns)) => Some((
+        (Place::NewTable { .. }, Some(columns)) => Some((
             target_title.unwrap_or_default().to_string(),
             columns
                 .iter()
@@ -196,7 +275,8 @@ fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
 
 /// The options of the import that carry over to running it again: how the
 /// file is read and how its columns go, not what only the first run decided.
-fn options_again(flags: &ImportArgs) -> Vec<String> {
+/// `maps` are the `--map` values to repeat.
+fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
     use clap::ValueEnum;
     let word = crate::hint::shell_word;
     let mut words: Vec<String> = Vec::new();
@@ -213,7 +293,7 @@ fn options_again(flags: &ImportArgs) -> Vec<String> {
     if let Some(encoding) = &flags.encoding {
         put("--encoding", encoding);
     }
-    for map in &flags.map {
+    for map in maps {
         put("--map", map);
     }
     for skip in &flags.skip {
@@ -242,7 +322,7 @@ fn options_again(flags: &ImportArgs) -> Vec<String> {
 
 /// How to finish an import that stopped or lost records, none where nothing
 /// is left to send.
-fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Option<Finishing> {
+fn finishing(report: &Report, place: &Place, given: &Given, rerun: &Rerun) -> Option<Finishing> {
     let unfinished = report.stopped.is_some()
         || !report.failed.is_empty()
         || !report.unsettled.is_empty()
@@ -252,8 +332,21 @@ fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Opti
     }
     let word = crate::hint::shell_word;
     let holds_rows = report.created + report.updated > 0 || !report.unsettled.is_empty();
-    let options = options_again(given.flags).join(" ");
-    let command = |head: String| {
+    let keyed = rerun.keyed;
+    // Run again from the start, a new table's columns are made the same way
+    // and need no mapping beyond the person's own. Run against the table that
+    // was made, they are found by what the first run recorded.
+    let own_maps = given.flags.map.clone();
+    let table_maps: Vec<String> = match place {
+        Place::NewTable { .. } => rerun
+            .maps
+            .iter()
+            .map(|(header, name)| format!("{header}={name}"))
+            .collect(),
+        _ => own_maps.clone(),
+    };
+    let command_with = |head: String, maps: &[String]| {
+        let options = options_again(given.flags, maps).join(" ");
         let tail = if options.is_empty() {
             String::new()
         } else {
@@ -261,6 +354,7 @@ fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Opti
         };
         format!("{head} {}{tail}", word(given.file))
     };
+    let command = |head: String| command_with(head, &table_maps);
     let rows_into = |item: &str, table: &str| {
         command(format!("marfa rows import {} {}", word(item), word(table)))
     };
@@ -273,21 +367,10 @@ fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Opti
             ))),
             note: "Items already saved are found again by their key under the import's source, and are left as they are. To send the rest, run the import again:".into(),
         },
-        Place::Rows { .. } | Place::NewTable if holds_rows && !keyed => {
-            let start = match (place, &report.table) {
-                (Place::NewTable, Some(table)) => format!(
-                    " To start again, undo what was saved with the commands above, and marfa items trash {} moves the table that was made to the bin.",
-                    word(table)
-                ),
-                _ => " To start again, undo what was saved with the commands above.".into(),
-            };
-            Finishing {
-                command: None,
-                note: format!(
-                    "The table now holds rows from this import, and without a key a second run would add them again. To finish, run the import again with --match-key and the file's column that tells each row apart (the key finds the saved rows and leaves them as they are).{start}"
-                ),
-            }
-        }
+        Place::Rows { .. } if holds_rows && !keyed => Finishing {
+            command: None,
+            note: "The table now holds rows from this import, and without a key a second run would add them again. To finish, run the import again with --match-key and the file's column that tells each row apart (the key finds the saved rows and leaves them as they are). To start again, undo what was saved with the commands above.".into(),
+        },
         Place::Rows { item, table } => Finishing {
             command: Some(rows_into(item, table)),
             note: if keyed {
@@ -296,20 +379,65 @@ fn finishing(report: &Report, place: &Place, given: &Given, keyed: bool) -> Opti
                 "Nothing was saved, so the same command can be run again:".into()
             },
         },
-        Place::NewTable => match &report.table {
-            Some(table) => Finishing {
-                command: Some(rows_into(table, OWN_TABLE)),
-                note: if keyed {
-                    "The new table was made and holds the saved rows, which the key finds again. To send the rest into it, run the import against that table:".into()
-                } else {
-                    "The new table was made and holds no rows. To send them into it, run the import against that table:".into()
+        Place::NewTable { title, kinds } => {
+            let hidden = rerun
+                .maps
+                .iter()
+                .any(|(header, name)| printable(header) != *header || printable(name) != *name);
+            match (&report.table, &report.table_maybe) {
+                (Some(table), _) if rerun.id_keyed => {
+                    let start = if holds_rows {
+                        "To start again, undo what was saved with the commands above, and"
+                    } else {
+                        "To start again,"
+                    };
+                    Finishing {
+                        command: None,
+                        note: format!(
+                            "The file's id column gives each row its id, so a second run into the table that was made would refuse the rows not yet sent. {start} marfa items trash {} moves the table that was made to the bin, and the same command then makes a new one.",
+                            word(table)
+                        ),
+                    }
+                }
+                (Some(table), _) if holds_rows && !keyed => Finishing {
+                    command: None,
+                    note: format!(
+                        "The table now holds rows from this import, and without a key a second run would add them again. To finish, run the import again with --match-key and the file's column that tells each row apart (the key finds the saved rows and leaves them as they are). To start again, undo what was saved with the commands above, and marfa items trash {} moves the table that was made to the bin.",
+                        word(table)
+                    ),
                 },
-            },
-            None => Finishing {
-                command: None,
-                note: "No table was made and nothing was saved, so the same command can be run again.".into(),
-            },
-        },
+                (Some(_), _) if hidden => Finishing {
+                    command: None,
+                    note: "A column header in the file holds a control character, so no command can name it. Rename it in the file, and run the import again against the table that was made with --match-key set if rows were saved.".into(),
+                },
+                (Some(table), _) => Finishing {
+                    command: Some(rows_into(table, OWN_TABLE)),
+                    note: if keyed {
+                        "The new table was made and holds the saved rows, which the key finds again. To send the rest into it, run the import against that table:".into()
+                    } else {
+                        "The new table was made and holds no rows. To send them into it, run the import against that table:".into()
+                    },
+                },
+                (None, Some(id)) => Finishing {
+                    command: None,
+                    note: format!(
+                        "The table may have been made: no answer came that says whether it was. Check with marfa items get {} before importing again, so a second table is not made. If it exists, marfa items trash {} moves it to the bin.",
+                        word(id),
+                        word(id)
+                    ),
+                },
+                (None, None) => {
+                    let mut head = format!("marfa rows import --new-table {}", word(title));
+                    for kind in kinds {
+                        head.push_str(&format!(" --kind {}", word(kind)));
+                    }
+                    Finishing {
+                        command: Some(command_with(head, &own_maps)),
+                        note: "No table was made and nothing was saved, so the same command can be run again:".into(),
+                    }
+                }
+            }
+        }
     })
 }
 
@@ -339,7 +467,7 @@ fn undoing(place: &Place, report: &Report) -> Undoing {
             item: item.clone(),
             table: table.clone(),
         },
-        Place::NewTable => Undoing::Rows {
+        Place::NewTable { .. } => Undoing::Rows {
             item: report.table.clone().unwrap_or_default(),
             table: OWN_TABLE.to_string(),
         },
@@ -367,7 +495,7 @@ fn import(
     };
     let import = Import::new(sheet, target, options).map_err(refused)?;
     let plan = plan_of(&import, &place, title.as_deref());
-    let keyed = import.key_header().is_some();
+    let rerun = Rerun::of(&import, &place, flags);
     let noun = place.noun();
 
     // Ctrl-C raises a stop from here on, so that no request is cut off and a
@@ -380,7 +508,7 @@ fn import(
         Ended::Finished(report) => report,
         Ended::Stopped(mut report) => {
             report.stopped = Some(STOPPED_BEFORE_SAVING.into());
-            let finish = finishing(&report, &place, given, keyed);
+            let finish = finishing(&report, &place, given, &rerun);
             if out.json {
                 let preview = report.preview.clone().unwrap_or_default();
                 let shown = show::preview_json(&preview, &plan);
@@ -405,7 +533,7 @@ fn import(
     }
 
     let counts = preview.counts();
-    let writes = counts.new + counts.changed > 0 || matches!(place, Place::NewTable);
+    let writes = counts.new + counts.changed > 0 || matches!(place, Place::NewTable { .. });
     if flags.preview {
         if out.json {
             out.value(&document(&preview_value, None, false, None))?;
@@ -454,7 +582,7 @@ fn import(
         Ended::Stopped(report) => (report, None, true),
         Ended::Failed(report, error) => (report, Some(error), false),
     };
-    let finish = finishing(&report, &place, given, keyed);
+    let finish = finishing(&report, &place, given, &rerun);
     if out.json {
         out.value(&document(
             &preview_value,
