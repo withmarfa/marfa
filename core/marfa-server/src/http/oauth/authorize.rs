@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use serde_json::json;
 
-use super::{Browser, Fields, drawn_again, problem_answer};
+use super::{Browser, Fields, drawn_again, problem_answer, sign_in_to_allow};
 use crate::app::App;
 use crate::app::auth::Visit;
 use crate::app::oauth::authorize::{self, Decided, Screen};
@@ -82,7 +82,15 @@ pub async fn decide(
         _ => return Err(Refusal::validation("Provide `decision` as approve or deny.").into()),
     };
     let post = fields.post();
-    match authorize::decide(&app, owner.as_ref(), link, approve, post.clone()).await? {
+    let decided = authorize::decide(&app, owner.as_ref(), link, approve, post.clone()).await;
+    let decided = match decided {
+        Ok(decided) => decided,
+        Err(refusal) => {
+            let again = authorize::sign_in_to_consent(&app, link);
+            return sign_in_to_allow(refusal, &headers, &again);
+        }
+    };
+    match decided {
         Decided::Unverified => refused_link(false),
         Decided::Expired => refused_link(true),
         Decided::SignIn(location) => redirect(StatusCode::FOUND, &location),

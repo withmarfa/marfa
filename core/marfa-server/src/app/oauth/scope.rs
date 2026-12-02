@@ -9,7 +9,7 @@ use serde_json::{Map as Entries, Value};
 
 use crate::app::access::{Axis, Grants, Level, Map, Permission, key_reach, sign_in_reach};
 use crate::app::catalog::Catalog;
-use crate::app::vendors::vendor_of;
+use crate::app::vendors::{is_vendor, vendor_of};
 
 pub const OFFLINE_ACCESS: &str = "offline_access";
 
@@ -235,12 +235,6 @@ impl Scope {
             || matches!(self, Scope::Type { pattern, .. } if pattern == ALL)
     }
 
-    /// A type or edge scope under `app`.
-    pub fn under_app(&self) -> bool {
-        matches!(self, Scope::Type { pattern, .. } | Scope::Edge { pattern, .. }
-            if pattern.split('.').next() == Some(APP))
-    }
-
     /// What a sign-in of any age may approve.
     fn takes_an_older_sign_in(&self) -> bool {
         match self {
@@ -274,10 +268,6 @@ fn edge_pattern(pattern: &str) -> bool {
         .next()
         .is_some_and(|first| first.starts_with(|c: char| c.is_ascii_lowercase()) && tail(first))
         && parts.all(tail)
-}
-
-fn vendors(ids: &BTreeSet<String>) -> BTreeSet<&str> {
-    ids.iter().filter_map(|id| vendor_of(id)).collect()
 }
 
 /// What a client that names no scope asks for: the owner's content and the links between items.
@@ -362,6 +352,13 @@ impl<'a> FromIterator<&'a str> for ScopeSet {
     }
 }
 
+/// A vendor namespace with no type registered under it, on the item or the edge axis.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unregistered<'p> {
+    Types(&'p str),
+    Edges(&'p str),
+}
+
 /// Read at call time, so a type registered while the server runs is grantable with no restart.
 #[derive(Clone, Debug, Default)]
 pub struct Registries {
@@ -385,6 +382,25 @@ impl Registries {
             catalog.provenance.keys().map(String::as_str),
             catalog.edge_kinds().map(|edge| edge.id.as_str()),
         )
+    }
+
+    /// The vendor `pattern` is the wildcard of, on either axis, when no type of that axis is
+    /// registered under it.
+    pub fn unregistered_vendor<'p>(&self, pattern: &'p str) -> Option<Unregistered<'p>> {
+        let (registered, own, edge) = match pattern.strip_prefix("edge.") {
+            Some(own) => (&self.edge_types, own, true),
+            None => (&self.types, pattern, false),
+        };
+        let vendor = own.strip_suffix(".*").filter(|vendor| is_vendor(vendor))?;
+        let any = registered.iter().any(|id| {
+            id.strip_prefix(vendor)
+                .is_some_and(|rest| rest.starts_with('.'))
+        });
+        match (any, edge) {
+            (true, _) => None,
+            (false, true) => Some(Unregistered::Edges(vendor)),
+            (false, false) => Some(Unregistered::Types(vendor)),
+        }
     }
 
     pub fn allowed(&self) -> ScopeSet {
@@ -435,18 +451,6 @@ impl Registries {
                     verb,
                 });
             }
-            for vendor in vendors(&self.types) {
-                add(Scope::Type {
-                    pattern: format!("{vendor}.*"),
-                    verb,
-                });
-            }
-            for vendor in vendors(&self.edge_types) {
-                add(Scope::Edge {
-                    pattern: format!("{vendor}.*"),
-                    verb,
-                });
-            }
             for id in &self.types {
                 add(Scope::Type {
                     pattern: id.clone(),
@@ -464,8 +468,21 @@ impl Registries {
         allowed
     }
 
+    pub fn narrow(&self, asked: &ScopeSet) -> Narrowed {
+        let allowed = self.allowed();
+        let (kept, dropped): (Vec<&String>, Vec<&String>) = asked
+            .literals()
+            .iter()
+            .partition(|literal| allowed.contains(literal) || names_vendor(literal));
+        Narrowed {
+            kept: kept.into_iter().map(String::as_str).collect(),
+            dropped: dropped.into_iter().cloned().collect(),
+        }
+    }
+
     /// The namespace wildcard that lets an app write a name nothing holds yet, named only when an
-    /// app can be granted it: a root no type sits under has none. `axis` is `Type` or `Edge`.
+    /// app can be granted it: a publisher's root no type sits under has none. `axis` is `Type` or
+    /// `Edge`.
     pub fn namespace_write(&self, axis: Axis, name: &str) -> Option<String> {
         let (root, _) = name.split_once('.')?;
         let verb = Verb::Write;
@@ -474,11 +491,11 @@ impl Registries {
             Axis::Edge => Some(Scope::Edge { pattern, verb }.literal()),
             _ => None,
         };
-        let allowed = self.allowed();
-        let own = vendor_of(name).and_then(|vendor| literal_of(format!("{vendor}.*")));
+        let own = vendor_of(name)
+            .filter(|vendor| is_vendor(vendor))
+            .and_then(|vendor| literal_of(format!("{vendor}.*")));
         let wide = literal_of(format!("{root}.*"))?;
-        own.filter(|literal| allowed.contains(literal))
-            .or_else(|| allowed.contains(&wide).then_some(wide))
+        own.or_else(|| self.allowed().contains(&wide).then_some(wide))
     }
 
     /// Discovery takes no credential, so a type or root the owner made here stays out of it, and
@@ -529,15 +546,14 @@ pub struct Narrowed {
     pub dropped: Vec<String>,
 }
 
-pub fn narrow(asked: &ScopeSet, allowed: &ScopeSet) -> Narrowed {
-    let (kept, dropped): (Vec<&String>, Vec<&String>) = asked
-        .literals()
-        .iter()
-        .partition(|literal| allowed.contains(literal));
-    Narrowed {
-        kept: kept.into_iter().map(String::as_str).collect(),
-        dropped: dropped.into_iter().cloned().collect(),
-    }
+/// A vendor's wildcard can be granted before anything sits under the vendor. It is never listed,
+/// so discovery names no vendor of the owner's.
+fn names_vendor(literal: &str) -> bool {
+    matches!(
+        Scope::parse(literal),
+        Some(Scope::Type { pattern, .. } | Scope::Edge { pattern, .. })
+            if pattern.strip_suffix(".*").is_some_and(is_vendor)
+    )
 }
 
 fn raise(entries: &mut Entries<String, Value>, name: &str, verb: Verb) {
@@ -776,26 +792,16 @@ mod tests {
     }
 
     #[test]
-    fn a_vendor_namespace_is_grantable_once_a_type_sits_under_it() {
-        let held = Registries::new(["app.acme.widget", "app.acmeco.gadget"], ["app.acme.owns"]);
-        let allowed = held.allowed();
-        for literal in [
-            "app.*:write",
-            "app.acme.*:read",
-            "app.acme.*:write",
-            "app.acmeco.*:write",
-            "edge.app.acme.*:write",
-        ] {
-            assert!(allowed.contains(literal), "{literal}");
-        }
-        // The witnesses: no type sits under these, and no other shape is a vendor.
-        for literal in [
-            "app.other.*:write",
-            "edge.app.acmeco.*:write",
-            "app.acme.widget.*:write",
-        ] {
-            assert!(!allowed.contains(literal), "{literal}");
-        }
+    fn a_vendor_namespace_is_grantable_whether_or_not_anything_sits_under_it() {
+        let held = Registries::new(["app.acme.widget"], ["app.acme.owns"]);
+        let asked = set("app.*:write app.acme.*:read app.other.*:write edge.app.other.*:read");
+        assert_eq!(held.narrow(&asked).kept, asked);
+        // No other shape is a vendor.
+        let refused = set("app.acme.widget.*:write app.Acme.*:write app..*:write \
+             edge.app.a.b.*:write app.other:write other.vendor.*:write");
+        assert_eq!(held.narrow(&refused).dropped, refused.literals());
+        // Only what is listed is published, and a vendor is not listed for being grantable.
+        assert!(!held.allowed().contains("app.other.*:write"));
         let text = "app.acme.*:write";
         assert_eq!(level(text, Axis::Type, "app.acme.later"), Level::Write);
         assert_eq!(level(text, Axis::Type, "app.acmeco.gadget"), Level::None);
@@ -804,17 +810,23 @@ mod tests {
     }
 
     #[test]
-    fn a_new_app_type_names_its_vendor_namespace_where_one_exists_else_the_whole_root() {
+    fn a_new_app_type_names_its_vendor_namespace_whether_or_not_anything_sits_under_it() {
         let held = Registries::new(["app.acme.widget"], []);
+        for (name, scope) in [
+            ("app.acme.gizmo", "app.acme.*:write"),
+            ("app.fresh.gizmo", "app.fresh.*:write"),
+            ("app.Fresh.gizmo", "app.*:write"),
+        ] {
+            assert_eq!(
+                held.namespace_write(Axis::Type, name).as_deref(),
+                Some(scope),
+                "{name}"
+            );
+        }
         assert_eq!(
-            held.namespace_write(Axis::Type, "app.acme.gizmo")
+            held.namespace_write(Axis::Edge, "app.fresh.relates")
                 .as_deref(),
-            Some("app.acme.*:write")
-        );
-        assert_eq!(
-            held.namespace_write(Axis::Type, "app.fresh.gizmo")
-                .as_deref(),
-            Some("app.*:write")
+            Some("edge.app.fresh.*:write")
         );
     }
 
@@ -1031,15 +1043,44 @@ mod tests {
     }
 
     #[test]
+    fn a_vendor_wildcard_is_unregistered_per_axis() {
+        let registries = Registries::new(["app.acme.widget"], ["app.other.owns"]);
+        assert_eq!(registries.unregistered_vendor("app.acme.*"), None);
+        assert_eq!(
+            registries.unregistered_vendor("edge.app.acme.*"),
+            Some(Unregistered::Edges("app.acme"))
+        );
+        assert_eq!(registries.unregistered_vendor("edge.app.other.*"), None);
+        assert_eq!(
+            registries.unregistered_vendor("app.other.*"),
+            Some(Unregistered::Types("app.other"))
+        );
+        for no_vendor in [
+            "app.*",
+            "*",
+            "core.*",
+            "app.acme.widget",
+            "edge.*",
+            "common.*",
+        ] {
+            assert_eq!(
+                registries.unregistered_vendor(no_vendor),
+                None,
+                "{no_vendor}"
+            );
+        }
+    }
+
+    #[test]
     fn a_grant_may_reach_common_before_any_common_type_exists() {
-        let allowed = Registries::new([], []).allowed();
-        let narrowed = narrow(&set("common.*:read common.*:write"), &allowed);
+        let none = Registries::new([], []);
+        let narrowed = none.narrow(&set("common.*:read common.*:write"));
         assert_eq!(
             narrowed.kept.literals(),
             ["common.*:read", "common.*:write"]
         );
         assert!(narrowed.dropped.is_empty());
-        let witness = narrow(&set("nowhere.*:read"), &allowed);
+        let witness = none.narrow(&set("nowhere.*:read"));
         assert_eq!(witness.dropped, ["nowhere.*:read"]);
     }
 
@@ -1060,10 +1101,7 @@ mod tests {
 
     #[test]
     fn unknown_literals_are_narrowed_away_beside_what_can_be_granted() {
-        let narrowed = narrow(
-            &set("notes profile core.note:read no.such:read"),
-            &registries().allowed(),
-        );
+        let narrowed = registries().narrow(&set("notes profile core.note:read no.such:read"));
         assert_eq!(narrowed.kept.literals(), ["core.note:read"]);
         assert_eq!(narrowed.dropped, ["notes", "profile", "no.such:read"]);
         assert!(!registries().allowed().contains("profile"));
@@ -1509,7 +1547,7 @@ mod tests {
             }
             let list = ScopeSet::parse(&text);
             let _ = to_grants(&list);
-            let _ = narrow(&list, &registries().allowed());
+            let _ = registries().narrow(&list);
             let _ = needs_recent_sign_in(&list, &ScopeSet::default());
         }
 
@@ -1538,8 +1576,14 @@ mod tests {
         fn narrowing_never_keeps_what_is_not_allowed_and_loses_nothing(text in scopeish()) {
             let asked = ScopeSet::parse(&text);
             let allowed = registries().allowed();
-            let narrowed = narrow(&asked, &allowed);
-            prop_assert!(narrowed.kept.literals().iter().all(|l| allowed.contains(l)));
+            let narrowed = registries().narrow(&asked);
+            prop_assert!(
+                narrowed
+                    .kept
+                    .literals()
+                    .iter()
+                    .all(|l| allowed.contains(l) || names_vendor(l))
+            );
             prop_assert_eq!(
                 narrowed.kept.literals().len() + narrowed.dropped.len(),
                 asked.literals().len()

@@ -244,6 +244,7 @@ fn level_row(
         label: label.map(str::to_owned),
         description: None,
         covers: Vec::new(),
+        nothing_there: false,
         yes_or_no: false,
     }
 }
@@ -464,6 +465,37 @@ fn one_thing() -> Offer {
             ],
             Level::None,
         )],
+        profile: Vec::new(),
+        admin: None,
+        mechanisms: Vec::new(),
+        ..offer()
+    }
+}
+
+/// An app that asks for a vendor's namespace with nothing kept there yet, and for another app's.
+fn asking_for_vendors() -> Offer {
+    let mut empty = level_row(
+        Reach::Type,
+        "app.acme.*",
+        None,
+        &[
+            (Level::Read, "app.acme.*:read"),
+            (Level::Write, "app.acme.*:write"),
+        ],
+        Level::None,
+    );
+    empty.nothing_there = true;
+    Offer {
+        data: vec![
+            empty,
+            level_row(
+                Reach::Type,
+                "app.*",
+                None,
+                &[(Level::Read, "app.*:read"), (Level::Write, "app.*:write")],
+                Level::None,
+            ),
+        ],
         profile: Vec::new(),
         admin: None,
         mechanisms: Vec::new(),
@@ -1303,6 +1335,12 @@ fn states() -> Vec<State> {
         ),
         State::new(
             None,
+            "allow-vendors",
+            "An app asking for a vendor with nothing kept yet, and for other apps' data",
+            consent_page(asking_for_vendors()),
+        ),
+        State::new(
+            None,
             "allow-everything",
             "An app asking for everything",
             consent_page(everything()),
@@ -1741,6 +1779,12 @@ fn states() -> Vec<State> {
             "device-connected",
             "A device, connected",
             Notice::device_approved(),
+        ),
+        (
+            None,
+            "notice-sign-in-to-allow",
+            "An approval posted without script after the sign-in aged",
+            Notice::sign_in_to_allow("/auth/sign-in"),
         ),
         (
             None,

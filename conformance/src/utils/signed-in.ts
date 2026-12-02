@@ -162,7 +162,7 @@ export function decideResponse(
   consent: URL,
   approve: boolean,
   scopes: readonly string[],
-  types: readonly string[] = [],
+  types: readonly [string, string][] = [],
   held?: string,
 ): Promise<Response> {
   return fetch(`${server.apiUrl}/auth/consent`, {
@@ -177,7 +177,7 @@ export function decideResponse(
       ["decision", approve ? "approve" : "deny"],
       ["authorization_request", consent.search.slice(1)],
       ...chosenFields(scopes, held),
-      ...types.map((t): [string, string] => ["types", t]),
+      ...types,
     ]),
   });
 }
@@ -194,7 +194,7 @@ export async function decide(
   consent: URL,
   approve: boolean,
   scopes: readonly string[],
-  types: readonly string[] = [],
+  types: readonly [string, string][] = [],
   held?: string,
 ): Promise<URL | undefined> {
   return sentTo(

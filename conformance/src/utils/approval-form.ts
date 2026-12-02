@@ -9,11 +9,16 @@ const ENTITIES: Record<string, string> = {
   "&lt;": "<",
   "&gt;": ">",
   "&quot;": '"',
-  "&#39;": "'",
 };
 
 export function decodeEntities(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITIES[m] ?? m);
+  return text.replace(
+    /&(?:#(\d+)|amp|lt|gt|quot);/g,
+    (m, code: string | undefined) =>
+      code === undefined
+        ? (ENTITIES[m] ?? m)
+        : String.fromCodePoint(Number(code)),
+  );
 }
 
 /** The text a person reads: tags and scripts gone, entities decoded, space collapsed. */
@@ -175,9 +180,33 @@ export function everythingOffered(html: string): [string, string][] {
   ];
 }
 
+/** A row of the page that offers its types one by one. */
+export type TypeRow = "*" | "content";
+
+/** What `row` posts in `scopes` when it is set to choose types. */
+export const chooseTypes = (row: TypeRow) => `choose-types:${row}`;
+
+/** The field the types under `row` post. */
+export const typesField = (row: TypeRow) => `types:${row}`;
+
+/** What the types under `row` post. */
+export function typesUnder(
+  row: TypeRow,
+  values: readonly string[],
+): [string, string][] {
+  return values.map((value) => [typesField(row), value]);
+}
+
 /** What a browser posts from the page if the person changes nothing. */
 export function asDrawn(html: string): [string, string][] {
-  return ["held", "scopes", "types", "admin", "powers"].flatMap((name) =>
+  return [
+    "held",
+    "scopes",
+    typesField("*"),
+    typesField("content"),
+    "admin",
+    "powers",
+  ].flatMap((name) =>
     defaultSubmission(html, name).map((v): [string, string] => [name, v]),
   );
 }

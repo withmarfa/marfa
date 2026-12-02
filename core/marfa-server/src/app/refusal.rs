@@ -248,6 +248,13 @@ impl Refusal {
             .with_detail("needs", "recent_sign_in")
     }
 
+    pub fn is_needing_recent_sign_in(&self) -> bool {
+        self.details
+            .as_ref()
+            .and_then(|details| details.get("needs"))
+            .is_some_and(|needs| needs == "recent_sign_in")
+    }
+
     /// RFC 9470 section 3.
     pub fn insufficient_user_authentication(max_age: i64) -> Refusal {
         Refusal::new(

@@ -233,7 +233,7 @@ pub async fn device(uri: Uri) -> Answer {
 }
 
 /// The refusal's status, code and `Retry-After` stay; only the body is `page`.
-fn refused_with(refusal: &Refusal, page: pages::Page) -> Response {
+pub(in crate::http) fn refused_with(refusal: &Refusal, page: pages::Page) -> Response {
     let mut response = refusal_answer(refusal);
     response.extensions_mut().remove::<RefusalMark>();
     page.write_over(&mut response);

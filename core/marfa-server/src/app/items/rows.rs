@@ -1040,18 +1040,42 @@ pub(super) fn counts_of_types(
 
 /// Each type an item holds whose id starts `{prefix}.`, one index probe a type.
 pub(super) fn types_under(tx: &Transaction<'_>, prefix: &str) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    probe_types_under(tx, prefix, |type_id| {
+        found.push(type_id.to_string());
+        false
+    })?;
+    Ok(found)
+}
+
+/// Whether an item holds a type whose id starts `{prefix}.` and that `wanted` accepts.
+pub(super) fn holds_type_under(
+    tx: &Transaction<'_>,
+    prefix: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<bool> {
+    probe_types_under(tx, prefix, wanted)
+}
+
+/// Visits each type an item holds under `{prefix}.` in order, until `stop` answers true.
+fn probe_types_under(
+    tx: &Transaction<'_>,
+    prefix: &str,
+    mut stop: impl FnMut(&str) -> bool,
+) -> Result<bool> {
     let upper = format!("{prefix}/");
     let mut after = format!("{prefix}.");
     let mut statement =
         tx.prepare_cached("SELECT MIN(type) FROM items WHERE type > ?1 AND type < ?2")?;
-    let mut found = Vec::new();
     while let Some(next) =
         statement.query_row(params![after, upper], |row| row.get::<_, Option<String>>(0))?
     {
-        found.push(next.clone());
+        if stop(&next) {
+            return Ok(true);
+        }
         after = next;
     }
-    Ok(found)
+    Ok(false)
 }
 
 /// The ID and version of the oldest `limit` items of `types`, in every state.
@@ -1305,6 +1329,46 @@ mod tests {
             "{}",
             plan(&tx, &files)
         );
+    }
+
+    #[test]
+    fn a_vendor_holds_an_item_of_a_type_whether_or_not_a_type_is_registered() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        let tx = conn.transaction().unwrap();
+        for (seq, type_id) in [
+            (1, "core.note"),
+            (2, "app.kept.widget"),
+            (3, "app.near2.widget"),
+            (4, "app.deep.a.b"),
+        ] {
+            tx.execute(
+                "INSERT INTO items (seq, id, type, state, tier, source, version, schema_version, \
+                 occurred_at, created_at, updated_at, last_activity_at, properties) \
+                 VALUES (?1, printf('item-%d', ?1), ?2, 'active', 'library', 'test', 1, 0, '', '', \
+                 '', '', jsonb('{}'))",
+                params![seq, type_id],
+            )
+            .unwrap();
+        }
+        let vendor = |name: &str| {
+            holds_type_under(&tx, name, |id| {
+                crate::app::vendors::vendor_of(id) == Some(name)
+            })
+            .unwrap()
+        };
+        assert!(
+            vendor("app.kept"),
+            "the witness: an item holds a type there"
+        );
+        assert!(vendor("app.near2"));
+        assert!(!vendor("app.near"), "a longer vendor name is not under it");
+        assert!(
+            !vendor("app.deep"),
+            "a deeper id is not a type of the vendor"
+        );
+        assert!(!vendor("app.none"));
     }
 
     #[test]

@@ -1,4 +1,8 @@
-import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
+import {
+  postSignInForm,
+  sessionCookieOf,
+  signInOutcome,
+} from "../../client/owner-session.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   bootFreshServer,
@@ -6,6 +10,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
+  approveAsDrawn,
   authorize,
   authorizeQuery,
   CALLBACK,
@@ -19,7 +24,12 @@ import {
   type App,
 } from "../../utils/signed-in.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { heldOn, readControls } from "../../utils/approval-form.js";
+import {
+  asDrawn,
+  decodeEntities,
+  heldOn,
+  readControls,
+} from "../../utils/approval-form.js";
 import { visibleText } from "../../utils/page-html.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
@@ -120,6 +130,67 @@ async function refused(response: Response): Promise<void> {
 const BROWSER = {
   accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 };
+
+/** What the approval page's own script sends. */
+const SCRIPT = { accept: "application/json, text/html" };
+
+/** A refusal whose body is the JSON the dialog reads. */
+async function refusedForScript(response: Response): Promise<void> {
+  expect(response.status).toBe(403);
+  expect(response.headers.get("content-type")).toContain("application/json");
+  const body = (await response.json()) as {
+    error: { code: string; details?: { needs?: string } };
+  };
+  expect(body.error.code).toBe("forbidden");
+  expect(body.error.details?.needs).toBe("recent_sign_in");
+}
+
+/** The Sign In link of the page a form posted without script is refused with. */
+async function signInLinkOf(response: Response): Promise<string> {
+  expect(response.status).toBe(403);
+  expect(response.headers.get("x-error-code")).toBe("forbidden");
+  expect(response.headers.get("content-type")).toContain("text/html");
+  expect(response.headers.get("location")).toBeNull();
+  const href = /<a\b[^>]*href="([^"]*)"[^>]*>Sign In<\/a>/.exec(
+    await response.text(),
+  )?.[1];
+  expect(href, "the page holds no Sign In link").toBeTruthy();
+  return decodeEntities(href!);
+}
+
+/**
+ * Follows `link` as the browser holding `cookie`, sends the sign-in form as it
+ * is drawn, and answers where the server then sends the new session.
+ */
+async function signInThrough(
+  link: string,
+  cookie: string,
+): Promise<{ cookie: string; location: URL }> {
+  const shown = await ownerGet(link, cookie);
+  expect(shown.status).toBe(200);
+  const controls = readControls(await shown.text());
+  expect(controls.some((c) => c.type === "password")).toBe(true);
+  const hidden = controls
+    .filter((c) => c.type === "hidden")
+    .map((c): [string, string] => [c.name, c.value]);
+  const signedIn = await ownerPost(
+    "/auth/sign-in",
+    cookie,
+    new URLSearchParams([
+      ...hidden,
+      ["username", TEST_OWNER.username],
+      ["password", TEST_OWNER.password],
+    ]),
+    BROWSER,
+  );
+  expect(signInOutcome(signedIn)).toBe("signed_in");
+  const next = sessionCookieOf(signedIn);
+  expect(next, "sign-in set no session cookie").toBeTruthy();
+  return {
+    cookie: next!,
+    location: new URL(signedIn.headers.get("location")!, server.apiUrl),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // The device screen
@@ -350,6 +421,9 @@ describe("approving a device", () => {
       for (const headers of [BROWSER, { accept: "application/json" }, {}]) {
         await refused(await deviceApproval(device, stale, scopes, headers));
       }
+      await refusedForScript(
+        await deviceApproval(device, stale, scopes, SCRIPT),
+      );
       // The witness: the refusals left the code pending, so a fresh session
       // approves the very same code.
       const approved = await deviceApproval(device, fresh, scopes, BROWSER);
@@ -359,6 +433,51 @@ describe("approving a device", () => {
         [...scopes].sort(),
       );
     }
+  });
+
+  it("offers a device approval posted without script from an old sign-in a Sign In link that returns to the same code, which the owner then approves", async () => {
+    const { stale } = await staleAndFresh();
+    const device = await deviceCode("core.note:read core.note:write");
+    const query = `user_code=${encodeURIComponent(device.userCode)}`;
+    /** Posts the approval page as `cookie` was shown it. */
+    const allow = async (cookie: string): Promise<Response> => {
+      const shown = await ownerGet(`/auth/device/consent?${query}`, cookie);
+      expect(shown.status).toBe(200);
+      return ownerPost(
+        "/auth/device/consent",
+        cookie,
+        new URLSearchParams([
+          ["user_code", device.userCode],
+          ["decision", "approve"],
+          ...asDrawn(await shown.text()),
+        ]),
+        BROWSER,
+      );
+    };
+    await checked(device, stale);
+    const link = await signInLinkOf(await allow(stale));
+    expect(new URL(link, server.apiUrl).searchParams.get("prompt")).toBe(
+      "login",
+    );
+    const { cookie, location } = await signInThrough(link, stale);
+    expect(location.pathname).toBe("/auth/device/check");
+    expect(location.searchParams.get("user_code")).toBe(device.userCode);
+    const check = await ownerGet(
+      `${location.pathname}${location.search}`,
+      cookie,
+    );
+    expect(check.status).toBe(200);
+    await check.body?.cancel();
+    await checked(device, cookie);
+    const approved = await allow(cookie);
+    expect(approved.status).toBe(200);
+    await approved.body?.cancel();
+    const polled = await devicePoll(device);
+    expect(polled.status).toBe(200);
+    expect(scopesOf(polled.scope)).toEqual([
+      "core.note:read",
+      "core.note:write",
+    ]);
   });
 });
 
@@ -524,12 +643,43 @@ describe("approving an app", () => {
       const { url } = await consentFor(app, scope, stale);
       for (const headers of [BROWSER, { accept: "application/json" }, {}])
         await refused(await decision(url, stale, scope.split(" "), headers));
+      await refusedForScript(
+        await decision(url, stale, scope.split(" "), SCRIPT),
+      );
       // The witness: a fresh session approves the very same request.
       expect(
         await codeOf(await decision(url, fresh, scope.split(" "), BROWSER)),
         gated,
       ).toBeTruthy();
     }
+  });
+
+  it("offers a form posted without script from an old sign-in a Sign In link that returns to the same request, which the owner then approves", async () => {
+    const { stale } = await staleAndFresh();
+    const scope = "core.note:read core.note:write";
+    const app = await registerApp(server, scope);
+    const { url } = await consentFor(app, scope, stale);
+    const link = await signInLinkOf(
+      await decision(url, stale, scope.split(" "), BROWSER),
+    );
+    // A `return_to` added to the posted request is not signed, and the link
+    // the page offers still returns to the consent screen, never to it.
+    const added = new URL(url);
+    added.searchParams.append("return_to", "https://elsewhere.example/");
+    const pointed = await signInThrough(
+      await signInLinkOf(
+        await decision(added, stale, scope.split(" "), BROWSER),
+      ),
+      stale,
+    );
+    expect(pointed.location.origin).toBe(new URL(server.apiUrl).origin);
+    expect(pointed.location.pathname).toBe("/auth/consent");
+    const { cookie, location } = await signInThrough(link, stale);
+    expect(location.pathname).toBe("/auth/consent");
+    expect([...location.searchParams]).toEqual([...url.searchParams]);
+    const landed = await approveAsDrawn(server, origin, cookie, location);
+    expect(landed?.href.startsWith(CALLBACK)).toBe(true);
+    expect(landed?.searchParams.get("code")).toBeTruthy();
   });
 });
 

@@ -376,7 +376,7 @@ If a caller holding neither `keys.mint` nor local authority sends `POST /keys`, 
 
 **Reason:** `keys.manage` lists, narrows and revokes keys across the instance, and minting a new credential is a different power.
 
-**Tests:** `compliance/key-management.test.ts › minting requires keys.mint`.
+**Tests:** `compliance/key-management.test.ts › minting requires keys.mint`, `compliance/approval-screens.test.ts › lets an app make keys when the person allows Make keys, and keeps Manage every key apart from it, on both pages`, `› refuses to make a key an app that the person allowed Manage every key and not Make keys, and lets it list keys, on both pages`, `› gives an app no power over keys when the person sets the admin level to None, on both pages`.
 
 ### `keys-and-oauth/owner-key-mint`
 
@@ -1784,7 +1784,7 @@ When an authorization request names a scope the instance cannot grant beside sco
 
 ### `keys-and-oauth/authorize-type-registered`
 
-When an authorization request names `<type>:read` or `<type>:write` for a type registered while the server runs, from a client whose registration covers the scope, the server MUST offer the scope on the consent screen and grant it when the person accepts it, without a restart.
+When an authorization request names `<type>:read` or `<type>:write` for a type registered while the server runs, the server MUST offer the scope on the consent screen and grant it when the person accepts it, without a restart.
 
 **Reason:** An app that registers its own types asks for them at once, so the scopes the server can grant follow the type registry, not the registry at boot.
 
@@ -1792,11 +1792,11 @@ When an authorization request names `<type>:read` or `<type>:write` for a type r
 
 ### `keys-and-oauth/authorize-app-vendor`
 
-When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:write` and a type is registered under `app.<vendor>.`, from a client whose registration covers the scope, the server MUST offer the scope on the consent screen and grant it when the person accepts it.
+When an authorization request names a read or write of `app.<vendor>.*` or `edge.app.<vendor>.*`, the server MUST offer the scope on the consent screen and grant it when the person accepts it, whether or not anything is registered under `app.<vendor>.` and whatever the client registered for.
 
-**Reason:** An app reaches another app's vendor only through a grant that names it (`keys-and-oauth/app-vendor-explicit-grant`), and asks for that vendor once rather than for each type or for `app.*`, which reaches every vendor's app types.
+**Reason:** An app reaches another app's vendor only through a grant that names it (`keys-and-oauth/app-vendor-explicit-grant`), asks for that vendor once rather than for each type or for `app.*`, and can ask before anything is kept there. The person's approval is what lets it in.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`, `› is offered and granted for another vendor's namespace to an app registered for none, or for another's`, `› is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
 
 ### `keys-and-oauth/app-vendor-reach`
 
@@ -1804,53 +1804,37 @@ When a token holds `app.<vendor>.*:write`, the server MUST confine the token's w
 
 **Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`.
 
-### `keys-and-oauth/app-vendor-not-named`
+### `keys-and-oauth/app-vendor-malformed`
 
-When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:write` for a vendor under which no type is registered, the server MUST drop that scope.
+If an authorization request names a read or write of `app.<name>.*` or `edge.app.<name>.*` where `app.<name>` is no `app.<vendor>` namespace, such as `app.a.b.*` or a name with an uppercase letter, then the server MUST drop that scope.
 
-**Reason:** A namespace is grantable only where a type sits under it.
+**Tests:** `compliance/oauth-authorize.test.ts › drops a vendor scope whose name is no app.<vendor> namespace`.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for app.<vendor>.*, reaches that vendor's types registered before and after, and no other vendor's`.
+### `keys-and-oauth/app-vendor-unpublished`
 
-### `keys-and-oauth/app-vendor-registration`
+The server MUST NOT list a scope naming an `app.<vendor>` namespace in the `scopes_supported` of its authorization server metadata.
 
-When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:write` from a client whose registration covers only another vendor's namespace, the server MUST drop that scope.
+**Reason:** The metadata takes no credential, and which apps an instance holds is the owner's own.
 
-**Reason:** Naming a namespace never widens what the client registered for.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is dropped from a request by an app registered for another vendor's namespace`.
+### `keys-and-oauth/app-vendor-grant-no-hold`
 
-### `keys-and-oauth/app-vendor-unregistered`
+When a person approves a scope naming `app.<vendor>.*` for an app, the server MUST NOT give the app the vendor in that approval.
 
-When an authorization request names `app.<vendor>.*:read` or `app.<vendor>.*:write` from a client whose registration does not cover the scope, the server MUST drop that scope.
+**Reason:** Seeing what is kept under a vendor and holding the vendor are separate: a grant lets an app reach it, and an app comes to hold a vendor by registering the first type under it (`types/app-vendor-bound`) or by the owner's move (`keys-and-oauth/app-vendor-move`).
 
-**Reason:** Naming a namespace never widens what the client registered for, whether the registration covers another vendor's namespace (`keys-and-oauth/app-vendor-registration`) or none under `app.`.
-
-**Tests:** `compliance/oauth-authorize.test.ts › is dropped from a request by an app registered for no app namespace`.
+**Tests:** `compliance/app-vendors.test.ts › gives an app holding only a vendor's write and metadata.types:write the vendor with its first type, and nothing before it`, `› refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither`.
 
 ### `keys-and-oauth/device-app-vendor`
 
-When a device code request names `app.<vendor>.*:read` or `app.<vendor>.*:write` and a type is registered under `app.<vendor>.`, from a client whose registration covers the scope, the server MUST issue the code.
+When a device code request names a read or write of `app.<vendor>.*` or `edge.app.<vendor>.*`, the server MUST issue the code, whether or not anything is registered under `app.<vendor>.` and whatever the client registered for.
 
-**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
-
-### `keys-and-oauth/device-app-vendor-none`
-
-If a device code request names only `app.<vendor>.*:read` or `app.<vendor>.*:write` for a vendor under which no type is registered, then the server MUST answer `400 invalid_scope`.
-
-**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
-
-### `keys-and-oauth/device-app-vendor-registration`
-
-If a device code request names `app.<vendor>.*:read` or `app.<vendor>.*:write` from a client whose registration does not cover the scope, then the server MUST answer `400 invalid_scope`.
-
-**Reason:** Naming a namespace never widens what the client registered for, on a device as in a browser (`keys-and-oauth/app-vendor-registration`).
-
-**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, and refused for a vendor no type sits under or that the registration does not cover`.
+**Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor`.
 
 ### `keys-and-oauth/authorize-common`
 
-When an authorization request names `common.*:read` or `common.*:write`, from a client whose registration covers the scope, the server MUST offer the scope on the consent screen, titled "Shared types", and grant it when the person accepts it, whether or not a type is registered under `common.`.
+When an authorization request names `common.*:read` or `common.*:write`, the server MUST offer the scope on the consent screen, titled "Shared types", and grant it when the person accepts it, whether or not a type is registered under `common.`.
 
 **Reason:** an app that installs a plugin and then reads its shared types asks for the namespace once, before any type sits under it.
 
@@ -1864,11 +1848,27 @@ When the consent screen offers `app.*` or `app.<vendor>.*`, the server MUST titl
 
 ### `keys-and-oauth/approval-app-row-reach`
 
-When the consent screen offers `app.*` or `app.<vendor>.*`, the server MUST describe the row as what other apps keep for themselves for `app.*`, and as what the `<vendor>` app keeps for itself for `app.<vendor>.*`, each read for a read and read and changed for a write.
+When the consent screen offers `app.*`, or `app.<vendor>.*` where a type is registered under `app.<vendor>.` or an item holds one, the server MUST describe the row as what other apps keep for themselves for `app.*`, and as what the `<vendor>` app keeps for itself for `app.<vendor>.*`, each read for a read and read and changed for a write.
 
 **Reason:** a grant that names another app's vendor reaches what that app keeps for itself, which the owner cannot otherwise tell from the row's title.
 
-**Tests:** `compliance/oauth-authorize.test.ts › titles the rows for every app's data and for one vendor's data on the consent screen`.
+**Tests:** `compliance/oauth-authorize.test.ts › titles the rows for every app's data and for one vendor's data on the consent screen`, `› does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them`.
+
+### `keys-and-oauth/approval-app-row-empty`
+
+When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and nothing is kept under `app.<vendor>.` on that scope's side, the server MUST describe the row as what is later kept there, whoever keeps it, with nothing kept there yet.
+
+**Reason:** no app may be there yet, and the grant covers what is kept there later by any app or by the owner. On the side of types, something is kept when a type is registered under the vendor or an item holds one; on the side of edge types, when an edge type is registered under it or an edge is of one.
+
+**Tests:** `compliance/oauth-authorize.test.ts › is offered and granted for a vendor nothing is kept under, on both axes, says nothing is kept there, and publishes no such scope`.
+
+### `keys-and-oauth/approval-app-row-kept`
+
+When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and an item holds a type, or an edge is of an edge type, under `app.<vendor>.` that the registry no longer holds, such as after a forced delete, the server MUST NOT say that nothing is kept there on the row of that side.
+
+**Reason:** approving the scope gives the app those items or links at once, so a page that says nothing is kept would say what it never checked.
+
+**Tests:** `compliance/oauth-authorize.test.ts › does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them`.
 
 ### `keys-and-oauth/authorize-narrowed-types`
 
@@ -2028,11 +2028,27 @@ When a browser session that signed in more than fifteen minutes ago accepts on t
 
 ### `keys-and-oauth/consent-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer the refusal `authentication/recent-refusal` states, whatever the request's `Accept`, and issue no code.
+If a browser session that signed in more than fifteen minutes ago accepts on the consent screen with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer `403` with `X-Error-Code` `forbidden` and issue no code.
 
-**Reason:** A browser left signed in, or a copied cookie, cannot hand an app a write or a power over the instance without the password. The page recognises the refusal and asks the person to confirm it's them (`authentication/confirm-replaces`), then sends the approval once more.
+**Reason:** A browser left signed in, or a copied cookie, cannot hand an app a write or a power over the instance without the password.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission or a write, and a fresh session approves the same request`, `› refuses a browser that approves a request for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`.
+
+### `keys-and-oauth/consent-recent-json`
+
+If a request that `keys-and-oauth/consent-recent-needed` refuses does not ask for HTML as `errors/html-page` reads `Accept`, then the server MUST answer the refusal `authentication/recent-refusal` states.
+
+**Reason:** The consent screen's script sends such a request. It recognises the refusal, asks the person to confirm it's them (`authentication/confirm-replaces`) and sends the approval once more.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a browser that approves a request for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and issues no code`.
+
+### `keys-and-oauth/consent-recent-page`
+
+If a request that `keys-and-oauth/consent-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link opens the sign-in form and, after a sign-in, returns the browser to the consent screen of the same authorization request.
+
+**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish. The server builds the link from the authorization request it has verified, so a `return_to` added to the posted request does not decide where the link returns.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › offers a form posted without script from an old sign-in a Sign In link that returns to the same request, which the owner then approves`.
 
 ### `keys-and-oauth/consent-recent-held`
 
@@ -2056,7 +2072,7 @@ When a browser session that signed in more than fifteen minutes ago opens `/auth
 
 ## What the approval pages offer
 
-The consent screen at `/auth/consent` and the device approval page at `/auth/device/consent` are the two pages a person approves an app on. Their choices come from the request's scopes and from the consent the app already holds. Every choice is a form field named `scopes` whose value is a scope the request names, except the types chosen in place of all data or content, which are fields named `types` whose values are scopes that an all-data or content scope the request names covers, and the permissions, which are given by one admin level posted as `admin` and, under the level Custom, by fields named `powers` whose values are permissions the request names. So what a form posts is the request narrowed. A form also posts a field named `held`, whose value the server sets from the access the app held when the page was drawn.
+The consent screen at `/auth/consent` and the device approval page at `/auth/device/consent` are the two pages a person approves an app on. Their choices come from the request's scopes and from the consent the app already holds. Every choice is a form field named `scopes` whose value is a scope the request names, except the types chosen in place of all data or content, and the permissions. A row for all data or content that is set to choose types posts `choose-types:` followed by `*` or `content`, and the types under that row are fields named `types:` followed by the same, whose values are scopes that the row's own scope covers. The permissions are given by one admin level posted as `admin` and, under the level Custom, by fields named `powers` whose values are permissions the request names. So what a form posts is the request narrowed. A form also posts a field named `held`, whose value the server sets from the access the app held when the page was drawn.
 
 ### `keys-and-oauth/approval-starts-at-asked`
 
@@ -2120,7 +2136,7 @@ When the server draws the consent screen or the device approval page again as `k
 
 **Reason:** The person made those choices a moment ago, so the page drawn again keeps them rather than starting over at what the request names. A choice the post did not make, or that the page no longer offers, starts where it gives nothing, so the page drawn again never chooses more than the person did.
 
-**Tests:** `compliance/approval-screens.test.ts › draws the page again with the choices the post made that it still offers, open, on both pages`.
+**Tests:** `compliance/approval-screens.test.ts › draws the page again with the choices the post made that it still offers, open, on both pages`, `› draws each list of types again with what the post chose under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-redraw-open`
 
@@ -2204,7 +2220,7 @@ Where the consent screen or the device approval page offers an admin level, the 
 
 **Reason:** Custom starts from the powers Full Access gives, so a person who opens it turns off what they do not want.
 
-**Tests:** `compliance/approval-screens.test.ts › offers the permissions a request names as one admin level at Full Access, each row starting at Allow, on both pages`.
+**Tests:** `compliance/approval-screens.test.ts › offers the permissions a request names as one admin level at Full Access, each row starting at Allow, on both pages`, `› shows Make keys and Manage every key as two choices, and in the summary of the request, on both pages`.
 
 ### `keys-and-oauth/approval-admin-none`
 
@@ -2232,7 +2248,7 @@ When a person approves on the consent screen or the device approval page with `a
 
 Where an approval post carries no `admin` field or a value other than `custom`, the server MUST NOT read the fields named `powers` that the post carries.
 
-**Reason:** A page without scripts shows and posts every row whatever level is chosen, so the level decides which rows count, as choosing types decides whether `types` count. The page says so under the rows (`keys-and-oauth/approval-rows-count-when`).
+**Reason:** A page without scripts shows and posts every row whatever level is chosen, so the level decides which rows count, as choosing types on a row decides whether the types under it count. The page says so under the rows (`keys-and-oauth/approval-rows-count-when`).
 
 **Tests:** `compliance/approval-screens.test.ts › counts no power row posted beside a level other than Custom`.
 
@@ -2322,9 +2338,9 @@ If the server answers `400` to an approval as `keys-and-oauth/approval-beyond-sh
 
 ### `keys-and-oauth/approval-all-data-types`
 
-Where a request names the all-data scope `*:read` or `*:write`, or the content scope `content:read` or `content:write`, the server MUST offer on the consent screen and the device approval page the choice to choose types beside the levels the request names for that scope, and one control for each item type registered on the instance that the app's registration can be approved for by name, except the types under the `system`, `marfa` and `app` roots and the types the app already holds in full.
+Where a request names the all-data scope `*:read` or `*:write`, or the content scope `content:read` or `content:write`, the server MUST offer on the consent screen and the device approval page the choice to choose types beside the levels the request names for that scope, and one control for each item type registered on the instance, except the types under the `system`, `marfa` and `app` roots and the types the app already holds in full.
 
-**Reason:** Your items, including types added later, is one choice, and an owner who would give less chooses the types instead. Your content is all data but the `system`, `marfa` and `app` types, and it is what an app that names no scope is registered for (`keys-and-oauth/register-default-scope`), so its row offers the same types, and the owner of an app such as an MCP client can narrow it to some of them. A type under `system` or `marfa` holds the instance's own bookkeeping and is not data the person keeps, so it is never a choice, though all data reaches it. A type under `app` is an app's own machinery, which neither scope reaches (`keys-and-oauth/content-excludes-app`). A type the app holds in full is shown under what the app already holds (`keys-and-oauth/approval-held-shown`) and offered no control. An app registered with a list of scopes is offered every registered type, because naming a type its list's all-data or content scope covers adds nothing to what it may ask for. An app registered with no list is offered only the types the server's supported scopes name, those it was started with, so a type registered since, such as a `user` or publisher type, gets no control and is reached only by all data or content. Registering through `POST /oauth/register` always stores a list, the scopes named or, where it names none, those `keys-and-oauth/register-default-scope` states, so only an app registered another way has none.
+**Reason:** Your items, including types added later, is one choice, and an owner who would give less chooses the types instead. Your content is all data but the `system`, `marfa` and `app` types, and it is what an app that names no scope is registered for (`keys-and-oauth/register-default-scope`), so its row offers the same types, and the owner of an app such as an MCP client can narrow it to some of them. A type under `system` or `marfa` holds the instance's own bookkeeping and is not data the person keeps, so it is never a choice, though all data reaches it. A type under `app` is an app's own machinery, which neither scope reaches (`keys-and-oauth/content-excludes-app`). A type the app holds in full is shown under what the app already holds (`keys-and-oauth/approval-held-shown`) and offered no control.
 
 **Tests:** `compliance/approval-screens.test.ts › offers all data as one choice with the choice to choose types, and a control for each type, on both pages`, `› offers no choice of types for a request that does not name all data`, `› keeps the types an app holds when it asks again for all data, and shows them as held`, `› offers an app that names no scope the owner's content and links, read only beside read and edit or chosen types, and no permission`, `› offers content with the choice to choose types, at no level above the one asked, on both pages`.
 
@@ -2336,25 +2352,27 @@ The server MUST NOT offer, for a type chosen in place of all data or content, a 
 
 ### `keys-and-oauth/approval-types-grant`
 
-When a person approves on the consent screen or the device approval page with types chosen in place of all data or content, the server MUST issue a token for exactly the types turned on, plus the reads `keys-and-oauth/approval-write-read` adds and the held scopes `keys-and-oauth/approval-held-now` adds, and not the all-data or content scope.
+When a person approves on the consent screen or the device approval page with types chosen on a row for all data or content, the server MUST issue a token that carries for that row exactly the types turned on under it, and not the row's own scope.
 
-**Tests:** `compliance/approval-screens.test.ts › issues a token for exactly the types chosen, and not all data, on the consent screen`, `› issues a token for exactly the types chosen, and not all data, on the device approval page`, `› issues an app that names no scope a token for exactly the types chosen read only, which reads them, is refused the rest and writes nothing`, `› issues a token for exactly the types chosen in place of content, and not content, on the device approval page`.
+**Reason:** The reads `keys-and-oauth/approval-write-read` adds and the held scopes `keys-and-oauth/approval-held-now` adds come on top. The other row, where the request names both, gives what it is set to itself.
+
+**Tests:** `compliance/approval-screens.test.ts › issues a token for exactly the types chosen, and not all data, on the consent screen`, `› issues a token for exactly the types chosen, and not all data, on the device approval page`, `› issues an app that names no scope a token for exactly the types chosen read only, which reads them, is refused the rest and writes nothing`, `› issues a token for exactly the types chosen in place of content, and not content, on the device approval page`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-unchosen`
 
-When a person approves on the consent screen or the device approval page with all data or content chosen and not types, the server MUST issue a token for that scope and no scope from the type controls.
+When a person approves on the consent screen or the device approval page, the server MUST NOT read the types under a row for all data or content that the post does not set to choose types.
 
-**Reason:** A page without a script posts every control, so the controls for types that were not chosen are posted too and mean nothing, even one that names a type deleted since the page was drawn.
+**Reason:** A page without a script posts every control, so the types under a row that was not set to choose them are posted too and mean nothing, even one that names a type deleted since the page was drawn. A request that names both all data and content has two such lists, and choosing types on one row says nothing about the other.
 
-**Tests:** `compliance/approval-screens.test.ts › issues a token for all data and none of the type controls when types were not chosen`.
+**Tests:** `compliance/approval-screens.test.ts › issues a token for all data and none of the type controls when types were not chosen`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-beyond`
 
-If an approval posted from the consent screen, or from the device approval page for a device code the browser session confirmed on the check page, carries the `held` value the server sets for the access the app's standing consent holds when the approval commits, and names, for a type chosen in place of all data or content, a scope that no all-data or content scope the request names covers, or a type the page did not offer, then the server MUST answer `400`.
+If an approval posted from the consent screen, or from the device approval page for a device code the browser session confirmed on the check page, carries the `held` value the server sets for the access the app's standing consent holds when the approval commits, and names, among the types under a row that the post sets to choose types, a type the page did not offer under that row or a level above the highest the request names for that row's scope, then the server MUST answer `400`.
 
 **Reason:** A form can only narrow the request: the write of a type is not covered by a request for `*:read` or `content:read`, and a `system`, `marfa` or `app` type or a permission is not a type the person was offered. The post is refused whole, as `keys-and-oauth/approval-beyond-shown` refuses one.
 
-**Tests:** `compliance/approval-screens.test.ts › refuses a type the request does not reach, and grants nothing, on the consent screen`, `› refuses a type the request does not reach, and grants nothing, on the device approval page`, `› refuses a type that content read only does not reach, and grants nothing, on the consent screen`.
+**Tests:** `compliance/approval-screens.test.ts › refuses a type the request does not reach, and grants nothing, on the consent screen`, `› refuses a type the request does not reach, and grants nothing, on the device approval page`, `› refuses a type that content read only does not reach, and grants nothing, on the consent screen`, `› counts each list of types only under its own row, on both pages`.
 
 ### `keys-and-oauth/approval-types-beyond-nothing`
 
@@ -2422,9 +2440,9 @@ When a signed-in person's authorization request names a scope the instance publi
 
 ### `keys-and-oauth/beyond-registration-offered`
 
-When a signed-in person's authorization request names a scope the instance can grant, the client is not registered for and that is not an item or edge type scope under `app.`, the server MUST offer that scope on the consent screen and grant it when the person accepts it.
+When a signed-in person's authorization request names a scope the instance can grant and the client is not registered for, the server MUST offer that scope on the consent screen and grant it when the person accepts it.
 
-**Reason:** An app that signs in again for a type the owner made after it registered asks for something only this instance has, and the person's approval is what lets it in. Another app's own types, under `app.<vendor>.`, stay within the registration (`keys-and-oauth/app-vendor-registration`).
+**Reason:** An app that signs in again for a type the owner made after it registered, or for another app's data, asks for something its registration could not name, and the person's approval is what lets it in.
 
 **Tests:** `compliance/signed-in-apps.test.ts › is offered the type on the consent screen, and is registered for it only once the person approves it`.
 
@@ -2668,11 +2686,11 @@ If a tool call to an MCP endpoint the server serves carries an app's access toke
 
 ### `keys-and-oauth/mcp-challenge-app-vendor`
 
-If a tool call to an MCP endpoint the server serves registers a new type `app.<vendor>.<name>` for a token that lacks a scope to write it, where the token's app holds the vendor or no one holds it, then the server MUST name `app.<vendor>.*:write` in the challenge's `scope` where a type is registered under `app.<vendor>.`, and `app.*:write` where none is.
+If a tool call to an MCP endpoint the server serves registers a new type `app.<vendor>.<name>` for a token that lacks a scope to write it, where the token's app holds the vendor or no one holds it, then the server MUST name `app.<vendor>.*:write` in the challenge's `scope`.
 
-**Reason:** An app is asked for its own vendor's namespace where one can be granted, and never for every vendor's types when a narrower scope exists.
+**Reason:** An app is asked for its own vendor's namespace, which can be granted before anything is registered there, and never for every vendor's types.
 
-**Tests:** `compliance/oauth-tokens.test.ts › asks for the vendor's own namespace where a type sits under it, and for app.* where none does`.
+**Tests:** `compliance/oauth-tokens.test.ts › asks for the vendor's own namespace for a new type under it, whether or not one is registered there, and registers it once approved`.
 
 ### `keys-and-oauth/mcp-challenge-vendor-held`
 
@@ -3390,7 +3408,7 @@ The server MUST NOT write a device code it issued, as the code itself, to the da
 
 If a client asks `POST /oauth/device-authorization` for a scope the instance cannot grant, then the server MUST answer `400 invalid_scope`.
 
-**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance cannot grant`.
+**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance cannot grant`, `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor`.
 
 ### `keys-and-oauth/device-permission-scope-closed`
 
@@ -3410,9 +3428,9 @@ If a client whose `grant_types` name neither `refresh_token` nor `authorization_
 
 ### `keys-and-oauth/device-published-scope`
 
-When a client asks `POST /oauth/device-authorization` for a scope the instance can grant, the client is not registered for and that is not an item or edge type scope under `app.`, the server MUST issue the code.
+When a client asks `POST /oauth/device-authorization` for a scope the instance can grant and the client is not registered for, the server MUST issue the code.
 
-**Reason:** A client registered before the instance published a scope, or before the owner made a type, can still be approved for it.
+**Reason:** A client registered before the instance published a scope, before the owner made a type, or without naming another app's data can still be approved for it.
 
 **Tests:** `compliance/signed-in-apps.test.ts › is issued a code for a published scope it is not registered for, and its registration is as it was`, `compliance/signed-in-apps.test.ts › is issued a device code for the type, and is registered for it only once the person approves it`.
 
@@ -3516,11 +3534,27 @@ When a browser session that signed in more than fifteen minutes ago approves a d
 
 ### `keys-and-oauth/device-recent-needed`
 
-If a browser session that signed in more than fifteen minutes ago approves a device code with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer the refusal `authentication/recent-refusal` states, whatever the request's `Accept`, and leave the code pending.
+If a browser session that signed in more than fifteen minutes ago approves a device code with a scope that `keys-and-oauth/consent-older-reads` does not list and the app's standing consent does not cover, then the server MUST answer `403` with `X-Error-Code` `forbidden` and leave the code pending.
 
 **Reason:** As on the authorization screen, a browser left signed in cannot hand a device a write or a power over the instance.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a session that signed in more than fifteen minutes ago 403 for a permission, and a fresh session approves the same code`, `› refuses a session that signed in more than fifteen minutes ago 403 for a write, and a fresh session approves the same code`, `› refuses a browser that approves a device code for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`.
+
+### `keys-and-oauth/device-recent-json`
+
+If a request that `keys-and-oauth/device-recent-needed` refuses does not ask for HTML as `errors/html-page` reads `Accept`, then the server MUST answer the refusal `authentication/recent-refusal` states.
+
+**Reason:** As `keys-and-oauth/consent-recent-json`, for the device approval page.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › refuses a browser that approves a device code for a permission or a write on a screen left open past fifteen minutes 403, whatever it asks for, and leaves the code pending`.
+
+### `keys-and-oauth/device-recent-page`
+
+If a request that `keys-and-oauth/device-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link asks for the sign-in form with `prompt=login` and, after a sign-in, returns the browser to the check page of the same code.
+
+**Reason:** The check page comes first because a code is compared by the browser session that approves it.
+
+**Tests:** `compliance/recent-sign-in-consent.test.ts › offers a device approval posted without script from an old sign-in a Sign In link that returns to the same code, which the owner then approves`.
 
 ### `keys-and-oauth/device-recent-held`
 

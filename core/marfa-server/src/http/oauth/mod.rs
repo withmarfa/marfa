@@ -15,6 +15,7 @@ use axum::response::IntoResponse;
 use super::Routes;
 use super::answer::{Answer, Stopped, json_answer, names};
 use super::auth::origin::{self, Source};
+use super::auth::pages::{refused_with, wants_page};
 use super::caller::browser_owner;
 use super::cors;
 use super::doors::{Asks, Doors, get, patch, post};
@@ -23,9 +24,9 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::own_origins;
 use crate::app::oauth::Problem;
-use crate::app::oauth::offer::Post;
+use crate::app::oauth::offer::{self, Post};
 use crate::app::refusal::{Code, Refusal};
-use crate::http::pages::{self, Consent};
+use crate::http::pages::{self, Consent, Notice};
 
 /// A cross-site form is refused before the session is read.
 struct Browser(Option<Caller>);
@@ -73,6 +74,16 @@ fn drawn_again(view: &Consent, headers: &HeaderMap) -> Answer {
         .into_response())
 }
 
+/// A browser posting the approval form itself reads a page with the way to sign in again, in
+/// place of a refusal that needs a recent sign-in. A caller that takes JSON keeps the refusal.
+fn sign_in_to_allow(refusal: Refusal, headers: &HeaderMap, link: &str) -> Answer {
+    if !refusal.is_needing_recent_sign_in() || !wants_page(headers) {
+        return Err(refusal.into());
+    }
+    let page = pages::notice(&Notice::sign_in_to_allow(link))?;
+    Ok(refused_with(&refusal, page))
+}
+
 struct Fields(Vec<(String, String)>);
 
 impl Fields {
@@ -95,7 +106,13 @@ impl Fields {
         Post {
             held: self.get("held").unwrap_or_default().to_string(),
             scopes: self.all("scopes"),
-            types: self.all("types"),
+            types: self
+                .0
+                .iter()
+                .filter_map(|(key, value)| {
+                    offer::types_parent(key).map(|parent| (parent.to_string(), value.clone()))
+                })
+                .collect(),
             admin: self.get("admin").map(str::to_string),
             powers: self.all("powers"),
         }

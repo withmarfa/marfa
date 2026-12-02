@@ -3,21 +3,40 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rusqlite::Transaction;
 use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::metadata_document::is_url;
 use super::redirect::{shown_destination, web_origins};
-use super::scope::Registries;
 use super::scope::{
     OFFLINE_ACCESS, Scope, ScopeSet, Verb, chosen_within, covers, needs_recent_sign_in,
     with_named_reads,
 };
+use super::scope::{Registries, Unregistered};
 use super::store::Client;
 use crate::app::access::{Level, Permission};
 use crate::app::catalog::Catalog;
+use crate::app::refusal::Result;
+use crate::app::{edges, items};
 
-pub const CHOOSE_TYPES: &str = "choose-types";
+const CHOOSE_TYPES: &str = "choose-types:";
+const TYPES_FIELD: &str = "types:";
+
+/// The value that sets the row for `parent` to choosing types.
+pub fn choose_types(parent: &str) -> String {
+    format!("{CHOOSE_TYPES}{parent}")
+}
+
+/// The field the types under the row for `parent` post as.
+pub fn types_field(parent: &str) -> String {
+    format!("{TYPES_FIELD}{parent}")
+}
+
+/// The parent row a field of type choices belongs to.
+pub fn types_parent(field: &str) -> Option<&str> {
+    field.strip_prefix(TYPES_FIELD)
+}
 
 /// The powers that only read: neither changes the instance or decides who gets in.
 const READ_ONLY: [Permission; 2] = [Permission::InstanceRead, Permission::AuditRead];
@@ -45,7 +64,7 @@ pub struct Choice {
     pub value: String,
 }
 
-/// A `LevelRow::types` row posts as `types`; the rest post as `scopes`.
+/// A `LevelRow::types` row posts as [`types_field`] of its parent; the rest post as `scopes`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LevelRow {
     pub reach: Reach,
@@ -57,11 +76,13 @@ pub struct LevelRow {
     /// It reaches what is registered later, which a page must say.
     pub open_ended: bool,
     /// On the all-data and content rows: types offered in its place by a choice whose value is
-    /// [`CHOOSE_TYPES`].
+    /// [`choose_types`] of the row's pattern.
     pub types: Vec<LevelRow>,
     pub label: Option<String>,
     pub description: Option<String>,
     pub covers: Vec<String>,
+    /// A vendor's wildcard with no registered type, and no item or edge of a type, under it.
+    pub nothing_there: bool,
     /// Its choices read Allow and Don't Allow rather than levels.
     pub yes_or_no: bool,
 }
@@ -313,6 +334,7 @@ fn row_for(ask: &Ask, held: &ScopeSet) -> Option<LevelRow> {
         label: None,
         description: None,
         covers: Vec::new(),
+        nothing_there: false,
         yes_or_no: ask.reach == Reach::Profile && top == Level::Read,
     })
 }
@@ -441,19 +463,26 @@ fn registry_label(
 }
 
 impl Offer {
-    pub fn named(mut self, catalog: &Catalog) -> Offer {
+    pub fn named(mut self, tx: &Transaction<'_>, catalog: &Catalog) -> Result<Offer> {
         let registries = Registries::of(catalog);
         let choosable = registries.choosable_types();
         let label_of = |id: &str| registry_label(catalog, Reach::Type, id).0;
         fn fill(
             row: &mut LevelRow,
+            tx: &Transaction<'_>,
             catalog: &Catalog,
+            registries: &Registries,
             choosable: &[&str],
             label_of: &dyn Fn(&str) -> Option<String>,
-        ) {
+        ) -> Result<()> {
             let (label, description) = registry_label(catalog, row.reach, &row.pattern);
             row.label = label;
             row.description = description;
+            row.nothing_there = match registries.unregistered_vendor(&row.pattern) {
+                None => false,
+                Some(Unregistered::Types(vendor)) => !items::holds_type_under_vendor(tx, vendor)?,
+                Some(Unregistered::Edges(vendor)) => !edges::holds_type_under_vendor(tx, vendor)?,
+            };
             if row.reach == Reach::Type
                 && row.pattern != "*"
                 && let Some(root) = row.pattern.strip_suffix(".*")
@@ -466,7 +495,7 @@ impl Offer {
                     .collect();
             }
             for one in &mut row.types {
-                fill(one, catalog, choosable, label_of);
+                fill(one, tx, catalog, registries, choosable, label_of)?;
             }
             // Shipped types first, then the rest, each by name.
             row.types.sort_by_cached_key(|one| {
@@ -476,14 +505,15 @@ impl Offer {
                     one.pattern.clone(),
                 )
             });
+            Ok(())
         }
         for row in self.data.iter_mut().chain(self.profile.iter_mut()) {
-            fill(row, catalog, &choosable, &label_of);
+            fill(row, tx, catalog, &registries, &choosable, &label_of)?;
         }
         for one in &mut self.held {
             one.label = registry_label(catalog, one.reach, &one.pattern).0;
         }
-        self
+        Ok(self)
     }
 }
 
@@ -543,7 +573,8 @@ pub struct Post {
     /// The [`fingerprint`] the page was built on.
     pub held: String,
     pub scopes: Vec<String>,
-    pub types: Vec<String>,
+    /// Each chosen type with the pattern of the parent row it was chosen under.
+    pub types: Vec<(String, String)>,
     pub admin: Option<String>,
     pub powers: Vec<String>,
 }
@@ -561,7 +592,8 @@ pub enum Decision {
 fn distinct(values: &[String]) -> Vec<&str> {
     let mut seen: Vec<&str> = Vec::new();
     for value in values {
-        if !value.is_empty() && value != CHOOSE_TYPES && !seen.contains(&value.as_str()) {
+        if !value.is_empty() && !value.starts_with(CHOOSE_TYPES) && !seen.contains(&value.as_str())
+        {
             seen.push(value);
         }
     }
@@ -581,13 +613,59 @@ fn admin_chosen(post: &Post, named: &ScopeSet) -> Option<Vec<Permission>> {
     powers_at(level, &asked, &post.powers)
 }
 
+struct Chosen<'a> {
+    literal: &'a str,
+    /// The request named read at the parent row, so a chosen write carries its read.
+    reads: bool,
+}
+
+/// The types that count: those under a parent row set to choose types. `None` for a post that
+/// chooses at a row the page does not offer, or a type that row does not offer.
+fn types_chosen<'a>(request: &Request<'_>, post: &'a Post) -> Option<Vec<Chosen<'a>>> {
+    let asked = asks(request.named);
+    let mut chosen: Vec<Chosen<'a>> = Vec::new();
+    for parent in post
+        .scopes
+        .iter()
+        .filter_map(|value| value.strip_prefix(CHOOSE_TYPES))
+    {
+        let ask = asked.iter().find(|ask| {
+            ask.pattern == parent && is_wide(ask) && row_for(ask, request.held).is_some()
+        })?;
+        let named: ScopeSet = [&ask.read, &ask.write]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let offered: Vec<String> = type_rows(ask, request)
+            .into_iter()
+            .map(|row| row.pattern)
+            .collect();
+        let offered: Vec<&str> = offered.iter().map(String::as_str).collect();
+        for (_, literal) in post
+            .types
+            .iter()
+            .filter(|(under, literal)| under == parent && !literal.is_empty())
+        {
+            let one: ScopeSet = [literal.as_str()].into_iter().collect();
+            if !chosen_within(&named, &one, &offered) {
+                return None;
+            }
+            chosen.push(Chosen {
+                literal,
+                reads: ask.read.is_some(),
+            });
+        }
+    }
+    Some(chosen)
+}
+
 /// Standing consent supplies the scopes the app already holds.
 pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
     let (named, held) = (request.named, request.held);
     if post.held != fingerprint(held) {
         return Decision::Changed;
     }
-    let choosing = post.scopes.iter().any(|value| value == CHOOSE_TYPES);
     let mut picked = distinct(&post.scopes);
     if picked.iter().any(|literal| {
         !named.contains(literal) || matches!(Scope::parse(literal), Some(Scope::Permission(_)))
@@ -602,10 +680,8 @@ pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
             picked.push(power.word());
         }
     }
-    let chosen_types: Vec<&str> = if choosing {
-        distinct(&post.types)
-    } else {
-        Vec::new()
+    let Some(chosen) = types_chosen(request, post) else {
+        return Decision::Beyond;
     };
     let wide: ScopeSet = named
         .literals()
@@ -615,14 +691,10 @@ pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
         .collect();
     let offered = offered_types(request);
     let offered: Vec<&str> = offered.iter().map(String::as_str).collect();
-    let type_set: ScopeSet = chosen_types.iter().copied().collect();
-    if choosing && (wide.is_empty() || !chosen_within(named, &type_set, &offered)) {
-        return Decision::Beyond;
-    }
 
     let mut scopes: ScopeSet = picked.iter().copied().collect();
-    for literal in &chosen_types {
-        scopes.insert(literal);
+    for one in &chosen {
+        scopes.insert(one.literal);
     }
     for literal in named.literals() {
         if literal != OFFLINE_ACCESS && covers(held, literal) {
@@ -630,14 +702,11 @@ pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
         }
     }
     let mut scopes = with_named_reads(&scopes, named);
-    for literal in &chosen_types {
-        if let Some(pattern) = literal.strip_suffix(":write") {
-            let read = format!("{pattern}:read");
-            if wide.literals().iter().any(|one| {
-                one.ends_with(":read") && covers(&[one.as_str()].into_iter().collect(), &read)
-            }) {
-                scopes.insert(&read);
-            }
+    for one in &chosen {
+        if let Some(pattern) = one.literal.strip_suffix(":write")
+            && one.reads
+        {
+            scopes.insert(&format!("{pattern}:read"));
         }
     }
     for literal in held.literals() {
@@ -660,7 +729,8 @@ pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
         .any(|literal| !carried(literal, held));
     let chose_something = picked
         .iter()
-        .chain(&chosen_types)
+        .copied()
+        .chain(chosen.iter().map(|one| one.literal))
         .any(|literal| !carried(literal, held));
     if if offers_choice {
         chose_something
@@ -700,7 +770,7 @@ fn in_request_order(scopes: &ScopeSet, named: &ScopeSet, offered: &[&str]) -> Sc
 mod tests {
     use super::super::client::{GrantType, Registration, ResponseType};
     use super::super::redirect::AppKind;
-    use super::super::scope::{Narrowed, Registries, combined, first_uncovered, narrow};
+    use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
     use super::*;
 
     const CHOOSABLE: [&str; 3] = ["core.bookmark", "core.note", "user.recipe"];
@@ -757,11 +827,20 @@ mod tests {
         }
     }
 
-    fn with_types(scopes: &[&str], types: &[&str]) -> Post {
+    /// Types posted in the list under the row for `parent`, whatever that row is set to.
+    fn with_types(parent: &str, scopes: &[&str], types: &[&str]) -> Post {
         Post {
-            types: types.iter().map(|value| (*value).to_string()).collect(),
+            types: types
+                .iter()
+                .map(|value| (parent.to_string(), (*value).to_string()))
+                .collect(),
             ..post(scopes)
         }
+    }
+
+    /// A post with the row for `parent` set to choose types.
+    fn choosing(parent: &str, types: &[&str]) -> Post {
+        with_types(parent, &[&choose_types(parent)], types)
     }
 
     /// A post from a page built on what is held now.
@@ -799,8 +878,11 @@ mod tests {
             types: offered
                 .data
                 .iter()
-                .flat_map(|row| &row.types)
-                .map(|row| row.selected.clone())
+                .flat_map(|row| {
+                    row.types
+                        .iter()
+                        .map(|one| (row.pattern.clone(), one.selected.clone()))
+                })
                 .collect(),
             admin: offered
                 .admin
@@ -1456,7 +1538,7 @@ mod tests {
             decide(
                 "*:read *:write",
                 "",
-                &with_types(&[CHOOSE_TYPES], &["core.note:write", "core.bookmark:read"])
+                &choosing("*", &["core.note:write", "core.bookmark:read"])
             ),
             approved("core.bookmark:read core.note:read core.note:write")
         );
@@ -1470,26 +1552,22 @@ mod tests {
                 named,
                 "",
                 &with_types(
-                    &[CHOOSE_TYPES, "", "offline_access"],
+                    "content",
+                    &[&choose_types("content"), "", "offline_access"],
                     &["core.note:read", "user.recipe:read", ""]
                 )
             ),
             approved("offline_access core.note:read user.recipe:read")
         );
         assert_eq!(
-            decide(
-                named,
-                "",
-                &with_types(&[CHOOSE_TYPES], &["core.note:write"])
-            ),
+            decide(named, "", &choosing("content", &["core.note:write"])),
             approved("core.note:read core.note:write")
         );
     }
 
     #[test]
     fn a_type_beyond_the_content_level_or_the_page_grants_nothing() {
-        let choose =
-            |types: &[&str]| decide("content:read", "", &with_types(&[CHOOSE_TYPES], types));
+        let choose = |types: &[&str]| decide("content:read", "", &choosing("content", types));
         assert_eq!(choose(&["core.note:read"]), approved("core.note:read"));
         assert_eq!(choose(&["core.note:write"]), Decision::Beyond);
         assert_eq!(choose(&["system.key:read"]), Decision::Beyond);
@@ -1502,31 +1580,77 @@ mod tests {
             decide(
                 "*:read",
                 "",
-                &with_types(&["*:read"], &["core.deleted:read"])
+                &with_types("*", &["*:read"], &["core.deleted:read"])
             ),
             approved("*:read")
         );
     }
 
     #[test]
+    fn a_list_counts_only_under_its_own_row_set_to_choose_types() {
+        let named = "*:read *:write content:read";
+        let mut posted = choosing("*", &["core.note:write"]);
+        posted.scopes.push(String::new());
+        posted.types.extend([
+            ("content".to_string(), "core.bookmark:read".to_string()),
+            ("content".to_string(), "core.deleted:read".to_string()),
+        ]);
+        assert_eq!(
+            decide(named, "", &posted),
+            approved("core.note:read core.note:write")
+        );
+        // The same list counts once its own row is set to choose types.
+        let mut both = choosing("*", &["core.note:write"]);
+        both.scopes.push(choose_types("content"));
+        both.types
+            .push(("content".to_string(), "core.bookmark:read".to_string()));
+        assert_eq!(
+            decide(named, "", &both),
+            approved("core.bookmark:read core.note:read core.note:write")
+        );
+    }
+
+    #[test]
+    fn a_row_offers_its_types_only_at_the_levels_asked_of_it() {
+        let named = "*:read *:write content:read";
+        assert_eq!(
+            decide(named, "", &choosing("content", &["core.note:write"])),
+            Decision::Beyond
+        );
+        // Content asked at write alone adds no read the request named only for all data.
+        assert_eq!(
+            decide(
+                "*:read content:write",
+                "",
+                &choosing("content", &["core.note:write"])
+            ),
+            approved("core.note:write")
+        );
+    }
+
+    #[test]
     fn choosing_types_with_none_on_denies() {
         assert_eq!(
-            decide("*:read", "", &with_types(&[CHOOSE_TYPES], &["", ""])),
+            decide("*:read", "", &choosing("*", &["", ""])),
             Decision::Denied
         );
     }
 
     #[test]
     fn a_type_beyond_the_levels_or_the_page_grants_nothing() {
-        let choose = |types: &[&str]| decide("*:read", "", &with_types(&[CHOOSE_TYPES], types));
+        let choose = |types: &[&str]| decide("*:read", "", &choosing("*", types));
         assert_eq!(choose(&["core.note:write"]), Decision::Beyond);
         assert_eq!(choose(&["core.deleted:read"]), Decision::Beyond);
         assert_eq!(choose(&["core.*:read"]), Decision::Beyond);
         assert_eq!(
+            decide("*:read", "", &choosing("content", &["core.note:read"])),
+            Decision::Beyond
+        );
+        assert_eq!(
             decide(
                 "core.note:read",
                 "",
-                &with_types(&[CHOOSE_TYPES], &["core.note:read"])
+                &choosing("core.note", &["core.note:read"])
             ),
             Decision::Beyond
         );
@@ -1534,7 +1658,7 @@ mod tests {
             decide(
                 "*:read",
                 "core.note:read",
-                &with_types(&[CHOOSE_TYPES], &["core.note:read"])
+                &choosing("*", &["core.note:read"])
             ),
             Decision::Beyond
         );
@@ -1543,7 +1667,7 @@ mod tests {
     #[test]
     fn a_system_type_a_request_narrowed_away_does_not_pass_as_a_choice() {
         let registries = Registries::new(CHOOSABLE.into_iter().chain(["system.key"]), []);
-        let Narrowed { kept, .. } = narrow(&set("*:read system.*:read"), &registries.allowed());
+        let Narrowed { kept, .. } = registries.narrow(&set("*:read system.*:read"));
         assert!(!kept.contains("system.*:read"));
         let choosable = registries.choosable_types();
         let request = Request {
@@ -1553,7 +1677,7 @@ mod tests {
         };
         for value in ["system.*:read", "system.key:read"] {
             assert_eq!(
-                read_decision(&request, &with_types(&[CHOOSE_TYPES], &[value])),
+                read_decision(&request, &choosing("*", &[value])),
                 Decision::Beyond,
                 "{value}"
             );
@@ -1564,11 +1688,7 @@ mod tests {
     fn what_is_held_under_all_data_stays_whether_all_data_or_types_are_taken() {
         let held = "core.note:read";
         assert_eq!(
-            decide(
-                "*:read",
-                held,
-                &with_types(&[CHOOSE_TYPES], &["core.bookmark:read"])
-            ),
+            decide("*:read", held, &choosing("*", &["core.bookmark:read"])),
             approved("core.note:read core.bookmark:read")
         );
         assert_eq!(
@@ -1587,7 +1707,7 @@ mod tests {
             decide(
                 "content:read",
                 "core.note:read",
-                &with_types(&[CHOOSE_TYPES], &["core.bookmark:read"])
+                &choosing("content", &["core.bookmark:read"])
             ),
             approved("core.note:read core.bookmark:read")
         );
@@ -1620,7 +1740,7 @@ mod tests {
     #[test]
     fn the_narrowed_request_decides_what_a_page_can_show_of_a_dropped_scope() {
         let registries = Registries::new(CHOOSABLE, []);
-        let kept = narrow(&set("core.note:read notes"), &registries.allowed()).kept;
+        let kept = registries.narrow(&set("core.note:read notes")).kept;
         let shown = format!(
             "{:?}",
             build(

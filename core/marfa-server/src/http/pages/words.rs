@@ -265,6 +265,8 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
     }
 }
 
+pub const NOTHING_THERE: &str = "Nothing is kept there yet";
+
 pub fn reach_line(covers: &[String]) -> String {
     if covers.is_empty() {
         "Covers what exists today, and anything added later".to_string()
@@ -300,6 +302,16 @@ pub fn description(row: &LevelRow) -> Option<String> {
         .iter()
         .any(|choice| choice.level == Level::Write);
     let verb = if writes { "Read and change" } else { "Read" };
+    if row.nothing_there {
+        let space = row
+            .pattern
+            .trim_start_matches("edge.")
+            .trim_end_matches(".*");
+        return Some(match row.reach {
+            Reach::Edge => format!("{verb} the links later kept under {space}, whoever keeps them"),
+            _ => format!("{verb} what is later kept under {space}, whoever keeps it"),
+        });
+    }
     match (row.reach, row.pattern.as_str()) {
         (Reach::Type, "app.*") => {
             return Some(format!("{verb} what other apps keep for themselves"));

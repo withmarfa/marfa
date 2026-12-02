@@ -1,7 +1,7 @@
 pub mod cookies;
 pub(super) mod origin;
 mod owner;
-mod pages;
+pub(super) mod pages;
 pub mod passkeys;
 mod setup;
 mod sign_in;

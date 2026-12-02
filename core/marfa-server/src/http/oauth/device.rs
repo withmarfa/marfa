@@ -4,7 +4,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 
-use super::{Browser, Fields, drawn_again, problem_answer};
+use super::{Browser, Fields, drawn_again, problem_answer, sign_in_to_allow};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::Visit;
@@ -100,9 +100,12 @@ fn to_sign_in(app: &App, typed: Option<&str>) -> Answer {
 }
 
 /// The sign-in page shows its form to a browser already signed in only under `prompt=login`.
+fn sign_in_again(app: &App, typed: &str) -> String {
+    format!("{}&prompt=login", sign_in_then(app, &check_page(typed)))
+}
+
 fn to_sign_in_again(app: &App, typed: &str) -> Answer {
-    let page = sign_in_then(app, &check_page(typed));
-    redirect(StatusCode::FOUND, &format!("{page}&prompt=login"))
+    redirect(StatusCode::FOUND, &sign_in_again(app, typed))
 }
 
 fn signed_in(owner: Option<Caller>) -> Option<Caller> {
@@ -228,7 +231,12 @@ pub async fn answer(
         _ => return Err(Refusal::validation("Provide `decision` as approve or deny.").into()),
     };
     let post = fields.post();
-    let answered = device::answer(&app, &owner, typed, approve, post.clone()).await?;
+    let answered = match device::answer(&app, &owner, typed, approve, post.clone()).await {
+        Ok(answered) => answered,
+        Err(refusal) => {
+            return sign_in_to_allow(refusal, &headers, &sign_in_again(&app, typed));
+        }
+    };
     match answered {
         Answered::Approved => Ok(pages::notice(&Notice::device_approved())?.into_response()),
         Answered::Denied => Ok(pages::notice(&Notice::device_denied())?.into_response()),

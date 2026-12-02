@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 use super::Problem;
 use super::client::Registration;
 use super::metadata_document::{self, Failure, Fetcher};
-use super::scope::{OFFLINE_ACCESS, Registries, Scope, ScopeSet, covers, narrow};
+use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, covers};
 use super::store::{self, Client};
 use crate::app::App;
 use crate::app::audit::{self, Entry};
@@ -230,7 +230,7 @@ impl Judged {
 }
 
 pub fn judge(registration: &Registration, asked: &ScopeSet, registries: &Registries) -> Judged {
-    let narrowed = narrow(asked, &registries.allowed());
+    let narrowed = registries.narrow(asked);
     let published = registries.published();
     let mut judged = Judged {
         unknown: narrowed.dropped,
@@ -245,21 +245,14 @@ pub fn judge(registration: &Registration, asked: &ScopeSet, registries: &Registr
             }
         } else if covers(&registration.scope, literal) {
             judged.kept.insert(literal);
-        } else if published.contains(literal) {
-            judged.kept.insert(literal);
-            judged.widened.insert(literal);
-        } else if approvable_beyond(literal) {
-            judged.kept.insert(literal);
         } else {
-            judged.outside.push(literal.clone());
+            judged.kept.insert(literal);
+            if published.contains(literal) {
+                judged.widened.insert(literal);
+            }
         }
     }
     judged
-}
-
-/// An unpublished scope a person may approve beyond a client's registration.
-fn approvable_beyond(literal: &str) -> bool {
-    Scope::parse(literal).is_some_and(|scope| !scope.under_app())
 }
 
 /// So a type registered a moment ago counts.
@@ -301,25 +294,15 @@ pub(super) fn catch_up(
     )
 }
 
-pub(super) fn ceiling_lacks(
-    client: &Client,
-    approved: &ScopeSet,
-    registries: &Registries,
-) -> Result<ScopeSet> {
-    let published = registries.published();
-    let mut lacking = ScopeSet::default();
-    for literal in approved.literals() {
-        if literal == OFFLINE_ACCESS || covers(&client.registration.scope, literal) {
-            continue;
-        }
-        if !published.contains(literal) && !approvable_beyond(literal) {
-            return Err(Refusal::validation(format!(
-                "This app cannot be approved for {literal}."
-            )));
-        }
-        lacking.insert(literal);
-    }
-    Ok(lacking)
+pub(super) fn ceiling_lacks(client: &Client, approved: &ScopeSet) -> ScopeSet {
+    approved
+        .literals()
+        .iter()
+        .map(String::as_str)
+        .filter(|literal| {
+            *literal != OFFLINE_ACCESS && !covers(&client.registration.scope, literal)
+        })
+        .collect()
 }
 
 /// Whether the `cors_origins` setting or a standing consent names `origin`.
@@ -387,11 +370,11 @@ mod tests {
             &registries,
         );
         assert_eq!(judged.unknown, ["notes"]);
-        assert_eq!(judged.outside, ["app.other.*:write"]);
+        assert!(judged.outside.is_empty());
         assert_eq!(judged.widened, ScopeSet::parse("core.*:read"));
         assert_eq!(
             judged.kept,
-            ScopeSet::parse("user.recipe:read core.*:read user.recipe:write")
+            ScopeSet::parse("user.recipe:read core.*:read user.recipe:write app.other.*:write")
         );
     }
 
@@ -414,20 +397,18 @@ mod tests {
     }
 
     #[test]
-    fn a_ceiling_lacks_what_it_does_not_cover_and_holds_another_apps_data() {
-        let registries = Registries::new(["core.note", "user.recipe", "app.other.widget"], []);
+    fn a_ceiling_lacks_what_it_does_not_cover() {
         let client = Client {
             id: "c".to_string(),
             registration: registration("*:read", vec![GrantType::AuthorizationCode]),
             created_at: Stamp::from_ms(0).unwrap(),
         };
-        let lacks = |scope: &str| ceiling_lacks(&client, &ScopeSet::parse(scope), &registries);
-        assert!(lacks("user.recipe:read offline_access").unwrap().is_empty());
+        let lacks = |scope: &str| ceiling_lacks(&client, &ScopeSet::parse(scope));
+        assert!(lacks("user.recipe:read offline_access").is_empty());
         assert_eq!(
-            lacks("core.*:write user.recipe:write").unwrap(),
-            ScopeSet::parse("core.*:write user.recipe:write")
+            lacks("core.*:write user.recipe:write app.other.*:read"),
+            ScopeSet::parse("core.*:write user.recipe:write app.other.*:read")
         );
-        assert!(lacks("app.other.*:write").is_err());
     }
 
     const OWN: &str = "https://own.example";

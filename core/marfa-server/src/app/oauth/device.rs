@@ -9,7 +9,7 @@ use super::clients::{self, Asking, ceiling_lacks, destinations_digest, judge};
 use super::grant::{self, DEVICE_SOURCE, GRANT_CREATED, GRANT_WRITE};
 use super::offer::{self, Decision, Offer, Post, Request};
 use super::reprompt;
-use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, narrow, needs_recent_sign_in};
+use super::scope::{OFFLINE_ACCESS, Registries, ScopeSet, needs_recent_sign_in};
 use super::store::{self, DeviceCode, DeviceStatus};
 use super::token::{Form, credential_refused, repeat_refused};
 use super::tokens::{new_device_code, new_user_code, normalize_user_code};
@@ -306,7 +306,7 @@ pub async fn screen(
             store::note_offered(tx, &client.id, now)?;
             let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
             let registries = Registries::of(&catalog);
-            let named = narrow(&code.scopes, &registries.allowed()).kept;
+            let named = registries.narrow(&code.scopes).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
             let request = Request {
@@ -315,7 +315,7 @@ pub async fn screen(
                 choosable: &choosable,
             };
             Ok(Ok(Box::new(
-                offer::build(&client, &request).named(&catalog),
+                offer::build(&client, &request).named(tx, &catalog)?,
             )))
         })
         .await
@@ -381,7 +381,7 @@ pub async fn answer(
             .ok_or_else(|| Refusal::new(RefusalCode::InvalidClient, "This app is gone."))?;
         let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
         let registries = Registries::of(&catalog);
-        let named = narrow(&code.scopes, &registries.allowed()).kept;
+        let named = registries.narrow(&code.scopes).kept;
         let held = store::held_scopes(tx, &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
         let request = Request {
@@ -399,7 +399,7 @@ pub async fn answer(
             }
             Decision::Changed => {
                 store::note_offered(tx, &client.id, now)?;
-                let offer = offer::build(&client, &request).named(&catalog);
+                let offer = offer::build(&client, &request).named(tx, &catalog)?;
                 return Ok(Answer::Changed(Box::new(offer)));
             }
         };
@@ -409,7 +409,7 @@ pub async fn answer(
         if needs_recent_sign_in(&approved, &held) {
             unit.caller.require_recent(&unit.at)?;
         }
-        let lacking = ceiling_lacks(&client, &approved, &registries)?;
+        let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "device")?;
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, DEVICE_SOURCE)?;
         store::decide_device_code(

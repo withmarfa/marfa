@@ -1,11 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   asDrawn,
+  chooseTypes,
   defaultSubmission,
   heldOn,
   offeredValues,
   readControls,
   readRows,
+  typesField,
+  typesUnder,
   visibleText,
 } from "../../utils/approval-form.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
@@ -141,7 +145,7 @@ async function decideDevice(
   screen: DeviceScreen,
   decision: "approve" | "deny",
   scopes: readonly string[],
-  types: readonly string[] = [],
+  types: readonly [string, string][] = [],
 ): Promise<Response> {
   return fetch(`${server.apiUrl}/auth/device/consent`, {
     method: "POST",
@@ -156,7 +160,7 @@ async function decideDevice(
       ["decision", decision],
       ["held", heldOn(screen.html)],
       ...scopes.map((s): [string, string] => ["scopes", s]),
-      ...types.map((t): [string, string] => ["types", t]),
+      ...types,
     ]),
   });
 }
@@ -1813,7 +1817,13 @@ describe("what an approval posted to the approval pages grants", () => {
 });
 
 const ALL = "*:read *:write";
-const CHOOSE = "choose-types";
+const CHOOSE = chooseTypes("*");
+const CHOOSE_CONTENT = chooseTypes("content");
+const ALL_TYPES = typesField("*");
+const CONTENT_TYPES = typesField("content");
+const under = (values: readonly string[]) => typesUnder("*", values);
+const underContent = (values: readonly string[]) =>
+  typesUnder("content", values);
 const sorted = (scope: string | undefined) =>
   (scope ?? "")
     .split(" ")
@@ -1825,7 +1835,7 @@ async function browserToken(
   app: App,
   asked: string,
   scopes: readonly string[],
-  types: readonly string[],
+  types: readonly [string, string][],
 ) {
   const proof = pkce();
   const landed = await sentTo(
@@ -1879,7 +1889,7 @@ describe("what the approval pages offer an app that asks for all data, and what 
         ["", "No Access"],
         [CHOOSE, "Each Type…"],
       ]);
-      const types = readControls(html).filter((c) => c.name === "types");
+      const types = readControls(html).filter((c) => c.name === ALL_TYPES);
       const ids = types.map((c) =>
         c.options.at(0)?.value.replace(/:write$/, ""),
       );
@@ -1902,9 +1912,12 @@ describe("what the approval pages offer an app that asks for all data, and what 
 
   it("offers no choice of types for a request that does not name all data", async () => {
     for (const [page, html] of await bothPages("core.*:read core.note:read")) {
-      expect(offeredValues(html, "scopes"), page).not.toContain(CHOOSE);
       expect(
-        readControls(html).filter((c) => c.name === "types"),
+        offeredValues(html, "scopes").filter((v) => v.startsWith("choose-")),
+        page,
+      ).toEqual([]);
+      expect(
+        readControls(html).filter((c) => c.name.startsWith("types")),
         page,
       ).toEqual([]);
     }
@@ -1912,7 +1925,9 @@ describe("what the approval pages offer an app that asks for all data, and what 
 
   it("offers a type no higher than the level asked for all data", async () => {
     for (const [page, html] of await bothPages("*:read")) {
-      for (const c of readControls(html).filter((c) => c.name === "types"))
+      const types = readControls(html).filter((c) => c.name === ALL_TYPES);
+      expect(types.length, page).toBeGreaterThanOrEqual(20);
+      for (const c of types)
         expect(
           c.options.map((o) => o.label),
           page,
@@ -1927,7 +1942,7 @@ describe("what the approval pages offer an app that asks for all data, and what 
       screen,
       "approve",
       [CHOOSE],
-      ["core.event:read", "core.task:write"],
+      under(["core.event:read", "core.task:write"]),
     );
     expect(approved.status).toBe(200);
     const issued = await poll(app, screen);
@@ -1945,7 +1960,7 @@ describe("what the approval pages offer an app that asks for all data, and what 
       app,
       ALL,
       ["*:read"],
-      ["core.note:write", "core.task:read"],
+      under(["core.note:write", "core.task:read"]),
     );
     const issued = await redeem(app, sent, proof);
     expect(sorted(issued.body.scope)).toEqual(["*:read"]);
@@ -1954,7 +1969,7 @@ describe("what the approval pages offer an app that asks for all data, and what 
       await register(ALL),
       ALL,
       ["*:read"],
-      ["core.unheard:read", "core.note:write"],
+      under(["core.unheard:read", "core.note:write"]),
     );
     expect(stale.sent?.searchParams.get("code")).toBeTruthy();
     const screen = await deviceScreen(await register(ALL), ALL);
@@ -1964,10 +1979,160 @@ describe("what the approval pages offer an app that asks for all data, and what 
           screen,
           "approve",
           ["*:write"],
-          ["core.note:read", "core.unheard:read"],
+          under(["core.note:read", "core.unheard:read"]),
         )
       ).status,
     ).toBe(200);
+  });
+});
+
+describe("what the approval pages grant and draw again from two lists of types", () => {
+  // A server of its own: a device approval spends a lookup of the owner's
+  // allowance, which this group would share with the one above.
+  const booted = bootFor("approval-types-two-lists");
+  beforeAll(booted.up, 2 * FRESH_SERVER_TIMEOUT_MS);
+  afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  const BOTH = "*:read *:write content:read";
+
+  /** The page's own form as drawn, with what `set` names replaced, as a browser without its script posts it. */
+  const posted = (
+    html: string,
+    set: Record<string, string[]>,
+  ): [string, string][] => {
+    const drawn = asDrawn(html).filter(([name, value]) => {
+      if (name === "scopes") return !/^(\*|content):/.test(value);
+      return set[name] === undefined;
+    });
+    return [
+      ...drawn,
+      ...Object.entries(set).flatMap(([name, values]) =>
+        values.map((value): [string, string] => [name, value]),
+      ),
+    ];
+  };
+
+  it("counts each list of types only under its own row, on both pages", async () => {
+    const approve = async (
+      set: Record<string, string[]>,
+    ): Promise<{ browser: string[]; device: string[] }> => {
+      const app = await register(BOTH);
+      const proof = pkce();
+      const landed = await sentTo(
+        server,
+        await authorize(
+          server,
+          authorizeQuery(app.clientId, BOTH, proof),
+          cookie,
+        ),
+      );
+      const page = await (await fetch(landed!, { headers: { cookie } })).text();
+      // The witness: both lists are on the page, each posting what it offers
+      // unless the person changes it.
+      expect(defaultSubmission(page, ALL_TYPES).length).toBeGreaterThan(20);
+      expect(defaultSubmission(page, CONTENT_TYPES).length).toBeGreaterThan(20);
+      const sent = await sentTo(
+        server,
+        await approveWith(landed!, posted(page, set)),
+      );
+      const issued = await redeem(app, sent, proof);
+
+      const other = await register(BOTH);
+      const screen = await deviceScreen(other, BOTH);
+      const answered = await approveDeviceWith(
+        screen,
+        posted(screen.html, set),
+      );
+      expect(answered.status).toBe(200);
+      return {
+        browser: sorted(issued.body.scope),
+        device: sorted((await poll(other, screen)).body.scope),
+      };
+    };
+    const only = (scopes: string[]) => ({ browser: scopes, device: scopes });
+    // All data by type, content off: the content list posts every type and
+    // none of them is granted.
+    expect(
+      await approve({
+        scopes: [CHOOSE, ""],
+        [ALL_TYPES]: ["core.note:write", ""],
+      }),
+    ).toEqual(only(["core.note:read", "core.note:write"]));
+    // The other way round: the all-data list posts every type to write.
+    expect(
+      await approve({
+        scopes: ["", CHOOSE_CONTENT],
+        [CONTENT_TYPES]: ["core.task:read", ""],
+      }),
+    ).toEqual(only(["core.task:read"]));
+    // Both rows by type, each with its own list.
+    expect(
+      await approve({
+        scopes: [CHOOSE, CHOOSE_CONTENT],
+        [ALL_TYPES]: ["core.note:write"],
+        [CONTENT_TYPES]: ["core.task:read"],
+      }),
+    ).toEqual(only(["core.note:read", "core.note:write", "core.task:read"]));
+    // A list under a row at a level of its own is not read, whatever it names.
+    expect(
+      await approve({
+        scopes: ["*:read", ""],
+        [ALL_TYPES]: ["core.unheard:read"],
+        [CONTENT_TYPES]: ["core.note:write", "system.connection:read"],
+      }),
+    ).toEqual(only(["*:read"]));
+    // A row's list reaches no level its own row was not asked at, though the
+    // other row was.
+    const app = await register(BOTH);
+    const screen = await deviceScreen(app, BOTH);
+    const refused = await approveDeviceWith(screen, [
+      ["held", heldOn(screen.html)],
+      ["scopes", CHOOSE_CONTENT],
+      [CONTENT_TYPES, "core.note:write"],
+    ]);
+    expect(refused.status).toBe(400);
+    await expectNoGrant(app, "a write under content");
+  });
+
+  it("draws each list of types again with what the post chose under its own row, on both pages", async () => {
+    const asked = `${BOTH} profile:read`;
+    const app = await register(asked);
+    const first = await consentScreen(app, "profile:read");
+    expect(
+      (
+        await sentTo(
+          server,
+          await approveWith(first.consent, asDrawn(first.html)),
+        )
+      )?.searchParams.get("code"),
+    ).toBeTruthy();
+    const browser = await consentScreen(app, asked);
+    const device = await deviceScreen(app, asked);
+    await narrow(app, []);
+
+    const choices = (html: string): [string, string][] => [
+      ["held", heldOn(html)],
+      ["scopes", CHOOSE],
+      ["scopes", CHOOSE_CONTENT],
+      ...under(["core.note:write"]),
+      ...underContent(["core.task:read"]),
+    ];
+    const pages = [
+      await drawnAgain(
+        await approveWith(browser.consent, choices(browser.html)),
+      ),
+      await drawnAgain(await approveDeviceWith(device, choices(device.html))),
+    ];
+    for (const html of pages) {
+      expect(selectNamed(html, "Your items")?.value).toBe(CHOOSE);
+      expect(selectNamed(html, "Your content")?.value).toBe(CHOOSE_CONTENT);
+      const chosen = (field: string) =>
+        readControls(html)
+          .filter((c) => c.name === field && c.value !== "")
+          .map((c) => c.value);
+      expect(chosen(ALL_TYPES)).toEqual(["core.note:write"]);
+      expect(chosen(CONTENT_TYPES)).toEqual(["core.task:read"]);
+    }
   });
 });
 
@@ -1978,7 +2143,7 @@ describe("what the approval pages refuse an app that asks for all data, and deny
 
   it("answers choosing types with none turned on as access_denied, as declining is answered, on both pages", async () => {
     const app = await register(ALL);
-    const { sent } = await browserToken(app, ALL, [CHOOSE], ["", ""]);
+    const { sent } = await browserToken(app, ALL, [CHOOSE], under(["", ""]));
     expect(sent?.searchParams.get("error")).toBe("access_denied");
     expect(sent?.searchParams.get("code")).toBeNull();
     const screen = await deviceScreen(await register(ALL), ALL);
@@ -2016,7 +2181,7 @@ describe("what the approval pages refuse an app that asks for all data, and deny
         landed!,
         true,
         [CHOOSE],
-        ["core.task:read", bad],
+        under(["core.task:read", bad]),
       );
       expect(refused.status, bad).toBe(400);
       expect(refused.headers.get("location"), bad).toBeNull();
@@ -2027,7 +2192,7 @@ describe("what the approval pages refuse an app that asks for all data, and deny
       await register(asked),
       asked,
       [CHOOSE],
-      ["core.task:read"],
+      under(["core.task:read"]),
     );
     expect(sent?.searchParams.get("code")).toBeTruthy();
   });
@@ -2041,7 +2206,7 @@ describe("what the approval pages refuse an app that asks for all data, and deny
         screen,
         "approve",
         [CHOOSE],
-        ["core.task:read", bad],
+        under(["core.task:read", bad]),
       );
       expect(refused.status, bad).toBe(400);
       await expectNoGrant(app, bad);
@@ -2070,7 +2235,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
       app,
       ALL,
       [CHOOSE],
-      ["core.note:write", "core.task:read", ""],
+      under(["core.note:write", "core.task:read", ""]),
     );
     const issued = await redeem(app, sent, proof);
     expect(issued.status, JSON.stringify(issued.body)).toBe(200);
@@ -2090,7 +2255,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
       app,
       ALL,
       [CHOOSE],
-      ["core.task:read"],
+      under(["core.task:read"]),
     );
     const issued = await redeem(app, sent, proof);
     const read = (type: string) =>
@@ -2104,7 +2269,12 @@ describe("what the approval pages keep when an app holds types and asks again fo
 
   it("keeps the types an app holds when it asks again for all data, and shows them as held", async () => {
     const app = await register(ALL);
-    const first = await browserToken(app, ALL, [CHOOSE], ["core.note:read"]);
+    const first = await browserToken(
+      app,
+      ALL,
+      [CHOOSE],
+      under(["core.note:read"]),
+    );
     expect(first.sent?.searchParams.get("code")).toBeTruthy();
     const proof = pkce();
     const again = await sentTo(
@@ -2120,7 +2290,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
     expect(visibleText(page)).toContain("Already allowed");
     // A type held in full is shown as held and offered no more.
     const offered = readControls(page)
-      .filter((c) => c.name === "types")
+      .filter((c) => c.name === ALL_TYPES)
       .map((c) => c.options.at(0)?.value);
     expect(offered).not.toContain("core.note:read");
     expect(offered).toContain("core.task:read");
@@ -2132,7 +2302,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
       again!,
       true,
       [CHOOSE],
-      ["core.task:read"],
+      under(["core.task:read"]),
       heldOn(page),
     );
     const issued = await redeem(app, sent, proof);
@@ -2144,7 +2314,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
 
   it("denies and keeps what an app holds when it asks again for all data and nothing new is chosen", async () => {
     const app = await register(ALL);
-    await browserToken(app, ALL, [CHOOSE], ["core.note:read"]);
+    await browserToken(app, ALL, [CHOOSE], under(["core.note:read"]));
     const again = await sentTo(
       server,
       await authorize(
@@ -2161,7 +2331,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
       again!,
       true,
       [CHOOSE],
-      [""],
+      under([""]),
       heldOn(page),
     );
     expect(sent?.searchParams.get("error")).toBe("access_denied");
@@ -2180,14 +2350,26 @@ describe("what the approval pages keep when an app holds types and asks again fo
     const app = await register(ALL);
     const first = await deviceScreen(app, ALL);
     expect(
-      (await decideDevice(first, "approve", [CHOOSE], ["core.note:read"]))
-        .status,
+      (
+        await decideDevice(
+          first,
+          "approve",
+          [CHOOSE],
+          under(["core.note:read"]),
+        )
+      ).status,
     ).toBe(200);
     const again = await deviceScreen(app, "*:read");
     expect(visibleText(again.html)).toContain("Already allowed");
     expect(
-      (await decideDevice(again, "approve", [CHOOSE], ["core.task:read"]))
-        .status,
+      (
+        await decideDevice(
+          again,
+          "approve",
+          [CHOOSE],
+          under(["core.task:read"]),
+        )
+      ).status,
     ).toBe(200);
     const issued = await poll(app, again);
     expect(sorted(issued.body.scope)).toEqual([
@@ -2202,7 +2384,7 @@ describe("what the approval pages keep when an app holds types and asks again fo
       app,
       `${ALL} offline_access`,
       [CHOOSE, "offline_access"],
-      ["core.task:read"],
+      under(["core.task:read"]),
     );
     const issued = await redeem(app, sent, proof);
     expect(sorted(issued.body.scope)).toEqual([
@@ -2308,7 +2490,7 @@ describe("what the approval pages say of item types that share a label", () => {
       const byName = (name: string) =>
         profiles.find((r) => r.control.name === name)?.text ?? "";
       expect(profiles, page).toHaveLength(2);
-      expect(byName("types"), page).toContain("aic.me.profile");
+      expect(byName(ALL_TYPES), page).toContain("aic.me.profile");
       // The page's own row names no identifier, and the page says what it covers.
       expect(byName("scopes"), page).not.toContain("aic.me.profile");
       const profile = /<h2>Profile<\/h2>[\s\S]*?<\/section>/.exec(html)?.[0];
@@ -2343,7 +2525,7 @@ describe("what the approval pages say of one item type shown in two rows", () =>
     // The witness: it is shown twice.
     expect(tasks.map((r) => r.control.name).sort()).toEqual([
       "scopes",
-      "types",
+      ALL_TYPES,
     ]);
     for (const row of tasks)
       expect(row.text.slice(row.text.lastIndexOf("Task") + 4).trim()).toBe("");
@@ -2539,9 +2721,9 @@ describe("what the approval pages offer and grant an app that names no scope", (
       ["content:write", "Read and Edit"],
       ["content:read", "Read Only"],
       ["", "No Access"],
-      [CHOOSE, "Each Type…"],
+      [CHOOSE_CONTENT, "Each Type…"],
     ]);
-    const types = readControls(html).filter((c) => c.name === "types");
+    const types = readControls(html).filter((c) => c.name === CONTENT_TYPES);
     const ids = types.map((c) => c.options.at(0)?.value.replace(/:write$/, ""));
     expect(ids).toEqual(expect.arrayContaining(["core.note", "core.task"]));
     expect(ids.filter((id) => /^(system|marfa)\./.test(id ?? ""))).toEqual([]);
@@ -2754,8 +2936,8 @@ describe("what the approval pages offer and grant an app that names no scope", (
       cookie,
       consent,
       true,
-      [CHOOSE, "", "offline_access"],
-      ["core.note:read", "core.task:read", ""],
+      [CHOOSE_CONTENT, "", "offline_access"],
+      underContent(["core.note:read", "core.task:read", ""]),
     );
     const issued = await redeem(app, sent, proof);
     expect(issued.status, JSON.stringify(issued.body)).toBe(200);
@@ -2804,8 +2986,10 @@ describe("what the approval pages offer and grant an app that names no scope", (
       ["content:read", ["Read Only", "No Access"]],
     ] as const) {
       for (const [page, html] of await bothPages(scope)) {
-        expect(offeredValues(html, "scopes"), page).toContain(CHOOSE);
-        const types = readControls(html).filter((c) => c.name === "types");
+        expect(offeredValues(html, "scopes"), page).toContain(CHOOSE_CONTENT);
+        const types = readControls(html).filter(
+          (c) => c.name === CONTENT_TYPES,
+        );
         expect(types.length, page).toBeGreaterThanOrEqual(20);
         for (const c of types)
           expect(
@@ -2823,8 +3007,8 @@ describe("what the approval pages offer and grant an app that names no scope", (
     const approved = await decideDevice(
       screen,
       "approve",
-      [CHOOSE],
-      ["core.note:read", "core.task:write"],
+      [CHOOSE_CONTENT],
+      underContent(["core.note:read", "core.task:write"]),
     );
     expect(approved.status).toBe(200);
     const issued = await poll(app, screen);
@@ -2853,8 +3037,8 @@ describe("what the approval pages offer and grant an app that names no scope", (
         cookie,
         consent,
         true,
-        [CHOOSE],
-        ["core.task:read", bad],
+        [CHOOSE_CONTENT],
+        underContent(["core.task:read", bad]),
       );
       expect(refused.status, bad).toBe(400);
       expect(refused.headers.get("location"), bad).toBeNull();
@@ -2868,9 +3052,156 @@ describe("what the approval pages offer and grant an app that names no scope", (
       cookie,
       consent,
       true,
-      [CHOOSE],
-      ["core.task:read"],
+      [CHOOSE_CONTENT],
+      underContent(["core.task:read"]),
     );
     expect(sent?.searchParams.get("code")).toBeTruthy();
+  });
+});
+
+describe("making keys on the approval pages", () => {
+  const booted = bootFor("approval-make-keys");
+  beforeAll(booted.up, 2 * FRESH_SERVER_TIMEOUT_MS);
+  afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+  const ASKED = "core.note:read keys.mint keys.manage";
+  const NOTE: [string, string] = ["scopes", "core.note:read"];
+  const MAKE_KEYS: [string, string] = ["powers", "keys.mint"];
+  const MANAGE_KEYS: [string, string] = ["powers", "keys.manage"];
+
+  /** What an app gets from an approval of `ASKED` on one page that posts `fields`. */
+  async function approved(
+    page: "browser" | "device",
+    fields: [string, string][],
+  ): Promise<{ scopes: string[]; accessToken: string }> {
+    const app = await register(ASKED);
+    let answer: Awaited<ReturnType<typeof token>>;
+    if (page === "browser") {
+      const proof = pkce();
+      const landed = await sentTo(
+        server,
+        await authorize(
+          server,
+          authorizeQuery(app.clientId, ASKED, proof),
+          cookie,
+        ),
+      );
+      const sent = await sentTo(server, await approveWith(landed!, fields));
+      const code = sent?.searchParams.get("code");
+      expect(code, String(sent)).toBeTruthy();
+      answer = await token(server, {
+        grant_type: "authorization_code",
+        code: code!,
+        redirect_uri: CALLBACK,
+        code_verifier: proof.verifier,
+        client_id: app.clientId,
+      });
+    } else {
+      const screen = await deviceScreen(app, ASKED);
+      const answered = await approveDeviceWith(screen, fields);
+      expect(answered.status).toBe(200);
+      await answered.body?.cancel();
+      answer = await poll(app, screen);
+    }
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return {
+      scopes: answer.body.scope?.split(" ").sort() ?? [],
+      accessToken: answer.body.access_token!,
+    };
+  }
+
+  function mint(accessToken: string): Promise<Response> {
+    return fetch(`${server.apiUrl}/keys`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        label: "approval-make-keys",
+        source: `approval-make-keys-${randomUUID()}`,
+      }),
+    });
+  }
+
+  it("shows Make keys and Manage every key as two choices, and in the summary of the request, on both pages", async () => {
+    for (const [page, html] of await bothPages(ASKED)) {
+      const rows = readRows(html).filter((r) => r.control.name === "powers");
+      expect(
+        rows.map((r) => [r.control.value, r.text?.split(".")[0]]),
+        page,
+      ).toEqual([
+        ["keys.mint", "Make keys They hold no more than this app does"],
+        [
+          "keys.manage",
+          "Manage every key With Make keys, it can make keys that outlast its access",
+        ],
+      ]);
+      expect(visibleText(html), page).toContain(
+        "Admin access: make keys, manage every key",
+      );
+    }
+  });
+
+  it("lets an app make keys when the person allows Make keys, and keeps Manage every key apart from it, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const both = await approved(page, [NOTE, ["admin", "full"]]);
+      expect(both.scopes, page).toEqual([
+        "core.note:read",
+        "keys.manage",
+        "keys.mint",
+      ]);
+      const made = await mint(both.accessToken);
+      expect(made.status, page).toBe(201);
+      await made.body?.cancel();
+      // Custom with only Make keys on makes keys without Manage every key.
+      const only = await approved(page, [
+        NOTE,
+        ["admin", "custom"],
+        ["powers", ""],
+        MAKE_KEYS,
+      ]);
+      expect(only.scopes, page).toEqual(["core.note:read", "keys.mint"]);
+      const alone = await mint(only.accessToken);
+      expect(alone.status, page).toBe(201);
+      await alone.body?.cancel();
+    }
+  });
+
+  it("refuses to make a key an app that the person allowed Manage every key and not Make keys, and lets it list keys, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const managing = await approved(page, [
+        NOTE,
+        ["admin", "custom"],
+        ["powers", ""],
+        MANAGE_KEYS,
+      ]);
+      expect(managing.scopes, page).toEqual(["core.note:read", "keys.manage"]);
+      const refused = await mint(managing.accessToken);
+      expect(refused.status, page).toBe(403);
+      const body = (await refused.json()) as {
+        error: { code: string; details?: { required_scope?: string } };
+      };
+      expect(body.error.code, page).toBe("forbidden");
+      expect(body.error.details?.required_scope, page).toBe("keys.mint");
+      const listed = await fetch(`${server.apiUrl}/keys`, {
+        headers: { authorization: `Bearer ${managing.accessToken}` },
+      });
+      expect(listed.status, page).toBe(200);
+      await listed.body?.cancel();
+    }
+  });
+
+  it("gives an app no power over keys when the person sets the admin level to None, on both pages", async () => {
+    for (const page of ["browser", "device"] as const) {
+      const none = await approved(page, [NOTE, ["admin", "none"]]);
+      expect(none.scopes, page).toEqual(["core.note:read"]);
+      const refused = await mint(none.accessToken);
+      expect(refused.status, page).toBe(403);
+      const body = (await refused.json()) as {
+        error: { details?: { required_scope?: string } };
+      };
+      expect(body.error.details?.required_scope, page).toBe("keys.mint");
+    }
   });
 });

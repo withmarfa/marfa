@@ -4,7 +4,7 @@ use super::words;
 use super::{Needs, Page, document, render_body};
 use crate::app::access::{Level, Permission};
 use crate::app::oauth::offer::{
-    Admin, AdminLevel, CHOOSE_TYPES, Choice, LevelRow, Offer, Post, Reach, powers_at,
+    Admin, AdminLevel, Choice, LevelRow, Offer, Post, Reach, choose_types, powers_at, types_field,
 };
 use crate::app::refusal::Result;
 
@@ -36,7 +36,7 @@ struct Ident {
 
 struct Row {
     id: String,
-    field: &'static str,
+    field: String,
     title: String,
     lines: Vec<String>,
     ident: Option<Ident>,
@@ -54,6 +54,8 @@ impl Row {
 struct DataRow {
     row: Row,
     types: Vec<Row>,
+    /// The row's value at which its type rows show.
+    choose: String,
     /// Without scripts every type row shows, and counts only under Each Type.
     counts: String,
 }
@@ -102,6 +104,8 @@ struct ItemsAfter {
     /// The values of the row that grant a level reaching types added later, which the page's
     /// script reads as a list divided by `|`.
     later_at: String,
+    /// The value of that row that leaves out types added later.
+    later_not_at: String,
     /// Without scripts, which levels reach types added later.
     later_by_level: String,
 }
@@ -122,9 +126,9 @@ fn titled(row: &LevelRow) -> Titled {
 
 /// What a row shows chosen: its default on a first draw, and on a redraw the posted choice it
 /// still offers, or its least.
-fn chosen_of<'a>(row: &'a LevelRow, posted: Option<&'a [String]>) -> &'a str {
+fn chosen_of(row: &LevelRow, posted: Option<&[String]>) -> String {
     let Some(posted) = posted else {
-        return &row.selected;
+        return row.selected.clone();
     };
     if let Some(choice) = row
         .choices
@@ -132,12 +136,13 @@ fn chosen_of<'a>(row: &'a LevelRow, posted: Option<&'a [String]>) -> &'a str {
         .rev()
         .find(|choice| !choice.value.is_empty() && posted.contains(&choice.value))
     {
-        return &choice.value;
+        return choice.value.clone();
     }
-    if !row.types.is_empty() && posted.iter().any(|value| value == CHOOSE_TYPES) {
-        return CHOOSE_TYPES;
+    let choose = choose_types(&row.pattern);
+    if !row.types.is_empty() && posted.contains(&choose) {
+        return choose;
     }
-    ""
+    String::new()
 }
 
 fn option_of(choice: &Choice, selected: &str, yes_or_no: bool) -> Pick {
@@ -159,7 +164,7 @@ struct Numbering {
 }
 
 impl Numbering {
-    fn row(&mut self, row: &LevelRow, field: &'static str, posted: Option<&[String]>) -> Row {
+    fn row(&mut self, row: &LevelRow, field: &str, posted: Option<&[String]>) -> Row {
         self.next += 1;
         let own = titled(row);
         let clashes = own.type_id.as_ref().is_some_and(|id| {
@@ -171,7 +176,9 @@ impl Numbering {
         if let Some(text) = words::description(row) {
             lines.push(text);
         }
-        if row.open_ended && row.types.is_empty() {
+        if row.nothing_there {
+            lines.push(words::NOTHING_THERE.to_string());
+        } else if row.open_ended && row.types.is_empty() {
             lines.push(words::reach_line(&row.covers));
         }
         let chosen = chosen_of(row, posted);
@@ -179,18 +186,19 @@ impl Numbering {
             .choices
             .iter()
             .rev()
-            .map(|choice| option_of(choice, chosen, row.yes_or_no))
+            .map(|choice| option_of(choice, &chosen, row.yes_or_no))
             .collect();
         if !row.types.is_empty() {
+            let value = choose_types(&row.pattern);
             options.push(Pick {
-                value: CHOOSE_TYPES.to_string(),
+                selected: chosen == value,
+                value,
                 word: words::CHOOSE_TYPES_WORD,
-                selected: chosen == CHOOSE_TYPES,
             });
         }
         Row {
             id: format!("row-{}", self.next),
-            field,
+            field: field.to_string(),
             ident: clashes.then(|| Ident {
                 id: format!("ident-{}", self.next),
                 text: row.pattern.clone(),
@@ -364,7 +372,6 @@ struct ConsentBody<'a> {
     custom: &'static str,
     full: &'static str,
     read_only: &'static str,
-    choose_types: &'static str,
 }
 
 pub fn consent(view: &Consent) -> Result<Page> {
@@ -385,18 +392,26 @@ pub fn consent(view: &Consent) -> Result<Page> {
     let mut numbering = Numbering { next: 0, shared };
     let again = view.again.as_ref();
     let scopes = again.map(|post| post.scopes.as_slice());
-    let types = again.map(|post| post.types.as_slice());
     let data: Vec<DataRow> = offer
         .data
         .iter()
         .map(|row| {
             let row_drawn = numbering.row(row, "scopes", scopes);
+            let field = types_field(&row.pattern);
+            let posted: Option<Vec<String>> = again.map(|post| {
+                post.types
+                    .iter()
+                    .filter(|(parent, _)| *parent == row.pattern)
+                    .map(|(_, literal)| literal.clone())
+                    .collect()
+            });
             DataRow {
+                choose: choose_types(&row.pattern),
                 counts: words::counts_when(&row_drawn.title, words::CHOOSE_TYPES_WORD),
                 types: row
                     .types
                     .iter()
-                    .map(|one| numbering.row(one, "types", types))
+                    .map(|one| numbering.row(one, &field, posted.as_deref()))
                     .collect(),
                 row: row_drawn,
             }
@@ -429,6 +444,9 @@ pub fn consent(view: &Consent) -> Result<Page> {
             .map(|choice| choice.value.as_str())
             .collect::<Vec<_>>()
             .join("|"),
+        later_not_at: later_row
+            .map(|(_, drawn)| drawn.choose.clone())
+            .unwrap_or_default(),
         later_by_level: words::later_by_level(
             &granting
                 .iter()
@@ -493,7 +511,6 @@ pub fn consent(view: &Consent) -> Result<Page> {
         custom: AdminLevel::Custom.word(),
         full: AdminLevel::Full.word(),
         read_only: AdminLevel::ReadOnly.word(),
-        choose_types: CHOOSE_TYPES,
     })?;
     document(
         &title_text,

@@ -35,8 +35,8 @@ pub(crate) use plan::{require_version, state_moved};
 pub use read::{
     Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview, Selector, bin,
     bin_selection, bin_total, bulk_get, captions, counts_of_types, detail, extension, extensions,
-    history, holders, lookup, purge_preview, summaries, tag_counts, titles, trash_preview,
-    types_under_vendor, versions_of_types,
+    history, holders, holds_type_under_vendor, lookup, purge_preview, summaries, tag_counts,
+    titles, trash_preview, types_under_vendor, versions_of_types,
 };
 pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,

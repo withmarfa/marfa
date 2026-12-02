@@ -12,7 +12,7 @@ use super::pkce;
 use super::redirect::{Destination, is_registered};
 use super::reprompt::{self, Prompt};
 use super::resource::{self, at_authorize};
-use super::scope::{Registries, ScopeSet, first_uncovered, narrow, needs_recent_sign_in};
+use super::scope::{Registries, ScopeSet, first_uncovered, needs_recent_sign_in};
 use super::signed_link::{self, Refused, Verified, has_repeat};
 use super::store::{self, Client, Code, Consent};
 use super::tokens::new_authorization_code;
@@ -42,6 +42,11 @@ pub fn sign_in_then(app: &App, path: &str) -> String {
 /// `return_to` goes first, so one riding in `link` is never the one read.
 fn sign_in_for(app: &App, link: &str, path: &str) -> String {
     format!("{}&{link}", sign_in_then(app, path))
+}
+
+/// Signs in and comes back to the consent screen `link` opened. `link` is a verified one.
+pub fn sign_in_to_consent(app: &App, link: &str) -> String {
+    sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"))
 }
 
 struct Asked {
@@ -540,8 +545,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
         .and_then(Caller::session)
         .map(|session| session.owner_id.clone())
     else {
-        let back = format!("{CONSENT_PATH}?{query}");
-        return Ok(Screen::SignIn(sign_in_for(app, query, &back)));
+        return Ok(Screen::SignIn(sign_in_to_consent(app, query)));
     };
     let cache = app.catalog_handle();
     let now = app.clock.instant();
@@ -553,7 +557,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
             store::note_offered(tx, &client.id, now)?;
             let catalog = catalog::current(&cache, tx, Snapshot::Pending)?;
             let registries = super::scope::Registries::of(&catalog);
-            let named = narrow(&linked.scope, &registries.allowed()).kept;
+            let named = registries.narrow(&linked.scope).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
             let request = Request {
@@ -562,7 +566,7 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
                 choosable: &choosable,
             };
             Ok(Screen::Offered(Box::new(
-                offer::build(&client, &request).named(&catalog),
+                offer::build(&client, &request).named(tx, &catalog)?,
             )))
         })
         .await
@@ -592,10 +596,9 @@ pub async fn decide(
         Err(_) => return Ok(Decided::Unverified),
     };
     let Some(owner) = owner else {
-        let back = format!("{CONSENT_PATH}?{link}");
-        return Ok(Decided::SignIn(sign_in_for(app, link, &back)));
+        return Ok(Decided::SignIn(sign_in_to_consent(app, link)));
     };
-    let again = sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"));
+    let again = sign_in_to_consent(app, link);
     let cache = app.catalog_handle();
     let shared = app.clone();
     app.write(owner, GRANT_WRITE, move |unit| {
@@ -623,7 +626,7 @@ pub async fn decide(
         }
         let catalog = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
         let registries = Registries::of(&catalog);
-        let named = narrow(&linked.scope, &registries.allowed()).kept;
+        let named = registries.narrow(&linked.scope).kept;
         let owner_id = user_of(unit)?;
         let held = store::held_scopes(unit.tx(), &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
@@ -642,7 +645,7 @@ pub async fn decide(
             }
             Decision::Changed => {
                 store::note_offered(unit.tx(), &client.id, unit.instant)?;
-                let offer = offer::build(&client, &request).named(&catalog);
+                let offer = offer::build(&client, &request).named(unit.tx(), &catalog)?;
                 return Ok(Decided::Changed(Box::new(offer)));
             }
         };
@@ -653,7 +656,7 @@ pub async fn decide(
         if needs_recent_sign_in(&approved, &held) {
             unit.caller.require_recent(&unit.at)?;
         }
-        let lacking = ceiling_lacks(&client, &approved, &registries)?;
+        let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "authorize")?;
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, CONSENT_SOURCE)?;
         unit.audit_also(

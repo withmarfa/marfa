@@ -238,7 +238,7 @@ When an app's sign-in or a key an app made registers the first type under an `ap
 
 **Reason:** a vendor is an app's own machinery, so it belongs to the app that made it, and the owner moves it with `PUT /app-vendors/{vendor}` (`keys-and-oauth/app-vendor-move`).
 
-**Tests:** `compliance/app-vendors.test.ts › gives the vendor to the app that registered the first type under it`.
+**Tests:** `compliance/app-vendors.test.ts › gives the vendor to the app that registered the first type under it`, `› gives an app holding only a vendor's write and metadata.types:write the vendor with its first type, and nothing before it`.
 
 ### `types/app-vendor-owner-held`
 
@@ -252,7 +252,7 @@ When a credential that is neither an app's sign-in nor a key an app made, a key 
 
 If an app's sign-in or a key an app made registers a type under an `app.<vendor>` namespace another app or the owner holds, or a key of unknown maker (`keys-and-oauth/unknown-maker`) registers one under a namespace an app holds, then the server MUST answer `403 forbidden` with `details.namespace` naming `app.<vendor>`.
 
-**Tests:** `compliance/app-vendors.test.ts › refuses another app a type under the vendor with 403 forbidden naming the namespace`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`.
+**Tests:** `compliance/app-vendors.test.ts › refuses another app a type under the vendor with 403 forbidden naming the namespace`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`, `› refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither`.
 
 ## Descriptions and guidance
 
