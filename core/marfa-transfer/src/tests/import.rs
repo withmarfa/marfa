@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::workbook::{X, workbook};
 use super::*;
+use crate::import::Key;
 use crate::{Formats, Outcome, Position};
 
 fn new_table(text: &str, options: Options) -> Result<Import, Refusal> {
@@ -285,6 +286,54 @@ fn shelf_options(key: &str) -> Options {
     }
 }
 
+fn match_options(column: &str) -> Options {
+    Options {
+        name: "shelf".into(),
+        match_id: Some(column.into()),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_key_on_a_column_of_ids_stays_a_key_and_only_match_id_matches_ids() {
+    let ids = format!("ID,Title\n{},Dune\n", CELLAR);
+    let keyed_on_it = plan(&ids, shelf_books(), shelf_options("ID")).unwrap();
+    assert!(matches!(keyed_on_it.key, Some(Key::Source { .. })));
+    assert_eq!(keyed_on_it.routing()[0], ("ID", None));
+    assert_eq!(keyed_on_it.records[0].key.as_deref(), Some(CELLAR));
+
+    let by_id = plan(&ids, shelf_books(), match_options("ID")).unwrap();
+    assert!(matches!(by_id.key, Some(Key::Id { .. })));
+
+    let both = Options {
+        match_id: Some("ID".into()),
+        ..shelf_options("ID")
+    };
+    assert!(matches!(
+        plan(&ids, shelf_books(), both),
+        Err(Refusal::Choice(_))
+    ));
+
+    let codes = plan("ID,Title\n123,Dune\n", shelf_books(), match_options("ID")).unwrap_err();
+    assert!(
+        matches!(&codes, Refusal::Choice(why) if why.contains("not Marfa ids")),
+        "{codes}"
+    );
+
+    let rows = plan(&format!("ID,Name\n{CELLAR},Rioja\n"), cellar(), keyed("ID")).unwrap_err();
+    assert!(
+        matches!(&rows, Refusal::Choice(why) if why.contains("match id")),
+        "{rows}"
+    );
+    let rows = plan(
+        &format!("ID,Name\n{CELLAR},Rioja\n"),
+        cellar(),
+        match_options("ID"),
+    )
+    .unwrap();
+    assert!(matches!(rows.key, Some(Key::Id { .. })));
+}
+
 #[test]
 fn an_item_key_sets_the_source_id_and_fills_a_field_only_when_mapped() {
     let text = "ISBN,Title\n111,Dune\n";
@@ -309,7 +358,7 @@ fn an_item_key_sets_the_source_id_and_fills_a_field_only_when_mapped() {
 #[test]
 fn a_column_named_id_goes_to_the_id_only_when_it_holds_ids() {
     let ids = format!("ID,Title\n{},Dune\n", CELLAR);
-    let by_id = plan(&ids, shelf_books(), shelf_options("ID")).unwrap();
+    let by_id = plan(&ids, shelf_books(), match_options("ID")).unwrap();
     assert_eq!(by_id.routing()[0], ("ID", Some("id")));
 
     let codes = "ID,Title\n123,Dune\n";

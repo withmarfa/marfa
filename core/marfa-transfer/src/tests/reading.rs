@@ -342,3 +342,19 @@ fn json_with_a_different_key_in_each_object_is_refused_before_it_is_padded() {
         Err(Refusal::TooManyCells { .. })
     ));
 }
+
+#[test]
+fn a_dense_workbook_and_the_same_csv_reach_the_cell_limit_at_the_same_size() {
+    let rows: Vec<Vec<X>> = (0..100)
+        .map(|_| vec![X::T("a"), X::T("b"), X::T("c")])
+        .collect();
+    let bytes = workbook(&[("Cellar", rows)], false);
+    let csv: String = (0..100).map(|_| "a,b,c\n").collect();
+    for (cells, fits) in [(300, true), (299, false)] {
+        let options = tight(cells, 1 << 20);
+        let book = read(&bytes, Format::Xlsx, &options);
+        let text = read(csv.as_bytes(), Format::Csv, &options);
+        assert_eq!(book.is_ok(), fits, "workbook at {cells}");
+        assert_eq!(text.is_ok(), fits, "csv at {cells}");
+    }
+}

@@ -125,7 +125,7 @@ pub struct ItemVersions {
     pub id: String,
     /// The version the import read and wrote over.
     pub before: Option<u64>,
-    /// The version Marfa held after the import, where a final read found it.
+    /// The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
     pub after: Option<u64>,
 }
 
@@ -391,6 +391,8 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
 
 enum ReadFor {
     Plan,
+    /// The items the file's id cells name, read after the items the key finds.
+    Named(Existing),
     /// What a batch with no answer did.
     Settle(Batch),
     /// Which rows of a refused batch changed since they were read.
@@ -462,6 +464,8 @@ pub struct Machine {
     import: Import,
     apply: bool,
     ids: Box<dyn IdSource>,
+    /// Whether the table was made for this file, so its rows are all new.
+    fresh: bool,
     classes: Vec<Class>,
     fates: Vec<Fate>,
     sends: Vec<Option<Dispatch>>,
@@ -485,6 +489,7 @@ impl Machine {
     pub fn with_ids(import: Import, apply: bool, ids: Box<dyn IdSource>) -> Machine {
         let count = import.len();
         Machine {
+            fresh: matches!(import.target, Target::NewTable { .. }),
             import,
             apply,
             ids,
@@ -684,9 +689,10 @@ impl Machine {
                 }
             }
             ReadFor::Versions => return self.finish(),
-            ReadFor::Plan | ReadFor::Recheck(_) => {}
+            ReadFor::Plan | ReadFor::Named(_) | ReadFor::Recheck(_) => {}
         }
-        self.stop(message)
+        self.halt(message);
+        self.finish()
     }
 
     fn read_done(&mut self, held: Vec<Held>, then: ReadFor) -> Step {
@@ -700,10 +706,22 @@ impl Machine {
                 }
                 let mut existing = Existing::new();
                 for one in held {
+                    existing.ids.insert(one.id.clone());
                     if let Some(key) = self.import.held_key(&one) {
-                        existing.entry(key).or_default().push(one);
+                        existing.by_key.entry(key).or_default().push(one);
                     }
                 }
+                let unseen = self.unseen_ids(&existing);
+                if unseen.is_empty() {
+                    return self.plan(existing);
+                }
+                self.read_next(
+                    Reader::new(Source::Get { ids: unseen }),
+                    ReadFor::Named(existing),
+                )
+            }
+            ReadFor::Named(mut existing) => {
+                existing.ids.extend(held.into_iter().map(|one| one.id));
                 self.plan(existing)
             }
             ReadFor::Settle(batch) => self.settle(batch, held),
@@ -725,8 +743,25 @@ impl Machine {
         }
     }
 
+    /// The ids the file names that the read did not show, for items matched on a key: an item outside the import's source is only found by its id.
+    fn unseen_ids(&self, existing: &Existing) -> Vec<String> {
+        if !matches!(self.import.target, Target::Items { .. })
+            || matches!(self.import.key, Some(Key::Id { .. }) | None)
+        {
+            return Vec::new();
+        }
+        let mut seen = HashSet::new();
+        self.import
+            .records
+            .iter()
+            .filter(|record| record.reasons.is_empty())
+            .filter_map(|record| record.file_id.clone())
+            .filter(|id| !existing.ids.contains(id) && seen.insert(id.clone()))
+            .collect()
+    }
+
     fn plan(&mut self, existing: Existing) -> Step {
-        self.classes = self.import.classify(&existing);
+        self.classes = self.import.classify(&existing, self.fresh);
         self.preview = Some(self.import.preview(&self.classes));
         for index in 0..self.classes.len() {
             self.fates[index] = match &self.classes[index] {
@@ -816,7 +851,9 @@ impl Machine {
                                 .collect();
                             entry.insert("properties".into(), Value::Object(changed));
                         }
-                        if let Some(tags) = &record.tags {
+                        if let Some(tags) = &record.tags
+                            && changes.iter().any(|change| change.field == "tags")
+                        {
                             entry.insert("tags".into(), tags.clone().into());
                         }
                         if let Some(version) = held.version {
@@ -919,7 +956,7 @@ impl Machine {
         Step::Send(request)
     }
 
-    /// Every batch is done: the items changed are read once more for the versions they now hold.
+    /// Nothing more is sent: the items changed are read once more for the versions they now hold.
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
             let ids: Vec<String> = self
@@ -1120,7 +1157,7 @@ impl Machine {
             return self.begin_settle(Batch {
                 indices: unknown,
                 key,
-                settles: 0,
+                settles: batch.settles + 1,
             });
         }
         self.next_batch()
@@ -1220,10 +1257,10 @@ impl Machine {
         if batch.settles + 1 > MAX_SETTLES {
             for index in &again {
                 self.fates[*index] = Fate::Failed(
-                    "Marfa did not answer, and a read showed this record was not written.".into(),
+                    "Marfa could not confirm the write, and a read showed this record was not written.".into(),
                 );
             }
-            return self.stop("Marfa stopped answering, so the import stopped. A read showed the records left were not written.".into());
+            return self.stop("Marfa could not confirm the writes, so the import stopped. A read showed the records left were not written.".into());
         }
         self.queue.push_front(Batch {
             indices: again,
@@ -1238,10 +1275,15 @@ impl Machine {
         Step::Done(Box::new(self.report()))
     }
 
+    /// Ends the import early. The items it changed are still read for the versions they hold.
     fn stop(&mut self, message: String) -> Step {
+        self.halt(message);
+        self.drained()
+    }
+
+    fn halt(&mut self, message: String) {
         self.stopped = Some(message);
         self.queue.clear();
-        self.finish()
     }
 
     /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.

@@ -37,8 +37,10 @@ pub struct Options {
     pub map: BTreeMap<String, String>,
     /// Headers left out of the import.
     pub skip: Vec<String>,
-    /// The file's column that finds the row or item a record is for. A column of Marfa ids (UUIDv7) goes to `id` and is matched on without being named. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<name>`, and the column fills a field only when a mapping sends it to one. Without a key, rows are imported only into an empty table and items are refused.
+    /// The file's column that finds the row or item a record is for. Rows are matched on the table column the key goes to. Items are matched on the column's values as their `source_id` under `import:<name>`, and the column fills a field only when a mapping sends it to one. With neither a key nor a `match_id`, a column of Marfa ids that goes to `id` is matched on as ids; without one, rows are imported only into an empty table and items are refused.
     pub key: Option<String>,
+    /// The file's column of Marfa row or item ids (UUIDv7) to match on, instead of a key. It goes to the id.
+    pub match_id: Option<String>,
     /// For a new table, the kind of a column by its name, over the kind the values fit.
     pub kinds: BTreeMap<String, String>,
     /// A blank cell clears the value it maps to. Without this a blank cell leaves the value as it is.
@@ -244,14 +246,14 @@ pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refus
     )))
 }
 
-/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header, with no mapping, goes only to `id` and is left unrouted otherwise.
+/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header, with no mapping, goes nowhere, because an item's key is read from the cell as its source id. The `match_id` header, with no mapping, goes only to `id`.
 pub(crate) fn route(
     headers: &[String],
     slots: &[Slot],
     options: &Options,
     what: &str,
     ids: &[bool],
-    key: Option<usize>,
+    (key, match_id): (Option<usize>, Option<usize>),
 ) -> Result<Vec<Option<usize>>, Refusal> {
     for header in options.skip.iter().chain(options.map.keys()) {
         if !headers.contains(header) {
@@ -268,7 +270,12 @@ pub(crate) fn route(
             routes.push(None);
             continue;
         }
-        let only_ids = key == Some(index) && !options.map.contains_key(header);
+        let mapped = options.map.contains_key(header);
+        if key == Some(index) && !mapped {
+            routes.push(None);
+            continue;
+        }
+        let only_ids = match_id == Some(index) && !mapped;
         let wanted = header.trim();
         if let Some(chosen) = options.map.get(header) {
             let Some(at) = slots.iter().position(|slot| slot.name == *chosen) else {

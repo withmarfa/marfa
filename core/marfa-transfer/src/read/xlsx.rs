@@ -147,6 +147,7 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     };
     let mut rows: BTreeMap<u32, BTreeMap<u32, Cell>> = BTreeMap::new();
     let mut budget = Budget::new(limits);
+    let mut held = 0_usize;
     {
         let malformed = |error: XlsxError| {
             Refusal::Malformed(format!(
@@ -169,6 +170,7 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
                 continue;
             }
             budget.cells(1)?;
+            held += 1;
             if let Cell::Text(text) = &cell {
                 budget.text(text.len())?;
             }
@@ -200,7 +202,8 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         })
         .collect::<Result<Vec<_>, _>>()?;
     check_headers(&headers)?;
-    budget.cells(rows.len().saturating_mul(width))?;
+    // A held cell is already counted, so only the padding that makes every row as wide as the header is added.
+    budget.cells(rows.len().saturating_mul(width).saturating_sub(held))?;
     let records = rows
         .iter()
         .skip(1)

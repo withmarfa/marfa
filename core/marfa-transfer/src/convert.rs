@@ -11,6 +11,9 @@ use crate::sheet::{Cell, DateSystem, Serial};
 /// The most a whole number may hold and stay exact, as Marfa serves it back.
 const EXACT: i128 = 9_007_199_254_740_991;
 
+/// A workbook keeps 15 significant digits of a number, so a whole number from one is trusted only below this.
+const WORKBOOK_DIGITS: f64 = 1e15;
+
 /// How the dates in a file are written. Without a format only `YYYY-MM-DD` and RFC 3339 are read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Formats {
@@ -465,9 +468,9 @@ pub fn unusable(cell: &Cell) -> Option<String> {
 pub(crate) fn text(cell: &Cell) -> Result<Value, String> {
     match cell {
         Cell::Text(text) => Ok(Value::String(text.clone())),
-        Cell::Integer(whole) => digits_kept(*whole, &whole.to_string()),
+        Cell::Integer(whole) => Ok(Value::String(whole.to_string())),
         Cell::Float(value) if value.is_finite() && value.fract() == 0.0 => {
-            digits_kept(*value as i128, &number::text(*value))
+            digits_trusted(*value).map(|()| Value::String(number::text(*value)))
         }
         Cell::Float(value) if value.is_finite() => Ok(Value::String(number::text(*value))),
         Cell::Bool(flag) => Ok(Value::String(flag.to_string())),
@@ -476,14 +479,15 @@ pub(crate) fn text(cell: &Cell) -> Result<Value, String> {
     }
 }
 
-/// A number a workbook holds in a text column keeps its digits only while it is exact.
-fn digits_kept(held: i128, digits: &str) -> Result<Value, String> {
-    if held.unsigned_abs() > EXACT as u128 {
+/// A whole number held as a float, as every workbook number is, keeps only its first 15 digits.
+fn digits_trusted(value: f64) -> Result<(), String> {
+    if value.abs() >= WORKBOOK_DIGITS {
         return Err(format!(
-            "{digits} is a number past 9007199254740991, which a workbook rounds to 15 digits. Format the cell as text in the workbook so its digits are kept, and try again."
+            "{} has more than 15 digits, and a spreadsheet keeps only 15 significant digits of a number, so the rest may already be lost. Format the column as text in the spreadsheet so its digits are kept, and try again.",
+            number::text(value)
         ));
     }
-    Ok(Value::String(digits.to_string()))
+    Ok(())
 }
 
 fn leading_zero(digits: &str) -> bool {
@@ -534,6 +538,7 @@ fn integer(cell: &Cell) -> Result<Value, String> {
         }
         Cell::Integer(held) => exact(*held, &held.to_string()),
         Cell::Float(value) if value.fract() == 0.0 && value.is_finite() => {
+            digits_trusted(*value)?;
             exact(*value as i128, &number::text(*value))
         }
         Cell::Float(value) => Err(format!("{} is not a whole number.", number::text(*value))),
@@ -795,23 +800,61 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_number_past_2_to_the_53_is_not_turned_into_rounded_digits_as_text() {
+    fn a_json_integer_keeps_its_digits_as_text_and_a_workbook_number_past_15_digits_is_refused() {
         let kind = serde_json::json!({ "type": "string" });
         let convert = convert(None, None);
-        let refused = convert.value(&Cell::Float(1.234_567_890_123_456_7e19), &kind);
-        assert!(refused.is_err_and(|why| why.contains("as text")));
-        assert!(
-            convert
-                .value(&Cell::Integer(9_007_199_254_740_993), &kind)
-                .is_err()
+        assert_eq!(
+            convert.value(&Cell::Integer(9_007_199_254_740_993), &kind),
+            Ok(Value::String("9007199254740993".into()))
         );
         assert_eq!(
-            convert.value(&Cell::Float(9_007_199_254_740_991.0), &kind),
-            Ok(Value::String("9007199254740991".into()))
+            convert.value(&Cell::Integer(-12_345_678_901_234_567_890), &kind),
+            Ok(Value::String("-12345678901234567890".into()))
+        );
+        for value in [
+            1e15,
+            -1e15,
+            1.234_567_890_123_456_7e19,
+            9_007_199_254_740_991.0,
+        ] {
+            let refused = convert.value(&Cell::Float(value), &kind);
+            assert!(
+                refused.is_err_and(|why| why.contains("as text") && why.contains("15")),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            convert.value(&Cell::Float(999_999_999_999_999.0), &kind),
+            Ok(Value::String("999999999999999".into()))
         );
         assert_eq!(
             convert.value(&Cell::Float(0.25), &kind),
             Ok(Value::String("0.25".into()))
+        );
+    }
+
+    #[test]
+    fn a_workbook_number_past_15_digits_is_refused_for_an_integer_field() {
+        let kind = serde_json::json!({ "type": "integer" });
+        let convert = convert(None, None);
+        for value in [1e15, -1e15, 9_007_199_254_740_991.0] {
+            let refused = convert.value(&Cell::Float(value), &kind);
+            assert!(
+                refused.is_err_and(|why| why.contains("as text") && why.contains("15")),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            convert.value(&Cell::Float(999_999_999_999_999.0), &kind),
+            Ok(Value::from(999_999_999_999_999_i64))
+        );
+        assert_eq!(
+            convert.value(&Cell::Integer(9_007_199_254_740_991), &kind),
+            Ok(Value::from(9_007_199_254_740_991_i64))
+        );
+        assert_eq!(
+            convert.value(&text("9007199254740991"), &kind),
+            Ok(Value::from(9_007_199_254_740_991_i64))
         );
     }
 

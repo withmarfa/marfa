@@ -668,3 +668,214 @@ fn many_changed_rows_cost_one_read_and_one_resend_not_one_resend_each() {
         server.requests.len()
     );
 }
+
+#[test]
+fn a_new_table_import_with_an_id_column_creates_what_the_preview_called_new() {
+    let text = format!("ID,Name\n{},Rioja\n{},Fino\n", id(1), id(2));
+    let counts = preview(new_table_import(&text), &mut Server::new()).counts();
+    assert_eq!((counts.new, counts.refused), (2, 0));
+
+    let mut server = Server::new();
+    let report = run(new_table_import(&text), &mut server, 100);
+    assert!(report.complete(), "{report:?}");
+    assert_eq!((report.created, report.refused.len()), (2, 0));
+    let table = report.table.clone().unwrap();
+    let ids: Vec<&str> = server.rows[&format!("{table}/{OWN_TABLE}")]
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(ids, [id(1), id(2)]);
+}
+
+#[test]
+fn a_page_always_answered_unknown_stops_with_a_true_report() {
+    let mut server = Server::new();
+    server.always_unknown = true;
+    let report = run(
+        plan("ISBN,Title\n111,Dune\n222,Emma\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 2);
+    assert!(report.stopped.is_some(), "{report:?}");
+    assert_eq!((report.created, report.failed.len()), (0, 2));
+    assert!(server.items.is_empty(), "nothing was written");
+    assert!(server.posts().len() <= 4, "{} posts", server.posts().len());
+}
+
+#[test]
+fn tags_equal_to_the_ones_read_are_not_sent_so_a_tag_added_meanwhile_stays() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &["sf"], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.tags = vec!["sf".into(), "read".into()];
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title,Tags\n111,Dune Messiah,sf\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert!(entry(&server, 0).get("tags").is_none());
+    assert_eq!(book(&server, "111").tags, ["sf", "read"]);
+}
+
+#[test]
+fn a_tag_only_change_moves_the_version_the_report_names() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &["sf"], "active");
+    let report = run(
+        plan(
+            "ISBN,Title,Tags\n111,Dune,\"sf, classic\"\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    let changed = &report.undo.changed_items;
+    assert_eq!((changed[0].before, changed[0].after), (Some(1), Some(2)));
+}
+
+#[test]
+fn an_import_that_stops_still_reads_the_versions_of_the_items_it_changed() {
+    let mut server = Server::new();
+    server.page = 5000;
+    for n in 0..5001_u64 {
+        let item = Item::new(
+            &id(10_000 + n),
+            "book",
+            Some("import:shelf"),
+            Some(&n.to_string()),
+            json!({ "title": "Old" }).as_object().unwrap().clone(),
+            Vec::new(),
+            1,
+        );
+        server.items.insert(item.id.clone(), item);
+    }
+    let text: String = std::iter::once("ISBN,Title\n".to_string())
+        .chain((0..5001).map(|n| format!("{n},New\n")))
+        .collect();
+    // Two pages are read, then the first page is written and the second refused.
+    server.faults.insert(4, Fault::Status(403, "forbidden"));
+    let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 0);
+    accounted(&report, 5001);
+    assert!(report.stopped.is_some(), "{:?}", report.stopped);
+    assert_eq!((report.updated, report.failed.len()), (5000, 1));
+    let changed = &report.undo.changed_items;
+    assert_eq!(changed.len(), 5000);
+    assert!(
+        changed
+            .iter()
+            .all(|item| (item.before, item.after) == (Some(1), Some(2)))
+    );
+}
+
+#[test]
+fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &[], "active");
+    server.faults.insert(1, Fault::UnknownNotWritten);
+    let request = crate::Request {
+        method: Method::Post,
+        path: "/items/bulk".into(),
+        query: Vec::new(),
+        body: Some(json!({ "mode": "upsert", "atomic": false, "items": [
+            { "id": id(1), "type": "book", "source": "import:shelf", "source_id": "111", "properties": { "title": "Dune" } },
+            { "id": id(2), "type": "book", "source": "import:shelf", "source_id": "222", "properties": { "title": "Emma" } },
+        ] })),
+        idempotency_key: None,
+        delay_secs: 0,
+    };
+    let crate::Answer::Reply { body, .. } = server.handle(&request) else {
+        panic!("no answer");
+    };
+    assert_eq!(body["results"][0]["outcome"], json!("skipped"));
+    assert_eq!(body["results"][1]["outcome"], json!("errored"));
+    assert!(
+        server
+            .items
+            .values()
+            .all(|item| item.source_id.as_deref() != Some("222"))
+    );
+}
+
+fn rows_with_two_wines(server: &mut Server) {
+    seed(
+        server,
+        &[
+            (1, json!({ "name": "Rioja", "price": 1 })),
+            (2, json!({ "name": "Fino", "price": 2 })),
+        ],
+    );
+}
+
+#[test]
+fn a_file_id_that_is_not_the_matched_rows_id_refuses_the_record() {
+    let mut server = Server::new();
+    rows_with_two_wines(&mut server);
+    let text = format!(
+        "ID,Name,Price\n{},Rioja,5\n{},Fino,6\n,Port,7\n{},Cava,8\n",
+        id(1),
+        id(1),
+        id(2)
+    );
+    let report = run(
+        plan(&text, cellar(), keyed("name")).unwrap(),
+        &mut server,
+        100,
+    );
+    accounted(&report, 4);
+    assert_eq!(
+        (report.updated, report.created, report.refused.len()),
+        (1, 1, 2),
+        "{report:?}"
+    );
+    let positions: Vec<_> = report.refused.iter().map(|one| one.position).collect();
+    assert_eq!(
+        positions,
+        [crate::Position::Line(3), crate::Position::Line(5)]
+    );
+    assert_eq!(price_of(&server, "Fino"), json!(2), "left alone");
+    assert_eq!(server.rows[&rows_key()].len(), 3, "no row for Cava");
+}
+
+#[test]
+fn a_file_id_that_is_not_the_matched_items_id_refuses_the_record() {
+    let mut server = Server::new();
+    let dune = shelved(&mut server, "111", "Dune", &[], "active");
+    shelved(&mut server, "444", "Kim", &[], "active");
+    let other = id(500);
+    server.items.insert(
+        other.clone(),
+        Item::new(
+            &other,
+            "book",
+            None,
+            None,
+            json!({ "title": "Emma" }).as_object().unwrap().clone(),
+            Vec::new(),
+            1,
+        ),
+    );
+    let text = format!(
+        "ISBN,ID,Title\n111,{dune},Dune Messiah\n222,{other},Persuasion\n333,,Hamlet\n444,{other},Ulysses\n"
+    );
+    let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 100);
+    accounted(&report, 4);
+    assert_eq!(
+        (report.updated, report.created, report.refused.len()),
+        (1, 1, 2),
+        "{report:?}"
+    );
+    assert_eq!(server.items.len(), 4);
+    assert_eq!(server.items[&other].properties["title"], json!("Emma"));
+    assert_eq!(book(&server, "444").properties["title"], json!("Kim"));
+}

@@ -80,6 +80,8 @@ pub struct Server {
     pub faults: HashMap<usize, Fault>,
     /// The most a page of a list holds.
     pub page: usize,
+    /// Every bulk page is answered with an unknown outcome and not written.
+    pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
 }
@@ -329,12 +331,12 @@ impl Server {
             json!(false),
             "a page of items is not all or nothing"
         );
-        let unknown = self.unknown.take();
+        let unknown = self.unknown.take().or(self.always_unknown.then_some(false));
         let mut results = Vec::new();
         for (index, entry) in body["items"].as_array().unwrap().iter().enumerate() {
             let mut result = self.bulk_entry(index, entry, unknown != Some(false));
             let wrote = matches!(result["outcome"].as_str(), Some("created" | "updated"));
-            if unknown.is_some() && (wrote || unknown == Some(false)) {
+            if unknown.is_some() && wrote {
                 result = json!({
                     "index": index, "outcome": "errored",
                     "error": {
@@ -422,12 +424,10 @@ impl Server {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
         }
         if write {
-            if next != item.properties {
-                item.properties = next;
-                item.version += 1;
-                item.history.insert(item.version, item.properties.clone());
-            }
+            item.properties = next;
             item.tags = next_tags;
+            item.version += 1;
+            item.history.insert(item.version, item.properties.clone());
         }
         json!({ "index": index, "outcome": "updated", "id": id })
     }
