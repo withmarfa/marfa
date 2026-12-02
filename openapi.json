@@ -82727,7 +82727,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: a file the backup names was purged or dropped while it was read, or the name is taken.\n- `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.\n- `housekeeping_job_running`: a backup is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
+            "description": "- `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.\n- `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups.",
             "content": {
               "application/json": {
                 "schema": {
@@ -83005,7 +83005,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.\n- `housekeeping_job_running`: a backup is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.",
+            "description": "- `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.\n- `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.\n- `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.",
             "content": {
               "application/json": {
                 "schema": {

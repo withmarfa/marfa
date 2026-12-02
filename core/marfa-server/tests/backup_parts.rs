@@ -1152,6 +1152,12 @@ async fn a_restore_asked_to_leave_out_missing_files_goes_ahead_without_them() {
     assert_eq!(refused.body["error"]["code"], "backup_files_missing");
     let message = refused.body["error"]["message"].as_str().unwrap();
     assert!(message.contains("--allow-missing-files"), "{message}");
+    assert!(message.contains("backup folder holds whole"), "{message}");
+    assert!(
+        message.contains("Put them back in the backup folder"),
+        "{message}"
+    );
+    assert!(!message.contains("object store"), "{message}");
 
     let restored = fresh.restore(&id, &name, "?allow_missing_files=true").await;
     assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
@@ -1169,6 +1175,38 @@ async fn a_restore_asked_to_leave_out_missing_files_goes_ahead_without_them() {
         assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.body);
         assert_eq!(unknown.body["error"]["code"], "validation_error");
     }
+}
+
+#[tokio::test]
+async fn a_whole_restore_from_an_object_store_that_lacks_a_file_names_the_object_store() {
+    let place = Place::bucket().await;
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    let hash = origin.file(b"a file whose copy someone deleted").await;
+    let answer = origin.back_up().await;
+    let name = answer["backup"]["name"].as_str().unwrap().to_string();
+
+    let fresh = Instance::start(&place).await;
+    let refused = fresh.restore(&id, &name, "").await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["error"]["code"], "backup_files_missing");
+    assert_eq!(
+        refused.body["error"]["details"]["missing_blobs"],
+        json!([hash])
+    );
+    let message = refused.body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("--allow-missing-files"), "{message}");
+    assert!(message.contains("object store holds whole"), "{message}");
+    assert!(!message.contains("backup folder"), "{message}");
+
+    let restored = fresh.restore(&id, &name, "?allow_missing_files=true").await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(
+        restored.body["blobs_missing"],
+        json!([hash]),
+        "{}",
+        restored.body
+    );
 }
 
 fn sha_of(bytes: &[u8]) -> String {

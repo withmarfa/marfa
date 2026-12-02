@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use futures_util::StreamExt;
 use rusqlite::{Transaction, params};
 
+use super::destination::{Destination, Got, Stored, blocking};
 use super::parts::{self, Checked, Part};
-use super::{Destination, Got, Stored, blocking};
 use crate::app::App;
 use crate::app::blobs::folder::Area;
 use crate::app::blobs::s3::names_one_object;

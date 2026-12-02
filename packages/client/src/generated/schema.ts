@@ -48563,9 +48563,9 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: a file the backup names was purged or dropped while it was read, or the name is taken.
+             * @description - `conflict`: a file the backup names was purged or dropped during the read, or the name is taken.
              *     - `export_entry_unrestorable`: the backup would hold an item or edge that `GET /export` refuses, named in `details.entry`, so none was put.
-             *     - `housekeeping_job_running`: a backup is running. Try again once it ends.
+             *     - `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.
              *     - `no_backup_destination`: the instance has nowhere to put backups.
              */
             409: {
@@ -48723,7 +48723,7 @@ export interface operations {
             };
             /**
              * @description - `conflict`: the backup folder holds this instance's files, so there is nothing to adopt, its files folder holds another store's marker, or the instance backs up to an object store.
-             *     - `housekeeping_job_running`: a backup is running. Try again once it ends.
+             *     - `housekeeping_job_running`: a backup, adopt or restore is running. Try again once it ends.
              *     - `no_backup_destination`: the instance has nowhere to put backups, so it keeps none.
              */
             409: {
