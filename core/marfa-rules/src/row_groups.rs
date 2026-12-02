@@ -314,10 +314,6 @@ impl Keys {
         }
     }
 
-    pub fn groupings(&self) -> &[Grouping] {
-        &self.groupings
-    }
-
     /// The number of the group a value falls in at `level`, within the outer group numbered `outer` for the inner level; the null group is a group too.
     pub fn number(
         &mut self,
