@@ -515,7 +515,7 @@ pub struct ItemType {
     pub version: i64,
     /// The `revision` the server last answered for the type, to send back as the `revision` of a
     /// `PUT` or `DELETE /types/{id}` (`types/revision-put-current`). It changes when the copy
-    /// syncs a changed type. absent where the catalog carries none, such as a type Marfa ships.
+    /// syncs a changed type. Absent where the catalog carries none, such as a type Marfa ships.
     pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.

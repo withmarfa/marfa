@@ -276,13 +276,9 @@ pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError>
     Ok(())
 }
 
-/// Notes that the server answered the write `409 idempotency_key_in_flight`,
-/// and answers whether the key has stayed in flight for a claim's length since
-/// the first such answer of the run. The claim that answer named was taken
-/// before it, so it lapses by then, and an answer after that is a claim a
-/// later send took. A run begins afresh where there is none, the previous
-/// answer is more than `RUN_GAP_MILLIS` back, or the clock has not reached the
-/// time a stored answer was met.
+/// Notes a `409 idempotency_key_in_flight` and answers whether a claim's length
+/// has passed since the run's first one. A gap over `RUN_GAP_MILLIS`, or a
+/// stored time ahead of the clock, starts a new run.
 pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let now = now_millis();
     conn.execute_cached(
