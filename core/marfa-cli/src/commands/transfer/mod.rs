@@ -14,6 +14,7 @@ mod tests;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use marfa_rules::schema::OWN_TABLE;
 use marfa_transfer::{Import, Machine, Options, Preview, Report, Sheet, Target};
@@ -29,6 +30,9 @@ use crate::remote::Remote;
 use args::{ImportArgs, path_piece, refused};
 use drive::Ended;
 use show::{Plan, Undoing};
+
+const STOPPED_BEFORE_SAVING: &str =
+    "Stopped by Ctrl-C while Marfa was being read for the preview. Nothing was saved.";
 
 /// What an import writes to, for what it says and prints to undo it.
 enum Place {
@@ -128,15 +132,33 @@ fn agrees(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-fn ask(question: &str) -> Result<bool, CliError> {
+/// What the person answered, or `None` when Ctrl-C came first. The wait is in
+/// slices, since Ctrl-C raises a stop and does not interrupt a read.
+fn ask(question: &str) -> Result<Option<bool>, CliError> {
     {
         let mut err = crate::output::stderr();
         write!(err, "{question} [y/N] ")?;
         err.flush()?;
     }
+    loop {
+        if interrupt::stop().load(Ordering::Acquire) {
+            crate::errln!("");
+            return Ok(None);
+        }
+        let mut input = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialized `pollfd` is passed, with a count of one.
+        let ready = unsafe { libc::poll(&mut input, 1, 200) };
+        if ready > 0 {
+            break;
+        }
+    }
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
-    Ok(agrees(&answer))
+    Ok(Some(agrees(&answer)))
 }
 
 fn at_terminal(out: &Printer) -> bool {
@@ -218,11 +240,27 @@ fn import(
     let plan = plan_of(&import, &place, title.as_deref());
     let noun = place.noun();
 
+    // Ctrl-C raises a stop from here on, so that no request is cut off and a
+    // run that stops says what it saved.
+    interrupt::stop_on_interrupt();
     let mut said = |line: &str| crate::errln!("{line}");
     let mut machine = Machine::new(import, false);
     let first = machine.start();
-    let report = match drive::run(&mut machine, first, remote, false, &mut said) {
-        Ended::Finished(report) | Ended::Stopped(report) => report,
+    let report = match drive::run(&mut machine, first, remote, true, &mut said) {
+        Ended::Finished(report) => report,
+        Ended::Stopped(mut report) => {
+            report.stopped = Some(STOPPED_BEFORE_SAVING.into());
+            if out.json {
+                let preview = report.preview.clone().unwrap_or_default();
+                let shown = show::preview_json(&preview, &plan);
+                out.value(&document(&shown, Some(&report), false))?;
+            } else {
+                let lines = show::report_text(&report, noun, &undoing(&place, &report));
+                print_lines(out, &lines)?;
+            }
+            interrupt::ended_by_interrupt();
+            return Ok(Exit::Refused);
+        }
         Ended::Failed(_, error) => return Err(error),
     };
     if let Some(stopped) = &report.stopped {
@@ -257,18 +295,22 @@ fn import(
             "Save {} new and {} changed {noun}?",
             counts.new, counts.changed
         );
-        if !ask(&question)? {
-            out.line("Nothing was saved.")?;
-            return Ok(Exit::Done);
+        match ask(&question)? {
+            Some(true) => {}
+            Some(false) => {
+                out.line("Nothing was saved.")?;
+                return Ok(Exit::Done);
+            }
+            None => {
+                out.line("Stopped by Ctrl-C. Nothing was saved.")?;
+                interrupt::ended_by_interrupt();
+                return Ok(Exit::Refused);
+            }
         }
     }
 
-    // Ctrl-C before this point ends the command with nothing saved.
-    if writes {
-        interrupt::stop_on_interrupt();
-    }
     let step = machine.confirm();
-    let ended = drive::run(&mut machine, step, remote, writes, &mut said);
+    let ended = drive::run(&mut machine, step, remote, true, &mut said);
     let (report, error, stopped) = match ended {
         Ended::Finished(report) => (report, None, false),
         Ended::Stopped(report) => (report, None, true),
