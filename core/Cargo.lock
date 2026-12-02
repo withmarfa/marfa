@@ -2819,6 +2819,7 @@ dependencies = [
  "marfa-core",
  "marfa-rules",
  "marfa-telemetry",
+ "marfa-transfer",
  "rpassword",
  "security-framework",
  "serde",

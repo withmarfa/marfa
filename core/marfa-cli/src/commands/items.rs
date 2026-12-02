@@ -7,6 +7,7 @@ use marfa_core::{file_type_for, mime_type_for};
 use serde_json::{Map, Value, json};
 
 use super::duplicate::{self, Added, IfDuplicate};
+use super::transfer;
 use super::{PageArgs, PropertyArgs, StateFilter, TierFilter, insert_opt, object, state_list};
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
@@ -256,6 +257,16 @@ pub enum ItemsCommand {
         #[command(subcommand)]
         command: BulkActionCommand,
     },
+    /// Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records
+    /// as items of one type. Items are found again by a key, `--key` or an
+    /// `id` column, under the name `--as` gives. Shows what would change
+    /// first and asks before it saves, or saves at once with `--yes`.
+    /// Without a terminal and without `--yes`, nothing is saved.
+    Import(transfer::ItemsImportArgs),
+    /// Write the items of one type, the items a filter selects or the items
+    /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
+    /// `items import` reads back as it is.
+    Export(transfer::ItemsExportArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -1194,6 +1205,10 @@ pub fn attached_to_request(file_item_id: &str, to_id: &str) -> Request {
 }
 
 pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    let command = match command {
+        ItemsCommand::Export(args) => return transfer::items_export(args, remote, out),
+        command => command,
+    };
     if let ItemsCommand::Bin {
         command: BinCommand::Empty { confirm },
     } = &command
@@ -1339,6 +1354,11 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
             settled_at,
         } => tombstones_request(type_, links, source.as_deref(), source_ids, settled_at),
         ItemsCommand::BulkAction { command } => bulk_action_request(command)?,
+        ItemsCommand::Import(_) | ItemsCommand::Export(_) => {
+            unreachable!(
+                "an import ends in an exit code and an export in a file, both handled first"
+            )
+        }
     };
     let all = match &command {
         ItemsCommand::List(args) => args.page.all,

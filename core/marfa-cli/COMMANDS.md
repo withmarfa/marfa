@@ -29,7 +29,7 @@ Every command accepts these.
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | The server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, or the archive of an export or a restore lacks blobs it names; a retry does not change it. |
+| 1 | The server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, the archive of an export or a restore lacks blobs it names, or an import left records unsaved (refused, changed after the preview, failed or not tried); a retry does not change it. |
 | 2 | The command line or the profile file was wrong, or named no store or server. |
 | 3 | The environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again. |
 | 4 | The working copy or the queue refused under the device rules, a folder's server answers as another Marfa instance, the keychain cannot be used (locked, missing, unreadable, or none on this system), or the core stopped on a fault of its own. |
@@ -1345,6 +1345,52 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The job id. |
 
+### marfa items import
+
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. Items are found again by a key, `--key` or an `id` column, under the name `--as` gives. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
+
+```text
+marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<FILE>` | The file to read. |
+
+| Option | Description |
+| --- | --- |
+| `--type <TYPE>` | The type of the items to write. |
+| `--as <NAME>` | The name of this import. Items are written under the source `import:NAME`, and a later import finds them again by the key under that name. Two files whose keys can repeat use two names. |
+| `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
+| `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
+| `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
+| `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
+| `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
+| `--key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
+| `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
+| `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
+| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
+| `--preview` | Show what the import would do and save nothing. |
+| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked, and a command with no terminal saves nothing. |
+
+### marfa items export
+
+Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is.
+
+```text
+marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
+```
+
+| Option | Description |
+| --- | --- |
+| `--type <TYPE>` | The type of the items to write: the columns are its fields. Items of its subtypes are left out and counted. |
+| `--filter <FILTER>` | Only the items a property filter in the server's filter grammar selects. |
+| `--view <ID>` | Only the items a saved view lists, in its order. |
+| `--format <FORMAT>` | The file's format: `csv`, `tsv`, `json` or `jsonl`. Left out, the extension of `--output` names it, and a CSV file is written otherwise. One of `csv`, `tsv`, `json`, `jsonl`. |
+| `--output <PATH>` | Write the file here, which takes the place of a file already there only once every record has been read. Left out, the file goes to standard output and the report to standard error. |
+| `--guard-formulas` | Put an apostrophe before each text cell a spreadsheet would read as a formula (one that starts with `=`, `+`, `-`, `@`, a tab or a carriage return), in a CSV or TSV file. An import of the file keeps the apostrophe. |
+
 ## edges
 
 Edges between items.
@@ -2368,6 +2414,54 @@ marfa rows undo [OPTIONS] <ID> <TABLE> <BATCH>
 | Option | Description |
 | --- | --- |
 | `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
+
+### marfa rows import
+
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its rows into a table, or into a new table that `--new-table` makes. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
+
+```text
+marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ITEM> [TABLE] [FILE]...` | The item id, the table name and the file, in that order. With `--new-table`, only the file. |
+
+| Option | Description |
+| --- | --- |
+| `--new-table <TITLE>` | Make a new table with this title, holding a column for each column of the file, and put the file's rows in it. |
+| `--kind <HEADER=KIND>` | The kind of a column of a new table, as `HEADER=KIND`: `string`, `number`, `integer`, `boolean`, `url`, `email`, `date` or `datetime`. Left out, a kind is chosen from the values, and a column whose values fit no other kind is `string`. Repeat it for more. |
+| `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
+| `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
+| `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
+| `--map <HEADER=NAME>` | Send a header of the file to the column or field it names, as `HEADER=NAME`. Repeat it for more. |
+| `--skip <HEADER>` | Leave a column of the file out. Repeat it for more. |
+| `--key <HEADER>` | The file's column whose values find each record again: a column of the table for rows, and the identifier at the source for items. |
+| `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
+| `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
+| `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
+| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
+| `--preview` | Show what the import would do and save nothing. |
+| `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked, and a command with no terminal saves nothing. |
+
+### marfa rows export
+
+Write a table's rows to a file, as CSV, TSV, JSON or JSON Lines, which `rows import` reads back as it is.
+
+```text
+marfa rows export [OPTIONS] <ID> <TABLE>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The item id. |
+| `<TABLE>` | The table name. |
+
+| Option | Description |
+| --- | --- |
+| `--format <FORMAT>` | The file's format: `csv`, `tsv`, `json` or `jsonl`. Left out, the extension of `--output` names it, and a CSV file is written otherwise. One of `csv`, `tsv`, `json`, `jsonl`. |
+| `--output <PATH>` | Write the file here, which takes the place of a file already there only once every record has been read. Left out, the file goes to standard output and the report to standard error. |
+| `--guard-formulas` | Put an apostrophe before each text cell a spreadsheet would read as a formula (one that starts with `=`, `+`, `-`, `@`, a tab or a carriage return), in a CSV or TSV file. An import of the file keeps the apostrophe. |
 
 ## blobs
 

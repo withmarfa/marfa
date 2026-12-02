@@ -2,6 +2,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Map, Value, json};
 
 use super::items::IdempotencyArgs;
+use super::transfer;
 use super::{BodySource, PageArgs, object};
 use crate::error::CliError;
 use crate::output::Printer;
@@ -133,6 +134,15 @@ pub enum RowsCommand {
         #[command(flatten)]
         idempotency: IdempotencyArgs,
     },
+    /// Read a CSV, TSV, JSON, JSON Lines or Excel file and write its rows
+    /// into a table, or into a new table that `--new-table` makes. Shows
+    /// what would change first and asks before it saves, or saves at once
+    /// with `--yes`. Without a terminal and without `--yes`, nothing is
+    /// saved.
+    Import(transfer::RowsImportArgs),
+    /// Write a table's rows to a file, as CSV, TSV, JSON or JSON Lines,
+    /// which `rows import` reads back as it is.
+    Export(transfer::RowsExportArgs),
 }
 
 #[derive(Debug, Default, Args)]
@@ -349,6 +359,10 @@ fn strip_batch_place(message: &str) -> Option<String> {
 }
 
 pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    let command = match command {
+        RowsCommand::Export(args) => return transfer::rows_export(args, remote, out),
+        command => command,
+    };
     let one_row = matches!(command, RowsCommand::Put { .. } | RowsCommand::Patch { .. });
     let request = match &command {
         RowsCommand::List(args) => list_request(args),
@@ -397,6 +411,11 @@ pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             batch,
             idempotency,
         } => idempotency.apply(undo_request(item, table, batch)),
+        RowsCommand::Import(_) | RowsCommand::Export(_) => {
+            unreachable!(
+                "an import ends in an exit code and an export in a file, both handled first"
+            )
+        }
     };
     let all = match &command {
         RowsCommand::List(args) => args.page.all,

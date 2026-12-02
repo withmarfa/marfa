@@ -38,7 +38,7 @@ use crate::commands::{
     apps, attention, audit, backups, blobs, cloud, config, connectors, docs, edge_types, edges,
     events, export, extensions, hosts, housekeeping, items, keys, login, logout, metrics,
     operations, overview, owner, plugins, profile, restore, rows, search, sign_ins, sources,
-    status, tables, tags, types, update, views, webhooks, whoami,
+    status, tables, tags, transfer, types, update, views, webhooks, whoami,
 };
 use crate::device::DeviceArgs;
 use crate::error::{CliError, DOCS_HINT, Exit, long_help_footer};
@@ -737,6 +737,9 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
         Command::Metrics => metrics::run(&remote()?, &out),
         Command::Overview => overview::run(&remote()?, &out),
         Command::Whoami => whoami::run(&remote()?, &out),
+        Command::Items {
+            command: items::ItemsCommand::Import(args),
+        } => return transfer::items_import(args, &remote()?, &out),
         Command::Items { command } => items::run(command, &remote()?, &out),
         Command::Edges { command } => edges::run(command, &remote()?, &out),
         Command::EdgeTypes { command } => edge_types::run(command, &remote()?, &out),
@@ -747,6 +750,9 @@ fn run(cli: Cli) -> Result<Exit, CliError> {
         Command::Tags => tags::run(&remote()?, &out),
         Command::Extensions { command } => extensions::run(command, &remote()?, &out),
         Command::Tables { command } => tables::run(command, &remote()?, &out),
+        Command::Rows {
+            command: rows::RowsCommand::Import(args),
+        } => return transfer::rows_import(args, &remote()?, &out),
         Command::Rows { command } => rows::run(command, &remote()?, &out),
         Command::Blobs { command } => blobs::run(command, &remote()?, &out),
         Command::Keys {

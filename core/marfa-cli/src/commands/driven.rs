@@ -316,6 +316,7 @@ fn file_body(words: &[String]) -> &'static str {
         ["items", "bulk"] => r#"{"items":[]}"#,
         ["edges", "bulk"] => r#"{"edges":[]}"#,
         ["rows", "write"] => r#"{"operations":[]}"#,
+        ["rows" | "items", "import"] => "Name\nx\n",
         ["connectors", "agreements", "write"] => r#"{"clear":[]}"#,
         ["types", "register"] | ["types", "normalize"] | ["edge-types", "register"] => {
             r#"{"id":"user.x"}"#
@@ -343,6 +344,17 @@ fn given(words: &[String]) -> Vec<(String, Option<String>)> {
             "<ID>".into(),
             Some("01a1011e-87bd-7ab7-bbab-538453d75381".into()),
         )],
+        // An import reads the file by its extension, and the walk's file has none.
+        ["rows", "import"] => vec![
+            ("--format <FORMAT>".into(), Some("csv".into())),
+            (
+                "<ITEM>".into(),
+                Some("01a1011e-87bd-7ab7-bbab-538453d75381".into()),
+            ),
+            ("<TABLE>".into(), Some("table".into())),
+            ("<FILE>".into(), None),
+        ],
+        ["items", "import"] => vec![("--format <FORMAT>".into(), Some("csv".into()))],
         // A secret is otherwise read from standard input.
         ["plugins", "secret"] => vec![("--clear".into(), None)],
         _ => Vec::new(),

@@ -341,7 +341,7 @@ impl Exit {
         match self {
             Exit::Done => "done",
             Exit::Refused => {
-                "the server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, or the archive of an export or a restore lacks blobs it names; a retry does not change it"
+                "the server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, the archive of an export or a restore lacks blobs it names, or an import left records unsaved (refused, changed after the preview, failed or not tried); a retry does not change it"
             }
             Exit::Usage => {
                 "the command line or the profile file was wrong, or named no store or server"
