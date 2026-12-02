@@ -289,7 +289,12 @@ it("sends a dead write again under its key once a caller releases it", async () 
   );
 
   fate.next = "in-flight";
-  for (let pass = 0; pass < 5; pass += 1) value(await device.drain());
+  // A key the server reports in flight counts once its claim has lapsed: the
+  // first drain starts the count, and the five after it, with the store's
+  // clock two minutes on, end it.
+  value(await device.drain());
+  for (let pass = 0; pass < 5; pass += 1)
+    value(await drainWith(device, "clock-offset=120000"));
   expect((await queued(device, write.id)).verdict).toBe("dead");
   const since = await client.setItemExtension(id, "notes", { body: "theirs" });
   expect(since.ok, JSON.stringify(since.error)).toBe(true);

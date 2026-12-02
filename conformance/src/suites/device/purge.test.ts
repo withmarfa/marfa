@@ -22,6 +22,7 @@ let harness: Harness | undefined;
 afterEach(async () => {
   await harness?.stop();
   harness = undefined;
+  delete process.env.MARFA_TEST_FAULT;
 });
 
 const TRASHED = "01900000-0000-7000-8000-0000000000a1";
@@ -285,13 +286,17 @@ describe("a purge refusal names the exits a waiting write has", () => {
     const deleted = await harness.device.deleteItem(ACTIVE);
     expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
     if (!deleted.ok) return;
-    // A key the server reports in flight counts at every drain, and the
+    // A key the server reports in flight counts once the server's claim on it
+    // has lapsed. The first drain starts the count; the store's clock is then
+    // put two minutes on, so each of the five drains after it counts, and the
     // fifth makes the write dead.
     harness.server.answer(
       "DELETE",
       `/items/${ACTIVE}`,
       refusal(409, "idempotency_key_in_flight", "The key is in flight"),
     );
+    expect((await harness.device.drain()).ok).toBe(true);
+    process.env.MARFA_TEST_FAULT = "clock-offset=120000";
     for (let pass = 0; pass < 5; pass += 1)
       expect((await harness.device.drain()).ok).toBe(true);
     const queue = await harness.device.queue();
