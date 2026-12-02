@@ -1171,6 +1171,8 @@ fn tailscale_without_tailscale_says_what_to_install() {
     assert!(!rig.dir.join("marfa.env").exists());
 }
 
+/// Only a Mac guards on the Tailscale app.
+#[cfg(target_os = "macos")]
 #[test]
 fn an_installed_tailscale_app_that_is_not_running_is_never_asked_to_serve() {
     let rig = Rig::new("tailscale-closed");
