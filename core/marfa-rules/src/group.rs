@@ -1,5 +1,4 @@
-//! A saved view's `group`: what it groups by, the calendar buckets, and the
-//! identity and order of its groups, as a working copy and the server answer them.
+//! A saved view's `group`, as a working copy and the server both answer it.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

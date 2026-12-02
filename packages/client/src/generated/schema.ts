@@ -6928,7 +6928,7 @@ export interface components {
         };
         /** @description One group of the items a view lists. */
         ViewGroupCount: {
-            /** @description The value the group's items share: a tag, a property value, the ID at the far end of an edge, `true` or `false` for a `presence` bucket, or the first date of a date bucket as `YYYY-MM-DD`. `null` for items with no value. */
+            /** @description The value the group's items share: a field or property value, a tag, a status group, the ID at the far end of an edge, `true` or `false` for a `presence` bucket, or the first date of a date bucket as `YYYY-MM-DD`. `null` for items with no value. */
             key: unknown;
             /** @description The number of items in the group. */
             count: number;
@@ -34113,7 +34113,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), or it has more than 1,000 groups.
+             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups, or it holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */

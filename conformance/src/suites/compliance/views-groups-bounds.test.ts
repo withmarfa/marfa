@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 
 /**
@@ -55,6 +56,8 @@ beforeAll(async () => {
     properties: { name: "Grouped", n },
   }));
 }, FRESH_SERVER_TIMEOUT_MS + 600_000);
+
+afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 describe("the bounds on a view's groups", () => {
   it("refuses the groups of a view that lists more than 100,000 items, and answers one that lists 100,000", async () => {

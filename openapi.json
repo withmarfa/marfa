@@ -8764,7 +8764,7 @@
         "type": "object",
         "properties": {
           "key": {
-            "description": "The value the group's items share: a tag, a property value, the ID at the far end of an edge, `true` or `false` for a `presence` bucket, or the first date of a date bucket as `YYYY-MM-DD`. `null` for items with no value."
+            "description": "The value the group's items share: a field or property value, a tag, a status group, the ID at the far end of an edge, `true` or `false` for a `presence` bucket, or the first date of a date bucket as `YYYY-MM-DD`. `null` for items with no value."
           },
           "count": {
             "type": "integer",
@@ -57532,7 +57532,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), or it has more than 1,000 groups.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
+            "description": "- `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups, or it holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
             "content": {
               "application/json": {
                 "schema": {
