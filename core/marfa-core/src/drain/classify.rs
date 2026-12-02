@@ -18,6 +18,9 @@ pub(super) enum Classified {
     Environmental,
     Contract,
     Counted,
+    /// The server still holds its claim on the write's key, or did when it
+    /// answered. It counts only once the key has stayed in flight past a claim.
+    InFlight,
     Block(BlockedReason),
     BlockQueue(BlockedReason),
     /// The create's natural key resolved the held row `id`.
@@ -500,8 +503,7 @@ pub(super) fn classify(answer: &std::result::Result<Answer, CoreError>) -> Class
         }
         (409, "ancestor_unavailable") => Classified::Block(BlockedReason::AncestorUnavailable),
         (409, "version_conflict") => Classified::Block(BlockedReason::ConflictUnresolved),
-        // The request finishing or its lease expiring clears the key's claim.
-        (409, "idempotency_key_in_flight") => Classified::Counted,
+        (409, "idempotency_key_in_flight") => Classified::InFlight,
         // Not only 400, 403 and 404: a 405 or 410 read as retryable would
         // loop on a refusal that never changes.
         (400..=499, _) => Classified::Contract,

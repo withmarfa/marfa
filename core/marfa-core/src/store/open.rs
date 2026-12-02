@@ -15,13 +15,18 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// The oldest version a writer upgrades in place; it refuses an older store.
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
 /// One SQL step per version, starting at `OLDEST_UPGRADED`.
-pub(super) const UPGRADES: &[&str] = &[JOURNAL_BY_ITEM, HOLDS_WAIT_ON, MADE_FOR_AND_ORDER];
+pub(super) const UPGRADES: &[&str] = &[
+    JOURNAL_BY_ITEM,
+    HOLDS_WAIT_ON,
+    MADE_FOR_AND_ORDER,
+    CLAIM_ANCHOR,
+];
 
 /// Keys `folder_journal` by path and item, and keeps with each row the
 /// identity and bytes of the binding the item still has at its path.
@@ -131,6 +136,14 @@ const MADE_FOR_AND_ORDER: &str = concat!(
     fill_made_for!()
 );
 
+/// Keeps with each write the time of its latest unanswered send and the send
+/// an in-flight answer is measured from. A write sent before the upgrade is
+/// measured from its next send.
+const CLAIM_ANCHOR: &str = "
+ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
+ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
+";
+
 /// How a queue saved at `found` is read into this build's: the columns this
 /// build added since, which the rows leave null for `queue_seq_given` to
 /// number and the SQL to fill once the rows and the old store's `meta` are in. `None` where this build
@@ -138,6 +151,8 @@ const MADE_FOR_AND_ORDER: &str = concat!(
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if found == SCHEMA_VERSION {
         Some((&[], ""))
+    } else if found == 14 {
+        Some((&["unanswered_sent_at", "claim_anchor"], ""))
     } else if upgraded(found) {
         Some((
             &[
@@ -145,6 +160,8 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "made_for_origin",
                 "queued_seq",
                 "answered_after_seq",
+                "unanswered_sent_at",
+                "claim_anchor",
             ],
             fill_made_for!(),
         ))

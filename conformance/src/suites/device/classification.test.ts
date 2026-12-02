@@ -24,6 +24,7 @@ import type { Harness, ScriptedWrites } from "./harness.js";
 let harness: Harness | undefined;
 
 afterEach(async () => {
+  delete process.env.MARFA_TEST_FAULT;
   await harness?.stop();
   harness = undefined;
 });
@@ -77,6 +78,17 @@ function serverRow(): ScriptedWrites["read"] {
       }),
     ),
   ];
+}
+
+/**
+ * The store's clock, moved to `minutes` ahead of the real one by the debug
+ * build's `clock-offset` fault, for every command that follows. The server's
+ * claim on a key lasts a minute, and a keyed write can stay on the wire five
+ * minutes before the server claims it, so a claim can stand six minutes after
+ * a send, which no fixture waits for.
+ */
+function clockAt(minutes: number): void {
+  process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
 }
 
 /** Queue one update to the held item, script the answers, and drain `times`. */
@@ -845,33 +857,304 @@ describe("the class that is neither retries and is counted", () => {
     ).toBeNull();
   });
 
-  it("retries a key the server reports in flight, and counts it", async () => {
+  it("leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing", async () => {
     harness = await hydratedHarness("class-in-flight", { items: held() });
     const reports = await drainAgainst(
       harness,
       {
         update: [
-          refusal(409, "idempotency_key_in_flight", "still answering"),
-          refusal(409, "idempotency_key_in_flight", "still answering"),
+          ...Array.from({ length: 5 }, () =>
+            refusal(409, "idempotency_key_in_flight", "still answering"),
+          ),
           answers.updated(wireItem({ id: HELD.id, version: 4 })),
         ],
       },
-      3,
+      6,
     );
     expect(
-      reports.slice(0, 2).map((report) => report.verdicts[0]?.refusals),
-      "a key the server has not finished answering was not counted, so a write that will never settle retries forever",
-    ).toEqual([1, 2]);
+      reports.slice(0, 5).map((report) => report.verdicts[0]?.refusals),
+      "an answer the server's claim could still stand behind was counted, so five drains inside one claim made the write dead",
+    ).toEqual([0, 0, 0, 0, 0]);
     // A 409 that is neither of the two blocking ones: the status alone does
     // not decide, and this is the case that says so.
     expect(
-      reports[0]?.verdicts[0]?.verdict,
-      "a key still in flight was blocked or refused, and a further attempt clears it",
-    ).toBeNull();
+      reports.slice(0, 5).map((report) => report.verdicts[0]?.verdict),
+      "a key still in flight was blocked, refused or marked dead, and a further attempt clears it",
+    ).toEqual([null, null, null, null, null]);
     expect(
-      reports[2]?.verdicts[0]?.verdict,
+      reports[5]?.verdicts[0]?.verdict,
       "the write was not taken once the server finished with the key",
     ).toBe("accepted");
+  });
+
+  it("counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling", async () => {
+    harness = await hydratedHarness("class-in-flight-lapsed", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: Array.from({ length: 7 }, () => inFlight),
+    });
+    const drain = async (): Promise<DrainReport> => {
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    clockAt(0);
+    const first = await drain();
+    clockAt(5.5);
+    const second = await drain();
+    expect(
+      [first, second].map((report) => report.verdicts[0]?.refusals),
+      "an answer inside the claim was counted, which is what the later ones are held against",
+    ).toEqual([0, 0]);
+
+    clockAt(7);
+    const lapsed: DrainReport[] = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      lapsed.push(await drain());
+    }
+    expect(
+      lapsed.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "a key held in flight past the claim was never counted, so a write the server never finishes retries forever",
+    ).toEqual([
+      [1, null],
+      [2, null],
+      [3, null],
+      [4, null],
+      [5, "dead"],
+    ]);
+  });
+
+  it("begins the count of a key held in flight again after a send that met another answer, which may have taken the claim over", async () => {
+    harness = await hydratedHarness("class-in-flight-timeout", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        inFlight,
+        refusal(503, "unavailable", "the server timed out"),
+        ...Array.from({ length: 6 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number): Promise<DrainReport> => {
+      clockAt(minutes);
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    const counted = await drain(7);
+    expect(
+      counted.verdicts[0]?.refusals,
+      "the answer after the claim lapsed was not counted",
+    ).toBe(1);
+    // The send that met a failure may have taken the lapsed claim over, so
+    // the answers after it wait out the new claim.
+    await drain(8);
+    const waiting: DrainReport[] = [];
+    for (const minutes of [9, 12, 14.5]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer after a failed send was counted at once, behind a claim that send may have taken",
+    ).toEqual([
+      [1, null],
+      [1, null],
+      [1, null],
+    ]);
+    const lapsed = await drain(16);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not resume once the new claim could have lapsed",
+    ).toBe(2);
+  });
+
+  it("measures the claim of a key held in flight from the first in-flight answer after a send that met another answer, not from that send", async () => {
+    harness = await hydratedHarness("class-in-flight-after-503", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        // A gateway can answer this before the server has claimed the key, so
+        // the send says nothing of a claim.
+        refusal(503, "unavailable", "the gateway gave up"),
+        ...Array.from({ length: 3 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number): Promise<DrainReport> => {
+      clockAt(minutes);
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    await drain(3);
+    // The 503 at 3:00 is no claim's start. The first in-flight answer after
+    // it, at 4:00, anchors the claim, so 9:30 is within its six minutes though
+    // past six minutes after the 503.
+    const waiting: DrainReport[] = [];
+    for (const minutes of [4, 9.5]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer was counted a claim's lapse after a send answered 503, though the claim a later send holds can still stand",
+    ).toEqual([
+      [0, null],
+      [0, null],
+    ]);
+    const lapsed = await drain(10.5);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not begin once the claim could have lapsed",
+    ).toBe(1);
+  });
+
+  it("measures the claim of a key held in flight from the send whose answer was lost, not from the answer before it", async () => {
+    harness = await hydratedHarness("class-in-flight-lost", { items: held() });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    if (!edit.ok) return;
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        // The send that takes the lapsed claim over: the answer reaches the
+        // device, and the full store ends the drain before it is recorded.
+        answers.updated(wireItem({ id: HELD.id, version: 4 })),
+        ...Array.from({ length: 6 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number, fault = ""): Promise<DrainReport> => {
+      process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}${fault}`;
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    process.env.MARFA_TEST_FAULT = `clock-offset=420000,store-full-at-answer=${edit.value.id}`;
+    const lost = await harness.device.drain();
+    expect(
+      lost.ok,
+      "the drain recorded an answer the full store could not take",
+    ).toBe(false);
+    const waiting: DrainReport[] = [];
+    for (const minutes of [8, 10, 12.5]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer after a lost answer was counted behind the claim the send whose answer was lost may hold",
+    ).toEqual([
+      [0, null],
+      [0, null],
+      [0, null],
+    ]);
+    const lapsed = await drain(14);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not begin once the claim of the send whose answer was lost could have lapsed",
+    ).toBe(1);
   });
 });
 

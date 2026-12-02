@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -679,7 +679,12 @@ fn attempt(
             // been lost after the server took it, so only a row the listings
             // or the early read answered is skipped, and a pin the early read
             // asked is not asked again.
-            let pinned: Vec<String> = {
+            //
+            // A refill also reads each hidden row the copy holds, which no
+            // listing brings, so it keeps them at the server's versions as a
+            // catch-up would (`device/keep-held-hidden`). One the server no
+            // longer answers is left unmarked, and the sweep takes it out.
+            let (pinned, hidden): (Vec<String>, HashSet<String>) = {
                 let conn = core.conn()?;
                 let mut unheld = Vec::new();
                 for id in store::pins(&conn)? {
@@ -687,7 +692,16 @@ fn attempt(
                         unheld.push(id);
                     }
                 }
-                unheld
+                let mut hidden = HashSet::new();
+                if in_place {
+                    for id in store::held_hidden(&conn, &catalog)? {
+                        if !crate::reach::answered(&conn, &id)? {
+                            hidden.insert(id.clone());
+                            unheld.push(id);
+                        }
+                    }
+                }
+                (unheld, hidden)
             };
             for ids in pinned.chunks(crate::http::BULK_GET_LIMIT) {
                 crate::catch_up::refuse_if_stopped(stop)?;
@@ -718,12 +732,47 @@ fn attempt(
                                 store::put_server_edge(tx, edge)?;
                             }
                         }
+                        if hidden.contains(&row.item.id) {
+                            store::let_go_unless_kept(tx, &catalog, &row.item.id)?;
+                        }
                     }
                     for edge in &overflow {
                         store::put_server_edge(tx, edge)?;
                     }
                     Ok(())
                 })?;
+                // The bulk read leaves out an item in the bin, which a
+                // catch-up keeps (`device/keep-held-hidden`): the hidden rows
+                // it did not answer are asked of the bin, as many to a read as
+                // a filter takes.
+                let answered: HashSet<&str> = rows.iter().map(|row| row.item.id.as_str()).collect();
+                let unanswered: Vec<&str> = ids
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| hidden.contains(*id) && !answered.contains(id))
+                    .collect();
+                for asked in unanswered.chunks(crate::http::BIN_READ_IDS) {
+                    crate::catch_up::refuse_if_stopped(stop)?;
+                    let binned = http.trashed_items(asked)?;
+                    store::with_page_write(&mut *core.conn()?, |tx| {
+                        context.check(tx)?;
+                        for row in &binned {
+                            crate::reach::set_listed(
+                                tx,
+                                &row.item.id,
+                                row.listed.ok_or_else(crate::reach::invalid)?,
+                            )?;
+                            store::take_server_item(
+                                tx,
+                                &row.item,
+                                Some(&row.metadata.tags),
+                                &catalog,
+                            )?;
+                            store::let_go_unless_kept(tx, &catalog, &row.item.id)?;
+                        }
+                        Ok(())
+                    })?;
+                }
             }
             let conn = core.conn()?;
             context.check(&conn)?;

@@ -584,3 +584,228 @@ fn a_write_resent_after_a_renewal_is_sent_to_no_other_instance() {
         assert!(reach::expired(&conn).unwrap());
     }
 }
+
+#[test]
+fn a_key_in_flight_counts_only_once_it_has_stayed_so_past_the_servers_claim() {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![crate::scripted::refusal(409, "idempotency_key_in_flight")],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let state = || {
+        let write = core.queue().unwrap().pop().unwrap();
+        (write.verdict, write.refusals)
+    };
+    for drain in 1..=5 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, 0),
+            "drain {drain} counted an answer the server's claim could still stand behind"
+        );
+    }
+    assert_eq!(
+        server.seen("/items/a").len(),
+        5,
+        "the write was not sent each drain"
+    );
+
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?1,
+                              claim_anchor = claim_anchor - ?1",
+            [store::claim_lapse_millis()],
+        )
+        .unwrap();
+    for counted in 1..=4 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, counted),
+            "an in-flight answer after the claim lapsed was not counted"
+        );
+    }
+    core.drain().unwrap();
+    assert_eq!(
+        state(),
+        (Some(Verdict::Dead), 5),
+        "a key held in flight for good was never marked dead"
+    );
+}
+
+fn backdate_sends(core: &Core, by: i64) {
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE queue SET unanswered_sent_at = unanswered_sent_at - ?1,
+                              claim_anchor = claim_anchor - ?1",
+            [by],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_timeout_that_took_over_a_lapsed_claim_ends_the_anchor_that_counted_it() {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![
+            crate::scripted::refusal(409, "idempotency_key_in_flight"),
+            crate::scripted::refusal(503, "unavailable"),
+            crate::scripted::refusal(409, "idempotency_key_in_flight"),
+        ],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let state = || {
+        let write = core.queue().unwrap().pop().unwrap();
+        (write.verdict, write.refusals)
+    };
+    core.drain().unwrap();
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
+    core.drain().unwrap();
+    assert_eq!(state(), (None, 0));
+    for drain in 1..=6 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, 0),
+            "in-flight answer {drain} after the timeout counted behind the claim that send took"
+        );
+    }
+}
+
+#[test]
+fn a_send_whose_answer_never_came_anchors_the_claim_for_the_in_flight_answers_after_it() {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![crate::scripted::refusal(409, "idempotency_key_in_flight")],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let id = core.queue().unwrap().pop().unwrap().id;
+    let state = || {
+        let write = core.queue().unwrap().pop().unwrap();
+        (write.verdict, write.refusals)
+    };
+    core.drain().unwrap();
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
+    // A drain that went out and ended before it read the answer: the app was
+    // killed, or an error that ends a drain came first. The send is noted and
+    // no answer is recorded.
+    store::mark_sent(&core.conn().unwrap(), &id).unwrap();
+    for drain in 1..=6 {
+        core.drain().unwrap();
+        assert_eq!(
+            state(),
+            (None, 0),
+            "in-flight answer {drain} after a lost answer counted behind the claim the lost send may hold"
+        );
+    }
+}
+
+#[test]
+fn a_member_of_a_split_batch_sent_alone_is_not_counted_on_the_run_of_the_batchs_key() {
+    const PATH: &str = "/items/item/tables/steps/rows";
+    let server = crate::scripted::Scripted::start();
+    let (_dir, core) = deleting(&server, &[]);
+    {
+        let conn = core.conn().unwrap();
+        store::upsert_item(
+            &conn,
+            &store::testing::note("item", "T", "", "2026-11-19T09:00:00.000Z"),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO item_tables (item_id, name, state) VALUES ('item', 'steps', 'owed')",
+            [],
+        )
+        .unwrap();
+        for (seq, (id, row)) in (100_i64..).zip([
+            ("w", "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70"),
+            ("m", "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71"),
+        ]) {
+            let op = json!({ "op": "put", "id": row, "values": { "count": seq } });
+            conn.execute(
+                "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+                 VALUES (?1, ?2, 'write_rows', 'item', 'steps', ?2, ?3, 0, 'at')",
+                rusqlite::params![seq, id, json!({ "operations": [&op] }).to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO rows_laid (write_id, seq, item_id, name, id, ops, at)
+                 VALUES (?1, ?2, 'item', 'steps', ?3, ?4, 'at')",
+                rusqlite::params![id, seq, row, json!([op]).to_string()],
+            )
+            .unwrap();
+        }
+    }
+    server.on(
+        PATH,
+        vec![
+            crate::scripted::refusal(409, "idempotency_key_in_flight"),
+            // The first request finished after all, and its answer is replayed.
+            crate::scripted::certified(crate::scripted::Answer::Json {
+                status: 400,
+                body: r#"{"error":{"code":"validation_failed","message":"scripted","details":{"operation":0}}}"#
+                    .into(),
+                headers: vec![("Idempotency-Replayed".into(), "true".into())],
+            }),
+            crate::scripted::refusal(409, "idempotency_key_in_flight"),
+        ],
+    );
+    core.drain().unwrap();
+    let batch = server.seen(PATH);
+    let sent: serde_json::Value = serde_json::from_slice(&batch[0].body).unwrap();
+    assert_eq!(
+        sent["operations"].as_array().map(Vec::len),
+        Some(2),
+        "the two writes did not go as one batch"
+    );
+    backdate_sends(&core, store::claim_lapse_millis() + 5_000);
+    core.drain().unwrap();
+    core.drain().unwrap();
+    let member = store::queued_write(&core.conn().unwrap(), "m")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (member.verdict, member.refusals),
+        (None, 0),
+        "the member sent alone under its own key was counted at once, on the anchor of the batch's key"
+    );
+}
+
+#[test]
+fn a_write_that_joins_a_batch_takes_the_sends_of_the_batchs_key() {
+    let server = crate::scripted::Scripted::start();
+    let (_dir, core) = deleting(&server, &["a", "b"]);
+    let queue = core.queue().unwrap();
+    let (lead, member) = (queue[0].clone(), queue[1].clone());
+    let (a, b) = (lead.id.clone(), member.id.clone());
+    let conn = core.conn().unwrap();
+    store::mark_sent(&conn, &b).unwrap();
+    store::note_in_flight(&conn, &b).unwrap();
+    conn.execute(
+        "UPDATE queue SET claim_anchor = claim_anchor - ?1 WHERE id = ?2",
+        rusqlite::params![store::claim_lapse_millis() + 5_000, b],
+    )
+    .unwrap();
+    store::mark_sent(&conn, &a).unwrap();
+    crate::drain::rows::mark_joined(&conn, &lead, &[member]).unwrap();
+    let sends = |id: &str| -> (Option<i64>, Option<i64>) {
+        conn.query_row(
+            "SELECT unanswered_sent_at, claim_anchor FROM queue WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        sends(&b),
+        sends(&a),
+        "a member kept the sends of a key the batch was not sent under"
+    );
+}

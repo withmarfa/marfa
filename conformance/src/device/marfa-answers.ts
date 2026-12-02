@@ -175,6 +175,8 @@ export function wireType(
     provenance?: Record<string, unknown>;
     /** Overrides what the listing says of creating items of the type. */
     creatable?: boolean;
+    /** The `revision` the listing answers; absent where the type has none. */
+    revision?: string;
   } = {},
 ): Record<string, unknown> {
   // Core and system roots are shipped; the other fixture roots model registrations.
@@ -217,6 +219,7 @@ export function wireType(
     },
     own_roles: [],
     creatable: options.creatable ?? !/^(system|app)\./.test(id),
+    ...(options.revision === undefined ? {} : { revision: options.revision }),
     provenance:
       options.provenance ??
       (shipped

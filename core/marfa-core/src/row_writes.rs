@@ -1163,7 +1163,9 @@ pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
     };
     keys.push(key);
     conn.execute_cached(
-        "UPDATE queue SET spent_keys = ?2, idempotency_key = ?3 WHERE id = ?1",
+        "UPDATE queue SET spent_keys = ?2, idempotency_key = ?3,
+                unanswered_sent_at = NULL, claim_anchor = NULL
+          WHERE id = ?1",
         params![
             id,
             serde_json::to_string(&keys)?,

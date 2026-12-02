@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   catchupTooOld,
@@ -16,6 +17,7 @@ import {
   typeCatalog,
   wireEdge,
   wireItem,
+  wireType,
   withMetadata,
   type WireEdgeOptions,
   type WireItemOptions,
@@ -61,6 +63,9 @@ async function agedOut(
     /** The reach every read of the log's head names, the scripted one
      *  unless named. */
     reach?: () => string;
+    /** The type catalog every read of it answers, the shipped one unless
+     *  named. */
+    catalog?: () => Answer;
   } = {},
 ): Promise<{
   h: Harness;
@@ -81,7 +86,7 @@ async function agedOut(
     );
   scriptHydration(h.server, {
     head: () => head.now,
-    catalog: () => refuse.types ?? typeCatalog(),
+    catalog: () => refuse.types ?? options.catalog?.() ?? typeCatalog(),
     items: rows,
     pageSize: options.pageSize,
     drop: options.drop,
@@ -250,6 +255,71 @@ describe("a copy whose cursor aged out", () => {
     expect(changed.ok && changed.value.version).toBe(2);
     // The witness: the whole copy answers the same edge read.
     expect((await h.device.edgesFrom("changed")).ok).toBe(true);
+  });
+
+  it("keeps a hidden item the copy held, at the version the server holds, and lets go of one the server no longer answers", async () => {
+    const HIDDEN = "app.other.setting";
+    const rows: Rows = { "core.note": [{ item: { id: "stays" } }] };
+    const server: { version: number; purged: boolean } = {
+      version: 1,
+      purged: false,
+    };
+    const { h } = await agedOut("refill-hidden", rows, {
+      catalog: () => typeCatalog([wireType(HIDDEN, { parent: "core.note" })]),
+      before: async (held) => {
+        for (const id of ["s1", "s2"]) {
+          held.server.copyAnswer("GET", `/items/${id}`, () =>
+            id === "s2" && server.purged
+              ? refusal(404, "not_found", "gone")
+              : {
+                  kind: "json",
+                  status: 200,
+                  body: withMetadata(
+                    wireItem({
+                      id,
+                      type: HIDDEN,
+                      version: id === "s1" ? server.version : 1,
+                    }),
+                  ),
+                },
+          );
+          held.server.copyAnswer("GET", `/items/${id}/edges`, edgesPage([]));
+          expect((await held.device.pin(id)).ok).toBe(true);
+        }
+        // A copy an earlier release made held both, listed and unpinned, by
+        // an event.
+        const db = new DatabaseSync(held.device.store);
+        try {
+          db.prepare("DELETE FROM pins").run();
+          for (const id of ["s1", "s2"])
+            db.prepare(
+              "INSERT OR REPLACE INTO meta (key, value) VALUES (?, 'true')",
+            ).run(`item_listed/${id}`);
+        } finally {
+          db.close();
+        }
+      },
+    });
+    server.version = 3;
+    server.purged = true;
+
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
+    expect(refilled.ok && refilled.value.in_place).toBe(true);
+
+    const kept = await h.device.get("s1");
+    expect(
+      kept.ok,
+      "the refill let go of a hidden item the copy held, which a catch-up keeps",
+    ).toBe(true);
+    expect(
+      kept.ok && kept.value?.version,
+      "the refill kept a hidden item at the version it held",
+    ).toBe(3);
+    expect(
+      (await h.device.get("s2")).ok,
+      "the refill kept a hidden item the server no longer answers",
+    ).toBe(false);
   });
 
   it("answers stale through an interrupted refill, sweeping nothing, and carries on in place", async () => {

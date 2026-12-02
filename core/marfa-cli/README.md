@@ -41,22 +41,23 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 
 ## Limits and timings
 
-| What                                                                   | Limit                                                                                                                                                |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An answer to begin, and then to be read                                | 90 seconds each, which an operation that works before it answers needs                                                                               |
-| A streamed answer, such as `events`                                    | Fails after 45 seconds of silence                                                                                                                    |
-| `marfa docs`                                                           | 10 seconds to connect, then 30 seconds each for the answer to begin and to be read                                                                   |
-| A profile's `key_command`                                              | 60 seconds; a refusal quotes the last line of its standard error, up to 200 characters                                                               |
-| A command that works a folder another process holds                    | Asks it to let go and waits up to 10 seconds, then is refused with `reading_handle`                                                                  |
-| A watch that let a folder go                                           | Tries to take it back every second                                                                                                                   |
-| A `folders watch` pass that has not finished after Ctrl-C or `SIGTERM` | Left behind after 2 seconds, and the watch ends; what it had not finished stays queued or on disk                                                    |
-| `folders watch` with no directory: the registry                        | Read again every 2 seconds                                                                                                                           |
-| A listed folder that cannot be opened                                  | Tried again every 5 seconds                                                                                                                          |
-| Listed folders whose directories cannot be found                       | Reported together once the set has stayed the same for 2 seconds; each looked for again after 5 seconds, then at a wait that doubles up to 5 minutes |
-| A folder whose watch ended                                             | Tried again after 60 seconds                                                                                                                         |
+| What                                                                   | Limit                                                                                                                                                              |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An answer to begin, and then to be read                                | 90 seconds each, which an operation that works before it answers needs                                                                                             |
+| A write a drain sends with an `Idempotency-Key`                        | 5 minutes in all, from connecting to the end of the answer; a write left unanswered is counted as a failed connection                                              |
+| A streamed answer, such as `events`                                    | Fails after 45 seconds of silence                                                                                                                                  |
+| `marfa docs`                                                           | 10 seconds to connect, then 30 seconds each for the answer to begin and to be read                                                                                 |
+| A profile's `key_command`                                              | 60 seconds; a refusal quotes the last line of its standard error, up to 200 characters                                                                             |
+| A command that works a folder another process holds                    | Asks it to let go and waits up to 10 seconds, then is refused with `reading_handle`                                                                                |
+| A watch that let a folder go                                           | Tries to take it back every second                                                                                                                                 |
+| A `folders watch` pass that has not finished after Ctrl-C or `SIGTERM` | Left behind after 2 seconds, and the watch ends; what it had not finished stays queued or on disk                                                                  |
+| `folders watch` with no directory: the registry                        | Read again every 2 seconds                                                                                                                                         |
+| A listed folder that cannot be opened                                  | Tried again every 5 seconds                                                                                                                                        |
+| Listed folders whose directories cannot be found                       | Reported together once the set has stayed the same for 2 seconds; each looked for again after 5 seconds, then at a wait that doubles up to 5 minutes               |
+| A folder whose watch ended                                             | Tried again after 60 seconds                                                                                                                                       |
 | A folder whose server answers as another Marfa instance                | Not watched; tried again once its key, its server or its `.marfa/folder.yaml` changes, or once an hourly read of the server's root finds the folder's own instance |
-| A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait  |
-| The watch's log                                                        | Checked for size every 10 seconds                                                                                                                    |
+| A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait                |
+| The watch's log                                                        | Checked for size every 10 seconds                                                                                                                                  |
 
 ## Syncing folders from login
 

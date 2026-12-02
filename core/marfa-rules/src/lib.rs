@@ -18,6 +18,7 @@ pub mod filter;
 pub mod folder;
 pub mod grammar;
 pub mod group;
+pub mod idempotency;
 pub mod integers;
 pub mod json_text;
 pub mod names;

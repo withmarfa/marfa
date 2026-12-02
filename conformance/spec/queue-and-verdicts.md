@@ -1412,7 +1412,7 @@ When a write meets an environmental failure that is counted and the write's prev
 
 ### `queue-and-verdicts/streak-cleared`
 
-When a write is answered in a way that is not an environmental failure, or is released, a device MUST clear its environmental streak and the times of the first and the latest failure of its run.
+When a write is answered in a way that is not an environmental failure and not a `409 idempotency_key_in_flight` that counts nothing (`queue-and-verdicts/in-flight-counted`), or is released, a device MUST clear its environmental streak and the times of the first and the latest failure of its run.
 
 **Reason:** the streak counts drains in a row, so a drain in which the write was answered ends the run.
 
@@ -1572,11 +1572,11 @@ When a write is answered `2xx` with a body the device cannot read as its operati
 
 ### `queue-and-verdicts/in-flight-counted`
 
-When the server answers a write `409 idempotency_key_in_flight`, a device MUST count a refusal against the write rather than block or refuse it.
+When the server answers a write `409 idempotency_key_in_flight`, a device MUST leave the write unblocked and uncounted until the server's claim on its key could have lapsed, measured from the latest send of that key whose answer was lost where there is one and otherwise from the first send answered so since the write's last answer of any other kind, and count a refusal against it with each such answer after that.
 
-**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it.
+**Reason:** the status alone does not decide: this `409` is neither of the two that block, and the server finishing with the key clears it. The device gets its answer at once, so five drains in a few seconds are one claim answering five times, and counting each would make a write the server is about to finish `dead`. The claim lasts 60 seconds (`marfa_rules::idempotency::CLAIM_MILLIS`), and the server takes it only once it has read the whole request body, so a send can be claimed as late as the longest it stays on the wire. A device gives a write that carries an `Idempotency-Key` one deadline of 5 minutes for connecting, sending the body and waiting for the answer, and counts a timeout against that deadline as it counts any other (`queue-and-verdicts/streak-counted`). A claim a send took has therefore lapsed 6 minutes after that send. The anchor is a send, not an answer: a device notes the time of each send before the request goes out, and a send answered with nothing, because the app ended or an error that ends a drain came first, is the anchor of the next in-flight answer, since it may have taken a lapsed claim over. A send answered with anything else is no anchor, because a proxy can answer `503` before the server has claimed the key: the answer ends the anchor, and the first send answered in flight after it begins the next. An in-flight answer never moves the anchor, so a key that stays held counts with every answer once the anchor has lapsed and the write reaches the ceiling instead of retrying for good. A fresh key, a release, a verdict and a write sent back unsent end the anchor, and a write batched under another's key takes the anchor of that key. An anchor ahead of the device's clock, which a clock set back leaves, stays where it is: the write is counted no earlier than 6 minutes after the send in real time, and the clock passes it. An in-flight answer that counts nothing leaves the environmental streak as it was, so a write that times out and is held in flight in turn still reaches the streak that sets it aside (`queue-and-verdicts/stuck-write-set-aside`).
 
-**Tests:** `device/classification.test.ts › retries a key the server reports in flight, and counts it`.
+**Tests:** `device/classification.test.ts › leaves a write whose key the server reports in flight waiting while the claim can stand, counting nothing`, `› counts a key the server still reports in flight once the claim has lapsed, and marks the write dead at the ceiling`, `› begins the count of a key held in flight again after a send that met another answer, which may have taken the claim over`, `› measures the claim of a key held in flight from the first in-flight answer after a send that met another answer, not from that send`, `› measures the claim of a key held in flight from the send whose answer was lost, not from the answer before it`.
 
 ### `queue-and-verdicts/counted-goes-on`
 

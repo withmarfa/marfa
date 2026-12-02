@@ -303,8 +303,8 @@ fn instance_changed() -> CoreError {
 #[test]
 fn another_instance_refusing_a_write_ends_the_drain_with_the_queue_kept_and_unsent() {
     // The witness: the same status under another code is about the write,
-    // which the drain counts and goes on past.
-    for (code, counted) in [
+    // which the drain leaves waiting and goes on past.
+    for (code, about_the_write) in [
         ("idempotency_key_in_flight", true),
         (INSTANCE_CHANGED, false),
     ] {
@@ -327,9 +327,10 @@ fn another_instance_refusing_a_write_ends_the_drain_with_the_queue_kept_and_unse
             Some(crate::scripted::INSTANCE),
             "the write did not name the copy's instance"
         );
-        if counted {
+        if about_the_write {
             assert!(drained.is_ok(), "{drained:?}");
-            assert_eq!(row(&first.id).refusals, 1);
+            assert_eq!(row(&first.id).verdict, None);
+            assert_eq!(server.seen("/edges/e1").len(), 1, "sent once");
             assert_eq!(server.seen("/edges/e2").len(), 2, "sent and read back");
             assert!(!reach::expired(&conn).unwrap());
             continue;

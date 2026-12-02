@@ -34,9 +34,10 @@ const MENTOR = {
 };
 
 /**
- * @param {{ registered?: () => boolean, streamFails?: () => boolean }} [options]
+ * @param {{ registered?: () => boolean, streamFails?: () => boolean, revision?: () => string }} [options]
  *   `registered` adds a type to the catalog; `streamFails` answers a
- *   catch-up's stream 500.
+ *   catch-up's stream 500; `revision` is the revision the server answers for
+ *   the recipe type.
  */
 async function scripted(options = {}) {
   const server = createServer((req, res) => {
@@ -59,7 +60,7 @@ async function scripted(options = {}) {
             fields: { title: { type: "string" } },
             display_hints: { title_field: "title" },
           },
-          RECIPE,
+          { ...RECIPE, revision: options.revision?.() ?? "r1" },
           ...(options.registered?.() ? [LATE] : []),
         ],
         next_cursor: null,
@@ -138,6 +139,9 @@ test("holds the types Marfa ships before a server's catalog is read, then reads 
   );
   assert.equal(recipe.titleField, "title");
   assert.equal(recipe.creatable, false);
+  // The revision the server answered, and none for a type it named none for.
+  assert.equal(recipe.revision, "r1");
+  assert.equal(core.itemType("core.note").revision, undefined);
   // A catalog that says nothing of a type reads it as creatable.
   assert.equal(core.itemType("core.note").creatable, true);
   // The definition is the field as `GET /types/{id}` answers it, which carries
@@ -177,6 +181,28 @@ test("holds the types Marfa ships before a server's catalog is read, then reads 
       assert.equal(error.local.code, "unknown_type");
       return true;
     },
+  );
+});
+
+test("moves a type's revision when a catch-up takes a changed type", async (t) => {
+  let revision = "r1";
+  const server = await scripted({ revision: () => revision });
+  t.after(server.close);
+  const dir = mkdtempSync(join(tmpdir(), "marfa-node-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const core = MarfaCore.open(join(dir, "core.sqlite"), server.url, "k");
+  await core.hydrate(["core.note"], SliceTier.Library);
+  assert.equal(core.itemType("acme.recipe").revision, "r1");
+
+  assert.equal((await core.catchUp()).catalogChanged, false);
+  assert.equal(core.itemType("acme.recipe").revision, "r1");
+
+  revision = "r2";
+  assert.equal((await core.catchUp()).catalogChanged, true);
+  assert.equal(
+    core.itemType("acme.recipe").revision,
+    "r2",
+    "the copy kept the revision it first held",
   );
 });
 

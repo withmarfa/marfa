@@ -614,6 +614,15 @@ fn a_hydration_that_starts_while_a_hold_fills_waits_and_then_hydrates() {
             "10"
         };
         copy.server.on("/items", vec![no_rows()]);
+        // A refill asks for the hidden row the copy holds, and the server no
+        // longer answers it.
+        copy.server.on(
+            "/items/bulk-get",
+            vec![scripted::certified(scripted::json(
+                200,
+                r#"{"data":[],"metadata":[],"listed":[]}"#,
+            ))],
+        );
         copy.server.on("/events", hydration_events(at));
         let held = held_hold(&copy.core);
         let (_stop, hydrated) = hydrate(&copy.core, in_place);

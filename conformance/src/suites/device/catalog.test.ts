@@ -134,6 +134,7 @@ describe("The type catalog a working copy holds", () => {
       origin: "registered",
       plugin: null,
       creatable: true,
+      revision: null,
     };
     const { fields, ...rest } = recipe;
     expect(
@@ -647,6 +648,52 @@ describe("The type catalog a working copy holds", () => {
     expect(value(await device.itemType("acme.fed"), "acme.fed").creatable).toBe(
       true,
     );
+  });
+
+  it("answers each type's revision as the server last answered it, and moves it and the catalog version when a refresh changes the type", async () => {
+    harness = await startHarness("catalog-revision");
+    const { server, device } = harness;
+    let revision = "r1";
+    const types = () =>
+      typeCatalog([
+        wireType("acme.own", { revision }),
+        wireType("acme.child", { parent: "acme.own", revision: "child-1" }),
+        wireType("acme.silent"),
+      ]);
+    scriptHydration(server, {
+      head: "1",
+      catalog: types(),
+      edgeTypes: () => edgeTypeCatalog([]),
+    });
+    server.copyAnswer("GET", "/types", () => types());
+    server.copyAnswer("GET", "/events", copyLiveReplay("1", []));
+    value(await device.hydrate(["core.note"], "library"), "the hydration");
+    const read = async (id: string) =>
+      value(await device.itemType(id), id).revision;
+    expect(await read("acme.own")).toBe("r1");
+    expect(
+      await read("acme.child"),
+      "a child took its parent's revision, or lost its own",
+    ).toBe("child-1");
+    expect(await read("acme.silent")).toBeNull();
+    expect(await read("core.note")).toBeNull();
+
+    const held = value(await device.status(), "the state report");
+    value(await device.catchUp(), "a catch-up against the same catalog");
+    expect(
+      value(await device.status(), "the state report").catalog_version,
+    ).toBe(held.catalog_version);
+
+    revision = "r2";
+    value(await device.catchUp(), "a catch-up against a changed type");
+    expect(
+      await read("acme.own"),
+      "the copy kept the revision it first held",
+    ).toBe("r2");
+    expect(
+      value(await device.status(), "the state report").catalog_version,
+      "a changed revision left the catalog version where it was",
+    ).not.toBe(held.catalog_version);
   });
 
   it("keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog", async () => {

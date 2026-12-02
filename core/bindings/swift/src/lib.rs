@@ -715,6 +715,10 @@ pub struct ItemType {
     pub description: Option<String>,
     pub parent: Option<String>,
     pub version: i64,
+    /// The `revision` the server last answered for the type, to send back as the `revision` of a
+    /// `PUT` or `DELETE /types/{id}` (`types/revision-put-current`). It changes when the copy
+    /// syncs a changed type. `nil` where the catalog carries none, such as a type Marfa ships.
+    pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.
     pub tables: JsonObject,
@@ -814,6 +818,7 @@ impl From<marfa_core::ItemType> for ItemType {
             description: held.description,
             parent: held.parent,
             version: held.version,
+            revision: held.revision,
             fields: held.fields.into_iter().map(Into::into).collect(),
             tables: held.tables.into(),
             title_field: held.title_field,

@@ -366,6 +366,9 @@ export interface ItemType {
   plugin: { name: string; version: string } | null;
   /** Whether a person can create items of the type. */
   creatable: boolean;
+  /** The `revision` the server last answered for the type; null where it
+   *  answered none. */
+  revision: string | null;
 }
 
 /** An edge type as the copy holds it. */

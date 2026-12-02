@@ -181,7 +181,7 @@ pub(super) fn mark_joined(
             "UPDATE queue SET batched_with = ?2 WHERE id = ?1",
             params![member.id, lead.id],
         )?;
-        store::mark_sent(conn, &member.id)?;
+        store::mark_sent_under(conn, &member.id, &lead.id)?;
     }
     Ok(())
 }
@@ -243,14 +243,14 @@ pub(super) fn settle(
         (WriteKind::UndoRows, Classified::Success, Ok(answer)) => {
             match undo_answer(row, &answer.body) {
                 Ok(()) => undone(core, row, Some(answer)),
-                Err(why) => counted(core, &writes, Some(&answer.body), Some(why)),
+                Err(why) => counted(core, &writes, Some(&answer.body), Some(why), true),
             }
         }
         (WriteKind::UndoRows, Classified::Delivered, Ok(_)) => undone(core, row, None),
         (WriteKind::WriteRows, Classified::Success, Ok(answer)) => {
             match rows_answer(&writes, &answer.body) {
                 Ok(read) => taken(core, &writes, Some((answer, read))),
-                Err(why) => counted(core, &writes, Some(&answer.body), Some(why)),
+                Err(why) => counted(core, &writes, Some(&answer.body), Some(why), true),
             }
         }
         (WriteKind::WriteRows, Classified::Delivered, Ok(_)) => taken(core, &writes, None),
@@ -416,12 +416,15 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
     })
 }
 
-/// One refusal counted against each write, and `dead` at the ceiling.
+/// One refusal counted against each write, and `dead` at the ceiling. The
+/// in-flight anchor ends with the count unless the count is an in-flight
+/// answer's own (`ends_anchor` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],
     envelope: Option<&str>,
     reason: Option<String>,
+    ends_anchor: bool,
 ) -> Result<Settled> {
     let ends = recorded(core, || {
         let mut conn = core.conn()?;
@@ -429,7 +432,11 @@ pub(super) fn counted(
         let mut ends = Vec::with_capacity(writes.len());
         for write in writes {
             same_attempt(&tx, write)?;
-            let refusals = store::count_refusal(&tx, &write.id)?;
+            let refusals = if ends_anchor {
+                store::count_refusal(&tx, &write.id)?
+            } else {
+                store::count_lapsed_in_flight(&tx, &write.id)?
+            };
             let dead = refusals >= store::CEILING;
             if dead {
                 store::record_verdict(
@@ -742,7 +749,24 @@ fn whole(
         Classified::Block(reason) | Classified::BlockQueue(reason) => {
             (Verdict::Blocked, reason.as_str().to_string())
         }
-        _ => return counted(core, writes, envelope, None),
+        Classified::InFlight => {
+            let lapsed = recorded(core, || {
+                let mut conn = core.conn()?;
+                let tx = conn.transaction()?;
+                let mut lapsed = false;
+                for write in writes {
+                    lapsed |= store::note_in_flight(&tx, &write.id)?;
+                }
+                tx.commit()?;
+                Ok(lapsed)
+            })?;
+            if !lapsed {
+                let told = told_as(core, writes, |now| Settled::plain(None, None, now.refusals))?;
+                return lead_with_joined(told);
+            }
+            return counted(core, writes, envelope, None, false);
+        }
+        _ => return counted(core, writes, envelope, None, true),
     };
     recorded(core, || {
         let mut conn = core.conn()?;

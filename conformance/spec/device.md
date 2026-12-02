@@ -1168,6 +1168,14 @@ When an event changes a hidden item that a working copy holds, a device MUST app
 
 **Tests:** `device/hidden-types-slice.test.ts › keeps a hidden item an earlier release held and applies its update, and lists or finds it only where its exact type is named`.
 
+### `device/keep-held-hidden-refill`
+
+When a stale copy is filled again in place, a device MUST keep each hidden item the copy holds that its slice keeps held, in the bin or out of it, at the version the server holds, and let go of one the server no longer answers.
+
+**Reason:** the listings a refill reads leave hidden types out (`folder-setup/search-default-types`), so a refill that kept only what they bring would drop what an ordinary catch-up keeps (`device/keep-held-hidden`), and the copy would no longer hold offline what the person can still read. The bulk read leaves out an item in the bin, which a catch-up keeps, so a refill asks the bin for the hidden items the bulk read did not answer, as many to a read as a filter takes (`search-and-filters/filter-max-conditions`), not a read to each. A hidden item the server purged, or its key can no longer read, is answered by neither, and goes with the rows the refill did not bring.
+
+**Tests:** `device/refill.test.ts › keeps a hidden item the copy held, at the version the server holds, and lets go of one the server no longer answers`.
+
 ### `device/read-hidden-bin`
 
 When a caller reads the bin, or a local list names the bin's state alone, a device MUST answer an `app.*` item in the bin as it answers an item of any other type.
@@ -5036,7 +5044,7 @@ A device MUST answer a read of either catalog from its copy alone, with no serve
 
 ### `device/catalog-type-read`
 
-A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), and whether a person can create items of it (`device/catalog-type-creatable`).
+A device MUST answer an item type as `GET /types/{id}` answers it (`types/read`): its label and parent as declared, its plural (`types/plural`), its fields with those it inherits, each naming the type that declares it, with the label it is shown by (`types/field-label`), and a field declared again nearer the type taking the place of the one above, each display hint, the icon among them, from the nearest type that sets it (`types/read-display-hint`), its feed window (`device/catalog-feed-window`), where it came from (`device/catalog-type-provenance`), whether a person can create items of it (`device/catalog-type-creatable`), and its `revision` (`device/catalog-type-revision`).
 
 **Tests:** `device/catalog.test.ts › reads a registered type with its label and inherited fields, and an edge type's reverse name, from the copy alone`, `device/fidelity.test.ts › reads a registered type and edge type from a working copy as the server answers them`, `device/folders-frontmatter.test.ts › takes each display hint from the nearest type that sets it, as the server resolves them`.
 
@@ -5071,6 +5079,14 @@ A device MUST move the catalog version when a refresh changes a type's origin or
 **Reason:** a plugin update that changes only its version is visible through the catalog version (`device/catalog-version-moves`). The server keeps a type's creator on replacement (`types/creator-snapshot`), and a copy that still holds a creator answers the same catalog after catching up.
 
 **Tests:** `device/fidelity.test.ts › reads a platform type, a registered type and a plugin's type with the origin and plugin the server names, and moves the catalog version as the plugin installs and updates`, `device/catalog.test.ts › answers each type's origin and plugin from the copy alone, and moves the catalog version when a refresh changes provenance`, `device/catalog.test.ts › keeps the catalog version where it was when a copy that held a type's creator catches up against the same catalog`.
+
+### `device/catalog-type-revision`
+
+A device MUST answer an item type's `revision` as the server last answered it for the type (`types/revision-read`), and none where the server answered none, taking a changed one when a refresh changes the type and moving the catalog version with it.
+
+**Reason:** an app that reads a type from the copy and sends it back names that `revision` to refuse a write the type has outgrown (`types/revision-put-stale`), so a copy that kept the first one it read would send a stale one for good. A shipped type or a type a catalog names none for has none, so the device does not make one.
+
+**Tests:** `device/catalog.test.ts › answers each type's revision as the server last answered it, and moves it and the catalog version when a refresh changes the type`.
 
 ### `device/catalog-type-creatable`
 
@@ -7356,15 +7372,15 @@ If a purge is sent and no answer comes, then a device MUST keep the item and ref
 
 ### `device/trash-waiting-write`
 
-If a write to an item that a several-item trash names, or lists as taken with it, a move of an edge to start from the item included, has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing and leaving the queue as it was.
+If a write to an item that a several-item trash names, or lists as taken with it, a move of an edge to start from the item included, has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing and leaving the queue as it was.
 
-**Reason:** the write would reach rows that are in the bin, and a write that carried a person's content would be lost. The refusal names the commands that take each waiting write out of its wait, as a purge's does.
+**Reason:** the write would reach rows that are in the bin, and a write that carried a person's content would be lost. The refusal names the commands that take each waiting write out of its wait, as a purge's does, and lists the writes as `device/trash-waiting-writes-listed` says.
 
 **Tests:** `device/trash-several.test.ts › refuses a trash over %s, sending nothing and keeping the queue`.
 
 ### `device/trash-waiting-create`
 
-If a create that names the `source_id` of an item a several-item trash names or lists as taken, under that item's `source` or naming no `source`, has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing and leaving the queue as it was.
+If a create that names the `source_id` of an item a several-item trash names or lists as taken, under that item's `source` or naming no `source`, has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing and leaving the queue as it was.
 
 **Reason:** the server applies a create that names a held item's natural key to that item (`queue-and-verdicts/landed-accepted-moves`), so the create is a write to a row the trash would put in the bin. A create naming no `source` takes its key's, which the copy cannot rule out.
 
@@ -7372,11 +7388,19 @@ If a create that names the `source_id` of an item a several-item trash names or 
 
 ### `device/trash-waiting-write-cut`
 
-If the preview's `takes` for any item was cut at its limit and a write to any item has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing.
+If the preview's `takes` for any item was cut at its limit and a write to any item has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing.
 
 **Reason:** the items a cut `takes` leaves out cannot be checked, so no waiting write can be ruled out.
 
 **Tests:** `device/trash-several.test.ts › refuses a trash whose preview cut what it takes over another item's %s write`.
+
+### `device/trash-waiting-writes-listed`
+
+When a device refuses a several-item trash with the code `writes_waiting`, a device MUST list in the refusal's details each waiting write's `id` and the `item` it waits for.
+
+**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make. Where the preview was cut, the device lists every waiting write without matching it to a listed item, so each gives the item it is for, and a create gives the new item it makes.
+
+**Tests:** `device/trash-several.test.ts › lists a waiting edit and a waiting create under a listed item's natural key, each with its item`, `› refuses a trash over %s, sending nothing and keeping the queue`, `› refuses a trash whose preview cut what it takes over another item's %s write`.
 
 ### `device/trash-preview-bounds`
 

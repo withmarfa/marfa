@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::model::ItemState;
 use crate::scripted::{self, Answer, Scripted, Then, certified};
-use crate::{Core, CoreError, Server, TrashPreview, reach, store};
+use crate::{Core, CoreError, Server, TrashPreview, TrashReport, reach, store};
 use marfa_rules::wire::WireCatalog;
 
 const NOTE: &str = "core.note";
@@ -65,6 +65,33 @@ fn waiting_write(core: &Core, id: &str, item: &str) {
             rusqlite::params![id, item, AT],
         )
         .unwrap();
+}
+
+/// The writes a trash was refused over, each with the item it waits for, read
+/// from the details of the `writes_waiting` refusal.
+fn waiting_in(refusal: Result<TrashReport, CoreError>) -> Vec<(String, String)> {
+    match refusal {
+        Err(CoreError::Validation {
+            code,
+            server: None,
+            details: Some(details),
+            ..
+        }) => {
+            assert_eq!(code, "writes_waiting");
+            details["writes"]
+                .as_array()
+                .expect("the details list the writes")
+                .iter()
+                .map(|write| {
+                    (
+                        write["id"].as_str().unwrap().to_string(),
+                        write["item"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 fn queue_len(core: &Core) -> i64 {
@@ -308,15 +335,10 @@ fn a_trash_is_refused_while_a_write_waits_for_a_named_or_a_taken_item() {
         server.on("/items/trash", vec![scripted::json(200, r#"{"ok":true}"#)]);
         log_holds(&server, &[("a", 2), ("d", 2)]);
         waiting_write(&core, "w2", waiting_for);
-        match core.trash_items(&preview).unwrap_err() {
-            CoreError::Invalid(message) => {
-                assert!(
-                    message.contains("w2") && !message.contains("w1"),
-                    "{message}"
-                );
-            }
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(
+            waiting_in(core.trash_items(&preview)),
+            [("w2".to_string(), waiting_for.to_string())]
+        );
         assert!(server.seen("/items/trash").is_empty(), "{waiting_for}");
         assert_eq!(queue_len(&core), 2);
         assert_eq!(state_of(&core, waiting_for), Some((ItemState::Active, 1)));
@@ -340,10 +362,10 @@ fn a_truncated_preview_is_refused_while_any_item_write_waits() {
     );
     let preview = core.preview_trash(&ids(&["a"])).unwrap();
     waiting_write(&core, "w1", "other");
-    assert!(matches!(
-        core.trash_items(&preview).unwrap_err(),
-        CoreError::Invalid(_)
-    ));
+    assert_eq!(
+        waiting_in(core.trash_items(&preview)),
+        [("w1".to_string(), "other".to_string())]
+    );
     assert!(server.seen("/items/trash").is_empty());
     assert_eq!(queue_len(&core), 1);
 }
@@ -949,10 +971,10 @@ fn an_edge_move_waiting_to_start_from_a_named_item_refuses_the_trash() {
         Err(CoreError::Server { code, .. }) if code == "trash_plan_changed"
     ));
     let moved = core.update_edge("edge", &edit).unwrap().unwrap();
-    match core.trash_items(&preview) {
-        Err(CoreError::Invalid(message)) => assert!(message.contains(&moved.id), "{message}"),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        waiting_in(core.trash_items(&preview)),
+        [(moved.id.clone(), "a".to_string())]
+    );
     assert_eq!(server.seen("/items/trash").len(), 1);
 }
 
@@ -987,12 +1009,36 @@ fn a_create_waiting_under_the_natural_key_of_a_named_item_refuses_the_trash() {
     let draft = keyed(&core, "a");
     let create = core.create_item(&draft).unwrap();
     let preview = previewed(&core, &server, &["a"], &[]);
-    match core.trash_items(&preview) {
-        Err(CoreError::Invalid(message)) => assert!(message.contains(&create.id), "{message}"),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        waiting_in(core.trash_items(&preview)),
+        [(create.id.clone(), "a".to_string())]
+    );
     assert!(server.seen("/items/trash").is_empty());
     core.update_item("a", &edit()).unwrap();
+}
+
+#[test]
+fn the_refusal_lists_every_waiting_write_with_the_item_it_waits_for() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = copy(Some(&server), dir.path(), &["a", "d", "other"]);
+    let preview = previewed(&core, &server, &["a"], &[("d", "")]);
+    waiting_write(&core, "unrelated", "other");
+    let edited = core.update_item("d", &edit()).unwrap();
+    let create = core.create_item(&keyed(&core, "a")).unwrap();
+
+    let mut listed = waiting_in(core.trash_items(&preview));
+    listed.sort();
+    let mut expected = vec![
+        (edited.id.clone(), "d".to_string()),
+        (create.id.clone(), "a".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        listed, expected,
+        "the details leave out a waiting write, or name the wrong item, or list one that waits for no listed item"
+    );
+    assert!(server.seen("/items/trash").is_empty());
 }
 
 #[test]

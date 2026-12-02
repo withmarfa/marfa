@@ -44,16 +44,35 @@ pub struct Answered<'a> {
     pub conflicted_copy_id: Option<&'a str>,
 }
 
-/// Marks the write sent and numbers the send, one past the highest number any
-/// write holds, in the one statement. The order of sends is a number rather
-/// than a time so a clock set back cannot reorder it.
+/// Marks the write sent, numbers the send and notes its time, in the one
+/// statement. The order of sends is a number rather than a time so a clock set
+/// back cannot reorder it. A send still unanswered at this one is a send whose
+/// answer was lost, and the claim it may have taken is measured from it.
 pub fn mark_sent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "UPDATE queue
             SET sent = 1,
-                last_sent_seq = (SELECT COALESCE(MAX(last_sent_seq), 0) + 1 FROM queue)
+                last_sent_seq = (SELECT COALESCE(MAX(last_sent_seq), 0) + 1 FROM queue),
+                claim_anchor = COALESCE(unanswered_sent_at, claim_anchor),
+                unanswered_sent_at = ?2
           WHERE id = ?1",
-        [id],
+        params![id, now_millis()],
+    )?;
+    Ok(())
+}
+
+/// Marks a member of a batch sent under the key of its `lead`, which was just
+/// marked sent: the member takes the lead's sends, not those it made under a
+/// key of its own.
+pub fn mark_sent_under(conn: &Connection, id: &str, lead: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue
+            SET sent = 1,
+                last_sent_seq = (SELECT COALESCE(MAX(last_sent_seq), 0) + 1 FROM queue),
+                claim_anchor = (SELECT claim_anchor FROM queue WHERE id = ?2),
+                unanswered_sent_at = (SELECT unanswered_sent_at FROM queue WHERE id = ?2)
+          WHERE id = ?1",
+        params![id, lead],
     )?;
     Ok(())
 }
@@ -73,7 +92,10 @@ pub fn last_sent_seq(conn: &Connection, id: &str) -> Result<Option<i64>, CoreErr
 
 /// Only on an answer that proves the attempt was not applied anywhere.
 pub fn mark_unsent(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    conn.execute_cached("UPDATE queue SET sent = 0 WHERE id = ?1", [id])?;
+    conn.execute_cached(
+        "UPDATE queue SET sent = 0, unanswered_sent_at = NULL, claim_anchor = NULL WHERE id = ?1",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -102,7 +124,9 @@ fn record_verdict_inner(
                     environmental_streak = CASE WHEN ?7 THEN environmental_streak ELSE 0 END,
                     environmental_since = CASE WHEN ?7 THEN environmental_since ELSE NULL END,
                     environmental_last = CASE WHEN ?7 THEN environmental_last ELSE NULL END,
-                    last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END
+                    last_failure = CASE WHEN ?7 THEN last_failure ELSE NULL END,
+                    unanswered_sent_at = NULL,
+                    claim_anchor = NULL
               WHERE id = ?1"
         ),
         params![
@@ -221,7 +245,8 @@ pub fn count_environmental(
                                             THEN 1
                                             ELSE environmental_streak + 1 END,
                 environmental_last = ?3,
-                last_failure = ?2
+                last_failure = ?2,
+                unanswered_sent_at = NULL, claim_anchor = NULL
           WHERE id = ?1",
         params![
             id,
@@ -246,14 +271,16 @@ pub fn count_environmental(
 
 /// Records what the write met when it was answered and the answer says
 /// nothing of it that counts: the streak, and so the start of it, stand as
-/// they were.
+/// they were. The anchor of in-flight answers ends all the same, for the send
+/// may have taken the claim the anchor was waiting out.
 pub fn note_last_failure(
     conn: &Connection,
     id: &str,
     failure: &crate::model::LastFailure,
 ) -> Result<(), CoreError> {
     conn.execute_cached(
-        "UPDATE queue SET last_failure = ?2 WHERE id = ?1",
+        "UPDATE queue SET last_failure = ?2, unanswered_sent_at = NULL, claim_anchor = NULL
+          WHERE id = ?1",
         params![id, serde_json::to_string(failure)?],
     )?;
     Ok(())
@@ -274,7 +301,59 @@ pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError>
     Ok(())
 }
 
+/// Notes a `409 idempotency_key_in_flight` to the send it answered and answers
+/// whether the claim can no longer stand: a claim's length and the longest a
+/// send stays on the wire (the server claims only once it has the whole body)
+/// have passed since `claim_anchor`. An in-flight answer never moves the
+/// anchor, so once it counts every later one does. An anchor ahead of the
+/// clock (a clock set back) is left where it is: the write is not counted
+/// early, and the clock passes it.
+pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let now = now_millis();
+    conn.execute_cached(
+        "UPDATE queue
+            SET claim_anchor = COALESCE(claim_anchor, unanswered_sent_at, ?2),
+                unanswered_sent_at = NULL
+          WHERE id = ?1",
+        params![id, now],
+    )?;
+    let anchor: i64 = conn
+        .query_row_cached(
+            "SELECT claim_anchor FROM queue WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            CoreError::Store(format!(
+                "no queued write {id} to note an in-flight answer on"
+            ))
+        })?;
+    Ok(now.saturating_sub(anchor) >= claim_lapse_millis())
+}
+
+/// How long after a send the claim it took can stand: the longest the send
+/// stays on the wire before the server claims, then the claim's length.
+pub fn claim_lapse_millis() -> i64 {
+    marfa_rules::idempotency::CLAIM_MILLIS
+        + i64::try_from(crate::http::KEYED_WRITE_DEADLINE.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Counts a refusal the server's answer earned. The anchor of in-flight
+/// answers ends: the server answered something else, so the claim it was
+/// waiting out is not the one the next answer meets.
 pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET unanswered_sent_at = NULL, claim_anchor = NULL WHERE id = ?1",
+        [id],
+    )?;
+    count_lapsed_in_flight(conn, id)
+}
+
+/// Counts a refusal for an in-flight answer that came after the claim lapsed.
+/// The anchor stands, so the next answer counts at once while the key stays
+/// held.
+pub fn count_lapsed_in_flight(conn: &Connection, id: &str) -> Result<i64, CoreError> {
     clear_environmental(conn, id)?;
     conn.execute_cached(
         "UPDATE queue SET refusals = MIN(refusals + 1, ?2) WHERE id = ?1",
@@ -529,6 +608,7 @@ pub fn release_tracking_instance_changes(
                         conflicted_copy_id = NULL, answered_at = NULL, answered_after_seq = NULL,
                         refusals = 0, environmental_streak = 0, environmental_since = NULL,
                         environmental_last = NULL, last_failure = NULL,
+                        unanswered_sent_at = NULL, claim_anchor = NULL,
                         made_for = CASE WHEN verdict = ?2 AND reason = ?3
                           THEN {NAMED_INSTANCE} ELSE made_for END
                   WHERE id = ?1"

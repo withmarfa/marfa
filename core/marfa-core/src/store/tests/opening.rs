@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 14] = [
+const SHAPES: [&str; 15] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -870,6 +870,7 @@ const SHAPES: [&str; 14] = [
     "07e2ec7950f2fc14",
     "47ecdbba73bd9575",
     "fa13d3c96a250bcc",
+    "43ccbf8ca5e7f095",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1353,4 +1354,37 @@ fn a_persistent_store_that_cannot_keep_its_log_is_refused_not_opened_in_another_
     super::open_in_memory().unwrap();
     // The witness: the store opens where WAL can be had.
     super::open(&path).unwrap();
+}
+
+#[test]
+fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    let made = shape_of(&Connection::open(&path).unwrap());
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO queue (seq, id, kind, idempotency_key, payload, queued_at)
+             VALUES (3, 'waiting', 'upload_blob', 'waiting', '{}', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+    as_schema_14(&path);
+    assert_eq!(
+        version(&Connection::open(&path).unwrap()).unwrap(),
+        14,
+        "the store was not given schema 14"
+    );
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let writes = queued_writes(&conn).unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].id, "waiting");
+    assert!(
+        !note_in_flight(&conn, "waiting").unwrap(),
+        "the upgraded write did not begin a run at its first in-flight answer"
+    );
 }

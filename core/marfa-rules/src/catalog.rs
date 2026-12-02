@@ -167,6 +167,10 @@ pub struct ItemType {
     pub description: Option<String>,
     pub parent: Option<String>,
     pub version: i64,
+    /// The `revision` the server last answered for the type (`types/revision-read`): an opaque
+    /// string that changes with what is stored for the type and the types above it. `None` where
+    /// a catalog carries none, such as the types Marfa ships.
+    pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name, with the labels a read of it gives.
     pub tables: Map<String, Value>,
@@ -829,6 +833,7 @@ pub fn resolve_item_type(
         description: text(own, "description"),
         parent: text(own, "parent"),
         version: own.get("version").and_then(Value::as_f64).unwrap_or(0.0) as i64,
+        revision: text(own, "revision"),
         fields: fields.into_values().collect(),
         tables: crate::schema::with_table_labels(&tables),
         title_field: hints.title_field(id).map(str::to_string),
