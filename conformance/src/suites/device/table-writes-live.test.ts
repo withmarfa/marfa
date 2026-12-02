@@ -611,6 +611,22 @@ describe("a write the copy shows at once", () => {
     await unchanged(device, item);
   });
 
+  it("refuses a write naming expect, naming the operation, queueing nothing", async () => {
+    const { device, item, row } = await judging("expect");
+    for (const operation of [
+      { op: "patch", id: row, values: { count: 2 }, expect: { count: 1 } },
+      { op: "delete", id: row, expect: { count: 1 } },
+    ] as Operation[]) {
+      const judged = refused(
+        await device.writeRows(item, "steps", [operation]),
+      );
+      expect(judged.code, JSON.stringify(operation)).toBe("validation");
+      expect(judged.raw).toContain("validation_error");
+      expect(judged.raw).toContain("operations.0.expect");
+    }
+    await unchanged(device, item);
+  });
+
   // Reaches the refusal in the device CLI's JSON text reader. The core check for values a caller
   // passes already parsed (`judge_values`) is covered by its unit tests in `row_writes.rs` alone.
   it.each([

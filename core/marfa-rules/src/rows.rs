@@ -10,7 +10,7 @@ pub const MAX_OPERATIONS: usize = 1000;
 /// The most bytes a row's values hold, written as JSON.
 pub const MAX_ROW_BYTES: usize = 65_536;
 
-const OP_MEMBERS: [&str; 3] = ["op", "id", "values"];
+const OP_MEMBERS: [&str; 4] = ["op", "id", "values", "expect"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -21,9 +21,11 @@ pub enum Op {
     Patch {
         id: String,
         values: Map<String, Value>,
+        expect: Option<Map<String, Value>>,
     },
     Delete {
         id: String,
+        expect: Option<Map<String, Value>>,
     },
 }
 
@@ -91,6 +93,19 @@ fn values_of(index: usize, value: Option<&Value>) -> Result<Map<String, Value>, 
     }
 }
 
+/// The values the writer last read, which the row must still hold for the operation to land.
+fn expect_of(index: usize, value: Option<&Value>) -> Result<Option<Map<String, Value>>, Refused> {
+    match value {
+        None => Ok(None),
+        Some(Value::Object(expect)) => Ok(Some(expect.clone())),
+        Some(_) => Err(Refused::at(
+            index,
+            "expect",
+            "expect is an object keyed by column.",
+        )),
+    }
+}
+
 /// A batch of at most `most` operations.
 pub fn operations(sent: Option<&Value>, most: usize) -> Result<Vec<Op>, Refused> {
     let Some(Value::Array(sent)) = sent else {
@@ -120,10 +135,15 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 return Err(Refused::at(
                     index,
                     unknown,
-                    "An operation names op, id and values.",
+                    "An operation names op, id, values and expect.",
                 ));
             }
             match entry.get("op").and_then(Value::as_str) {
+                Some("put") if entry.contains_key("expect") => Err(Refused::at(
+                    index,
+                    "expect",
+                    "A put names no expect; a patch that names every column can.",
+                )),
                 Some("put") => Ok(Op::Put {
                     id: row_id(index, entry.get("id"), false)?,
                     values: values_of(index, entry.get("values"))?,
@@ -131,12 +151,14 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 Some("patch") => Ok(Op::Patch {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
                     values: values_of(index, entry.get("values"))?,
+                    expect: expect_of(index, entry.get("expect"))?,
                 }),
                 Some("delete") if entry.contains_key("values") => {
                     Err(Refused::at(index, "values", "A delete sends no values."))
                 }
                 Some("delete") => Ok(Op::Delete {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
+                    expect: expect_of(index, entry.get("expect"))?,
                 }),
                 _ => Err(Refused::at(index, "op", "op is put, patch or delete.")),
             }
@@ -262,6 +284,38 @@ mod tests {
             let refused = operations(sent.as_ref(), 2).unwrap_err();
             assert_eq!(refused.path, path, "{refused:?}");
             assert_eq!(refused.operation.is_none(), path == "operations");
+        }
+    }
+
+    #[test]
+    fn expect_is_read_on_a_patch_and_a_delete_and_refused_on_a_put_or_as_anything_but_an_object() {
+        let sent = json!([
+            { "op": "patch", "id": ID, "values": { "a": 2 }, "expect": { "a": 1 } },
+            { "op": "delete", "id": ID, "expect": { "a": null } },
+            { "op": "delete", "id": ID },
+        ]);
+        let ops = operations(Some(&sent), MAX_OPERATIONS).unwrap();
+        let read = |op: &Op| match op {
+            Op::Patch { expect, .. } | Op::Delete { expect, .. } => expect.clone(),
+            Op::Put { .. } => None,
+        };
+        assert_eq!(
+            read(&ops[0]),
+            Some(json!({ "a": 1 }).as_object().unwrap().clone())
+        );
+        assert_eq!(
+            read(&ops[1]),
+            Some(json!({ "a": null }).as_object().unwrap().clone())
+        );
+        assert_eq!(read(&ops[2]), None);
+        for sent in [
+            json!([{ "op": "put", "values": {}, "expect": {} }]),
+            json!([{ "op": "put", "id": ID, "values": {}, "expect": { "a": 1 } }]),
+            json!([{ "op": "patch", "id": ID, "values": {}, "expect": null }]),
+            json!([{ "op": "delete", "id": ID, "expect": ["a"] }]),
+        ] {
+            let refused = operations(Some(&sent), MAX_OPERATIONS).unwrap_err();
+            assert_eq!(refused.path, "operations.0.expect", "{sent}");
         }
     }
 

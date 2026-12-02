@@ -118,7 +118,7 @@ pub fn write_definition() -> Definition {
                 "id": { "type": "string", "minLength": 1, "description": "The item's ID." },
                 "table": { "type": "string", "minLength": 1, "description": "The table's name." },
                 "operations": {
-                    "description": "A list of 1 to 200 operations, in order. `{ \"op\": \"put\", \"id\"?: <row id>, \"values\": { <column>: <value> } }` creates a row, with the id you give or a new one, or replaces the row of that id. `{ \"op\": \"patch\", \"id\": <row id>, \"values\": {...} }` sets the columns named and keeps the rest; a null clears one. `{ \"op\": \"delete\", \"id\": <row id> }` removes a row. A row id is a lowercase UUIDv7." },
+                    "description": "A list of 1 to 200 operations, in order. `{ \"op\": \"put\", \"id\"?: <row id>, \"values\": { <column>: <value> } }` creates a row, with the id you give or a new one, or replaces the row of that id. `{ \"op\": \"patch\", \"id\": <row id>, \"values\": {...} }` sets the columns named and keeps the rest; a null clears one. `{ \"op\": \"delete\", \"id\": <row id> }` removes a row. A patch or delete may add `\"expect\": { <column>: <value> }`, the values you read: if the row no longer holds one, the batch is refused row_changed and nothing is written. A row id is a lowercase UUIDv7." },
             },
             "required": ["id", "table"],
             "additionalProperties": false,

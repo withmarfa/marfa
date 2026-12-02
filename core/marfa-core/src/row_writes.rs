@@ -73,18 +73,29 @@ fn refused_at(index: usize, path: &str, message: &str) -> CoreError {
 
 /// An id-less `put` is given one here, so every send is the same batch.
 fn operations(sent: &[Value]) -> Result<Vec<Op>> {
-    Ok(rows::batch(sent, rows::MAX_OPERATIONS)
+    rows::batch(sent, rows::MAX_OPERATIONS)
         .map_err(refused)?
         .into_iter()
-        .map(|op| match op {
-            rows::Op::Put { id, values } => Op::Put {
+        .enumerate()
+        .map(|(index, op)| match op {
+            rows::Op::Put { id, values } => Ok(Op::Put {
                 id: id.unwrap_or_else(|| Uuid::now_v7().to_string()),
                 values,
-            },
-            rows::Op::Patch { id, values } => Op::Patch { id, values },
-            rows::Op::Delete { id } => Op::Delete { id },
+            }),
+            rows::Op::Patch {
+                expect: Some(_), ..
+            }
+            | rows::Op::Delete {
+                expect: Some(_), ..
+            } => Err(refused_at(
+                index,
+                "expect",
+                "A device judges a write against the rows it holds, so it sends no expect.",
+            )),
+            rows::Op::Patch { id, values, .. } => Ok(Op::Patch { id, values }),
+            rows::Op::Delete { id, .. } => Ok(Op::Delete { id }),
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn queued_ops(body: &Value) -> Result<Vec<Op>> {
@@ -1549,6 +1560,17 @@ mod tests {
             (
                 vec![json!({ "op": "put", "values": "count" })],
                 "operations.0.values",
+            ),
+            (
+                vec![json!({ "op": "patch", "id": id, "values": {}, "expect": { "count": 1 } })],
+                "operations.0.expect",
+            ),
+            (
+                vec![
+                    json!({ "op": "put", "values": {} }),
+                    json!({ "op": "delete", "id": id, "expect": {} }),
+                ],
+                "operations.1.expect",
             ),
         ] {
             let refused = operations(&sent).unwrap_err();

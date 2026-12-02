@@ -125,6 +125,7 @@ codes! {
     PluginNeedsNewerServer = "plugin_needs_newer_server", 409;
     PluginVersionOlder = "plugin_version_older", 409;
     ReachChanged = "reach_changed", 409;
+    RowChanged = "row_changed", 409;
     SignInAddressChangeUnconfirmed = "sign_in_address_change_unconfirmed", 409;
     SignInAddressCheckFailed = "sign_in_address_check_failed", 409;
     SourceIdConflict = "source_id_conflict", 409;
