@@ -669,7 +669,8 @@ pub fn record_copy(
             "INSERT INTO blob_copies (hash, store_id, object, written, recorded_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (hash, store_id) DO UPDATE SET \
              object = excluded.object, written = 1, recorded_at = excluded.recorded_at, \
-             verified_at = NULL WHERE blob_copies.written = 0 AND excluded.written = 1",
+             verified_at = NULL, archived_at = NULL \
+             WHERE blob_copies.written = 0 AND excluded.written = 1",
         )?
         .execute(params![hash.as_str(), store_id, object, written, at])?;
     tx.prepare_cached("DELETE FROM blob_copy_failures WHERE hash = ?1 AND store_id = ?2")?
@@ -821,7 +822,9 @@ pub fn to_check(tx: &Transaction<'_>, left_out: &[String], limit: u64) -> Result
         "SELECT c.hash, b.size_bytes, c.store_id, s.kind, c.object FROM blob_copies c \
          JOIN blobs b ON b.hash = c.hash JOIN stores s ON s.id = c.store_id \
          WHERE s.detached_at IS NULL AND c.store_id NOT IN (SELECT value FROM json_each(?1)) \
-         ORDER BY c.verified_at IS NOT NULL, c.verified_at, c.hash, c.store_id LIMIT ?2",
+         ORDER BY c.verified_at IS NOT NULL OR c.archived_at IS NOT NULL, \
+         max(coalesce(c.verified_at, ''), coalesce(c.archived_at, '')), c.hash, c.store_id \
+         LIMIT ?2",
     )?;
     let rows = statement.query_map(
         params![left_out, i64::try_from(limit).unwrap_or(i64::MAX)],
@@ -850,6 +853,34 @@ pub fn to_check(tx: &Transaction<'_>, left_out: &[String], limit: u64) -> Result
     Ok(found)
 }
 
+/// Notes that the store keeps the copy archived, only while it is still the object that was
+/// checked. Nothing else of the copy changes: its bytes are neither proved nor lost.
+pub fn archived(
+    tx: &Transaction<'_>,
+    hash: &Hash,
+    store_id: &str,
+    object: &str,
+    at: &str,
+) -> Result<bool> {
+    let noted = tx
+        .prepare_cached(
+            "UPDATE blob_copies SET archived_at = ?4 \
+             WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
+        )?
+        .execute(params![hash.as_str(), store_id, object, at])?;
+    Ok(noted > 0)
+}
+
+/// How many copies the store `store_id` keeps archived, as of their last check.
+pub fn archived_count(tx: &Transaction<'_>, store_id: &str) -> Result<u64> {
+    let count: i64 = tx
+        .prepare_cached(
+            "SELECT count(*) FROM blob_copies WHERE store_id = ?1 AND archived_at IS NOT NULL",
+        )?
+        .query_row([store_id], |row| row.get(0))?;
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
 /// Stamps the copy only while it is still the object that was checked.
 pub fn verified(
     tx: &Transaction<'_>,
@@ -860,7 +891,7 @@ pub fn verified(
 ) -> Result<bool> {
     let stamped = tx
         .prepare_cached(
-            "UPDATE blob_copies SET verified_at = ?4 \
+            "UPDATE blob_copies SET verified_at = ?4, archived_at = NULL \
              WHERE hash = ?1 AND store_id = ?2 AND object = ?3",
         )?
         .execute(params![hash.as_str(), store_id, object, at])?;

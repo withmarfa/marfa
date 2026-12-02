@@ -218,6 +218,45 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
             ),
         ));
     }
+    let place = match text("destination") {
+        Some("folder") => "backup folder",
+        _ => "object store",
+    };
+    let archived_files = backups["archived_files"].as_u64().unwrap_or(0);
+    if archived_files > 0 {
+        let files = match archived_files {
+            1 => "1 file's copy in the object store is".to_string(),
+            count => format!("{count} files' copies in the object store are"),
+        };
+        found.push(concern(
+            "files_archived",
+            "Files are archived in the object store",
+            format!(
+                "{files} in an archived storage class, which no read answers until it is \
+                 restored there. Nothing was struck or deleted. A restore that needs one is \
+                 refused until it is restored in the object store; the next check of the copies \
+                 counts it intact again."
+            ),
+        ));
+    }
+    let archived_backups: Vec<&str> = backups["archived_backups"]
+        .as_array()
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !archived_backups.is_empty() {
+        found.push(concern(
+            "manifests_archived",
+            "Backups are archived in the object store",
+            format!(
+                "The {place} keeps the manifest of {} in an archived storage class, so it cannot \
+                 be read: {}. No backup part is deleted while a manifest is unread. Restore the \
+                 manifest in the {place}, or delete the backup, for the next run to clean up \
+                 parts again.",
+                plural(archived_backups.len() as i64, "backup", "backups"),
+                archived_backups.join(", "),
+            ),
+        ));
+    }
     let waiting = backups["last_backup_files_waiting"].as_u64().unwrap_or(0);
     if waiting > 0 && backups["status"] != "failing" {
         let place = match text("destination") {

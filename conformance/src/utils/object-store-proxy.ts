@@ -17,7 +17,7 @@ export interface ObjectStoreProxy {
   failReads(keys: string[], fault: ReadFault): void;
   /** From now, a `HEAD` of an object whose path ends with one of `keys` is answered with `fault`. */
   failHeads(keys: string[], fault: ReadFault): void;
-  /** From now, a listing names the object whose key ends with `key` in the storage class `named`. */
+  /** From now, a listing and a `HEAD` name the object whose key ends with `key` in the storage class `named`. */
   storageClass(key: string, named: string): void;
   /** From now, a `HEAD` of the object whose path ends with `key` answers the archive tier `tier`. */
   archiveTier(key: string, tier: string): void;
@@ -99,9 +99,13 @@ export async function objectStoreProxy(
           }
         }
         const tier = method === "HEAD" ? matched(tiers, path) : undefined;
+        const named = method === "HEAD" ? matched(classes, path) : undefined;
         answer.writeHead(status, {
           ...found.headers,
           ...(tier === undefined ? {} : { "x-amz-archive-status": tier }),
+          ...(named === undefined || named === "STANDARD"
+            ? {}
+            : { "x-amz-storage-class": named }),
         });
         found.pipe(answer);
       },

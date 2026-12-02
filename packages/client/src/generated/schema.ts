@@ -3859,7 +3859,9 @@ export interface components {
          *         "copies_waiting": 0,
          *         "last_backup_files_waiting": 0,
          *         "store_error": null,
-         *         "damaged_parts": 0
+         *         "damaged_parts": 0,
+         *         "archived_files": 0,
+         *         "archived_backups": []
          *       }
          *     }
          */
@@ -3991,6 +3993,16 @@ export interface components {
                  * @example 0
                  */
                 damaged_parts?: number | null;
+                /**
+                 * @description How many file copies in the destination the object store keeps archived, so that no read answers until they are restored there, as the last check of the copies found. Such a copy is never struck or deleted, and counts again once it reads at once. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @example 0
+                 */
+                archived_files?: number | null;
+                /**
+                 * @description The name of each backup whose manifest the object store keeps archived, so that it cannot be read, as the last clean-up of backup parts found. No part is deleted while one is listed. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
+                 * @example []
+                 */
+                archived_backups?: string[] | null;
             };
             /** @description What needs attention in the background work. Present only for a caller that holds `instance.read`. */
             housekeeping?: {
@@ -8449,6 +8461,8 @@ export interface components {
                 details?: {
                     /** @description The hash of each file the backup names that neither the backup folder nor this instance holds whole. */
                     missing_blobs: string[];
+                    /** @description Of those files, the hash of each that the object store keeps archived, which must be restored there before a restore can read it. Present only when there is one. */
+                    archived_blobs?: string[];
                 };
             };
         };

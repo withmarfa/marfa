@@ -162,6 +162,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backup_state') WHERE name = 'lost')",
         ),
     },
+    Migration {
+        version: 23,
+        sql: include_str!("migrations/0023_archived_copies.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backups') WHERE name = 'archived')",
+        ),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

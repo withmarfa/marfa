@@ -278,6 +278,8 @@ pub enum Marker {
     Silent(io::Error),
     /// An answer that names no store: a refusal, an error or a marker that does not read.
     Refused(io::Error),
+    /// The marker object is archived, so no read answers until it is restored.
+    Archived,
 }
 
 /// The bytes of one blob as an object store takes them back, naming the store that wrote them.
@@ -494,8 +496,20 @@ impl S3 {
             },
             Err(error) if is_missing(&error) => Marker::None,
             Err(error) if is_silent(&error) => Marker::Silent(failed(error)),
-            Err(error) => Marker::Refused(failed(error)),
+            Err(error) => {
+                let error = failed(error);
+                if names_one_object(&error) {
+                    Marker::Archived
+                } else {
+                    Marker::Refused(error)
+                }
+            }
         }
+    }
+
+    /// Where the marker object is, as the store's key.
+    pub fn marker_key(&self) -> String {
+        self.marker_path().to_string()
     }
 
     /// Writes this store's id as the marker object.
@@ -516,6 +530,7 @@ impl S3 {
             Marker::Id(id) if id == self.id => Ok(()),
             Marker::Id(_) => Err(io::Error::other("the store's marker names another store")),
             Marker::None => Err(io::Error::other("the store holds no marker")),
+            Marker::Archived => Err(io::Error::other("the store's marker is archived")),
             Marker::Silent(error) | Marker::Refused(error) => Err(error),
         }
     }
@@ -559,6 +574,9 @@ impl S3 {
             ..GetOptions::default()
         };
         match self.client.get_opts(&self.blob_path(object), options).await {
+            Ok(found) if found.extensions.get::<InArchiveTier>().is_some() => {
+                Ok(Answer::Archived(found.meta.size))
+            }
             Ok(found) => {
                 let writer = found.attributes.get(&Attribute::Metadata(WRITER.into()));
                 if writer.is_some_and(|writer| writer.as_ref() == self.id) {

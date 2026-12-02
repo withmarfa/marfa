@@ -118,6 +118,30 @@ pub(super) fn record_failure(
     Ok(())
 }
 
+/// Records which of the store's backups were found archived by the last look: those named in
+/// `archived`, and no other.
+pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[String]) -> Result<()> {
+    let named = serde_json::to_string(archived)
+        .map_err(|_| Refusal::internal("the archived backups did not print"))?;
+    tx.prepare_cached(
+        "UPDATE backups SET archived = name IN (SELECT value FROM json_each(?2)) \
+         WHERE store_id = ?1",
+    )?
+    .execute(params![store, named])?;
+    Ok(())
+}
+
+/// The names of the store's backups last found archived.
+pub(super) fn archived_backups(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT name FROM backups WHERE store_id = ?1 AND archived = 1 ORDER BY name",
+    )?;
+    let names = statement
+        .query_map([store], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
 /// Files the backup names with no recorded copy in its store; `None` if it is not recorded.
 pub(super) fn files_waiting(tx: &Transaction<'_>, store: &str, name: &str) -> Result<Option<u64>> {
     let seq: Option<i64> = tx

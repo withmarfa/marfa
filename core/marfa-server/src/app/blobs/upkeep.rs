@@ -530,6 +530,8 @@ enum Checked {
     Silent,
     /// Present at the blob's size without the store's id: kept, and the store asked no more.
     Unnamed,
+    /// Kept by the store in an archived class: neither struck nor deleted, and noted as archived.
+    Archived,
 }
 
 /// Only a store that answers can show a copy missing or altered.
@@ -579,6 +581,7 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                 Checked::Unnamed
             }
             Ok(Answer::Holds(_) | Answer::Foreign(_)) => Checked::Damaged,
+            Ok(Answer::Archived(_)) => Checked::Archived,
             Ok(Answer::Missing) => Checked::Missing,
             Err(failure) => {
                 tracing::warn!(?failure, "The object store did not answer for a copy");
@@ -652,6 +655,19 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                 }
                 Checked::Unnamed => {
                     unreachable.insert(copy.store_id.clone());
+                }
+                Checked::Archived => {
+                    let (hash, id, object) = (
+                        copy.hash.clone(),
+                        copy.store_id.clone(),
+                        copy.object.clone(),
+                    );
+                    let at = app.clock.stamp();
+                    app.db
+                        .write(Write::own(), move |tx| {
+                            rows::archived(tx, &hash, &id, &object, &at)
+                        })
+                        .await?;
                 }
                 Checked::Intact => {
                     let (hash, id, object) = (

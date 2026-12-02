@@ -1771,6 +1771,26 @@
                 "minimum": 0,
                 "description": "How many parts a check found altered or, in a backup folder, unreadable, and not since stored again or found whole, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.",
                 "example": 0
+              },
+              "archived_files": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "How many file copies in the destination the object store keeps archived, so that no read answers until they are restored there, as the last check of the copies found. Such a copy is never struck or deleted, and counts again once it reads at once. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.",
+                "example": 0
+              },
+              "archived_backups": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "The name of each backup whose manifest the object store keeps archived, so that it cannot be read, as the last clean-up of backup parts found. No part is deleted while one is listed. `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.",
+                "example": []
               }
             },
             "required": [
@@ -1909,7 +1929,9 @@
             "copies_waiting": 0,
             "last_backup_files_waiting": 0,
             "store_error": null,
-            "damaged_parts": 0
+            "damaged_parts": 0,
+            "archived_files": 0,
+            "archived_backups": []
           }
         }
       },
@@ -11888,6 +11910,13 @@
                       "type": "string"
                     },
                     "description": "The hash of each file the backup names that neither the backup folder nor this instance holds whole."
+                  },
+                  "archived_blobs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Of those files, the hash of each that the object store keeps archived, which must be restored there before a restore can read it. Present only when there is one."
                   }
                 },
                 "required": [

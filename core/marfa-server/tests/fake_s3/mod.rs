@@ -515,8 +515,8 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                 bytes: object,
                 metadata,
                 etag,
+                class,
                 tier,
-                ..
             } = object;
             let size = object.len();
             let mut builder = Response::builder()
@@ -529,6 +529,10 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
             }
             if let Some(tier) = tier {
                 builder = builder.header("x-amz-archive-status", tier);
+            }
+            // A store names a class on a `HEAD` unless it is the default one.
+            if let Some(class) = class.filter(|class| class != "STANDARD") {
+                builder = builder.header("x-amz-storage-class", class);
             }
             if method == Method::HEAD {
                 if mode == Mode::SwapAfterHead {
@@ -684,6 +688,15 @@ impl FakeS3 {
             .unwrap()
             .failing_gets
             .push((key.to_string(), status, code.to_string()));
+    }
+
+    /// Answers every `GET` of `key` as the object's own again, after `fail_gets`.
+    pub fn answer_gets(&self, key: &str) {
+        self.held
+            .lock()
+            .unwrap()
+            .failing_gets
+            .retain(|(at, ..)| at != key);
     }
 
     /// Puts bytes at `key` with no metadata, as a write the server did not make.

@@ -170,11 +170,16 @@ pub(crate) fn conflicting(ids: Vec<String>) -> Refusal {
 }
 
 /// Refuses a restore of a backup that names files neither this instance nor `kept`, where the
-/// backups were read from, holds whole.
-pub(crate) fn files_missing(lacking: Vec<String>, kept: Option<&Kept>) -> Refusal {
+/// backups were read from, holds whole. Of `lacking`, `archived` are held there in an archived
+/// storage class, which no read answers until it is restored.
+pub(crate) fn files_missing(
+    lacking: Vec<String>,
+    archived: Vec<String>,
+    kept: Option<&Kept>,
+) -> Refusal {
     let shown = first_ten(&lacking);
     let count = counted(lacking.len(), "file", "files");
-    let message = match kept {
+    let mut message = match kept {
         Some(Kept::Bucket { .. }) => format!(
             "Nothing was restored: the backup names {count} that neither this instance nor the \
              object store holds whole: {shown}. Restore an earlier backup, or restore this one \
@@ -186,7 +191,22 @@ pub(crate) fn files_missing(lacking: Vec<String>, kept: Option<&Kept>) -> Refusa
              the backup with `marfa backups restore --allow-missing-files` to leave them out."
         ),
     };
-    Refusal::new(Code::BackupFilesMissing, message).with_detail("missing_blobs", lacking)
+    if !archived.is_empty() {
+        message.push_str(&format!(
+            " {} archived by the object store, and must be restored there before a restore can \
+             read {}: {}.",
+            counted(archived.len(), "file is", "files are"),
+            if archived.len() == 1 { "it" } else { "them" },
+            first_ten(&archived),
+        ));
+    }
+    let refusal =
+        Refusal::new(Code::BackupFilesMissing, message).with_detail("missing_blobs", lacking);
+    if archived.is_empty() {
+        refusal
+    } else {
+        refusal.with_detail("archived_blobs", archived)
+    }
 }
 
 /// A restore's body arriving: its parts go to a blocking thread that reads them in order.
@@ -424,7 +444,13 @@ impl App {
             .cloned()
             .collect();
         if !lacking.is_empty() {
-            return Err(files_missing(lacking, kept_here));
+            let archived = placed
+                .archived
+                .iter()
+                .filter(|hash| lacking.contains(hash))
+                .cloned()
+                .collect();
+            return Err(files_missing(lacking, archived, kept_here));
         }
         Ok(placed)
     }

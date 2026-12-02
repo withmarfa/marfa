@@ -82,11 +82,13 @@ impl Classes {
     }
 }
 
-/// Marks the answer to a `HEAD` of an object in an archive tier.
+/// Marks the answer to a `HEAD` of an object that gives no bytes until it is restored: one in an
+/// archive tier, or in an archived storage class.
 #[derive(Clone, Copy, Debug)]
 pub struct InArchiveTier;
 
 const ARCHIVE_STATUS: &str = "x-amz-archive-status";
+const STORAGE_CLASS: &str = "x-amz-storage-class";
 
 /// The connections of `C`, whose answers carry what the store says of an object's class.
 #[derive(Debug)]
@@ -101,6 +103,17 @@ impl<C: HttpConnector> HttpConnector for Classed<C> {
 #[derive(Debug)]
 struct Reading(HttpClient);
 
+/// Whether a `HEAD` answer names an archive tier, or an archived storage class, which a store
+/// names on a `HEAD` unless it is the default class.
+fn gives_no_bytes(answer: &HttpResponse) -> bool {
+    let headers = answer.headers();
+    headers.contains_key(ARCHIVE_STATUS)
+        || headers
+            .get(STORAGE_CLASS)
+            .and_then(|class| class.to_str().ok())
+            .is_some_and(|class| Class::named(class) == Class::Archived)
+}
+
 #[async_trait]
 impl HttpService for Reading {
     async fn call(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
@@ -111,7 +124,7 @@ impl HttpService for Reading {
                 .query()
                 .is_some_and(|query| query.split('&').any(|pair| pair == "list-type=2"));
         let mut answer = self.0.execute(request).await?;
-        if head && answer.headers().contains_key(ARCHIVE_STATUS) {
+        if head && gives_no_bytes(&answer) {
             answer.extensions_mut().insert(InArchiveTier);
         }
         if !listing || !answer.status().is_success() {

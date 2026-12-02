@@ -37,6 +37,7 @@ use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
+use super::blobs::s3::names_one_object;
 use destination::{Destination, blocking};
 pub use found::survey_folder;
 pub use health::{BackupHealth, StoreFault};
@@ -841,7 +842,9 @@ async fn reusable(
     reuse
 }
 
-/// A manifest that failed to write can still land, so its absence blocks pruning.
+/// A manifest that failed to write can still land, so its absence blocks pruning, and so does any
+/// manifest that is not read, as an archived one is not: no part goes while one may name it. The
+/// parts the readable manifests name are checked all the same.
 async fn prune(
     app: &Arc<App>,
     destination: &Destination,
@@ -891,6 +894,7 @@ async fn prune(
         .iter()
         .map(|part| (part.sha256.clone(), part.clone()))
         .collect();
+    let mut archived = Vec::new();
     for name in names {
         match destination
             .manifest(&own, &name, app.blob_read_idle())
@@ -911,11 +915,26 @@ async fn prune(
                 tracing::warn!(backup = %name, %why, "A backup's manifest does not read, so no part was deleted");
                 return 0;
             }
+            Err(error) if names_one_object(&error) => {
+                tracing::warn!(backup = %name, "A backup's manifest is archived, so no part is deleted");
+                archived.push(name);
+            }
             Err(error) => {
                 tracing::warn!(%error, backup = %name, "A backup's manifest was not read, so no part was deleted");
                 return 0;
             }
         }
+    }
+    let store = destination.id().to_string();
+    let noted = archived.clone();
+    if let Err(error) = app
+        .db
+        .write(Write::own(), move |tx| {
+            records::note_archived(tx, &store, &noted)
+        })
+        .await
+    {
+        tracing::warn!(error = %error.message, "The backups found archived were not recorded");
     }
     for part in named.values() {
         if let Err(error) = stock.whole(app, destination, part).await {
@@ -924,6 +943,9 @@ async fn prune(
                 break;
             }
         }
+    }
+    if !archived.is_empty() {
+        return 0;
     }
     let kept: HashSet<String> = named
         .into_keys()

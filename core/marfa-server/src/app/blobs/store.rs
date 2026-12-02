@@ -59,6 +59,9 @@ pub enum Answer {
     Holds(u64),
     /// An object of this size that does not name the store, so no evidence of the copy.
     Foreign(u64),
+    /// An object of this size that the store keeps archived: no read answers until it is
+    /// restored, so its bytes are neither proved nor lost.
+    Archived(u64),
 }
 
 /// A store that did not answer in time, or answered with a failure.

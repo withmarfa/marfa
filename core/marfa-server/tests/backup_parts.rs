@@ -2505,3 +2505,182 @@ async fn a_lost_file_damaged_at_the_same_size_is_not_counted_back_by_a_scheduled
     assert_eq!(taken["outcome"], "put", "{taken}");
     assert_eq!(taken["blobs_lost"], 0, "{taken}");
 }
+
+const INVALID_OBJECT_STATE: &str = "InvalidObjectState";
+
+fn archive(store: &FakeS3, key: &str) {
+    store.set_class(key, Some("GLACIER"));
+    store.fail_gets(key, StatusCode::FORBIDDEN, INVALID_OBJECT_STATE);
+}
+
+fn restored_from_archive(store: &FakeS3, key: &str) {
+    store.set_class(key, Some("STANDARD"));
+    store.answer_gets(key);
+}
+
+#[tokio::test]
+async fn an_archived_manifest_does_not_stop_the_check_of_the_parts_other_backups_name() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    origin.app.clock.pause(true);
+    let mut manifests = Vec::new();
+    for title in ["first", "second"] {
+        origin.item("core.note", json!({ "title": title })).await;
+        let answer = origin.back_up().await;
+        let name = answer["backup"]["name"].as_str().unwrap().to_string();
+        manifests.push((name.clone(), named(&place.manifest(&id, &name))));
+        origin.app.clock.advance(DAY_MS).unwrap();
+    }
+    let ((first, _), (_, second)) = (&manifests[0], &manifests[1]);
+    let first_only: BTreeSet<&String> = manifests[0]
+        .1
+        .iter()
+        .map(|(_, sha256, _)| sha256)
+        .filter(|sha256| !second.iter().any(|(_, held, _)| held == *sha256))
+        .collect();
+    let items = second
+        .iter()
+        .find(|(entry, ..)| entry == "items.ndjson.gz")
+        .map(|(_, sha256, _)| sha256.clone())
+        .unwrap();
+    let key = |sha256: &str| Place::key("backup-parts", &id, &part_name(sha256));
+    archive(store, &key(&items));
+    archive(store, &Place::key("backups", &id, first));
+
+    origin.item("core.note", json!({ "title": "third" })).await;
+    origin.back_up().await;
+
+    let health = origin.backups_health().await;
+    assert_eq!(health["damaged_parts"], 1, "{health}");
+    assert_eq!(health["status"], "failing", "{health}");
+    assert_eq!(health["archived_backups"], json!([first]), "{health}");
+    let concerns = origin.backup_concerns().await;
+    assert!(
+        concerns.contains(&"manifests_archived".to_string()),
+        "{concerns:?}"
+    );
+    // Nothing is deleted while a manifest is unread, so the parts only that backup names stay.
+    for sha256 in first_only {
+        assert!(
+            place
+                .read("backup-parts", &id, &part_name(sha256))
+                .is_some()
+        );
+    }
+
+    restored_from_archive(store, &Place::key("backups", &id, first));
+    origin.app.clock.advance(DAY_MS).unwrap();
+    origin.item("core.note", json!({ "title": "fourth" })).await;
+    origin.back_up().await;
+    let health = origin.backups_health().await;
+    assert_eq!(health["archived_backups"], json!([]), "{health}");
+    assert!(
+        !origin
+            .backup_concerns()
+            .await
+            .contains(&"manifests_archived".to_string())
+    );
+}
+
+fn blob_object(store: &FakeS3, hash: &str) -> String {
+    let under = format!(
+        "/{BUCKET}/{PREFIX}/blobs/{}/",
+        hash.strip_prefix("sha256:").unwrap()
+    );
+    store.objects_under(&under).pop().unwrap()
+}
+
+async fn integrity(origin: &Instance) -> Value {
+    let run = origin
+        .local(Method::POST, "/housekeeping/blob-integrity/run", None)
+        .await;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    run.body["result"].clone()
+}
+
+#[tokio::test]
+async fn a_file_copy_the_object_store_archived_is_reported_not_struck_and_a_restore_says_why() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    let hash = origin.file(b"a file whose copy the store archives").await;
+    let run = origin
+        .local(Method::POST, "/housekeeping/blob-replicate/run", None)
+        .await;
+    assert_eq!(run.body["result"]["remaining"], 0, "{}", run.body);
+    let answer = origin.back_up().await;
+    let name = answer["backup"]["name"].as_str().unwrap().to_string();
+    let object = blob_object(store, &hash);
+    archive(store, &object);
+
+    let result = integrity(&origin).await;
+    // The disk's copy is proved; the archived one is neither struck nor counted intact.
+    assert_eq!(result["struck"], 0, "{result}");
+    assert_eq!(result["verified"], 1, "{result}");
+    assert_eq!(
+        origin.count("SELECT count(*) FROM blob_copies WHERE store_id != (SELECT id FROM stores WHERE kind = 'disk')").await,
+        1
+    );
+    assert_eq!(
+        origin
+            .count("SELECT count(*) FROM blob_pending_deletions")
+            .await,
+        0
+    );
+    assert!(store.object(&object).is_some());
+    let health = origin.backups_health().await;
+    assert_eq!(health["archived_files"], 1, "{health}");
+    assert_eq!(health["status"], "failing", "{health}");
+    assert!(
+        origin
+            .backup_concerns()
+            .await
+            .contains(&"files_archived".to_string())
+    );
+
+    let fresh = Instance::start(&place).await;
+    let refused = fresh.restore(&id, &name, "").await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["error"]["code"], "backup_files_missing");
+    assert_eq!(
+        refused.body["error"]["details"]["archived_blobs"],
+        json!([hash])
+    );
+    let message = refused.body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("archived"), "{message}");
+
+    // Moved back to a class that reads at once, the copy counts intact again.
+    restored_from_archive(store, &object);
+    let result = integrity(&origin).await;
+    assert_eq!(result["verified"], 2, "{result}");
+    let health = origin.backups_health().await;
+    assert_eq!(health["archived_files"], 0, "{health}");
+    assert_eq!(health["status"], "ok", "{health}");
+    let restored = fresh.restore(&id, &name, "").await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+}
+
+#[tokio::test]
+async fn an_archived_store_marker_is_said_to_be_archived() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    drop(origin);
+    archive(store, &format!("/{BUCKET}/{PREFIX}/blobs/.marfa-store"));
+
+    let second = Instance::start(&place).await;
+    let health = second.backups_health().await;
+    assert_eq!(health["status"], "failing", "{health}");
+    let said = health["store_error"].as_str().unwrap();
+    assert!(said.contains("archived"), "{said}");
+    assert!(said.contains(".marfa-store"), "{said}");
+}

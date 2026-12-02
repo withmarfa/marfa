@@ -1374,6 +1374,70 @@ Where `object_store_bucket` or `backup_path` is set, when a request authorized b
 
 **Tests:** `compliance/backup-parts.test.ts › says in health and attention that a part is damaged once a restore of its own backup finds it altered, until a backup stores the part again`.
 
+### `instance/backup-prune-archived-checks-parts`
+
+Where `object_store_bucket` is set, when a backup's clean-up of parts reads a manifest under `<object_store_prefix>/backups/<instance id>/` that the object store answers with the error code `InvalidObjectState`, the server MUST check each part that the manifests it reads name.
+
+**Reason:** an archived manifest cannot be read until the owner restores it, and the parts the other backups name are no less at risk. Checking them finds a damaged part before a restore does (`instance/backup-health-parts-damaged`).
+
+**Tests:** `compliance/backup-archived.test.ts › checks the parts the readable backups name while a manifest is archived, deletes no part, and names the archived backup in health and attention until it reads again`.
+
+### `instance/backup-prune-archived-keeps-parts`
+
+Where `object_store_bucket` is set, while the object store answers the read of a manifest under `<object_store_prefix>/backups/<instance id>/` with the error code `InvalidObjectState`, the server MUST NOT delete any part under `<object_store_prefix>/backup-parts/<instance id>/`.
+
+**Reason:** the manifest may name a part no readable manifest names.
+
+**Tests:** `compliance/backup-archived.test.ts › checks the parts the readable backups name while a manifest is archived, deletes no part, and names the archived backup in health and attention until it reads again`.
+
+### `instance/backup-health-archived-backups`
+
+Where `object_store_bucket` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.archived_backups` with the name of each backup whose manifest the last clean-up of parts found archived under `instance/backup-prune-archived-keeps-parts`.
+
+**Reason:** no part is deleted while a manifest cannot be read, so the owner must know which backup to restore in the object store.
+
+**Tests:** `compliance/backup-archived.test.ts › checks the parts the readable backups name while a manifest is archived, deletes no part, and names the archived backup in health and attention until it reads again`.
+
+### `instance/backup-health-archived-files`
+
+Where `object_store_bucket` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.archived_files` with how many file copies in the object store the last check found archived under `stores/integrity-archived-kept`.
+
+**Reason:** a restore of a backup that names such a file is refused (`instance/backup-restore-archived-file`).
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
+### `instance/backup-attention-archived-backups`
+
+Where `object_store_bucket` is set, while `backups.archived_backups` names a backup, the server MUST list an attention entry of kind `backup` with the reference `manifests_archived`.
+
+**Reason:** the owner finds what needs restoring in the object store from the list of what needs attention.
+
+**Tests:** `compliance/backup-archived.test.ts › checks the parts the readable backups name while a manifest is archived, deletes no part, and names the archived backup in health and attention until it reads again`.
+
+### `instance/backup-health-archived-files-failing`
+
+Where `object_store_bucket` is set, while `backups.archived_files` is above 0, the server MUST answer `GET /health` with `backups.status` `failing`.
+
+**Reason:** a restore of a backup that names such a file is refused (`instance/backup-restore-archived-file`), as it is for a damaged part (`instance/backup-health-parts-damaged`).
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
+### `instance/backup-attention-archived-files`
+
+Where `object_store_bucket` is set, while `backups.archived_files` is above 0, the server MUST list an attention entry of kind `backup` with the reference `files_archived`.
+
+**Reason:** the owner finds what needs restoring in the object store from the list of what needs attention.
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
+### `instance/backup-restore-archived-file`
+
+Where `object_store_bucket` is set, when a restore of a backup names a file whose only copies in the object store are archived, the server MUST refuse the restore with 409 `backup_files_missing`, name the file in `details.archived_blobs`, and say in the message that it is archived and must be restored in the object store first.
+
+**Reason:** the answer 503 `blob_store_unavailable` would say the store did not answer, when it did.
+
+**Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
+
 ### `instance/backup-health-files-waiting`
 
 Where `object_store_bucket` or `backup_path` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.last_backup_files_waiting` with how many files the last backup put names of which the copy record holds no copy in the destination, or `null` when no backup was put or the count could not be read.
