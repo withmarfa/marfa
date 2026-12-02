@@ -7398,9 +7398,9 @@ If the preview's `takes` for any item was cut at its limit and a write to any it
 
 When a device refuses a several-item trash with the code `writes_waiting`, a device MUST list in the refusal's details each waiting write's `id` and the `item` it waits for.
 
-**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make. Where the preview was cut, no listed item can be named, so each waiting write gives the item it is for, and a create gives the new item it makes.
+**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make. Where the preview was cut, the device lists every waiting write without matching it to a listed item, so each gives the item it is for, and a create gives the new item it makes.
 
-**Tests:** `device/trash-several.test.ts › lists a waiting edit and a waiting create under a listed item's natural key, each with its item`, `› refuses a trash over %s, sending nothing and keeping the queue`.
+**Tests:** `device/trash-several.test.ts › lists a waiting edit and a waiting create under a listed item's natural key, each with its item`, `› refuses a trash over %s, sending nothing and keeping the queue`, `› refuses a trash whose preview cut what it takes over another item's %s write`.
 
 ### `device/trash-preview-bounds`
 
