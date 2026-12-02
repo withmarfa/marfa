@@ -85,7 +85,7 @@ fn source_invalid(message: String) -> Refusal {
 pub fn import_held(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
     Ok(keys::oldest_holding(tx, source, at)?.is_some()
         || super::connector_hosts::plugin_holding(tx, source)?.is_some()
-        || !super::connectors::of_source(tx, source)?.is_empty()
+        || super::connectors::registered_for(tx, source)?
         || super::connectors::source_held(tx, source)?)
 }
 

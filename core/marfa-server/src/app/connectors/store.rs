@@ -135,6 +135,13 @@ pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Whether any registration, whoever's key made it, names `source`.
+pub fn names_source(tx: &Transaction<'_>, source: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM connectors WHERE source = ?1)")?
+        .query_row([source], |row| row.get(0))?)
+}
+
 /// The registrations of `source` whose key a connector host minted, newest first.
 pub fn hosted_of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
     let mut statement = tx.prepare_cached(
