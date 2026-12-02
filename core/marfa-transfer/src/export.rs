@@ -85,7 +85,7 @@ impl Exporter {
         })
     }
 
-    /// Puts `'` in front of each text cell a spreadsheet may read as a formula, so opening the file runs nothing. Only CSV and TSV have such cells. The file then holds the guarded text, not the original, and an import reads it as it stands.
+    /// Puts `'` in front of each text cell a spreadsheet may run as a formula, in CSV and TSV only. An import reads the guarded text as it stands.
     pub fn with_formula_guard(mut self) -> Result<Exporter, Refusal> {
         if self.delimiter().is_none() {
             return Err(Refusal::Export(

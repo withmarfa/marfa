@@ -681,7 +681,7 @@ impl Import {
                 header: Some(self.headers[key.header()].clone()),
                 column: Some(ID.into()),
                 message: format!(
-                    "\"{}\" {what}. An import changes what it finds under an id and does not make anything under an id of its own.",
+                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column.",
                     record.key.as_deref().unwrap_or_default()
                 ),
             }]);

@@ -1244,7 +1244,7 @@ impl Machine {
         self.finish()
     }
 
-    /// What has happened so far, true at any moment, including when the driver gives up on the import: the records of a request still waiting for its answer are unsettled, because they may or may not have been saved.
+    /// What has happened so far, true at any moment: a request still waiting for its answer leaves its records unsettled.
     pub fn report(&self) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
