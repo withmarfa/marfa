@@ -1485,13 +1485,7 @@ pub(crate) fn copy_edges(
             },
             By::Copy(edge.seq),
         );
-        // Only a refusal of this edge leaves the copy going; a failed store ends it.
-        match made {
-            Err(refusal) if refusal.code.status() >= 500 || writing.tx().is_autocommit() => {
-                return Err(refusal);
-            }
-            _ => {}
-        }
+        left_out(writing, made)?;
     }
     writing.create(
         Create {
@@ -1507,4 +1501,40 @@ pub(crate) fn copy_edges(
     Ok(())
 }
 
+/// Only a refusal of one edge leaves the copy going; a failed store ends it.
+fn left_out(writing: &Writing<'_, '_, '_>, made: Result<Wrote>) -> Result<()> {
+    match made {
+        Err(refusal) if refusal.code.status() >= 500 || writing.tx().is_autocommit() => {
+            Err(refusal)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A `references` edge from the copy to each of `named`, written as its writer would write it. One
+/// the writer may not make, or the copy holds already, is left out without a word.
+pub(crate) fn copy_references(
+    writing: &Writing<'_, '_, '_>,
+    copy: &Item,
+    named: &[String],
+) -> Result<()> {
+    let writing = &Writing::of(writing.unit, writing.catalog, None);
+    for to_id in named {
+        let made = writing.create(
+            Create {
+                id: None,
+                from_id: copy.id.clone(),
+                to_id: to_id.clone(),
+                edge_type: REFERENCES.to_string(),
+                properties: Map::new(),
+                from_version: None,
+            },
+            By::Caller,
+        );
+        left_out(writing, made)?;
+    }
+    Ok(())
+}
+
 const DERIVED_FROM: &str = "derived-from";
+const REFERENCES: &str = "references";

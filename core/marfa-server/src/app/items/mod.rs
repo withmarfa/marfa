@@ -3,6 +3,7 @@
 //! by their own functions.
 
 mod archived;
+mod body_links;
 pub mod bulk;
 pub mod expiry;
 pub mod file_fields;
@@ -31,6 +32,7 @@ use super::item_links::Links;
 use super::refusal::{Code, Refusal, Result};
 
 pub(crate) use archived::{Archived, archived, versions};
+pub(crate) use body_links::named_by_body;
 pub(crate) use plan::{require_version, state_moved};
 pub use read::{
     Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview, Selector, bin,
