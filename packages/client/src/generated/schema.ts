@@ -37018,10 +37018,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.
-             *     - `connector_sign_in_settings_missing`: the client ID or secret holds no value Marfa can read; `details.settings` names each.
-             *     - `connector_not_signed_in`: the owner hasn't signed in.
-             *     - `connector_sign_in_required`: the provider refused the sign-in, so the owner must sign in again. `details.reason` says why.
+             * @description - `connector_sign_in_not_declared`: no `sign_in` is declared.
+             *     - `connector_sign_in_settings_missing`: the client ID or secret isn't readable; `details.settings` names each.
+             *     - `connector_not_signed_in`: the owner hasn't signed in yet.
+             *     - `connector_sign_in_required`: the provider refused the sign-in; `details.reason` says why.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              */
             409: {
