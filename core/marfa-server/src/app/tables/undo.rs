@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use marfa_rules::number;
 use serde_json::json;
 
 use super::store::{self, Before, Change, Held};
@@ -31,7 +32,9 @@ enum Step {
 fn as_before(held: Option<&Held>, before: Option<&Before>) -> bool {
     match (held, before) {
         (None, None) => true,
-        (Some(held), Some(before)) => held.values == before.values && held.refs == before.refs,
+        (Some(held), Some(before)) => {
+            number::same_object(&held.values, &before.values) && held.refs == before.refs
+        }
         _ => false,
     }
 }
@@ -190,4 +193,47 @@ pub async fn undo(
         completed(unit, claim.as_ref(), answer.to_string())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Map, Value};
+
+    use super::*;
+
+    fn values(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    fn held(values: Map<String, Value>) -> Held {
+        Held {
+            id: "row".into(),
+            updated_at: "then".into(),
+            values,
+            refs: Map::new(),
+            bytes: 0,
+        }
+    }
+
+    fn before(values: Map<String, Value>) -> Before {
+        Before {
+            batch: 1,
+            values,
+            refs: Map::new(),
+        }
+    }
+
+    #[test]
+    fn a_row_stands_as_it_was_where_a_number_reads_as_the_same_value() {
+        let held = held(values(
+            serde_json::from_str(r#"{"amount":1.0,"memo":"a"}"#).unwrap(),
+        ));
+        let same = before(values(json!({ "amount": 1, "memo": "a" })));
+        assert!(as_before(Some(&held), Some(&same)));
+        // The witness: another number, and another value, do not.
+        let other = before(values(json!({ "amount": 2, "memo": "a" })));
+        assert!(!as_before(Some(&held), Some(&other)));
+        let memo = before(values(json!({ "amount": 1, "memo": "b" })));
+        assert!(!as_before(Some(&held), Some(&memo)));
+    }
 }

@@ -497,7 +497,7 @@
           },
           "source": {
             "type": "string",
-            "description": "The source the item was written under: the writer's own, or one its key claims. It never changes."
+            "description": "The source the item was written under: the writer's own, one its key claims, or an import source of the item's type. It never changes."
           },
           "source_id": {
             "type": "string",
@@ -8857,7 +8857,7 @@
           },
           "source": {
             "type": "string",
-            "description": "The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired has it as its own, and it can't change."
+            "description": "The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired has it as its own, and it can't change."
           },
           "sources": {
             "type": "array",
@@ -9024,7 +9024,7 @@
           },
           "source": {
             "type": "string",
-            "description": "The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired has it as its own, and it can't change."
+            "description": "The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired has it as its own, and it can't change."
           },
           "sources": {
             "type": "array",
@@ -12627,6 +12627,11 @@
             "type": "object",
             "additionalProperties": {},
             "description": "The values, keyed by column. The row an operation leaves holds at most 65536 bytes (64 KiB) of values as JSON. On a `patch`, `null` clears a column. A `put` keeps each value that names an item you can't read. A `delete` takes none."
+          },
+          "expect": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "The values you read, keyed by column, for a `patch` or `delete`. `null` expects no value. If the row holds another value, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` takes none."
           }
         },
         "required": [
@@ -13142,6 +13147,41 @@
                 "type": "string",
                 "enum": [
                   "undo_conflict"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "RowChangedRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "row_changed"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -15332,7 +15372,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The source the connector writes under, which its key holds. No space at either end, not `.` or `..`, and not starting with `oauth:`, `restored:` or `connector-host:`.",
+            "description": "The source the connector writes under, which its key holds. No space at either end, not `.` or `..`, and not starting with `oauth:`, `restored:`, `connector-host:` or `import:`.",
             "example": "rss"
           },
           "source_name": {
@@ -17608,7 +17648,7 @@
                   },
                   "source": {
                     "type": "string",
-                    "description": "The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. An item's source never changes."
+                    "description": "The source to key and stamp the item with. Defaults to your credential's own; it can also name one of your key's `sources`. A key or an app that may write the type can also name an import source of that type: `import:`, the exact type identifier, `/`, and a name of 1 to 64 lowercase letters, digits, `.`, `_` or `-`, such as `import:core.note/notes-export`, so several writers importing one export land on one item. An import source that a key or a connector held before `import:` was reserved stays theirs. An item's source never changes."
                   },
                   "source_id": {
                     "type": "string",
@@ -17626,7 +17666,7 @@
                   "version": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The version you read. Used only when `source_id` matches a live item: the update then applies only if the item is still at this version. Ignored otherwise."
+                    "description": "The version you read. When `source_id` matches a live item, the update applies only if the item is still at this version. `0` says you read no item. Any other version where neither `source_id` nor `id` matches an item is refused as `item_not_found`, and nothing is created."
                   },
                   "tier": {
                     "allOf": [
@@ -17824,7 +17864,7 @@
             }
           },
           "403": {
-            "description": "- `forbidden`: `source` is not your credential's own or one of your key's `sources` (`details.source` names it), or the source allow-list excludes it.\n- `type_not_permitted`: you don't have write on the item's type, or on the type `source_id` resolves to.\n- `edge_type_not_permitted`: you don't have write on an edge's type.",
+            "description": "- `forbidden`: `source` is not your credential's own, one of your key's `sources` or an import source no key or connector holds (`details.source` names it), or the source allow-list excludes it.\n- `type_not_permitted`: you don't have write on the item's type, or on the type `source_id` resolves to.\n- `edge_type_not_permitted`: you don't have write on an edge's type.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17845,7 +17885,7 @@
             }
           },
           "404": {
-            "description": "- `edge_type_not_found`: an edge names an edge type that doesn't exist.\n- `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read.\n- `blob_not_found`: `blob_ref` names bytes you didn't upload and can't read.",
+            "description": "- `edge_type_not_found`: an edge names an edge type that doesn't exist.\n- `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read, or `version` is not `0` and no item matches `source_id` or `id`.\n- `blob_not_found`: `blob_ref` names bytes you didn't upload and can't read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -24194,7 +24234,7 @@
                         },
                         "source": {
                           "type": "string",
-                          "description": "The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`."
+                          "description": "The source to key and stamp the entry's item with, as in `POST /items`. Defaults to your credential's own; it can also name one of your key's `sources`, or an import source of the entry's type."
                         },
                         "source_id": {
                           "type": "string",
@@ -24204,7 +24244,7 @@
                         "version": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "The version you read, used when the entry matches an existing item: the update then applies only if the item is still at this version."
+                          "description": "The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item; it creates one only where neither key matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. With an `id` and a version other than `0`, an entry whose natural key matches another item is refused as `validation_error`."
                         },
                         "tags": {
                           "type": "array",
@@ -24214,6 +24254,13 @@
                             "maxLength": 128
                           },
                           "description": "Tags to put on the item: at most 100, each up to 128 characters."
+                        },
+                        "read_tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The tags you read on the item. If the item now holds a different set, the entry is refused as `version_conflict` and writes nothing; order and repeats don't count. An entry that matches no item holds no tags, so only an empty list lets it create one. Leave it out to write whatever tags the item holds."
                         },
                         "edges": {
                           "type": "object",
@@ -24365,7 +24412,7 @@
             }
           },
           "404": {
-            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry names an item or edge type that isn't there, such as an item an edge points to. `details.code` is `item_not_found` or `edge_type_not_found`.",
+            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry names an item or edge type that isn't there, such as an item an edge points to, or a `version` other than `0` for an item no `id` or natural key matches. `details.code` is `item_not_found` or `edge_type_not_found`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30550,6 +30597,9 @@
                     "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
                     "values": {
                       "memo": null
+                    },
+                    "expect": {
+                      "memo": "Lunch"
                     }
                   },
                   {
@@ -30602,7 +30652,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: an operation is malformed, names a column the table doesn't declare, breaks a column's rule, holds a whole number a 64-bit float can't keep or names an item you can't read, or the batch holds no operations or more than 1000. `details.operation` names the operation.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: an operation is malformed, names a column the table doesn't declare in `values` or `expect`, puts `expect` on a `put`, breaks a column's rule, holds a whole number a 64-bit float can't keep or names an item you can't read, or the batch holds no operations or more than 1000. `details.operation` names the operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30647,7 +30697,7 @@
             }
           },
           "403": {
-            "description": "- `type_not_permitted`: you can't write the item's type, or your credential reaches no type.\n- `forbidden`: a `put` or `patch` names a column whose value names an item you can't read. `details.operation` names the operation and `details.column` the column.",
+            "description": "- `type_not_permitted`: you can't write the item's type, or your credential reaches no type.\n- `forbidden`: a `put` or `patch` names a column whose value names an item you can't read, or an `expect` names a column whose value in the row does. `details.operation` names the operation and `details.column` the column.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30713,13 +30763,16 @@
             }
           },
           "409": {
-            "description": "`idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
+            "description": "- `row_changed`: a row doesn't hold a value an operation's `expect` names. Marfa wrote nothing. `details.operation` names the operation, and `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value.\n- `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/InstanceChangedRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RowChangedRefusal"
                     },
                     {
                       "$ref": "#/components/schemas/IdempotencyKeyInFlightRefusal"
@@ -66881,7 +66934,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "The key's own source, stamped on the items it writes unless a write names a source it claims. No other key that hasn't been revoked or expired may have it as its own, and it can't change later."
+                    "description": "The key's own source, stamped on the items it writes unless a write names a source it claims or an import source. No other key that hasn't been revoked or expired may have it as its own, and it can't change later."
                   },
                   "sources": {
                     "type": "array",

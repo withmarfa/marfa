@@ -263,6 +263,11 @@ stays because that thing is what it checks.
 - `compliance/table-rows-retention.test.ts` rewrites one row batch's stored
   time (`row_batches.at`) to a value that does not read, for the same reason
   as `stored-times`.
+- `compliance/import-sources.test.ts`, "keeps an import source a key claimed
+  before it was reserved for that key alone", adds rows to `api_key_sources`
+  for sources under `import:`: a claim a key held before the prefix was
+  reserved. No door makes one now, since a key can no longer claim such a
+  source.
 - `compliance/backups.test.ts` reads `sign_ins.digest`, the digest the instance
   keeps of each sign-in, and the generated secrets in `marfa.secrets`, to show
   that no backup carries them. No door answers either.

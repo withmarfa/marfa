@@ -315,7 +315,7 @@ pub(super) fn properties_of(body: &mut Map<String, Value>) -> Result<Option<Map<
     }
 }
 
-fn strings_of(value: &Value, field: &str) -> Result<Vec<String>> {
+pub(super) fn strings_of(value: &Value, field: &str) -> Result<Vec<String>> {
     let refused = || invalid_field(field, format!("{field} must be a list of strings."));
     value
         .as_array()
@@ -379,6 +379,7 @@ pub(super) fn put_from(
         capture_latitude: number_of(&sent, "capture_latitude")?,
         capture_longitude: number_of(&sent, "capture_longitude")?,
         tags: sent.get("tags").map(tags_of).transpose()?,
+        read_tags: None,
         edges: edges_of(&sent)?,
     })
 }

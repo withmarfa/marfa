@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
+use marfa_rules::plugin_connector::RESERVED_SOURCE_PREFIXES;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
@@ -27,14 +28,65 @@ const ICON_SETS: [(&str, &str); 2] = [
 
 pub const FIELDS: [&str; 2] = ["name", "mark"];
 
-/// The server's own prefixes, which no key may take or claim.
-const RESERVED: [&str; 3] = ["oauth:", RESTORED, CONNECTOR_HOST];
+/// `import:<type>/<name>`: no credential holds it; a key or app writing `<type>` may name it.
+const IMPORT: &str = "import:";
+const IMPORT_NAME_MAX: usize = 64;
 /// What a connector host's key holds as its own source, before the host's id.
 pub const CONNECTOR_HOST: &str = "connector-host:";
 
 pub fn reserved(source: &str) -> bool {
     let lowered = source.to_ascii_lowercase();
-    RESERVED.iter().any(|prefix| lowered.starts_with(prefix))
+    RESERVED_SOURCE_PREFIXES
+        .iter()
+        .any(|prefix| lowered.starts_with(prefix))
+}
+
+/// Names the `import:` prefix in any case, so the grammar judges it.
+pub fn names_import(source: &str) -> bool {
+    source
+        .get(..IMPORT.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMPORT))
+}
+
+/// The type an import source is bound to, where the grammar admits the source.
+pub fn import_type(source: &str) -> Option<&str> {
+    let (type_id, name) = source.strip_prefix(IMPORT)?.split_once('/')?;
+    let named = (1..=IMPORT_NAME_MAX).contains(&name.len())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        });
+    (named && marfa_rules::grammar::type_id(type_id).unwrap_or(false)).then_some(type_id)
+}
+
+/// Refuses an `import:` source outside the grammar or bound to a type other than `type_id`.
+pub fn check_import(source: &str, type_id: &str) -> Result<()> {
+    if !names_import(source) {
+        return Ok(());
+    }
+    match import_type(source) {
+        Some(bound) if bound == type_id => Ok(()),
+        Some(bound) => Err(source_invalid(format!(
+            "This import source is for {bound} items, not {type_id}."
+        ))),
+        None => Err(source_invalid(
+            "An import source is import: followed by a type identifier, a slash, and a name of 1 to 64 lowercase letters, digits, dots, underscores or hyphens.".to_string(),
+        )),
+    }
+}
+
+fn source_invalid(message: String) -> Refusal {
+    let errors = json!([{ "path": "source", "message": message }]);
+    Refusal::validation(message)
+        .with_detail("field", "source")
+        .with_detail("errors", errors)
+}
+
+/// Whether a live key, a plugin's connector or a connector holds `source`.
+pub fn import_held(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
+    Ok(keys::oldest_holding(tx, source, at)?.is_some()
+        || super::connector_hosts::plugin_holding(tx, source)?.is_some()
+        || !super::connectors::of_source(tx, source)?.is_empty()
+        || super::connectors::source_held(tx, source)?)
 }
 
 pub fn length(text: &str) -> usize {
@@ -388,6 +440,42 @@ mod tests {
         assert!(check_code(&"x".repeat(201)).is_err());
         assert!(check_code(&format!("restored:{}", "x".repeat(200))).is_ok());
         assert!(check_code(&format!("restored:{}", "x".repeat(201))).is_err());
+    }
+
+    #[test]
+    fn an_import_source_is_one_type_and_one_lowercase_name_and_reserved() {
+        let longest = format!("import:core.note/{}", "a".repeat(64));
+        for (source, bound) in [
+            ("import:core.note/notes", Some("core.note")),
+            ("import:core.note/a-b_c.9", Some("core.note")),
+            ("import:app.acme.thing/x", Some("app.acme.thing")),
+            (longest.as_str(), Some("core.note")),
+            ("import:notes", None),
+            ("import:core.note", None),
+            ("import:core.note/", None),
+            ("import:/notes", None),
+            ("import:core/notes", None),
+            ("import:Core.note/notes", None),
+            ("import:core.note/Notes", None),
+            ("Import:core.note/notes", None),
+            ("import:core.note/a b", None),
+            ("import:core.note/a/b", None),
+            ("import:core.note/a:b", None),
+            ("import:core.note/é", None),
+        ] {
+            assert_eq!(import_type(source), bound, "{source}");
+            assert_eq!(
+                check_import(source, "core.note").is_ok(),
+                bound == Some("core.note"),
+                "{source}"
+            );
+            assert!(reserved(source), "{source}");
+        }
+        assert_eq!(import_type(&format!("{longest}a")), None);
+        assert!(check_import("import:core.note/x", "core.note.child").is_err());
+        assert!(check_import("imports:notes", "core.note").is_ok());
+        assert!(check_import("im", "core.note").is_ok());
+        assert!(!reserved("imports:notes"));
     }
 
     #[test]

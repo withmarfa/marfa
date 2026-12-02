@@ -638,6 +638,23 @@ describe("marfa_write_rows", () => {
         "a patch of a row the table lacks",
         { op: "patch", id: uuidv7(), values: {} },
       ],
+      [
+        "an expect the row no longer holds",
+        {
+          op: "patch",
+          id: existing,
+          values: { amount: 3 },
+          expect: { amount: 5 },
+        },
+      ],
+      [
+        "an expect on a put",
+        { op: "put", id: fresh, values: { amount: 3 }, expect: { amount: 2 } },
+      ],
+      [
+        "an expect naming an unknown column",
+        { op: "delete", id: existing, expect: { colour: null } },
+      ],
     ];
     for (const [label, op] of bad) {
       const operations = [{ op: "put", id: fresh, values: { amount: 2 } }, op];
@@ -998,4 +1015,32 @@ describe("a whole number in a row that a 64-bit float would change, through marf
       expect(rows.data.data).toEqual([]);
     },
   );
+  it("refuses a whole number in expect that a float does not keep, as the write door does", async () => {
+    const { item } = await ledger();
+    const row = "019a0000-0000-7000-8000-000000000001";
+    const put = await client.writeRows(item, "lines", {
+      operations: [{ op: "put", id: row, values: { amount: 1 } }],
+    });
+    expect(put.status, JSON.stringify(put.error)).toBe(200);
+    const operations = `[{"op":"patch","id":"${row}","values":{"amount":2},"expect":{"amount":9223372036854775807}}]`;
+    const door = await client.rawRequest<unknown>(
+      `/items/${item}/tables/lines/rows`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: `{"operations":${operations}}`,
+      },
+    );
+    expect(door.status).toBe(400);
+    expect(
+      (door.error?.error.details as { errors: { path: string }[] }).errors[0]
+        ?.path,
+    ).toBe("operations.0.expect.amount");
+    const refused = await callAsText(item, operations);
+    expect(refused.isError).toBe(true);
+    expect(refused.body.error?.code).toBe(door.error?.error.code);
+    expect(refused.body.error?.details).toEqual(door.error?.error.details);
+    const rows = await client.listRows(item, "lines");
+    expect(rows.data.data.map((r) => r.values)).toEqual([{ amount: 1 }]);
+  });
 });

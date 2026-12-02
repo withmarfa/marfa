@@ -684,6 +684,9 @@ export interface BulkItemInput {
   /** The version this entry was based on, where it resolves an item that
    *  already exists. Optional, as on the create door. */
   version?: number;
+  /** The tags the writer read, which the item must still hold for the entry
+   *  to be written (`items/bulk-read-tags-stale`). */
+  read_tags?: string[];
   edges?: Record<string, string[]>;
 }
 
@@ -1042,8 +1045,13 @@ export interface TableRow {
 
 export type RowOperation =
   | { op: "put"; id?: string; values: Record<string, unknown> }
-  | { op: "patch"; id: string; values: Record<string, unknown> }
-  | { op: "delete"; id: string };
+  | {
+      op: "patch";
+      id: string;
+      values: Record<string, unknown>;
+      expect?: Record<string, unknown>;
+    }
+  | { op: "delete"; id: string; expect?: Record<string, unknown> };
 
 export interface RowBatch {
   operations: RowOperation[];

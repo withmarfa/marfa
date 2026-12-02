@@ -3,6 +3,7 @@
 use crate::store::Cached;
 use std::collections::{BTreeMap, BTreeSet};
 
+use marfa_rules::number;
 use marfa_rules::rows;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -73,18 +74,29 @@ fn refused_at(index: usize, path: &str, message: &str) -> CoreError {
 
 /// An id-less `put` is given one here, so every send is the same batch.
 fn operations(sent: &[Value]) -> Result<Vec<Op>> {
-    Ok(rows::batch(sent, rows::MAX_OPERATIONS)
+    rows::batch(sent, rows::MAX_OPERATIONS)
         .map_err(refused)?
         .into_iter()
-        .map(|op| match op {
-            rows::Op::Put { id, values } => Op::Put {
+        .enumerate()
+        .map(|(index, op)| match op {
+            rows::Op::Put { id, values } => Ok(Op::Put {
                 id: id.unwrap_or_else(|| Uuid::now_v7().to_string()),
                 values,
-            },
-            rows::Op::Patch { id, values } => Op::Patch { id, values },
-            rows::Op::Delete { id } => Op::Delete { id },
+            }),
+            rows::Op::Patch {
+                expect: Some(_), ..
+            }
+            | rows::Op::Delete {
+                expect: Some(_), ..
+            } => Err(refused_at(
+                index,
+                "expect",
+                "A device judges a write against the rows it holds, so it sends no expect.",
+            )),
+            rows::Op::Patch { id, values, .. } => Ok(Op::Patch { id, values }),
+            rows::Op::Delete { id, .. } => Ok(Op::Delete { id }),
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn queued_ops(body: &Value) -> Result<Vec<Op>> {
@@ -331,13 +343,13 @@ fn enqueue(
             tag: None,
             blob: None,
             base_version: None,
-            payload: &payload.to_string(),
+            payload: &number::json(payload),
             depends_on: &depends_on,
         },
     )?;
     conn.execute_cached(
         "UPDATE queue SET row_table = ?2, follows = ?3, read = ?4 WHERE id = ?1",
-        params![queued.id, table, follows, read.map(Value::to_string)],
+        params![queued.id, table, follows, read.map(number::json)],
     )?;
     store::queued_write(conn, &queued.id)?
         .ok_or_else(|| CoreError::Store("the queued write vanished".into()))
@@ -440,7 +452,7 @@ pub(crate) fn record_laid(
             item,
             table,
             id,
-            Value::Array(on_row).to_string(),
+            number::json(&Value::Array(on_row)),
             at
         ])?;
     }
@@ -553,7 +565,7 @@ type Stored = (Option<String>, Option<String>, Option<String>);
 fn stored(row: Option<&Held>) -> Result<Stored> {
     Ok(match row {
         Some(row) => (
-            Some(Value::Object(row.values.clone()).to_string()),
+            Some(number::object(&row.values)),
             (!row.withheld.is_empty())
                 .then(|| serde_json::to_string(&row.withheld))
                 .transpose()?,
@@ -829,7 +841,7 @@ pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Re
                 tag: None,
                 blob: None,
                 base_version: None,
-                payload: &payload.to_string(),
+                payload: &number::json(&payload),
                 depends_on: &depends_on,
             },
         )?;
@@ -1228,7 +1240,7 @@ pub(crate) fn unjudge(conn: &Connection, item: &str, table: &str, row: Option<&s
                     continue;
                 }
                 let left = !rows.is_empty();
-                left.then(|| read.to_string())
+                left.then(|| number::json(&read))
             }
         };
         conn.execute_cached(
@@ -1335,6 +1347,15 @@ fn sets<'a>(ops: &'a [Op], id: &str, column: &str) -> Option<Option<&'a Value>> 
         })
 }
 
+/// Two values that may be absent, a number being the same as another when it reads as the same value.
+fn same_number(left: Option<&Value>, right: Option<&Value>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => number::same_value(left, right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Event-first answers are judged against the rows the batch replaced.
 fn clashes(
     conn: &Connection,
@@ -1402,7 +1423,9 @@ fn clashes(
             }
             let was = server.and_then(|values| values.get(*column));
             let saw = shown.as_ref().and_then(|values| values.get(*column));
-            if was != saw && sets(ops, id, column) != Some(was) {
+            let moved = !same_number(was, saw);
+            let set_by_write = sets(ops, id, column).is_some_and(|set| same_number(set, was));
+            if moved && !set_by_write {
                 clashed.push(RowConflict {
                     row: id.to_string(),
                     column: (*column).to_string(),
@@ -1549,6 +1572,17 @@ mod tests {
             (
                 vec![json!({ "op": "put", "values": "count" })],
                 "operations.0.values",
+            ),
+            (
+                vec![json!({ "op": "patch", "id": id, "values": {}, "expect": { "count": 1 } })],
+                "operations.0.expect",
+            ),
+            (
+                vec![
+                    json!({ "op": "put", "values": {} }),
+                    json!({ "op": "delete", "id": id, "expect": {} }),
+                ],
+                "operations.1.expect",
             ),
         ] {
             let refused = operations(&sent).unwrap_err();
@@ -1787,6 +1821,160 @@ mod tests {
                 "kept {kept}"
             );
         }
+    }
+
+    const NUMBER_ROW: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72";
+
+    /// A table held whole with `held` beneath the row and one waiting write over it, judged as the server's answer `outcome` comes.
+    fn judged_write(
+        held: Value,
+        shown: Value,
+        ops: Value,
+        outcome: &str,
+    ) -> (Connection, Vec<RowConflict>) {
+        let conn = store::testing::conn();
+        conn.execute(
+            "INSERT INTO item_tables (item_id, name, state) VALUES ('item', 'steps', 'whole')",
+            [],
+        )
+        .unwrap();
+        let held = Held {
+            values: values(held),
+            withheld: Vec::new(),
+            updated_at: "2026-11-19T10:00:00.000Z".into(),
+        };
+        set_beneath(&conn, "item", "steps", NUMBER_ROW, Some(&held)).unwrap();
+        conn.execute(
+            "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at, read)
+             VALUES (1, 'w', 'write_rows', 'item', 'steps', 'w', ?1, 0, 'at', ?2)",
+            params![
+                json!({ "operations": ops }).to_string(),
+                json!({ "rows": { NUMBER_ROW: shown } }).to_string()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO rows_laid (write_id, seq, item_id, name, id, ops, at)
+             VALUES ('w', 1, 'item', 'steps', ?1, ?2, 'at')",
+            [NUMBER_ROW, &ops.to_string()],
+        )
+        .unwrap();
+        // A write queued after it, so the row stays laid over and its beneath is kept.
+        conn.execute(
+            "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+             VALUES (2, 'later', 'write_rows', 'item', 'steps', 'later', '{}', 0, 'at')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO rows_laid (write_id, seq, item_id, name, id, ops, at)
+             VALUES ('later', 2, 'item', 'steps', ?1, ?2, 'at')",
+            [
+                NUMBER_ROW,
+                &json!([{ "op": "patch", "id": NUMBER_ROW, "values": { "note": "z" } }])
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+        let write = store::queued_write(&conn, "w").unwrap().unwrap();
+        let results = [json!({ "id": NUMBER_ROW, "outcome": outcome })];
+        let conflicts = taken(
+            &conn,
+            "item",
+            "steps",
+            None,
+            &[Taken {
+                write: &write,
+                results: &results,
+            }],
+        )
+        .unwrap()
+        .remove(0);
+        (conn, conflicts)
+    }
+
+    #[test]
+    fn a_number_that_reads_as_the_same_value_is_no_clash() {
+        let patch = |count: Value| json!([{ "op": "patch", "id": NUMBER_ROW, "values": { "count": count } }]);
+        let put =
+            |count: Value| json!([{ "op": "put", "id": NUMBER_ROW, "values": { "count": count } }]);
+        let clash = || {
+            vec![RowConflict {
+                row: NUMBER_ROW.into(),
+                column: "count".into(),
+            }]
+        };
+        // The write sets the value another writer already set, written as 1.0 over a held 1.
+        for ops in [patch(json!(1.0)), put(json!(1.0))] {
+            let (_, none) =
+                judged_write(json!({ "count": 1 }), json!({ "count": 5 }), ops, "patched");
+            assert_eq!(none, Vec::new());
+        }
+        // The copy showed 1.0 and the server holds 1: nothing changed under the write.
+        for ops in [patch(json!(2)), put(json!(2))] {
+            let (_, none) = judged_write(
+                json!({ "count": 1 }),
+                json!({ "count": 1.0 }),
+                ops,
+                "patched",
+            );
+            assert_eq!(none, Vec::new());
+        }
+        // The witnesses: another value is a clash both ways.
+        for ops in [patch(json!(2.0)), put(json!(2.0))] {
+            let (_, found) =
+                judged_write(json!({ "count": 1 }), json!({ "count": 5 }), ops, "patched");
+            assert_eq!(found, clash());
+        }
+        for ops in [patch(json!(2)), put(json!(2))] {
+            let (_, found) = judged_write(
+                json!({ "count": 1 }),
+                json!({ "count": 5.0 }),
+                ops,
+                "patched",
+            );
+            assert_eq!(found, clash());
+        }
+    }
+
+    #[test]
+    fn a_row_a_write_left_unchanged_keeps_the_number_forms_it_held() {
+        let id = NUMBER_ROW;
+        for ops in [
+            json!([{ "op": "patch", "id": id, "values": { "count": 1.0, "note": "a" } }]),
+            json!([{ "op": "put", "id": id, "values": { "count": 1.0, "note": "a" } }]),
+        ] {
+            let (conn, _) = judged_write(
+                json!({ "count": 1, "note": "a" }),
+                json!({ "count": 1, "note": "a" }),
+                ops,
+                "unchanged",
+            );
+            let row = beneath(&conn, "item", "steps", id)
+                .unwrap()
+                .flatten()
+                .unwrap();
+            assert!(!row.values["count"].is_f64(), "{:?}", row.values);
+            assert_eq!(row.values, values(json!({ "count": 1, "note": "a" })));
+            assert_eq!(row.updated_at, "2026-11-19T10:00:00.000Z");
+        }
+        // The witness: another number lands as it was sent.
+        let held = Held {
+            values: values(json!({ "count": 1 })),
+            withheld: Vec::new(),
+            updated_at: "then".into(),
+        };
+        let put = apply(
+            Some(held),
+            &[Op::Put {
+                id: id.into(),
+                values: values(json!({ "count": 2.0 })),
+            }],
+            id,
+            "now",
+        )
+        .unwrap();
+        assert!(put.values["count"].is_f64());
     }
 
     #[test]

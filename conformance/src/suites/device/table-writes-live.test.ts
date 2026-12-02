@@ -611,6 +611,22 @@ describe("a write the copy shows at once", () => {
     await unchanged(device, item);
   });
 
+  it("refuses a write naming expect, naming the operation, queueing nothing", async () => {
+    const { device, item, row } = await judging("expect");
+    for (const operation of [
+      { op: "patch", id: row, values: { count: 2 }, expect: { count: 1 } },
+      { op: "delete", id: row, expect: { count: 1 } },
+    ] as Operation[]) {
+      const judged = refused(
+        await device.writeRows(item, "steps", [operation]),
+      );
+      expect(judged.code, JSON.stringify(operation)).toBe("validation");
+      expect(judged.raw).toContain("validation_error");
+      expect(judged.raw).toContain("operations.0.expect");
+    }
+    await unchanged(device, item);
+  });
+
   // Reaches the refusal in the device CLI's JSON text reader. The core check for values a caller
   // passes already parsed (`judge_values`) is covered by its unit tests in `row_writes.rs` alone.
   it.each([
@@ -1334,6 +1350,39 @@ describe("a drain catches up before it sends row writes", () => {
     ).toEqual([{ row, column: "count" }]);
     expect(await serverRows(item)).toEqual({
       [row]: { count: 2, note: "same" },
+    });
+  });
+
+  it("names no column whose value another writer set to the value the write sets, the number written another way", async () => {
+    const type = await tableType();
+    const item = await itemOf(type);
+    const [same, other] = [uuidv7(), uuidv7()].sort() as [string, string];
+    await write(item, [
+      { op: "put", id: same, values: { count: 5, note: "a" } },
+      { op: "put", id: other, values: { count: 5, note: "a" } },
+    ]);
+    const device = await holding(type, "caught-up-form");
+    // As text, because `JSON.stringify` writes 1.0 as 1.
+    const mine = value(
+      await device.writeRowsText(
+        item,
+        "steps",
+        `[{"op":"patch","id":"${same}","values":{"count":1.0,"note":"mine"}},{"op":"patch","id":"${other}","values":{"count":1.0,"note":"mine"}}]`,
+      ),
+    );
+    await write(item, [
+      { op: "patch", id: same, values: { count: 1 } },
+      // The witness: a row whose column another writer set to another value is named.
+      { op: "patch", id: other, values: { count: 3 } },
+    ]);
+    const report = value(await device.drain());
+    expect(verdictOf(report, mine.id)).toBe("conflicted");
+    expect(
+      report.verdicts.find((entry) => entry.id === mine.id)?.conflicts,
+    ).toEqual([{ row: other, column: "count" }]);
+    expect(await serverRows(item)).toEqual({
+      [same]: { count: 1, note: "mine" },
+      [other]: { count: 1, note: "mine" },
     });
   });
 

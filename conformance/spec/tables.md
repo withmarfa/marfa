@@ -476,9 +476,9 @@ If an operation's `op` is not `put`, `patch` or `delete`, or a `patch` or `delet
 
 ### `tables/rows-op-member-refused`
 
-If an operation names a member other than `op`, `id` and `values`, or a `delete` names `values`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
+If an operation names a member other than `op`, `id`, `values` and `expect`, or a `delete` names `values`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
 
-**Reason:** a member the server would not read, such as a `version`, asks for something the write would not do.
+**Reason:** a member the server would not read, such as a `version`, asks for something the write would not do. A row has no version; a writer that must not overwrite a value it has not seen names the values it read in `expect` (`tables/rows-expect-changed`).
 
 **Tests:** `compliance/table-rows.test.ts › refuses an operation with a member it does not take, or a delete that sends values`.
 
@@ -512,11 +512,11 @@ When a `put` sends `null` for a column, the server MUST hold the row without a v
 
 ### `tables/rows-put-repeat`
 
-When the values a `put` would leave in the row it names are exactly those the row holds, the server MUST leave the row as it is, its `updated_at` included.
+When the values a `put` would leave in the row it names are the values the row holds, a number being the same when it reads as the same value, the server MUST leave the row as it is, its `updated_at` included.
 
-**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing.
+**Reason:** a connector sends the same rows again after a lost answer, and the second send changes nothing and announces nothing. It may write a number another way (`1` for `1.0`), which no reader of the row can tell apart.
 
-**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`.
+**Tests:** `compliance/table-rows.test.ts › takes a put sent twice as one row, the second unchanged`, `› keeps a value the key may not read in each column a put leaves out`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`, `› leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged`.
 
 ### `tables/rows-put-unchanged`
 
@@ -542,7 +542,7 @@ When a `patch` names a row the table holds, the server MUST keep each column the
 
 When a batch sets a column of a row that an earlier batch set, the server MUST keep the value of the later batch.
 
-**Reason:** the server does not compare a write with what its writer last read, so the earlier value stays only in the batch's change log (`tables/undo`), and only the writing device judges whether its write replaced a value it had not seen (`queue-and-verdicts/rows-conflicted`).
+**Reason:** the server compares a write with what its writer last read only where the operation names `expect` (`tables/rows-expect-changed`). Otherwise the earlier value stays only in the batch's change log (`tables/undo`), and only the writing device judges whether its write replaced a value it had not seen (`queue-and-verdicts/rows-conflicted`).
 
 **Tests:** `compliance/table-rows.test.ts › keeps the later of two batches' values for a column, answering the later batch as it answers any other`.
 
@@ -550,7 +550,7 @@ When a batch sets a column of a row that an earlier batch set, the server MUST k
 
 When a batch replaces a value an earlier batch set, the server MUST answer the batch with the members and results it gives a batch that replaced nothing, and name no clash.
 
-**Reason:** nobody but the writing device is told that a write replaced another writer's value.
+**Reason:** nobody but the writing device is told that a write replaced another writer's value. A writer that names `expect` is refused instead of replacing it (`tables/rows-expect-changed`).
 
 **Tests:** `compliance/table-rows.test.ts › keeps the later of two batches' values for a column, answering the later batch as it answers any other`.
 
@@ -562,9 +562,11 @@ When a `patch` changes a row's values, the server MUST answer its outcome `patch
 
 ### `tables/rows-patch-same`
 
-When every column a `patch` names already holds the value it sends, or holds no value where it sends `null`, the server MUST leave the row as it is, its `updated_at` included.
+When every column a `patch` names already holds the value it sends, a number being the same when it reads as the same value, or holds no value where it sends `null`, the server MUST leave the row as it is, its `updated_at` included.
 
-**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`.
+**Reason:** a patch sent again after a lost answer changes nothing, whichever way it writes a number.
+
+**Tests:** `compliance/table-rows.test.ts › leaves a row a patch would not change as it is, answering unchanged`, `› leaves a stored 1.0 as it is for a put or a patch of 1, answering unchanged`, `› leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged`.
 
 ### `tables/rows-patch-unchanged`
 
@@ -582,7 +584,9 @@ When a `patch` sends `null` for a column, the server MUST remove the row's value
 
 If a `patch` names a row the table does not hold, then the server MUST answer `404 row_not_found`.
 
-**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`.
+**Reason:** a `patch` that names `expect` is answered the same, so a writer learns that the row it read was deleted.
+
+**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`, `compliance/table-rows-expect.test.ts › answers a patch with expect of a row deleted since it was read row_not_found, and a delete absent`.
 
 ### `tables/rows-delete`
 
@@ -604,6 +608,88 @@ When a `delete` names a row the table does not hold, the server MUST answer its 
 
 **Tests:** `compliance/table-rows.test.ts › acknowledges a delete of a row the table does not hold`.
 
+### `tables/rows-expect`
+
+When a `patch` or a `delete` names `expect`, an object that maps column names to values, and each column it names holds the value it names, the server MUST apply the operation as it applies one that names no `expect`.
+
+**Reason:** a writer that read a row, such as an import that showed a person what it would replace, names the values it read, so its write lands only on the row it showed.
+
+**Tests:** `compliance/table-rows-expect.test.ts › applies a patch and a delete whose expect still holds`.
+
+### `tables/rows-expect-changed`
+
+If a `patch` or a `delete` names in `expect` a column whose value in the row differs from the value `expect` names, then the server MUST answer `409 row_changed` with `details.operation` naming the operation and `details.row` holding the row's `id` and, in `values`, its value now of each column `expect` names, `null` where it holds none.
+
+**Reason:** the server compares a number by the value it reads as, so `1` in `expect` holds for a stored `1.0`, and refuses the batch whole (`tables/rows-all-or-none`). The answer holds only columns the writer named and may read (`tables/rows-withheld-write`), so the writer can show what changed and read the row again.
+
+**Tests:** `compliance/table-rows-expect.test.ts › refuses a patch whose expect names a value the row no longer holds, answering row_changed with the row's values now`, `› refuses a delete whose expect no longer holds, and keeps the row`, `› refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `› takes an expect of 1 as holding for a stored 1.0`.
+
+### `tables/rows-expect-unnamed`
+
+When a `patch` or a `delete` names `expect`, the server MUST NOT compare a column `expect` does not name.
+
+**Reason:** a writer names the columns its write depends on; another writer may change the others.
+
+**Tests:** `compliance/table-rows-expect.test.ts › compares only the columns expect names`.
+
+### `tables/rows-expect-null`
+
+When `expect` names `null` for a column, the server MUST take the column as holding the value `expect` names only while the row holds no value for it.
+
+**Reason:** a row holds no `null` (`tables/rows-put-null`), so `null` is the value a writer read where the column held none.
+
+**Tests:** `compliance/table-rows-expect.test.ts › takes null in expect as no value, and a value as not matching none`.
+
+### `tables/rows-expect-in-order`
+
+When a batch names one row in more than one operation, the server MUST compare each operation's `expect` with the row as the operations before it in the batch leave it.
+
+**Tests:** `compliance/table-rows-expect.test.ts › compares expect with the row as the operations before it in the batch leave it`.
+
+### `tables/rows-expect-delete-absent`
+
+When a `delete` that names `expect` names a row the table does not hold, the server MUST answer its outcome `absent`.
+
+**Reason:** the row is gone either way, and a delete overwrites no value; a delete sent again after a lost answer is acknowledged as `tables/rows-delete-absent` acknowledges one without `expect`.
+
+**Tests:** `compliance/table-rows-expect.test.ts › answers a patch with expect of a row deleted since it was read row_not_found, and a delete absent`.
+
+### `tables/rows-expect-atomic`
+
+When two batches name in `expect` the same value for a column of one row and each changes it, the server MUST apply the batch it writes first and answer the other `409 row_changed`.
+
+**Reason:** the server compares `expect` inside the write that applies the batch, so no other write lands between the comparison and the change.
+
+**Tests:** `compliance/table-rows-expect.test.ts › lands one of two writers that race with the same expect, and refuses the other row_changed`.
+
+### `tables/rows-expect-unstored`
+
+When an operation names `expect`, the server MUST NOT count it toward the length that `tables/rows-row-limit` limits.
+
+**Reason:** `expect` is a check on the row, not a value it holds, so the row, its change log and its event hold only what `values` leaves.
+
+**Tests:** `compliance/table-rows-expect.test.ts › does not count expect toward the size of the row`.
+
+### `tables/rows-expect-put-refused`
+
+If a `put` names `expect`, then the server MUST answer `400 validation_error` naming `operations.<index>.expect`.
+
+**Reason:** a `put` creates the row when the table does not hold it, so it may have no row to compare with. A `patch` that names every column, with `null` for each to clear, writes the row a `put` writes and can name `expect`.
+
+**Tests:** `compliance/table-rows-expect.test.ts › refuses expect on a put, naming it`.
+
+### `tables/rows-expect-refused`
+
+If an operation's `expect` is not an object, then the server MUST answer `400 validation_error` naming `operations.<index>.expect`.
+
+**Tests:** `compliance/table-rows-expect.test.ts › refuses an expect that is not an object, naming it`.
+
+### `tables/rows-expect-unknown-column`
+
+If an operation's `expect` names a column the table does not declare, then the server MUST answer `400 validation_error` naming `operations.<index>.expect.<column>`.
+
+**Tests:** `compliance/table-rows-expect.test.ts › refuses an expect naming a column the table does not declare, naming the column`.
+
 ### `tables/rows-in-order`
 
 When a batch names one row in more than one operation, the server MUST apply each operation to the row as the operations before it in the batch leave it.
@@ -614,7 +700,7 @@ When a batch names one row in more than one operation, the server MUST apply eac
 
 If the server refuses a batch, or any operation of it, then the server MUST write none of the batch.
 
-**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`, `› writes nothing of a batch with one bad operation among many`, `› refuses a patch that would leave a row over 64 KiB`, `› reads rows as the item is read, and refuses a key with read but not write`, `› refuses to read or write the rows of an item in the bin`, `› refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
+**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`, `compliance/table-rows-expect.test.ts › refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `compliance/table-rows.test.ts › writes nothing of a batch with one bad operation among many`, `› refuses a patch that would leave a row over 64 KiB`, `› reads rows as the item is read, and refuses a key with read but not write`, `› refuses to read or write the rows of an item in the bin`, `› refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
 
 ### `tables/rows-operations-required`
 
@@ -638,11 +724,11 @@ If a value breaks a rule its column states, in its `type`, `enum_values`, `forma
 
 ### `tables/rows-number-exact`
 
-If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `operations.<index>.values.<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
+If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values` or its `expect`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `operations.<index>.values.<column>` or `operations.<index>.expect.<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
 
 **Reason:** a row holds a number as the double a JSON client holds, so `1152921504606846976` would be stored and served back as `1152921504606847000` with nothing said. A column that takes text takes the digits as a string, and an integer column holds only whole numbers up to 2^53 - 1. The batch is refused whole (`tables/rows-all-or-none`).
 
-**Tests:** `compliance/table-rows.test.ts › refuses %s in a put, a patch and a nested value, naming the operation and the value, and writes none of the batch`, `› refuses a whole number of 400 digits, which no float holds, naming the value`.
+**Tests:** `compliance/table-rows.test.ts › refuses %s in a put, a patch and a nested value, naming the operation and the value, and writes none of the batch`, `› refuses a whole number of 400 digits, which no float holds, naming the value`, `compliance/table-rows-expect.test.ts › refuses a whole number in expect that a float does not keep, naming the value`, `compliance/table-rows-mcp.test.ts › refuses a whole number in expect that a float does not keep, as the write door does`.
 
 ### `tables/rows-number-kept`
 
@@ -836,11 +922,11 @@ While a row holds a value that was written to a column of type `item` as the id 
 
 ### `tables/rows-withheld-write`
 
-If a `put` or `patch` names in `values` a column whose value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation and `details.column` naming the column.
+If a `put` or `patch` names in `values`, or a `patch` or `delete` names in `expect`, a column whose value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation and `details.column` naming the column.
 
 **Reason:** a write that compared the value, or replaced it, would tell the key which item the value names or remove a reference it cannot see; the refusal tells it only what `withheld` on a read already shows.
 
-**Tests:** `compliance/table-rows.test.ts › refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`, `compliance/table-rows-lifecycle.test.ts › refuses a write naming an item id the key may not read after its column is retyped, whatever value it sends`.
+**Tests:** `compliance/table-rows.test.ts › refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`, `compliance/table-rows-lifecycle.test.ts › refuses a write naming an item id the key may not read after its column is retyped, whatever value it sends`, `compliance/table-rows-expect.test.ts › refuses an expect naming a column whose value the key may not read, and writes nothing of its batch`.
 
 ### `tables/rows-withheld-put-kept`
 
@@ -1584,11 +1670,11 @@ A table keeps a change log: each batch that changed at least one of its rows, wi
 
 ### `tables/undo`
 
-When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and every row the batch changed stands as the batch left it or as it was before the batch, the server MUST leave each of those rows as it was before the batch.
+When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and every row the batch changed stands as the batch left it or as it was before the batch, a number being the same when it reads as the same value, the server MUST leave each of those rows as it was before the batch.
 
-**Reason:** a person takes back a write whole, one batch at a time, from the newest.
+**Reason:** a person takes back a write whole, one batch at a time, from the newest. A later write that sets `1.0` where the batch replaced a `1` left the row as it was.
 
-**Tests:** `compliance/table-rows-undo.test.ts › undoes a batch, putting back rows it replaced, patched and deleted and removing rows it created`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a run of batches newest first, and redoes them oldest first`, `› undoes an earlier batch once a later batch that left its rows as it found them is undone`.
+**Tests:** `compliance/table-rows-undo.test.ts › undoes a batch, putting back rows it replaced, patched and deleted and removing rows it created`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a run of batches newest first, and redoes them oldest first`, `› undoes an earlier batch once a later batch that left its rows as it found them is undone`, `› undoes a batch where a later batch left a row as it was before the batch, the number written another way`.
 
 ### `tables/undo-answer`
 
@@ -1600,7 +1686,7 @@ When an undo changes at least one row, the server MUST answer `200` with the und
 
 The server MUST answer the `outcome` of a row in an undo as `created` where it puts back a row the batch deleted, `replaced` where it puts back values the batch changed, `deleted` where it removes a row the batch created, and `unchanged` where the row already stands as it was before the batch.
 
-**Tests:** `compliance/table-rows-undo.test.ts › answers each row of the undone batch in id order with its outcome, and moves last_activity_at`, `› undoes a batch where a later batch left a row as it was before the batch`.
+**Tests:** `compliance/table-rows-undo.test.ts › answers each row of the undone batch in id order with its outcome, and moves last_activity_at`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a batch where a later batch left a row as it was before the batch, the number written another way`.
 
 ### `tables/undo-nothing`
 
