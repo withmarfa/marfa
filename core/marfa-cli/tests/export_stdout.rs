@@ -1,4 +1,4 @@
-//! `marfa export --format archive` with no `--output`, as a process: the
+//! `marfa export` with no `--output`, as a process: the
 //! archive is the whole of standard output and the progress remarks are
 //! standard error's alone.
 
@@ -64,15 +64,7 @@ fn server(delay: Duration, sent: Vec<u8>, claimed: usize) -> String {
 fn export(name: &str, url: &str) -> Output {
     Isolated::new(name)
         .marfa()
-        .args([
-            "--url",
-            url,
-            "--key",
-            "marfa_k1_x",
-            "export",
-            "--format",
-            "archive",
-        ])
+        .args(["--url", url, "--key", "marfa_k1_x", "export"])
         .output()
         .unwrap()
 }

@@ -2763,11 +2763,11 @@ marfa config check-address [OPTIONS]
 
 ## export
 
-Export the instance's data: everything, as an archive.
+Export the whole instance as one archive.
 
 ### marfa export
 
-With no `--format`, this writes the archive: every item, edge, table, setting and file the key may read, the bin included, which `restore` brings back. `--state` narrows the items. `--format ndjson` writes the items alone, one per line, without tables, settings or files, and leaves out the bin unless `--state any` asks for it.
+The archive holds every item, edge, table, setting and file the key may read, the bin included, which `restore` brings back. `--state` narrows the items. It moves a whole instance: to move one table's rows or one type's items as CSV, TSV, JSON or JSON Lines, use `rows export` and `rows import`, or `items export` and `items import`.
 
 An archive is kept even when it lacks blobs it names: a blob no store could read whole, or a file's blob the key may not read, such as one only an earlier version names. A key holding `blobs.manage` reads every blob. Its `files.ndjson.gz` marks each blob it lacks `not_carried` or `lost`, and the command then exits 1 with `blobs_missing`, naming up to ten of them.
 
@@ -2779,17 +2779,16 @@ marfa export [OPTIONS]
 
 | Option | Description |
 | --- | --- |
-| `--format <FORMAT>` | `archive` for the whole instance, the default, or `ndjson` for items one per line, which leaves out tables, settings and files. One of `ndjson`, `archive`. Default: `archive`. |
-| `--output <PATH>` | Where to write. Omitted, the export goes to stdout, which an archive refuses when stdout is a terminal. The path is replaced only by an export that ends whole, and for an archive only by one that lacks no blobs. |
+| `--output <PATH>` | Where to write. Omitted, the export goes to stdout, which is refused when stdout is a terminal. The path is replaced only by an archive that ends whole and lacks no blobs. |
 | `--type <TYPE>` | A type identifier, with its subtypes; repeat it for more, up to ten. |
-| `--state <STATE>` | A state to answer; repeat it for more. `any` is every state, and is given alone. Unset, an archive carries every state, the bin included, and `ndjson` every state but the bin. One of `active`, `archived`, `trashed`, `revoked`, `any`. |
+| `--state <STATE>` | A state to answer; repeat it for more. `any` is every state, and is given alone. Unset, the archive carries every state, the bin included. One of `active`, `archived`, `trashed`, `revoked`, `any`. |
 | `--source <SOURCE>` | The source the items were written under. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 
 ## restore
 
-Restore an archive. Needs `backups.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+Restore an archive that `export` wrote, which moves a whole instance. Needs `backups.manage` and a sign-in from the last fifteen minutes, or the private local command (`--socket`). To bring in one table's rows or one type's items from a file, use `rows import` or `items import`.
 
 ### marfa restore
 
@@ -2807,7 +2806,7 @@ marfa restore [OPTIONS] <FILE>
 
 | Argument | Description |
 | --- | --- |
-| `<FILE>` | The archive, as `export --format archive` wrote it. |
+| `<FILE>` | The archive, as `export` wrote it. |
 
 ## backups
 

@@ -118,8 +118,6 @@ export async function exportArchive(): Promise<void> {
     binary,
     [
       "export",
-      "--format",
-      "archive",
       "--output",
       resolve(directory, "instance.archive"),
     ],

@@ -2512,21 +2512,23 @@ When `POST /restore` answers `marfa restore` with `previous_instance`, the CLI M
 
 ### `cli/cli-export-default`
 
-When `marfa export` is given no `--format` and no `--state`, the CLI MUST export the whole archive, as `--format archive` does, the bin included.
+When `marfa export` is given no `--state`, the CLI MUST export the whole archive, the bin included.
 
 **Reason:** a person who exports to keep their data and does not read the help gets every item, the bin included, the tables, the settings and the files, not the items alone. The server's own default leaves the bin out, and the CLI asks for it.
 
-**Tests:** `cli/instance-archive.test.ts › exports the whole archive when no format is given, and the items as text only when asked`.
+**Tests:** `cli/instance-archive.test.ts › exports the whole archive, the bin included, unless a state is named`.
 
-### `cli/cli-export-ndjson`
+### `cli/cli-export-archive-alone`
 
-When `marfa export --format ndjson` is run, the CLI MUST export the items as NDJSON.
+If `marfa export` is given `--format`, then the CLI MUST refuse it as a usage error and exit 2.
 
-**Tests:** `cli/instance-archive.test.ts › exports the whole archive when no format is given, and the items as text only when asked`, `› exports as NDJSON to stdout and as an archive to a file`.
+**Reason:** `marfa export` moves a whole instance and writes the archive alone. One table's rows or one type's items come out through `marfa rows export` and `marfa items export`, which name their formats.
+
+**Tests:** `cli/instance-archive.test.ts › exports the whole archive, the bin included, unless a state is named`.
 
 ### `cli/cli-export-lacking`
 
-When `marfa export --format archive` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST exit 1 with `blobs_missing`, naming up to ten of the blobs and counting the rest.
+When `marfa export` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST exit 1 with `blobs_missing`, naming up to ten of the blobs and counting the rest.
 
 **Reason:** the exit says the archive is not a whole backup.
 
@@ -2534,7 +2536,7 @@ When `marfa export --format archive` has received an archive whose `files.ndjson
 
 ### `cli/cli-export-lacking-kept`
 
-When `marfa export --format archive --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, if `<path>.incomplete` can be replaced, then the CLI MUST keep the whole archive at `<path>.incomplete`, replacing only an earlier file of that name.
+When `marfa export --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, if `<path>.incomplete` can be replaced, then the CLI MUST keep the whole archive at `<path>.incomplete`, replacing only an earlier file of that name.
 
 **Reason:** the archive holds everything else, and may hold the only copy of a file the server has since lost, so it is kept where the person can get it back and is named as incomplete.
 
@@ -2542,7 +2544,7 @@ When `marfa export --format archive --output <path>` has received an archive who
 
 ### `cli/cli-export-lacking-refused`
 
-When `marfa export --format archive --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, if `<path>.incomplete` cannot be replaced, then the CLI MUST keep the whole archive in a hidden partial file beside `<path>`.
+When `marfa export --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, if `<path>.incomplete` cannot be replaced, then the CLI MUST keep the whole archive in a hidden partial file beside `<path>`.
 
 **Reason:** the bytes are kept where the person can get them back, and the exit, the `blobs_missing` code and the hashes of `cli/cli-export-lacking` still reach the person.
 
@@ -2550,7 +2552,7 @@ When `marfa export --format archive --output <path>` has received an archive who
 
 ### `cli/cli-export-refused-named`
 
-When `marfa export --format archive --output <path>` has kept an archive that lacks blobs in a hidden partial file because `<path>.incomplete` cannot be replaced, the CLI MUST name that file and the reason in its message.
+When `marfa export --output <path>` has kept an archive that lacks blobs in a hidden partial file because `<path>.incomplete` cannot be replaced, the CLI MUST name that file and the reason in its message.
 
 **Reason:** the person learns from the message alone where the archive is and why it is not at the incomplete name.
 
@@ -2558,7 +2560,7 @@ When `marfa export --format archive --output <path>` has kept an archive that la
 
 ### `cli/cli-export-lacking-path`
 
-When `marfa export --format archive --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST NOT write to `<path>`.
+When `marfa export --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST NOT write to `<path>`.
 
 **Reason:** a file at the path is the last complete backup when the command is run on a schedule, and a script that reads the path must never get an archive that lacks files. An earlier file stays byte for byte, and where none was, none is made.
 
@@ -2566,7 +2568,7 @@ When `marfa export --format archive --output <path>` has received an archive who
 
 ### `cli/cli-export-lacking-named`
 
-When `marfa export --format archive --output <path>` has kept an archive that lacks blobs at `<path>.incomplete`, the CLI MUST name `<path>` and `<path>.incomplete` in its message.
+When `marfa export --output <path>` has kept an archive that lacks blobs at `<path>.incomplete`, the CLI MUST name `<path>` and `<path>.incomplete` in its message.
 
 **Reason:** the person learns from the message alone where the incomplete archive is.
 
@@ -2574,7 +2576,7 @@ When `marfa export --format archive --output <path>` has kept an archive that la
 
 ### `cli/cli-export-lacking-path-state`
 
-When `marfa export --format archive --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST say in its message whether `<path>` still holds an earlier file or was not written.
+When `marfa export --output <path>` has received an archive whose `files.ndjson.gz` names files as `not_carried` or `lost`, the CLI MUST say in its message whether `<path>` still holds an earlier file or was not written.
 
 **Reason:** the person learns that the path was left alone, and whether a backup is still there.
 
@@ -2598,7 +2600,7 @@ When `marfa export --output <path>` replaces `<path>`, the CLI MUST leave no par
 
 ### `cli/cli-export-archive-wait`
 
-When `marfa export --format archive` has sent its request, the CLI MUST wait up to 30 minutes for the server to begin its answer.
+When `marfa export` has sent its request, the CLI MUST wait up to 30 minutes for the server to begin its answer.
 
 **Reason:** the server checks the whole selection before it sends an archive (`archive/archive-restorable`), so its first byte comes after a time that grows with the instance: about 4 seconds for 250,000 items on a fast computer at rest, and many times that on a small server that is busy, which can pass the 90 seconds the CLI gives most commands for an answer to begin. A bound that is too short ends the export of the instances that most need a backup, and the server then drops the request.
 
@@ -2606,7 +2608,7 @@ When `marfa export --format archive` has sent its request, the CLI MUST wait up 
 
 ### `cli/cli-export-archive-working`
 
-While `marfa export --format archive` waits for the server to begin its answer, the CLI MUST say on standard error, from the fifth second and every 15 seconds after, that it is still preparing the archive.
+While `marfa export` waits for the server to begin its answer, the CLI MUST say on standard error, from the fifth second and every 15 seconds after, that it is still preparing the archive.
 
 **Reason:** an export that says nothing for minutes looks like a hung command, and a person or a scheduler would end it.
 

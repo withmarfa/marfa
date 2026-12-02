@@ -7,10 +7,10 @@ use crate::output::Printer;
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
-/// Take an archive back: the other half of `export --format archive`.
+/// Take an archive back: the other half of `export`.
 #[derive(Debug, Args)]
 pub struct RestoreArgs {
-    /// The archive, as `export --format archive` wrote it.
+    /// The archive, as `export` wrote it.
     pub file: PathBuf,
 }
 

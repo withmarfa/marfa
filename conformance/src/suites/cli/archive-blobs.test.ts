@@ -70,7 +70,7 @@ describe("an archive that lacks a blob it names", () => {
     const wholeDir = mkdtempSync(join(dir, "whole-"));
     const path = join(wholeDir, "nightly.tar");
     writeFileSync(path, "an earlier backup");
-    await cli.json(["export", "--format", "archive", "--output", path]);
+    await cli.json(["export", "--output", path]);
 
     expect(uncarried(path)).toEqual([]);
     expect(
@@ -85,7 +85,7 @@ describe("an archive that lacks a blob it names", () => {
     const incomplete = `${path}.incomplete`;
     // The witness: the same export, while the file is there, is the earlier
     // complete archive, and it replaces the path.
-    await cli.json(["export", "--format", "archive", "--output", path]);
+    await cli.json(["export", "--output", path]);
     const earlier = readFileSync(path);
     expect(uncarried(path)).toEqual([]);
     // An earlier file of the incomplete name is the only file replaced.
@@ -94,8 +94,6 @@ describe("an archive that lacks a blob it names", () => {
     await loseBlobs(server!, [lost]);
     const refused = await cli.refused([
       "export",
-      "--format",
-      "archive",
       "--output",
       path,
     ]);
@@ -112,7 +110,7 @@ describe("an archive that lacks a blob it names", () => {
       "nightly.tar.incomplete",
     ]);
 
-    const toStdout = await cli.run(["--json", "export", "--format", "archive"]);
+    const toStdout = await cli.run(["--json", "export"]);
     expect(toStdout.code).toBe(1);
     expect(toStdout.stderr).toContain("blobs_missing");
   });
@@ -121,8 +119,6 @@ describe("an archive that lacks a blob it names", () => {
     const path = join(dir, "lacking.tar");
     const refused = await cli.refused([
       "export",
-      "--format",
-      "archive",
       "--output",
       path,
     ]);
@@ -143,8 +139,6 @@ describe("an archive that lacks a blob it names", () => {
     mkdirSync(`${path}.incomplete`);
     const refused = await cli.refused([
       "export",
-      "--format",
-      "archive",
       "--output",
       path,
     ]);
@@ -229,8 +223,6 @@ describe("an archive that lacks a blob it names", () => {
     writeFileSync(path, "an earlier backup");
     const cut = await cli.refused([
       "export",
-      "--format",
-      "archive",
       "--output",
       path,
     ]);
@@ -245,8 +237,6 @@ describe("an archive that lacks a blob it names", () => {
     // The export that was cut struck the copy, so this one names the blob.
     const lacking = await cli.refused([
       "export",
-      "--format",
-      "archive",
       "--output",
       path,
     ]);

@@ -42,7 +42,7 @@ it("waits for an archive whose first byte comes after the usual answer budget, s
   await source.setFault("hold:export-page");
   let ended = false;
   const pending = cli
-    .run(["export", "--format", "archive", "--output", path])
+    .run(["export", "--output", path])
     .finally(() => {
       ended = true;
     });
