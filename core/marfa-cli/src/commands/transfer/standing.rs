@@ -82,7 +82,7 @@ fn respond(stream: &mut std::net::TcpStream, status: u16, body: &Value) {
 }
 
 impl Stand {
-    /// A front that answers as a server holding no rows and no items.
+    /// A front that answers as a server holding one item, with an empty table.
     pub fn start() -> Stand {
         let mut server = Server::new();
         server.items.insert(

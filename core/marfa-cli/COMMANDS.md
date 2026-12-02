@@ -1376,7 +1376,7 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 
 ### marfa items export
 
-Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is. Active and archived items are written; items in the bin are left out. The items a view or a filter selects must all be of one type, or `--type` must name the one to write.
+Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is. With `--type` or `--filter`, active and archived items are written and items in the bin are left out; with `--view`, the items the view lists are written. The items a view or a filter selects must all be of one type, or `--type` must name the one to write.
 
 ```text
 marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
