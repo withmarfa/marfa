@@ -85,16 +85,27 @@ struct Setup<'a> {
     processes: &'a dyn Fn() -> Result<String, CliError>,
 }
 
+/// The process list a test names in `MARFA_TEST_TAILSCALE_PROCESSES`, in place of `ps`.
+fn listed_by_test() -> Option<Result<String, CliError>> {
+    let file = std::env::var_os("MARFA_TEST_TAILSCALE_PROCESSES")?;
+    Some(
+        std::fs::read_to_string(&file)
+            .map_err(|error| CliError::Install(format!("cannot read the process list: {error}"))),
+    )
+}
+
 fn run(args: &[&str]) -> Result<String, CliError> {
     let named = std::env::var_os("MARFA_TAILSCALE");
     let path = std::env::var_os("PATH");
+    // A test gives the app's path and the process list; a person's run has neither.
+    let app = std::env::var_os("MARFA_TEST_TAILSCALE_APP").map(PathBuf::from);
     run_with(
         &Setup {
             named: named.as_deref(),
             path: path.as_deref(),
-            app: Path::new(MAC_APP),
+            app: app.as_deref().unwrap_or(Path::new(MAC_APP)),
             guarded: cfg!(target_os = "macos"),
-            processes: &list_processes,
+            processes: &|| listed_by_test().unwrap_or_else(list_processes),
         },
         args,
     )
