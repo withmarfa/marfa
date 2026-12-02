@@ -16,7 +16,7 @@ const VALUE_WIDTH: usize = 60;
 /// Where to undo what an import wrote.
 pub enum Undoing {
     Rows { item: String, table: String },
-    Items { name: String },
+    Items { type_id: String, name: String },
 }
 
 fn shown(value: &Value) -> String {
@@ -308,11 +308,12 @@ pub fn report_text(report: &Report, noun: &str, undoing: &Undoing) -> Vec<String
             .collect();
         lines.push(format!("  {}", ids.join(" ")));
         more(undo.created_items.len(), LISTED_IDS, &mut lines);
-        if let Undoing::Items { name } = undoing
+        if let Undoing::Items { type_id, name } = undoing
             && undo.created_items.len() > LISTED_IDS
         {
             lines.push(format!(
-                "  Every item of this import has the source import:{}",
+                "  Every item of this import has the source import:{}/{}",
+                printable(type_id),
                 printable(name)
             ));
         }

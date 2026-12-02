@@ -267,6 +267,7 @@ fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
         &report,
         "items",
         &Undoing::Items {
+            type_id: "user.book".into(),
             name: "books".into(),
         },
     )
@@ -283,4 +284,28 @@ fn the_json_report_says_whether_anything_was_sent() {
     let saved = report_json(&report, true);
     let previewed = report_json(&report, false);
     assert_ne!(saved, previewed);
+}
+
+#[test]
+fn a_long_list_of_created_items_names_the_source_bound_to_their_type() {
+    let report = Report {
+        undo: Undo {
+            created_items: (0..60).map(|n| format!("item-{n}")).collect(),
+            ..Undo::default()
+        },
+        ..Report::default()
+    };
+    let text = report_text(
+        &report,
+        "items",
+        &Undoing::Items {
+            type_id: "user.book".into(),
+            name: "books".into(),
+        },
+    )
+    .join("\n");
+    assert!(
+        text.contains("has the source import:user.book/books"),
+        "{text}"
+    );
 }

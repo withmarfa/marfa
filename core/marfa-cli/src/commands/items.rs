@@ -261,7 +261,9 @@ pub enum ItemsCommand {
     /// as items of one type. Items are found again by the column `--match-key`
     /// names, or by an `id` column, under the name `--as` gives. Shows what would change
     /// first and asks before it saves, or saves at once with `--yes`.
-    /// Without a terminal and without `--yes`, nothing is saved.
+    /// Without a terminal and without `--yes`, nothing is saved. An item whose
+    /// fields or tags another writer changed after the preview, or whose key
+    /// another item took, is left as it is and reported as changed since the preview.
     Import(transfer::ItemsImportArgs),
     /// Write the items of one type, the items a filter selects or the items
     /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
@@ -483,8 +485,8 @@ pub struct CreateArgs {
     /// The item's own time, RFC 3339. Defaults to now.
     #[arg(long, value_name = "TIME")]
     pub occurred_at: Option<String>,
-    /// The source to key and stamp it with: the key's own, or one it claims.
-    /// Any other is refused.
+    /// The source to key and stamp it with: the key's own, one it claims, or an
+    /// import source `import:TYPE/NAME` of this item's type. Any other is refused.
     #[arg(long)]
     pub source: Option<String>,
     /// The id this item has in the system it came from: the natural key.

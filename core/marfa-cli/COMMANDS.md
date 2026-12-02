@@ -770,7 +770,7 @@ marfa items create [OPTIONS] --type <TYPE>
 | `--tier <TIER>` | The tier to write it at; the server's default is the library. One of `library`, `feed`. |
 | `--state <STATE>` | The state to create it in. One of `active`, `archived`, `trashed`, `revoked`. |
 | `--occurred-at <TIME>` | The item's own time, RFC 3339. Defaults to now. |
-| `--source <SOURCE>` | The source to key and stamp it with: the key's own, or one it claims. Any other is refused. |
+| `--source <SOURCE>` | The source to key and stamp it with: the key's own, one it claims, or an import source `import:TYPE/NAME` of this item's type. Any other is refused. |
 | `--source-id <SOURCE_ID>` | The id this item has in the system it came from: the natural key. |
 | `--id <ID>` | The id to mint it under. Omitted, the server mints one. |
 | `--create-only` | Create only: where an item already holds the source and source id, or the id, the server writes nothing and answers `item_exists`. |
@@ -1347,7 +1347,7 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 
 ### marfa items import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. Items are found again by the column `--match-key` names, or by an `id` column, under the name `--as` gives. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. Items are found again by the column `--match-key` names, or by an `id` column, under the name `--as` gives. Shows what would change first and asks before it saves, or saves at once with `--yes`. Without a terminal and without `--yes`, nothing is saved. An item whose fields or tags another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview.
 
 ```text
 marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
@@ -1360,7 +1360,7 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | Option | Description |
 | --- | --- |
 | `--type <TYPE>` | The type of the items to write. |
-| `--as <NAME>` | The name of this import. Items are written under the source `import:NAME`, and a later import finds them again by the key under that name. Two files whose keys can repeat use two names. |
+| `--as <NAME>` | The name of this import: 1 to 64 lowercase letters, digits, `.`, `_` or `-`. Items are written under the source `import:TYPE/NAME`, where TYPE is `--type`, and a later import finds them again by the key under that source. Two files whose keys can repeat use two names, and the same name under another type is another source. |
 | `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
 | `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |

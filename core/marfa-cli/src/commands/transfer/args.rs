@@ -137,9 +137,11 @@ pub struct ItemsImportArgs {
     /// The type of the items to write.
     #[arg(long = "type", value_name = "TYPE")]
     pub type_id: String,
-    /// The name of this import. Items are written under the source
-    /// `import:NAME`, and a later import finds them again by the key under
-    /// that name. Two files whose keys can repeat use two names.
+    /// The name of this import: 1 to 64 lowercase letters, digits, `.`, `_` or
+    /// `-`. Items are written under the source `import:TYPE/NAME`, where TYPE
+    /// is `--type`, and a later import finds them again by the key under that
+    /// source. Two files whose keys can repeat use two names, and the same
+    /// name under another type is another source.
     #[arg(long = "as", value_name = "NAME")]
     pub name: String,
     /// The file to read.

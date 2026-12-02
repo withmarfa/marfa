@@ -32,7 +32,7 @@ use show::{Plan, Undoing};
 enum Place {
     Rows { item: String, table: String },
     NewTable,
-    Items { name: String },
+    Items { type_id: String, name: String },
 }
 
 impl Place {
@@ -107,7 +107,10 @@ pub fn items_import(
         type_id: args.type_id.clone(),
         fields: target::type_fields(remote, &args.type_id)?,
     };
-    let place = Place::Items { name: args.name };
+    let place = Place::Items {
+        type_id: args.type_id,
+        name: args.name,
+    };
     import(
         sheet,
         import_target,
@@ -188,7 +191,10 @@ fn undoing(place: &Place, report: &Report) -> Undoing {
             item: report.table.clone().unwrap_or_default(),
             table: OWN_TABLE.to_string(),
         },
-        Place::Items { name } => Undoing::Items { name: name.clone() },
+        Place::Items { type_id, name } => Undoing::Items {
+            type_id: type_id.clone(),
+            name: name.clone(),
+        },
     }
 }
 
