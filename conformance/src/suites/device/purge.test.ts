@@ -288,7 +288,7 @@ describe("a purge refusal names the exits a waiting write has", () => {
     if (!deleted.ok) return;
     // A key the server reports in flight counts once the server's claim on it
     // has lapsed. The first drain starts the count; the store's clock is then
-    // put two minutes on, so each of the five drains after it counts, and the
+    // put seven minutes on, so each of the five drains after it counts, and the
     // fifth makes the write dead.
     harness.server.answer(
       "DELETE",
@@ -296,7 +296,7 @@ describe("a purge refusal names the exits a waiting write has", () => {
       refusal(409, "idempotency_key_in_flight", "The key is in flight"),
     );
     expect((await harness.device.drain()).ok).toBe(true);
-    process.env.MARFA_TEST_FAULT = "clock-offset=120000";
+    process.env.MARFA_TEST_FAULT = "clock-offset=420000";
     for (let pass = 0; pass < 5; pass += 1)
       expect((await harness.device.drain()).ok).toBe(true);
     const queue = await harness.device.queue();

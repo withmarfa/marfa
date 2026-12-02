@@ -83,8 +83,9 @@ function serverRow(): ScriptedWrites["read"] {
 /**
  * The store's clock, moved to `minutes` ahead of the real one by the debug
  * build's `clock-offset` fault, for every command that follows. The server's
- * claim on a key lasts a minute, and a device allows half a minute more for a
- * send to reach it, which no fixture waits for.
+ * claim on a key lasts a minute, and a keyed write can stay on the wire five
+ * minutes before the server claims it, so a claim can stand six minutes after
+ * a send, which no fixture waits for.
  */
 function clockAt(minutes: number): void {
   process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
@@ -922,14 +923,14 @@ describe("the class that is neither retries and is counted", () => {
 
     clockAt(0);
     const first = await drain();
-    clockAt(0.5);
+    clockAt(5.5);
     const second = await drain();
     expect(
       [first, second].map((report) => report.verdicts[0]?.refusals),
       "an answer inside the claim was counted, which is what the later ones are held against",
     ).toEqual([0, 0]);
 
-    clockAt(2);
+    clockAt(7);
     const lapsed: DrainReport[] = [];
     for (let attempt = 0; attempt < 5; attempt += 1) {
       lapsed.push(await drain());
@@ -990,16 +991,16 @@ describe("the class that is neither retries and is counted", () => {
     };
 
     await drain(0);
-    const counted = await drain(2);
+    const counted = await drain(7);
     expect(
       counted.verdicts[0]?.refusals,
       "the answer after the claim lapsed was not counted",
     ).toBe(1);
     // The send that met a failure may have taken the lapsed claim over, so
     // the answers after it wait out the new claim.
-    await drain(3);
+    await drain(8);
     const waiting: DrainReport[] = [];
-    for (const minutes of [3.1, 3.4, 3.8]) {
+    for (const minutes of [9, 12, 14.5]) {
       waiting.push(await drain(minutes));
     }
     expect(
@@ -1013,11 +1014,78 @@ describe("the class that is neither retries and is counted", () => {
       [1, null],
       [1, null],
     ]);
-    const lapsed = await drain(5);
+    const lapsed = await drain(16);
     expect(
       lapsed.verdicts[0]?.refusals,
       "the count did not resume once the new claim could have lapsed",
     ).toBe(2);
+  });
+
+  it("measures the claim of a key held in flight from the first in-flight answer after a send that met another answer, not from that send", async () => {
+    harness = await hydratedHarness("class-in-flight-after-503", {
+      items: held(),
+    });
+    const inFlight = refusal(
+      409,
+      "idempotency_key_in_flight",
+      "still answering",
+    );
+    const edit = await harness.device.update(HELD.id, {
+      properties: { title: "edited" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    scriptWrites(harness.server, {
+      read: [
+        answers.updated(
+          wireItem({
+            id: HELD.id,
+            version: 4,
+            properties: { title: "edited", body: "held" },
+          }),
+        ),
+      ],
+      update: [
+        inFlight,
+        // A gateway can answer this before the server has claimed the key, so
+        // the send says nothing of a claim.
+        refusal(503, "unavailable", "the gateway gave up"),
+        ...Array.from({ length: 3 }, () => inFlight),
+      ],
+    });
+    const drain = async (minutes: number): Promise<DrainReport> => {
+      clockAt(minutes);
+      const drained = await harness!.device.drain();
+      expect(drained.ok, JSON.stringify(drained)).toBe(true);
+      if (!drained.ok)
+        throw new Error("unreachable: the assertion above threw");
+      return drained.value;
+    };
+
+    await drain(0);
+    await drain(3);
+    // The 503 at 3:00 is no claim's start. The first in-flight answer after
+    // it, at 4:00, anchors the claim, so 9:30 is within its six minutes though
+    // past six minutes after the 503.
+    const waiting: DrainReport[] = [];
+    for (const minutes of [4, 9.5]) {
+      waiting.push(await drain(minutes));
+    }
+    expect(
+      waiting.map((report) => [
+        report.verdicts[0]?.refusals,
+        report.verdicts[0]?.verdict,
+      ]),
+      "an in-flight answer was counted a claim's lapse after a send answered 503, though the claim a later send holds can still stand",
+    ).toEqual([
+      [0, null],
+      [0, null],
+    ]);
+    const lapsed = await drain(10.5);
+    expect(
+      lapsed.verdicts[0]?.refusals,
+      "the count did not begin once the claim could have lapsed",
+    ).toBe(1);
   });
 
   it("measures the claim of a key held in flight from the send whose answer was lost, not from the answer before it", async () => {
@@ -1061,14 +1129,14 @@ describe("the class that is neither retries and is counted", () => {
     };
 
     await drain(0);
-    process.env.MARFA_TEST_FAULT = `clock-offset=120000,store-full-at-answer=${edit.value.id}`;
+    process.env.MARFA_TEST_FAULT = `clock-offset=420000,store-full-at-answer=${edit.value.id}`;
     const lost = await harness.device.drain();
     expect(
       lost.ok,
       "the drain recorded an answer the full store could not take",
     ).toBe(false);
     const waiting: DrainReport[] = [];
-    for (const minutes of [2.1, 2.4, 2.8]) {
+    for (const minutes of [8, 10, 12.5]) {
       waiting.push(await drain(minutes));
     }
     expect(
@@ -1082,7 +1150,7 @@ describe("the class that is neither retries and is counted", () => {
       [0, null],
       [0, null],
     ]);
-    const lapsed = await drain(4);
+    const lapsed = await drain(14);
     expect(
       lapsed.verdicts[0]?.refusals,
       "the count did not begin once the claim of the send whose answer was lost could have lapsed",

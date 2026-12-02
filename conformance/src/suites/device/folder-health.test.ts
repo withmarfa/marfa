@@ -1229,9 +1229,9 @@ it.each(["replacement", "tag addition"] as const)(
     broken = true;
     // A key the server reports in flight counts once its claim has lapsed:
     // the first drain starts the count, and the five after it, with the
-    // store's clock two minutes on, end it.
+    // store's clock seven minutes on, end it.
     expect((await device.drain()).ok).toBe(true);
-    process.env.MARFA_TEST_FAULT = "clock-offset=120000";
+    process.env.MARFA_TEST_FAULT = "clock-offset=420000";
     try {
       for (let attempt = 0; attempt < 5; attempt++)
         expect((await device.drain()).ok).toBe(true);

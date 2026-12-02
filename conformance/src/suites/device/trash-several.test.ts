@@ -499,10 +499,10 @@ async function settleAs(
   }
   // A key reported in flight counts only once the server's claim on it has
   // lapsed. The first drain starts the count; the store's clock is then put
-  // two minutes on, so each of the five drains after it counts, and the fifth
+  // seven minutes on, so each of the five drains after it counts, and the fifth
   // is the end.
   await value(device.drain());
-  await device.fault("clock-offset=120000");
+  await device.fault("clock-offset=420000");
   try {
     for (let pass = 0; pass < 5; pass += 1) await value(device.drain());
   } finally {
