@@ -197,10 +197,15 @@ enum Fate {
     Updated,
     Unchanged,
     Refused(Vec<Reason>),
-    Changed,
+    /// Changed after the preview, with what to tell about it.
+    Changed(&'static str),
     Failed(String),
     Unsettled(&'static str),
 }
+
+const EDITED: &str = "It changed after the preview, so it was left as it is. Run the import again to see the difference.";
+const TAKEN: &str = "Another item took its key after the preview, so nothing was written. Run the import again to see the difference.";
+const GONE: &str = "It was removed, or its key now belongs to another item, since the preview, so nothing was written. Run the import again to see the difference.";
 
 const NO_ANSWER: &str = "No answer came, and Marfa could not be read to find out whether it was written. Check it before importing again.";
 const IN_FLIGHT: &str = "The request that carried it had no answer yet when the import was cut off, so it may or may not have been saved. Check it before importing again.";
@@ -221,7 +226,7 @@ struct Batch {
 
 enum Source {
     Rows { item: String, table: String },
-    List { name: String, type_id: String },
+    List { source: String, type_id: String },
     Get { ids: Vec<String> },
 }
 
@@ -257,9 +262,9 @@ impl Reader {
                 );
                 Request::get(format!("/items/{item}/tables/{table}/rows"), query)
             }
-            Source::List { name, type_id } => {
+            Source::List { source, type_id } => {
                 let mut query = vec![
-                    ("source".to_string(), format!("import:{name}")),
+                    ("source".to_string(), source.clone()),
                     ("type".to_string(), type_id.clone()),
                     ("state".to_string(), "any".to_string()),
                     ("include".to_string(), "metadata".to_string()),
@@ -548,9 +553,9 @@ impl Machine {
                 table: table.clone(),
             },
             (Target::Items { .. }, Some(Key::Id { .. })) => Source::Get { ids },
-            (Target::Items { type_id, .. }, _) => Source::List {
-                name: self.import.name.clone(),
-                type_id: type_id.clone(),
+            (Target::Items { .. }, _) => Source::List {
+                source: self.import.source(),
+                type_id: self.import.type_id().to_string(),
             },
             (Target::NewTable { .. }, _) => return self.plan(Existing::new()),
         };
@@ -819,10 +824,7 @@ impl Machine {
                 entry.insert("type".into(), type_id.clone().into());
                 let source_id_key = matches!(self.import.key, Some(Key::Source { .. }));
                 if held.is_none() || source_id_key {
-                    entry.insert(
-                        "source".into(),
-                        format!("import:{}", self.import.name).into(),
-                    );
+                    entry.insert("source".into(), self.import.source().into());
                 }
                 if source_id_key && let Some(key) = &record.key {
                     entry.insert("source_id".into(), key.clone().into());
@@ -855,12 +857,14 @@ impl Machine {
                             && changes.iter().any(|change| change.field == "tags")
                         {
                             entry.insert("tags".into(), tags.clone().into());
+                            entry.insert("read_tags".into(), held.tags.clone().into());
                         }
                         if let Some(version) = held.version {
                             entry.insert("version".into(), version.into());
                         }
                     }
                     _ => {
+                        entry.insert("version".into(), 0.into());
                         entry.insert("properties".into(), Value::Object(present));
                         if let Some(tags) = &record.tags {
                             entry.insert("tags".into(), tags.clone().into());
@@ -1068,7 +1072,7 @@ impl Machine {
                 (Class::Changed(_, changes), Some(now)) if self.still_as_read(changes, now) => {
                     rest.push(index);
                 }
-                (Class::Changed(..), _) => self.fates[index] = Fate::Changed,
+                (Class::Changed(..), _) => self.fates[index] = Fate::Changed(EDITED),
                 _ => rest.push(index),
             }
         }
@@ -1130,8 +1134,8 @@ impl Machine {
                         if lost {
                             unknown.push(*index);
                             Fate::Waiting
-                        } else if code == Some("version_conflict") {
-                            Fate::Changed
+                        } else if let Some(note) = self.changed_since(*index, code, error) {
+                            Fate::Changed(note)
                         } else {
                             Fate::Failed(
                                 error
@@ -1161,6 +1165,27 @@ impl Machine {
             });
         }
         self.next_batch()
+    }
+
+    /// What an item entry's refusal says about the world since the preview, where it says it changed.
+    fn changed_since(
+        &self,
+        index: usize,
+        code: Option<&str>,
+        error: Option<&Value>,
+    ) -> Option<&'static str> {
+        let field = error
+            .and_then(|e| e.get("details"))
+            .and_then(|d| d.get("field"))
+            .and_then(Value::as_str);
+        match (code, &self.classes[index]) {
+            (Some("version_conflict"), _) => Some(EDITED),
+            (Some("ancestor_unavailable"), Class::New) => Some(TAKEN),
+            (Some("ancestor_unavailable"), _) => Some(EDITED),
+            (Some("item_not_found"), _) => Some(GONE),
+            (Some("validation_error"), Class::Changed(..)) if field == Some("id") => Some(GONE),
+            _ => None,
+        }
     }
 
     fn begin_settle(&mut self, batch: Batch) -> Step {
@@ -1230,12 +1255,13 @@ impl Machine {
             let now = by_id.get(send.id.as_str()).copied();
             let fate = match (&self.classes[index], now) {
                 (Class::New, Some(now)) if self.matches_file(index, now) => Some(Fate::Created),
-                (Class::New, Some(_)) => Some(Fate::Changed),
+                (Class::New, Some(_)) => Some(Fate::Changed(TAKEN)),
                 (Class::Changed(..), Some(now)) if self.matches_file(index, now) => {
                     Some(Fate::Updated)
                 }
                 (Class::Changed(_, changes), Some(now)) if self.still_as_read(changes, now) => None,
-                (Class::Changed(..), _) => Some(Fate::Changed),
+                (Class::Changed(..), Some(_)) => Some(Fate::Changed(EDITED)),
+                (Class::Changed(..), None) => Some(Fate::Changed(GONE)),
                 _ => None,
             };
             match fate {
@@ -1339,9 +1365,7 @@ impl Machine {
                     position: record.position,
                     reasons: reasons.clone(),
                 }),
-                Fate::Changed => report.changed_since_preview.push(mark(
-                    "It changed after the preview, so it was left as it is. Run the import again to see the difference.".into(),
-                )),
+                Fate::Changed(note) => report.changed_since_preview.push(mark((*note).into())),
                 Fate::Failed(note) => report.failed.push(mark(note.clone())),
                 Fate::Unsettled(note) => report.unsettled.push(mark((*note).into())),
             }

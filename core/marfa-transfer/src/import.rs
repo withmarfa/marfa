@@ -91,7 +91,7 @@ pub(crate) enum Key {
     Id { header: usize },
     /// A column of the table.
     Column { slot: usize, header: usize },
-    /// The `source_id` an item has under the source `import:<name>`.
+    /// The `source_id` an item has under the source `import:<type>/<name>`.
     Source { header: usize },
 }
 
@@ -215,12 +215,24 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
 }
 
 impl Import {
+    /// The source the items of this import are read and written under: bound to their type.
+    pub(crate) fn source(&self) -> String {
+        format!("import:{}/{}", self.type_id(), self.name)
+    }
+
+    pub(crate) fn type_id(&self) -> &str {
+        match &self.target {
+            Target::Items { type_id, .. } => type_id,
+            _ => "",
+        }
+    }
+
     /// Reads every record against the target. A choice that cannot work, or a file with no match for a column, is refused whole; a record that cannot be written is refused alone, with its reasons.
     pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
         let convert = Convert::new(&options.formats)?;
         if matches!(target, Target::Items { .. }) && !source_name(&options.name) {
             return Err(Refusal::Choice(
-                "An import of items needs a name of lowercase letters, digits, hyphens, underscores and points, at most 64 characters. Items are written under the source import:<name>.".into(),
+                "An import of items needs a name of lowercase letters, digits, hyphens, underscores and points, at most 64 characters. Items are written under the source import:<type>/<name>.".into(),
             ));
         }
         let ids = id_columns(&sheet);
