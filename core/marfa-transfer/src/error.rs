@@ -1,0 +1,91 @@
+//! Every refusal of a file, a mapping or an import, as data with a plain message saying what to do.
+
+use crate::sheet::Position;
+
+/// Why a file, a choice or a run is refused whole. A refusal of one record is a
+/// [`crate::Reason`], not this.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum Refusal {
+    #[error(
+        "The file is {bytes} bytes, and an import takes at most {limit}. Split it into smaller files."
+    )]
+    FileTooLarge { bytes: u64, limit: u64 },
+    #[error(
+        "The file holds more than {limit} records, and an import takes at most that many. Split it into smaller files."
+    )]
+    TooManyRecords { limit: usize },
+    #[error("The file has no header row. The first row must name each column.")]
+    NoHeader,
+    #[error(
+        "The encoding \"{0}\" is not one Marfa knows. Name one such as utf-8, utf-16le or windows-1252."
+    )]
+    UnknownEncoding(String),
+    #[error(
+        "The file starts with a {found} byte order mark, but the encoding is {named}. Leave the encoding out, or name {found}."
+    )]
+    EncodingMismatch { found: String, named: String },
+    #[error(
+        "The file is not valid {encoding}{at}. Name the encoding the file was saved in, such as windows-1252."
+    )]
+    InvalidText { encoding: String, at: String },
+    #[error("{0}")]
+    Malformed(String),
+    #[error(
+        "Column {column} has an empty header. Name every column in the first row, or delete the empty column."
+    )]
+    EmptyHeader { column: usize },
+    #[error(
+        "The header \"{header}\" appears in columns {first} and {second}. Rename one of them so each column has its own name."
+    )]
+    RepeatedHeader {
+        header: String,
+        first: usize,
+        second: usize,
+    },
+    #[error("The JSON file must be a list of objects, one for each record. {0}")]
+    NotRecords(String),
+    #[error(
+        "The workbook inflates past {limit} bytes, which an import does not open. Save the sheet you need as CSV."
+    )]
+    WorkbookTooBig { limit: u64 },
+    #[error(
+        "The workbook holds more than {limit} parts, which an import does not open. Save the sheet you need as CSV."
+    )]
+    WorkbookTooManyParts { limit: usize },
+    #[error(
+        "The file holds more than {limit} cells, counting the empty ones a row is padded with, and an import takes at most that many. Split it into smaller files."
+    )]
+    TooManyCells { limit: usize },
+    #[error(
+        "The file's text comes to more than {limit} bytes once every cell holds its own copy, and an import takes at most that much. Split it into smaller files."
+    )]
+    TooMuchText { limit: u64 },
+    #[error("The workbook is protected by a password. Remove the password and try again.")]
+    Encrypted,
+    #[error(
+        "The workbook has several sheets ({names}). Name the one to import with a sheet option."
+    )]
+    SheetNeeded { names: String },
+    #[error("The workbook has no sheet named \"{name}\". Its sheets are: {names}.")]
+    NoSuchSheet { name: String, names: String },
+    #[error("The workbook has no sheet with cells in it.")]
+    NoSheets,
+    #[error(
+        "The file could not be read safely, so nothing was imported. Save it again from the program that made it, or as CSV."
+    )]
+    ReaderFault,
+    #[error("\"{0}\" is not a time zone name. Use an IANA name such as Europe/London.")]
+    UnknownTimeZone(String),
+    #[error("The date format \"{format}\" {why}")]
+    DateFormat { format: String, why: String },
+    #[error("{0}")]
+    Choice(String),
+    #[error("{0}")]
+    Export(String),
+}
+
+impl Refusal {
+    pub(crate) fn at(position: Position, message: impl std::fmt::Display) -> Refusal {
+        Refusal::Malformed(format!("At {position}: {message}"))
+    }
+}

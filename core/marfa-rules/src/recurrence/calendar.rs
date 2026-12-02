@@ -31,6 +31,15 @@ pub fn ceil_div(a: i64, b: i64) -> i64 {
     -((-a).div_euclid(b))
 }
 
+/// Why a wall clock reading names no single instant in a zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clash {
+    /// A clock change skips the reading.
+    Skipped,
+    /// A clock change shows the reading twice.
+    Repeated,
+}
+
 /// A time zone read from the bundled IANA database.
 #[derive(Clone, Debug)]
 pub struct Zone {
@@ -73,12 +82,20 @@ impl Zone {
 
     /// A reading a clock change skips takes the offset before the gap; one it repeats, the first.
     pub fn instant_of(&self, wall: i64) -> i64 {
-        (wall - self.offset_at_wall(wall)) * 1000
+        (wall - self.resolve(wall).0) * 1000
     }
 
-    fn offset_at_wall(&self, wall: i64) -> i64 {
+    /// The instant a reading names, or why it names none or two.
+    pub fn instant_of_exact(&self, wall: i64) -> Result<i64, Clash> {
+        match self.resolve(wall) {
+            (offset, None) => Ok((wall - offset) * 1000),
+            (_, Some(clash)) => Err(clash),
+        }
+    }
+
+    fn resolve(&self, wall: i64) -> (i64, Option<Clash>) {
         if let Some(offset) = self.fixed {
-            return offset;
+            return (offset, None);
         }
         let days = wall.div_euclid(DAY);
         let second = wall.rem_euclid(DAY);
@@ -102,11 +119,12 @@ impl Zone {
             } else {
                 DateTime::MAX
             });
-        let offset = match self.zone.to_ambiguous_timestamp(reading).offset() {
-            AmbiguousOffset::Unambiguous { offset } => offset,
-            AmbiguousOffset::Gap { before, .. } | AmbiguousOffset::Fold { before, .. } => before,
+        let (offset, clash) = match self.zone.to_ambiguous_timestamp(reading).offset() {
+            AmbiguousOffset::Unambiguous { offset } => (offset, None),
+            AmbiguousOffset::Gap { before, .. } => (before, Some(Clash::Skipped)),
+            AmbiguousOffset::Fold { before, .. } => (before, Some(Clash::Repeated)),
         };
-        i64::from(offset.seconds())
+        (i64::from(offset.seconds()), clash)
     }
 
     /// The day `ms` falls on, as a day number.
@@ -122,6 +140,25 @@ impl Zone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_a_clock_change_skips_or_repeats_names_no_instant() {
+        let london = Zone::named("Europe/London").expect("a zone");
+        let wall = |y: i64, m: i64, d: i64, h: i64, min: i64| {
+            days_from_civil(y, m, d) * DAY + h * 3600 + min * 60
+        };
+        assert_eq!(
+            london.instant_of_exact(wall(2026, 3, 29, 1, 30)),
+            Err(Clash::Skipped)
+        );
+        assert_eq!(
+            london.instant_of_exact(wall(2026, 10, 25, 1, 30)),
+            Err(Clash::Repeated)
+        );
+        let plain = wall(2026, 7, 3, 9, 30);
+        assert_eq!(london.instant_of_exact(plain), Ok(london.instant_of(plain)));
+        assert_eq!(Zone::UTC.instant_of_exact(plain), Ok(plain * 1000));
+    }
 
     #[test]
     fn civil_round_trip_and_weekdays() {

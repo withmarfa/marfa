@@ -1,0 +1,541 @@
+//! A small stand-in for the parts of Marfa's API an import calls, with faults on chosen requests.
+
+use std::collections::{BTreeMap, HashMap};
+
+use marfa_rules::number::{same_object, same_value};
+use marfa_rules::rows::MAX_OPERATIONS;
+use serde_json::{Map, Value, json};
+
+use crate::{Answer, IdSource, Machine, Method, Report, Request, Step};
+
+#[derive(Clone)]
+pub struct Row {
+    pub id: String,
+    pub values: Map<String, Value>,
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub id: String,
+    pub type_id: String,
+    pub source: Option<String>,
+    pub source_id: Option<String>,
+    pub properties: Map<String, Value>,
+    pub tags: Vec<String>,
+    pub version: u64,
+    pub state: String,
+    /// The properties each version held, which a stale write is merged against.
+    history: BTreeMap<u64, Map<String, Value>>,
+}
+
+impl Item {
+    pub fn new(
+        id: &str,
+        type_id: &str,
+        source: Option<&str>,
+        source_id: Option<&str>,
+        properties: Map<String, Value>,
+        tags: Vec<String>,
+        version: u64,
+    ) -> Item {
+        Item {
+            id: id.into(),
+            type_id: type_id.into(),
+            source: source.map(str::to_string),
+            source_id: source_id.map(str::to_string),
+            history: BTreeMap::from([(version, properties.clone())]),
+            properties,
+            tags,
+            version,
+            state: "active".into(),
+        }
+    }
+
+    /// Another writer changes one property: the item moves to its next version.
+    pub fn edit(&mut self, field: &str, value: Value) {
+        self.properties.insert(field.into(), value);
+        self.version += 1;
+        self.history.insert(self.version, self.properties.clone());
+    }
+}
+
+pub enum Fault {
+    /// The write is done and the answer is lost.
+    LoseAfter,
+    /// The answer is lost and nothing was done.
+    LoseBefore,
+    Status(u16, &'static str),
+    /// Someone else changes the server just before this request is handled.
+    Meddle(fn(&mut Server)),
+    /// A bulk page is written, and each entry it wrote is reported errored with an unknown outcome.
+    UnknownWritten,
+    /// A bulk page is not written, and each entry is reported errored with an unknown outcome.
+    UnknownNotWritten,
+}
+
+#[derive(Default)]
+pub struct Server {
+    pub rows: BTreeMap<String, Vec<Row>>,
+    pub items: BTreeMap<String, Item>,
+    pub requests: Vec<Request>,
+    pub faults: HashMap<usize, Fault>,
+    /// The most a page of a list holds.
+    pub page: usize,
+    /// Every bulk page is answered with an unknown outcome and not written.
+    pub always_unknown: bool,
+    unknown: Option<bool>,
+    replays: HashMap<String, Value>,
+}
+
+pub struct Counter(pub u64);
+
+impl IdSource for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("01900000-0000-7000-8000-{:012x}", self.0)
+    }
+}
+
+pub fn drive(machine: &mut Machine, server: &mut Server) -> Report {
+    let mut step = machine.start();
+    for _ in 0..100_000 {
+        match step {
+            Step::Done(report) => return *report,
+            Step::Send(request) => step = machine.feed(server.handle(&request)),
+        }
+    }
+    panic!("the import never finished");
+}
+
+fn failure(status: u16, code: &str, details: Value) -> Answer {
+    Answer::reply(
+        status,
+        json!({ "error": { "code": code, "message": format!("{code}."), "details": details } }),
+    )
+}
+
+fn item_json(item: &Item) -> Value {
+    let mut out = json!({
+        "id": item.id,
+        "type": item.type_id,
+        "properties": item.properties,
+        "version": item.version,
+        "state": item.state,
+    });
+    if let Some(source) = &item.source {
+        out["source"] = json!(source);
+    }
+    if let Some(source_id) = &item.source_id {
+        out["source_id"] = json!(source_id);
+    }
+    out
+}
+
+fn metadata_json(item: &Item) -> Value {
+    json!({ "item_id": item.id, "tags": item.tags })
+}
+
+fn query<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request
+        .query
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+impl Server {
+    pub fn new() -> Server {
+        Server {
+            page: 3,
+            ..Server::default()
+        }
+    }
+
+    pub fn posts(&self) -> Vec<&Request> {
+        self.requests
+            .iter()
+            .filter(|request| request.method == Method::Post && !request.path.ends_with("bulk-get"))
+            .collect()
+    }
+
+    pub fn handle(&mut self, request: &Request) -> Answer {
+        self.requests.push(request.clone());
+        match self.faults.remove(&self.requests.len()) {
+            Some(Fault::LoseBefore) => return Answer::Lost,
+            Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
+            Some(Fault::Meddle(change)) => change(self),
+            Some(Fault::UnknownWritten) => self.unknown = Some(true),
+            Some(Fault::UnknownNotWritten) => self.unknown = Some(false),
+            Some(Fault::LoseAfter) => {
+                self.route(request);
+                return Answer::Lost;
+            }
+            None => {}
+        }
+        self.route(request)
+    }
+
+    fn route(&mut self, request: &Request) -> Answer {
+        let path: Vec<&str> = request.path.split('/').skip(1).collect();
+        let body = request.body.clone().unwrap_or(Value::Null);
+        if let Some(key) = &request.idempotency_key
+            && let Some(saved) = self.replays.get(key)
+        {
+            return Answer::reply(200, saved.clone());
+        }
+        let answer = match (request.method, path.as_slice()) {
+            (Method::Get, ["items", item, "tables", table, "rows"]) => {
+                self.list_rows(&format!("{item}/{table}"), request)
+            }
+            (Method::Post, ["items", item, "tables", table, "rows"]) => {
+                assert!(
+                    serde_json::to_vec(&body).unwrap().len() <= 1024 * 1024,
+                    "a row batch is over the body limit"
+                );
+                self.write_rows(&format!("{item}/{table}"), &body)
+            }
+            (Method::Post, ["items"]) => self.create_item(&body),
+            (Method::Post, ["items", "bulk"]) => self.bulk(&body),
+            (Method::Post, ["items", "bulk-get"]) => self.bulk_get(&body),
+            (Method::Get, ["items"]) => self.list_items(request),
+            (Method::Get, ["items", id]) => match self.items.get(*id) {
+                Some(item) => Answer::reply(
+                    200,
+                    json!({ "item": item_json(item), "metadata": metadata_json(item) }),
+                ),
+                None => failure(404, "not_found", Value::Null),
+            },
+            other => panic!("the import sent a request the API does not have: {other:?}"),
+        };
+        if let (
+            Some(key),
+            Answer::Reply {
+                status: 200 | 201,
+                body,
+                ..
+            },
+        ) = (&request.idempotency_key, &answer)
+        {
+            self.replays.insert(key.clone(), body.clone());
+        }
+        answer
+    }
+
+    fn list_rows(&self, key: &str, request: &Request) -> Answer {
+        let rows = self.rows.get(key).cloned().unwrap_or_default();
+        let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
+        let size = query(request, "limit")
+            .map_or(100, |limit| limit.parse().unwrap())
+            .min(self.page);
+        let end = (from + size).min(rows.len());
+        let data: Vec<Value> = rows[from..end]
+            .iter()
+            .map(|row| json!({ "id": row.id, "values": row.values, "updated_at": "2026-01-01T00:00:00Z" }))
+            .collect();
+        Answer::reply(
+            200,
+            json!({ "data": data, "next_cursor": (end < rows.len()).then(|| end.to_string()) }),
+        )
+    }
+
+    fn write_rows(&mut self, key: &str, body: &Value) -> Answer {
+        let operations = body["operations"].as_array().unwrap();
+        assert!(
+            operations.len() <= MAX_OPERATIONS,
+            "a row batch is over the operation limit"
+        );
+        let mut staged = self.rows.get(key).cloned().unwrap_or_default();
+        let mut results = Vec::new();
+        for (at, op) in operations.iter().enumerate() {
+            let id = op["id"].as_str().unwrap();
+            let values = op["values"].as_object().cloned().unwrap_or_default();
+            let found = staged.iter().position(|row| row.id == id);
+            let outcome = match (op["op"].as_str().unwrap(), found) {
+                ("put", None) => {
+                    staged.push(Row {
+                        id: id.into(),
+                        values,
+                    });
+                    "created"
+                }
+                ("put", Some(row)) if same_object(&staged[row].values, &values) => "unchanged",
+                ("put", Some(row)) => {
+                    staged[row].values = values;
+                    "replaced"
+                }
+                ("patch", None) => {
+                    return failure(404, "row_not_found", json!({ "operation": at }));
+                }
+                ("patch", Some(row)) => {
+                    if let Some(expect) = op["expect"].as_object() {
+                        for (column, wanted) in expect {
+                            if !same_value(
+                                staged[row].values.get(column).unwrap_or(&Value::Null),
+                                wanted,
+                            ) {
+                                return failure(409, "row_changed", json!({ "operation": at }));
+                            }
+                        }
+                    }
+                    for (column, value) in values {
+                        if value.is_null() {
+                            staged[row].values.remove(&column);
+                        } else {
+                            staged[row].values.insert(column, value);
+                        }
+                    }
+                    "patched"
+                }
+                other => panic!("an operation the API does not have: {other:?}"),
+            };
+            results.push(json!({ "id": id, "outcome": outcome }));
+        }
+        self.rows.insert(key.into(), staged);
+        Answer::reply(
+            200,
+            json!({ "batch": "b", "last_activity_at": "2026-01-01T00:00:00Z", "results": results }),
+        )
+    }
+
+    fn create_item(&mut self, body: &Value) -> Answer {
+        let id = body["id"].as_str().unwrap().to_string();
+        self.items.insert(
+            id.clone(),
+            Item::new(
+                &id,
+                body["type"].as_str().unwrap(),
+                None,
+                None,
+                body["properties"].as_object().cloned().unwrap_or_default(),
+                Vec::new(),
+                1,
+            ),
+        );
+        Answer::reply(201, json!({ "item": item_json(&self.items[&id]) }))
+    }
+
+    /// The item an entry's natural key resolves.
+    fn by_key(&self, entry: &Value) -> Option<String> {
+        let (source, source_id) = (entry["source"].as_str()?, entry["source_id"].as_str()?);
+        self.items
+            .values()
+            .find(|item| {
+                item.source.as_deref() == Some(source)
+                    && item.source_id.as_deref() == Some(source_id)
+            })
+            .map(|item| item.id.clone())
+    }
+
+    fn by_id(&self, entry: &Value) -> Option<String> {
+        let id = entry["id"].as_str()?;
+        self.items.contains_key(id).then(|| id.to_string())
+    }
+
+    fn bulk(&mut self, body: &Value) -> Answer {
+        assert_eq!(
+            body["atomic"],
+            json!(false),
+            "a page of items is not all or nothing"
+        );
+        let unknown = self.unknown.take().or(self.always_unknown.then_some(false));
+        let mut results = Vec::new();
+        for (index, entry) in body["items"].as_array().unwrap().iter().enumerate() {
+            let mut result = self.bulk_entry(index, entry, unknown != Some(false));
+            let wrote = matches!(result["outcome"].as_str(), Some("created" | "updated"));
+            if unknown.is_some() && wrote {
+                result = json!({
+                    "index": index, "outcome": "errored",
+                    "error": {
+                        "code": "internal_error", "message": "The write could not be confirmed.",
+                        "details": { "write_outcome": "unknown" },
+                    },
+                });
+            }
+            results.push(result);
+        }
+        Answer::reply(200, json!({ "results": results }))
+    }
+
+    fn bulk_entry(&mut self, index: usize, entry: &Value, write: bool) -> Value {
+        let properties = entry["properties"].as_object().cloned().unwrap_or_default();
+        let tags: Option<Vec<String>> = entry["tags"].as_array().map(|tags| {
+            tags.iter()
+                .map(|tag| tag.as_str().unwrap().into())
+                .collect()
+        });
+        let refuse = |id: Option<&str>, code: &str, details: Value| {
+            let mut out = json!({
+                "index": index, "outcome": "errored",
+                "error": { "code": code, "message": format!("{code}."), "details": details },
+            });
+            if let Some(id) = id {
+                out["id"] = json!(id);
+            }
+            out
+        };
+        // `items/source-import-name` and `items/source-import-type`: an import source is
+        // `import:<type>/<name>`, and only an entry of that type may name it.
+        if let Some(source) = entry["source"].as_str()
+            && source.to_ascii_lowercase().starts_with("import:")
+        {
+            let kind = entry["type"].as_str().unwrap_or_default();
+            let named = source
+                .strip_prefix("import:")
+                .and_then(|rest| rest.split_once('/'));
+            let well_formed = named.is_some_and(|(_, name)| {
+                (1..=64).contains(&name.len())
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+                    })
+            });
+            if !well_formed || named.is_some_and(|(of, _)| of != kind) {
+                return refuse(None, "validation_error", json!({ "field": "source" }));
+            }
+        }
+        let version = entry["version"].as_u64();
+        let (key, named) = (self.by_key(entry), self.by_id(entry));
+        // `items/bulk-version-other-item`: a version is the version of the item the id names.
+        if version.is_some_and(|version| version != 0)
+            && let (Some(by_key), Some(by_id)) = (&key, &named)
+            && by_key != by_id
+        {
+            return refuse(
+                None,
+                "validation_error",
+                json!({ "field": "id", "requested_id": by_id, "existing_id": by_key }),
+            );
+        }
+        let read_tags: Option<Vec<String>> = entry["read_tags"].as_array().map(|tags| {
+            tags.iter()
+                .map(|tag| tag.as_str().unwrap().into())
+                .collect()
+        });
+        let same_tags = |held: &[String]| {
+            read_tags.as_ref().is_none_or(|read| {
+                let mut read = read.clone();
+                let mut held = held.to_vec();
+                read.sort();
+                read.dedup();
+                held.sort();
+                held.dedup();
+                read == held
+            })
+        };
+        let Some(id) = key.or(named) else {
+            // `items/bulk-version-missing`: a version other than 0 names an item that is not there.
+            if version.is_some_and(|version| version != 0) {
+                return refuse(None, "item_not_found", Value::Null);
+            }
+            // `items/bulk-read-tags-stale`: an item that is made holds no tags to have read.
+            if !same_tags(&[]) {
+                return refuse(None, "version_conflict", Value::Null);
+            }
+            let id = entry["id"].as_str().unwrap().to_string();
+            if write {
+                self.items.insert(
+                    id.clone(),
+                    Item::new(
+                        &id,
+                        entry["type"].as_str().unwrap(),
+                        entry["source"].as_str(),
+                        entry["source_id"].as_str(),
+                        properties,
+                        tags.unwrap_or_default(),
+                        1,
+                    ),
+                );
+            }
+            return json!({ "index": index, "outcome": "created", "id": id });
+        };
+        let item = self.items.get_mut(&id).unwrap();
+        if item.state == "trashed" {
+            return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "trashed" });
+        }
+        let replace = entry["properties_mode"] == json!("replace");
+        if let Some(read) = version {
+            // `versions/bulk-ancestor-none`: version 0 and a version no snapshot covers have no ancestor.
+            let Some(base) = item.history.get(&read) else {
+                return refuse(Some(&id), "ancestor_unavailable", Value::Null);
+            };
+            let mut touched: Vec<&String> = properties.keys().collect();
+            if replace {
+                touched.extend(
+                    item.properties
+                        .keys()
+                        .filter(|key| !properties.contains_key(*key)),
+                );
+            }
+            for field in touched {
+                let wanted = properties.get(field);
+                let now = item.properties.get(field);
+                let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
+                    (Some(a), Some(b)) => same_value(a, b),
+                    (a, b) => a == b,
+                };
+                if !same(wanted, now) && !same(now, base.get(field)) {
+                    return refuse(Some(&id), "version_conflict", Value::Null);
+                }
+            }
+        }
+        if !same_tags(&item.tags) {
+            return refuse(Some(&id), "version_conflict", Value::Null);
+        }
+        let mut next = if replace {
+            Map::new()
+        } else {
+            item.properties.clone()
+        };
+        next.extend(properties);
+        let next_tags = tags.unwrap_or_else(|| item.tags.clone());
+        if same_object(&next, &item.properties) && next_tags == item.tags {
+            return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
+        }
+        if write {
+            item.properties = next;
+            item.tags = next_tags;
+            item.version += 1;
+            item.history.insert(item.version, item.properties.clone());
+        }
+        json!({ "index": index, "outcome": "updated", "id": id })
+    }
+
+    fn bulk_get(&self, body: &Value) -> Answer {
+        let found: Vec<&Item> = body["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|id| self.items.get(id.as_str().unwrap()))
+            .filter(|item| item.state != "trashed")
+            .collect();
+        Answer::reply(
+            200,
+            json!({
+                "data": found.iter().map(|item| item_json(item)).collect::<Vec<_>>(),
+                "metadata": found.iter().map(|item| metadata_json(item)).collect::<Vec<_>>(),
+            }),
+        )
+    }
+
+    fn list_items(&self, request: &Request) -> Answer {
+        let source = query(request, "source");
+        let kind = query(request, "type");
+        let state = query(request, "state").unwrap_or("active");
+        let all: Vec<&Item> = self
+            .items
+            .values()
+            .filter(|item| state == "any" || state.split(',').any(|wanted| wanted == item.state))
+            .filter(|item| source.is_none_or(|wanted| item.source.as_deref() == Some(wanted)))
+            .filter(|item| kind.is_none_or(|wanted| item.type_id == wanted))
+            .collect();
+        let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
+        let end = (from + self.page).min(all.len());
+        let data: Vec<Value> = all[from..end]
+            .iter()
+            .map(|item| json!({ "item": item_json(item), "metadata": metadata_json(item) }))
+            .collect();
+        Answer::reply(
+            200,
+            json!({ "data": data, "next_cursor": (end < all.len()).then(|| end.to_string()) }),
+        )
+    }
+}

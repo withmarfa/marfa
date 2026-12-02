@@ -1,0 +1,869 @@
+//! An import as the file and the choices make it: each record's values, and what each would do to what Marfa holds.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+
+use marfa_rules::rows::MAX_ROW_BYTES;
+use marfa_rules::{integers, number, validation};
+use serde_json::{Map, Value};
+
+use crate::convert::{Convert, json_text, unusable};
+use crate::error::Refusal;
+use crate::sheet::{Cell, Position, Sheet, is_blank};
+use crate::target::{
+    ID, Options, Role, Slot, Target, find_header, id_columns, propose, route, slots_of,
+};
+
+/// Why one cell, or one record, is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reason {
+    /// The file's header of the cell, where a cell is at fault.
+    pub header: Option<String>,
+    /// The column or field the cell goes to.
+    pub column: Option<String>,
+    pub message: String,
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.header {
+            Some(header) => write!(f, "column \"{header}\" {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+/// A value an import would change: what Marfa holds now, and what the file says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub field: String,
+    pub current: Value,
+    pub file: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    New,
+    Changed(Vec<Change>),
+    Unchanged,
+    Refused(Vec<Reason>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Previewed {
+    pub position: Position,
+    pub key: Option<String>,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Preview {
+    pub records: Vec<Previewed>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub new: usize,
+    pub changed: usize,
+    pub unchanged: usize,
+    pub refused: usize,
+}
+
+impl Preview {
+    pub fn counts(&self) -> Counts {
+        let mut counts = Counts::default();
+        for record in &self.records {
+            match record.outcome {
+                Outcome::New => counts.new += 1,
+                Outcome::Changed(_) => counts.changed += 1,
+                Outcome::Unchanged => counts.unchanged += 1,
+                Outcome::Refused(_) => counts.refused += 1,
+            }
+        }
+        counts
+    }
+}
+
+/// What finds the row or item a record is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Key {
+    /// The row or item id the file names.
+    Id { header: usize },
+    /// A column of the table.
+    Column { slot: usize, header: usize },
+    /// The `source_id` an item has under the source `import:<type>/<name>`.
+    Source { header: usize },
+}
+
+impl Key {
+    fn header(self) -> usize {
+        match self {
+            Key::Id { header } | Key::Column { header, .. } | Key::Source { header } => header,
+        }
+    }
+}
+
+/// A record read, converted and judged on its own.
+#[derive(Debug, Clone)]
+pub(crate) struct Prepared {
+    pub position: Position,
+    pub key: Option<String>,
+    /// The id the file's id cell names, where it holds one.
+    pub file_id: Option<String>,
+    pub values: Map<String, Value>,
+    /// Tags the file sets; none where it says nothing.
+    pub tags: Option<Vec<String>>,
+    pub reasons: Vec<Reason>,
+}
+
+/// A row or item that Marfa holds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Held {
+    pub id: String,
+    pub values: Map<String, Value>,
+    pub tags: Vec<String>,
+    pub version: Option<u64>,
+    /// An item's identifier at its source.
+    pub source_id: Option<String>,
+    /// An item's lifecycle state.
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Class {
+    New,
+    Changed(Held, Vec<Change>),
+    Unchanged,
+    Refused(Vec<Reason>),
+}
+
+/// What Marfa holds that the import reads: what each key finds, and every id seen.
+#[derive(Debug, Default)]
+pub(crate) struct Existing {
+    pub by_key: HashMap<String, Vec<Held>>,
+    pub ids: HashSet<String>,
+}
+
+impl Existing {
+    pub(crate) fn new() -> Existing {
+        Existing::default()
+    }
+}
+
+#[derive(Debug)]
+pub struct Import {
+    pub(crate) target: Target,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) headers: Vec<String>,
+    pub(crate) routes: Vec<Option<usize>>,
+    pub(crate) key: Option<Key>,
+    pub(crate) name: String,
+    pub(crate) clear: bool,
+    pub(crate) records: Vec<Prepared>,
+    /// The columns of the table made for the file.
+    pub(crate) new_columns: Option<Map<String, Value>>,
+}
+
+fn source_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_.".contains(&byte)
+        })
+}
+
+pub(crate) fn key_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => number::json(other),
+    }
+}
+
+fn padded(text: &str) -> String {
+    format!(
+        "\"{text}\" has spaces around it, so it would not find the record \"{}\" holds. Remove the spaces.",
+        text.trim()
+    )
+}
+
+fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
+    let items: Vec<Value> = match cell {
+        Cell::Json(Value::Array(items)) => items.clone(),
+        Cell::Text(text) if text.trim_start().starts_with('[') => match json_text(text.trim())? {
+            Value::Array(items) => items,
+            _ => return Err("is not a list of tags.".into()),
+        },
+        Cell::Text(text) => text
+            .split(',')
+            .map(|tag| Value::String(tag.trim().to_string()))
+            .filter(|tag| tag.as_str() != Some(""))
+            .collect(),
+        Cell::Integer(_) | Cell::Float(_) | Cell::Bool(_) => vec![crate::convert::text(cell)?],
+        _ => return Err("is not a list of tags. Write the tags separated by commas.".into()),
+    };
+    let mut tags: Vec<String> = Vec::new();
+    for item in items {
+        let Value::String(tag) = item else {
+            return Err("holds a tag that is not text.".into());
+        };
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    validation::tags(&tags).map_err(|error| format!("{}.", error.message))?;
+    Ok(tags)
+}
+
+impl Import {
+    /// The source the items of this import are read and written under: bound to their type.
+    pub(crate) fn source(&self) -> String {
+        format!("import:{}/{}", self.type_id(), self.name)
+    }
+
+    pub(crate) fn type_id(&self) -> &str {
+        match &self.target {
+            Target::Items { type_id, .. } => type_id,
+            _ => "",
+        }
+    }
+
+    /// Reads every record against the target. A choice that cannot work, or a file with no match for a column, is refused whole; a record that cannot be written is refused alone, with its reasons.
+    pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
+        let convert = Convert::new(&options.formats)?;
+        if matches!(target, Target::Items { .. }) && !source_name(&options.name) {
+            return Err(Refusal::Choice(
+                "An import of items needs a name of lowercase letters, digits, hyphens, underscores and points, at most 64 characters. Items are written under the source import:<type>/<name>.".into(),
+            ));
+        }
+        let ids = id_columns(&sheet);
+        let key_header = options
+            .key
+            .as_deref()
+            .map(|name| find_header(&sheet.headers, name))
+            .transpose()?;
+        let match_header = options
+            .match_id
+            .as_deref()
+            .map(|name| find_header(&sheet.headers, name))
+            .transpose()?;
+        if key_header.is_some() && match_header.is_some() {
+            return Err(Refusal::Choice(
+                "Name a key or a column of ids to match on, not both.".into(),
+            ));
+        }
+        let (slots, routes, new_columns) = match &target {
+            Target::NewTable { .. } => {
+                let (slots, routes) = propose(&sheet, &options, &convert)?;
+                let columns = slots
+                    .iter()
+                    .filter(|slot| slot.role == Role::Value)
+                    .map(|slot| (slot.name.clone(), slot.definition.clone()))
+                    .collect();
+                (slots, routes, Some(columns))
+            }
+            Target::Rows { table, .. } => {
+                let slots = slots_of(&target);
+                let routes = route(
+                    &sheet.headers,
+                    &slots,
+                    &options,
+                    &format!("the table \"{table}\""),
+                    &ids,
+                    (None, match_header),
+                )?;
+                (slots, routes, None)
+            }
+            Target::Items { type_id, .. } => {
+                let slots = slots_of(&target);
+                let routes = route(
+                    &sheet.headers,
+                    &slots,
+                    &options,
+                    &format!("the type {type_id}"),
+                    &ids,
+                    (key_header, match_header),
+                )?;
+                (slots, routes, None)
+            }
+        };
+        let role_at = |header: usize| routes[header].map(|at| slots[at].role);
+        let key = match (key_header, match_header) {
+            (_, Some(header)) => match role_at(header) {
+                Some(Role::Id) => Some(Key::Id { header }),
+                _ => {
+                    return Err(Refusal::Choice(format!(
+                        "The column \"{}\" holds values that are not Marfa ids, so it cannot be matched on as ids. A Marfa id is a UUIDv7 in lowercase. To match on the column's own values, name it as the key instead.",
+                        sheet.headers[header]
+                    )));
+                }
+            },
+            (Some(header), None) => Some(match (&target, routes[header]) {
+                (Target::Items { .. }, _) => Key::Source { header },
+                (_, Some(slot)) if slots[slot].role == Role::Value => Key::Column { slot, header },
+                (_, Some(_)) => {
+                    return Err(Refusal::Choice(format!(
+                        "The column \"{}\" goes to the id of a row, so it cannot be the key. Use match id on it to find rows by their ids, or send it to a column of the table with a mapping to use its values as the key.",
+                        sheet.headers[header]
+                    )));
+                }
+                _ => {
+                    return Err(Refusal::Choice(format!(
+                        "The column \"{}\" goes to no column of the table, so it cannot be matched on. Send it to a column with a mapping.",
+                        sheet.headers[header]
+                    )));
+                }
+            }),
+            (None, None) => (0..routes.len())
+                .find(|header| role_at(*header) == Some(Role::Id))
+                .map(|header| Key::Id { header }),
+        };
+        match (&target, key) {
+            (Target::NewTable { .. }, Some(Key::Column { .. } | Key::Source { .. })) => {
+                return Err(Refusal::Choice(
+                    "A new table holds no rows yet, so there is nothing to match on. Leave the key out.".into(),
+                ));
+            }
+            (Target::Items { .. }, None) => {
+                return Err(Refusal::Choice(
+                    "An import of items needs a key, the file's column that finds each item again on a later import. Name it as the key, or add a column of Marfa ids and match on it.".into(),
+                ));
+            }
+            _ => {}
+        }
+        let mut import = Import {
+            target,
+            slots,
+            headers: sheet.headers.clone(),
+            routes,
+            key,
+            name: options.name.clone(),
+            clear: options.clear,
+            records: Vec::with_capacity(sheet.records.len()),
+            new_columns,
+        };
+        for record in &sheet.records {
+            let prepared =
+                import.prepare(record.position, &record.cells, record.overflow, &convert);
+            import.records.push(prepared);
+        }
+        import.refuse_repeated_keys();
+        Ok(import)
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// For each of the file's headers, the column, field or id it goes to, or none where it is skipped.
+    pub fn routing(&self) -> Vec<(&str, Option<&str>)> {
+        self.headers
+            .iter()
+            .zip(&self.routes)
+            .map(|(header, at)| (header.as_str(), at.map(|at| self.slots[at].name.as_str())))
+            .collect()
+    }
+
+    /// The columns of the table that will be made, for a new table.
+    pub fn new_columns(&self) -> Option<&Map<String, Value>> {
+        self.new_columns.as_ref()
+    }
+
+    pub(crate) fn columns(&self) -> Option<&Map<String, Value>> {
+        match &self.target {
+            Target::Rows { columns, .. } => Some(columns),
+            Target::NewTable { .. } => self.new_columns.as_ref(),
+            Target::Items { .. } => None,
+        }
+    }
+
+    /// The text a held row or item is found by, the way a record's key is made.
+    pub(crate) fn held_key(&self, held: &Held) -> Option<String> {
+        match self.key? {
+            Key::Id { .. } => Some(held.id.clone()),
+            Key::Source { .. } => held.source_id.clone(),
+            Key::Column { slot, .. } => held
+                .values
+                .get(&self.slots[slot].name)
+                .filter(|value| !value.is_null())
+                .map(|value| self.key_of(slot, value)),
+        }
+    }
+
+    /// A value as it is compared when it is a key: a time by its instant, anything else exactly.
+    fn key_of(&self, slot: usize, value: &Value) -> String {
+        let kind = self.slots[slot]
+            .definition
+            .get("type")
+            .and_then(Value::as_str);
+        if kind == Some("datetime")
+            && let Some(ms) = value.as_str().and_then(marfa_rules::time::epoch_ms)
+        {
+            return marfa_rules::time::written(ms);
+        }
+        key_text(value)
+    }
+
+    fn prepare(
+        &self,
+        position: Position,
+        cells: &[Cell],
+        overflow: usize,
+        convert: &Convert,
+    ) -> Prepared {
+        let mut prepared = Prepared {
+            position,
+            key: None,
+            file_id: None,
+            values: Map::new(),
+            tags: None,
+            reasons: Vec::new(),
+        };
+        let mut refuse = |header: &str, column: Option<&str>, message: String| {
+            prepared.reasons.push(Reason {
+                header: Some(header.to_string()),
+                column: column.map(str::to_string),
+                message,
+            });
+        };
+        let mut id = None;
+        let mut tags = None;
+        let mut values = Map::new();
+        for (index, cell) in cells.iter().enumerate() {
+            let Some(at) = self.routes[index] else {
+                continue;
+            };
+            let slot = &self.slots[at];
+            let header = &self.headers[index];
+            if is_blank(cell) {
+                if self.clear {
+                    match slot.role {
+                        Role::Value => {
+                            values.insert(slot.name.clone(), Value::Null);
+                        }
+                        Role::Tags => tags = Some(Vec::new()),
+                        Role::Id => {}
+                    }
+                }
+                continue;
+            }
+            if let Some(why) = unusable(cell) {
+                refuse(header, Some(&slot.name), why);
+                continue;
+            }
+            match slot.role {
+                Role::Id => match convert.value(cell, &slot.definition) {
+                    Ok(Value::String(text)) if text != text.trim() => {
+                        refuse(header, Some(ID), padded(&text));
+                    }
+                    Ok(Value::String(text)) if validation::is_id(&text) => id = Some(text),
+                    Ok(_) => refuse(
+                        header,
+                        Some(ID),
+                        "is not an id. A row or item id is a UUIDv7 in lowercase.".into(),
+                    ),
+                    Err(why) => refuse(header, Some(ID), why),
+                },
+                Role::Tags => match tag_list(cell) {
+                    Ok(list) => tags = Some(list),
+                    Err(why) => refuse(header, Some(&slot.name), why),
+                },
+                Role::Value => match convert.value(cell, &slot.definition) {
+                    Ok(value) => {
+                        values.insert(slot.name.clone(), value);
+                    }
+                    Err(why) => refuse(header, Some(&slot.name), why),
+                },
+            }
+        }
+        if overflow > 0 {
+            prepared.reasons.push(Reason {
+                header: None,
+                column: None,
+                message: format!(
+                    "The record has {overflow} value{} past the last header, which an import would lose. Give each column a header.",
+                    if overflow == 1 { "" } else { "s" }
+                ),
+            });
+        }
+        if prepared.reasons.is_empty() {
+            self.judge_whole(&values, false, &mut prepared.reasons);
+            if matches!(self.target, Target::Rows { .. } | Target::NewTable { .. })
+                && number::to_vec(&values).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
+            {
+                prepared.reasons.push(Reason {
+                    header: None,
+                    column: None,
+                    message: format!("The row's values come to more than {MAX_ROW_BYTES} bytes, which a row holds at most."),
+                });
+            }
+        }
+        if let Some(key) = self.key {
+            let header = self.headers[key.header()].clone();
+            let column = match key {
+                Key::Id { .. } => ID.to_string(),
+                Key::Column { slot, .. } => self.slots[slot].name.clone(),
+                Key::Source { .. } => "source_id".to_string(),
+            };
+            let mut found = match key {
+                Key::Id { .. } => id.clone().map(|id| (id.clone(), id)),
+                Key::Column { slot, .. } => values
+                    .get(&self.slots[slot].name)
+                    .filter(|value| !value.is_null())
+                    .map(|value| (self.key_of(slot, value), key_text(value))),
+                Key::Source { header: at } => {
+                    let cell = &cells[at];
+                    let unusable = unusable(cell).filter(|_| self.routes[at].is_none());
+                    if let Some(why) = unusable {
+                        prepared.reasons.push(Reason {
+                            header: Some(header.clone()),
+                            column: Some(column.clone()),
+                            message: why,
+                        });
+                        None
+                    } else if is_blank(cell) {
+                        None
+                    } else {
+                        match crate::convert::text(cell) {
+                            Ok(Value::String(text)) => Some((text.clone(), text)),
+                            Ok(_) => None,
+                            Err(why) => {
+                                prepared.reasons.push(Reason {
+                                    header: Some(header.clone()),
+                                    column: Some(column.clone()),
+                                    message: why,
+                                });
+                                None
+                            }
+                        }
+                    }
+                }
+            };
+            if let Some((_, raw)) = &found
+                && !matches!(key, Key::Id { .. })
+                && *raw != raw.trim()
+                && matches!(self.key_kind(key), Some("string" | "url" | "email") | None)
+            {
+                prepared.reasons.push(Reason {
+                    header: Some(header.clone()),
+                    column: Some(column.clone()),
+                    message: padded(raw),
+                });
+                found = None;
+            }
+            prepared.key = found.map(|(key, _)| key);
+            if prepared.key.is_none() && prepared.reasons.is_empty() {
+                prepared.reasons.push(Reason {
+                    header: Some(header),
+                    column: Some(column),
+                    message: "is blank, and it is the column a record is matched on.".into(),
+                });
+            }
+        }
+        prepared.file_id = id;
+        prepared.tags = tags;
+        prepared.values = values;
+        prepared
+    }
+
+    fn key_kind(&self, key: Key) -> Option<&str> {
+        match key {
+            Key::Column { slot, .. } => self.slots[slot]
+                .definition
+                .get("type")
+                .and_then(Value::as_str),
+            _ => None,
+        }
+    }
+
+    fn header_of(&self, slot: usize) -> Option<String> {
+        self.routes
+            .iter()
+            .position(|route| *route == Some(slot))
+            .map(|index| self.headers[index].clone())
+    }
+
+    /// Judges values with Marfa's rules, adding a reason for each cell they refuse.
+    fn judge_whole(&self, values: &Map<String, Value>, complete: bool, reasons: &mut Vec<Reason>) {
+        let mut found = Vec::new();
+        if let Err(error) = integers::refuse_in_value(values) {
+            found.push(error);
+        }
+        let complete_values: Map<String, Value> = values
+            .iter()
+            .filter(|(_, value)| !(complete && value.is_null()))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let judged = match &self.target {
+            Target::Items { fields, .. } => {
+                let held: BTreeMap<&str, &Value> = fields
+                    .iter()
+                    .map(|(name, field)| (name.as_str(), field))
+                    .collect();
+                validation::properties(&held, &complete_values, complete)
+            }
+            _ => match self.columns() {
+                Some(columns) => validation::row_values(columns, &complete_values, complete, &[]),
+                None => Ok(()),
+            },
+        };
+        if let Err(error) = judged {
+            found.push(error);
+        }
+        for error in found {
+            if error.fields.is_empty() {
+                reasons.push(Reason {
+                    header: None,
+                    column: None,
+                    message: error.message,
+                });
+            }
+            for field in error.fields {
+                let column = field
+                    .path
+                    .split('.')
+                    .next()
+                    .unwrap_or(&field.path)
+                    .to_string();
+                let header = self
+                    .slots
+                    .iter()
+                    .position(|slot| slot.name == column)
+                    .and_then(|at| self.header_of(at));
+                reasons.push(Reason {
+                    header,
+                    column: Some(column),
+                    message: format!("{}.", field.message.trim_end_matches('.')),
+                });
+            }
+        }
+    }
+
+    fn refuse_repeated_keys(&mut self) {
+        let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, record) in self.records.iter().enumerate() {
+            if let Some(key) = &record.key {
+                seen.entry(key.clone()).or_default().push(index);
+            }
+        }
+        for (key, at) in seen.into_iter().filter(|(_, at)| at.len() > 1) {
+            let places: Vec<String> = at
+                .iter()
+                .map(|at| self.records[*at].position.to_string())
+                .collect();
+            for index in at {
+                self.records[index].reasons.push(Reason {
+                    header: None,
+                    column: None,
+                    message: format!(
+                        "The key \"{key}\" appears in {}. Each record needs its own key.",
+                        places.join(", ")
+                    ),
+                });
+            }
+        }
+    }
+
+    /// What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
+    pub(crate) fn classify(&self, existing: &Existing, fresh: bool) -> Vec<Class> {
+        self.records
+            .iter()
+            .map(|record| self.classify_one(record, existing, fresh))
+            .collect()
+    }
+
+    fn classify_one(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
+        if !record.reasons.is_empty() {
+            return Class::Refused(record.reasons.clone());
+        }
+        let found = record
+            .key
+            .as_ref()
+            .and_then(|key| existing.by_key.get(key))
+            .map_or(&[][..], Vec::as_slice);
+        match found {
+            [] => self.unmatched(record, existing, fresh),
+            [held] => {
+                if let Some(why) = self.unwritable(held) {
+                    return Class::Refused(vec![Reason {
+                        header: self.key.map(|key| self.headers[key.header()].clone()),
+                        column: None,
+                        message: why,
+                    }]);
+                }
+                if let Some(refusal) = self.other_id(record, &held.id) {
+                    return refusal;
+                }
+                let changes = self.changes(record, held);
+                if changes.is_empty() {
+                    Class::Unchanged
+                } else {
+                    Class::Changed(held.clone(), changes)
+                }
+            }
+            several => Class::Refused(vec![Reason {
+                header: None,
+                column: None,
+                message: format!(
+                    "The key \"{}\" matches {} rows or items ({}). Match on something unique.",
+                    record.key.as_deref().unwrap_or_default(),
+                    several.len(),
+                    several
+                        .iter()
+                        .map(|held| held.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            }]),
+        }
+    }
+
+    /// The header of the column that goes to the id, where the file has one.
+    fn id_header(&self) -> Option<String> {
+        self.routes
+            .iter()
+            .position(|route| route.is_some_and(|at| self.slots[at].role == Role::Id))
+            .map(|index| self.headers[index].clone())
+    }
+
+    /// A record found by its key whose id cell names another record is refused: the file disagrees with itself about which record this is.
+    fn other_id(&self, record: &Prepared, id: &str) -> Option<Class> {
+        let named = record.file_id.as_deref()?;
+        if matches!(self.key, Some(Key::Id { .. })) || named == id {
+            return None;
+        }
+        Some(Class::Refused(vec![Reason {
+            header: self.id_header(),
+            column: Some(ID.into()),
+            message: format!(
+                "holds the id {named}, but the key finds the record with the id {id}. Make the id cell match the key, or clear it."
+            ),
+        }]))
+    }
+
+    /// What a record does when nothing held is found by its key.
+    fn unmatched(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
+        let what = match (&self.target, self.key) {
+            _ if fresh => None,
+            (Target::Rows { .. }, Some(Key::Id { .. })) => Some("matches no row of the table"),
+            (Target::Items { .. }, Some(Key::Id { .. })) => {
+                Some("matches no item, or the item is in the bin")
+            }
+            _ => None,
+        };
+        if let (Some(what), Some(key)) = (what, self.key) {
+            return Class::Refused(vec![Reason {
+                header: Some(self.headers[key.header()].clone()),
+                column: Some(ID.into()),
+                message: format!(
+                    "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column.",
+                    record.key.as_deref().unwrap_or_default()
+                ),
+            }]);
+        }
+        if let Some(named) = &record.file_id
+            && !matches!(self.key, Some(Key::Id { .. }))
+            && existing.ids.contains(named)
+        {
+            return Class::Refused(vec![Reason {
+                header: self.id_header(),
+                column: Some(ID.into()),
+                message: format!(
+                    "holds the id {named}, which belongs to a record the key does not find, so the record would be added as a copy. Make the key and the id cell name the same record, or clear the id cell."
+                ),
+            }]);
+        }
+        let mut reasons = Vec::new();
+        self.judge_whole(&record.values, true, &mut reasons);
+        if reasons.is_empty() {
+            Class::New
+        } else {
+            Class::Refused(reasons)
+        }
+    }
+
+    /// Why an item found cannot be changed: only an active or archived item can.
+    fn unwritable(&self, held: &Held) -> Option<String> {
+        match held.state.as_deref() {
+            None | Some("active" | "archived") => None,
+            Some("trashed") => Some(format!(
+                "The item {} is in the bin, so an import leaves it alone. Restore it in Marfa, then import again.",
+                held.id
+            )),
+            Some(other) => Some(format!(
+                "The item {} is {other}, so an import cannot change it.",
+                held.id
+            )),
+        }
+    }
+
+    pub(crate) fn same(&self, field: &str, current: &Value, file: &Value) -> bool {
+        let kind = self
+            .slots
+            .iter()
+            .find(|slot| slot.name == field)
+            .and_then(|slot| slot.definition.get("type"))
+            .and_then(Value::as_str);
+        if kind == Some("datetime")
+            && let (Some(a), Some(b)) = (current.as_str(), file.as_str())
+            && let (Some(a), Some(b)) = (
+                marfa_rules::time::epoch_ms(a),
+                marfa_rules::time::epoch_ms(b),
+            )
+        {
+            return a == b;
+        }
+        number::same_value(current, file)
+    }
+
+    fn changes(&self, record: &Prepared, held: &Held) -> Vec<Change> {
+        let mut changes: Vec<Change> = record
+            .values
+            .iter()
+            .filter_map(|(field, file)| {
+                let current = held.values.get(field).unwrap_or(&Value::Null);
+                (!self.same(field, current, file)).then(|| Change {
+                    field: field.clone(),
+                    current: current.clone(),
+                    file: file.clone(),
+                })
+            })
+            .collect();
+        if let Some(file) = &record.tags {
+            let (mut now, mut then) = (held.tags.clone(), file.clone());
+            now.sort();
+            then.sort();
+            if now != then {
+                changes.push(Change {
+                    field: "tags".into(),
+                    current: Value::from(held.tags.clone()),
+                    file: Value::from(file.clone()),
+                });
+            }
+        }
+        changes
+    }
+
+    pub(crate) fn preview(&self, classes: &[Class]) -> Preview {
+        Preview {
+            records: self
+                .records
+                .iter()
+                .zip(classes)
+                .map(|(record, class)| Previewed {
+                    position: record.position,
+                    key: record.key.clone(),
+                    outcome: match class {
+                        Class::New => Outcome::New,
+                        Class::Changed(_, changes) => Outcome::Changed(changes.clone()),
+                        Class::Unchanged => Outcome::Unchanged,
+                        Class::Refused(reasons) => Outcome::Refused(reasons.clone()),
+                    },
+                })
+                .collect(),
+        }
+    }
+}
