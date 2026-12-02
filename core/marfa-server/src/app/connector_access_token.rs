@@ -392,8 +392,9 @@ struct Settled {
     standing: Option<Standing>,
     /// Why the caller is answered nothing, where it no longer stands.
     ended: Option<Refusal>,
-    /// An access token with five minutes or less left.
-    short: bool,
+    /// An access token the caller cannot be given: five minutes or less of life left, or a
+    /// rotated refresh token the setting would not take.
+    unusable: bool,
 }
 
 /// Judges the caller and its registration again, as a request now would be judged.
@@ -476,7 +477,7 @@ async fn refresh(
         Settled {
             standing: Some(held.clone()),
             ended: ended(outcome.and_then(|inner| inner))?,
-            short: false,
+            unusable: false,
         }
     } else {
         let verdict_for_write = match &verdict {
@@ -493,14 +494,16 @@ async fn refresh(
             let mut settled = Settled {
                 standing: None,
                 ended: None,
-                short: false,
+                unusable: false,
             };
             if let Some((connector, now)) = current.filter(|(_, now)| *now == standing) {
                 let mut next = now;
-                if let Some(token) = &rotated
-                    && connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)?
-                {
-                    next = Standing::of(&install, &client_id, client_secret.expose(), token);
+                if let Some(token) = &rotated {
+                    if connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)? {
+                        next = Standing::of(&install, &client_id, client_secret.expose(), token);
+                    } else {
+                        settled.unusable = true;
+                    }
                 }
                 if let Some(word) = refused {
                     sign_in::mark_refused(tx, &plugin, word, &unit.at)?;
@@ -512,9 +515,9 @@ async fn refresh(
             if let (Some(life_ms), None, Some(next)) =
                 (verdict_for_write, &settled.ended, &settled.standing)
             {
-                if life_left_ms(began_ms, life_ms, unit.instant.ms()) <= REUSE_MARGIN_MS {
-                    settled.short = true;
-                } else {
+                settled.unusable |=
+                    life_left_ms(began_ms, life_ms, unit.instant.ms()) <= REUSE_MARGIN_MS;
+                if !settled.unusable {
                     let outcome = if *next == standing {
                         "refreshed"
                     } else {
@@ -537,7 +540,7 @@ async fn refresh(
         Judged::Granted(_) if settled.standing.is_none() => {
             Err(unavailable(&Failure::ChangedSinceStart.word(), 1))
         }
-        Judged::Granted(granted) if !settled.short => {
+        Judged::Granted(granted) if !settled.unusable => {
             let expires_ms = began_ms + granted.life_ms;
             let mut slot = entry.slot();
             slot.backoff = None;

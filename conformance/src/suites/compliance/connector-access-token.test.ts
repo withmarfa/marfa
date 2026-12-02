@@ -777,6 +777,61 @@ describe("a provider that does not give a token", () => {
     }
   });
 
+  it("answers 503 unreadable_answer to a refresh whose new refresh token the setting does not take, holding and auditing nothing, and answers one it takes", async () => {
+    const taken = `1//rotated-${randomUUID()}`;
+    const untaken: [string, string][] = [
+      ["a token with white space before it", ` 1//padded-${randomUUID()}`],
+      ["a token with white space after it", `1//padded-${randomUUID()}\n`],
+    ];
+    for (const [what, rotated] of [...untaken, ["a token it takes", taken]]) {
+      const connector = await signedIn("rotated-refused");
+      const from = provider.asked.length;
+      refresh = () => {
+        const answer = refreshed();
+        (answer.body as Record<string, unknown>).refresh_token = rotated;
+        return answer;
+      };
+      try {
+        const answered = await connector.client.getConnectorAccessToken(
+          connector.id,
+        );
+        if (rotated === taken) {
+          // The witness: the same answer with a token the setting takes is stored, audited and answered.
+          expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+          expect(await tokenSetting(connector), what).toBe(rotated);
+          expect(
+            (await tokenEntries(connector.name)).map(
+              (entry) => entry.details.outcome,
+            ),
+          ).toEqual(["rotated"]);
+          continue;
+        }
+        expect(
+          answered.status,
+          `${what}: ${JSON.stringify(answered.error)}`,
+        ).toBe(503);
+        expect(answered.error?.error.code).toBe(
+          "connector_sign_in_unavailable",
+        );
+        expect(
+          (answered.error?.error.details as { reason?: string }).reason,
+        ).toBe("unreadable_answer");
+        expect(JSON.stringify(answered.error)).not.toContain("access-");
+        expect(await tokenSetting(connector), what).toBe(connector.refresh);
+        expect(await tokenEntries(connector.name), what).toEqual([]);
+      } finally {
+        restore();
+      }
+      // Nothing was held: after the wait, the provider is asked again, with the stored token.
+      await server.advanceClock(2 * 60 * 1000);
+      const next = await connector.client.getConnectorAccessToken(connector.id);
+      expect(next.status, `${what}: ${JSON.stringify(next.error)}`).toBe(200);
+      const asked = refreshesFrom(from);
+      expect(asked, what).toHaveLength(2);
+      expect(asked[1]!.form.get("refresh_token"), what).toBe(connector.refresh);
+    }
+  });
+
   it("answers 503 for a provider nothing answers at, and marks nothing", async () => {
     const connector = await signedIn("nowhere");
     await server.setFault("sign-in-provider=http://127.0.0.1:9");

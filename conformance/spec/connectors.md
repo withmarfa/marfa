@@ -568,11 +568,25 @@ If the stored refresh token or the client settings changed after the server sent
 
 ### `connectors/access-token-rotated-kept`
 
-If the provider answers a refresh with a new `refresh_token`, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST store the new refresh token even where it answers the caller `401 unauthorized`, `404 connector_not_found` or `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+If the provider answers a refresh with a new `refresh_token` that the plugin's token setting takes, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST store the new refresh token even where it answers the caller `401 unauthorized`, `404 connector_not_found` or `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
 
 **Reason:** a provider that rotates refresh tokens has cancelled the old one, so dropping the new one leaves the owner to sign in again.
 
 **Tests:** `compliance/connector-access-token.test.ts › answers 401 to a refresh whose key was replaced while the provider answered, keeping the refresh token it rotated and auditing and holding nothing, and answers the new key from that token`, `› answers 404 connector_not_found to a refresh whose registration was deleted and made again under the same key, keeping the refresh token it rotated and auditing and holding nothing`, `› keeps the refresh token a provider rotated in an answer it refuses for its life, and asks with it after the wait`.
+
+### `connectors/access-token-rotated-refused`
+
+If the provider answers a refresh with a new `refresh_token` that is not text the plugin's token setting takes, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+
+**Reason:** the provider has cancelled the refresh token the server used and the server cannot keep its replacement, so it must not tell the connector the refresh went well. `plugins/sign-in-outcome-unreadable` says the same of the sign-in's own answer.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 unreadable_answer to a refresh whose new refresh token the setting does not take, holding and auditing nothing, and answers one it takes`.
+
+### `connectors/access-token-rotated-refused-nothing`
+
+If the server answers a refresh as `connectors/access-token-rotated-refused` says, then the server MUST NOT hold the access token that answer carried or record a `connector.token_refreshed` audit entry for it.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 unreadable_answer to a refresh whose new refresh token the setting does not take, holding and auditing nothing, and answers one it takes`.
 
 ### `connectors/access-token-changed-answer`
 
