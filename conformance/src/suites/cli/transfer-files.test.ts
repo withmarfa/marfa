@@ -222,6 +222,7 @@ describe("rows import reads a file", () => {
     const reasons = run.report!.refused.map((one) => one.reasons.join(" "));
     expect(reasons[0]).toContain("Amount");
     expect(reasons[0]).toContain("#DIV/0!");
+    expect(reasons[1]).toContain("Amount");
     expect(reasons[1]).toContain("never saved its result");
     expect(await rowsOf(item)).toEqual([
       { code: "X1", name: "Bolts", qty: 12, amount: 30, day: "2026-01-01" },

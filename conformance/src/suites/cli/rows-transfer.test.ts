@@ -201,6 +201,33 @@ describe("rows import into a new table", () => {
     expect(quiet.code).toBe(0);
     expect(quiet.stderr).not.toContain("nothing was saved");
   });
+
+  it("asks nothing of a terminal when the file holds nothing to save", async () => {
+    const table = await wineTable();
+    const args = [
+      "rows",
+      "import",
+      table,
+      "table",
+      write("wines.csv", WINES),
+      "--match-key",
+      "Name",
+    ];
+    // The witness: a file with something to save asks at the same terminal.
+    const changed = await c.cli.runAtTerminal(
+      [
+        ...args.slice(0, 4),
+        write("more.csv", `${WINES}Cava,Spain,7,2020\n`),
+        ...args.slice(5),
+      ],
+      "n",
+    );
+    expect(changed.stdout).toContain("[y/N]");
+    const out = await c.cli.runAtTerminal(args, "n");
+    expect(out.code).toBe(0);
+    expect(out.stdout).not.toContain("[y/N]");
+    expect(await rowsOf(table, "table")).toHaveLength(3);
+  });
 });
 
 describe("rows import into a table that holds rows", () => {
@@ -706,6 +733,65 @@ describe("rows import when Marfa asks it to wait", () => {
     const run = JSON.parse(stdout) as Run;
     expect(run.report!.stopped).toContain("Ctrl-C");
     expect(run.report).toMatchObject({ created: 0, not_attempted: 1 });
+    expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+});
+
+describe("rows import stopped while the preview is read", () => {
+  it("ends a wait while the preview is read at Ctrl-C, and says nothing was saved", async () => {
+    const item = await ledger();
+    let waits = 0;
+    const proxy = await front({
+      reply: async (method, path) => {
+        if (method !== "GET" || !path.includes("/tables/lines/rows")) return;
+        waits += 1;
+        return {
+          status: 429,
+          headers: { "retry-after": "120" },
+          body: { error: { code: "rate_limited", message: "Slow down." } },
+        };
+      },
+    });
+    const child = c.cli
+      .at(proxy)
+      .hold([
+        "rows",
+        "import",
+        item,
+        "lines",
+        write("k.csv", "Code,Name\nK1,One\n"),
+        "--match-key",
+        "Code",
+        "--yes",
+      ]);
+    let stdout = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    await new Promise<void>((resolve, reject) => {
+      const limit = setTimeout(() => {
+        reject(new Error("the import never said it was waiting"));
+      }, 30_000);
+      child.stderr!.on("data", (chunk: Buffer) => {
+        if (chunk.toString().includes("Waiting 120 s")) {
+          clearTimeout(limit);
+          resolve();
+        }
+      });
+    });
+    child.kill("SIGINT");
+    const code = await once(child, "close");
+    expect(code).toBe(130);
+    expect(waits).toBe(1);
+    const run = JSON.parse(stdout) as Run;
+    expect(run.saved).toBe(false);
+    expect(run.report!.stopped).toContain("Ctrl-C");
+    expect(run.report!.stopped).toContain("Nothing was saved");
+    expect(run.report).toMatchObject({
+      created: 0,
+      updated: 0,
+      not_attempted: 1,
+    });
     expect(await rowsOf(item, "lines")).toEqual([]);
   });
 });

@@ -140,6 +140,8 @@ describe("items import under a key and a name", () => {
       refused: 0,
     });
     expect(again.run.report).toMatchObject({ created: 0, updated: 0 });
+    expect(again.run.report!.undo.created_items).toEqual([]);
+    expect(again.run.report!.undo.changed_items).toEqual([]);
     expect(await held(sourceOf(name))).toHaveLength(2);
   });
 
@@ -225,6 +227,7 @@ describe("items import under a key and a name", () => {
     const out = await c.cli.run(options);
     expect(out.code).toBe(2);
     expect(out.stderr).toContain("nothing was saved");
+    expect(out.stderr).toContain("--yes");
     expect(await held(sourceOf(name))).toEqual([]);
   });
 
@@ -541,23 +544,58 @@ describe("items export of what a selection holds", () => {
 
   it("writes archived items with the active ones and leaves out items in the bin", async () => {
     const type = await shelf();
+    const mark = unique("Marked");
     await made(type, "Active", 2001);
     const archived = await made(type, "Archived", 2002);
     const binned = await made(type, "Binned", 2003);
+    await made(type, mark, 2004);
+    const markedArchived = await made(type, mark, 2005);
+    const markedBinned = await made(type, mark, 2006);
     const before = await exported(["--type", type]);
-    expect(titles(before.stdout).sort()).toEqual([
-      "Active",
-      "Archived",
-      "Binned",
-    ]);
+    expect(titles(before.stdout).sort()).toEqual(
+      ["Active", "Archived", "Binned", mark, mark, mark].sort(),
+    );
     for (const [id, state] of [
       [archived, "archived"],
       [binned, "trashed"],
+      [markedArchived, "archived"],
+      [markedBinned, "trashed"],
     ] as const)
       await c.cli.json(["items", "transition", id, "--state", state]);
     const after = await exported(["--type", type]);
     expect(after.code).toBe(0);
-    expect(titles(after.stdout).sort()).toEqual(["Active", "Archived"]);
+    expect(titles(after.stdout).sort()).toEqual(
+      ["Active", "Archived", mark, mark].sort(),
+    );
+    // A filter without a type is held to the same states.
+    const filtered = await exported([
+      "--filter",
+      `properties.title eq "${mark}"`,
+    ]);
+    expect(filtered.code).toBe(0);
+    expect(titles(filtered.stdout)).toEqual([mark, mark]);
+  });
+
+  it("writes the archived items a view lists and leaves out the states its saved query does not list", async () => {
+    const type = await shelf();
+    await made(type, "Active", 2001);
+    const archived = await made(type, "Archived", 2002);
+    await c.cli.json(["items", "transition", archived, "--state", "archived"]);
+    const both = await exported(["--view", await viewOf({ types: [type] })]);
+    expect(both.code).toBe(0);
+    expect(titles(both.stdout)).toEqual(["Archived", "Active"]);
+    const active = await exported([
+      "--view",
+      await viewOf({ types: [type], state: ["active"] }),
+    ]);
+    expect(active.code).toBe(0);
+    expect(titles(active.stdout)).toEqual(["Active"]);
+    const kept = await exported([
+      "--view",
+      await viewOf({ types: [type], state: ["archived"] }),
+    ]);
+    expect(kept.code).toBe(0);
+    expect(titles(kept.stdout)).toEqual(["Archived"]);
   });
 
   it("writes the items a view of one type lists in the view's order, and refuses a view of several types naming them", async () => {
