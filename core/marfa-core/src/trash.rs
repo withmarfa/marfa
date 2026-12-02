@@ -11,6 +11,9 @@ use crate::{Core, CoreError, NEVER_STOPPED, Result, catch_up, store};
 /// The most items one preview or trash names.
 pub const TRASH_MOST: usize = 20;
 
+/// The code a trash is refused with while a write waits for one of its items.
+pub(crate) const WRITES_WAITING: &str = "writes_waiting";
+
 /// A server preview whose digest binds the trash to the previewed state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrashPreview {
@@ -95,24 +98,28 @@ impl Core {
         } else {
             every.clone()
         };
-        let (waiting, _held) = {
+        let (waiting, _held): (Vec<(QueuedWrite, String)>, _) = {
             let conn = self.conn()?;
             store::refuse_unless_usable(&conn)?;
             let held = self.hold_removing(&conn, held, store::Removing::Trash)?;
-            let mut waiting: Vec<QueuedWrite> = Vec::new();
+            let mut waiting: Vec<(QueuedWrite, String)> = Vec::new();
             if truncated {
-                waiting.extend(
-                    store::queued_writes(&conn)?
-                        .into_iter()
-                        .filter(|write| write.item_id.is_some() && waits(write)),
-                );
-            } else {
-                for id in &every {
-                    waiting.extend(store::waiting_writes_for_item(&conn, id)?);
-                    waiting.extend(store::waiting_writes_reaching_item(&conn, id)?);
+                for write in store::queued_writes(&conn)? {
+                    if let Some(item) = write.item_id.clone().filter(|_| waits(&write)) {
+                        waiting.push((write, item));
+                    }
                 }
+            } else {
                 let mut counted = HashSet::new();
-                waiting.retain(|write| counted.insert(write.id.clone()));
+                for id in &every {
+                    let mut reaching = store::waiting_writes_for_item(&conn, id)?;
+                    reaching.extend(store::waiting_writes_reaching_item(&conn, id)?);
+                    for write in reaching {
+                        if counted.insert(write.id.clone()) {
+                            waiting.push((write, id.clone()));
+                        }
+                    }
+                }
             }
             (waiting, held)
         };
@@ -122,11 +129,21 @@ impl Core {
             } else {
                 "they would go to rows that are in the bin"
             };
-            return Err(CoreError::Invalid(format!(
-                "{} write(s) still waiting to be sent for these items would be left behind ({why}); clear each before trashing, by the command named for it: {}",
-                waiting.len(),
-                self.exits_of(&waiting)?
-            )));
+            let writes: Vec<QueuedWrite> = waiting.iter().map(|(write, _)| write.clone()).collect();
+            let listed: Vec<serde_json::Value> = waiting
+                .iter()
+                .map(|(write, item)| serde_json::json!({ "id": write.id, "item": item }))
+                .collect();
+            return Err(CoreError::Validation {
+                server: None,
+                code: WRITES_WAITING.into(),
+                message: format!(
+                    "{} write(s) still waiting to be sent for these items would be left behind ({why}); clear each before trashing, by the command named for it: {}",
+                    writes.len(),
+                    self.exits_of(&writes)?
+                ),
+                details: Some(Box::new(serde_json::json!({ "writes": listed }))),
+            });
         }
         let http = &catch_up::refuse_another_instance(self, self.http()?)?;
         let key = uuid::Uuid::now_v7().to_string();

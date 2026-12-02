@@ -120,8 +120,11 @@ guarded! {
         }
 
         /// Never queued: the digest binds the request to the previewed state.
-        /// A write to an item it holds throws `Validation` with the code
-        /// `item_being_removed` until it returns.
+        /// A write still waiting for an item it names or lists in `takes`
+        /// throws `Validation` with the code `writes_waiting`, sending nothing,
+        /// and its `details` hold `writes`, each with the waiting write's `id`
+        /// and the `item` it waits for. A write to an item it holds throws
+        /// `Validation` with the code `item_being_removed` until it returns.
         pub fn trash_items(&self, preview: TrashPreview) -> Result<TrashReport, MarfaError> {
             Ok(self.inner.trash_items(&preview.into())?.into())
         }
@@ -221,5 +224,60 @@ mod tests {
         let report = core.trash_items(preview).unwrap();
         assert!(!report.settled);
         assert!(report.behind.is_some());
+    }
+
+    #[test]
+    fn a_trash_refused_over_waiting_writes_throws_validation_listing_each_with_its_item() {
+        use crate::{Draft, JsonObject, JsonValue};
+        let (_dir, core) = open(answering("200 OK", r#"{"ok":true}"#));
+        let item = "01900000-0000-7000-8000-0000000000a1".to_string();
+        let created = core
+            .create_item(Draft {
+                state: None,
+                capture_latitude: None,
+                capture_longitude: None,
+                edges: Default::default(),
+                r#type: "core.note".into(),
+                id: Some(item.clone()),
+                properties: JsonObject::default(),
+                tags: Vec::new(),
+                tier: None,
+                source: None,
+                source_id: None,
+                occurred_at: None,
+                base_version: None,
+            })
+            .unwrap();
+        let named = |id: &str| super::TrashPreview {
+            items: vec![super::TrashPreviewItem {
+                id: id.into(),
+                r#type: "core.note".into(),
+                version: 1,
+                takes: Vec::new(),
+                count: 1,
+                truncated: false,
+            }],
+            count: 1,
+            digest: "d".repeat(64),
+        };
+        match core.trash_items(named(&item)) {
+            Err(MarfaError::Validation {
+                code,
+                details: Some(details),
+                server: None,
+                ..
+            }) => {
+                assert_eq!(code, "writes_waiting");
+                assert_eq!(
+                    details,
+                    JsonValue::from(serde_json::json!({
+                        "writes": [{ "id": created.id, "item": item }]
+                    }))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // The witness: an item no write waits for is trashed.
+        assert!(core.trash_items(named("other")).is_ok());
     }
 }

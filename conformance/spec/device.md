@@ -7372,15 +7372,15 @@ If a purge is sent and no answer comes, then a device MUST keep the item and ref
 
 ### `device/trash-waiting-write`
 
-If a write to an item that a several-item trash names, or lists as taken with it, a move of an edge to start from the item included, has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing and leaving the queue as it was.
+If a write to an item that a several-item trash names, or lists as taken with it, a move of an edge to start from the item included, has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing and leaving the queue as it was.
 
-**Reason:** the write would reach rows that are in the bin, and a write that carried a person's content would be lost. The refusal names the commands that take each waiting write out of its wait, as a purge's does.
+**Reason:** the write would reach rows that are in the bin, and a write that carried a person's content would be lost. The refusal names the commands that take each waiting write out of its wait, as a purge's does, and lists the writes as `device/trash-waiting-writes-listed` says.
 
 **Tests:** `device/trash-several.test.ts › refuses a trash over %s, sending nothing and keeping the queue`.
 
 ### `device/trash-waiting-create`
 
-If a create that names the `source_id` of an item a several-item trash names or lists as taken, under that item's `source` or naming no `source`, has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing and leaving the queue as it was.
+If a create that names the `source_id` of an item a several-item trash names or lists as taken, under that item's `source` or naming no `source`, has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing and leaving the queue as it was.
 
 **Reason:** the server applies a create that names a held item's natural key to that item (`queue-and-verdicts/landed-accepted-moves`), so the create is a write to a row the trash would put in the bin. A create naming no `source` takes its key's, which the copy cannot rule out.
 
@@ -7388,11 +7388,19 @@ If a create that names the `source_id` of an item a several-item trash names or 
 
 ### `device/trash-waiting-write-cut`
 
-If the preview's `takes` for any item was cut at its limit and a write to any item has no answer yet or is blocked or dead, then a device MUST refuse the trash `invalid`, sending nothing.
+If the preview's `takes` for any item was cut at its limit and a write to any item has no answer yet or is blocked or dead, then a device MUST refuse the trash `validation` with the code `writes_waiting`, sending nothing.
 
 **Reason:** the items a cut `takes` leaves out cannot be checked, so no waiting write can be ruled out.
 
 **Tests:** `device/trash-several.test.ts › refuses a trash whose preview cut what it takes over another item's %s write`.
+
+### `device/trash-waiting-writes-listed`
+
+When a device refuses a several-item trash with the code `writes_waiting`, a device MUST list in the refusal's details each waiting write's `id` and the `item` it waits for.
+
+**Reason:** an app that cannot trash because work is waiting shows the person which work, and clears it, without parsing the message. A create that names a listed item's natural key waits for that listed item, not for the new item it would make.
+
+**Tests:** `device/trash-several.test.ts › lists a waiting edit and a waiting create under a listed item's natural key, each with its item`, `› refuses a trash over %s, sending nothing and keeping the queue`.
 
 ### `device/trash-preview-bounds`
 

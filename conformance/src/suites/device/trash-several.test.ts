@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BindingDevice,
@@ -13,7 +14,7 @@ import {
   wireItem,
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
-import type { Outcome } from "../../device/protocol.js";
+import type { Outcome, Refusal } from "../../device/protocol.js";
 import {
   BUILT_FOR,
   type Answer,
@@ -237,6 +238,16 @@ async function refused<T>(answer: PromiseLike<Outcome<T>>) {
   expect(outcome.ok, "the call was taken").toBe(false);
   if (outcome.ok) throw new Error("the call was taken");
   return outcome.refusal;
+}
+
+/** What a refused trash lists as waiting, read from the details the binding's
+ *  error carries in `local`: each write's id and the item it waits for. */
+function waitingIn(why: Refusal): Array<{ id: string; item: string }> {
+  const { local } = JSON.parse(why.raw) as {
+    local?: { code?: string; details?: { writes?: unknown } };
+  };
+  expect(local?.code, why.raw).toBe("writes_waiting");
+  return (local?.details?.writes ?? []) as Array<{ id: string; item: string }>;
 }
 
 /** Each queued write as the queue holds it, to compare before and after. */
@@ -483,9 +494,21 @@ async function settleAs(
       ? refusal(401, "unauthorized", "Refused")
       : refusal(409, "idempotency_key_in_flight", "In flight"),
   );
-  // A key reported in flight counts at every drain, and the fifth is the end.
-  for (let pass = 0; pass < (state === "blocked" ? 1 : 5); pass += 1)
+  if (state === "blocked") {
     await value(device.drain());
+    return;
+  }
+  // A key reported in flight counts only once the server's claim on it has
+  // lapsed. The first drain starts the count; the claim is then put a minute
+  // back, so each of the five drains after it counts, and the fifth is the end.
+  await value(device.drain());
+  const store = new DatabaseSync(device.store);
+  try {
+    store.exec("UPDATE queue SET in_flight_since = in_flight_since - 61000");
+  } finally {
+    store.close();
+  }
+  for (let pass = 0; pass < 5; pass += 1) await value(device.drain());
 }
 
 const verdicts = async (device: BindingDevice) =>
@@ -522,28 +545,31 @@ describe("a trash while writes wait", () => {
       await settleAs(started, state, "PATCH", `/items/${NAMED}`);
     };
 
-  const HELD_UP: Array<[string, string | undefined, Arrange]> = [
+  const HELD_UP: Array<[string, string | undefined, Arrange, string]> = [
     [
       "an unanswered write to a named item",
       undefined,
       async ({ device }) => void (await value(edit(device, NAMED))),
+      NAMED,
     ],
     [
       "an unanswered write to a taken item",
       undefined,
       async ({ device }) => void (await value(device.addTag(TAKEN, "t"))),
+      TAKEN,
     ],
     [
       "an edge move to start from a named item",
       undefined,
       async ({ device }) => void (await value(moveToStartFrom(device, NAMED))),
+      NAMED,
     ],
-    ["a blocked write", "blocked", editLeft("blocked")],
-    ["a dead write", "dead", editLeft("dead")],
+    ["a blocked write", "blocked", editLeft("blocked"), NAMED],
+    ["a dead write", "dead", editLeft("dead"), NAMED],
   ];
   it.each(HELD_UP)(
     "refuses a trash over %s, sending nothing and keeping the queue",
-    async (_what, verdict, arrange) => {
+    async (_what, verdict, arrange, item) => {
       const held = await copy("trash-waiting");
       const { server, device, script } = held;
       const preview = await value(device.previewTrash([NAMED]));
@@ -557,8 +583,8 @@ describe("a trash while writes wait", () => {
       expect(before.map((write) => write.verdict?.verdict)).toEqual([verdict]);
 
       const why = await refused(device.trashItems(preview));
-      expect(why.code, why.raw).toBe("invalid");
-      expect(why.raw).toContain(before[0]!.id);
+      expect(why.code, why.raw).toBe("validation");
+      expect(waitingIn(why)).toEqual([{ id: before[0]!.id, item }]);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -586,8 +612,8 @@ describe("a trash while writes wait", () => {
       const create = await waitingCreate(started, id, source, state);
       const before = await queued(device);
       const why = await refused(device.trashItems(preview));
-      expect(why.code, why.raw).toBe("invalid");
-      expect(why.raw).toContain(create.id);
+      expect(why.code, why.raw).toBe("validation");
+      expect(waitingIn(why)).toEqual([{ id: create.id, item: id }]);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
@@ -611,12 +637,36 @@ describe("a trash while writes wait", () => {
       const why = await refused(
         device.trashItems(previewOf([NAMED], [TAKEN], true)),
       );
-      expect(why.code, why.raw).toBe("invalid");
-      expect(why.raw).toContain(write.id);
+      expect(why.code, why.raw).toBe("validation");
+      expect(waitingIn(why)).toEqual([{ id: write.id, item: OTHER }]);
       expect(sent(server, "/items/trash")).toBe(1);
       expect(await queued(device)).toEqual(before);
     },
   );
+
+  it("lists a waiting edit and a waiting create under a listed item's natural key, each with its item", async () => {
+    const started = await copy("trash-waiting-both");
+    const { server, device, script } = started;
+    const preview = await value(device.previewTrash([NAMED]));
+    script.trash = PLAN_CHANGED;
+    await refused(device.trashItems(preview));
+    expect(sent(server, "/items/trash")).toBe(1);
+
+    const create = await waitingCreate(started, NAMED, SOURCE, "unanswered");
+    const changed = await value(edit(device, TAKEN));
+    const why = await refused(device.trashItems(preview));
+    expect(why.code, why.raw).toBe("validation");
+    expect(
+      [...waitingIn(why)].sort((a, b) => a.item.localeCompare(b.item)),
+      "the refusal left out a waiting write or named the wrong item",
+    ).toEqual(
+      [
+        { id: create.id, item: NAMED },
+        { id: changed.id, item: TAKEN },
+      ].sort((a, b) => a.item.localeCompare(b.item)),
+    );
+    expect(sent(server, "/items/trash")).toBe(1);
+  });
 });
 
 describe("a purge while a create under the item's natural key waits", () => {
