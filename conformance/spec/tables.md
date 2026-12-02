@@ -1588,7 +1588,7 @@ A table keeps a change log: each batch that changed at least one of its rows, wi
 
 When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and every row the batch changed stands as the batch left it or as it was before the batch, a number being the same when it reads as the same value, the server MUST leave each of those rows as it was before the batch.
 
-**Reason:** a person takes back a write whole, one batch at a time, from the newest. A later write of `1.0` over a `1` left the row as it was.
+**Reason:** a person takes back a write whole, one batch at a time, from the newest. A later write that sets `1.0` where the batch replaced a `1` left the row as it was.
 
 **Tests:** `compliance/table-rows-undo.test.ts › undoes a batch, putting back rows it replaced, patched and deleted and removing rows it created`, `› undoes a batch where a later batch left a row as it was before the batch`, `› undoes a run of batches newest first, and redoes them oldest first`, `› undoes an earlier batch once a later batch that left its rows as it found them is undone`, `› undoes a batch where a later batch left a row as it was before the batch, the number written another way`.
 
