@@ -134,7 +134,8 @@ describe("an object store that keeps an object archived", () => {
       for (const name of onlyFirst) expect(kept).toContain(partKey(name));
 
       restored(manifestKey);
-      proxy.storageClass(partKey(partName(items)), "STANDARD");
+      proxy.storageClass(partKey(partName(items)), "GLACIER");
+      proxy.restoreFromArchive(partKey(partName(items)));
       await server.advanceClock(DAY_MS);
       const created = await working.createItem({
         type: "core.note",
@@ -206,7 +207,7 @@ describe("an object store that keeps an object archived", () => {
       });
       expect(refused.error?.error.message).toContain("archived");
 
-      restored(object);
+      proxy.restoreFromArchive(object);
       const again = await runJob<{ verified: number }>(
         operator,
         "blob-integrity",

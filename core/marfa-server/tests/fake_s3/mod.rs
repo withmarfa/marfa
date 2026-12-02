@@ -58,6 +58,8 @@ pub struct Object {
     class: Option<String>,
     /// The Intelligent-Tiering archive tier a `HEAD` of it answers.
     tier: Option<String>,
+    /// Restored from an archive: it keeps its class, and a `HEAD` answers `x-amz-restore`.
+    restored: bool,
 }
 
 #[derive(Default)]
@@ -103,6 +105,7 @@ impl Held {
             etag: format!("\"w{}\"", self.writes),
             class: Some("STANDARD".to_string()),
             tier: None,
+            restored: false,
         }
     }
 }
@@ -517,6 +520,7 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                 etag,
                 class,
                 tier,
+                restored,
             } = object;
             let size = object.len();
             let mut builder = Response::builder()
@@ -529,6 +533,12 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
             }
             if let Some(tier) = tier {
                 builder = builder.header("x-amz-archive-status", tier);
+            }
+            if restored {
+                builder = builder.header(
+                    "x-amz-restore",
+                    "ongoing-request=\"false\", expiry-date=\"Fri, 21 Dec 2040 00:00:00 GMT\"",
+                );
             }
             // A store names a class on a `HEAD` unless it is the default one.
             if let Some(class) = class.filter(|class| class != "STANDARD") {
@@ -752,6 +762,14 @@ impl FakeS3 {
     pub fn set_class(&self, key: &str, class: Option<&str>) {
         let held = &mut *self.held.lock().unwrap();
         held.objects.get_mut(key).unwrap().class = class.map(str::to_string);
+    }
+
+    /// Restores the object at `key` from an archive as a store does: it keeps its class and says
+    /// so in `x-amz-restore`, and reads answer again.
+    pub fn restore_from_archive(&self, key: &str) {
+        let held = &mut *self.held.lock().unwrap();
+        held.objects.get_mut(key).unwrap().restored = true;
+        held.failing_gets.retain(|(at, ..)| at != key);
     }
 
     /// Moves the object at `key` to the Intelligent-Tiering archive tier `tier`, or back.

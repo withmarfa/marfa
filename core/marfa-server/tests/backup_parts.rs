@@ -2655,6 +2655,7 @@ async fn a_file_copy_the_object_store_archived_is_reported_not_struck_and_a_rest
     );
     let message = refused.body["error"]["message"].as_str().unwrap();
     assert!(message.contains("archived"), "{message}");
+    assert!(!message.contains("neither"), "{message}");
 
     // Moved back to a class that reads at once, the copy counts intact again.
     restored_from_archive(store, &object);
@@ -2683,4 +2684,135 @@ async fn an_archived_store_marker_is_said_to_be_archived() {
     let said = health["store_error"].as_str().unwrap();
     assert!(said.contains("archived"), "{said}");
     assert!(said.contains(".marfa-store"), "{said}");
+}
+
+async fn two_backups(origin: &Instance, place: &Place) -> (String, String, Vec<String>) {
+    let id = origin.id();
+    origin.app.clock.pause(true);
+    let mut manifests = Vec::new();
+    for title in ["first", "second"] {
+        origin.item("core.note", json!({ "title": title })).await;
+        let answer = origin.back_up().await;
+        let name = answer["backup"]["name"].as_str().unwrap().to_string();
+        manifests.push((name.clone(), named(&place.manifest(&id, &name))));
+        origin.app.clock.advance(DAY_MS).unwrap();
+    }
+    let second = &manifests[1].1;
+    let items = second
+        .iter()
+        .find(|(entry, ..)| entry == "items.ndjson.gz")
+        .map(|(_, sha256, _)| sha256.clone())
+        .unwrap();
+    let first_only = manifests[0]
+        .1
+        .iter()
+        .map(|(_, sha256, _)| sha256.clone())
+        .filter(|sha256| !second.iter().any(|(_, held, _)| held == sha256))
+        .collect();
+    (manifests[0].0.clone(), items, first_only)
+}
+
+#[tokio::test]
+async fn a_part_and_a_file_restored_from_an_archive_are_read_again_where_their_class_stays() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    let (_, items, _) = two_backups(&origin, &place).await;
+    let key = Place::key("backup-parts", &id, &part_name(&items));
+    archive(store, &key);
+    origin.item("core.note", json!({ "title": "third" })).await;
+    origin.back_up().await;
+    assert_eq!(origin.backups_health().await["damaged_parts"], 1);
+
+    store.restore_from_archive(&key);
+    origin.app.clock.advance(DAY_MS).unwrap();
+    origin.item("core.note", json!({ "title": "fourth" })).await;
+    origin.back_up().await;
+    let health = origin.backups_health().await;
+    assert_eq!(health["damaged_parts"], 0, "{health}");
+    assert_eq!(health["status"], "ok", "{health}");
+
+    let hash = origin
+        .file(b"a file the store restored from an archive")
+        .await;
+    let run = origin
+        .local(Method::POST, "/housekeeping/blob-replicate/run", None)
+        .await;
+    assert_eq!(run.body["result"]["remaining"], 0, "{}", run.body);
+    let object = blob_object(store, &hash);
+    archive(store, &object);
+    let result = integrity(&origin).await;
+    assert_eq!(
+        origin.backups_health().await["archived_files"],
+        1,
+        "{result}"
+    );
+    store.restore_from_archive(&object);
+    let result = integrity(&origin).await;
+    assert_eq!(result["verified"], 2, "{result}");
+    let health = origin.backups_health().await;
+    assert_eq!(health["archived_files"], 0, "{health}");
+    assert_eq!(health["status"], "ok", "{health}");
+}
+
+#[tokio::test]
+async fn a_manifest_the_store_refuses_does_not_stop_the_check_of_parts_or_name_a_backup_archived() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    let (first, items, first_only) = two_backups(&origin, &place).await;
+    archive(store, &Place::key("backup-parts", &id, &part_name(&items)));
+    store.fail_gets(
+        &Place::key("backups", &id, &first),
+        StatusCode::FORBIDDEN,
+        "AccessDenied",
+    );
+    origin.item("core.note", json!({ "title": "third" })).await;
+    origin.back_up().await;
+
+    let health = origin.backups_health().await;
+    assert_eq!(health["damaged_parts"], 1, "{health}");
+    assert_eq!(health["archived_backups"], json!([]), "{health}");
+    for sha256 in first_only {
+        assert!(
+            place
+                .read("backup-parts", &id, &part_name(&sha256))
+                .is_some()
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_archived_manifest_only_the_listing_shows_is_named_archived() {
+    let place = Place::bucket().await;
+    let Place::Bucket(store) = &place else {
+        unreachable!()
+    };
+    let origin = Instance::start(&place).await;
+    let id = origin.id();
+    origin.item("core.note", json!({ "title": "kept" })).await;
+    let first = origin.back_up().await;
+    let name = first["backup"]["name"].as_str().unwrap().to_string();
+    let found = place.manifest(&id, &name);
+    place.write("backups", &id, FOUND, &serde_json::to_vec(&found).unwrap());
+    archive(store, &Place::key("backups", &id, FOUND));
+
+    origin.app.clock.pause(true);
+    origin.app.clock.advance(1000).unwrap();
+    origin.item("core.note", json!({ "title": "next" })).await;
+    origin.back_up().await;
+    assert_eq!(
+        origin
+            .count("SELECT count(*) FROM backups WHERE name = '20200101T000000.000Z.json'")
+            .await,
+        0
+    );
+    let health = origin.backups_health().await;
+    assert_eq!(health["archived_backups"], json!([FOUND]), "{health}");
 }

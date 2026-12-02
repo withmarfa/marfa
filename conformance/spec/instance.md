@@ -1152,9 +1152,9 @@ Where `object_store_bucket` is set, if the object store answers the read the ser
 
 ### `instance/backup-part-in-archive`
 
-Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, then the server MUST store that part there again.
+Where `object_store_bucket` is set, if a backup the server takes names a part under `<object_store_prefix>/backup-parts/<instance id>/` that the object store keeps archived, listing it in the storage class `GLACIER` or `DEEP_ARCHIVE`, or listing it in `INTELLIGENT_TIERING` and answering a `HEAD` of it with `x-amz-archive-status`, and not answering that `HEAD` with `x-amz-restore` of `ongoing-request="false"`, then the server MUST store that part there again.
 
-**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A temporarily restored object keeps its class and counts as archived, since the restored copy goes again.
+**Reason:** no read of an archived object answers until the owner restores it, so a restore of a backup that names one is refused, and moving an object to another class keeps its ETag. A listing cannot show a restore, so a `HEAD` decides: an object restored from an archive keeps its class, reads again and says so in `x-amz-restore`, and counts as held while it does.
 
 **Tests:** `compliance/backup-part-reads.test.ts › stores again the part listed as DEEP_ARCHIVE that it names, reads neither it nor the one listed as GLACIER, and counts that one damaged in health and attention`, `› takes a part in Intelligent-Tiering as held until its HEAD answers an archive tier, and a part in a class that reads at once or in one it does not know as held`.
 
@@ -1376,15 +1376,15 @@ Where `object_store_bucket` or `backup_path` is set, when a request authorized b
 
 ### `instance/backup-prune-archived-checks-parts`
 
-Where `object_store_bucket` is set, when a backup's clean-up of parts reads a manifest under `<object_store_prefix>/backups/<instance id>/` that the object store answers with the error code `InvalidObjectState`, the server MUST check each part that the manifests it reads name.
+Where `object_store_bucket` is set, when a backup's clean-up of parts reads a manifest under `<object_store_prefix>/backups/<instance id>/` that the object store answers with the error code `InvalidObjectState` or with any other refusal of that one object, or that is not a manifest, the server MUST check each part that the manifests it reads name.
 
-**Reason:** an archived manifest cannot be read until the owner restores it, and the parts the other backups name are no less at risk. Checking them finds a damaged part before a restore does (`instance/backup-health-parts-damaged`).
+**Reason:** a manifest that cannot be read, as an archived one cannot until the owner restores it, says nothing about the parts the other backups name, which are no less at risk. A store that does not answer at all ends the clean-up. Checking them finds a damaged part before a restore does (`instance/backup-health-parts-damaged`).
 
 **Tests:** `compliance/backup-archived.test.ts › checks the parts the readable backups name while a manifest is archived, deletes no part, and names the archived backup in health and attention until it reads again`.
 
 ### `instance/backup-prune-archived-keeps-parts`
 
-Where `object_store_bucket` is set, while the object store answers the read of a manifest under `<object_store_prefix>/backups/<instance id>/` with the error code `InvalidObjectState`, the server MUST NOT delete any part under `<object_store_prefix>/backup-parts/<instance id>/`.
+Where `object_store_bucket` is set, while the object store answers the read of a manifest under `<object_store_prefix>/backups/<instance id>/` with the error code `InvalidObjectState` or with any other refusal of that one object, or the manifest is not one, the server MUST NOT delete any part under `<object_store_prefix>/backup-parts/<instance id>/`.
 
 **Reason:** the manifest may name a part no readable manifest names.
 

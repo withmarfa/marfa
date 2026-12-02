@@ -121,21 +121,21 @@ pub(super) fn record_failure(
 /// Records which of the store's backups were found archived by the last look: those named in
 /// `archived`, and no other.
 pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[String]) -> Result<()> {
-    let named = serde_json::to_string(archived)
-        .map_err(|_| Refusal::internal("the archived backups did not print"))?;
-    tx.prepare_cached(
-        "UPDATE backups SET archived = name IN (SELECT value FROM json_each(?2)) \
-         WHERE store_id = ?1",
-    )?
-    .execute(params![store, named])?;
+    tx.prepare_cached("DELETE FROM archived_manifests WHERE store_id = ?1")?
+        .execute([store])?;
+    let mut insert = tx.prepare_cached(
+        "INSERT OR IGNORE INTO archived_manifests (store_id, name) VALUES (?1, ?2)",
+    )?;
+    for name in archived {
+        insert.execute(params![store, name])?;
+    }
     Ok(())
 }
 
 /// The names of the store's backups last found archived.
 pub(super) fn archived_backups(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT name FROM backups WHERE store_id = ?1 AND archived = 1 ORDER BY name",
-    )?;
+    let mut statement =
+        tx.prepare_cached("SELECT name FROM archived_manifests WHERE store_id = ?1 ORDER BY name")?;
     let names = statement
         .query_map([store], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;

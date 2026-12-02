@@ -89,6 +89,7 @@ pub struct InArchiveTier;
 
 const ARCHIVE_STATUS: &str = "x-amz-archive-status";
 const STORAGE_CLASS: &str = "x-amz-storage-class";
+const RESTORE: &str = "x-amz-restore";
 
 /// The connections of `C`, whose answers carry what the store says of an object's class.
 #[derive(Debug)]
@@ -104,14 +105,20 @@ impl<C: HttpConnector> HttpConnector for Classed<C> {
 struct Reading(HttpClient);
 
 /// Whether a `HEAD` answer names an archive tier, or an archived storage class, which a store
-/// names on a `HEAD` unless it is the default class.
+/// names on a `HEAD` unless it is the default class. An object restored from an archive keeps its
+/// class and says `ongoing-request="false"` in `x-amz-restore`, and reads again.
 fn gives_no_bytes(answer: &HttpResponse) -> bool {
     let headers = answer.headers();
-    headers.contains_key(ARCHIVE_STATUS)
-        || headers
-            .get(STORAGE_CLASS)
-            .and_then(|class| class.to_str().ok())
-            .is_some_and(|class| Class::named(class) == Class::Archived)
+    let restored = headers
+        .get(RESTORE)
+        .and_then(|restore| restore.to_str().ok())
+        .is_some_and(|restore| restore.contains("ongoing-request=\"false\""));
+    !restored
+        && (headers.contains_key(ARCHIVE_STATUS)
+            || headers
+                .get(STORAGE_CLASS)
+                .and_then(|class| class.to_str().ok())
+                .is_some_and(|class| Class::named(class) == Class::Archived))
 }
 
 #[async_trait]

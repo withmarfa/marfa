@@ -178,6 +178,24 @@ pub fn names_one_object(error: &io::Error) -> bool {
         .is_some_and(|(code, _)| OBJECT_CODES.contains(&code))
 }
 
+/// Whether the store answered a read with a refusal of that request, not of the store: a client
+/// error other than a timeout or a throttle. It answered, so other objects can still be read.
+pub fn refused_one_object(error: &io::Error) -> bool {
+    const SAID: &str = "non-2xx status code: ";
+    let Some(said) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<object_store::Error>())
+        .and_then(std::error::Error::source)
+        .map(ToString::to_string)
+    else {
+        return false;
+    };
+    said.split_once(SAID)
+        .and_then(|(_, rest)| rest.get(..3))
+        .and_then(|status| status.parse::<u16>().ok())
+        .is_some_and(|status| (400..500).contains(&status) && ![408, 429].contains(&status))
+}
+
 type Checked<'a> = Option<(&'a mut super::store::Hasher, &'a Hash, u64)>;
 
 fn seen(checked: &mut Checked<'_>, chunk: &Bytes) {
@@ -930,6 +948,21 @@ mod tests {
         assert!(!names_one_object(&io::Error::other(
             "<Code>InvalidObjectState</Code>"
         )));
+    }
+
+    #[test]
+    fn refused_one_object_takes_a_client_error_that_is_not_a_timeout_or_a_throttle() {
+        let said = |status: &str| {
+            answered(&format!(
+                "Server returned non-2xx status code: {status}: <Error><Code>AccessDenied</Code></Error>"
+            ))
+        };
+        assert!(refused_one_object(&said("403 Forbidden")));
+        assert!(refused_one_object(&said("400 Bad Request")));
+        assert!(!refused_one_object(&said("429 Too Many Requests")));
+        assert!(!refused_one_object(&said("408 Request Timeout")));
+        assert!(!refused_one_object(&said("503 Service Unavailable")));
+        assert!(!refused_one_object(&io::Error::other("connection reset")));
     }
 
     fn settings(endpoint: &str, path_style: bool) -> ObjectStoreSettings {

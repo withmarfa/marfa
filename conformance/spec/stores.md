@@ -776,7 +776,7 @@ When a run of `blob-integrity` cannot reach a store, such as a disk store whose 
 
 ### `stores/integrity-archived-kept`
 
-When a run of `blob-integrity` checks an object-store copy whose object the store keeps archived, answering a `HEAD` of it with its size and `x-amz-storage-class` `GLACIER` or `DEEP_ARCHIVE`, or with `x-amz-archive-status`, the server MUST leave the copy and its object as they were, and strike no copy and queue no deletion for it.
+When a run of `blob-integrity` checks an object-store copy whose object the store keeps archived, answering a `HEAD` of it with its size and `x-amz-storage-class` `GLACIER` or `DEEP_ARCHIVE`, or with `x-amz-archive-status`, and not with `x-amz-restore` of `ongoing-request="false"`, the server MUST leave the copy and its object as they were, and strike no copy and queue no deletion for it.
 
 **Reason:** no read of an archived object answers until the owner restores it, so its bytes are neither proved nor lost. A `HEAD` of it answers with its size, which would otherwise count it intact.
 
@@ -784,9 +784,9 @@ When a run of `blob-integrity` checks an object-store copy whose object the stor
 
 ### `stores/integrity-archived-intact-again`
 
-When a run of `blob-integrity` checks an object-store copy it found archived, and the store now answers a `HEAD` of its object without naming an archived class or tier, the server MUST count the copy in the run's `verified`.
+When a run of `blob-integrity` checks an object-store copy it found archived, and the store now answers a `HEAD` of its object without naming an archived class or tier, or with `x-amz-restore` of `ongoing-request="false"`, the server MUST count the copy in the run's `verified`.
 
-**Reason:** an object the owner restored, or moved to a class that reads at once, holds its bytes again.
+**Reason:** an object the owner restored keeps its archived class while the restored copy lasts, and one moved to a class that reads at once holds its bytes again.
 
 **Tests:** `compliance/backup-archived.test.ts › reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once`.
 

@@ -177,29 +177,45 @@ pub(crate) fn files_missing(
     archived: Vec<String>,
     kept: Option<&Kept>,
 ) -> Refusal {
-    let shown = first_ten(&lacking);
-    let count = counted(lacking.len(), "file", "files");
-    let mut message = match kept {
-        Some(Kept::Bucket { .. }) => format!(
-            "Nothing was restored: the backup names {count} that neither this instance nor the \
-             object store holds whole: {shown}. Restore an earlier backup, or restore this one \
-             with `marfa backups restore --allow-missing-files` to leave them out."
-        ),
-        _ => format!(
-            "Nothing was restored: the backup names {count} that neither this instance nor the \
-             backup folder holds whole: {shown}. Put them back in the backup folder, or restore \
-             the backup with `marfa backups restore --allow-missing-files` to leave them out."
-        ),
+    let absent: Vec<String> = lacking
+        .iter()
+        .filter(|hash| !archived.contains(hash))
+        .cloned()
+        .collect();
+    let (held_by, remedy) = match kept {
+        Some(Kept::Bucket { .. }) => ("the object store", "Restore an earlier backup"),
+        _ => ("the backup folder", "Put them back in the backup folder"),
     };
-    if !archived.is_empty() {
-        message.push_str(&format!(
-            " {} archived by the object store, and must be restored there before a restore can \
-             read {}: {}.",
-            counted(archived.len(), "file is", "files are"),
-            if archived.len() == 1 { "it" } else { "them" },
+    let leave_out = "restore the backup with `marfa backups restore --allow-missing-files` to leave \
+                     them out";
+    let restore_there = format!(
+        "{} archived by the object store, and must be restored there before a restore can read {}: \
+         {}.",
+        counted(archived.len(), "file is", "files are"),
+        if archived.len() == 1 { "it" } else { "them" },
+        first_ten(&archived),
+    );
+    let message = if absent.is_empty() {
+        let count = counted(archived.len(), "file", "files");
+        format!(
+            "Nothing was restored: the backup names {count} that {held_by} keeps archived: {}. \
+             Restore {} there first and try again, or {leave_out}.",
             first_ten(&archived),
-        ));
-    }
+            if archived.len() == 1 { "it" } else { "them" },
+        )
+    } else {
+        let count = counted(absent.len(), "file", "files");
+        let mut message = format!(
+            "Nothing was restored: the backup names {count} that neither this instance nor \
+             {held_by} holds whole: {}. {remedy}, or {leave_out}.",
+            first_ten(&absent),
+        );
+        if !archived.is_empty() {
+            message.push(' ');
+            message.push_str(&restore_there);
+        }
+        message
+    };
     let refusal =
         Refusal::new(Code::BackupFilesMissing, message).with_detail("missing_blobs", lacking);
     if archived.is_empty() {

@@ -165,9 +165,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 23,
         sql: include_str!("migrations/0023_archived_copies.sql"),
-        done: Some(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backups') WHERE name = 'archived')",
-        ),
+        done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'archived_manifests')"),
     },
 ];
 

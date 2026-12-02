@@ -37,7 +37,7 @@ use super::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
-use super::blobs::s3::names_one_object;
+use super::blobs::s3::{names_one_object, refused_one_object};
 use destination::{Destination, blocking};
 pub use found::survey_folder;
 pub use health::{BackupHealth, StoreFault};
@@ -844,7 +844,7 @@ async fn reusable(
 
 /// A manifest that failed to write can still land, so its absence blocks pruning, and so does any
 /// manifest that is not read, as an archived one is not: no part goes while one may name it. The
-/// parts the readable manifests name are checked all the same.
+/// parts the readable manifests name are checked all the same, unless the store does not answer.
 async fn prune(
     app: &Arc<App>,
     destination: &Destination,
@@ -895,6 +895,7 @@ async fn prune(
         .map(|part| (part.sha256.clone(), part.clone()))
         .collect();
     let mut archived = Vec::new();
+    let mut unread = false;
     for name in names {
         match destination
             .manifest(&own, &name, app.blob_read_idle())
@@ -907,17 +908,22 @@ async fn prune(
                 app.backups.unsettled().remove(&name);
             }
             Ok(None) if unsettled.contains(&name) => {
-                tracing::warn!(backup = %name, "A backup whose manifest failed to write may still land, so no part was deleted");
-                return 0;
+                tracing::warn!(backup = %name, "A backup whose manifest failed to write may still land, so no part is deleted");
+                unread = true;
             }
             Ok(None) => {}
             Ok(Some((_, Err(why)))) => {
-                tracing::warn!(backup = %name, %why, "A backup's manifest does not read, so no part was deleted");
-                return 0;
+                tracing::warn!(backup = %name, %why, "A backup's manifest does not read, so no part is deleted");
+                unread = true;
             }
             Err(error) if names_one_object(&error) => {
                 tracing::warn!(backup = %name, "A backup's manifest is archived, so no part is deleted");
                 archived.push(name);
+                unread = true;
+            }
+            Err(error) if refused_one_object(&error) => {
+                tracing::warn!(%error, backup = %name, "A backup's manifest was refused, so no part is deleted");
+                unread = true;
             }
             Err(error) => {
                 tracing::warn!(%error, backup = %name, "A backup's manifest was not read, so no part was deleted");
@@ -944,7 +950,7 @@ async fn prune(
             }
         }
     }
-    if !archived.is_empty() {
+    if unread {
         return 0;
     }
     let kept: HashSet<String> = named
