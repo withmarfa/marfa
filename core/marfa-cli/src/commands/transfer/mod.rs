@@ -218,9 +218,10 @@ fn import(
     let plan = plan_of(&import, &place, title.as_deref());
     let noun = place.noun();
 
+    let mut said = |line: &str| crate::errln!("{line}");
     let mut machine = Machine::new(import, false);
     let first = machine.start();
-    let report = match drive::run(&mut machine, first, remote, false, &mut |_| {}) {
+    let report = match drive::run(&mut machine, first, remote, false, &mut said) {
         Ended::Finished(report) | Ended::Stopped(report) => report,
         Ended::Failed(_, error) => return Err(error),
     };
@@ -249,7 +250,7 @@ fn import(
                 out.value(&document(&preview_value, None, false))?;
             }
             return Err(CliError::Usage(
-                "nothing was saved: there is no terminal to ask on. Run it again with --yes to save what the preview shows, or with --preview to look only".into(),
+                "nothing was saved: add --yes to save what the preview shows (no prompt is shown with --json or without a terminal), or --preview to look only".into(),
             ));
         }
         let question = format!(
@@ -267,7 +268,6 @@ fn import(
         interrupt::stop_on_interrupt();
     }
     let step = machine.confirm();
-    let mut said = |line: &str| crate::errln!("{line}");
     let ended = drive::run(&mut machine, step, remote, writes, &mut said);
     let (report, error, stopped) = match ended {
         Ended::Finished(report) => (report, None, false),

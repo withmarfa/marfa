@@ -6,7 +6,7 @@ import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, once, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
-import { transferKit } from "./transfer-support.js";
+import { STOP_FAULT, interrupter, transferKit } from "./transfer-support.js";
 import type { Exported, Hooks, Kit, Run } from "./transfer-support.js";
 
 /**
@@ -567,20 +567,22 @@ describe("rows import of a large file that stops", () => {
       "Code",
     ];
 
-    let child: ReturnType<Cli["hold"]> | undefined;
+    let interrupt: (() => Promise<void>) | undefined;
     let posts = 0;
     const proxy = await front({
       after: async (method, path) => {
         if (method !== "POST" || !path.endsWith("/tables/lines/rows")) return;
         posts += 1;
-        if (posts === 1) {
-          child!.kill("SIGINT");
-          await new Promise((done) => setTimeout(done, 300));
-        }
+        // The answer goes back only once the command has its stop set.
+        if (posts === 1) await interrupt!();
       },
     });
     let stdout = "";
-    child = c.cli.at(proxy).hold([...options, "--yes"]);
+    const child = c.cli
+      .withEnv(STOP_FAULT)
+      .at(proxy)
+      .hold([...options, "--yes"]);
+    interrupt = interrupter(child);
     child.stdout!.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
     });

@@ -464,6 +464,7 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
             let first = Request::get(&["items"])
                 .query_opt("type", args.type_id.as_deref())
                 .query_opt("filter", args.filter.as_deref())
+                .query("state", "active,archived")
                 .query("include", "metadata")
                 .query("limit", ITEM_PAGE);
             walk(remote, &first, |entries| {

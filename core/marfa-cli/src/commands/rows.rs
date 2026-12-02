@@ -137,8 +137,8 @@ pub enum RowsCommand {
     /// Read a CSV, TSV, JSON, JSON Lines or Excel file and write its rows
     /// into a table, or into a new table that `--new-table` makes. Shows
     /// what would change first and asks before it saves, or saves at once
-    /// with `--yes`. Without a terminal and without `--yes`, nothing is
-    /// saved.
+    /// with `--yes`. With `--json`, or without a terminal, and without
+    /// `--yes`, nothing is saved.
     Import(transfer::RowsImportArgs),
     /// Write a table's rows to a file, as CSV, TSV, JSON or JSON Lines,
     /// which `rows import` reads back as it is.

@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
@@ -62,7 +63,16 @@ export interface Exported {
   guarded_cells: number;
 }
 
+/** An answer a front sends in place of the real server's. */
+export interface Answer {
+  status: number;
+  headers?: Record<string, string>;
+  body?: unknown;
+}
+
 export interface Hooks {
+  /** Answers in place of the real server; the request goes no further. */
+  reply?: (method: string, path: string) => Promise<Answer | void>;
   /** Acts before a request goes on; answering true drops the connection instead. */
   before?: (method: string, path: string) => Promise<boolean | void>;
   /** Acts after the real server has answered; answering true drops the connection instead of sending the answer back. */
@@ -76,6 +86,12 @@ export interface Hooks {
  */
 export function transferKit(c: CliContext, dir: string) {
   const servers: Server[] = [];
+  let contract: string | undefined;
+  const contractOf = async (): Promise<string> => {
+    contract ??=
+      (await fetch(c.apiUrl)).headers.get("x-marfa-contract") ?? "";
+    return contract;
+  };
 
   return {
     /** Writes a file under a name of its own and answers its path. */
@@ -96,6 +112,18 @@ export function transferKit(c: CliContext, dir: string) {
             const path = req.url ?? "/";
             if ((await hooks.before?.(method, path)) === true) {
               req.socket.destroy();
+              return;
+            }
+            const instead = await hooks.reply?.(method, path);
+            if (instead !== undefined) {
+              const text = JSON.stringify(instead.body ?? {});
+              res.writeHead(instead.status, {
+                "content-type": "application/json",
+                // The CLI refuses an answer that does not name the contract it was built for.
+                "x-marfa-contract": await contractOf(),
+                ...instead.headers,
+              });
+              res.end(text);
               return;
             }
             const target = new URL(path, c.apiUrl);
@@ -147,6 +175,37 @@ export function transferKit(c: CliContext, dir: string) {
     close(): void {
       for (const server of servers.splice(0)) server.close();
     },
+  };
+}
+
+/** What a debug build says on stderr once it has set its stop, where `stop-notice` is a fault it was given. */
+const STOP_NOTICE = "marfa-test: stop raised";
+const STOP_NOTICE_WAIT_MS = 10_000;
+
+/** The fault that makes a debug build say when its stop is set. */
+export const STOP_FAULT = { MARFA_TEST_FAULT: "stop-notice" };
+
+/**
+ * Ctrl-C for a held command started with `STOP_FAULT`, answering once the
+ * command says its stop is set, so a request held open until then is
+ * answered only to a command that can notice the stop.
+ */
+export function interrupter(child: ChildProcess): () => Promise<void> {
+  const noticed = new Promise<void>((resolve, reject) => {
+    const limit = setTimeout(() => {
+      reject(new Error("the command never said its stop was set"));
+    }, STOP_NOTICE_WAIT_MS);
+    child.stderr!.on("data", (chunk: Buffer) => {
+      if (chunk.toString().includes(STOP_NOTICE)) {
+        clearTimeout(limit);
+        resolve();
+      }
+    });
+  });
+  noticed.catch(() => undefined);
+  return async () => {
+    child.kill("SIGINT");
+    await noticed;
   };
 }
 

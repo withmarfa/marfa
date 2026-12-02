@@ -384,3 +384,38 @@ mod driving {
         }
     }
 }
+
+#[test]
+fn a_sheet_for_a_text_file_and_an_encoding_for_a_workbook_are_usage_errors() {
+    #[derive(clap::Parser)]
+    struct Words {
+        #[command(flatten)]
+        args: super::args::ImportArgs,
+    }
+    let read = |flag: &str, value: &str, file: &str| {
+        let words = Words::try_parse_from(["import", flag, value]).unwrap();
+        words.args.sheet(std::path::Path::new(file))
+    };
+    for (flag, value, file) in [
+        ("--sheet", "Sheet1", "wines.csv"),
+        ("--sheet", "Sheet1", "wines.json"),
+        ("--encoding", "windows-1252", "wines.xlsx"),
+    ] {
+        let error = read(flag, value, file).expect_err("the file is not there to read");
+        assert!(
+            matches!(&error, CliError::Usage(message) if message.contains(flag)),
+            "{flag} for {file}: {error:?}"
+        );
+    }
+    // The witness: the same flags with a file they fit get as far as reading it.
+    for (flag, value, file) in [
+        ("--sheet", "Sheet1", "wines.xlsx"),
+        ("--encoding", "windows-1252", "wines.csv"),
+    ] {
+        let error = read(flag, value, file).expect_err("the file is not there to read");
+        assert!(
+            matches!(&error, CliError::Invalid(message) if message.contains("cannot read")),
+            "{flag} for {file}: {error:?}"
+        );
+    }
+}

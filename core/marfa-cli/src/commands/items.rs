@@ -263,13 +263,17 @@ pub enum ItemsCommand {
     /// names, or by a column of item ids that `--match-id` names. With neither,
     /// a column of item ids headed `id` is matched. Shows what would change
     /// first and asks before it saves, or saves at once with `--yes`.
-    /// Without a terminal and without `--yes`, nothing is saved. An item whose
+    /// With `--json`, or without a terminal, and without `--yes`, nothing is
+    /// saved. An item whose
     /// fields or tags another writer changed after the preview, or whose key
     /// another item took, is left as it is and reported as changed since the preview.
     Import(transfer::ItemsImportArgs),
     /// Write the items of one type, the items a filter selects or the items
     /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
-    /// `items import` reads back as it is.
+    /// `items import` reads back as it is. Active and archived items are
+    /// written; items in the bin are left out. The items a view or a filter
+    /// selects must all be of one type, or `--type` must name the one to
+    /// write.
     Export(transfer::ItemsExportArgs),
 }
 

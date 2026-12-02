@@ -154,8 +154,17 @@ pub fn run(
             Step::Send(request) => request,
         };
         let stopped = || watching && interrupt::stop().load(Ordering::Acquire);
-        if stopped() || (request.delay_secs > 0 && !wait(request.delay_secs, watching)) {
+        if stopped() {
             return Ended::Stopped(Box::new(machine.interrupt(STOPPED.into())));
+        }
+        if request.delay_secs > 0 {
+            said(&format!(
+                "Waiting {} s before sending again.",
+                request.delay_secs
+            ));
+            if !wait(request.delay_secs, watching) {
+                return Ended::Stopped(Box::new(machine.interrupt(STOPPED.into())));
+            }
         }
         let answered = match answer(remote, &request) {
             Got::Answer(answered) => answered,

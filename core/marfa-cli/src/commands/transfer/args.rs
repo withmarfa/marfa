@@ -102,7 +102,7 @@ pub struct ImportArgs {
     #[arg(long)]
     pub preview: bool,
     /// Save without asking, after showing what will change. Without it, a
-    /// terminal is asked, and a command with no terminal saves nothing.
+    /// terminal is asked; with `--json`, or with no terminal, nothing is saved.
     #[arg(long, conflicts_with = "preview")]
     pub yes: bool,
 }
@@ -287,6 +287,20 @@ impl ImportArgs {
                     ))
                 })?,
         };
+        let workbook = format == Format::Xlsx;
+        if self.sheet.is_some() && !workbook {
+            return Err(CliError::Usage(format!(
+                "--sheet names a sheet of a workbook, and {} is read as {}",
+                path.display(),
+                format.name()
+            )));
+        }
+        if self.encoding.is_some() && workbook {
+            return Err(CliError::Usage(format!(
+                "--encoding is for a text file, and {} is a workbook, which holds its own text",
+                path.display()
+            )));
+        }
         let limits = Limits::default();
         let cannot = |error: std::io::Error| {
             CliError::Invalid(format!("cannot read {}: {error}", path.display()))
