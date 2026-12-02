@@ -1410,6 +1410,14 @@ const NOT_DRIVEN: Record<string, string> = {
     "starts marfa-server with an install's settings and supervises it; held by core/marfa-cli/tests/server.rs",
   "server uninstall":
     "manages the server on this machine, with launchd, systemd or Docker; held by core/marfa-cli/tests/server.rs",
+  "rows import":
+    "reads a file, then sends the reads and writes its preview plans, each held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts and cli/transfer-files.test.ts",
+  "rows export":
+    "pages a table's rows and writes a file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/rows-transfer.test.ts",
+  "items import":
+    "reads a file, then sends the reads and writes its preview plans, each held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts and cli/transfer-files.test.ts",
+  "items export":
+    "pages a type's, a filter's or a view's items and writes a file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts",
 };
 
 /**
