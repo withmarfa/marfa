@@ -656,6 +656,7 @@ fn with_no_endpoint_nothing_is_attempted_and_the_output_is_the_same_as_with_one(
         );
     }
     assert_eq!(quiet.connections.load(Ordering::SeqCst), 0);
+    // The witness: the same collector is reached once the sampler keeps the trace.
     let kept = run(
         &report_to(
             &quiet,

@@ -1335,6 +1335,7 @@ impl RecordProcess {
             })
     }
 
+    /// When the process last wrote its entry, in Unix milliseconds.
     pub(crate) fn written_at(&self) -> Option<i64> {
         let beat = marfa_rules::time::read(&self.heartbeat_at).ok()?;
         let ended = self

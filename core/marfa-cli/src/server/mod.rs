@@ -1,5 +1,3 @@
-//! A native install is on the release that last served its database; one that only releases up to 0.0.85 served has no such name, so its release cannot be told.
-
 mod account;
 pub(crate) mod address;
 mod backups;

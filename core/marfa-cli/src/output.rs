@@ -87,6 +87,7 @@ impl<W: Write> Write for Terminal<W> {
     }
 }
 
+/// Only the color sequences drawn by `style` pass unchanged.
 const DRAWN: [&str; 5] = [
     "\u{1b}[1m",
     "\u{1b}[2m",

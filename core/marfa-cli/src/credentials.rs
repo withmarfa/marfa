@@ -199,6 +199,7 @@ pub enum Kept {
     Token {
         access_token: String,
         refresh_token: Option<String>,
+        /// Seconds since the epoch.
         expires_at: Option<u64>,
         client_id: String,
         scope: Option<String>,
@@ -354,6 +355,7 @@ mod file {
     use super::{Keychain, SERVICE};
     use crate::error::CliError;
 
+    /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
 
     pub(super) struct File {
@@ -539,8 +541,7 @@ mod isolated {
     #[cfg(target_os = "macos")]
     static KEYCHAIN: std::sync::LazyLock<super::file::File> = std::sync::LazyLock::new(create);
 
-    /// Named anything but `login`: macOS adds a keychain of that name to the
-    /// person's search list and will not unlock it with its own password.
+    /// Not named `login`: macOS adds a keychain of that name to the person's search list.
     #[cfg(target_os = "macos")]
     fn create() -> super::file::File {
         use security_framework::os::macos::keychain::CreateOptions;

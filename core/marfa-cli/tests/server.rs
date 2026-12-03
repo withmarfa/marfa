@@ -614,11 +614,7 @@ fn serve_health(port: u16, state: &Path, stop: &AtomicBool) {
             };
             match accepted {
                 Ok((mut stream, _)) => {
-                    // macOS gives an accepted socket the listener's non-blocking
-                    // mode, so a single read can return before the request has
-                    // arrived. Closing with request bytes unread then resets the
-                    // connection, and the client reports the server as down. The
-                    // head is read whole before the answer goes.
+                    // macOS gives an accepted socket the listener's non-blocking mode; the head is read whole, since a close with request bytes unread resets the connection.
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let mut head = Vec::new();
