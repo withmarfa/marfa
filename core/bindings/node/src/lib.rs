@@ -2569,8 +2569,8 @@ impl MarfaCore {
     /// refused `copy_expired` before it changes anything, and the copy, its
     /// queue and its files stay as they were.
     ///
-    /// The reason is `instance_changed`, `reach_changed`, `slice_changed`,
-    /// `head_past_log` or `not_stale`.
+    /// The refusal's reason is `instance_changed`, `reach_changed`,
+    /// `slice_changed`, `head_past_log` or `not_stale`.
     ///
     /// Where the server refuses the credential or the reach, the stale copy
     /// still ends, keeping its queue, which can also carry `reach_changed`.

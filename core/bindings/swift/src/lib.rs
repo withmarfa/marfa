@@ -946,12 +946,12 @@ pub enum GrantLevel {
 ///
 /// With no `tier`, the copy uses its slice's tier, `library` in a slice of
 /// both tiers, or `library` before its first hydration, and sends that tier
-/// explicitly.
+/// explicitly, unless the next paragraph applies.
 ///
-/// The create is sent with no tier, so that a row keeps its own and a new
-/// row takes the key's default, where `source` and `source_id` name an item
-/// the copy holds, or the server's answer to a lookup of that natural key
-/// does not say that no row holds it.
+/// Where `source` and `source_id` name an item the copy holds, or the
+/// server's answer to a lookup of that natural key does not say that no row
+/// holds it, a create with no `tier` is sent with no tier: a row keeps its
+/// own, and a new row takes the key's default.
 ///
 /// A create outside the slice is held as a pin.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -2590,8 +2590,8 @@ guarded! {
         /// refused `copy_expired` before it changes anything, and the copy, its
         /// queue and its files stay as they were.
         ///
-        /// The reason is `instance_changed`, `reach_changed`, `slice_changed`,
-        /// `head_past_log` or `not_stale`.
+        /// The refusal's reason is `instance_changed`, `reach_changed`,
+        /// `slice_changed`, `head_past_log` or `not_stale`.
         ///
         /// Where the server refuses the credential or the reach, the stale copy
         /// still ends, keeping its queue, which can also carry `reach_changed`.
