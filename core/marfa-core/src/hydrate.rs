@@ -1291,7 +1291,20 @@ fn declare_on_instance(
         if !differs {
             continue;
         }
-        match http.replace_type(&id, &json)? {
+        // Read just before the write: replacing a parent moves its subtypes' revisions.
+        let revision = match http.type_revision(&id) {
+            Ok(revision) => revision,
+            Err(error) if error.is_environmental() => return Err(error),
+            // A type that does not read has none, and the replacement's answer is the verdict.
+            Err(
+                CoreError::Validation { .. }
+                | CoreError::Forbidden { .. }
+                | CoreError::NotFound { .. }
+                | CoreError::Server { .. },
+            ) => None,
+            Err(error) => return Err(error),
+        };
+        match http.replace_type(&id, &naming(&json, revision))? {
             Replacement::Replaced => {
                 done.replaced.push(id);
                 done.changed = true;
@@ -1302,6 +1315,17 @@ fn declare_on_instance(
         }
     }
     Ok(done)
+}
+
+// The declaration with `revision` as its own, and as it is where there is none to name.
+fn naming(definition: &str, revision: Option<String>) -> String {
+    match (serde_json::from_str(definition), revision) {
+        (Ok(serde_json::Value::Object(mut row)), Some(revision)) => {
+            row.insert("revision".into(), revision.into());
+            serde_json::Value::Object(row).to_string()
+        }
+        _ => definition.to_string(),
+    }
 }
 
 fn stored_declaration(id: &str, json: &str) -> std::result::Result<(), marfa_rules::RuleError> {

@@ -28071,7 +28071,7 @@ export interface operations {
             /**
              * @description - `missing_required_field`: `fields` or `revision` is missing (`details.field`).
              *     - `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.
-             *     - `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors` names each path).
+             *     - `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors`).
              *     - `property_shadows_field`: a field has the name of one every item has.
              *     - `inheritance_violation`: a field's shape differs in a parent or subtype.
              */
@@ -28477,7 +28477,8 @@ export interface operations {
                      *           "id": "01a1011b-b5e5-7be6-8f3b-77492475b5a4",
                      *           "label": "CRM sync"
                      *         }
-                     *       ]
+                     *       ],
+                     *       "confirm": "4f1c7a0b2d9e86c35a17f0e4b8d26c91e3a75f08b4c1d6a2958e7b3f0c4a1d5e"
                      *     }
                      */
                     "application/json": components["schemas"]["TypeMoveDryRun"];
@@ -28573,9 +28574,9 @@ export interface operations {
                 };
             };
             /**
-             * @description - `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite. `details.settings` lists each, with its `reason`. Change them, then move.
-             *     - `type_move_blocked`: an item holds rows in a table the target type doesn't declare. `details.tables` lists them.
-             *     - `confirmation_stale`: the items or settings that name the type, or `to`, are not what the `confirm` was given for. Nothing moves. Dry run again.
+             * @description - `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite (`details.settings`). Change them, then move.
+             *     - `type_move_blocked`: items hold rows in tables the target type doesn't declare (`details.tables`).
+             *     - `confirmation_stale`: the items, settings or `to` differ from the dry run that gave `confirm`. Nothing moves.
              */
             409: {
                 headers: {

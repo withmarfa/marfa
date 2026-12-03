@@ -702,6 +702,7 @@ export interface BulkActionResponse {
   remaining?: number;
   remaining_hidden?: boolean;
   settings?: TypeSetting[];
+  settings_left?: TypeSetting[];
   settings_rewritten?: boolean;
   settings_error?: {
     code: string;
@@ -726,6 +727,7 @@ export interface TypeMoveDryRun {
   ids: string[];
   settings: TypeSetting[];
   grants: { kind: "key" | "app"; id: string; label?: string }[];
+  confirm: string;
 }
 
 export type BulkActionJobStatus =

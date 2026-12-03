@@ -675,21 +675,18 @@ it("lets the owner remove only unused custom types", async () => {
       })
     ).status,
   ).toBe(201);
-  expect((await owner("/types/user.held", { method: "DELETE" })).status).toBe(
-    409,
-  );
-  expect(
-    (await owner("/types/user.held?force=true", { method: "DELETE" })).status,
-  ).toBe(403);
-  expect((await owner("/types/user.parent", { method: "DELETE" })).status).toBe(
-    409,
-  );
-  expect((await owner("/types/core.note", { method: "DELETE" })).status).toBe(
-    403,
-  );
-  expect((await owner("/types/user.empty", { method: "DELETE" })).status).toBe(
-    200,
-  );
+  const remove = async (id: string, force = false) => {
+    const read = (await (await key(`/types/${id}`)).json()) as {
+      revision: string;
+    };
+    const query = `revision=${read.revision}${force ? "&force=true" : ""}`;
+    return (await owner(`/types/${id}?${query}`, { method: "DELETE" })).status;
+  };
+  expect(await remove("user.held")).toBe(409);
+  expect(await remove("user.held", true)).toBe(403);
+  expect(await remove("user.parent")).toBe(409);
+  expect(await remove("core.note")).toBe(403);
+  expect(await remove("user.empty")).toBe(200);
 });
 it("announces the owner's trash, restore, purge and emptying of the bin as the item events, and nothing else", async ({
   signal,

@@ -117,6 +117,12 @@ impl Instance {
         send(self.control.clone(), sent).await
     }
 
+    async fn revision(&self, type_id: &str) -> String {
+        let sent = request(Method::GET, &format!("/types/{type_id}"), None, None, None);
+        let read = send(self.control.clone(), sent).await;
+        read.json()["revision"].as_str().unwrap().to_string()
+    }
+
     async fn key(&self, source: &str, types: Value) -> (String, String) {
         self.key_with(source, json!({ "type_permissions": types }))
             .await
@@ -653,6 +659,7 @@ async fn an_item_written_before_its_type_changed_still_takes_a_write() {
     let path = format!("/items/{}", made.json()["item"]["id"].as_str().unwrap());
 
     let second = json!({
+        "revision": instance.revision("user.evolved").await,
         "version": 2,
         "fields": {
             "title": { "type": "string" },
@@ -709,8 +716,10 @@ async fn a_field_made_searchable_reaches_the_rows_past_the_first_page() {
     };
     assert_eq!(hits().await, 0);
 
+    let mut searchable = marked(true, 2);
+    searchable["revision"] = instance.revision("user.paged").await.into();
     let changed = instance
-        .local(Method::PUT, "/types/user.paged", marked(true, 2))
+        .local(Method::PUT, "/types/user.paged", searchable)
         .await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
     for _ in 0..500 {
@@ -889,11 +898,12 @@ async fn a_row_in_the_bin_keeps_its_keys_and_outlives_its_type() {
     assert_eq!(refused.code(), "link_taken");
     assert_eq!(refused.json()["error"]["details"]["existing_id"], id);
 
+    let revision = instance.revision("acme.doc").await;
     let gone = instance
         .call(
             &token,
             Method::DELETE,
-            "/types/acme.doc?force=true",
+            &format!("/types/acme.doc?force=true&revision={revision}"),
             json!({}),
         )
         .await;
@@ -1490,6 +1500,7 @@ async fn the_search_totals_follow_every_write_to_either_index() {
 
     let mut narrowed = chat.clone();
     narrowed["tables"]["messages"]["columns"]["aside"] = json!({ "type": "string" });
+    narrowed["revision"] = marfa.revision("user.chat").await.into();
     let narrowed = marfa
         .local(Method::PUT, "/types/user.chat?force=true", narrowed)
         .await;

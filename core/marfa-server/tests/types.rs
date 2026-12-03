@@ -88,11 +88,29 @@ impl Instance {
     }
 
     async fn local(&self, method: Method, path: &str, body: Option<Value>) -> Reply {
+        let body = self.revised(&method, path, body).await;
         send(&self.control, request(method, path, None, body)).await
     }
 
     async fn call(&self, token: &str, method: Method, path: &str, body: Option<Value>) -> Reply {
+        let body = self.revised(&method, path, body).await;
         send(&self.public, request(method, path, Some(token), body)).await
+    }
+
+    // A replacement names the `revision` the type has now, as the command line reads it.
+    async fn revised(&self, method: &Method, path: &str, mut body: Option<Value>) -> Option<Value> {
+        if *method == Method::PUT
+            && path.starts_with("/types/")
+            && let Some(Value::Object(definition)) = &mut body
+            && !definition.contains_key("revision")
+        {
+            let named = path.split('?').next().unwrap();
+            let read = send(&self.control, request(Method::GET, named, None, None)).await;
+            if let Some(revision) = read.body.get("revision") {
+                definition.insert("revision".into(), revision.clone());
+            }
+        }
+        body
     }
 
     async fn key(&self, body: Value) -> String {

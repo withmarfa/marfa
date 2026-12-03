@@ -227,14 +227,19 @@ pub fn delete_request(id: &str, force: bool, revision: Option<&str>) -> Request 
         .query_opt("revision", revision.map(String::from))
 }
 
-// A type that does not read has no `revision`, and is replaced or removed without one.
+// A type that does not read, or is not registered, has no `revision`: the write goes without
+// one for the server to answer, which takes none for a type that has one.
 fn current_revision(remote: &Remote, id: &str) -> Result<Option<String>, CliError> {
     match remote.json(&get_request(id)) {
         Ok(read) => Ok(read
             .get("revision")
             .and_then(Value::as_str)
             .map(String::from)),
-        Err(CliError::Refused { code, .. }) if code == "type_chain_unresolvable" => Ok(None),
+        Err(CliError::Refused { code, .. })
+            if code == "type_chain_unresolvable" || code == "type_not_found" =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
