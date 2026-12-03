@@ -321,6 +321,7 @@ fn left_in_flight_then_replayed(
     );
     let asked = server.seen(path);
     assert_eq!(asked.len(), 2, "{path}");
+    // An upload carries no key: the server takes the same bytes as the same blob, and answers it as one it holds.
     if path != "/blobs" {
         assert!(verdict.replayed, "{path}: the replay was not taken as one");
         assert!(asked[0].idempotency_key.is_some(), "{path}");

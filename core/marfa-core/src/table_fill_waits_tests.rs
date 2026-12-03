@@ -28,7 +28,9 @@ pub(crate) const WAITING: &str = "stream-waiting-for-fill";
 const FOLLOW_CLAIMING: &str = "follow-claiming";
 pub(crate) const ROWS: &str = "/items/n1/tables/steps/rows";
 
+// Within one poll of a stop, with room for a slow machine.
 const SOON: Duration = Duration::from_millis(500);
+// How long a call that waits is seen not to end.
 const QUIET: Duration = Duration::from_millis(300);
 pub(crate) const LONG: Duration = Duration::from_secs(10);
 
@@ -714,6 +716,7 @@ fn a_follow_stopped_while_it_waits_for_a_fill_ends_with_an_empty_report() {
 #[test]
 fn of_two_calls_waiting_for_a_fill_one_takes_the_stream_and_the_other_is_refused() {
     let copy = copy();
+    // The winner holds the stream for a second, so the other cannot wake after it has finished.
     copy.server.on(
         "/events",
         vec![Answer::Slow {
@@ -829,6 +832,7 @@ fn a_hold_made_after_a_fills_last_step_is_filled_by_the_follow_that_waited() {
 
 #[test]
 fn a_catch_up_takes_the_watch_from_a_follow_waiting_for_a_fill_within_one_poll() {
+    // The witness first: a follow held where it waits, so it cannot look at its stop, keeps the catch-up from the stream past the bound.
     for witness in [true, false] {
         let copy = copy();
         copy.server.on(
@@ -975,6 +979,7 @@ fn a_listener_that_holds_a_table_while_a_catch_up_runs_deadlocks_nothing() {
     *heard.holds.lock().unwrap() = Some((Arc::clone(&copy.core), answer));
     let _listening = watch(&copy.core, &heard);
     copy.server.wait_for("/events", 1, LONG);
+    // The dispatcher tells `e1` only once the source has ended, so the listener's hold finds the stream free.
     copy.core.watch.held_up.store(true, Ordering::SeqCst);
     copy.go.store(true, Ordering::SeqCst);
     wait_until("the watch's follow never ended", || {
@@ -1124,6 +1129,7 @@ fn fill_tables_while_a_follow_holds_the_stream_leaves_its_tables_to_the_follow()
     let copy = copy();
     let follow = following_live(&copy);
     owe(&copy.core, STEPS);
+    // The follow looks for a raised flag at the top of each round of its loop, so two rounds begun after the table went owed mean it looked and left the table.
     let looks = || fault::reached(&format!("follow-looked:{:p}", Arc::as_ptr(&copy.core)));
     let before = looks();
     wait_until("the follow never looked twice", || looks() >= before + 2);

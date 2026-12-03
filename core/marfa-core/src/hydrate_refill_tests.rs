@@ -1042,6 +1042,7 @@ fn a_stale_copy_queues_file_writes_to_held_rows_and_new_files() {
         asked,
         "a file write on a stale copy reached the server"
     );
+    // Four uploads, three file items, an attachment edge and an update.
     assert_eq!(core.queue().unwrap().len(), 9);
     assert!(core.blob_held(&attached).unwrap());
 }

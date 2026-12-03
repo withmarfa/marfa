@@ -6,6 +6,7 @@ use serde_json::json;
 use crate::model::ListFilters;
 use crate::{Core, reach, scripted, store};
 
+// Every tenth note links to the two notes after it, with the `references` edges a hydration would bring for those links.
 fn linked(index: usize) -> bool {
     index.is_multiple_of(10)
 }
@@ -225,6 +226,7 @@ fn read_bench_times_the_counts() {
         Counted::Backref("references".into()),
         Counted::Edge("references".into()),
     ] {
+        // An anchor of `backref` links out to two notes and one of `edge` is linked to by one, so each is counted where it has something to count.
         let (anchors, expected) = match counted {
             Counted::Backref(_) => (linked_ids(rows), 2),
             _ => (linked_targets(rows), 1),

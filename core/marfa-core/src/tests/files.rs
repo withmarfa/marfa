@@ -405,6 +405,7 @@ fn two_budgets_set_at_once_each_trim_to_the_one_they_stored() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let keep_all = scope.spawn(|| core.set_file_budget(FileBudget::KeepAll));
+        // Long enough for a second call that is not held back to store its budget over the first one's.
         std::thread::sleep(std::time::Duration::from_millis(200));
         crate::fault::release(point);
         assert_eq!(
@@ -418,6 +419,7 @@ fn two_budgets_set_at_once_each_trim_to_the_one_they_stored() {
     assert_eq!(core.file_budget().unwrap(), FileBudget::KeepAll);
 }
 
+// The queue is written without the cache's settling lock, so only the trim's own read keeps the write from landing between what it read and what it takes.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upload_queued_while_a_trim_reads_what_to_keep_waits_for_the_trim() {
@@ -451,6 +453,7 @@ fn an_upload_queued_while_a_trim_reads_what_to_keep_waits_for_the_trim() {
             queue_upload(&core.conn().unwrap(), &hash, "text/plain").unwrap();
             std::time::Instant::now()
         });
+        // Long enough for a write that is not held back to land.
         std::thread::sleep(std::time::Duration::from_millis(200));
         crate::fault::release(&point);
         let (taken, trimmed) = trim.join().unwrap();

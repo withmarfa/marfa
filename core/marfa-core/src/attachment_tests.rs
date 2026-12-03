@@ -204,6 +204,7 @@ fn an_attachment_made_while_a_trim_reads_what_to_keep_waits_for_the_trim() {
             attach(&core, "e1", "photo", "note");
             Instant::now()
         });
+        // Long enough for an edge that is not held back to be written.
         std::thread::sleep(Duration::from_millis(200));
         crate::fault::release(&point);
         let (taken, trimmed) = trim.join().unwrap();
@@ -428,6 +429,7 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
 
     drop(reading);
     drop(fetching);
+    // A child process spawned by a test running in parallel holds a copy of the lock until it execs.
     let free = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !lockable(&held_partial) {
         assert!(
@@ -530,6 +532,7 @@ fn ends<T>(thread: &std::thread::ScopedJoinHandle<'_, T>) -> bool {
     true
 }
 
+// `put_blob` waits on the cache's settling lock until the removal, which has read the queue, ends.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upload_asked_for_during_a_removal_keeps_its_bytes() {

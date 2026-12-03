@@ -73,6 +73,7 @@ fn hydrate_list_search_and_catch_up_against_a_live_server() {
         &format!("{marker} one"),
         &format!("live{marker},alpha{marker}"),
     ]);
+    // Equal token counts and match frequencies give the first two rows tied ranks.
     let second = seed(&[
         "note",
         "Second",
@@ -89,6 +90,7 @@ fn hydrate_list_search_and_catch_up_against_a_live_server() {
     let core = Core::open(&path, Some(server()))
         .unwrap()
         .with_catch_up_idle(Duration::from_secs(2));
+    // The default budget follows free space, so reopening can change the status.
     core.set_file_budget(FileBudget::KeepAll).unwrap();
     let report = core
         .hydrate(
@@ -380,6 +382,7 @@ fn field(text: &str, name: &str) -> String {
         .to_string()
 }
 
+// Sign-in may use a different origin from the API address.
 fn sign_in_origin(url: &str) -> String {
     let found = ureq::get(format!("{url}/.well-known/oauth-authorization-server"))
         .call()

@@ -346,8 +346,7 @@ fn a_write_held_only_in_the_log_is_read() {
     std::fs::rename(&kept, &path).unwrap();
     std::fs::rename(beside(&kept, "-wal"), beside(&path, "-wal")).unwrap();
 
-    // SQLite may make a shared-memory index to read the log, so the check
-    // leaves it out.
+    // SQLite 3.54.1 makes the `-shm` index when it opens a store in log mode to read, so the check leaves it out.
     let before = held_but_index(&path);
     assert_eq!(differs(Core::remove_store(&path, &nothing())), Some(1));
     assert_eq!(held_but_index(&path), before);

@@ -192,6 +192,7 @@ fn until(ready: &Arc<AtomicBool>, answer: Answer) -> Answer {
 fn one_stream_is_read_for_every_listener_and_each_is_told_in_order() {
     let server = Scripted::start();
     let core = copy(&server);
+    // Held until both have joined, so neither joins after a change is told.
     let ready = Arc::new(AtomicBool::new(false));
     server.on(
         "/events",
@@ -373,7 +374,9 @@ fn a_dispatcher_that_falls_behind_makes_the_source_wait_and_loses_nothing() {
     let (first, second) = (listener(), listener());
     let _one = watch(&core, &first);
     let _two = watch(&core, &second);
+    // The source is asking, so the dispatcher is past its first turn.
     server.wait_for("/events", 1, Duration::from_secs(5));
+    // Held where it takes what is queued, while the stream floods in.
     core.watch.held_up.store(true, Ordering::SeqCst);
     ready.store(true, Ordering::Relaxed);
     let until = Instant::now() + Duration::from_secs(20);
@@ -381,6 +384,7 @@ fn a_dispatcher_that_falls_behind_makes_the_source_wait_and_loses_nothing() {
         assert!(Instant::now() < until, "the queue never filled");
         thread::sleep(MS(5));
     }
+    // More than a queue holds is in the stream, and the source waits for room.
     thread::sleep(MS(200));
     assert!(core.watch.queued_changes() <= 1_024 + 1);
     core.watch.held_up.store(false, Ordering::SeqCst);
@@ -463,6 +467,7 @@ fn a_catch_up_that_reaches_the_server_ends_the_outage_even_when_the_follow_it_re
     let heard = listener();
     let _listening = watch(&core, &heard);
     heard.wait_for_kind("server.unreachable", 1);
+    // Held on its second ask, so the catch-up is the next stream anyone has.
     server.wait_for("/events", 2, Duration::from_secs(5));
     core.catch_up().unwrap();
     heard.wait_for_kind("watch.failed", 1);
@@ -535,6 +540,7 @@ fn a_held_stream_whose_event_cannot_be_taken_for_now_tells_only_that_the_server_
     );
     let heard = listener();
     let _listening = watch(&core, &heard);
+    // Three streams were had and their event refused; the fourth read waits.
     server.wait_for("/items/n1", 4, Duration::from_secs(5));
     assert!(server.seen("/events").len() >= 4);
     thread::sleep(MS(100));
@@ -747,6 +753,7 @@ fn a_reading_handles_listeners_are_told_each_save_after_the_version_they_read() 
             FAST_SAVES,
         )
         .unwrap();
+    // The version it read when it joined is not a save.
     thread::sleep(MS(100));
     assert!(
         first.changes.lock().unwrap().is_empty(),
@@ -787,6 +794,7 @@ fn a_reading_handles_listeners_are_told_each_save_after_the_version_they_read() 
         "a listener was told a save from before it joined"
     );
     assert!(versions(&first).windows(2).all(|pair| pair[0] < pair[1]));
+    // Quiet, it tells nothing.
     let told = first.changes.lock().unwrap().len();
     thread::sleep(MS(100));
     assert_eq!(first.changes.lock().unwrap().len(), told);
@@ -865,6 +873,7 @@ fn an_outage_a_slow_listener_hears_late_does_not_owe_a_drain_the_follow_already_
             scripted::stream(vec![scripted::copy_marker("stream_cursor", "11")], held()),
         ],
     );
+    // Hears the first change slowly, so the dispatcher is behind the follow when the follow loses the server and has it back.
     let slow = Arc::new(Heard {
         slow: Some(MS(400)),
         ..Heard::default()
@@ -1105,6 +1114,7 @@ fn a_joiner_hears_nothing_that_was_queued_before_it_joined() {
     let _one = watch(&core, &early);
     early.wait_for_kind("item.created", 1);
     assert!(entered.load(Ordering::SeqCst));
+    // The dispatcher is held at its next turn, so the three are queued before the joiner joins and are taken together with it.
     core.watch.held_up.store(true, Ordering::SeqCst);
     let before = core.watch.pushed();
     ready.store(true, Ordering::SeqCst);
@@ -1134,6 +1144,7 @@ fn a_catch_up_that_succeeds_as_the_dispatcher_starts_still_ends_the_outage_a_joi
         "/events",
         vec![at_head("10"), scripted::refusal(503, "unavailable")],
     );
+    // The dispatcher is made but held before its first turn.
     core.watch.held_up.store(true, Ordering::SeqCst);
     let joiner = listener();
     let _listening = core

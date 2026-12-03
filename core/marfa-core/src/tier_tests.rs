@@ -260,6 +260,7 @@ fn a_lookup_refused_for_several_keys_asks_again_in_halves_down_to_one() {
     for key in ["article-a", "article-bad", "article-c"] {
         core.create_item(&keyed(key, None)).unwrap();
     }
+    // Each create is counted and left unanswered, so the drain goes on to the next.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],

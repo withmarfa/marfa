@@ -267,6 +267,7 @@ fn one_sending_of_the_bytes_serves_two_files_that_name_them() {
     }
     let hash = core.queue().unwrap()[0].blob.clone().unwrap();
     server.on("/blobs", vec![taken(&hash)]);
+    // Counted, not environmental, so the pass goes on to the second upload.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],

@@ -1012,6 +1012,7 @@ fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_ma
             [ids[1]],
         )
         .unwrap();
+        // Rows enough that the instance and the instance the write was carried for sit on different pages of `meta`.
         for at in 0..16 {
             store::meta_set(&conn, &format!("filler/{at}"), &"x".repeat(1000)).unwrap();
         }
@@ -1390,7 +1391,7 @@ fn a_folders_store_that_fails_to_open_on_damage_keeps_its_log() {
 
 #[test]
 fn an_empty_file_whose_log_holds_writes_keeps_its_log() {
-    // SQLite deletes such a log as it opens the file, even to read.
+    // SQLite 3.54.1 deletes a log beside an empty file at the first read of it (`pagerOpenWalIfPresent`).
     let (_dir, path, _) = store_with(0);
     store::remove(&path).unwrap();
     empty_with_log(&path, true);

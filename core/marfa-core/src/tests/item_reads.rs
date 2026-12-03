@@ -284,6 +284,7 @@ fn a_thumbnail_is_read_from_the_held_row_and_never_searched() {
         )
         .unwrap();
     }
+    // A PNG's signature, then base64 that spells a word a search could find: `/` splits it into a token of its own.
     let data = "iVBORw0KGgoA/unicornsXYZ";
     let thumbnail = format!("data:image/png;base64,{data}");
     let create = |r#type: &str, properties: Value| {

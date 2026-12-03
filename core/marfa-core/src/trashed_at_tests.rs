@@ -36,6 +36,7 @@ fn held(core: &Core, id: &str) -> Item {
         .unwrap()
 }
 
+// Waits out the clock's resolution, so two stamps taken either side differ.
 fn tick() {
     std::thread::sleep(std::time::Duration::from_millis(5));
 }
@@ -130,6 +131,7 @@ fn a_list_of_the_bin_alone_is_newest_binned_first() {
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
+    // Created a to f, oldest first; binned in another order, with two ties and two rows that kept no time and stand at their updated_at.
     for (id, created, updated, trashed) in [
         (
             "a",

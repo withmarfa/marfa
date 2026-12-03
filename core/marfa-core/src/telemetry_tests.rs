@@ -909,10 +909,12 @@ fn a_watch_reports_at_its_start_and_again_a_day_later_on_the_clock_it_waits_by()
     let quiet = Duration::from_millis(400);
 
     let recorder = kept_while(&record, |recorder| {
+        // Nothing is watched and the wait for a folder has not passed.
         std::thread::sleep(quiet);
         assert_eq!(reports(recorder), 0);
         crate::clock::advance(Duration::from_secs(6));
         until(recorder, 1);
+        // The day has not passed, so no loop of the watch reports again.
         crate::clock::advance(Duration::from_secs(23 * 3600));
         std::thread::sleep(quiet);
         assert_eq!(reports(recorder), 1);

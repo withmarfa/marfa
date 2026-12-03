@@ -16,6 +16,7 @@ fn pragma(conn: &Connection, name: &str) -> i64 {
         .unwrap()
 }
 
+// A system stop cannot be staged here, so these read the setting back from an opened writer.
 fn commits_durably(conn: &Connection) {
     assert_eq!(
         pragma(conn, "synchronous"),

@@ -19,6 +19,7 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+// The `-shm` index is left out, as whoever opens the store makes it, and an empty log counts as none.
 fn files(path: &Path) -> Vec<(PathBuf, Option<(usize, u64)>)> {
     use std::hash::{Hash, Hasher};
     ["", "-wal", "-journal"]
@@ -298,6 +299,7 @@ fn no_store_and_a_file_that_is_not_a_store_are_refused_and_left_alone() {
     assert_eq!(files(&words), before);
 }
 
+// Without the `-shm` index, which reading a store that has a log makes.
 fn listing(path: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()

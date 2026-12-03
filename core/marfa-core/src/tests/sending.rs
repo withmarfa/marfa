@@ -301,6 +301,7 @@ fn a_release_by_reason_releases_that_reason_and_no_other() {
             )
             .unwrap();
         }
+        // A dead row carrying the reason's own text, so a release that read the reason column without the verdict would take it too.
         conn.execute(
             "INSERT INTO queue (id, kind, idempotency_key, payload, verdict, reason, sent, queued_at)
              VALUES ('dead', 'update_item', 'dead', '{}', 'dead', 'key_spent', 1, '2026-01-01T00:00:00Z')",

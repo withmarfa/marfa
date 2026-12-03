@@ -44,6 +44,7 @@ impl Door {
         let held = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
         let (still, streams) = (Arc::clone(&open), Arc::clone(&held));
         std::thread::spawn(move || {
+            // Dropped once shut, so a connection is refused as by a server that is down.
             let listener = listener;
             while still.load(Ordering::SeqCst) {
                 let Ok((client, _)) = listener.accept() else {
@@ -81,6 +82,7 @@ impl Door {
         for stream in self.held.lock().unwrap().drain(..) {
             let _ = stream.shutdown(Shutdown::Both);
         }
+        // The accept loop polls every 10 ms.
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -467,6 +469,7 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
             })
         });
         let until = Instant::now() + Duration::from_secs(60);
+        // At rest once the file is sent and no pass has started for longer than a few ticks.
         let mut seen = (passes(), Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(100));

@@ -7,6 +7,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
 
     let writer = Core::open(&path, None).unwrap();
     {
+        // Hydrated by hand: an unhydrated store refuses every write anyway, and a case that leaned on that would pass with no lock at all.
         let conn = writer.conn().unwrap();
         store::meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
         store::meta_set(&conn, reach::FENCE, crate::scripted::FENCE).unwrap();
@@ -399,7 +400,9 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "keep_relocated_origin",
         "with_upload",
         "with_upload_reader",
+        // Makes a core rather than taking one, so no reading handle can reach it.
         "replace_refused",
+        // Take no core either; `remove_tests` and `damage_tests` hold the role from another core and are refused.
         "claim_unsent",
         "check_store",
         "set_aside_damaged",
@@ -412,6 +415,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "write_create",
         "write_update",
         "drain_checked",
+        // A folder's core is made only by `opened`, which refuses a reading lock.
         "clear_answered",
         "opened",
     ];

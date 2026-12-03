@@ -251,6 +251,7 @@ fn file_updated_while_its_create_waits(server: &Scripted, dir: &std::path::Path)
         .find_map(|queued| queued.blob.filter(|hash| *hash != first))
         .unwrap();
     server.on("/blobs", vec![taken(&first, 20), taken(&second, 28)]);
+    // Counted, not environmental, so the pass goes on to the second upload.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],

@@ -13,6 +13,7 @@ fn go() -> AtomicBool {
     AtomicBool::new(false)
 }
 
+// Large enough that a few hundred rows fill well past the 1,024 free pages the rule asks for.
 fn bulk() -> String {
     "lorem ipsum dolor sit amet ".repeat(400)
 }
@@ -172,6 +173,7 @@ fn a_store_with_little_to_free_is_left_alone() {
 #[test]
 fn many_free_pages_in_a_mostly_live_file_are_left_alone() {
     let dir = tempfile::tempdir().unwrap();
+    // 1,024 free pages are not at least half of a file this size.
     let core = shrunk(dir.path(), 1400, 1000);
     let (pages, free): (i64, i64) = {
         let conn = core.conn().unwrap();
@@ -416,6 +418,7 @@ fn a_checkpoint_a_reader_prevented_is_made_by_the_next_writer_after_a_reopen() {
     drop(reader);
 }
 
+// The connection stays open after the view is released, so no close makes the last-connection checkpoint.
 fn read_view(dir: &Path) -> Connection {
     let reader = Connection::open(dir.join("core.sqlite")).unwrap();
     reader.execute_batch("BEGIN").unwrap();
@@ -443,6 +446,7 @@ fn settle(core: &Core, cap: usize) -> Vec<String> {
 
 #[test]
 fn a_log_a_reader_kept_from_the_file_is_truncated_once_the_reader_lets_go() {
+    // The reader starts before the store grows, so the growth stays in the log and the file's length says nothing.
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path());
     let reader = read_view(dir.path());
@@ -467,10 +471,7 @@ fn a_log_a_reader_kept_from_the_file_is_truncated_once_the_reader_lets_go() {
 
 #[test]
 fn a_log_kept_by_a_reader_that_began_after_the_rewrite_is_truncated_after_a_reopen() {
-    // The reader starts after VACUUM: the checkpoint may copy everything,
-    // but the log cannot be reset, and the file is already as short as its
-    // pages. A checkpoint of SQLite's own at the end of the rewrite would
-    // start the reader clear of the log, and so leave the log free to reset.
+    // The reader starts after VACUUM, so the checkpoint copies the log but cannot reset it while the reader uses it. A reader that starts after a full copy ignores the log (SQLite 3.54.1, `walTryBeginRead`).
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path());
     core.conn()
