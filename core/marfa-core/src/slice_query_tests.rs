@@ -1,8 +1,3 @@
-//! A copy narrowed by a query holds, of the rows its types and tier take, the
-//! ones the query takes: as hydration lists them, as catch-up judges each
-//! event, and never at the cost of what waits to be sent
-//! (`device/slice-query-outside`, `device/catch-up-query-takes`).
-
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -38,8 +33,6 @@ fn work() -> SliceQuery {
     }
 }
 
-/// A query of one member state, so a row the copy did not hold may have
-/// been archived and enter at a delete.
 fn active_work() -> SliceQuery {
     SliceQuery {
         states: Some(vec!["active".into()]),
@@ -63,7 +56,6 @@ fn note_type(status: &[(&str, &str)]) -> marfa_rules::wire::WireType {
     serde_json::from_value(note_json(status)).unwrap()
 }
 
-/// A copy that has followed the stream to `10`, narrowed by `query`.
 fn following(server: &Scripted, dir: &Path, query: Option<&SliceQuery>) -> Arc<Core> {
     following_typed(server, dir, query, &[])
 }
@@ -136,7 +128,6 @@ fn changed(id: &str, tags: &[&str]) -> String {
     .to_string()
 }
 
-/// A delete, which carries no metadata.
 fn binned(id: &str) -> String {
     json!({
         "event_type": "item.trashed",
@@ -159,7 +150,6 @@ fn replay(events: &[(&str, &str, String)]) -> Answer {
     scripted::stream(frames, Then::End)
 }
 
-/// A stream with nothing past `cursor`.
 fn at_head(cursor: &str) -> Answer {
     scripted::stream(
         vec![
@@ -179,7 +169,6 @@ fn catalog_answers(server: &Scripted, status: &[(&str, &str)]) {
     server.on("/edge-types", vec![certified(scripted::edge_types(&[]))]);
 }
 
-/// The bin's answer to a read of one trashed row by id.
 fn in_bin(id: &str, tags: &[&str]) -> Answer {
     let body = json!({
         "data": [{
@@ -192,8 +181,6 @@ fn in_bin(id: &str, tags: &[&str]) -> Answer {
     certified(scripted::json(200, &body.to_string()))
 }
 
-/// A row read by id that the server no longer shows outside the bin, as an
-/// entering row's edges are read.
 fn unread(server: &Scripted, ids: &[&str]) {
     for id in ids {
         server.on(
@@ -219,7 +206,6 @@ fn held(core: &Core, id: &str) -> bool {
     store::item_held(&core.conn().unwrap(), id).unwrap()
 }
 
-/// What the copy keeps beyond its rows, which no eviction may touch.
 fn kept_beside_rows(core: &Core) -> Vec<String> {
     let conn = core.conn().unwrap();
     let mut kept = Vec::new();
@@ -263,11 +249,6 @@ fn kept_beside_rows(core: &Core) -> Vec<String> {
     kept
 }
 
-/// The copy holds `left` (tagged work), `pinned` (tagged work and pinned)
-/// and `waiting` (tagged work, with a tag of its own waiting to be sent);
-/// each then loses its tag on the server, and `entering` and `outside`,
-/// not held, change there with and without the tag. Answers which the copy
-/// holds afterwards.
 fn caught_up_under(query: Option<&SliceQuery>) -> Vec<&'static str> {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
@@ -312,7 +293,6 @@ fn caught_up_under(query: Option<&SliceQuery>) -> Vec<&'static str> {
 
 #[test]
 fn catch_up_lets_go_of_a_row_leaving_the_query_and_takes_one_entering() {
-    // The witness: with no query, every row the stream names is held.
     assert_eq!(
         caught_up_under(None),
         ["left", "pinned", "waiting", "entering", "outside"]
@@ -358,7 +338,6 @@ fn catch_up_reads_the_tags_a_delete_does_not_carry() {
         reads.iter().all(|seen| seen.query.contains("filter=")),
         "{reads:?}"
     );
-    // A member trashed stays in the copy, as its tags held.
     assert!(held(&core, "member"));
     assert_eq!(tags_of(&core, "member"), ["work"]);
     assert!(held(&core, "tagged"));
@@ -514,7 +493,6 @@ fn a_change_to_a_status_field_the_query_reads_ends_the_copy() {
                 other => panic!("a changed status field ended {other:?}"),
             }
         } else {
-            // The witness: a query that reads no status field carries on.
             ended.unwrap();
         }
     }
@@ -545,9 +523,6 @@ fn a_create_the_query_does_not_take_is_pinned() {
     assert!(store::pinned(&conn, &bare.item_id.unwrap()).unwrap());
 }
 
-/// A hydration narrowed by `work` over a copy holding `outside` (untagged),
-/// `pinned` (untagged, pinned) and `waiting` (untagged, a tag waiting to be
-/// sent, which the queue keeps whatever the copy holds).
 #[test]
 fn hydration_lists_the_query_and_its_conflicted_copies_apart() {
     let server = Scripted::start();
@@ -711,7 +686,6 @@ fn a_slice_that_holds_nothing_lists_nothing_and_takes_no_row() {
     assert!(nothing.as_ref().is_some_and(|query| query.nothing));
     assert!(server.seen("/items").is_empty(), "{:?}", listings(&server));
     assert!(!held(&core, "outside"));
-    // A row made here is not one the slice takes, so it is kept as a pin.
     hold(&core, "made", "active", &[], json!({"title": "made"}));
     let conn = core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
@@ -773,10 +747,6 @@ fn a_relational_query_is_refused_for_a_copy() {
     assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
 }
 
-// A query with `beneath`: membership moves with the `parent-of` edges the
-// copy holds whole, so an edge event re-judges the branch it moves
-// (`device/catch-up-beneath-enters`, `device/catch-up-beneath-leaves`).
-
 const PARENT_OF: &str = "parent-of";
 
 fn under_root() -> SliceQuery {
@@ -788,7 +758,6 @@ fn under_root() -> SliceQuery {
     }
 }
 
-/// A copy following the stream under `root`, holding `parent-of` whole.
 fn following_beneath(server: &Scripted, dir: &Path) -> Arc<Core> {
     let core = following(server, dir, Some(&under_root()));
     store::meta_set(
@@ -828,7 +797,6 @@ fn purged(id: &str) -> String {
     .to_string()
 }
 
-/// A listing page of active rows, each drawing the `parent-of` edges named.
 fn listed_page(rows: &[(&str, &[(&str, &str)])]) -> Answer {
     let data: Vec<Value> = rows
         .iter()
@@ -858,8 +826,6 @@ fn held_edge(core: &Core, id: &str) -> bool {
         .is_some()
 }
 
-/// Settles the copy as it holds its edges now, as the last settle would
-/// have: the walk from the root is the reach, and nothing is owed.
 fn settled(core: &Core) {
     let conn = core.conn().unwrap();
     let reach: Vec<String> = crate::slice::beneath_ids(&conn, "root")
@@ -871,7 +837,6 @@ fn settled(core: &Core) {
     store::meta_delete(&conn, store::META_BENEATH_SETTLE).unwrap();
 }
 
-/// The `/items/bulk-get` requests made, each as the ids it asked for.
 fn reads(server: &Scripted) -> Vec<Vec<String>> {
     server
         .seen("/items/bulk-get")
@@ -909,8 +874,6 @@ fn the_ids_beneath_follow_the_edges_held_and_end_on_a_cycle() {
     );
 }
 
-/// The copy holds `root` and a branch `moved` → `leaf` outside it, which
-/// it does not hold; `moved` is then drawn under `root`.
 #[test]
 fn a_branch_moved_under_the_root_is_read_by_id() {
     let server = Scripted::start();
@@ -923,8 +886,6 @@ fn a_branch_moved_under_the_root_is_read_by_id() {
     server.on(
         "/items/bulk-get",
         vec![read_drawing(&[
-            // Drawn under `moved` on the server after the event, and so not
-            // yet under it here: the stream brings that edge in its turn.
             ("moved", &[("e-leaf", "leaf"), ("e-ahead", "ahead")]),
             ("leaf", &[]),
         ])],
@@ -963,8 +924,6 @@ fn a_branch_moved_under_the_root_is_read_by_id() {
     assert_eq!(kept_beside_rows(&core), before);
 }
 
-/// `POST /items/bulk-get` answering each row named, each drawing the
-/// `parent-of` edges named.
 fn read_drawing(rows: &[(&str, &[(&str, &str)])]) -> Answer {
     let items: Vec<Value> = rows
         .iter()
@@ -981,8 +940,6 @@ fn read_drawing(rows: &[(&str, &[(&str, &str)])]) -> Answer {
     ))
 }
 
-/// The copy holds `root` → `branch` → (`plain`, `bound`, `waiting`):
-/// `bound` pinned, as a file's item is, and `waiting` with a write unsent.
 fn branch_held(server: &Scripted, dir: &Path) -> Arc<Core> {
     let core = following_beneath(server, dir);
     for id in ["root", "branch", "plain", "bound", "waiting"] {
@@ -1032,7 +989,6 @@ fn a_branch_moved_out_leaves_but_a_bound_or_waiting_row_stays() {
             "{kind}: a leaving branch was listed"
         );
         assert_eq!(kept_beside_rows(&core), before, "{kind}");
-        // The tree stays held whole, so the branch can come back.
         assert!(held_edge(&core, "e-plain"), "{kind}");
     }
 }
@@ -1060,8 +1016,6 @@ fn an_edge_event_older_than_the_edge_held_moves_nothing() {
     assert!(held(&core, "branch"));
 }
 
-/// A move of the edge's target end takes `branch` out from under the root
-/// and draws `other` in, in one event.
 #[test]
 fn a_move_of_the_target_end_lets_one_branch_go_and_reads_the_other() {
     let server = Scripted::start();
@@ -1111,8 +1065,6 @@ fn the_root_trashed_keeps_the_branch_and_the_root_purged_lets_it_go() {
     assert_eq!(held_of(&core), ["bound", "waiting"]);
 }
 
-/// The event that draws `moved` in is applied, and `moved` stays owed
-/// until a read answers it.
 #[test]
 fn a_branch_whose_read_fails_is_read_at_the_next_catch_up() {
     let server = Scripted::start();
@@ -1259,7 +1211,6 @@ fn listed_row(id: &str, children: &[(&str, &str)]) -> Value {
     })
 }
 
-/// A listing page of childless active rows, with the cursor of the next.
 fn paged(ids: &[String], next: Option<&str>) -> Answer {
     let data: Vec<Value> = ids.iter().map(|id| listed_row(id, &[])).collect();
     certified(scripted::json(
@@ -1268,7 +1219,6 @@ fn paged(ids: &[String], next: Option<&str>) -> Answer {
     ))
 }
 
-/// `POST /items/bulk-get` answering each of `ids`, in order.
 fn read_by_id(ids: &[String]) -> Answer {
     let items: Vec<Value> = ids
         .iter()
@@ -1293,8 +1243,6 @@ fn cursor_of(core: &Core) -> Option<String> {
     store::meta_get(&core.conn().unwrap(), store::META_EVENT_CURSOR).unwrap()
 }
 
-/// The read of `moved` runs ahead of the stream: it draws `late` under
-/// `moved` by an edge the stream brings only in the next catch-up.
 #[test]
 fn a_row_drawn_into_an_entered_branch_after_its_read_arrives() {
     let server = Scripted::start();
@@ -1350,9 +1298,6 @@ fn a_row_drawn_into_an_entered_branch_after_its_read_arrives() {
     );
 }
 
-/// The device draws `top`, which it holds, under the root itself; `top` has
-/// a child on the server the copy does not hold. The echo of its own edge
-/// finds the edge held already.
 #[test]
 fn a_branch_the_devices_own_edge_draws_under_the_root_arrives() {
     let server = Scripted::start();
@@ -1400,8 +1345,6 @@ fn a_branch_the_devices_own_edge_draws_under_the_root_arrives() {
     );
 }
 
-/// `top`, over 250 rows the copy does not hold, is drawn under the root, so
-/// the settle reads 251 rows by id in three requests.
 fn branch_of_three_reads(server: &Scripted, dir: &Path) -> (Arc<Core>, Vec<Vec<String>>) {
     let core = following_beneath(server, dir);
     hold(&core, "root", "active", &[], json!({"title": "root"}));
@@ -1520,8 +1463,6 @@ fn a_settle_that_fails_part_way_keeps_what_arrived_and_the_retry_completes() {
     assert_eq!(cursor_of(&core).as_deref(), Some("11"));
 }
 
-/// Another device imports `count` notes under the root: each is created,
-/// then drawn under the root.
 fn imported(count: usize) -> (Scripted, tempfile::TempDir, Arc<Core>, Vec<String>) {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
@@ -1631,9 +1572,6 @@ fn listings(server: &Scripted) -> Vec<String> {
         .collect()
 }
 
-/// `branch_held`, with `branch` also over `kid`, which the copy does not
-/// hold, as for a row its key cannot read, and `other` under the root
-/// beside it.
 fn mixed_branch_held(server: &Scripted, dir: &Path) -> Arc<Core> {
     let core = branch_held(server, dir);
     hold(&core, "other", "active", &[], json!({"title": "other"}));
@@ -1660,7 +1598,6 @@ fn the_devices_own_delete_of_a_branch_edge_lets_the_branch_go_at_its_echo() {
 
     core.catch_up().unwrap();
 
-    // `branch` stays for the write that names it, still waiting.
     assert_eq!(held_of(&core), ["root", "branch", "bound", "waiting"]);
     assert!(listings(&server).is_empty(), "{:?}", listings(&server));
 }
@@ -1698,16 +1635,10 @@ fn the_devices_own_move_of_a_branch_edge_out_lets_the_branch_go_at_its_echo() {
 
     core.catch_up().unwrap();
 
-    // `branch` stays for the write that names it, still waiting.
     assert_eq!(held_of(&core), ["root", "branch", "bound", "waiting"]);
     assert!(listings(&server).is_empty(), "{:?}", listings(&server));
 }
 
-/// The device deletes the branch's edge, a catch-up lets the branch go, and
-/// the server then refuses the delete: the edge comes back, and the branch
-/// with it. Until the next settle the branch is judged as out, so the
-/// refusal, which ends the write that kept `branch`, lets it go, and the
-/// settle reads it back.
 #[test]
 fn a_refused_delete_of_a_branch_edge_brings_the_branch_back() {
     let server = Scripted::start();
@@ -1738,8 +1669,6 @@ fn a_refused_delete_of_a_branch_edge_brings_the_branch_back() {
     );
 }
 
-/// `branch` moves from `root` to `other`, both under the root: the copy
-/// holds the branch as it should already, though not its child `kid`.
 #[test]
 fn a_move_within_the_root_reads_nothing() {
     let server = Scripted::start();
@@ -1793,8 +1722,6 @@ fn a_mixed_branch_moved_out_and_back_reads_nothing() {
     );
 }
 
-/// A row of a branch that is out from under the root between two settles is
-/// judged as the last settle held the branch.
 #[test]
 fn a_row_of_a_branch_moved_out_and_back_survives_a_change_between() {
     let server = Scripted::start();
@@ -1826,8 +1753,6 @@ fn a_row_of_a_branch_moved_out_and_back_survives_a_change_between() {
     );
 }
 
-/// `branch` gains `fresh` while it is out from under the root, then comes
-/// back: `fresh` is under the root now and is read.
 #[test]
 fn a_branch_out_and_back_reads_a_child_drawn_while_it_was_out() {
     let server = Scripted::start();
@@ -1868,8 +1793,6 @@ fn a_branch_out_and_back_reads_a_child_drawn_while_it_was_out() {
     );
 }
 
-/// `plain` moves away from `branch` while the branch is out from under the
-/// root; the branch then comes back without it.
 #[test]
 fn a_branch_out_and_back_lets_go_of_a_child_moved_away_while_it_was_out() {
     let server = Scripted::start();
@@ -1906,8 +1829,6 @@ fn a_branch_out_and_back_lets_go_of_a_child_moved_away_while_it_was_out() {
     assert!(listings(&server).is_empty(), "{:?}", listings(&server));
 }
 
-/// `plain` moves from `branch`, out from under the root, to the root
-/// itself, and then changes: it is under the root throughout.
 #[test]
 fn a_child_moved_under_the_root_from_a_branch_out_stays_held_through_a_change() {
     let server = Scripted::start();
@@ -1940,8 +1861,6 @@ fn a_child_moved_under_the_root_from_a_branch_out_stays_held_through_a_change() 
     );
 }
 
-/// `moved` is drawn under the root, out again and back in, in one batch:
-/// the settle reads its branch once.
 #[test]
 fn a_branch_in_out_and_in_within_one_batch_is_read_once() {
     let server = Scripted::start();
@@ -1982,9 +1901,6 @@ fn a_branch_in_out_and_in_within_one_batch_is_read_once() {
     assert!(held(&core, "moved") && held(&core, "leaf"));
 }
 
-/// A refill keeps the reach of the last settle until its edges are listed:
-/// `bound`, unpinned while the refill lists its items, is under the root
-/// all the same and stays.
 #[test]
 fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
     let server = Scripted::start();
@@ -2035,7 +1951,6 @@ fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
     server.on(
         "/items",
         vec![
-            // The probe of the query, then the listing of the items.
             listed_page(&[("root", &[])]),
             Answer::WaitFor {
                 ready: Arc::clone(&ready),
@@ -2045,7 +1960,6 @@ fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
             listed_page(&[]),
         ],
     );
-    // The refill reads the pinned row first.
     server.on("/items/bulk-get", vec![read_by_id(&ids(&["bound"]))]);
     let edges: Vec<Value> = [
         ("e-branch", "root", "branch"),
@@ -2104,7 +2018,6 @@ fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
     );
 
     ready.store(true, std::sync::atomic::Ordering::SeqCst);
-    // A change to the pins ends the attempt, which the next one resumes.
     let ended = refill.join().unwrap();
     assert!(
         matches!(&ended, Err(CoreError::StreamIncomplete { reason, .. }) if reason == "local_copy_changed"),
@@ -2177,9 +2090,6 @@ fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
     );
 }
 
-/// The copy held `root` → `a`, then went stale while the server let that
-/// edge go; the refill's replay then draws `t` under `a`. The edge to `a`
-/// is the copy's past, not the server's tree, so `t` is not under the root.
 #[test]
 fn a_refill_follows_no_edge_it_has_not_brought_again() {
     let server = Scripted::start();

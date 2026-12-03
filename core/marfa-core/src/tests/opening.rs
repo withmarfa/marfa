@@ -11,8 +11,6 @@ fn a_server_debug_shows_its_url_and_never_its_key() {
     assert!(!shown.contains("marfa_k1_debug_witness"), "{shown}");
 }
 
-/// Another connection holding a write transaction on the store, until
-/// it is let go.
 fn holding_a_write(path: &Path) -> rusqlite::Connection {
     let other = rusqlite::Connection::open(path).unwrap();
     other
@@ -59,7 +57,6 @@ fn an_open_that_writes_waits_for_another_connections_write() {
         let core = Core::open(&path, None).unwrap();
         let conn = core.conn().unwrap();
         let shipped = store::edge_type_rows(&conn).unwrap();
-        // As a build that ships an edge type the store does not hold.
         conn.execute(
             "DELETE FROM edge_types WHERE id = (SELECT max(id) FROM edge_types)",
             [],
@@ -67,7 +64,6 @@ fn an_open_that_writes_waits_for_another_connections_write() {
         .unwrap();
         shipped
     };
-    // The witness for the other test's unchanged data_version: an open that writes moves it.
     let watching = rusqlite::Connection::open(&path).unwrap();
     let before = store::data_version(&watching).unwrap();
     let other = holding_a_write(&path);
@@ -175,7 +171,6 @@ fn an_open_that_cannot_record_its_writer_origin_fails_and_queues_nothing() {
     };
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        // Delete stays possible, so a failed stamp that then clears the key is seen.
         conn.execute_batch(
             "CREATE TRIGGER no_writer_origin_insert BEFORE INSERT ON meta
                WHEN NEW.key = 'writer_origin'

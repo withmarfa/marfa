@@ -1,7 +1,3 @@
-//! A hydration, a catch-up or a follow that starts while a fill an app
-//! started holds the stream waits for that fill rather than being refused
-//! for it (`device/table-fill-waited-for`).
-
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,9 +28,9 @@ pub(crate) const WAITING: &str = "stream-waiting-for-fill";
 const FOLLOW_CLAIMING: &str = "follow-claiming";
 pub(crate) const ROWS: &str = "/items/n1/tables/steps/rows";
 
-/// Within one poll of a stop, with room for a slow machine.
+// Within one poll of a stop, with room for a slow machine.
 const SOON: Duration = Duration::from_millis(500);
-/// How long a call that waits is seen not to end.
+// How long a call that waits is seen not to end.
 const QUIET: Duration = Duration::from_millis(300);
 pub(crate) const LONG: Duration = Duration::from_secs(10);
 
@@ -92,8 +88,6 @@ fn tables_summary() -> Answer {
     scripted::certified(scripted::json(200, &summary.to_string()))
 }
 
-/// Adds to `catalog` a type declaring `steps` and `notes`, holds `n1` of it,
-/// and answers its tables: `steps` in two pages, 1,000 rows and then 500.
 pub(crate) fn hold_n1(server: &Scripted, core: &Core, mut catalog: WireCatalog) {
     {
         let conn = core.conn().unwrap();
@@ -122,8 +116,6 @@ fn created(id: &str, cursor: &str) -> String {
     scripted::event(cursor, "item.created", &payload.to_string())
 }
 
-/// A stream from `from` with `events` as `(id, cursor)`, going live at the
-/// last of them.
 pub(crate) fn events(from: &str, events: &[(&str, &str)], then: Then) -> Answer {
     let mut frames = vec![scripted::copy_marker("stream_cursor", from)];
     frames.extend(events.iter().map(|(id, cursor)| created(id, cursor)));
@@ -139,7 +131,6 @@ fn held() -> Then {
     }
 }
 
-/// Answered only once `ready` is raised.
 pub(crate) fn until(ready: &Arc<AtomicBool>, answer: Answer) -> Answer {
     Answer::WaitFor {
         ready: Arc::clone(ready),
@@ -156,7 +147,6 @@ pub(crate) struct Copy {
     path: PathBuf,
     pub(crate) server: Scripted,
     pub(crate) core: Arc<Core>,
-    /// Raised to let the follow's stream send its event.
     pub(crate) go: Arc<AtomicBool>,
 }
 
@@ -171,8 +161,6 @@ fn open(path: &Path, server: &Scripted) -> Core {
     .unwrap()
 }
 
-/// A whole copy at cursor 10 holding `n1`, whose stream sends one event
-/// once `go` is raised.
 pub(crate) fn copy() -> Copy {
     fault::observe(true);
     let server = Scripted::start();
@@ -250,8 +238,6 @@ pub(crate) fn held_at(point: &str) {
     });
 }
 
-/// Waits for a call to find the fill holding the stream, failing with how
-/// the call ended where it ended first.
 fn waits_for_fill<T: Debug>(call: &Receiver<T>, before: usize) {
     let until = Instant::now() + LONG;
     while fault::reached(WAITING) <= before {
@@ -274,7 +260,6 @@ fn hold(core: &Arc<Core>, table: &'static str) -> Receiver<Result<TableHold>> {
     on_thread(move || core.hold_table(LEDGER, table))
 }
 
-/// A hold of `steps` whose fill holds the stream until `CLAIMED` is released.
 fn held_hold(core: &Arc<Core>) -> Receiver<Result<TableHold>> {
     fault::arm(CLAIMED);
     let held = hold(core, STEPS);
@@ -298,7 +283,6 @@ pub(crate) fn cursor(core: &Core) -> Option<String> {
     store::meta_get(&core.conn().unwrap(), store::META_EVENT_CURSOR).unwrap()
 }
 
-/// The cursor, the slice and the hydration state.
 fn standing(core: &Core) -> (Option<String>, Option<String>, crate::Hydration) {
     let slice = store::meta_get(&core.conn().unwrap(), store::META_SLICE_TYPES).unwrap();
     (cursor(core), slice, core.status().unwrap().hydration)
@@ -322,9 +306,6 @@ struct Following {
     stop: Arc<AtomicBool>,
     told: Told,
     ended: Receiver<Result<FollowReport>>,
-    /// Raised once a follow made through `follow_observed` has read its
-    /// stream's live marker, after which it reads the store for owed tables
-    /// only when its flag is raised.
     live: Arc<AtomicBool>,
 }
 
@@ -385,15 +366,12 @@ fn hydrate(core: &Arc<Core>, in_place: bool) -> (Arc<AtomicBool>, Receiver<Resul
 type Holding = (Arc<Core>, Sender<Result<TableHold>>);
 type Filling = (Arc<Core>, Sender<Result<Option<FillReport>>>);
 
-/// What a watch's listener was told.
 #[derive(Default)]
 struct Heard {
     told: Told,
     ended: Mutex<Vec<Option<CoreError>>>,
-    /// Holds `steps` from inside `changed` at the first event, answering here.
     holds: Mutex<Option<Holding>>,
     holding: AtomicBool,
-    /// Asks `fill_tables` from inside `changed` at the first event.
     fills: Mutex<Option<Filling>>,
 }
 
@@ -427,8 +405,6 @@ fn failed(heard: &Heard) -> usize {
     count(&heard.told, "watch.failed")
 }
 
-/// Waits for the watch's follow to find the fill holding the stream, failing
-/// where the watch was told it failed first.
 fn source_waits(heard: &Heard, before: usize) {
     wait_until("the watch's follow never came to wait", || {
         assert_eq!(
@@ -466,8 +442,6 @@ fn a_follow_that_starts_while_a_hold_fills_waits_and_then_follows() {
     assert_eq!(report.last_failure, None);
 }
 
-/// The watch's follow, stopped for a catch-up, starts again while a hold or
-/// `fill_tables` fills.
 fn restarted_while_filling(fills: impl FnOnce(&Arc<Core>) -> Receiver<Result<FillReport>>) {
     let copy = copy();
     copy.server.on(
@@ -577,7 +551,6 @@ fn no_rows() -> Answer {
     ))
 }
 
-/// The head read and the replay a hydration asks for, at `cursor`.
 fn hydration_events(cursor: &str) -> Vec<Answer> {
     let marker = |kind| scripted::copy_marker(kind, cursor);
     vec![
@@ -614,8 +587,6 @@ fn a_hydration_that_starts_while_a_hold_fills_waits_and_then_hydrates() {
             "10"
         };
         copy.server.on("/items", vec![no_rows()]);
-        // A refill asks for the hidden row the copy holds, and the server no
-        // longer answers it.
         copy.server.on(
             "/items/bulk-get",
             vec![scripted::certified(scripted::json(
@@ -631,7 +602,6 @@ fn a_hydration_that_starts_while_a_hold_fills_waits_and_then_hydrates() {
         assert!(copy.server.seen("/events").len() <= usize::from(in_place));
         fault::release(CLAIMED);
         let hold = held.recv_timeout(LONG).unwrap();
-        // A stale copy refuses the fill once it has held the stream.
         let refused = in_place && hold == Err(CoreError::HydrationIncomplete);
         assert!(hold.is_ok() || refused, "in place {in_place}: {hold:?}");
         let report = hydrated.recv_timeout(LONG).unwrap();
@@ -746,8 +716,7 @@ fn a_follow_stopped_while_it_waits_for_a_fill_ends_with_an_empty_report() {
 #[test]
 fn of_two_calls_waiting_for_a_fill_one_takes_the_stream_and_the_other_is_refused() {
     let copy = copy();
-    // The winner holds the stream for a second, so the other cannot wake
-    // after it has finished.
+    // The winner holds the stream for a second, so the other cannot wake after it has finished.
     copy.server.on(
         "/events",
         vec![Answer::Slow {
@@ -779,7 +748,6 @@ fn of_two_calls_waiting_for_a_fill_one_takes_the_stream_and_the_other_is_refused
     }
 }
 
-/// Raised to let a follow's stream, already live, send a sentinel event.
 fn live_then_sentinel(copy: &Copy) {
     copy.server.on(
         "/events",
@@ -812,8 +780,6 @@ fn filled_told(told: &Told) -> Vec<String> {
         .collect()
 }
 
-/// Lets the follow's stream send its sentinel and waits for it, so what the
-/// follow tells before is all told.
 fn through_sentinel(copy: &Copy, follow: &Following) {
     copy.server.wait_for("/events", 1, LONG);
     copy.go.store(true, Ordering::SeqCst);
@@ -866,8 +832,7 @@ fn a_hold_made_after_a_fills_last_step_is_filled_by_the_follow_that_waited() {
 
 #[test]
 fn a_catch_up_takes_the_watch_from_a_follow_waiting_for_a_fill_within_one_poll() {
-    // The witness first: a follow held where it waits, so it cannot look at
-    // its stop, keeps the catch-up from the stream past the bound.
+    // The witness first: a follow held where it waits, so it cannot look at its stop, keeps the catch-up from the stream past the bound.
     for witness in [true, false] {
         let copy = copy();
         copy.server.on(
@@ -1000,8 +965,6 @@ fn a_listener_that_holds_a_table_while_a_catch_up_runs_deadlocks_nothing() {
             (crate::contract::CONTRACT_VERSION + 1).to_string(),
         )],
     };
-    // The source takes `e1` and then fails, letting the stream go; the
-    // catch-up reads to the head; the source restarted after it holds on.
     copy.server.on(
         "/events",
         vec![
@@ -1016,8 +979,7 @@ fn a_listener_that_holds_a_table_while_a_catch_up_runs_deadlocks_nothing() {
     *heard.holds.lock().unwrap() = Some((Arc::clone(&copy.core), answer));
     let _listening = watch(&copy.core, &heard);
     copy.server.wait_for("/events", 1, LONG);
-    // The dispatcher tells `e1` only once the source has ended, so the
-    // listener's hold finds the stream free.
+    // The dispatcher tells `e1` only once the source has ended, so the listener's hold finds the stream free.
     copy.core.watch.held_up.store(true, Ordering::SeqCst);
     copy.go.store(true, Ordering::SeqCst);
     wait_until("the watch's follow never ended", || {
@@ -1038,7 +1000,6 @@ fn a_listener_that_holds_a_table_while_a_catch_up_runs_deadlocks_nothing() {
         .expect("the catch-up never ended")
         .unwrap();
     copy.server.wait_for("/events", 4, LONG);
-    // The witness: a fill that never ends holds a catch-up past the bound.
     let copy = self::copy();
     copy.server
         .on("/events", vec![events("11", &[("e1", "11")], Then::End)]);
@@ -1111,8 +1072,6 @@ fn a_row_write_waiting_for_the_head_behind_a_fill_is_late_after_its_wait() {
             .any(|waiting| waiting.asked <= wait)
     };
     wait_until("the call never waited for the fill", asleep);
-    // Real time passing does not end the wait, and the clock one step short of
-    // the deadline does not either.
     still_running(&call, "the wait");
     let step = Duration::from_millis(1);
     crate::clock::advance(wait - step);
@@ -1136,13 +1095,10 @@ fn a_row_write_waiting_for_the_head_behind_a_fill_is_late_after_its_wait() {
     held.recv_timeout(LONG).unwrap().unwrap();
 }
 
-/// What `fill_tables` answers: on a free stream a report, and where another
-/// call holds the stream `None`.
 fn asked(core: &Core) -> Result<Option<FillReport>> {
     core.fill_tables(&AtomicBool::new(false))
 }
 
-/// Marks `table` of `n1` owed in the store, raising no flag a follow reads.
 fn owe(core: &Core, table: &str) {
     crate::tables::choose(&mut core.conn().unwrap(), LEDGER, table).unwrap();
 }
@@ -1154,15 +1110,11 @@ fn reads(copy: &Copy, path: &str) -> usize {
 const NOTES_ROWS: &str = "/items/n1/tables/notes/rows";
 const SUMMARY: &str = "/items/n1/tables";
 
-/// Asks `core` to fill its tables from another thread, so a call that waits
-/// shows as one that did not answer.
 fn asked_on_thread(core: &Arc<Core>) -> Receiver<Result<Option<FillReport>>> {
     let core = Arc::clone(core);
     on_thread(move || asked(&core))
 }
 
-/// A follow whose stream is live and sends one sentinel once `copy.go` is
-/// raised, held until it reads the store only when its flag is raised.
 fn following_live(copy: &Copy) -> Following {
     live_then_sentinel(copy);
     let follow = following(&copy.core, true);
@@ -1177,10 +1129,7 @@ fn fill_tables_while_a_follow_holds_the_stream_leaves_its_tables_to_the_follow()
     let copy = copy();
     let follow = following_live(&copy);
     owe(&copy.core, STEPS);
-    // The witness: with no `fill_tables` call, nothing wakes the follow to
-    // fill a table that went owed behind its back. The follow looks for a
-    // raised flag at the top of each round of its loop, so two rounds begun
-    // after the table went owed mean it looked and left the table.
+    // The follow looks for a raised flag at the top of each round of its loop, so two rounds begun after the table went owed mean it looked and left the table.
     let looks = || fault::reached(&format!("follow-looked:{:p}", Arc::as_ptr(&copy.core)));
     let before = looks();
     wait_until("the follow never looked twice", || looks() >= before + 2);
@@ -1218,7 +1167,6 @@ fn fill_tables_while_a_catch_up_or_hydration_holds_the_stream_answers_none_and_s
         assert_eq!(copy.server.asked(), 0, "{holder:?} sent a request");
         assert_eq!(state(&copy.core, STEPS).as_deref(), Some("owed"));
         drop(claim);
-        // The witness: with the stream free the same call reads the table.
         let report = asked(&copy.core).unwrap().expect("a free stream filled");
         assert_eq!((report.whole, report.rows), (1, 1500), "{holder:?}");
     }
@@ -1333,7 +1281,6 @@ fn a_fill_left_owed_for_a_follow_that_stops_before_it_fills_is_filled_once_on_re
     let follow = following_live(&copy);
     owe(&copy.core, STEPS);
     assert_eq!(asked(&copy.core).unwrap(), None);
-    // The follow took the flag and began its fill step, held at the summary.
     copy.server.wait_for(SUMMARY, 1, LONG);
     follow.stop.store(true, Ordering::SeqCst);
     gate.store(true, Ordering::SeqCst);

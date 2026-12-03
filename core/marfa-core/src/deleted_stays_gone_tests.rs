@@ -1,8 +1,3 @@
-//! A row or edge this device removed stays gone while the copy reads events
-//! from before its removal, until the event of the removal itself
-//! (`device/deleted-stays-gone`, `device/deleted-edge-stays-gone` and
-//! `device/deleted-item-edges-stay-gone`).
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -27,7 +22,6 @@ fn open(server: &Scripted, dir: &Path) -> Arc<Core> {
     )
 }
 
-/// A copy that has followed the stream to `10`.
 fn following(server: &Scripted, dir: &Path) -> Arc<Core> {
     server.on("/types", vec![certified(scripted::types(&[(NOTE, None)]))]);
     server.on("/edge-types", vec![certified(scripted::edge_types(&[]))]);
@@ -82,8 +76,6 @@ fn edge_event(kind: &str, edge: Value) -> String {
     json!({"event_type": kind, "edge": edge}).to_string()
 }
 
-/// One catch-up's stream: each event as `(id, kind, payload)`, then the
-/// marker that says it is live, so the catch-up ends there.
 fn replay(events: &[(&str, &str, String)]) -> Answer {
     let first = events.first().map_or("10", |(id, ..)| id);
     let last = events.last().map_or("10", |(id, ..)| id);
@@ -122,7 +114,6 @@ fn marks(core: &Core) -> i64 {
         .unwrap()
 }
 
-/// Takes the marks away as though the core kept none.
 fn without_marks(core: &Core) {
     core.conn()
         .unwrap()
@@ -130,7 +121,6 @@ fn without_marks(core: &Core) {
         .unwrap();
 }
 
-/// How the row `id`, held at version 1, is removed.
 #[derive(Clone, Copy, Debug)]
 enum Removal {
     View,
@@ -159,10 +149,6 @@ impl Removal {
     }
 }
 
-/// The copy holds `gone`, and `stays` with the edge `link` drawn from it to
-/// `gone`. It removes `gone`, then reads an older change to it and to the
-/// edge, the connection dropping before the purge's events. Answers whether
-/// the delayed events put either back, after the copy is opened again.
 fn delayed_after(removal: Removal, marked: bool) -> (bool, bool) {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
@@ -199,7 +185,6 @@ fn delayed_after(removal: Removal, marked: bool) -> (bool, bool) {
     drop(core);
 
     let core = open(&server, dir.path());
-    // An entering row's edges are read by id, which the server now refuses.
     server.on(
         "/items/gone",
         vec![certified(scripted::refusal(404, "item_not_found"))],
@@ -229,7 +214,6 @@ fn delayed_after(removal: Removal, marked: bool) -> (bool, bool) {
 #[test]
 fn a_row_removed_here_stays_gone_through_older_events_and_a_reopen() {
     for removal in [Removal::View, Removal::Purge] {
-        // The witness: with no mark, the delayed events put both back.
         assert_eq!(
             delayed_after(removal, false),
             (true, true),
@@ -331,7 +315,6 @@ fn a_removal_whose_event_the_copy_reads_while_it_is_out_leaves_no_mark() {
             assert!(Instant::now() < deadline, "the removal was never sent");
             std::thread::sleep(Duration::from_millis(1));
         }
-        // The event of the removal arrives before its answer.
         server.on(
             "/events",
             vec![replay(&[(
@@ -410,8 +393,6 @@ fn a_refused_removal_leaves_no_mark_and_hides_nothing() {
     );
 }
 
-/// The copy holds `source` and the edge `link` from it, deletes the edge and
-/// drains, the server accepting. Answers the copy and the server.
 fn edge_deleted(server: &Scripted, dir: &Path) -> Arc<Core> {
     let core = following(server, dir);
     let at = "2026-01-01T00:00:00Z";
@@ -497,8 +478,6 @@ fn an_edge_the_server_gave_and_misses_after_a_refused_edit_is_kept_until_its_del
             .collect::<Vec<_>>()
     };
     assert_eq!(unseen(), ["link"]);
-    // The stream shows the edge deleted, and the copy lets it go with no
-    // sign of a restore.
     server.on(
         "/events",
         vec![replay(&[(
@@ -532,7 +511,6 @@ fn an_edge_deleted_here_stays_gone_through_older_events_and_a_reopen() {
             )])],
         );
         core.catch_up().unwrap();
-        // The witness is the run with no mark, which takes the edge back.
         assert_eq!(
             edge_held(&core, "link"),
             !marked,
@@ -714,7 +692,6 @@ fn a_row_deleted_to_the_bin_needs_no_mark_since_its_answer_is_later() {
         Some(("trashed".into(), 1)),
         "an event from before the delete brought the row out of the bin"
     );
-    // The witness: an event later than the delete's answer is applied.
     server.on(
         "/events",
         vec![replay(&[(
@@ -730,9 +707,6 @@ fn a_row_deleted_to_the_bin_needs_no_mark_since_its_answer_is_later() {
     assert_eq!(state(&core), Some(("active".into(), 1)));
 }
 
-/// A copy that took `binned` at event 11 and deleted it to the bin, the
-/// server answering the read after the delete in the bin at
-/// `2026-01-03T00:00:00Z` and every read after that as `then`.
 fn binned_here(server: &Scripted, dir: &Path, then: Answer) -> Arc<Core> {
     let core = following(server, dir);
     server.on(
@@ -798,8 +772,6 @@ fn a_removal_keeps_the_time_the_read_after_it_shows() {
         dir.path(),
         certified(scripted::refusal(503, "unavailable")),
     );
-    // So only this device's own move to the bin shows it
-    // (`store::restored::receipts_seen`).
     assert_eq!(
         removals(&core),
         [("binned".into(), Some("2026-01-03T00:00:00Z".into()))]
@@ -815,7 +787,6 @@ fn a_removal_whose_read_says_nothing_is_let_go_and_never_read_again() {
         dir.path(),
         certified(scripted::refusal(403, "forbidden")),
     );
-    // The witness: the removal is kept for a check to read.
     assert_eq!(removals(&core).len(), 1);
     let reads = server.seen("/items/binned").len();
     server.on("/events", vec![another_event("12")]);
@@ -878,9 +849,6 @@ fn marks_do_not_grow_with_removals_whose_events_are_read() {
     assert_eq!(marks(&core), 0);
 }
 
-/// The copy removes `gone` and the server accepts, then a second removal of
-/// the same id is refused before any of the removal's events are read.
-/// Answers whether an event from before the first removal puts the row back.
 fn older_event_after_a_second_refused_removal(removal: Removal, marked: bool) -> bool {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
@@ -957,13 +925,11 @@ fn an_edge_made_again_and_its_delete_withdrawn_keeps_the_first_deletes_mark() {
         store::removed(&core.conn().unwrap(), crate::model::Subject::Edge, "link").unwrap()
     };
     assert!(removed(&core), "the accepted delete left no mark");
-    // The edge made again under its id, before the first delete's event.
     let again: crate::wire::WireEdge =
         serde_json::from_value(edge("link", "source", "target", 1)).unwrap();
     store::upsert_edge(&core.conn().unwrap(), &again).unwrap();
     core.delete_edge("link").unwrap();
     store::withdraw_edge_writes(&core.conn().unwrap(), "link", None).unwrap();
-    // The witness: the withdrawal put the edge back, so it undid the delete.
     assert!(edge_held(&core, "link"));
     assert!(
         removed(&core),
@@ -971,9 +937,6 @@ fn an_edge_made_again_and_its_delete_withdrawn_keeps_the_first_deletes_mark() {
     );
 }
 
-/// A hydration starting on either side of the mark never leaves the row
-/// purged with no mark: before it, the purge stands and is marked; after it,
-/// the copy the hydration filled is kept and so is no mark.
 #[test]
 fn a_hydration_on_either_side_of_the_mark_never_purges_unmarked() {
     let hydration_starts = |core: &Core| {

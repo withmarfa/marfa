@@ -14,7 +14,6 @@ fn a_copy_that_has_never_reached_a_server_saves_against_the_types_marfa_ships() 
         .unwrap();
     assert_eq!(note.kind, WriteKind::CreateItem);
     assert_eq!(note.outcome().unwrap(), None);
-    // Held, read and found, at the tier an app reads unless it says.
     let id = note.item_id.clone().unwrap();
     let held = core.get(&id).unwrap().unwrap();
     assert_eq!(held.tier, Some(Tier::Library));
@@ -34,7 +33,6 @@ fn a_copy_that_has_never_reached_a_server_saves_against_the_types_marfa_ships() 
     );
     assert_eq!(core.queue().unwrap().len(), 1);
     assert_eq!(core.status().unwrap().hydration, Hydration::Never);
-    // The catalog is Marfa's own, and the server's is not held.
     assert!(
         core.item_types()
             .unwrap()
@@ -43,7 +41,6 @@ fn a_copy_that_has_never_reached_a_server_saves_against_the_types_marfa_ships() 
     );
     assert!(!core.edge_types().unwrap().is_empty());
     assert_eq!(core.status().unwrap().catalog_version, None);
-    // What the type refuses is refused here, before anything is queued.
     assert!(matches!(
         core.create_item(&Draft {
             r#type: "core.note".into(),
@@ -60,7 +57,6 @@ fn a_copy_that_has_never_reached_a_server_saves_against_the_types_marfa_ships() 
         Err(CoreError::UnknownType { .. })
     ));
     assert_eq!(core.queue().unwrap().len(), 1);
-    // Nothing here can send it: a drain waits for a server and a copy.
     assert!(core.drain().is_err());
 }
 
@@ -81,7 +77,6 @@ fn a_copy_checks_what_it_queues_against_the_types_the_app_declares() {
             ..Default::default()
         })
     };
-    // The witness: the type is refused until it is declared.
     assert!(matches!(
         create(serde_json::json!({ "title": "Soup" })),
         Err(CoreError::UnknownType { .. })
@@ -96,8 +91,6 @@ fn a_copy_checks_what_it_queues_against_the_types_the_app_declares() {
         create(serde_json::json!({ "title": "Soup", "servings": "four" })),
         Err(CoreError::Validation { .. })
     ));
-    // Declared again, it is the new declaration; declared types survive a
-    // reopen, which is how an app that declares at launch finds them.
     let renumbered = serde_json::json!({
         "id": "app.recipe.entry",
         "fields": { "title": { "type": "number", "required": true } },
@@ -126,8 +119,6 @@ fn a_declaration_is_the_whole_set_the_app_holds() {
     core.declare_types(&[serde_json::json!({ "id": "app.recipe.entry", "fields": {} })])
         .unwrap();
     assert!(core.create_item(&draft("app.recipe.entry")).is_ok());
-    // The app renames its type: the old one is no longer one it holds a
-    // write to, and no longer one a hydration would register.
     core.declare_types(&[serde_json::json!({ "id": "app.dish.entry", "fields": {} })])
         .unwrap();
     assert!(matches!(
@@ -247,7 +238,6 @@ fn a_declaration_refuses_a_list_of_entries_and_a_currency_the_server_refuses() {
             "{what} was declared"
         );
     }
-    // The witness: the same fields, mended, are declared and judge a write.
     declare(entries(serde_json::json!({
         "a": { "type": "string", "required": true },
         "b": { "type": "integer", "minimum": 1 },
@@ -255,7 +245,6 @@ fn a_declaration_refuses_a_list_of_entries_and_a_currency_the_server_refuses() {
     })))
     .unwrap();
     declare(serde_json::json!({ "type": "string", "format": "currency" })).unwrap();
-    // Nothing of a refused declaration was kept.
     assert_eq!(core.declared_types().unwrap().len(), 1);
 }
 
@@ -269,7 +258,6 @@ fn a_declaration_holds_a_member_of_entries_to_the_checks_it_makes_of_a_field() {
         })])
     };
     let words = serde_json::json!([{ "value": "open", "group": "not_started" }]);
-    // Each is refused on a field of its own, and so on a member.
     let checks = [
         (
             "status_values on a string",
@@ -301,7 +289,6 @@ fn a_declaration_holds_a_member_of_entries_to_the_checks_it_makes_of_a_field() {
             "{what} was declared on a member"
         );
     }
-    // The witness: the mended members are declared.
     declare(serde_json::json!({
         "type": "array", "items_type": "object", "items_fields": {
             "a": { "type": "string" },
@@ -321,8 +308,6 @@ fn a_declared_format_that_is_a_kind_is_judged_as_the_server_judges_that_kind() {
         })])
     };
     let entries = |member: serde_json::Value| serde_json::json!({ "type": "array", "items_type": "object", "items_fields": { "m": member } });
-    // The server turns a string's format into the kind (`normalizeFieldDefinition`),
-    // and an entry does not take a thumbnail.
     assert!(
         matches!(
             declare(serde_json::json!({
@@ -377,7 +362,6 @@ fn a_declared_format_that_is_a_kind_is_judged_as_the_server_judges_that_kind() {
         };
         assert!(message.contains(named), "{message}");
     }
-    // The witness: the plain kinds judge the same.
     assert!(
         create(serde_json::json!({ "site": "https://example.com/" })).is_ok(),
         "a url was refused"
@@ -508,8 +492,6 @@ fn a_declaration_is_refused_when_it_names_marfas_types_or_breaks_the_rules() {
         }
     }
     assert!(core.declared_types().unwrap().is_empty());
-    // A parent may be declared in the same call, after its child, or be one
-    // Marfa ships.
     core.declare_types(&[
         serde_json::json!({ "id": "app.child.entry", "parent": "app.parent.entry" }),
         serde_json::json!({ "id": "app.parent.entry", "parent": "core.note" }),
@@ -539,7 +521,6 @@ fn an_unchanged_type_catalog_is_not_written_again() {
         before,
         "the same catalog was written again, and a reader was told of a save that changed nothing"
     );
-    // The same catalog in another order is the same catalog.
     let two = [
         store::testing::wire_type("core.note", None, Some("title")),
         store::testing::wire_type("user.recipe", None, Some("title")),

@@ -806,10 +806,6 @@ fn until(what: &str, done: impl Fn() -> bool) {
 #[cfg(debug_assertions)]
 type Looked = crate::Result<Option<crate::wire::WireItemWithMetadata>>;
 
-/// Two lookups of a link by id, each refused once with `401`, the first
-/// renewal failing once `fail` says so. Answers how each lookup ended, how
-/// many renewals started and how many item requests were sent, once both
-/// requests have ended.
 #[cfg(debug_assertions)]
 fn lookups_behind_a_failing_renewal(
     stop: &AtomicBool,
@@ -880,7 +876,6 @@ fn a_lookup_stopped_before_its_caller_looks_again_starts_no_renewal_of_its_own()
         let stop = Arc::new(AtomicBool::new(false));
         let fail = Arc::new(AtomicBool::new(false));
         let failing = Arc::clone(&fail);
-        // Fails at once after the stop, before the caller looks again.
         let (ended, started, sent) = lookups_behind_a_failing_renewal(
             &stop,
             move || failing.load(std::sync::atomic::Ordering::SeqCst),
@@ -973,7 +968,6 @@ fn a_lookup_stopped_while_the_root_is_read_sends_no_item_request_however_soon_th
             let looking = scope
                 .spawn(|| crate::catch_up::item_checked_unless_stopped(&core, http, &stop, ITEM));
             server.wait_for("/", roots + 1, std::time::Duration::from_secs(5));
-            // Answers at once after the stop, before the caller looks again.
             if stopped {
                 stop.store(true, std::sync::atomic::Ordering::SeqCst);
             }
@@ -996,11 +990,6 @@ fn a_lookup_stopped_while_the_root_is_read_sends_no_item_request_however_soon_th
     }
 }
 
-/// A follow of a copy whose stream open waits on `held`, answered `first`
-/// once released, which is just after the stop where `stopped`, and `then`
-/// after. Answers the
-/// paths the open then sent and how many renewals started, once the open's
-/// request has ended, or, where nothing stops it, once the stream is opened.
 #[cfg(debug_assertions)]
 fn a_follows_open_held_at(
     held: &str,
@@ -1163,7 +1152,6 @@ fn instance_changed(refusal: &CoreError) {
     }
 }
 
-/// The bin is for recovery, so its read asks for hidden items too (`device/read-hidden-bin`).
 #[test]
 fn the_bin_and_a_binned_item_are_read_with_hidden_items() {
     let server = Scripted::start();
@@ -1199,7 +1187,6 @@ fn the_bin_is_read_of_no_other_instance_at_the_copys_origin() {
     bin_answers(&server);
     let (dir, writer, reader) = writer_and_reader(&server);
 
-    // The witness: both handles read the bin of the copy's own instance.
     writer.bin(None, None, 50).unwrap();
     reader.bin(None, None, 50).unwrap();
     assert_eq!(server.seen("/items").len(), 2);
@@ -1275,7 +1262,6 @@ fn a_pin_sends_no_item_id_to_another_instance_at_the_copys_origin() {
         let core = copy_in_keyed(&server, dir.path(), "k");
         let pinned = core.pin(ITEM);
         if !replaced {
-            // The witness: the copy's own instance is asked for the item.
             assert_eq!(pinned.unwrap_err().code(), "not_found");
             assert_eq!(server.seen(&format!("/items/{ITEM}")).len(), 1);
             continue;
@@ -1305,7 +1291,6 @@ fn a_link_by_name_sends_no_name_to_another_instance_and_expires_the_copy() {
         let dir = tempfile::tempdir().unwrap();
         let core = copy_in_keyed(&server, dir.path(), "k");
 
-        // The witness: the copy's own instance is asked for the name.
         with_resolver(&core, &crate::NEVER_STOPPED, |resolver| {
             assert!(matches!(
                 resolver.resolve("Witness").unwrap(),

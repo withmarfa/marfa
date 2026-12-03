@@ -4,8 +4,6 @@ fn answered(conn: &Connection, id: &str) {
     conn.execute("INSERT INTO queue (id, kind, idempotency_key, payload, verdict, sent, depends_on, queued_at) VALUES (?1, 'add_tag', ?1, '{}', 'accepted', 1, '[]', '2026-01-01T00:00:00Z')", [id]).unwrap();
 }
 
-/// A body's edge create the server refused as a duplicate: the body rule
-/// reads that answer and discards the row.
 fn pending_body_duplicate() -> (Core, String) {
     let core = Core::open_in_memory(None).unwrap();
     let note = |title: &str, body: String| {
@@ -63,8 +61,6 @@ fn forgetting_named_writes_leaves_a_body_answer_nobody_named() {
         core.queue().unwrap().iter().any(|row| row.id == edge),
         "the body rule discarded a refused edge create nobody named"
     );
-    // The witness, and the later call that does take it: the body rule
-    // still reads the answer, so clearing everything discards it.
     core.forget_answered().unwrap();
     assert!(
         core.queue().unwrap().iter().all(|row| row.id != edge),

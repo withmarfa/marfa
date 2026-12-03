@@ -1,7 +1,3 @@
-//! A write whose answer was lost under one credential, drained under
-//! another: the server keeps an idempotency key to the credential that sent
-//! it, so the copy reads the subject before it sends the write again.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -36,7 +32,6 @@ fn item(id: &str, title: &str, version: i64) -> serde_json::Value {
     item
 }
 
-/// The item as the server reads it at `version`, with `title`.
 fn held(id: &str, title: &str, version: i64) -> Answer {
     held_as(id, title, version, "active", &[])
 }
@@ -55,8 +50,6 @@ fn held_as(id: &str, title: &str, version: i64, state: &str, tags: &[&str]) -> A
     certified(scripted::json(200, &read.to_string()))
 }
 
-/// The server answers a read by id `404` for an item in the bin, and finds
-/// it in every state.
 fn binned(server: &Scripted, id: &str) {
     let mut trashed = item(id, id, 2);
     trashed["state"] = "trashed".into();
@@ -181,7 +174,6 @@ fn delete_edge(core: &Core) -> QueuedWrite {
     core.delete_edge(LINK).unwrap()
 }
 
-/// Where `queued` is sent.
 fn door(queued: &QueuedWrite) -> String {
     let item = || path(queued.item_id.as_deref().unwrap());
     match queued.kind {
@@ -197,8 +189,6 @@ fn door(queued: &QueuedWrite) -> String {
     }
 }
 
-/// Queues one write on a copy under the key `first`, and sends it with its
-/// answer lost: a lost answer ends a drain, so each write has its own copy.
 fn lost_under_first(
     server: &Scripted,
     dir: &std::path::Path,
@@ -261,7 +251,6 @@ fn under(server: &Scripted, path: &str, key: &str) -> Vec<Seen> {
         .collect()
 }
 
-/// Each request to `subject` under `key`, in order, as `"read"` or `"write"`.
 fn asked_under(server: &Scripted, subject: &str, key: &str) -> Vec<&'static str> {
     under(server, subject, key)
         .into_iter()
@@ -294,7 +283,6 @@ fn settles_an_edit_the_server_applied_under_another_key_from_its_read_without_se
 
     assert_eq!(report.undelivered, 0, "{report:?}");
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
-    // The second read is the read-back every write the server holds gets.
     assert_eq!(
         asked_under(&server, &path(EDITED), "second"),
         ["read", "read"],
@@ -368,7 +356,6 @@ fn sends_an_edit_and_a_delete_the_server_never_applied_again_under_the_new_key()
 
         assert_eq!(report.undelivered, 0, "{subject}: {report:?}");
         assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
-        // A write the server took is read back once it answers.
         assert_eq!(
             asked_under(&server, &path(subject), "second"),
             ["read", "write", "read"],
@@ -381,21 +368,15 @@ fn sends_an_edit_and_a_delete_the_server_never_applied_again_under_the_new_key()
     }
 }
 
-/// One kind of write, judged from a read of `read`: `holds` is what the
-/// server answers where the lost send landed, `lacks` where it did not, and
-/// `answer` the door's answer to the write sent again.
 struct Judged {
     write: fn(&Core) -> QueuedWrite,
     read: String,
     holds: Answer,
     lacks: Answer,
     answer: Answer,
-    /// The version the write sent again names, where its door takes one.
     names: Option<&'static str>,
 }
 
-/// Both items as the server holds them, for the read a settled write's
-/// answer owes.
 fn both_held(server: &Scripted) {
     for id in [EDITED, DELETED] {
         server.on(&path(id), vec![held(id, id, 1)]);
@@ -491,7 +472,6 @@ fn settles_each_kind_of_write_the_server_holds_under_another_key_without_sending
                 server.on(&case.read, vec![case.holds.clone()]);
             }
             server.on_query(&case.read, "state=any", vec![case.holds]);
-            // A state move the server made already, sent again, is refused.
             server.on(
                 &door(&queued),
                 vec![certified(scripted::refusal(409, "invalid_transition"))],
@@ -545,9 +525,6 @@ fn sends_each_kind_of_write_the_server_lacks_again_naming_the_version_it_was_sen
     }
 }
 
-/// The edge delete's read answers `404` for an edge that is gone and for
-/// one this credential may not read, and the item delete's for one gone or
-/// of a type it may not read.
 #[test]
 fn a_removal_whose_subject_reads_as_absent_is_never_accepted_and_never_sent() {
     for write in [remove as fn(&Core) -> QueuedWrite, delete_edge, trash] {
@@ -598,8 +575,6 @@ fn a_removal_whose_subject_reads_as_absent_is_never_accepted_and_never_sent() {
             "{kind}: a removal nothing could judge went out again"
         );
 
-        // The witness: released, and drained under the credential that sent
-        // it, it goes out again under its key.
         assert!(core.release(&queued.id).unwrap(), "{kind}");
         drop(core);
         let ok = || certified(scripted::json(200, "{\"ok\":true}"));
@@ -714,7 +689,6 @@ fn a_read_that_fails_leaves_the_write_owed_and_marks_nothing() {
         "a write that never went out under the new key was marked as sent under it"
     );
 
-    // The witness: once the read answers, the same drain settles it.
     server.on(&path(EDITED), vec![held(EDITED, "edited", 2)]);
     assert_eq!(core.drain().unwrap().undelivered, 0);
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
@@ -802,15 +776,11 @@ fn a_renewed_token_sends_a_lost_write_again_under_its_key_without_a_read() {
         ],
     );
     assert_eq!(core.drain().unwrap().undelivered, 1);
-    // The token is renewed while the edit is sent again, and the answer is
-    // lost once more.
     assert_eq!(core.drain().unwrap().undelivered, 1);
     let report = core.drain().unwrap();
 
     assert_eq!(report.undelivered, 0, "{report:?}");
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
-    // The witness: the renewal happened, and the edit went out under it.
-    // The read is the replayed answer's own, once the edit is taken.
     assert_eq!(
         asked_under(&server, &path(EDITED), "fresh"),
         ["write", "write", "read"],
@@ -853,7 +823,6 @@ fn discarding_or_withdrawing_a_write_sent_before_forgets_what_it_was_sent_with()
                 })
                 .collect::<Vec<_>>()
         };
-        // The witness: the write kept what it was sent with until it left.
         assert!(kept(&core).contains(&"sent_as/"), "{discarded}");
 
         if discarded {
@@ -867,8 +836,6 @@ fn discarding_or_withdrawing_a_write_sent_before_forgets_what_it_was_sent_with()
     }
 }
 
-/// The server's item for a create by the natural key `ext-1`, stamped with
-/// the source of the key `first`.
 fn made_by_first(id: &str) -> serde_json::Value {
     let mut made = item(id, "made", 1);
     made["source"] = "first-source".into();
@@ -876,9 +843,6 @@ fn made_by_first(id: &str) -> serde_json::Value {
     made
 }
 
-/// Queues a create by the natural key `ext-1` naming no source on a copy
-/// under the key `first`, whose source is `first-source`, and sends it with
-/// its answer lost.
 fn create_lost_under_first(server: &Scripted, dir: &std::path::Path) -> QueuedWrite {
     create_lost_under(
         server,
@@ -888,8 +852,6 @@ fn create_lost_under_first(server: &Scripted, dir: &std::path::Path) -> QueuedWr
     )
 }
 
-/// As `create_lost_under_first`, under `key`, whose own source is what
-/// `current` answers for `GET /keys/current`.
 fn create_lost_under(
     server: &Scripted,
     dir: &std::path::Path,
@@ -915,15 +877,10 @@ fn create_lost_under(
     queued
 }
 
-/// `GET /keys/current` refuses a credential that is not a key, such as a
-/// signed-in app's token.
 fn not_a_key() -> Answer {
     scripted::refusal(403, "forbidden")
 }
 
-/// Two tokens of one app share the source the server stamps their writes
-/// with, so a create naming none goes again under the second and the
-/// server merges it by its natural key.
 #[test]
 fn a_create_naming_no_source_goes_again_under_a_token_where_neither_source_is_known() {
     let made = "01a1f3ff-eadc-7476-9ca3-487fa3a2282b";
@@ -964,8 +921,6 @@ fn a_create_naming_no_source_goes_again_under_a_token_where_neither_source_is_kn
     );
 }
 
-/// Where only one of the source the create was stamped with and the
-/// current credential's own is known, the two may differ.
 #[test]
 fn a_create_naming_no_source_is_held_where_only_one_source_is_known() {
     for (first, second) in [("first", "second-token"), ("first-token", "second")] {
@@ -1021,7 +976,6 @@ fn a_create_naming_no_source_is_held_where_only_one_source_is_known() {
     }
 }
 
-/// A lookup is no conditional read, so its answer carries no reach.
 fn found_by_key(server: &Scripted, found: Vec<serde_json::Value>) {
     server.on(
         "/items/lookup",
@@ -1073,9 +1027,6 @@ fn settles_a_create_by_natural_key_sent_under_another_key_from_a_lookup_of_the_k
     assert!(core.get(made).unwrap().is_some());
 }
 
-/// Sent again naming no source, a create the server does not hold is
-/// stamped with the new key's source, so under a key of another source it
-/// would make a second item under the same natural key.
 #[test]
 fn a_create_naming_no_source_goes_again_only_under_a_key_of_the_source_it_was_stamped_with() {
     let made = "01a1f3ff-eadc-7476-9ca3-487fa3a2282b";
@@ -1126,9 +1077,6 @@ fn a_create_naming_no_source_goes_again_only_under_a_key_of_the_source_it_was_st
     }
 }
 
-/// A create by natural key whose row the server holds with every property
-/// sent, and without the edge or state the create names, or with them. An
-/// edge the read does not show may be one this key may not read.
 #[test]
 fn a_create_by_natural_key_is_held_only_with_the_state_and_edges_it_names() {
     let made = "01a1f3ff-eadc-7476-9ca3-487fa3a2282b";
@@ -1226,8 +1174,6 @@ fn link_to(id: &str, from: &str, to: &str) -> serde_json::Value {
     })
 }
 
-/// An edge type holding more targets than one block of an item read
-/// carries is read to its end through the listing that continues it.
 #[test]
 fn a_create_whose_edge_type_holds_more_than_a_block_is_judged_from_every_page() {
     let made = "01a1f3ff-eadc-7476-9ca3-487fa3a2282b";
@@ -1320,8 +1266,6 @@ fn a_create_whose_edge_type_holds_more_than_a_block_is_judged_from_every_page() 
     }
 }
 
-/// A release that mints a fresh key forgets the version the write was
-/// first sent at, so under a third credential it goes unguarded, as released.
 #[test]
 fn a_write_released_with_a_fresh_key_is_not_blocked_again_under_a_third_key() {
     let server = Scripted::start();
@@ -1359,8 +1303,6 @@ fn a_write_released_with_a_fresh_key_is_not_blocked_again_under_a_third_key() {
     assert!(!writes[0].query.contains("version="), "{}", writes[0].query);
 }
 
-/// A create by natural key on a row the copy held when it was first sent
-/// merges into that row, and sent again names the version it held.
 #[test]
 fn a_create_merged_into_a_held_row_names_the_version_it_was_first_sent_at() {
     let server = Scripted::start();
@@ -1479,7 +1421,6 @@ fn a_judging_read_renewed_partway_sends_no_item_id_to_another_instance_at_the_ad
         let drained = core.drain();
 
         if !replaced {
-            // The witness: the read goes on under the renewed credential.
             assert_eq!(drained.unwrap().undelivered, 0);
             assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
             assert_eq!(asked_under(&server, &path(EDITED), "fresh")[0], "read");
@@ -1496,7 +1437,6 @@ fn a_judging_read_renewed_partway_sends_no_item_id_to_another_instance_at_the_ad
             "the item id reached the instance that replaced the copy's own"
         );
         assert!(writes_under(&server, &path(EDITED), "second").is_empty());
-        // Held for the instance now at the address, which has seen no attempt.
         assert!(!sent(&core, &queued.id));
         assert_eq!(verdict(&core, &queued.id), None);
     }
@@ -1504,8 +1444,6 @@ fn a_judging_read_renewed_partway_sends_no_item_id_to_another_instance_at_the_ad
 
 const NAMED: &str = "01a1f3ff-eae0-7c1d-8f2b-3a4c5d6e7f80";
 
-/// The server's item for a create naming the id `NAMED` and the natural key
-/// `ext-1` under the source `claimed`, at `version`, with `title`.
 fn named_item(title: &str, version: i64) -> serde_json::Value {
     let mut made = item(NAMED, title, version);
     made["source"] = "claimed".into();
@@ -1521,9 +1459,6 @@ fn named_read(item: serde_json::Value) -> Answer {
     ))
 }
 
-/// Queues a create naming its id, a source and a natural key on a copy under
-/// the key `first`, with an edit of it behind, and sends the create with its
-/// answer lost.
 fn named_create_lost_under_first(
     server: &Scripted,
     dir: &std::path::Path,
@@ -1579,8 +1514,6 @@ fn named_create_lost_under_first(
     (queued, later)
 }
 
-/// Sent again under another key, a create naming its id and a natural key is
-/// a natural-key upsert, which would replace an edit made since it landed.
 #[test]
 fn a_create_naming_its_id_and_natural_key_is_settled_from_its_item_without_replacing_a_later_edit()
 {
@@ -1630,8 +1563,6 @@ fn a_create_naming_its_id_and_natural_key_is_settled_from_its_item_without_repla
     assert_eq!(verdict(&core, &later.id), Some(Verdict::Accepted));
 }
 
-/// The witness: a create the server holds nothing of at its id goes again,
-/// once, under the new key.
 #[test]
 fn a_create_naming_its_id_and_natural_key_that_never_landed_goes_again_under_another_key() {
     let server = Scripted::start();

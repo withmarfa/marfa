@@ -13,25 +13,19 @@ use rusqlite::Connection;
 
 use crate::{Core, CoreError, Handle};
 
-/// `path` with `suffix` appended to its file name, as SQLite names a store's
-/// log and the core names its lock.
 fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
 }
 
-/// The length and a digest of the store and of each of its logs, `None`
-/// where a file is absent. The shared-memory index is left out: it is
-/// rebuilt from the log by whoever opens the store, so it holds nothing of
-/// the store's own.
+// The `-shm` index is left out, as whoever opens the store makes it, and an empty log counts as none.
 fn files(path: &Path) -> Vec<(PathBuf, Option<(usize, u64)>)> {
     use std::hash::{Hash, Hasher};
     ["", "-wal", "-journal"]
         .into_iter()
         .map(|suffix| {
             let file = beside(path, suffix);
-            // An empty log holds nothing of the store, so it counts as no log.
             let held = std::fs::read(&file)
                 .ok()
                 .filter(|bytes| !(suffix == "-wal" && bytes.is_empty()))
@@ -54,8 +48,6 @@ fn queue_one(conn: &Connection) {
     .unwrap();
 }
 
-/// What another build would have left: this build's store at another
-/// schema version, holding one unsent write where `unsent`.
 fn refused_store(unsent: bool) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
@@ -74,9 +66,6 @@ fn refused_store(unsent: bool) -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-/// Runs `sql` so that what it wrote stays in the store's write-ahead log, as
-/// a process that ended without closing the store leaves it: the store file
-/// alone does not hold it.
 fn in_log(path: &Path, sql: &str) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch("PRAGMA wal_autocheckpoint = 0;")
@@ -85,7 +74,6 @@ fn in_log(path: &Path, sql: &str) {
     let kept = beside(path, ".kept");
     std::fs::copy(path, &kept).unwrap();
     std::fs::copy(beside(path, "-wal"), beside(&kept, "-wal")).unwrap();
-    // Closing checkpoints the log into the store and removes it.
     drop(conn);
     std::fs::rename(&kept, path).unwrap();
     std::fs::rename(beside(&kept, "-wal"), beside(path, "-wal")).unwrap();
@@ -99,7 +87,6 @@ fn refusal(path: &Path) -> CoreError {
     }
 }
 
-/// Nothing beside the store is a copy set aside, whatever `n` it took.
 fn no_set_aside_copy(path: &Path) {
     let left: Vec<String> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
@@ -112,7 +99,6 @@ fn no_set_aside_copy(path: &Path) {
 #[test]
 fn a_refused_store_holding_nothing_unsent_is_replaced_and_opened_as_the_writer() {
     let (_dir, path) = refused_store(false);
-    // The witness: the store is refused, holding nothing unsent.
     assert!(matches!(
         refusal(&path),
         CoreError::WrongSchema {
@@ -190,8 +176,6 @@ fn a_refused_store_holding_unsent_writes_is_refused_with_the_count_and_left_as_i
     assert_eq!(files(&path), before, "the refused store changed");
     no_set_aside_copy(&path);
 
-    // A queue whose shape hides its count is refused too, since what it
-    // holds cannot be known.
     Connection::open(&path)
         .unwrap()
         .execute_batch("ALTER TABLE queue RENAME COLUMN verdict TO answer_kind")
@@ -223,8 +207,6 @@ fn a_write_held_only_in_the_log_is_counted_and_the_log_goes_with_its_store() {
     ));
     assert_eq!(files(&path), before, "the store or its log changed");
 
-    // With the write answered in the log, the store and its log are both
-    // replaced: a log left beside the new store would be read into it.
     in_log(&path, "UPDATE queue SET verdict = 'accepted', sent = 1");
     assert!(matches!(
         refusal(&path),
@@ -257,7 +239,6 @@ fn a_store_another_process_writes_is_refused_as_held_and_never_replaced() {
         "a store another process holds changed"
     );
 
-    // The witness: once let go, the same store is replaced.
     drop(held);
     let core = Core::replace_refused(&path, None).unwrap();
     assert_eq!(core.handle(), Handle::Writer);
@@ -318,9 +299,7 @@ fn no_store_and_a_file_that_is_not_a_store_are_refused_and_left_alone() {
     assert_eq!(files(&words), before);
 }
 
-/// The names of everything beside the store, sorted, but for its
-/// shared-memory index: reading a store that has a log makes one, and it is
-/// rebuilt from the log by whoever opens the store.
+// Without the `-shm` index, which reading a store that has a log makes.
 fn listing(path: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
@@ -342,8 +321,6 @@ fn a_store_that_cannot_be_made_leaves_the_refused_one_where_it_was() {
     let before = files(&path);
     assert!(before[1].1.is_some_and(|(length, _)| length > 0));
     let names = listing(&path);
-    // The fault fires once the new store's file has been made, so what the
-    // call removes is a real partial store.
     let failed = {
         let _fault = crate::fault::fail_on_this_thread("replace-refused-make");
         Core::replace_refused(&path, None)
@@ -372,15 +349,12 @@ fn a_store_that_cannot_be_made_leaves_the_refused_one_where_it_was() {
         }
     ));
 
-    // The witness: without the fault, the same call replaces it.
     assert_eq!(
         Core::replace_refused(&path, None).unwrap().handle(),
         Handle::Writer
     );
 }
 
-/// Leaves what a replacement that did not finish would have: copies set aside
-/// under `.refused-1` and `.refused-2`, each with a log.
 fn leave_copies(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut left = Vec::new();
     for aside in [".refused-1", ".refused-2"] {
@@ -410,7 +384,6 @@ fn a_copy_left_set_aside_does_not_block_a_replacement_and_is_never_overwritten()
     let (_dir, path) = refused_store(false);
     let left = leave_copies(&path);
 
-    // The witness: the store is refused, so the call has something to do.
     assert!(matches!(refusal(&path), CoreError::WrongSchema { .. }));
     let core = Core::replace_refused(&path, None).unwrap();
     assert_eq!(core.handle(), Handle::Writer);
@@ -430,7 +403,6 @@ fn replacements_in_a_row_after_a_leftover_set_aside_overwrite_nothing() {
         drop(Core::replace_refused(&path, None).unwrap());
         assert_untouched(&left);
         no_numbered_copy_beyond_leftovers(&path);
-        // Another build refuses the store again.
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch("PRAGMA user_version = 0").unwrap();
     }
@@ -455,8 +427,6 @@ fn a_set_aside_copy_takes_the_first_name_whose_every_file_is_free() {
         name(1)
     );
 
-    // Each file of a copy, alone, takes its name: a log with no store beside
-    // it would be read into whatever store came to hold that name.
     for (n, suffix) in [(1, "-shm"), (2, "-wal"), (3, "-journal"), (4, "")] {
         std::fs::write(beside(&name(n), suffix), b"left").unwrap();
         assert_eq!(
@@ -501,14 +471,12 @@ fn a_store_with_every_set_aside_name_taken_is_refused_and_left_alone() {
     assert_eq!(listing(&path), names);
 }
 
-/// The refused store, with `sql` run on it.
 fn refused_store_with(sql: &str) -> (tempfile::TempDir, PathBuf) {
     let (dir, path) = refused_store(false);
     Connection::open(&path).unwrap().execute_batch(sql).unwrap();
     (dir, path)
 }
 
-/// The file budget the replaced store gives.
 fn budget_after_replacing(path: &Path) -> crate::FileBudget {
     let core = Core::replace_refused(path, None).unwrap();
     core.file_budget().unwrap()

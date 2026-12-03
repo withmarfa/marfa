@@ -1,8 +1,3 @@
-//! A part's or an excerpt's name in a working copy: "<edge label> <host
-//! name>" from the target of its oldest `with-hosts` or `excerpt-of` edge
-//! that the copy holds out of the bin, as the server names it
-//! (`types/item-name-part`, `device/item-name-part`).
-
 use serde_json::{Map, Value, json};
 
 use crate::scripted::Scripted;
@@ -82,7 +77,6 @@ fn names_a_comment_after_its_issue_and_previews_its_whole_body() {
             preview: Some("LGTM Ship it".into()),
         }
     );
-    // Without its id the copy cannot find its hosts, so the body names it.
     let properties: Map<String, Value> = json!({ "body": "LGTM\n\nShip it" })
         .as_object()
         .unwrap()
@@ -124,7 +118,6 @@ fn names_a_part_by_its_body_when_no_host_is_held_out_of_the_bin() {
     );
     edge(&core, "e2", "stray", "elsewhere", "comments-on", AT);
     assert_eq!(name(&core, "stray").as_deref(), Some("Seen it"));
-    // A host in the bin names nothing either.
     put(
         &core,
         &row(
@@ -135,7 +128,6 @@ fn names_a_part_by_its_body_when_no_host_is_held_out_of_the_bin() {
         ),
     );
     assert_eq!(name(&core, "comment").as_deref(), Some("LGTM"));
-    // The witness: back out of the bin, it names the comment again.
     put(
         &core,
         &row(
@@ -184,7 +176,6 @@ fn names_a_highlight_after_its_source_and_never_by_its_passage() {
             preview: Some("A passage worth keeping".into()),
         }
     );
-    // A source in the bin names nothing, and the passage still does not.
     put(&core, &row("book", "core.media.book", "trashed", book));
     assert_eq!(name(&core, "highlight"), None);
 }
@@ -291,8 +282,6 @@ fn bounds_a_part_name_as_every_name_is_bounded() {
     );
 }
 
-/// The part cases the server's summaries are held to as well
-/// (`compliance/item-summaries.test.ts`).
 const SHARED: &str = include_str!("../../../conformance/fixtures/item-display.json");
 
 #[derive(serde::Deserialize)]

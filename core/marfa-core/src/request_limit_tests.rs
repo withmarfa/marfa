@@ -1,5 +1,3 @@
-//! What a device does with the request size a server publishes at its root.
-
 use crate::contract::CONTRACT_VERSION;
 use crate::model::{OVER_REQUEST_LIMIT, RequestLimit, Verdict};
 use crate::scripted::{self, Answer, INSTANCE, Scripted};
@@ -32,7 +30,6 @@ fn long_note(length: usize) -> Draft {
     draft
 }
 
-/// The item a create was queued for, and the bytes its write sends.
 fn queued_size(core: &Core, draft: &Draft) -> (String, usize) {
     let row = core.create_item(draft).unwrap();
     let size = store::payload_of(&core.conn().unwrap(), &row.id)
@@ -41,7 +38,6 @@ fn queued_size(core: &Core, draft: &Draft) -> (String, usize) {
     (row.item_id.unwrap(), size)
 }
 
-/// The creates sent. The read a refusal owes lists the bin at the same path.
 fn sends(server: &Scripted) -> usize {
     server
         .seen("/items")
@@ -50,7 +46,6 @@ fn sends(server: &Scripted) -> usize {
         .count()
 }
 
-/// Answers the read a refused create owes: no such row, in the bin or out.
 fn holding_no_row(server: &Scripted, id: &str) {
     server.on(
         &format!("/items/{id}"),
@@ -101,7 +96,6 @@ fn a_write_over_the_limit_the_root_names_is_refused_unsent_and_one_at_it_goes() 
         refusal,
         "the queue forgot why the write was refused"
     );
-    // The witness: a refusal the server sent names no request limit.
     assert_eq!(
         crate::model::Refusal::read(
             "item_not_found",
@@ -111,7 +105,6 @@ fn a_write_over_the_limit_the_root_names_is_refused_unsent_and_one_at_it_goes() 
         None
     );
 
-    // The witness: a body of exactly the limit is sent.
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
@@ -238,7 +231,6 @@ fn a_write_refused_as_it_was_queued_has_the_next_drain_read_the_root_once() {
     let core = copy(&server);
     holding_a_catalog(&core);
     store::note_request_limit(&core.conn().unwrap(), Some(100)).unwrap();
-    // The witness: with nothing refused, an empty drain asks nothing.
     core.drain().unwrap();
     assert!(server.seen("/").is_empty());
 

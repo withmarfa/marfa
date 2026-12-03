@@ -27,7 +27,6 @@ fn a_damaged_edge_is_not_edited_or_deleted_over_and_a_server_copy_repairs_it() {
         base_version: Some(version),
         ..EdgeEdit::default()
     };
-    // The witness: the same edit on a readable edge is queued.
     let sound = held_copy();
     assert!(sound.update_edge("link", &edit).unwrap().is_some());
 
@@ -40,11 +39,9 @@ fn a_damaged_edge_is_not_edited_or_deleted_over_and_a_server_copy_repairs_it() {
         .query_row("SELECT COUNT(*) FROM beneath", [], |row| row.get(0))
         .unwrap();
     assert_eq!(beneath, 0, "a row of empty properties was held beneath");
-    // What needs only an edge's ends and type still finds a damaged one.
     assert!(store::edge_ends(&conn, "link").unwrap().is_some());
     drop(conn);
 
-    // The server's copy replaces it.
     let conn = core.conn().unwrap();
     store::put_server_edge(
         &conn,
@@ -61,7 +58,6 @@ fn a_refused_edge_write_never_brings_back_an_edge_the_copy_let_go_of() {
     let unlinked = core.delete_edge("link").unwrap();
     {
         let conn = core.conn().unwrap();
-        // The witness: while its source is held, a refusal puts it back.
         assert!(store::beneath_edge(&conn, "link").unwrap().is_some());
         store::evict_item(&conn, "row", &[]).unwrap();
     }
@@ -125,8 +121,6 @@ fn a_refused_edge_delete_never_brings_back_an_edge_of_a_type_held_whole_from_a_p
     );
 }
 
-/// The server moved `link` to start at `elsewhere`, a row the copy does
-/// not hold, while a write of this device's to it waited.
 fn moved_off_the_slice(core: &Core) {
     let conn = core.conn().unwrap();
     let mut moved = store::testing::wire_edge("link", "elsewhere", "row", "references");
@@ -159,8 +153,6 @@ fn a_row_leaving_keeps_an_edge_a_waiting_write_moved_off_it() {
     assert!(store::beneath_edge(&conn, "link").unwrap().is_some());
 }
 
-/// `link` as a `supersedes` edge from `row` to `older`, so its source can
-/// move, and `other`, a row it can move to.
 fn movable_link() -> Core {
     let core = held_copy();
     {
@@ -186,7 +178,6 @@ fn moving(from_id: Option<&str>, to_id: Option<&str>) -> EdgeEdit {
     }
 }
 
-/// A copy holding `row` and `count` more notes, `n0` onward.
 fn copy_with_notes(count: usize) -> Core {
     let core = held_copy();
     {
@@ -210,7 +201,6 @@ fn reference(source: &str, target: &str) -> EdgeDraft {
     }
 }
 
-/// The write transactions `work` commits on the copy's connection.
 fn commits_in(core: &Core, work: impl FnOnce()) -> usize {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static COMMITS: AtomicUsize = AtomicUsize::new(0);
@@ -319,7 +309,6 @@ fn a_failure_part_way_through_a_batch_leaves_none_of_it() {
     );
     assert_eq!(core.edges_from("row").unwrap(), held);
 
-    // The witness: without the failing operation the same batch queues.
     let results = core.queue_edge_ops(&edge_ops(3), |_| false).unwrap();
     assert_eq!(results.len(), 3);
     assert_eq!(core.queue().unwrap().len(), before.len() + 3);
@@ -341,7 +330,6 @@ fn an_edge_the_copy_refuses_in_a_batch_is_reported_and_the_others_queue() {
     assert_eq!(core.queue().unwrap().len(), 2);
     assert!(core.edges_from("n0").unwrap().is_empty());
 
-    // The witness: a refusal the caller does not tolerate fails the batch.
     assert!(core.queue_edge_ops(&ops, |_| false).is_err());
     assert_eq!(core.queue().unwrap().len(), 2);
 }
@@ -414,7 +402,6 @@ fn an_edge_move_the_server_always_refuses_is_refused_before_it_is_queued() {
         ("row", "older")
     );
 
-    // The witness: the same edge moves where the server would take it.
     drop(conn);
     let moved = core
         .update_edge("link", &moving(Some("other"), None))
@@ -465,7 +452,6 @@ fn an_edge_edit_that_changes_nothing_queues_nothing() {
     );
     drop(conn);
 
-    // The witness: the same edge, edited to something, is queued.
     let moved = core
         .update_edge("link", &moving(Some("other"), None))
         .unwrap();

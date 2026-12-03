@@ -94,7 +94,6 @@ fn local_fields_refuse_before_the_copy_or_queue_changes() {
     );
 }
 
-/// What the server refuses as a tag, beside what it takes at the bound.
 fn refused_tags() -> Vec<(String, &'static str)> {
     vec![
         (String::new(), "empty"),
@@ -161,17 +160,12 @@ fn a_tag_the_server_refuses_is_refused_before_the_copy_or_queue_changes() {
             unchanged(door);
         }
     }
-    // Replacing with no tags clears them, and a removal is not held to
-    // the bound: a row restored from an archive can hold a tag the bound
-    // refuses and must be able to shed it.
     assert!(
         core.replace_tags("row", &TagsWrite { tags: vec![] })
             .is_ok()
     );
     store::add_tags(&core.conn().unwrap(), "row", &[String::new()]).unwrap();
     assert!(core.remove_tag("row", "").is_ok());
-    // A dot tag held from before the bound is shed by a replace, whose
-    // request does not name it in a URL path.
     let dots = vec![".".to_string(), "..".to_string()];
     store::add_tags(&core.conn().unwrap(), "row", &dots).unwrap();
     assert_eq!(core.get("row").unwrap().unwrap().tags, dots);
@@ -207,7 +201,6 @@ fn a_property_with_no_name_is_refused_before_the_copy_or_queue_changes() {
         properties: named(name),
         ..Default::default()
     };
-    // The witness: the same writes with a name are taken.
     assert!(core.create_item(&draft("named")).is_ok());
     assert!(core.update_item("row", &edit("named", false)).is_ok());
     assert!(
@@ -284,7 +277,6 @@ fn an_update_that_sets_a_bad_entry_is_refused_naming_the_field_the_position_and_
         queued,
         "a refused update was queued"
     );
-    // The witness: a good entry is queued.
     assert!(
         core.update_item(
             &created,
@@ -510,7 +502,6 @@ fn a_write_nested_past_what_the_server_reads_is_refused_before_it_is_queued() {
         );
     }
     assert_eq!(queued(&core), 0, "a refused write was queued");
-    // The witnesses: one level less is taken, and so is the limit itself.
     assert!(core.create_item(&draft(at)).is_ok());
     assert!(core.create_item(&draft(at - 1)).is_ok());
     assert!(core.update_item("row", &edit(at)).is_ok());
@@ -521,7 +512,6 @@ fn a_write_nested_past_what_the_server_reads_is_refused_before_it_is_queued() {
             .is_ok()
     );
     assert_eq!(queued(&core), 6);
-    // What was queued reads back, so no later read of the queue fails.
     assert_eq!(core.queue().unwrap().len(), 6);
 }
 
@@ -553,7 +543,6 @@ fn a_create_the_server_would_refuse_for_its_state_location_or_edges_is_refused_b
     ];
     for (n, draft) in bad.iter().enumerate() {
         let refused = core.create_item(draft);
-        // The server answers an empty edge type `edge_type_not_found`.
         let as_served = if n == 2 {
             matches!(&refused, Err(CoreError::NotFound { code, .. }) if code == "edge_type_not_found")
         } else {
@@ -631,7 +620,6 @@ fn a_whole_number_a_float_would_change_is_refused_in_an_edge_and_an_extension() 
     }
     assert_eq!(core.queue().unwrap().len(), 0, "a refused write was queued");
 
-    // The witnesses: a number a float keeps, and a string of the digits.
     core.create_edge(&edge(
         serde_json::json!({ "weight": 1_152_921_504_606_847_000_i64 }),
     ))
@@ -723,7 +711,6 @@ fn an_item_write_to_a_system_row_is_refused_before_anything_is_saved_or_queued()
     assert_eq!(core.get("row").unwrap().unwrap().r#type, "core.note");
     assert_eq!(store::count(&core.conn().unwrap(), "items").unwrap(), held);
 
-    // The witness: the same doors queue a write of a row that is not.
     core.update_item(
         "row",
         &Edit {
@@ -764,7 +751,6 @@ fn a_move_to_the_revoked_state_is_refused_as_the_server_refuses_it() {
         }) => assert_eq!(code, "validation_error"),
         other => panic!("a move to revoked was answered {other:?}"),
     }
-    // The witness: a state a device may name is queued.
     core.transition_item_from(&id, ItemState::Archived, None)
         .unwrap();
     assert_eq!(core.queue().unwrap().len(), queued + 1);
@@ -778,7 +764,6 @@ fn a_hydration_in_progress_or_expired_still_refuses_what_it_holds_and_what_is_sa
         store::meta_set(&conn, store::META_SLICE_TYPES, "[\"core.note\"]").unwrap();
         store::meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
     }
-    // A slice and no cursor is a copy that cannot be kept current.
     for refusal in [
         core.create_item(&Draft {
             r#type: "core.note".into(),

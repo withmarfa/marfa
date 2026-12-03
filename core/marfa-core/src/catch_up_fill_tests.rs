@@ -1,8 +1,3 @@
-//! A catch-up whose events committed answers success when the fill of the
-//! tables it holds fails because the server is out of reach, and names the
-//! failure in `tables` (`device/table-fill-failed-after-events`). Any other
-//! failure of the fill is the catch-up's.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

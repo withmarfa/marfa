@@ -1,6 +1,3 @@
-//! An update a caller queues exact, which the server refuses once the item
-//! has moved past the version the copy held.
-
 use serde_json::{Value, json};
 
 use crate::model::{BlockedReason, QueuedWrite, Verdict};
@@ -31,7 +28,6 @@ fn server_item(version: i64, title: &str, tier: &str) -> Value {
     })
 }
 
-/// A copy holding the item at version 1, in the library.
 fn copy(server: &Scripted, dir: &std::path::Path) -> std::sync::Arc<Core> {
     let core = copy_in_keyed(server, dir, "key");
     holding_a_catalog(&core);
@@ -46,8 +42,6 @@ fn copy(server: &Scripted, dir: &std::path::Path) -> std::sync::Arc<Core> {
     core
 }
 
-/// What the server answers an exact update after another writer moved the
-/// item to version 2 (`versions/exact-envelope`).
 fn moved() -> Answer {
     let body = json!({
         "error": { "code": "version_conflict", "message": "scripted" },
@@ -183,7 +177,6 @@ fn an_exact_update_on_a_version_the_copy_has_moved_past_queues_nothing() {
             assert!(core.queue().unwrap().is_empty());
             assert_eq!(core.get(ITEM).unwrap().unwrap().tier, Some(Tier::Library));
         } else {
-            // The witness: the same edit, said to be read, merges.
             refused.unwrap();
             assert_eq!(core.queue().unwrap().len(), 1);
         }
@@ -207,9 +200,6 @@ fn a_waiting_exact_update_shows_nothing_over_a_later_version_unless_this_devices
  {
     for (exact, ahead, shown) in [
         (true, false, Tier::Library),
-        // The witnesses: an update not queued exact is laid over the later
-        // version, and one behind this device's own edit may land on the
-        // version that edit makes.
         (false, false, Tier::Feed),
         (true, true, Tier::Feed),
     ] {

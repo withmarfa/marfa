@@ -24,9 +24,6 @@ fn server() -> Server {
     Server { url, key }
 }
 
-/// A way to the server that can be shut, so a folder bound to it loses the
-/// server as it would lose a network: a copy refuses a server other than
-/// the one it was hydrated from.
 struct Door {
     url: String,
     open: Arc<AtomicBool>,
@@ -47,8 +44,7 @@ impl Door {
         let held = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
         let (still, streams) = (Arc::clone(&open), Arc::clone(&held));
         std::thread::spawn(move || {
-            // Dropped once shut, so a connection is refused as by a server
-            // that is down.
+            // Dropped once shut, so a connection is refused as by a server that is down.
             let listener = listener;
             while still.load(Ordering::SeqCst) {
                 let Ok((client, _)) = listener.accept() else {
@@ -91,8 +87,6 @@ impl Door {
     }
 }
 
-/// Raises a watch's stop when dropped, so a failed assertion ends the
-/// watch rather than leaving the test waiting on it.
 struct Raise<'a>(&'a AtomicBool);
 
 impl Drop for Raise<'_> {
@@ -130,7 +124,6 @@ extern "C" fn remove_registry_folder() {
     }
 }
 
-/// Set once, before any folder reads it, so no test races another's write.
 fn registry() -> Registry {
     REGISTRY.call_once(|| {
         let dir = REGISTRY_FOLDER.get_or_init(|| temporary_folder().keep());
@@ -144,13 +137,10 @@ fn registry() -> Registry {
     Registry::located().expect("the registry is named")
 }
 
-/// A folder of the notes tagged with a tag of its own, so it holds only
-/// what the test writes, its first sync already confirmed.
 fn added(dir: &Path, through: Server) -> Folder {
     added_tagged(dir, through).0
 }
 
-/// The same, with the tag its notes carry.
 fn added_tagged(dir: &Path, through: Server) -> (Folder, String) {
     registry();
     let tag = nonce();
@@ -164,7 +154,6 @@ fn added_tagged(dir: &Path, through: Server) -> (Folder, String) {
     (folder, tag)
 }
 
-/// A sync that ran, not one waiting to be confirmed.
 fn ran(folder: &Folder) -> SyncReport {
     match folder.sync().unwrap() {
         Synced::Done(report) => *report,
@@ -211,7 +200,6 @@ fn a_sync_sends_what_changed_and_writes_back_what_the_server_holds() {
 fn one_sync_leaves_the_files_it_wrote_in_step_and_counts_their_placements() {
     let dir = temporary_folder();
     let (folder, tag) = added_tagged(dir.path(), server());
-    // Made on the server, so each is written here and placed by this sync.
     for title in ["Alpha", "Beta", "Gamma"] {
         seed(&["note", title, "Made elsewhere.", &tag]);
     }
@@ -298,7 +286,6 @@ fn a_folder_whose_directory_is_gone_is_taken_off_the_registry() {
     let dir = parent.path().join("gone");
     drop(added(&dir, server()));
     let resolved = std::fs::canonicalize(&dir).unwrap();
-    // The witness: the registry lists it before the directory goes.
     assert!(
         registry()
             .folders()
@@ -387,13 +374,11 @@ fn a_stop_raised_during_a_pass_ends_the_watch_once_that_pass_is_done() {
     let door = Door::new();
     let folder = added(dir.path(), door.server());
     ran(&folder);
-    // Out of reach, so the write the pass queues stays queued.
     door.shut();
     note(dir.path(), "Mid");
     let stop = AtomicBool::new(false);
     let mut passes = 0;
     let watched = folder.watch(&stop, |event| {
-        // Told from inside the pass, before it returns.
         if let WatchEvent::Passed(pass) = &event {
             passes += 1;
             assert_eq!(pass.scan.created, 1, "{:?}", pass.scan);
@@ -450,7 +435,6 @@ fn a_watch_whose_tell_panics_ends_and_lets_the_folder_go() {
     Folder::open(dir.path(), None).expect("the watch let the folder go");
 }
 
-/// How many passes a watch has started in this process.
 #[cfg(debug_assertions)]
 fn passes() -> usize {
     marfa_core::fault::reached("folder-pass-start")
@@ -485,8 +469,7 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
             })
         });
         let until = Instant::now() + Duration::from_secs(60);
-        // At rest once the file is sent and no pass has started for longer
-        // than a few ticks.
+        // At rest once the file is sent and no pass has started for longer than a few ticks.
         let mut seen = (passes(), Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(100));
@@ -509,7 +492,6 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
             "the first pass never sent the file"
         );
 
-        // A build in a folder the settings ignore.
         let before = passes();
         for round in 0..10 {
             let build = dir.path().join(format!("Repos/app/target/{round}"));
@@ -520,7 +502,6 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(passes(), before, "an ignored folder's files started a pass");
 
-        // The witness: a file the folder takes does.
         note(dir.path(), "After");
         let until = Instant::now() + Duration::from_secs(30);
         while passes() == before {

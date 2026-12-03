@@ -1,6 +1,3 @@
-//! A hydration that stopped before it finished carries on from the page it
-//! had reached, or starts again from the first page and says why.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -23,8 +20,6 @@ fn row_of(r#type: &str, id: &str, version: i64) -> Value {
     json!({"item": payload["item"], "metadata": payload["metadata"], "listed": true})
 }
 
-/// A page of the listing holding the notes named, naming the page after it
-/// by `next`.
 fn page(ids: &[&str], next: Option<&str>) -> Answer {
     page_of("core.note", ids, next, scripted::FENCE)
 }
@@ -59,8 +54,6 @@ fn head(cursor: &str) -> Answer {
     )
 }
 
-/// The stream a replay from the copy's head reads: the log's head at
-/// `live`, `events`, then the end of the replay.
 fn replay(events: Vec<String>, live: &str) -> Answer {
     let mut frames = vec![scripted::copy_marker("stream_cursor", live)];
     frames.extend(events);
@@ -90,16 +83,10 @@ fn held(core: &Core) -> Vec<String> {
     ids
 }
 
-/// A copy whose hydration took the listing's first two pages of three, and
-/// failed asking for the third: holding a queued tag on `a` and a pin of
-/// `pinned`, which the hydration had not reached.
 fn interrupted(server: &Scripted) -> Arc<Core> {
     interrupted_as(server, false)
 }
 
-/// `interrupted`, with `signed_in` under an app's sign-in, whose token may
-/// not read `/keys/current`, so a hydration from the first page asks the
-/// first page of each declared type before it walks them.
 fn interrupted_as(server: &Scripted, signed_in: bool) -> Arc<Core> {
     let core = copy(server);
     if signed_in {
@@ -147,8 +134,6 @@ fn interrupted_as(server: &Scripted, signed_in: bool) -> Arc<Core> {
     core
 }
 
-/// What a resumed hydration reads after the head and the probe: the third
-/// page, the pinned row and a replay.
 fn the_rest(server: &Scripted, events: Vec<String>, live: &str) {
     server.on("/items", vec![page(&["c"], None)]);
     server.on("/items/bulk-get", vec![bulk(&["pinned"])]);
@@ -170,8 +155,6 @@ fn created(id: &str, cursor: &str) -> String {
     scripted::event(cursor, "item.created", &payload.to_string())
 }
 
-/// `the_rest`, with the replay's stream ended for its credential after
-/// event 11 and the rest of the log read from there.
 fn the_rest_ended_for_its_credential(server: &Scripted) {
     server.on("/items", vec![page(&["c"], None)]);
     server.on("/items/bulk-get", vec![bulk(&["pinned"])]);
@@ -235,7 +218,6 @@ fn a_hydration_whose_replay_ends_for_its_credential_renews_and_reads_on() {
 
 #[test]
 fn a_hydration_whose_replay_ends_for_its_credential_is_a_key_refusal_when_it_cannot_renew() {
-    // The witness: the same script, renewed, hydrates.
     let server = Scripted::start();
     let core = interrupted(&server);
     the_rest_ended_for_its_credential(&server);
@@ -268,9 +250,6 @@ fn a_hydration_whose_replay_ends_for_its_credential_is_a_key_refusal_when_it_can
     }
 }
 
-/// A server that answers fewer rows than the `limit` it was sent still fills
-/// a copy, because the fill follows `next_cursor` and never counts on a full
-/// page.
 #[test]
 fn a_hydration_fills_from_a_server_that_answers_fewer_rows_than_it_asked() {
     let server = Scripted::start();
@@ -388,7 +367,6 @@ fn a_resumed_hydration_replays_what_changed_on_the_server_while_it_was_stopped()
     );
 }
 
-/// `the_rest`, read from the first page: the whole listing in one.
 fn from_the_start(server: &Scripted) {
     server.on("/items", vec![page(&["a", "b", "c"], None)]);
     server.on("/items/bulk-get", vec![bulk(&["pinned"])]);
@@ -430,8 +408,6 @@ fn another_instance_or_reach_starts_the_hydration_again() {
     ] {
         let server = Scripted::start();
         let core = interrupted(&server);
-        // As kept by an interrupted hydration under another server or key:
-        // the server's answers now name `scripted::INSTANCE` and its reach.
         store::meta_set(&core.conn().unwrap(), key, &"b".repeat(64)).unwrap();
         let asked = server.seen("/items").len();
         from_the_start(&server);
@@ -456,7 +432,6 @@ fn a_changed_catalog_starts_the_hydration_again() {
             ("user.late", Some("core.note")),
         ]))],
     );
-    // The probe is asked before the catalog is compared.
     server.on(
         "/events",
         vec![head("10"), replay(vec![], "10"), replay(vec![], "10")],
@@ -554,8 +529,6 @@ fn a_cursor_refused_from_the_first_page_is_not_resumed_again() {
     let server = Scripted::start();
     let core = interrupted(&server);
     let asked = server.seen("/items").len();
-    // The resumed cursor is refused, and so is the first page of the walk
-    // that starts again: that refusal ends the call.
     server.on(
         "/items",
         vec![
@@ -652,7 +625,6 @@ fn an_expired_copy_leaves_nothing_to_resume() {
     assert_eq!(report.restarted, None);
 }
 
-/// What the copy holds: each row with its version and tags, and each edge.
 type Contents = (
     Vec<(String, i64, Vec<String>)>,
     Vec<(String, String, String)>,
@@ -679,8 +651,6 @@ fn contents(core: &Core) -> Contents {
     (items, edges)
 }
 
-/// What a copy nothing interrupted holds once `script` has scripted its
-/// server and `types` and `edge_types` are hydrated, as `copy` starts one.
 fn uninterrupted(
     script: impl FnOnce(&Scripted),
     types: &[String],
@@ -708,9 +678,6 @@ fn a_reach_that_changes_as_the_resume_begins_starts_again_under_the_new_reach() 
     let server = Scripted::start();
     let core = interrupted(&server);
     let asked = server.seen("/items").len();
-    // The head is read under the reach the pages were read under, and the
-    // log refuses the stream resumed from it: the key's reach changed in
-    // between, and the server now certifies only the new one.
     let catalog =
         |fence: &str| scripted::certified_under(scripted::types(&[("core.note", None)]), fence);
     server.on(
@@ -778,8 +745,6 @@ fn a_reach_that_changes_as_the_resume_begins_starts_again_under_the_new_reach() 
 fn a_resume_under_a_sign_in_reads_no_first_page_again() {
     let server = Scripted::start();
     let core = interrupted_as(&server, true);
-    // The witness: the hydration from the first page asked the first page
-    // before it walked the listing.
     let first = server.seen("/items");
     assert!(!first[0].query.contains("cursor="), "{}", first[0].query);
     assert!(!first[1].query.contains("cursor="), "{}", first[1].query);
@@ -1005,8 +970,6 @@ fn a_resume_that_starts_again_reports_every_page_the_call_read() {
     let server = Scripted::start();
     let core = interrupted(&server);
     let too_old = "event: catchup_too_old\ndata: {\"event_type\":\"catchup_too_old\",\"min_retained_id\":\"50\",\"requested\":\"10\"}\n\n".to_string();
-    // The resume reads its last page, and then the log lets the head go
-    // before the replay reads from it.
     server.on(
         "/items",
         vec![page(&["c"], None), page(&["a", "b", "c"], None)],
@@ -1039,8 +1002,6 @@ fn a_resume_that_starts_again_reports_every_page_the_call_read() {
     assert_eq!(held(&core), ["a", "b", "c", "pinned"]);
 }
 
-/// A drain that reads the copy while a hydration replaces it must find the
-/// store free, so it can see the copy has changed and end.
 #[cfg(debug_assertions)]
 #[test]
 fn a_hydration_about_to_replace_the_copy_leaves_the_store_to_other_callers() {

@@ -35,8 +35,6 @@ fn seed(args: &[&str]) -> String {
 
 const CHANGES_NAMED: u32 = 1000;
 
-/// Names what a catch-up took into the copy, read back from the store so it
-/// lists only what that catch-up applied.
 fn describe_changes(core: &Core, changes: &CopyChanges) -> String {
     if changes.everything {
         return "everything".into();
@@ -398,9 +396,6 @@ fn sign_in_origin(url: &str) -> String {
     format!("{scheme}://{host}")
 }
 
-/// The access token of a signed-in app: the way a device holds one, a
-/// device code the owner approves for reading notes. Unlike a key, it is a
-/// bound credential, so a read under a reach is judged against its grant.
 fn app_token(url: &str) -> String {
     let form = "application/x-www-form-urlencoded";
     let registered = post(

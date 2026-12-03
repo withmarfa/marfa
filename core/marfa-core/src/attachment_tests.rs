@@ -1,6 +1,3 @@
-//! The bytes of attachments: which the file cache keeps, how a fetch of
-//! them goes on past one file's failure, and what it writes down of each.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -65,7 +62,6 @@ fn hex(hash: &str) -> String {
     blob::hex_of(hash).unwrap().to_string()
 }
 
-/// What the state report says of the attachments not held, by why.
 fn not_held(core: &Core) -> Vec<(NotHeldReason, u64)> {
     core.file_cache()
         .unwrap()
@@ -131,8 +127,6 @@ fn the_bytes_attachments_keep_follow_each_change_and_only_grow_while_the_copy_is
     .unwrap();
     assert_eq!(kept(&core), HashSet::from([hex(&photo)]));
 
-    // From the start of a hydration the rows go, and the bytes stay kept
-    // until one completes, which keeps only what the whole copy attaches.
     {
         let conn = core.conn().unwrap();
         store::attachments_start_growing(&conn).unwrap();
@@ -171,15 +165,12 @@ fn a_hydration_that_expires_part_way_keeps_the_bytes_of_attachments_and_trims_th
         None,
         "attachments were reported from a copy that is not whole"
     );
-    // The budget holds while the copy is not whole: the loose bytes go.
     assert_eq!(core.set_file_budget(FileBudget::Bytes(0)).unwrap(), 22);
     assert!(!core.blob_held(&loose).unwrap());
     assert!(
         core.blob_held(&photo).unwrap(),
         "a trim after a hydration expired part way took the bytes of an attachment"
     );
-    // The witness: once a hydration completes without the file, the same
-    // trim takes its bytes.
     store::attachments_whole(&core.conn().unwrap()).unwrap();
     assert_eq!(core.trim_files().unwrap(), 11);
     assert!(!core.blob_held(&photo).unwrap());
@@ -256,8 +247,6 @@ fn a_fetch_of_attachments_waits_out_a_short_rate_limit_and_stops_at_a_long_one()
     );
     assert_eq!(not_held(&core), []);
 
-    // A wait longer than a fetch waits stops it, and says why of every file
-    // it left.
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
     let core = crate::stop_tests::copy_in_keyed(&server, dir.path(), "k");
@@ -278,7 +267,6 @@ fn a_fetch_of_attachments_waits_out_a_short_rate_limit_and_stops_at_a_long_one()
     assert_eq!(not_held(&core), [(NotHeldReason::RateLimited, 2)]);
     assert!(server.seen(&format!("/blobs/{large}/url")).is_empty());
 
-    // A stop ends a wait.
     server.on(&format!("/blobs/{small}/url"), vec![limited(30)]);
     let stop = Arc::new(AtomicBool::new(false));
     let raise = Arc::clone(&stop);
@@ -321,7 +309,6 @@ fn a_fetch_through_a_read_writes_down_why_an_attachment_is_not_held_until_it_is(
             .is_empty()
     );
 
-    // What was written down goes once the file is no attachment.
     core.set_file_budget(FileBudget::Bytes(0)).unwrap();
     server.on(
         &format!("/blobs/{photo}/url"),
@@ -369,7 +356,6 @@ fn a_fetch_of_attachments_goes_on_past_a_held_file_it_cannot_read() {
     );
 }
 
-/// Bytes put in the cache folder as a fetch leaves them, under `name`.
 #[cfg(unix)]
 fn left_in_cache(dir: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let blobs = dir.join("core.sqlite.blobs");
@@ -379,7 +365,6 @@ fn left_in_cache(dir: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     path
 }
 
-/// Whether `path` can be locked as a fetch locks it, letting go at once.
 #[cfg(unix)]
 fn lockable(path: &Path) -> bool {
     let file = std::fs::File::open(path).unwrap();
@@ -442,12 +427,9 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
     assert_eq!(core.file_budget().unwrap(), budget);
     assert_eq!(core.file_cache().unwrap().budget, Some(1_000_000));
 
-    // The witness: once the read and the fetch end, the same call takes
-    // their bytes, and still not those of the attachment or the upload.
     drop(reading);
     drop(fetching);
-    // A child process spawned by a test running in parallel holds a copy of
-    // the lock until it execs.
+    // A child process spawned by a test running in parallel holds a copy of the lock until it execs.
     let free = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !lockable(&held_partial) {
         assert!(
@@ -486,7 +468,6 @@ fn removing_fetched_files_takes_nothing_from_a_cache_it_cannot_read_and_says_so(
         "a removal took bytes from a cache it could not read"
     );
     assert_eq!(core.file_budget().unwrap(), FileBudget::Default);
-    // The witness: once the folder can be read, the same call takes them.
     assert_eq!(core.remove_fetched_files().unwrap(), 12);
     assert!(!core.blob_held(&fetched).unwrap());
 }
@@ -510,7 +491,6 @@ fn removing_fetched_files_takes_nothing_where_the_kept_attachments_cannot_be_rea
         "a removal that could not read what attachments keep answered {taken:?}"
     );
     assert!(core.blob_held(&fetched).unwrap());
-    // The witness: once the table can be read, the same call takes them.
     assert_eq!(core.remove_fetched_files().unwrap(), 12);
 }
 
@@ -528,7 +508,6 @@ fn removing_fetched_files_is_refused_to_a_reading_handle() {
     assert!(core.blob_held(&fetched).unwrap());
 }
 
-/// Waits until a thread is held at `point`.
 #[cfg(debug_assertions)]
 fn held_at(point: &str) {
     let waited = Instant::now();
@@ -541,7 +520,6 @@ fn held_at(point: &str) {
     }
 }
 
-/// Whether `thread` ends within a few seconds.
 #[cfg(debug_assertions)]
 fn ends<T>(thread: &std::thread::ScopedJoinHandle<'_, T>) -> bool {
     let waited = Instant::now();
@@ -554,10 +532,7 @@ fn ends<T>(thread: &std::thread::ScopedJoinHandle<'_, T>) -> bool {
     true
 }
 
-/// Guards the cache's settling lock: the removal has read the queue and let
-/// go of the connection before it takes files, so an upload whose bytes the
-/// cache already holds keeps them only because `put_blob` waits on that
-/// lock until the removal ends.
+// `put_blob` waits on the cache's settling lock until the removal, which has read the queue, ends.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upload_asked_for_during_a_removal_keeps_its_bytes() {
@@ -588,8 +563,6 @@ fn an_upload_asked_for_during_a_removal_keeps_its_bytes() {
     assert!(core.blob_held(&hash).unwrap());
 }
 
-/// Other calls go on while a removal takes files: it holds the connection
-/// only to read what to keep.
 #[cfg(debug_assertions)]
 #[test]
 fn a_removal_lets_other_calls_through_while_it_takes_files() {
@@ -611,10 +584,6 @@ fn a_removal_lets_other_calls_through_while_it_takes_files() {
     assert!(!core.blob_held(&fetched).unwrap());
 }
 
-/// An attachment made after the removal read what to keep can lose its
-/// bytes, as one made just after the removal would; the copy still keeps
-/// it, the state report says it is not held, and a fetch of kept files
-/// brings it back.
 #[cfg(debug_assertions)]
 #[test]
 fn an_attachment_made_while_files_are_removed_is_fetched_again() {
@@ -643,15 +612,10 @@ fn an_attachment_made_while_files_are_removed_is_fetched_again() {
     let fetched = core.fetch_kept_until(&AtomicBool::new(false)).unwrap();
     assert_eq!(fetched.fetched, 1);
     assert!(core.blob_held(&photo).unwrap());
-    // The witness: an attachment made before the removal keeps its bytes.
     assert_eq!(core.remove_fetched_files().unwrap(), 0);
     assert!(core.blob_held(&photo).unwrap());
 }
 
-/// A second handle on the store closes, and the writer is let go of by
-/// every caller but the removal, while the removal is under way; the store
-/// opened again holds the budget it had, its queue and the bytes of its
-/// upload.
 #[cfg(debug_assertions)]
 #[test]
 fn handles_closed_during_a_removal_leave_the_budget_and_the_store_as_they_were() {
@@ -674,8 +638,6 @@ fn handles_closed_during_a_removal_leave_the_budget_and_the_store_as_they_were()
     };
     held_at(&point);
     drop(second);
-    // The removal's own clone is now the only owner, and the writer
-    // closes with it.
     drop(core);
     crate::fault::release(&point);
     assert_eq!(removing.join().unwrap().unwrap(), 12);
@@ -727,7 +689,6 @@ fn a_file_fetched_by_its_hash_is_asked_of_no_other_instance_at_the_copys_origin(
                 core.blob(&photo).map(drop)
             };
             if !replaced {
-                // The witness: the instance the copy was built from is asked.
                 fetched.unwrap();
                 assert_eq!(server.seen(&asked).len(), 1, "kept {kept}");
                 continue;
@@ -794,7 +755,6 @@ fn a_long_fetch_by_hash_reads_the_root_again_every_twenty_five_files() {
             server.paths()
         );
         if !replaced {
-            // The witness: the same fetch, its instance confirmed again.
             assert_eq!(fetched.unwrap().fetched, 30);
             assert_eq!(sent, 30);
             continue;
