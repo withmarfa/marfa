@@ -462,6 +462,161 @@ describe("a doc paragraph of more than four lines fails", () => {
   });
 });
 
+describe("clap help text is not a comment", () => {
+  const five = (indent = ""): string[] =>
+    ["One.", "Two.", "Three.", "Four.", "Five."].map(
+      (line) => `${indent}${DOC} ${line}`,
+    );
+
+  it("passes five lines on a Parser struct, an Args field and a Subcommand variant", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        "#[derive(Parser)]",
+        "pub struct Cli {",
+        "    value: u8,",
+        "}",
+        "#[derive(Args)]",
+        "pub struct Add {",
+        ...five("    "),
+        "    name: String,",
+        "}",
+        "#[derive(Subcommand)]",
+        "pub enum Command {",
+        ...five("    "),
+        "    Add(Add),",
+        "}",
+      ]),
+    ).toBe("pass");
+  });
+  it("passes five lines on a ValueEnum and above the attributes", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        "#[command(about)]",
+        "#[derive(Clone, ValueEnum)]",
+        "pub enum Mode {",
+        '    Plain, // a "{" in a comment',
+        '    Fancy(&\'static str), // "}"',
+        "}",
+      ]),
+    ).toBe("pass");
+  });
+  it("recognises a derive with other traits and a path", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        "#[derive(Debug, Args)]",
+        "pub struct A {}",
+        ...five(),
+        "#[derive(clap::Parser)]",
+        "pub struct B;",
+      ]),
+    ).toBe("pass");
+  });
+  it("reads a derive that spans lines, and a command attribute under it", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        "#[derive(",
+        "    Debug,",
+        "    Parser,",
+        ")]",
+        "#[command(",
+        '    about = "x",',
+        ")]",
+        "pub struct Cli {",
+        "    value: u8,",
+        "}",
+      ]),
+    ).toBe("pass");
+  });
+  it("still fails five lines on a plain struct beside them", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Parser)]",
+        "pub struct Cli {",
+        ...five("    "),
+        "    value: u8,",
+        "}",
+        ...five(),
+        "#[derive(Debug)]",
+        "pub struct Plain {",
+        ...five("    "),
+        "    value: u8,",
+        "}",
+      ]),
+    ).toBe("a.rs:10 a.rs:17");
+  });
+  it("stops at the closing brace of the clap item", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Args)]",
+        "pub struct A {",
+        "    x: u8,",
+        "}",
+        ...five(),
+        "pub fn after() {}",
+      ]),
+    ).toBe("a.rs:5");
+  });
+  it("reads a derive in cfg_attr, and a comment between the attributes and the item", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        '#[cfg_attr(feature = "cli", derive(Parser))]',
+        "pub struct A {}",
+        ...five(),
+        "#[derive(Args)]",
+        "// Not a doc comment.",
+        "pub struct B;",
+      ]),
+    ).toBe("pass");
+  });
+  it("is not led astray by a brace in a character literal", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Args)]",
+        "pub struct A {",
+        "    #[arg(default_value_t = '{')]",
+        "    open: char,",
+        "    #[arg(default_value_t = '\"')]",
+        "    quote: char,",
+        "}",
+        ...five(),
+        "pub struct After {}",
+      ]),
+    ).toBe("a.rs:8");
+  });
+  it("does not take a line ending in a bracket for the end of an attribute", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Parser)]",
+        "pub struct Cli {}",
+        "// See [the docs]",
+        ...five(),
+        "pub struct Plain {}",
+        "#![allow(unused)]",
+        ...five(),
+        "pub struct Other {}",
+      ]),
+    ).toBe("a.rs:4 a.rs:11");
+  });
+  it("still fails a TODO and an issue number inside a clap item", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Parser)]",
+        "pub struct Cli {",
+        `    ${DOC} TODO: more.`,
+        "    a: u8,",
+        `    ${DOC} See #123.`,
+        "    b: u8,",
+        "}",
+      ]),
+    ).toBe("a.rs:3 a.rs:5");
+  });
+});
+
 describe("what a change did not add is not read", () => {
   it("passes the same banned text on an unchanged line", () => {
     put("a.rs", [

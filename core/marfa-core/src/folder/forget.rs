@@ -136,11 +136,13 @@ impl Folder {
         Ok(shown)
     }
 
-    /// Forgets the directory in each folder `shown` names and releases the
-    /// held deletes it showed as released. A folder is changed only if what was
+    /// Forgets the directory in each folder `shown` names and releases the held
+    /// deletes it showed as released. A folder is changed only if what was
     /// shown still holds when it is read again; otherwise it is named in
-    /// `not_changed`. A `shown` that names no folder is refused. A watch holding
-    /// a folder lets it go while this runs.
+    /// `not_changed`.
+    ///
+    /// A `shown` that names no folder is refused. A watch holding a folder lets
+    /// it go while this runs.
     pub fn forget_remembered(shown: &Remembered) -> Result<Forgotten> {
         Folder::forget_waiting(shown, handover::HANDOVER_WAIT)
     }

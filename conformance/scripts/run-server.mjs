@@ -1,8 +1,14 @@
 /**
  * The process a booted server hangs from, so that how the server ended is kept when nothing is waiting for it.
- *   node run-server.mjs <exit-file> <command> [args...]
+ *
+ * ```
+ * node run-server.mjs <exit-file> <command> [args...]
+ * ```
+ *
  * A signal sent to the group reaches the server and not this process, which handles the signals fixtures send and does nothing with them. A `SIGKILL` takes this process too, so a killed server leaves no exit file.
+ *
  * It also stops a server whose run was cancelled or whose worktree was removed before `down`: when the state directory or working directory is gone, or no request has reached the server for `CONFORMANCE_SERVER_IDLE_MS`.
+ *
  * A request is a line with a `request_id` in stdout, not the log file's modification time, which also moves for the server's own background lines.
  */
 import { spawn } from "node:child_process";

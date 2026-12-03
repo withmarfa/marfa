@@ -2329,11 +2329,13 @@ impl MarfaCore {
     }
 
     /// Holds the event stream open on a thread of its own and applies each
-    /// event as it arrives: `onChange` for each change, then `onEnd` once,
-    /// with the error that ended it, the same error as any call throws, or
-    /// null where it was stopped. Neither callback keeps the process alive. An
-    /// `onChange` that throws ends the follow, and `onEnd` is given an error
+    /// event as it arrives: `onChange` for each change, then `onEnd` once, with
+    /// the error that ended it (the same error as any call throws), or null
+    /// where it was stopped. Neither callback keeps the process alive.
+    ///
+    /// An `onChange` that throws ends the follow, and `onEnd` is given an error
     /// whose `code` is `listener_threw` and whose message says what it threw.
+    ///
     /// Each time it tells `serverReachable` with work queued for a drain, it
     /// drains once, after any drain under way, and tells `queueDrained` or
     /// `queueNotDrained`; `onEnd` follows that drain's end.
@@ -2377,23 +2379,30 @@ impl MarfaCore {
     /// Adds a listener to this store's watch, and starts it if it was idle.
     /// However many listeners there are, one source runs: a writer with a
     /// server holds the event stream and tells what `follow` tells, and a
-    /// reading handle tells `saved` each time another process saves. A
-    /// hydration or catch-up takes the stream for its duration and gives it
+    /// reading handle tells `saved` each time another process saves.
+    ///
+    /// A hydration or catch-up takes the stream for its duration and gives it
     /// back, and no listener is told of the gap.
     ///
-    /// `onChange` is called for each change after the listener joins, which
-    /// is first told the outage or failure that holds then; `onEnd` is called
+    /// `onChange` is called for each change after the listener joins, which is
+    /// first told the outage or failure that holds then; `onEnd` is called
     /// once, last, when the subscription stops, with null, or with the error
-    /// that removed the listener. A request that reaches the server tells
-    /// `serverReachable` to a listener that was told it did not: the
-    /// follow's, a hydration's or catch-up's that succeeded, or a drain's that
-    /// answered a write. A follow that fails ends no listener: each is told
-    /// `watchFailed` once, and no stream is held until the next hydration or
-    /// catch-up. The first stream the watch has after the server was lost, or
-    /// after a drain left a write undelivered, is drained to once, and the
-    /// drain is told as `follow` tells it. An `onChange` that throws ends its
-    /// listener, and `onEnd` is given an error whose `code` is
-    /// `listener_threw`. Throws `no_server` for a writer with no server.
+    /// that removed the listener.
+    ///
+    /// A request that reaches the server tells `serverReachable` to a listener
+    /// that was told it did not: the follow's, a hydration's or catch-up's that
+    /// succeeded, or a drain's that answered a write.
+    ///
+    /// A follow that fails ends no listener: each is told `watchFailed` once,
+    /// and no stream is held until the next hydration or catch-up.
+    ///
+    /// The first stream the watch has after the server was lost, or after a
+    /// drain left a write undelivered, is drained to once, and the drain is
+    /// told as `follow` tells it.
+    ///
+    /// An `onChange` that throws ends its listener, and `onEnd` is given an
+    /// error whose `code` is `listener_threw`. Throws `no_server` for a writer
+    /// with no server.
     ///
     /// `toldUnreachable` says the listener was last told `serverUnreachable`
     /// by an earlier watch: it is told `serverReachable` once the server is
@@ -2459,22 +2468,29 @@ impl MarfaCore {
 
     /// Removes the store at `path`: the store, its log, the bytes it fetched
     /// and its writer lock, and nothing else beside it, unlinking a symbolic
-    /// link at any of those names rather than what it leads to. A store of
-    /// any schema is removed, including one `open` refuses with
+    /// link at any of those names rather than what it leads to.
+    ///
+    /// A store of any schema is removed, including one `open` refuses with
     /// `wrong_schema`. Close every `MarfaCore` on the store first.
     ///
     /// `confirmation` is the one `readUnsent` gave with the writes the person
-    /// was shown and agreed to lose. Refuses with `unsent_differs`, and how
-    /// many such writes the store holds as `unsent`, leaving it as it was,
-    /// unless the writes it holds that the server has not taken are those,
-    /// with every field `readUnsent` shows unchanged; `unsent` is `null`
-    /// where they cannot be read, and such a store is never removed. Refuses
-    /// with `reading_handle` while another process, or another `MarfaCore`
-    /// in this one, writes the store, and with `invalid` for a folder's
-    /// store. With nothing at `path`, `readUnsent` shows no writes, and
-    /// removing with its confirmation takes what a removal stopped part way
-    /// left there. A process that only reads the store does not stop the
-    /// removal and keeps showing the old copy until it reopens.
+    /// was shown and agreed to lose.
+    ///
+    /// Refuses with `unsent_differs`, leaving the store as it was, unless the
+    /// writes it holds that the server has not taken are those, with every
+    /// field `readUnsent` shows unchanged.
+    ///
+    /// The refusal gives how many such writes the store holds as `unsent`,
+    /// `null` where they cannot be read; such a store is never removed.
+    ///
+    /// Refuses with `reading_handle` while another process, or another
+    /// `MarfaCore` in this one, writes the store, and with `invalid` for a
+    /// folder's store.
+    ///
+    /// With nothing at `path`, `readUnsent` shows no writes, and removing with
+    /// its confirmation takes what a removal stopped part way left there. A
+    /// process that only reads the store does not stop the removal and keeps
+    /// showing the old copy until it reopens.
     #[napi]
     pub fn remove_store(env: Env, path: String, confirmation: String) -> Result<()> {
         marfa_core::Core::remove_store(path, &confirmation).map_err(|error| failure(env, error))
@@ -2545,17 +2561,23 @@ impl MarfaCore {
     /// whichever ends the copy holds. `types` reads as in `hydrate`, so
     /// `["*"]` alone is every type but the hidden ones.
     ///
-    /// With `inPlaceOnly`, it fills only a copy whose cursor aged out, and
-    /// only in place: where the instance, the key's reach or the slice has
-    /// changed, the server was restored to an earlier point, or the copy is
-    /// not stale, it is refused `copy_expired` with the reason
-    /// (`instance_changed`, `reach_changed`, `slice_changed`,
-    /// `head_past_log` or `not_stale`) before it changes anything, and the
-    /// copy, its queue and its files stay as they were. Where the server
-    /// refuses the credential or the reach, the stale copy still ends,
-    /// keeping its queue, which can also carry `reach_changed`: read
-    /// `status().hydration` before offering to keep the copy stale, since a refused
-    /// fill leaves a stale copy `stale` and an ended copy is `expired`.
+    /// With `inPlaceOnly`, it fills only a copy whose cursor aged out, and only
+    /// in place.
+    ///
+    /// Where the instance, the key's reach or the slice has changed, the server
+    /// was restored to an earlier point, or the copy is not stale, it is
+    /// refused `copy_expired` before it changes anything, and the copy, its
+    /// queue and its files stay as they were.
+    ///
+    /// The refusal's reason is `instance_changed`, `reach_changed`,
+    /// `slice_changed`, `head_past_log` or `not_stale`.
+    ///
+    /// Where the server refuses the credential or the reach, the stale copy
+    /// still ends, keeping its queue, which can also carry `reach_changed`.
+    ///
+    /// Read `status().hydration` before offering to keep the copy stale, since
+    /// a refused fill leaves a stale copy `stale` and an ended copy is
+    /// `expired`.
     #[napi]
     pub fn hydrate_with(
         &self,

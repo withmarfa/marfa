@@ -68,9 +68,11 @@ function checkCredential(credential: string): void {
  * A typed client for one instance. Requests name the contract version this
  * client was generated for. An answer that names another version, or a
  * success that names none, throws {@link ContractMismatchError}. An error
- * answer with no header is returned as it came. The credential goes only to
- * URLs under `baseUrl` and is never sent after a redirect. Middleware added
- * with `use` sees requests without the credential and answers already checked.
+ * answer with no header is returned as it came.
+ *
+ * The credential goes only to URLs under `baseUrl` and is never sent after a
+ * redirect. Middleware added with `use` sees requests without the credential
+ * and answers already checked.
  */
 export function createClient(options: ClientOptions): MarfaClient {
   const fetcher = options.fetch ?? globalThis.fetch;

@@ -74,11 +74,13 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// The encoding to read `bytes` in, and how many bytes of byte order mark to
-/// skip. A byte order mark decides. So does a declared UTF-16, which valid
-/// UTF-8 cannot rule out, since ASCII text in UTF-16 is valid UTF-8 with NULs.
-/// Otherwise bytes that are valid UTF-8 are UTF-8, then the declared encoding,
-/// and last windows-1252, which gives every byte a character.
+/// The encoding to read `bytes` in, and how many bytes of byte order mark
+/// to skip. A byte order mark decides. So does a declared UTF-16, which
+/// valid UTF-8 cannot rule out, since ASCII text in UTF-16 is valid UTF-8
+/// with NULs.
+///
+/// Otherwise bytes that are valid UTF-8 are UTF-8, then the declared
+/// encoding, and last windows-1252, which gives every byte a character.
 pub(crate) fn choose(
     bytes: &[u8],
     declared: Option<&'static Encoding>,

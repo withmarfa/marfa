@@ -1,11 +1,12 @@
 //! The items of a listing, packed into one buffer.
 //!
 //! UniFFI's Swift glue reads a record field by field through `Data`, which
-//! costs several microseconds an item: a listing of 10,000 notes took 70 ms to
-//! read into Swift against 13 ms to list. A listing therefore crosses as one
-//! buffer that the Swift package reads in one pass (`PackedRows.swift` in
-//! withmarfa/marfa-swift), and each item in it reads as the `Item` record
-//! would.
+//! costs several microseconds an item: a listing of 10,000 notes took 70 ms
+//! to read into Swift against 13 ms to list.
+//!
+//! A listing therefore crosses as one buffer that the Swift package reads
+//! in one pass (`PackedRows.swift` in withmarfa/marfa-swift), and each item
+//! in it reads as the `Item` record would.
 //!
 //! The layout, with every integer little-endian:
 //!

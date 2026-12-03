@@ -4,7 +4,9 @@
 //   node scripts/check-comments.ts --all                         # every line of the checked files counts as added
 //
 // Banned: our own issue or pull request numbers, the two upper-case markers for work left undone, the two
-// phrases for what the code did before, and a doc paragraph of more than four lines. A phrase such as
+// phrases for what the code did before, and a doc paragraph of more than four lines (clap help text, the
+// docs of a Rust item that derives `Parser`, `Args`, `Subcommand` or `ValueEnum`, is user-facing and not
+// counted, though the other banned kinds still apply to it). A phrase such as
 // "no longer" is not banned: it often states current behavior. Only whole-line comments are read (`//`
 // in Rust, TypeScript and JavaScript, `/* */` blocks in TypeScript and JavaScript, `#` in shell, YAML and
 // TOML); a trailing comment is not. The cases are in `check-comments.test.ts`.
@@ -66,6 +68,80 @@ function banned(text: string): string | undefined {
   return undefined;
 }
 
+const CLAP_DERIVE =
+  /^#\[(?:cfg_attr\(.*?,\s*)?derive\(.*\b(Parser|Args|Subcommand|ValueEnum)\b.*\)\]/;
+const ITEM = /^(pub(\([^)]*\))?\s+)?(struct|enum)\s/;
+
+// Code with its character literals and strings removed, so that only real brackets remain.
+function literalFree(text: string): string {
+  return text
+    .replace(/'(?:\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\])'/g, "''")
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
+// The code of a line with its trailing comment removed too.
+function bare(line: string): string {
+  return literalFree(line).replace(/\/\/.*$/, "");
+}
+
+// Whether the text is one attribute: its first `[` is closed by its last character and by nothing earlier.
+function isOneAttribute(text: string): boolean {
+  const code = literalFree(text);
+  let depth = 0;
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] === "[") depth++;
+    else if (code[i] === "]" && --depth === 0) return i === code.length - 1;
+  }
+  return false;
+}
+
+// The lines of the doc comments on a Rust item that derives a clap trait, and inside its braces.
+function clapDocLines(lines: readonly string[]): Set<number> {
+  const marked = new Set<number>();
+  const isDoc = (s: string): boolean => /^\/\/\/(?!\/)/.test(s);
+  for (let i = 0; i < lines.length; i++) {
+    if (!ITEM.test((lines[i] ?? "").trimStart())) continue;
+    let derives = false;
+    const above: number[] = [];
+    for (let j = i - 1; j >= 0; j--) {
+      const s = (lines[j] ?? "").trimStart();
+      if (isDoc(s)) above.push(j + 1);
+      else if (s.startsWith("//")) continue;
+      else if (s.startsWith("#[")) derives ||= CLAP_DERIVE.test(s);
+      else if (s.endsWith("]")) {
+        // The end of an attribute that spans lines: read up to the line that opens it.
+        let text = s;
+        while (j > 0 && !text.startsWith("#[")) {
+          j--;
+          text = `${(lines[j] ?? "").trim()} ${text}`;
+        }
+        if (!text.startsWith("#[") || !isOneAttribute(text)) break;
+        derives ||= CLAP_DERIVE.test(text);
+      } else break;
+    }
+    if (!derives) continue;
+    for (const n of above) marked.add(n);
+    let depth = 0;
+    let opened = false;
+    for (let k = i; k < lines.length; k++) {
+      const s = (lines[k] ?? "").trimStart();
+      if (isDoc(s)) {
+        marked.add(k + 1);
+        continue;
+      }
+      const code = bare(s);
+      for (const c of code) {
+        if (c === "{") {
+          depth++;
+          opened = true;
+        } else if (c === "}") depth--;
+      }
+      if ((opened && depth <= 0) || (!opened && code.includes(";"))) break;
+    }
+  }
+  return marked;
+}
+
 export type Added = ReadonlySet<number> | "all";
 
 export function checkFile(path: string, text: string, added: Added): Finding[] {
@@ -73,6 +149,8 @@ export function checkFile(path: string, text: string, added: Added): Finding[] {
   if (kind === undefined) return [];
   const isAdded = (n: number): boolean => added === "all" || added.has(n);
   const findings: Finding[] = [];
+  const lines = text.split("\n");
+  const clap = kind === "rust" ? clapDocLines(lines) : new Set<number>();
 
   let length = 0;
   let first = 0;
@@ -95,6 +173,11 @@ export function checkFile(path: string, text: string, added: Added): Finding[] {
   // A paragraph is consecutive prose lines: an empty line, a list line, a continuation of a list item
   // and a fence end it, and lines inside a fence do not count.
   const docLine = (n: number, body: string): void => {
+    if (clap.has(n)) {
+      endParagraph();
+      inList = false;
+      return;
+    }
     const s = body.trimStart();
     if (s === "") {
       endParagraph();
@@ -125,7 +208,6 @@ export function checkFile(path: string, text: string, added: Added): Finding[] {
   };
 
   let block: "none" | "doc" | "plain" = "none";
-  const lines = text.split("\n");
   for (let index = 0; index < lines.length; index++) {
     const n = index + 1;
     const s = (lines[index] ?? "").trimStart();

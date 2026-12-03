@@ -147,11 +147,12 @@ pub enum Every<'a, F = Folder> {
     /// The folder at `dir`, let go to a command, is watched again. Told in
     /// place of [`Every::Watching`].
     TakenBack { dir: &'a Path },
-    /// The listed folders at `dirs` are not watched because their
-    /// directories cannot be found, as a deleted directory or a volume that
-    /// is away. Told once the set has settled, and again only when a folder
-    /// joins it; each is tried again, less often the longer it stays away,
-    /// and is not told as [`Every::Unwatched`].
+    /// The listed folders at `dirs` are not watched because their directories
+    /// cannot be found, as a deleted directory or a volume that is away.
+    ///
+    /// Told once the set has settled, and again only when a folder joins it;
+    /// each is tried again, less often the longer it stays away, and is not
+    /// told as [`Every::Unwatched`].
     Missing { dirs: &'a [PathBuf] },
     /// The registry no longer lists the folder at `dir`, and its watch ended.
     Left { dir: &'a Path },

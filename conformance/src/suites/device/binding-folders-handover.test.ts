@@ -70,12 +70,11 @@ function asked(harness: BindingFolderHarness, method: Asked): Call<unknown> {
 
 /**
  * Moves the engine's clock until `done`, one step for each step of real time.
+ *
  * A command asking for a folder gives up after ten seconds of that clock, and
  * the watch it asks lets go only when its pass reaches the end of a step,
- * which takes real time. A step every few milliseconds ran the clock far
- * ahead of the watch on a busy machine, so the command was refused before the
- * watch had answered. Never faster than real time, the clock cannot pass the
- * refusal before the watch could have let go.
+ * which takes real time. Stepping every few milliseconds runs the clock far
+ * ahead of the watch on a busy machine, and the command is refused first.
  */
 async function advanceUntil(
   harness: BindingFolderHarness,

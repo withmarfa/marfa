@@ -2,13 +2,15 @@
 //! and read back through `POST /items/bulk-get`
 //! (`queue-and-verdicts/create-pages`).
 //!
-//! This is a second way to send a write beside the walk, kept for one reason:
-//! a write on its own door costs a request and its read-back another, and the
-//! server limits requests, so a first sync of a folder of thousands of notes
-//! sent one at a time meets the limit long before it ends. A page takes only
-//! what the walk would have sent unchanged on its own door, settles only what
-//! the server created under the id the device minted, and leaves everything
-//! else to the walk, which sends it on its own door under its own key.
+//! This is a second way to send a write beside the walk, kept because a write
+//! on its own door costs a request and its read-back another. The server
+//! limits requests, so a first sync of a folder of thousands of notes sent one
+//! at a time meets the limit long before it ends.
+//!
+//! A page takes only what the walk would have sent unchanged on its own
+//! door, settles only what the server created under the id the device
+//! minted, and leaves everything else to the walk, which sends it on its
+//! own door under its own key.
 //!
 //! An item's create carries in its entry the tags queued with it, whose own
 //! writes the page then answers (`queue-and-verdicts/page-carries-tags`).
@@ -210,13 +212,14 @@ pub(super) fn send(
 }
 
 /// The creates the walk would send unchanged, in queue order, each with the
-/// bytes it sends: never sent, so a page is the first attempt and every
-/// later one goes on its own door under its key
-/// (`queue-and-verdicts/page-never-sent`); each naming the id it minted, the
-/// only thing a page settles by; ready now; no larger than a request on its
-/// own door may carry, so whether the server takes it does not depend on
-/// what else waits; and with nothing about them the walk decides on a
-/// write's own answer.
+/// bytes it sends. Each is:
+/// - never sent, so a page is the first attempt and every later one goes on
+///   its own door under its key (`queue-and-verdicts/page-never-sent`);
+/// - naming the id it minted, the only thing a page settles by;
+/// - ready now;
+/// - no larger than a request on its own door may carry, so whether the
+///   server takes it does not depend on what else waits;
+/// - with nothing about it the walk decides on a write's own answer.
 ///
 /// A page goes before the writes queued ahead of its creates: an entry one of
 /// them would have changed is refused and goes on its own door after it.
@@ -306,11 +309,12 @@ struct Found<'a> {
 
 /// The writes an unanswered write behind them acts on, so that none of them
 /// goes later than that write: those it follows or depends on, and a create
-/// of an edge that a later write names (the edge, or either end), other than
-/// another edge's create between other ends. A later delete, or move into the
-/// bin, of any item leads every create of an edge queued before it: the server
-/// takes into the bin each item a cascading edge reaches from that item, and
-/// refuses an edge to one there.
+/// of an edge that a later write names (the edge, or either end), other
+/// than another edge's create between other ends.
+///
+/// A later delete, or move into the bin, of any item leads every create of
+/// an edge queued before it: the server takes into the bin each item a
+/// cascading edge reaches from that item, and refuses an edge to one there.
 fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
     let mut led = HashSet::new();
     let mut items: HashSet<&str> = HashSet::new();
@@ -374,9 +378,12 @@ fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
 }
 
 /// The edge creates to hold for the pass after this one, and the ready ones
-/// among `waiting` that go with them, removed from it. A held create waits on
-/// answers this drain has yet to make, so it is held only where the creates
-/// held make a page of their own then, and none of them has a write behind it.
+/// among `waiting` that go with them, removed from it.
+///
+/// A held create waits on answers this drain has yet to make, so it is held
+/// only where the creates held make a page of their own then, and none of
+/// them has a write behind it.
+///
 /// A create with one stays where it is, on the walk in queue order, so the
 /// write behind it never reaches the server first.
 fn hold_back(
@@ -1148,12 +1155,13 @@ pub(super) fn owed_by_a_page(receipt: &str) -> bool {
     Lane::of_receipt(receipt).is_some()
 }
 
-/// Makes the reads `owe` left, a hundred rows to a request, and settles each
-/// write on what they find, as a page's read settles it. An edge the read of
-/// its source does not hold is read by its id. Any other write the reads do
-/// not find keeps its verdict, and its read stays owed as any other. A read
-/// the server refuses stays owed, as one on its own door does, and the pass
-/// goes on.
+/// Makes the reads `owe` left, a hundred rows to a request, and settles
+/// each write on what they find, as a page's read settles it. An edge the
+/// read of its source does not hold is read by its id.
+///
+/// Any other write the reads do not find keeps its verdict, and its read
+/// stays owed as any other. A read the server refuses stays owed, as one on
+/// its own door does, and the pass goes on.
 pub(super) fn settle_owed(
     core: &Core,
     stop: &AtomicBool,

@@ -88,9 +88,11 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for RenewalError {
 /// Within one `Core` or one `Folders`, `renew` is called once at a time:
 /// calls refused together wait for one renewal and send the token it
 /// answered, and a folder still sending the token renewed away gets the new
-/// one without asking. Separate `Core` and `Folders` objects ask on their
-/// own, so an app that opens more than one with the same sign-in must
-/// serialize renewals across them.
+/// one without asking.
+///
+/// Separate `Core` and `Folders` objects ask on their own, so an app that
+/// opens more than one with the same sign-in must serialize renewals across
+/// them.
 ///
 /// `renew` runs on the thread that was refused: the app's own call or a
 /// watch's. It must not call this `Core` or these `Folders`, which may be
@@ -123,15 +125,16 @@ pub(crate) struct Renewal {
     ended: AtomicBool,
     /// The last token a renewal answered, so a folder opened later starts with it rather than with one already refused.
     latest: Mutex<Option<String>>,
-    /// Held while the app renews. Each folder has a transport of its own,
-    /// whose lock covers only that folder, and a second exchange of one
-    /// refresh token is a replay that can end the whole sign-in.
-    ///
-    /// Taken under a transport's `renewing` lock, and never the other way
-    /// round: nothing here calls back into a transport, the store's
-    /// connection is not taken under it (`on_renewed` runs after it is
-    /// released, and only tries the connection), and `latest` is taken
-    /// under it only briefly.
+    // Held while the app renews. Each folder has a transport of its own,
+    // whose lock covers only that folder, and a second exchange of one
+    // refresh token is a replay that can end the whole sign-in.
+    //
+    // Taken under a transport's `renewing` lock, and never the other way
+    // round: nothing here calls back into a transport.
+    //
+    // The store's connection is not taken under it (`on_renewed` runs after it
+    // is released, and only tries the connection), and `latest` is taken under
+    // it only briefly.
     asking: Mutex<()>,
 }
 
