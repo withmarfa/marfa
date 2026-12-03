@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use arc_swap::ArcSwap;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
@@ -29,18 +31,20 @@ impl Removal {
     }
 }
 
-fn makers_of(tx: &Transaction<'_>, holder: &Holder) -> Result<Vec<Maker>> {
-    let Holder::App(client) = holder else {
-        return Ok(Vec::new());
-    };
-    let mut makers: Vec<Maker> = keys::ids_of_app(tx, client)?
-        .into_iter()
-        .map(Maker::Key)
-        .collect();
-    if let Some(owner) = instance::owner_id(tx)?
-        && let Some(consent) = store::consent(tx, client, &owner)?
-    {
-        makers.push(Maker::Grant(consent.grant_id));
+fn makers_of(tx: &Transaction<'_>, sets: &[(String, Set)]) -> Result<Vec<Maker>> {
+    let mut clients = BTreeSet::new();
+    for (vendor, _) in sets {
+        clients.extend(vendors::clients_of(tx, vendor)?);
+    }
+    let owner = instance::owner_id(tx)?;
+    let mut makers = Vec::new();
+    for client in &clients {
+        makers.extend(keys::ids_of_app(tx, client)?.into_iter().map(Maker::Key));
+        if let Some(owner) = &owner
+            && let Some(consent) = store::consent(tx, client, owner)?
+        {
+            makers.push(Maker::Grant(consent.grant_id));
+        }
     }
     Ok(makers)
 }
@@ -89,7 +93,6 @@ fn item_total(tx: &Transaction<'_>, types: &[String]) -> Result<usize> {
 fn remove_sets(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
-    holder: &Holder,
     sets: &[(String, Set)],
 ) -> Result<Removal> {
     let tx = unit.tx();
@@ -98,7 +101,7 @@ fn remove_sets(
         .iter()
         .flat_map(|(_, set)| set.registered.iter().cloned())
         .collect();
-    let dropping = webhooks::held_naming(tx, &makers_of(tx, holder)?, &registered)?;
+    let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
     let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
     types::write::require_set_free(tx, &catalog, &unit.caller, &registered, &dropped)?;
     let mut taken = Vec::with_capacity(sets.len());
@@ -141,9 +144,24 @@ pub(crate) fn remove_in(
     cache: &ArcSwap<Catalog>,
     vendor: &str,
 ) -> Result<Removal> {
-    let holder = unit.caller.require_vendor_data(unit.tx(), vendor, true)?;
+    unit.caller.require_vendor_data(unit.tx(), vendor, true)?;
     let set = reached_set(unit.tx(), &unit.caller, vendor, true)?;
-    remove_sets(unit, cache, &holder, &[(vendor.to_string(), set)])
+    remove_sets(unit, cache, &[(vendor.to_string(), set)])
+}
+
+fn require_unshared(tx: &Transaction<'_>, vendor: &str, client_id: &str) -> Result<()> {
+    for other in vendors::clients_of(tx, vendor)? {
+        if other != client_id && store::standing_consent_of_client(tx, &other)?.is_some() {
+            return Err(Refusal::new(
+                Code::Conflict,
+                format!(
+                    "Another sign-in of this app still uses {vendor}. End that sign-in first, or delete the data with DELETE /app-vendors/{vendor}/data."
+                ),
+            )
+            .with_detail("vendor", vendor));
+        }
+    }
+    Ok(())
 }
 
 fn client_sets(
@@ -154,8 +172,9 @@ fn client_sets(
     let holder = Holder::App(client_id.to_string());
     let mut sets = Vec::new();
     for vendor in vendors::of_client(tx, client_id)? {
-        caller.require_vendor_reach(&vendor, &holder)?;
+        caller.require_vendor_reach(tx, &vendor, &holder)?;
         let set = reached_set(tx, caller, &vendor, true)?;
+        require_unshared(tx, &vendor, client_id)?;
         sets.push((vendor, set));
     }
     Ok((holder, sets))
@@ -167,7 +186,7 @@ pub(crate) fn remove_of_client(
     client_id: &str,
 ) -> Result<Removal> {
     unit.caller.require(Permission::ItemsPurge)?;
-    let (holder, sets) = client_sets(unit.tx(), &unit.caller, client_id)?;
+    let (_, sets) = client_sets(unit.tx(), &unit.caller, client_id)?;
     let mut total = 0;
     for (_, set) in &sets {
         total += item_total(unit.tx(), &set.all)?;
@@ -176,7 +195,7 @@ pub(crate) fn remove_of_client(
         let names: Vec<&str> = sets.iter().map(|(vendor, _)| vendor.as_str()).collect();
         return Err(over_cap(&names.join(", "), total, PAGED_CLI));
     }
-    remove_sets(unit, cache, &holder, &sets)
+    remove_sets(unit, cache, &sets)
 }
 
 fn counts_json(types: &[String], counts: &[(String, String, i64)]) -> Vec<Value> {

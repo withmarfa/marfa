@@ -767,6 +767,7 @@ mod consent_pages {
             confirm: true,
             offers_edit: true,
             returning: true,
+            vendors: Vec::new(),
         }
     }
 
@@ -1164,6 +1165,24 @@ mod consent_pages {
              Its details come from cardigan.dev. \
              Allowing it also lets cardigan.app reach Marfa from your browser.</p>"
         ));
+    }
+
+    #[test]
+    fn the_page_names_each_vendor_the_app_would_reach() {
+        let mut view = offer();
+        let none = without_code(&page_of(Answering::Authorization("q".into()), view.clone()));
+        assert!(!none.contains("keeps data under"));
+        view.vendors = vec!["app.acme".into(), "app.cardigan".into()];
+        for answering in [
+            Answering::Authorization("q".into()),
+            Answering::Device("K7MP2XDV".into()),
+        ] {
+            let html = without_code(&page_of(answering, view.clone()));
+            assert!(html.contains(
+                "keeps data under app.acme and app.cardigan. \
+                 Allowing it also lets it reach that data.</p>"
+            ));
+        }
     }
 
     #[test]

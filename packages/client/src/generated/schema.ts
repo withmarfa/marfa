@@ -2470,7 +2470,7 @@ export interface paths {
         get?: never;
         /**
          * Give a vendor to an app
-         * @description Gives an `app.<vendor>` namespace to the app you name by client ID, which then registers types under it and reaches its items. Use it when an app's client ID changes. Requires the owner's browser session, or `grants.manage` on a key the owner made.
+         * @description Gives an `app.<vendor>` namespace to the app of the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the browser session or an owner's `grants.manage` key.
          */
         put: operations["giveAppVendor"];
         post?: never;
@@ -5749,6 +5749,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "type_has_subtypes" | "type_in_use";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConflictOrTypeHasSubtypesOrTypeInUseRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "conflict" | "type_has_subtypes" | "type_in_use";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -10000,18 +10017,23 @@ export interface components {
              */
             vendor: string;
             /**
-             * @description The OAuth client ID of the app that holds the namespace, or `null` while the owner holds it because no one app is known to have made its types.
+             * @description The OAuth client ID the namespace was last given to, or `null` while the owner holds it because no one app is known to have made its types.
              * @example 01a10127-d974-7c54-8cc4-5c5581d45c4c
              */
             client_id: string | null;
             /**
-             * @description The name the app that holds the namespace registered, or `null` while the owner holds it or the app registered none.
+             * @description The `software_id` the namespace is bound to: a client that registers it holds the namespace too, once the owner approves it. While `null`, only the client in `client_id` holds it.
+             * @example com.example.reader
+             */
+            software_id: string | null;
+            /**
+             * @description The name the client in `client_id` registered, or `null` while the owner holds the namespace or the client registered none.
              * @example Reader
              */
             client_name: string | null;
             /**
              * Format: date-time
-             * @description When the namespace was first held, or when it was given to the app that holds it.
+             * @description When the namespace was first held, or when it was last given to a client.
              * @example 2026-11-21T09:30:00.000Z
              */
             claimed_at: string;
@@ -10982,6 +11004,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "instance_changed" | "type_has_subtypes" | "type_in_use";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "conflict" | "instance_changed" | "type_has_subtypes" | "type_in_use";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -41168,7 +41207,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
+             * @description - `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names. Nothing is revoked.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
              *     - `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.
              */
             409: {
@@ -41179,7 +41219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["ConflictOrTypeHasSubtypesOrTypeInUseRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -41472,6 +41512,7 @@ export interface operations {
                      *         {
                      *           "vendor": "app.acme",
                      *           "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                     *           "software_id": "com.example.reader",
                      *           "client_name": "Reader",
                      *           "claimed_at": "2026-11-20T09:30:00.000Z"
                      *         }
@@ -41619,6 +41660,7 @@ export interface operations {
                      * @example {
                      *       "vendor": "app.acme",
                      *       "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                     *       "software_id": "com.example.reader",
                      *       "client_name": "Reader",
                      *       "claimed_at": "2026-11-20T09:30:00.000Z"
                      *     }
@@ -43824,7 +43866,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
+             * @description - `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
              *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
              *
@@ -43838,7 +43881,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

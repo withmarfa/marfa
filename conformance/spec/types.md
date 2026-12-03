@@ -240,6 +240,20 @@ When an app's sign-in or a key an app made registers the first type under an `ap
 
 **Tests:** `compliance/app-vendors.test.ts › gives the vendor to the app that registered the first type under it`, `› gives an app holding only a vendor's write and metadata.types:write the vendor with its first type, and nothing before it`.
 
+### `types/app-vendor-identity`
+
+When the server gives a vendor to an app's OAuth client, the server MUST bind the vendor to the `software_id` the client registered, or to its `client_id` alone where it registered none.
+
+**Reason:** an app that registers a client at each sign-in and on each computer is told apart from other apps by its `software_id` (RFC 7591 section 2). The value is only a claim, so a client comes to hold a vendor by it only with the owner's approval (`keys-and-oauth/app-vendor-same-app`).
+
+**Tests:** `compliance/app-vendors.test.ts › shares the vendor with a second client of the same software_id once the owner approves it, which then reads its items and replaces its types`, `› shares no vendor with a client of another software_id or of none, and refuses it a type there`.
+
+### `types/app-vendor-identity-upgrade`
+
+When the server upgrades a database that records no `software_id` for a vendor a client holds, the server MUST bind the vendor to the `software_id` that client registered, or to the `client_id` alone where it registered none.
+
+**Tests:** `compliance/upgrade-unknown-maker.test.ts › binds a vendor an app holds to the software_id its client registered, and to the client alone where it registered none`.
+
 ### `types/app-vendor-owner-held`
 
 When a credential that is neither an app's sign-in nor a key an app made, a key of unknown maker included (`keys-and-oauth/unknown-maker`), registers the first type under an `app.<vendor>` namespace no one holds, the server MUST hold the vendor for the owner in the same write.
@@ -250,9 +264,9 @@ When a credential that is neither an app's sign-in nor a key an app made, a key 
 
 ### `types/app-vendor-claimed-refused`
 
-If an app's sign-in or a key an app made registers a type under an `app.<vendor>` namespace another app or the owner holds, or a key of unknown maker (`keys-and-oauth/unknown-maker`) registers one under a namespace an app holds, then the server MUST answer `403 forbidden` with `details.namespace` naming `app.<vendor>`.
+If an app's sign-in or a key an app made registers a type under an `app.<vendor>` namespace the owner holds, or one an app holds that the caller's client does not (`keys-and-oauth/app-vendor-holders`), or a key of unknown maker (`keys-and-oauth/unknown-maker`) registers one under a namespace an app holds, then the server MUST answer `403 forbidden` with `details.namespace` naming `app.<vendor>`.
 
-**Tests:** `compliance/app-vendors.test.ts › refuses another app a type under the vendor with 403 forbidden naming the namespace`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`, `› refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither`.
+**Tests:** `compliance/app-vendors.test.ts › refuses another app a type under the vendor with 403 forbidden naming the namespace`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`, `› refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither`, `› shares no vendor with a client of another software_id or of none, and refuses it a type there`, `› gives a client of the same software_id nothing before the owner approves it on a page that named the vendor`.
 
 ## Descriptions and guidance
 

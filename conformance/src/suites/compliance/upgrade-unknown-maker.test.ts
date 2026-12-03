@@ -26,6 +26,7 @@ const CHILD_ID = "01f00000-0000-7000-8000-0000000000c1";
 const APP_KEY_ID = "01f00000-0000-7000-8000-0000000000a9";
 const ENDED_KEY_ID = "01f00000-0000-7000-8000-0000000000b7";
 const CLIENT = "client-acme";
+const SOFTWARE = "dev.example.acme";
 const GRANT = "grant-acme";
 const ENDED_CLIENT = "client-ended";
 const ENDED_GRANT = "grant-ended";
@@ -122,9 +123,9 @@ function seed(db: DatabaseSync, recordKept: boolean): void {
   );
   db.exec(`
     INSERT INTO oauth_clients (client_id, application_type, redirect_uris, grant_types,
-      response_types, scopes, contacts, created_at)
-    VALUES ('${CLIENT}', 'native', '[]', '[]', '[]', '["content:write","metadata.types:write"]', '[]', '${AT}'),
-      ('${ENDED_CLIENT}', 'native', '[]', '[]', '[]', '["content:write","metadata.types:write"]', '[]', '${AT}');
+      response_types, scopes, contacts, software_id, created_at)
+    VALUES ('${CLIENT}', 'native', '[]', '[]', '[]', '["content:write","metadata.types:write"]', '[]', '${SOFTWARE}', '${AT}'),
+      ('${ENDED_CLIENT}', 'native', '[]', '[]', '[]', '["content:write","metadata.types:write"]', '[]', NULL, '${AT}');
     INSERT INTO oauth_consents (client_id, owner_id, grant_id, scopes, created_at, updated_at)
     VALUES ('${CLIENT}', '${OWNER_ID}', '${GRANT}', '["content:write","metadata.types:write"]',
       '${AT}', '${AT}');
@@ -554,6 +555,31 @@ describe("a key of unknown maker after an upgrade", () => {
       expectOk(await add(known, "user.advised", "Use it."), 201);
       expectOk(await put(known, "Changed."));
       expectOk(await put(known));
+    },
+    FRESH_SERVER_TIMEOUT_MS * 3,
+  );
+});
+
+describe("vendor bindings after an upgrade", () => {
+  it(
+    "binds a vendor an app holds to the software_id its client registered, and to the client alone where it registered none",
+    async () => {
+      const server = await upgraded(true);
+      const listed = await server.owner("/app-vendors");
+      expectOk(listed);
+      const bound = (
+        listed.body.data as Array<{
+          vendor: string;
+          client_id: string | null;
+          software_id: string | null;
+        }>
+      ).map(({ vendor, client_id, software_id }) => [
+        vendor,
+        client_id,
+        software_id,
+      ]);
+      expect(bound).toContainEqual([HELD, CLIENT, SOFTWARE]);
+      expect(bound).toContainEqual([ENDED, ENDED_CLIENT, null]);
     },
     FRESH_SERVER_TIMEOUT_MS * 3,
   );

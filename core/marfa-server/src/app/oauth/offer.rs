@@ -42,6 +42,8 @@ pub struct Request<'a> {
     pub named: &'a ScopeSet,
     pub held: &'a ScopeSet,
     pub choosable: &'a [&'a str],
+    // The vendors the client holds once approved, which the page names.
+    pub vendors: &'a [String],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,8 +178,13 @@ fn admin_offer(named: &ScopeSet, held: &ScopeSet) -> Option<Admin> {
     Some(Admin { powers, levels })
 }
 
-pub fn fingerprint(held: &ScopeSet) -> String {
-    let mut literals: Vec<&str> = held.literals().iter().map(String::as_str).collect();
+pub fn fingerprint(held: &ScopeSet, vendors: &[String]) -> String {
+    let mut literals: Vec<&str> = held
+        .literals()
+        .iter()
+        .chain(vendors)
+        .map(String::as_str)
+        .collect();
     if literals.is_empty() {
         return String::new();
     }
@@ -216,6 +223,7 @@ pub struct Offer {
     pub fingerprint: String,
     pub offers_edit: bool,
     pub returning: bool,
+    pub vendors: Vec<String>,
 }
 
 struct Ask {
@@ -541,8 +549,9 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
             .cloned()
             .collect(),
         confirm: needs_recent_sign_in(named, held),
-        fingerprint: fingerprint(held),
+        fingerprint: fingerprint(held, request.vendors),
         offers_edit,
+        vendors: request.vendors.to_vec(),
     }
 }
 
@@ -635,7 +644,7 @@ fn types_chosen<'a>(request: &Request<'_>, post: &'a Post) -> Option<Vec<Chosen<
 
 pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
     let (named, held) = (request.named, request.held);
-    if post.held != fingerprint(held) {
+    if post.held != fingerprint(held, request.vendors) {
         return Decision::Changed;
     }
     let mut picked = distinct(&post.scopes);
@@ -787,6 +796,7 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                vendors: &[],
             },
         )
     }
@@ -822,9 +832,10 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                vendors: &[],
             },
             &Post {
-                held: fingerprint(&set(shown)),
+                held: fingerprint(&set(shown), &[]),
                 ..post.clone()
             },
         )
@@ -1245,6 +1256,7 @@ mod tests {
                     named: &set(named),
                     held: &set(held),
                     choosable: &CHOOSABLE,
+                    vendors: &[],
                 },
                 post,
             )
@@ -1261,7 +1273,7 @@ mod tests {
             assert_eq!(on(drawn_on, &taken), Decision::Approved(set(gives)));
             // The witness: the same choices on a page drawn once audit.read is gone give it back.
             let current = Post {
-                held: fingerprint(&set("")),
+                held: fingerprint(&set(""), &[]),
                 ..taken.clone()
             };
             assert_eq!(on("", &current), Decision::Approved(set(gives)), "{level}");
@@ -1276,16 +1288,16 @@ mod tests {
 
     #[test]
     fn the_fingerprint_is_the_held_access_in_any_order_and_empty_for_none() {
-        assert_eq!(fingerprint(&ScopeSet::default()), "");
+        assert_eq!(fingerprint(&ScopeSet::default(), &[]), "");
         assert_eq!(
-            fingerprint(&set("keys.mint core.note:read")),
-            fingerprint(&set("core.note:read keys.mint"))
+            fingerprint(&set("keys.mint core.note:read"), &[]),
+            fingerprint(&set("core.note:read keys.mint"), &[])
         );
         assert_ne!(
-            fingerprint(&set("core.note:read keys.mint")),
-            fingerprint(&set("core.note:read"))
+            fingerprint(&set("core.note:read keys.mint"), &[]),
+            fingerprint(&set("core.note:read"), &[])
         );
-        assert_ne!(fingerprint(&set("core.note:read")), "");
+        assert_ne!(fingerprint(&set("core.note:read"), &[]), "");
     }
 
     #[test]
@@ -1398,6 +1410,7 @@ mod tests {
                     named: &set("core.note:read"),
                     held: &ScopeSet::default(),
                     choosable: &CHOOSABLE,
+                    vendors: &[],
                 },
             )
         };
@@ -1420,6 +1433,7 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                vendors: &[],
             };
             assert_eq!(
                 read_decision(&request, &as_drawn(&build(&native(), &request))),
@@ -1638,6 +1652,7 @@ mod tests {
             named: &kept,
             held: &ScopeSet::default(),
             choosable: &choosable,
+            vendors: &[],
         };
         for value in ["system.*:read", "system.key:read"] {
             assert_eq!(
@@ -1713,6 +1728,7 @@ mod tests {
                     named: &kept,
                     held: &ScopeSet::default(),
                     choosable: &registries.choosable_types(),
+                    vendors: &[],
                 }
             )
         );

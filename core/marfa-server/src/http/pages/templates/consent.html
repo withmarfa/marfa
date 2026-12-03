@@ -15,6 +15,7 @@
 {% call parts::box_of_rows(true) %}{% for line in held %}<li class="quiet">{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
 {% endfor %}{% endcall %}</section>
 {% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line }}</p>
+{% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
 {% endif %}<p class="err" role="alert" data-form-error data-fallback="Something went wrong. Try again." hidden></p>
 {% if choices %}<details class="choose"{% if view.again.is_some() %} open{% endif %}>
 <summary class="btn">Choose…</summary>

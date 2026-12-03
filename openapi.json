@@ -5954,6 +5954,43 @@
         ],
         "description": "An error response."
       },
+      "ConflictOrTypeHasSubtypesOrTypeInUseRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "conflict",
+                  "type_has_subtypes",
+                  "type_in_use"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "TypeMoveDryRun": {
         "type": "object",
         "properties": {
@@ -15156,27 +15193,36 @@
               "string",
               "null"
             ],
-            "description": "The OAuth client ID of the app that holds the namespace, or `null` while the owner holds it because no one app is known to have made its types.",
+            "description": "The OAuth client ID the namespace was last given to, or `null` while the owner holds it because no one app is known to have made its types.",
             "example": "01a10127-d974-7c54-8cc4-5c5581d45c4c"
+          },
+          "software_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `software_id` the namespace is bound to: a client that registers it holds the namespace too, once the owner approves it. While `null`, only the client in `client_id` holds it.",
+            "example": "com.example.reader"
           },
           "client_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The name the app that holds the namespace registered, or `null` while the owner holds it or the app registered none.",
+            "description": "The name the client in `client_id` registered, or `null` while the owner holds the namespace or the client registered none.",
             "example": "Reader"
           },
           "claimed_at": {
             "type": "string",
             "format": "date-time",
-            "description": "When the namespace was first held, or when it was given to the app that holds it.",
+            "description": "When the namespace was first held, or when it was last given to a client.",
             "example": "2026-11-21T09:30:00.000Z"
           }
         },
         "required": [
           "vendor",
           "client_id",
+          "software_id",
           "client_name",
           "claimed_at"
         ],
@@ -17315,6 +17361,44 @@
               "code": {
                 "type": "string",
                 "enum": [
+                  "instance_changed",
+                  "type_has_subtypes",
+                  "type_in_use"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "conflict",
                   "instance_changed",
                   "type_has_subtypes",
                   "type_in_use"
@@ -70225,11 +70309,11 @@
             }
           },
           "409": {
-            "description": "- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.\n- `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.",
+            "description": "- `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names. Nothing is revoked.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.\n- `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TypeHasSubtypesOrTypeInUseRefusal"
+                  "$ref": "#/components/schemas/ConflictOrTypeHasSubtypesOrTypeInUseRefusal"
                 }
               }
             },
@@ -70411,6 +70495,7 @@
                     {
                       "vendor": "app.acme",
                       "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                      "software_id": "com.example.reader",
                       "client_name": "Reader",
                       "claimed_at": "2026-11-20T09:30:00.000Z"
                     }
@@ -70620,7 +70705,7 @@
           }
         ],
         "summary": "Give a vendor to an app",
-        "description": "Gives an `app.<vendor>` namespace to the app you name by client ID, which then registers types under it and reaches its items. Use it when an app's client ID changes. Requires the owner's browser session, or `grants.manage` on a key the owner made.",
+        "description": "Gives an `app.<vendor>` namespace to the app of the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the browser session or an owner's `grants.manage` key.",
         "x-marfa-local-command": true,
         "parameters": [
           {
@@ -70678,6 +70763,7 @@
                 "example": {
                   "vendor": "app.acme",
                   "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                  "software_id": "com.example.reader",
                   "client_name": "Reader",
                   "claimed_at": "2026-11-20T09:30:00.000Z"
                 }
@@ -74864,11 +74950,11 @@
             }
           },
           "409": {
-            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n\nNothing ends.",
+            "description": "- `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n\nNothing ends.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"
+                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"
                 }
               }
             },

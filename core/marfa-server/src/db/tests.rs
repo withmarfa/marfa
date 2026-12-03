@@ -2556,6 +2556,79 @@ async fn a_database_at_schema_version_2_upgrades_through_5_giving_a_vendor_only_
 }
 
 #[tokio::test]
+async fn upgrading_binds_each_vendor_to_the_software_id_its_holder_registered() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..25]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let client = |id: &str, software: &str| {
+        format!(
+            "INSERT INTO oauth_clients (client_id, application_type, redirect_uris, grant_types, \
+             response_types, scopes, contacts, software_id, created_at) \
+             VALUES ('{id}', 'native', '[]', '[]', '[]', '', '[]', {software}, \
+             '2026-11-01T00:00:00.000Z');"
+        )
+    };
+    let held = |vendor: &str, by: &str| {
+        format!(
+            "INSERT INTO app_vendors (vendor, client_id, claimed_at) \
+             VALUES ('{vendor}', {by}, '2026-11-01T00:00:00.000Z');"
+        )
+    };
+    let batch = [
+        client("named", "'dev.example.app'"),
+        client("empty", "''"),
+        client("unnamed", "NULL"),
+        held("app.named", "'named'"),
+        held("app.empty", "'empty'"),
+        held("app.unnamed", "'unnamed'"),
+        held("app.gone", "'removed'"),
+        held("app.owners", "NULL"),
+    ]
+    .concat();
+    Connection::open(&place.file)
+        .unwrap()
+        .execute_batch(&batch)
+        .unwrap();
+
+    db_open(&options(&place.file, MIGRATIONS), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    let conn = Connection::open(&place.file).unwrap();
+    let bound: Vec<(String, Option<String>)> = conn
+        .prepare("SELECT vendor, software_id FROM app_vendors ORDER BY vendor")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let none = |vendor: &str| (vendor.to_string(), None);
+    assert_eq!(
+        bound,
+        [
+            none("app.empty"),
+            none("app.gone"),
+            ("app.named".to_string(), Some("dev.example.app".to_string())),
+            none("app.owners"),
+            none("app.unnamed"),
+        ]
+    );
+    for change in [
+        "INSERT INTO app_vendor_clients (vendor, client_id) VALUES ('app.named', 'another')",
+        "DELETE FROM app_vendor_clients",
+    ] {
+        let before = backup_changes(&conn);
+        conn.execute(change, []).unwrap();
+        assert_eq!(backup_changes(&conn), before + 1, "{change}");
+    }
+}
+
+#[tokio::test]
 async fn a_database_at_schema_version_4_names_each_keys_maker_from_its_records_then_from_app_made()
 {
     let place = folder();

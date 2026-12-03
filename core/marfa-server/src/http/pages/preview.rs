@@ -408,6 +408,7 @@ fn offer() -> Offer {
         fingerprint: String::new(),
         offers_edit: true,
         returning: false,
+        vendors: Vec::new(),
     }
 }
 

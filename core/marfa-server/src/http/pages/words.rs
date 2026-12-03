@@ -82,6 +82,16 @@ pub fn app_line(app: &AppShown) -> Option<String> {
     (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
+pub fn vendors_line(vendors: &[String]) -> Option<String> {
+    let named: Vec<&str> = vendors.iter().map(String::as_str).collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "It says it's the app that keeps data under {}. Allowing it also lets it reach that data.",
+            and_list(&named)
+        )
+    })
+}
+
 fn and_list(items: &[&str]) -> String {
     match items {
         [] => String::new(),

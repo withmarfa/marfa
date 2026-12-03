@@ -29,6 +29,7 @@ use crate::app::clock::Stamp;
 use crate::app::faults::DEVICE_OWNER_INSTANCE_LANE;
 use crate::app::keys::digest_of;
 use crate::app::refusal::{Code as RefusalCode, Refusal, Result};
+use crate::app::{instance, vendors};
 use crate::db::Write;
 
 const CODE_WRITE: &str = "auth.device_code.issued";
@@ -308,10 +309,12 @@ pub async fn screen(
             let named = registries.narrow(&code.scopes).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
+            let vendors = vendors::on_approval(tx, &client.id)?;
             let request = Request {
                 named: &named,
                 held: &held,
                 choosable: &choosable,
+                vendors: &vendors,
             };
             Ok(Ok(Box::new(
                 offer::build(&client, &request).named(tx, &catalog)?,
@@ -381,10 +384,12 @@ pub async fn answer(
         let named = registries.narrow(&code.scopes).kept;
         let held = store::held_scopes(tx, &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
+        let vendors = vendors::on_approval(tx, &client.id)?;
         let request = Request {
             named: &named,
             held: &held,
             choosable: &choosable,
+            vendors: &vendors,
         };
         let approved = match offer::read_decision(&request, &post) {
             Decision::Approved(approved) => approved,
@@ -408,6 +413,9 @@ pub async fn answer(
         }
         let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "device")?;
+        if vendors::share(unit.tx(), &client.id, &vendors)? {
+            instance::raise_reach(unit.tx())?;
+        }
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, DEVICE_SOURCE)?;
         store::decide_device_code(
             tx,
