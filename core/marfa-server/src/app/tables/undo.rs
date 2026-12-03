@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use marfa_rules::number;
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::store::{self, Before, Change, Held};
 use super::{Batch, completed, table_of};
@@ -48,15 +48,20 @@ impl Batch<'_, '_> {
         };
         let unit = self.unit;
         let mut withheld = BTreeSet::new();
-        for refs in [
-            Some(&before.refs),
-            Some(&change.after_refs),
-            held.map(|held| &held.refs),
+        let none = Map::new();
+        let items = self.table.item_names();
+        for (values, refs) in [
+            Some((&before.values, &before.refs)),
+            Some((&none, &change.after_refs)),
+            held.map(|held| (&held.values, &held.refs)),
         ]
         .into_iter()
         .flatten()
         {
-            withheld.extend(self.sight.withheld(unit.tx(), &unit.caller, refs)?);
+            withheld.extend(
+                self.sight
+                    .withheld(unit.tx(), &unit.caller, &items, values, refs)?,
+            );
         }
         match withheld.first() {
             Some(column) => Err(Refusal::new(

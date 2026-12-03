@@ -40,6 +40,7 @@ struct Tally {
     changes: i64,
     reordered: i64,
     reindexed: i64,
+    recorded: i64,
     keyed: i64,
     keys_removed: i64,
     /// The most keys one write of the run kept or removed.
@@ -59,6 +60,7 @@ impl Tally {
             }
             Page::Reordered(rows) => self.reordered += rows,
             Page::Reindexed(rows) => self.reindexed += rows,
+            Page::Recorded(rows) => self.recorded += rows,
             Page::Filled(Filled::Keyed(rows)) => {
                 self.keyed += rows;
                 self.largest_key_page = self.largest_key_page.max(*rows);
@@ -79,6 +81,7 @@ impl Tally {
                 "changes_removed": self.changes,
                 "reordered": self.reordered,
                 "reindexed": self.reindexed,
+                "recorded": self.recorded,
                 "keyed": self.keyed,
                 "keys_removed": self.keys_removed,
                 "largest_key_page": self.largest_key_page,
@@ -94,6 +97,7 @@ enum Page {
     Removed(store::Removed),
     Reordered(i64),
     Reindexed(i64),
+    Recorded(i64),
     Filled(Filled),
 }
 
@@ -102,6 +106,7 @@ enum Stage {
     Purged,
     Reordered,
     Reindexed,
+    Recorded,
     Keyed,
     Orphaned,
     Expired,
@@ -113,6 +118,7 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
         Stage::Purged,
         Stage::Reordered,
         Stage::Reindexed,
+        Stage::Recorded,
         Stage::Keyed,
         Stage::Orphaned,
         Stage::Expired,
@@ -129,6 +135,9 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
                         }
                         Stage::Reindexed => {
                             search::reindex_page(tx, CLEANUP_PAGE)?.map(Page::Reindexed)
+                        }
+                        Stage::Recorded => {
+                            store::record_page(tx, CLEANUP_PAGE)?.map(Page::Recorded)
                         }
                         Stage::Keyed => keys::fill_page(tx, CLEANUP_PAGE)?.map(Page::Filled),
                         Stage::Orphaned => store::orphan_page(tx, CLEANUP_PAGE)?.map(Page::Removed),
@@ -254,8 +263,24 @@ impl Held {
     }
 }
 
+fn settle_recording(
+    tx: &Transaction<'_>,
+    held: &Ordering,
+    was: &BTreeSet<String>,
+    now: &BTreeSet<String>,
+    at: &str,
+) -> Result<()> {
+    store::record_never(tx, held.table_seq, was.difference(now))?;
+    if held.row_count == 0 || now.is_subset(was) {
+        return Ok(());
+    }
+    store::record_later(tx, held.table_seq, now.difference(was))?;
+    housekeeping::bring_forward(tx, CLEANUP_JOB, at)
+}
+
 fn settle(
     tx: &Transaction<'_>,
+    was: &Declared,
     declared: &Declared,
     held: Held,
     at: &str,
@@ -264,6 +289,8 @@ fn settle(
     let none = Kept::default();
     for ordering in held.orderings {
         let kept = declared.get(&ordering.table).unwrap_or(&none);
+        let before = was.get(&ordering.table).unwrap_or(&none);
+        settle_recording(tx, &ordering, &before.items, &kept.items, at)?;
         settle_order(
             tx,
             &ordering,
@@ -299,18 +326,34 @@ pub fn rekey_types(
             for (seq, properties) in store::holders_of_type(tx, type_id)? {
                 let properties = parsed(&properties)?;
                 let wanted = declared(after, type_id, &properties)?;
-                if declared(before, type_id, &properties)? == wanted {
+                let was = declared(before, type_id, &properties)?;
+                if was == wanted {
                     continue;
                 }
-                settle(tx, &wanted, Held::of_item(tx, seq)?, at, &mut rewritten)?;
+                settle(
+                    tx,
+                    &was,
+                    &wanted,
+                    Held::of_item(tx, seq)?,
+                    at,
+                    &mut rewritten,
+                )?;
             }
             continue;
         }
         let wanted = declared(after, type_id, &none)?;
-        if declared(before, type_id, &none)? == wanted {
+        let was = declared(before, type_id, &none)?;
+        if was == wanted {
             continue;
         }
-        settle(tx, &wanted, Held::of_type(tx, type_id)?, at, &mut rewritten)?;
+        settle(
+            tx,
+            &was,
+            &wanted,
+            Held::of_type(tx, type_id)?,
+            at,
+            &mut rewritten,
+        )?;
     }
     Ok(())
 }
@@ -319,13 +362,16 @@ pub fn rekey_item(
     tx: &Transaction<'_>,
     catalog: &Catalog,
     seq: i64,
+    was: Shape<'_>,
     type_id: &str,
     properties: &Map<String, Value>,
     at: &str,
 ) -> Result<()> {
     let wanted = declared(catalog, type_id, properties)?;
+    let was = declared(catalog, was.0, was.1)?;
     settle(
         tx,
+        &was,
         &wanted,
         Held::of_item(tx, seq)?,
         at,

@@ -448,6 +448,7 @@ pub(super) struct Carried {
     pub item_id: String,
     pub type_id: String,
     pub source: String,
+    pub properties: String,
     pub table: String,
     pub last_batch: String,
     pub bytes: i64,
@@ -459,7 +460,7 @@ pub(super) fn carried_tables(
     mut each: impl FnMut(Carried) -> Result<()>,
 ) -> Result<()> {
     let mut statement = tx.prepare(
-        "SELECT s.seq, i.seq, i.id, i.type, i.source, s.table_name, s.last_batch, s.bytes \
+        "SELECT s.seq, i.seq, i.id, i.type, i.source, json(i.properties), s.table_name, s.last_batch, s.bytes \
          FROM items i JOIN table_summaries s ON s.item_seq = i.seq WHERE s.row_count > 0 \
          ORDER BY i.id, s.table_name",
     )?;
@@ -471,9 +472,10 @@ pub(super) fn carried_tables(
             item_id: row.get(2)?,
             type_id: row.get(3)?,
             source: row.get(4)?,
-            table: row.get(5)?,
-            last_batch: row.get(6)?,
-            bytes: row.get(7)?,
+            properties: row.get(5)?,
+            table: row.get(6)?,
+            last_batch: row.get(7)?,
+            bytes: row.get(8)?,
         })?;
     }
     Ok(())
@@ -603,7 +605,11 @@ pub(super) fn own_columns_naming(
 /// Cleanup removes the purged rows, keys and log in bounded writes.
 pub(super) fn doom(tx: &Transaction<'_>, seq: i64) -> Result<bool> {
     super::keys::forget_tables_of(tx, seq)?;
-    for queue in ["table_rows_reordering", "table_rows_reindexing"] {
+    for queue in [
+        "table_rows_reordering",
+        "table_rows_reindexing",
+        "table_rows_recording",
+    ] {
         tx.prepare_cached(&format!(
             "DELETE FROM {queue} WHERE table_seq IN \
              (SELECT seq FROM table_summaries WHERE item_seq = ?1)"
@@ -905,6 +911,93 @@ pub(super) fn reorder_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i6
     Ok(Some(taken))
 }
 
+/// Leaves the references of text a column of type `item` already holds to `table-row-cleanup`.
+pub(super) fn record_later<'a>(
+    tx: &Transaction<'_>,
+    table: i64,
+    columns: impl IntoIterator<Item = &'a String>,
+) -> Result<()> {
+    let mut statement = tx.prepare_cached(
+        "INSERT INTO table_rows_recording (table_seq, name, after_id) VALUES (?1, ?2, NULL) \
+         ON CONFLICT (table_seq, name) DO UPDATE SET after_id = NULL",
+    )?;
+    for column in columns {
+        statement.execute(params![table, column])?;
+    }
+    Ok(())
+}
+
+/// Stops recording references for columns that are no longer of type `item`.
+pub(super) fn record_never<'a>(
+    tx: &Transaction<'_>,
+    table: i64,
+    columns: impl IntoIterator<Item = &'a String>,
+) -> Result<()> {
+    let mut statement =
+        tx.prepare_cached("DELETE FROM table_rows_recording WHERE table_seq = ?1 AND name = ?2")?;
+    for column in columns {
+        statement.execute(params![table, column])?;
+    }
+    Ok(())
+}
+
+/// Records the references of up to `limit` rows of one column; `None` once no column waits.
+pub(super) fn record_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i64>> {
+    let Some((table, column, after)) = tx
+        .prepare_cached(
+            "SELECT table_seq, name, after_id FROM table_rows_recording \
+             ORDER BY table_seq, name LIMIT 1",
+        )?
+        .query_row([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let after = after.unwrap_or_default();
+    let (taken, last): (i64, Option<String>) = tx
+        .prepare_cached(
+            "SELECT count(*), max(id) FROM (SELECT id FROM table_rows \
+             WHERE table_seq = ?1 AND id > ?2 ORDER BY id LIMIT ?3)",
+        )?
+        .query_row(params![table, after, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    let mut recorded = 0;
+    if let Some(through) = &last {
+        let path = format!("$.{column}");
+        recorded = tx
+            .prepare_cached(
+                "UPDATE table_rows SET refs = jsonb_set(coalesce(refs, jsonb('{}')), ?4, json_extract(body, ?4)) \
+                 WHERE table_seq = ?1 AND id > ?2 AND id <= ?3 \
+                 AND json_type(body, ?4) = 'text' \
+                 AND (refs IS NULL OR json_extract(refs, ?4) IS NULL) \
+                 AND EXISTS (SELECT 1 FROM items x WHERE x.id = json_extract(body, ?4))",
+            )?
+            .execute(params![table, after, through, path])? as i64;
+    }
+    match last {
+        Some(through) if taken == limit => {
+            tx.prepare_cached(
+                "UPDATE table_rows_recording SET after_id = ?3 WHERE table_seq = ?1 AND name = ?2",
+            )?
+            .execute(params![table, column, through])?;
+        }
+        _ => {
+            tx.prepare_cached(
+                "DELETE FROM table_rows_recording WHERE table_seq = ?1 AND name = ?2",
+            )?
+            .execute(params![table, column])?;
+        }
+    }
+    Ok(Some(recorded))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1035,5 +1128,112 @@ mod tests {
             ),
             10
         );
+    }
+    fn recording(rows: i64) -> rusqlite::Connection {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        db.execute(
+            "INSERT INTO items (id, type, state, tier, source, version, schema_version, \
+             occurred_at, created_at, updated_at, last_activity_at, properties) \
+             VALUES ('named', 'user.note', 'active', 'library', 's', 1, 0, 't', 't', 't', 't', jsonb('{}'))",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+             INSERT INTO table_rows (table_seq, id, updated_at, batch, refs, body) \
+             SELECT 1, printf('%05d', i), 't', 0, NULL, jsonb('{\"a\":\"named\",\"b\":\"named\"}') FROM n",
+            [rows],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE table_rows SET body = jsonb('{\"a\":\"unknown\",\"b\":\"named\"}') WHERE id = '00002'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE table_rows SET refs = jsonb('{\"a\":\"kept\"}') WHERE id = '00003'",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    fn refs_of(tx: &Transaction<'_>, id: &str) -> Option<String> {
+        tx.query_row(
+            "SELECT json(refs) FROM table_rows WHERE table_seq = 1 AND id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn recording_references_takes_a_page_of_rows_and_resumes_after_it() {
+        let mut db = recording(2_500);
+        let tx = db.transaction().unwrap();
+        record_later(&tx, 1, &["a".to_string()]).unwrap();
+        let mut pages = Vec::new();
+        while let Some(recorded) = record_page(&tx, 1_000).unwrap() {
+            pages.push(recorded);
+        }
+        assert_eq!(pages, [998, 1_000, 500]);
+        assert_eq!(refs_of(&tx, "00001").as_deref(), Some("{\"a\":\"named\"}"));
+        assert_eq!(refs_of(&tx, "02500").as_deref(), Some("{\"a\":\"named\"}"));
+        assert_eq!(count(&tx, "SELECT count(*) FROM table_rows_recording"), 0);
+    }
+
+    #[test]
+    fn recording_references_leaves_a_text_naming_no_item_and_a_reference_already_held() {
+        let mut db = recording(10);
+        let tx = db.transaction().unwrap();
+        record_later(&tx, 1, &["a".to_string()]).unwrap();
+        while record_page(&tx, 1_000).unwrap().is_some() {}
+        assert_eq!(refs_of(&tx, "00002"), None);
+        assert_eq!(refs_of(&tx, "00003").as_deref(), Some("{\"a\":\"kept\"}"));
+        assert_eq!(
+            count(
+                &tx,
+                "SELECT count(*) FROM table_rows WHERE json_extract(refs, '$.b') IS NOT NULL"
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn recording_references_stops_for_a_column_that_stops_being_an_item() {
+        let mut db = recording(2_500);
+        let tx = db.transaction().unwrap();
+        let columns = ["a".to_string(), "b".to_string()];
+        record_later(&tx, 1, &columns).unwrap();
+        assert_eq!(record_page(&tx, 1_000).unwrap(), Some(998));
+        record_never(&tx, 1, &columns[..1]).unwrap();
+        let mut recorded = 0;
+        while let Some(page) = record_page(&tx, 1_000).unwrap() {
+            recorded += page;
+        }
+        assert_eq!(recorded, 2_500);
+        assert_eq!(
+            count(
+                &tx,
+                "SELECT count(*) FROM table_rows WHERE json_extract(refs, '$.a') IS NOT NULL"
+            ),
+            998 + 1
+        );
+    }
+
+    #[test]
+    fn a_purge_forgets_the_columns_it_was_recording() {
+        let mut db = recording(5);
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO table_summaries (seq, item_seq, table_name, row_count, bytes, last_batch, changed_at) \
+             VALUES (1, 7, 't', 5, 0, 'b', 't')",
+            [],
+        )
+        .unwrap();
+        record_later(&tx, 1, &["a".to_string()]).unwrap();
+        doom(&tx, 7).unwrap();
+        assert_eq!(count(&tx, "SELECT count(*) FROM table_rows_recording"), 0);
     }
 }

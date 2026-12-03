@@ -7,12 +7,16 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::events::{self, Announced};
+use super::lifecycle::CLEANUP_JOB;
 use super::search;
 use super::sort_key::Sorted;
 use super::store::{self, Held};
-use super::{Changed, Kept, MAX_OPERATIONS, Sight, keys, refs_text, tables_of_host};
+use super::{
+    Changed, Kept, MAX_OPERATIONS, Sight, item_columns_of, keys, refs_text, tables_of_host,
+};
 use crate::app::archive::checks::RowKey;
 use crate::app::catalog::Catalog;
+use crate::app::housekeeping;
 use crate::app::items::{self, Host, Reader};
 use crate::app::refusal::{Refusal, Result};
 use crate::app::unit::Unit;
@@ -55,6 +59,8 @@ pub(crate) struct CarriedTable {
     /// Its values' length as the row write prints them.
     pub bytes: i64,
     host: (String, String),
+    /// Its columns of type `item`.
+    items: Vec<String>,
 }
 
 /// The tables of carried items that hold rows, in archive order.
@@ -65,7 +71,14 @@ pub(crate) fn carried(
     let mut tables = Vec::new();
     store::carried_tables(read.tx, |table| {
         if carried(table.item_seq) {
+            let items = item_columns_of(
+                &read.catalog,
+                &table.type_id,
+                &table.properties,
+                &table.table,
+            )?;
             tables.push(CarriedTable {
+                items,
                 seq: table.table_seq,
                 item_id: table.item_id,
                 table: table.table,
@@ -115,7 +128,8 @@ impl Rows {
                 ..
             } in page
             {
-                for column in self.sight.withheld(tx, caller, &refs)? {
+                let items: Vec<&str> = table.items.iter().map(String::as_str).collect();
+                for column in self.sight.withheld(tx, caller, &items, &values, &refs)? {
                     values.remove(&column);
                     refs.remove(&column);
                 }
@@ -169,6 +183,8 @@ struct Run {
     count: i64,
     bytes: i64,
     changed_at: String,
+    /// Whether a row holds text in a column of type `item` with no recorded reference.
+    unrecorded: bool,
 }
 
 pub(crate) struct Restoring<'a, 'u, 'c> {
@@ -227,6 +243,7 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
                 count: 0,
                 bytes: 0,
                 changed_at: String::new(),
+                unrecorded: false,
             });
         }
         let run = self
@@ -257,6 +274,9 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
                 refs.insert(column.to_string(), target.clone());
             }
         }
+        run.unrecorded |= run.kept.items.iter().any(|column| {
+            values.get(column).is_some_and(Value::is_string) && !refs.contains_key(column)
+        });
         let body = Value::Object(values.clone()).to_string();
         store::insert(
             tx,
@@ -335,6 +355,12 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
                 at: &run.host.last_activity_at,
                 changed: &run.changed,
                 referenced: &referenced,
+                items: &run
+                    .kept
+                    .items
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
                 ids_only: run.over,
             },
         )?;
@@ -361,7 +387,12 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
             run.bytes,
             &batch,
             &run.changed_at,
-        )
+        )?;
+        if run.unrecorded {
+            store::record_later(self.unit.tx(), run.table_seq, &run.kept.items)?;
+            housekeeping::bring_forward(self.unit.tx(), CLEANUP_JOB, &self.unit.at)?;
+        }
+        Ok(())
     }
 
     pub fn finish(mut self) -> Result<(usize, usize)> {

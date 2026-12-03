@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use super::Changed;
+use super::{Changed, unrecorded};
 use crate::app::access::Caller;
 use crate::app::events::Event;
 use crate::app::items::Host;
@@ -26,6 +26,8 @@ pub(super) struct Announced<'a> {
     pub at: &'a str,
     pub changed: &'a [(String, Changed)],
     pub referenced: &'a HashMap<String, Option<String>>,
+    /// The table's columns of type `item`.
+    pub items: &'a [&'a str],
     /// Whether the batch's values passed the cap before they were all held.
     pub ids_only: bool,
 }
@@ -48,7 +50,7 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
                 let mut row = Map::new();
                 row.insert("id".into(), id.clone().into());
                 row.insert("values".into(), Value::Object(values.clone()));
-                let named: Map<String, Value> = refs
+                let mut named: Map<String, Value> = refs
                     .iter()
                     .filter_map(|(column, target)| {
                         // An item no longer held reads as no type.
@@ -60,6 +62,9 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
                         Some((column.clone(), type_id.map_or(Value::Null, Value::String)))
                     })
                     .collect();
+                for column in unrecorded(announced.items, values, refs) {
+                    named.insert(column.to_string(), Value::Null);
+                }
                 if !named.is_empty() {
                     row.insert(ITEM_TYPES.into(), Value::Object(named));
                 }
