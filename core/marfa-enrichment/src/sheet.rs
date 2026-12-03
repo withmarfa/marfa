@@ -98,6 +98,7 @@ fn start_sheet(sink: &mut Sink, name: &str) -> Rows {
     Rows { row: None }
 }
 
+/// Reading a chart sheet as cells fails the whole workbook. A legacy workbook reads one without a fault, and its cells are the chart's data.
 fn cell_sheets<RS: std::io::Read + std::io::Seek, R: Reader<RS>>(workbook: &R) -> Vec<String> {
     workbook
         .sheets_metadata()
@@ -283,6 +284,7 @@ fn print_text(package: &mut Package<'_>, part: &str) -> Result<Option<String>, R
     Ok((!found.trim().is_empty()).then(|| found.trim().to_owned()))
 }
 
+/// A header or footer string without the codes Excel puts in it: `&L`, `&C` and `&R` name the section, `&P` the page number, `&"Arial,Bold"` a font and `&12` a size. `&&` is an ampersand.
 fn print_words(code: &str) -> String {
     let mut out = String::new();
     let mut chars = code.chars().peekable();

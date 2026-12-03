@@ -16,6 +16,7 @@ pub enum JsonValue {
     /// A number with no fraction or exponent that fits 64 bits.
     Integer(i64),
     /// Any other number.
+    /// An integer too large for `Integer` arrives here, rounded to the nearest `f64`; a number sent to the core must be finite.
     Number(f64),
     String(String),
     Array(Vec<JsonValue>),
@@ -129,6 +130,7 @@ fn nested(depth: usize) -> Result<(), MarfaError> {
 }
 
 /// A body the core kept as text, as the value it holds.
+/// A body that is not JSON, such as a gateway's page, stands as its text, a string.
 pub fn answer(text: &str) -> JsonValue {
     serde_json::from_str::<Value>(text).map_or_else(|_| JsonValue::String(text.into()), Into::into)
 }

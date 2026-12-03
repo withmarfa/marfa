@@ -27,6 +27,7 @@ pub(crate) const OCR_DPI: u32 = 300;
 /// tall as the result.
 const SCALING_BYTES_PER_PIXEL: f64 = 16.0;
 
+/// What a picture may take to decode and scale, out of the memory a reading has. The file itself stays held, and the rest of the limit is left to the allocator and the program.
 pub(crate) fn budget(max_memory: u64, file_bytes: usize) -> u64 {
     max_memory.saturating_sub(file_bytes as u64) / 4 * 3
 }

@@ -121,6 +121,7 @@ fn refuse_without_a_child(
     Ok((kind, len))
 }
 
+/// The soft budget stops OCR with time left to send what it read before the deadline.
 fn soft_budget(options: &Options, time_limit: Duration) -> Duration {
     options
         .time_budget
@@ -481,6 +482,7 @@ fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
 
 fn wait_for(wanted: &[Option<(RawFd, libc::c_short)>; 2], wait: Duration) -> [bool; 2] {
     let mut fds: [libc::pollfd; 2] = [libc::pollfd {
+        // A negative descriptor is one poll skips.
         fd: -1,
         events: 0,
         revents: 0,

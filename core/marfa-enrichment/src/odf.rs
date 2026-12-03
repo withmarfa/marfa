@@ -186,6 +186,7 @@ impl<'s> Walker<'s> {
         }
     }
 
+    /// Writes a cell's stored value in place of its displayed text, as a spreadsheet reader would. True when the displayed text is to be left out.
     fn read_value(&mut self, cell: &BytesStart<'_>) -> bool {
         let Some(kind) = attribute(cell, "value-type") else {
             return false;

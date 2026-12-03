@@ -29,6 +29,7 @@ pub struct ItemCount {
     pub id: String,
     pub total: i64,
     /// `nil` for a table's rows.
+    /// An item with no status, or a status word its type does not declare, is in `total` and in no group.
     pub status_groups: Option<StatusGroups>,
     /// `true` where the copy answered, `false` where the server did.
     pub held: bool,

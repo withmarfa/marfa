@@ -81,6 +81,7 @@ fn message_of(buffer: &[u8]) -> String {
 }
 
 impl Engine {
+    /// Loads `languages` (names joined by `+`). A model in `data_dir`, if the folder holds one, is used in place of the program's own; a language neither has is a setup error. Nothing is written to disk.
     pub(crate) fn open(languages: &str, data_dir: Option<&Path>) -> Result<Self, Error> {
         let languages = CString::new(languages)
             .map_err(|_| Error::Setup("the OCR languages hold a NUL".into()))?;

@@ -16,6 +16,7 @@ pub struct ListedFolder {
     pub folder: String,
     pub paused: bool,
     /// The opaque ID this directory's copy reports under, the `folder_store_id` the server returns for it in a folder's status.
+    /// It is not a path and names no machine. Unset where the registry entry holds none.
     pub store: Option<String>,
 }
 
@@ -50,6 +51,7 @@ pub struct AddedFolder {
     pub folder: String,
     pub storage: Option<StorageCause>,
     /// Git tracks the directory: it is in a git work tree whose index holds a file in it.
+    /// `false` where git cannot be run, errors or does not answer within a second.
     pub git_tracked: bool,
 }
 
@@ -62,6 +64,7 @@ fn added_of(added: &marfa_core::Folder) -> AddedFolder {
     }
 }
 /// What `remove` did: the folder's state went, or only its registry entry, for `reason`.
+/// Where another instance answers at the folder's server, `unsent` writes waited, and `files` hold changes the folder could not send.
 #[napi(object)]
 pub struct FolderRemoval {
     pub dir: String,
@@ -244,6 +247,7 @@ pub struct HeldFile {
     pub reason: String,
 }
 /// The folders on this computer that remember a directory, as read once.
+/// Pass it unchanged to `forgetRemembered`.
 #[napi(object)]
 pub struct Remembered {
     pub dir: String,
@@ -326,6 +330,7 @@ pub struct KeptUnmatched {
     pub reason: String,
 }
 /// What `removeUnmatched` did.
+/// `ended` counts the folder's placements of the removed files' items, ended and queued to be sent at the next sync.
 #[napi(object)]
 pub struct UnmatchedRemoved {
     pub removed: Vec<UnmatchedFile>,
@@ -340,6 +345,7 @@ pub enum KeptWriters {
     NotLooked,
 }
 /// A file a pull set aside under a `.marfa-kept-` name because a program might still write to it.
+/// `until` is the UTC discard date of an unchanged file, as `YYYY-MM-DD`, where Marfa cannot tell whether a program writes.
 #[napi(object)]
 pub struct KeptFile {
     pub path: String,
@@ -495,6 +501,7 @@ impl Folders {
     }
 
     /// Forgets the directory in each folder `remembered` names and takes it off each held file shown: one that waits on nothing else is decided again at its folder's next sync.
+    /// Changes nothing while the registry lists `dir`. A folder that cannot be changed, such as one whose store is not the one shown, is left as it was and named in `notChanged`, as is each folder while anything but an empty directory stands at `dir`. Rejects with `invalid` for that only when `remembered` named no folder, read or not.
     #[napi(ts_return_type = "Promise<Forgotten>")]
     pub fn forget_remembered(&self, remembered: Remembered) -> AsyncTask<ForgetRemembered> {
         AsyncTask::new(ForgetRemembered {
@@ -537,6 +544,7 @@ impl Folders {
     }
 
     /// Takes away the named unmatched files and never their items.
+    /// Needs no server.
     #[napi(ts_return_type = "Promise<UnmatchedRemoved>")]
     pub fn remove_unmatched(&self, dir: String, paths: Vec<String>) -> AsyncTask<RemoveUnmatched> {
         AsyncTask::new(RemoveUnmatched {
@@ -553,12 +561,14 @@ impl Folders {
     }
 
     /// Deletes each kept file unchanged since Marfa set it aside; one a program wrote to goes back instead.
+    /// Needs no server.
     #[napi(ts_return_type = "Promise<KeptDiscarded>")]
     pub fn discard_kept(&self, dir: String) -> AsyncTask<DiscardKept> {
         AsyncTask::new(DiscardKept { dir, failed: None })
     }
 
     /// The callbacks share one event-loop queue, so the end follows every event.
+    /// A callback that throws stops the watch and ends it with `listener_threw`.
     #[napi(
         ts_args_type = "dir: string, onEvent: (event: FolderEvent) => void, onEnd: (error: (Error & { code: string }) | null) => void"
     )]

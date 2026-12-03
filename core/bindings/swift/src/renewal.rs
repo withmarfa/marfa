@@ -13,15 +13,19 @@ use crate::MarfaError;
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum RenewalError {
     /// The server ended the sign-in, as a token endpoint's `invalid_grant` or `invalid_client` says.
+    /// Renewing again cannot help: the call that asked throws `SignedOut`, and every later refusal throws it without asking the renewer again, until the app signs in again and opens the copy with the new credential.
     Ended { message: String },
     /// The renewal could not finish now, as with no network or a token endpoint that did not answer.
+    /// Queued writes stay queued, the call throws `Network`, and the next refusal asks the renewer again.
     Unavailable { message: String },
     /// The renewal failed for `reason` without ending the sign-in.
+    /// The call throws `RenewalRefused` with `reason` and `message`, queued writes stay queued, and the next refusal asks the renewer again.
     Refused {
         reason: RenewalFailure,
         message: String,
     },
     /// A failure of the renewer's own that no `RenewalFailure` names.
+    /// The call throws `Invalid` with `message`, queued writes stay queued, and the next refusal asks the renewer again.
     Failed { message: String },
 }
 

@@ -67,6 +67,7 @@ pub enum SortField {
     UpdatedAt,
     OccurredAt,
     /// An item property, by name: `a` to `z`, `0` to `9` and `_`, else the list is refused `validation_error`.
+    /// Numbers and booleans (`false` before `true`) order first, then text, and items lacking the property last in either direction; ties go by id, oldest first.
     Property {
         name: String,
     },
@@ -85,6 +86,7 @@ pub struct Item {
     pub id: String,
     pub r#type: String,
     /// The item's properties, in the order the server answers them.
+    /// Empty where `unreadable_properties` is set.
     pub properties: JsonObject,
     pub state: ItemState,
     pub tier: Option<Tier>,
@@ -105,6 +107,7 @@ pub struct Item {
     #[uniffi(default = None)]
     pub trashed_at: Option<String>,
     /// Whether a connector holds the item read only, as the server last answered it, so an app can show it as not editable.
+    /// A write to it is still taken and sent.
     #[uniffi(default = false)]
     pub read_only: bool,
     /// The text under the property the type's display hints name as its title, or `title` where they name none; none where that holds no string.
@@ -114,6 +117,7 @@ pub struct Item {
     #[uniffi(default = None)]
     pub body: Option<String>,
     /// Why `properties` is empty where the copy holds the item but its stored properties cannot be read, such as a store written to by something else.
+    /// Every other field is as the copy holds it. A hydration replaces the stored properties from the server.
     #[uniffi(default = None)]
     pub unreadable_properties: Option<String>,
 }
@@ -172,9 +176,11 @@ pub struct Edge {
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct SearchFilters {
     /// The types to answer, each with its subtree: up to ten.
+    /// An empty list is refused.
     #[uniffi(default = None)]
     pub types: Option<Vec<String>>,
     /// The states to answer; none answers the active state.
+    /// An empty list is refused, and so is a list beside `all_states`.
     #[uniffi(default = None)]
     pub states: Option<Vec<ItemState>>,
     #[uniffi(default = false)]
@@ -191,6 +197,7 @@ pub struct SearchFilters {
     #[uniffi(default = None)]
     pub occurred_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
+    /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
@@ -199,6 +206,7 @@ pub struct SearchFilters {
 }
 
 /// Narrowing for a list.
+/// Leaving `states` unset answers the active state, as the server does; `all_states` lifts that. An empty `states` or `types` is refused, as is `states` beside `all_states` and more than ten types.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct ListFilters {
     #[uniffi(default = None)]
@@ -219,12 +227,14 @@ pub struct ListFilters {
     #[uniffi(default = None)]
     pub source: Option<String>,
     /// Inclusive lower bound on the time the item was last changed.
+    /// The list is then ordered by that time and id, oldest first; a `sort` whose field or direction names another order is refused `validation_error`.
     #[uniffi(default = None)]
     pub updated_after: Option<String>,
     /// Exclusive upper bound on the time the item was last changed.
     #[uniffi(default = None)]
     pub updated_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
+    /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
@@ -293,6 +303,7 @@ pub struct UnregisteredType {
 }
 
 /// Raised to end a `hydrate`, `catchUp` or `drain` it was given to, soon after, with `MarfaError.Canceled`.
+/// What the call had taken is consistent: an unfinished hydration answers lists and searches marked partial, a catch-up keeps the cursor it reached, and a drain leaves what it had not sent queued. A raised `Stop` stays raised, so a call given one afterwards ends at once.
 #[derive(uniffi::Object)]
 pub struct Stop {
     flag: Arc<AtomicBool>,
@@ -339,12 +350,14 @@ pub struct CatchUpReport {
     /// The catch-up changed the catalog the copy holds.
     pub catalog_changed: bool,
     /// The fill of the tables the copy holds that were not whole.
+    /// A fill that cannot reach the server after the events committed is named in its `failure`.
     pub tables: TableFill,
     /// Tables whose state or rows changed during catch-up, including fills.
     pub changed_tables: Vec<ChangedTable>,
 }
 
 /// A catch-up that failed.
+/// The copy keeps the catalog a catch-up took whatever ends it, so `catalog_changed` says whether the types changed though the catch-up did not finish.
 #[derive(Debug, Clone, PartialEq, uniffi::Error)]
 pub enum CatchUpError {
     Failed {
@@ -642,6 +655,7 @@ pub struct ItemType {
     pub parent: Option<String>,
     pub version: i64,
     /// The `revision` the server last answered for the type, to send back as the `revision` of a `PUT` or `DELETE /types/{id}` (`types/revision-put-current`).
+    /// It changes when the copy syncs a changed type. `nil` where the catalog carries none, such as a type Marfa ships.
     pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.
@@ -661,6 +675,7 @@ pub struct ItemType {
     /// The plugin that installed the type, `nil` for any other origin.
     pub plugin: Option<TypePlugin>,
     /// Whether a person can create items of the type.
+    /// `false` for a `system.*` or `app.*` type and for one connectors hold read only; it restricts no write and says nothing of what this credential may write.
     pub creatable: bool,
 }
 
@@ -852,11 +867,13 @@ pub enum Verdict {
         refusal: Refusal,
     },
     /// Stopped until something outside the queue changes.
+    /// A write held behind another that has no answer yet is not blocked: it has no verdict, and its `waiting` says so.
     Blocked {
         reason: BlockedReason,
         refusal: Option<Refusal>,
     },
     /// Refused until the ceiling; released by id.
+    /// The row's `answer` holds the last answer it got.
     Dead,
 }
 
@@ -959,6 +976,7 @@ pub struct Draft {
     #[uniffi(default = None)]
     pub capture_longitude: Option<f64>,
     /// Edge type to the ids of the items it points at.
+    /// They are queued and sent with the create as one write: if the server refuses any, it makes none and the create stays in the queue as refused.
     #[uniffi(default)]
     pub edges: HashMap<String, Vec<String>>,
     /// The version this create is conditional on, where its natural key resolves a row the server holds.
@@ -974,12 +992,15 @@ pub struct Draft {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Edit {
     /// Whole field values; a device never merges inside a field.
+    /// Unless `replace_properties` is set, each property given replaces its value and the rest stay, and a `null` clears nothing: the server drops it, and so does the copy, so the property keeps its value. To remove a property, name it in `clear_properties`.
     #[uniffi(default)]
     pub properties: JsonObject,
     /// The properties are the item's whole properties: one left out is cleared.
+    /// Sent at a version older than the one the copy holds, through `update_item_as_read`, it is merged as a merge is.
     #[uniffi(default = false)]
     pub replace_properties: bool,
     /// Properties to remove from the item.
+    /// Every other property stays as the row holds it, one the app cannot read included, so a removal needs no `replace_properties`. A name the item lacks is not an error; one also in `properties`, or a field the type requires, is refused before anything is queued.
     #[uniffi(default)]
     pub clear_properties: Vec<String>,
     /// The version the change was made against.
@@ -988,6 +1009,7 @@ pub struct Edit {
     #[uniffi(default = None)]
     pub source_id: Option<String>,
     /// The type to move the row to, sent as the server's retype.
+    /// The properties it ends up with are held to that type.
     #[uniffi(default = None)]
     pub r#type: Option<String>,
     /// The tier to move the row to.
@@ -997,9 +1019,11 @@ pub struct Edit {
     #[uniffi(default = None)]
     pub occurred_at: Option<String>,
     /// Gives the item no time of its own again, so it is its creation time.
+    /// Refused beside `occurred_at`.
     #[uniffi(default = false)]
     pub clear_occurred_at: bool,
     /// The server refuses the change, merging none of it, where the item has moved past `base_version`: the queued write is refused with the reason `version_conflict`, and the copy shows the item as the server holds it.
+    /// A `base_version` older than the copy holds throws `Validation` with `version_conflict` and queues nothing, except `0` read behind this copy's own create that the server has yet to answer.
     #[uniffi(default = false)]
     pub exact: bool,
 }
@@ -1083,10 +1107,12 @@ pub struct QueuedWrite {
     /// What the write last met when the failure was environmental.
     pub last_failure: Option<LastFailure>,
     /// The write's queue number, given when it was queued: higher than that of every write the store queued before it, never given twice and never changed.
+    /// Not the order writes are sent in, which a hydration changes when it puts kept row writes first.
     pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
     /// The highest `seq` the store had given when the answer was stored, so a write was queued before the answer when its `seq` is no higher.
+    /// `None` while unanswered, and for an answer stored before it was kept.
     pub answered_after_seq: Option<i64>,
 }
 
@@ -1098,6 +1124,7 @@ pub struct LastFailure {
 }
 
 /// How a file is attached.
+/// Every field has a default: the MIME type from the file's extension, the title from its name, the type from the MIME type.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct Attachment {
     #[uniffi(default = None)]
@@ -1185,6 +1212,7 @@ impl From<marfa_core::BodyName> for BodyName {
 }
 
 /// A link in a text, as `link_parts` reads it.
+/// Every position is a range of UTF-16 code units in the text, as `NSString` and TextKit count them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinkParts {
     /// As it appears in the text, brackets included.
@@ -1297,6 +1325,7 @@ pub struct DrainReport {
     /// Writes it gave a verdict without sending them: refused for a write they waited on or for bytes no longer held, or settled by another write's answer.
     pub unsent: u64,
     /// Writes whose request could not be made: each is counted against its write and waits for the next drain, or is dead at the ceiling.
+    /// The writes a refused credential parks are counted in `stopped`.
     pub unmade: u64,
     /// Why the drain ended before the queue was through: the server could not be reached, failed, or asked to be left alone for a while.
     pub unavailable: Option<String>,
@@ -1446,6 +1475,7 @@ pub enum MarfaError {
         message: String,
     },
     /// A removal of a store was refused, leaving it as it was, because the writes it holds that the server has not taken are not those its confirmation was given with.
+    /// An app reads them again with `readUnsent`, shows them to the person and asks again.
     UnsentDiffers {
         path: String,
         /// How many such writes the store holds; `None` where they cannot be read.
@@ -1515,6 +1545,7 @@ pub enum MarfaError {
         message: String,
     },
     /// The app's `CredentialRenewer` threw `Refused`: the renewal failed for `reason` and the sign-in still stands, which is neither the app's own bad arguments nor a network failure.
+    /// Queued writes stay queued and the next refusal asks the renewer again. `message` is the renewer's own text, for logs.
     RenewalRefused {
         reason: RenewalFailure,
         message: String,
@@ -1527,6 +1558,7 @@ pub enum MarfaError {
         message: String,
     },
     /// The core panicked, or a listener it called did, and it caught the panic.
+    /// A fault in the core, never the caller's input.
     Fault {
         message: String,
     },
@@ -2212,6 +2244,7 @@ fn drained(report: marfa_core::DrainReport) -> Result<DrainReport, MarfaError> {
 }
 
 /// Where a blob's bytes are held.
+/// No trim in this process takes them while this is held, so a caller that waits for it on another thread holds it until it has opened the path.
 #[derive(uniffi::Object)]
 pub struct BlobPath {
     inner: marfa_core::BlobPath,
@@ -2226,6 +2259,7 @@ impl BlobPath {
 }
 
 /// A local copy of a slice of one server.
+/// Every method blocks; call from off the main thread.
 #[derive(uniffi::Object)]
 pub struct Core {
     inner: Arc<marfa_core::Core>,
@@ -2251,16 +2285,20 @@ pub enum Change {
     /// A stream it opened read a catalog that differs from the one held.
     CatalogChanged { cursor: String },
     /// No stream can be had, told once until one is had again.
+    /// `reason` is the failure, such as the network failing, a rate limit, a failing server or a refusal naming no contract.
     ServerUnreachable { reason: MarfaError, cursor: String },
     /// A stream is had again.
+    /// Where a drain has work queued, the follow drains once and tells `QueueDrained` or `QueueNotDrained`.
     ServerReachable { cursor: String },
     /// The queue was drained once a stream was had again, and what that drain did, as `drain` returns it.
     QueueDrained { report: DrainReport, cursor: String },
     /// The drain started once a stream was had again ended with `error`.
+    /// The answers it had recorded stay recorded.
     QueueNotDrained { error: MarfaError, cursor: String },
     /// Told by a watch of a reading handle: another process saved to the store, which now has this data version.
     Saved { data_version: i64, cursor: String },
     /// Told by a watch, once, when what feeds it fails.
+    /// A follow that failed holds no stream until the next hydration or catch-up; a reading handle's reads go on, and the first that works is told as `Saved`.
     WatchFailed { reason: MarfaError, cursor: String },
     /// The follow finished filling this table or found it over the cap.
     TableFilled {
@@ -2319,6 +2357,7 @@ pub trait ChangeListener: Send + Sync {
 }
 
 /// A held stream, a folder's watch, or a place in a store's watch, stopped by `stop` or by letting it go.
+/// A follow ends within a quarter second of either; a folder's watch within about a second, or once the pass under way is done. `ended` is called once it has.
 #[derive(uniffi::Object)]
 pub struct Subscription {
     ending: Ending,
@@ -2400,6 +2439,8 @@ impl Core {
 #[uniffi::export]
 impl Core {
     /// Holds the event stream open on a thread of its own and applies each event as it arrives, telling `listener` of each change.
+    /// On a copy never hydrated, or whose hydration was interrupted, it waits, asking the server nothing, until a hydration completes; an expired copy is refused. `told_unreachable` says the app was last told `ServerUnreachable` by a follow before this one, so this one tells `ServerReachable` when a stream first takes an event or goes live.
+    /// Each time it tells `ServerReachable` with work queued for a drain, it drains once, after any drain under way, and tells `QueueDrained` or `QueueNotDrained`; `ended` follows that drain's end.
     pub fn follow(
         self: Arc<Self>,
         told_unreachable: bool,
@@ -2420,6 +2461,7 @@ impl Core {
     }
 
     /// Which handle this process holds: the one that may write, or a second opener that reads and refuses every write.
+    /// Not named `handle`, which the generated Swift object already uses for its own pointer.
     pub fn held_handle(&self) -> Handle {
         match self.inner.handle() {
             marfa_core::Handle::Writer => Handle::Writer,
@@ -2481,6 +2523,7 @@ guarded! {
         }
 
         /// Only the writer creates a missing store.
+        /// Omit both `url` and `key` for offline use. With both set, `renewer` can refresh a key the server refuses.
         #[uniffi::constructor(default(renewer = None))]
         pub fn open(
             path: String,
@@ -2497,6 +2540,7 @@ guarded! {
         }
 
         /// Replaces the store at `path` that `open` refuses with `WrongSchema` by an empty one, and opens it, taking `url`, `key` and `renewer` as `open` does.
+        /// Refuses with `ReadingHandle` while another process writes the store, with `WrongSchema` and its `unsent` count while it holds a write the server has not taken, and with `Invalid` where `open` would not refuse it, leaving the store as it is. The new store keeps only the old store's file budget, so pins are lost: read it first.
         #[uniffi::constructor(default(renewer = None))]
         pub fn replace_refused(
             path: String,
@@ -2513,6 +2557,7 @@ guarded! {
         }
 
         /// Replaces the local copy with the declared types at `tier`, one tier or `all` for both.
+        /// `["*"]` alone is every type but the hidden ones (`system.*` and `app.*`); beside hidden types it adds them, and beside any other type it is refused `invalid`.
         pub fn hydrate(
             &self,
             types: Vec<String>,
@@ -2558,6 +2603,7 @@ guarded! {
         }
 
         /// Declares the types this app saves, each an object with its `id`, its `fields` and whatever else a type carries.
+        /// An app declares only types under `app.`. The call is the app's whole set and replaces every earlier declaration. A set that names a type outside `app.`, or one id twice, throws `Invalid`.
         pub fn declare_types(&self, types: Vec<JsonObject>) -> Result<(), MarfaError> {
             let parsed = types
                 .into_iter()
@@ -2581,6 +2627,7 @@ guarded! {
         }
 
         /// Holds one row by id whatever the slice says of it, read now.
+        /// An item in the bin throws `NotFound` with the code `trashed`.
         pub fn pin(&self, id: String) -> Result<PinReport, MarfaError> {
             Ok(PinReport {
                 pinned: true,
@@ -2801,11 +2848,14 @@ guarded! {
         }
 
         /// Destroys an item in the bin on the server now, never queued, and takes it, its edges and its pin out of the copy once the server accepts it.
+        /// Sent at `version`, the one the caller was shown, such as a bin entry's, or else the version the copy holds, and only with no write to the item waiting. Throws `NotFound` with `not_held` for an item the copy does not hold where no version is named, `Validation` with `invalid_transition` for one the copy shows outside the bin, `Invalid` while a write waits, and `Forbidden` for a key without `items.purge`, or without write on the item's type.
+        /// Every error leaves the copy and the queue as they were, but `CopyExpired` for another instance at the origin. `Network` means the server was not reached or did not answer, and in the second case it may have purged the item, which its event then shows. The server refuses an item it does not hold in the bin `Validation` with `invalid_transition`, and one that moved since the copy read it `Server` with the status 409 and `version_conflict`.
         pub fn purge_item(&self, id: String, version: Option<i64>) -> Result<(), MarfaError> {
             Ok(self.inner.purge_item(&id, version)?)
         }
 
         /// A page of the server's bin, newest binned first, read online and held nowhere in the copy.
+        /// Offline it throws `Network`, and `NoServer` for a copy with none.
         pub fn bin(
             &self,
             r#type: Option<String>,
@@ -2831,6 +2881,7 @@ guarded! {
         }
 
         /// Moves an item to another lifecycle state.
+        /// With `from`, the state the person saw it in, throws `state_conflict` and queues nothing where the copy shows another.
         #[uniffi::method(default(from = None))]
         pub fn transition_item(
             &self,
@@ -2842,6 +2893,7 @@ guarded! {
         }
 
         /// Throws the error `create_edge` would throw for `draft` now, and queues nothing.
+        /// Returning is not the server's verdict, which a queued edge still meets.
         pub fn check_edge(&self, draft: EdgeDraft) -> Result<(), MarfaError> {
             let draft = marfa_core::EdgeDraft {
                 properties: draft.properties.into_map()?,
@@ -2854,6 +2906,7 @@ guarded! {
         }
 
         /// Throws the error `update_edge` would throw for a move of edge `id`'s end now, whatever version the edit would carry, and queues nothing.
+        /// A move onto the end the edge holds already changes nothing and returns. Returning is not the server's verdict, which a queued move still meets.
         pub fn check_edge_move(&self, id: String, moves: EdgeMove) -> Result<(), MarfaError> {
             let end = match moves.end {
                 EdgeEnd::From => marfa_core::End::From,
@@ -2920,6 +2973,7 @@ guarded! {
         }
 
         /// Writes one extension namespace, as its own write.
+        /// `read_revision` is the namespace's `revision` as a read answered it; the server then refuses the write if the namespace changed since.
         #[uniffi::method(default(read_revision = None))]
         pub fn write_extension(
             &self,
@@ -3014,11 +3068,13 @@ guarded! {
         }
 
         /// Each link and each embed of a file in an item's body, with the item it names or why it names none yet, from the copy alone.
+        /// An item the copy does not hold throws `NotFound`.
         pub fn body_links(&self, id: String) -> Result<BodyLinks, MarfaError> {
             Ok(self.inner.body_links(&id)?.into())
         }
 
         /// What each of `targets`, the text between a link's brackets as `link_parts` gives it, could name from the copy alone, in order.
+        /// With `item`, each is read as a link in that item's body: `Bound` where saving it there would make its edge. An item the copy does not hold throws `NotFound`.
         pub fn link_candidates(
             &self,
             item: Option<String>,
@@ -3038,6 +3094,7 @@ guarded! {
         }
 
         /// Where a blob's bytes are held, fetching them first where this store does not hold them yet.
+        /// Refused `BytesAbsent` where they can be neither read nor fetched. No trim in this process takes the bytes until the answer is released; after that a trim may, so open the path before releasing it.
         pub fn blob(&self, hash: String) -> Result<Arc<BlobPath>, MarfaError> {
             Ok(Arc::new(BlobPath {
                 inner: self.inner.blob(&hash)?,
@@ -3050,21 +3107,25 @@ guarded! {
         }
 
         /// Chooses the cache's budget, trims to it at once and answers the bytes the trim took.
+        /// Refused to a reading handle.
         pub fn set_file_budget(&self, budget: FileBudget) -> Result<u64, MarfaError> {
             Ok(self.inner.set_file_budget(budget.into())?)
         }
 
         /// Trims the cache to its budget now and answers the bytes it took.
+        /// Refused to a reading handle.
         pub fn trim_files(&self) -> Result<u64, MarfaError> {
             Ok(self.inner.trim_files()?)
         }
 
         /// Removes every file the cache holds that can be fetched again and answers the bytes it took, leaving the budget as it was.
+        /// Keeps the files of attachments, queued uploads and reads in progress, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
         pub fn remove_fetched_files(&self) -> Result<u64, MarfaError> {
             Ok(self.inner.remove_fetched_files()?)
         }
 
         /// Fetches the bytes of every file attached to an item the copy holds that the cache does not hold whole, smallest first, and answers what it fetched and the attachments after it, resuming the part of one an earlier fetch left.
+        /// Waits out a server that asks for a wait of a minute or less, and stops at the first the disk has no room for, once the server cannot be reached, or once it asks for a longer wait. Refused to a reading handle and for a folder's copy.
         pub fn fetch_kept(&self, stop: Option<Arc<Stop>>) -> Result<KeptFetch, MarfaError> {
             let fetched = self.inner.fetch_kept_until(&flag_of(stop))?;
             Ok(KeptFetch {
@@ -3080,6 +3141,7 @@ guarded! {
         }
 
         /// The thumbnail an item carries, from the copy with no request; none where its type declares none or it carries none.
+        /// An item the copy does not hold throws `NotFound` with the code `not_held`, and a held value that is not a thumbnail throws `Decoding` naming the item.
         pub fn thumbnail(&self, id: String) -> Result<Option<Thumbnail>, MarfaError> {
             Ok(self.inner.thumbnail(&id)?.map(|thumbnail| Thumbnail {
                 mime_type: thumbnail.mime_type,
@@ -3093,6 +3155,7 @@ guarded! {
         }
 
         /// Sends a blocked or dead write again.
+        /// It keeps its idempotency key unless it was blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. Answers whether the row was one a release applies to.
         pub fn release(&self, id: String) -> Result<bool, MarfaError> {
             Ok(self.inner.release(&id)?)
         }
@@ -3113,16 +3176,19 @@ guarded! {
         }
 
         /// Clears the writes the server has answered, and says how many went.
+        /// A refused write that carried content stays until it is discarded.
         pub fn forget_answered(&self) -> Result<u64, MarfaError> {
             Ok(self.inner.forget_answered()? as u64)
         }
 
         /// Clears only the named writes, under the rules `forget_answered` keeps, and says how many went.
+        /// An id that names no write, or one not answered, is ignored.
         pub fn forget_answered_ids(&self, ids: Vec<String>) -> Result<u64, MarfaError> {
             Ok(self.inner.forget_answered_ids(&ids)? as u64)
         }
 
         /// Clears what `forget_answered` clears and returns each write it took, as `queue` showed it, in one step: two callers taking at once never both get one answer, and none is cleared unreturned.
+        /// A refused write that carried content stays until it is discarded.
         pub fn take_answered(&self) -> Result<Vec<QueuedWrite>, MarfaError> {
             self.inner
                 .take_answered()?
@@ -3169,6 +3235,7 @@ guarded! {
 
 guarded! {
     /// Reads every page of the store at `path`, and checks each index against its rows.
+    /// Throws `StoreDamaged`, naming it and how many writes its queue holds that the server has not taken, where SQLite cannot read it, `WrongSchema` where another build made it, and `ReadingHandle` while another process, or another `Core` in this one, writes it. Changes nothing, and reads the whole file.
     pub fn check_store(path: String) -> Result<(), MarfaError> {
         Ok(marfa_core::Core::check_store(path)?)
     }
@@ -3231,11 +3298,13 @@ pub struct SetAside {
     /// Whether every write the old queue holds was found, and every record that decides how a carried write is sent, and of the bytes an earlier set-aside keeps, was read; where not, or where a write did not read, the store set aside may hold more, and every byte the cache held as it was set aside stays until that store is removed or moved from where the set-aside put it.
     pub whole: bool,
     /// The carried writes held blocked `recordUnread`, because a record that decides how each is sent could not be read; release one to send it without that record.
+    /// Where the store is built from another instance than the one the write was made for, or that one cannot be told, a release holds it `instanceChanged` instead.
     pub record_unread: u64,
 }
 
 guarded! {
     /// Sets aside the store at `path`, which `open` refuses with `StoreDamaged`: moves it and its logs to `<path>.damaged-<n>` beside it (beside the file a symbolic link at `path` leads to), never deleting them, and makes a new store at `path` that carries every write its queue lets be read, under its id and idempotency key, with its body, base version and verdict, and the server and instance it was built from.
+    /// Drop every `Core` on the store first. The new store holds no copy: hydrate it, then drain, to send what it carries. Throws `Invalid` for a store that opens as it is or a folder's store, `WrongSchema` for a store another build made, and `ReadingHandle` while another process writes it. One that stopped part way is finished by calling again.
     pub fn set_aside_damaged(path: String) -> Result<SetAside, MarfaError> {
         let done = marfa_core::Core::set_aside_damaged(path)?;
         Ok(SetAside {

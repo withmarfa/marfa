@@ -1201,6 +1201,7 @@ impl Machine {
         Step::Send(request)
     }
 
+    /// Nothing more is sent: the items changed are read once more for the versions they now hold.
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
             let ids: Vec<String> = self
@@ -1576,6 +1577,7 @@ impl Machine {
         Step::Done(Box::new(self.report()))
     }
 
+    /// Ends the import early. The items it changed are still read for the versions they hold.
     fn stop(&mut self, message: String) -> Step {
         self.halt(message);
         self.drained()

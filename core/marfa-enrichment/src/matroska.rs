@@ -279,6 +279,7 @@ fn opens_a_cluster(source: &mut Input, at: u64) -> io::Result<Option<u64>> {
     .then_some(cluster.data))
 }
 
+/// A block starts with its track number, then its time from the start of its cluster.
 fn block(source: &mut Input, element: &Header, found: &mut Found) -> io::Result<()> {
     let size = element.size.unwrap_or(0);
     let (_, track_length) = vint(source)?.ok_or(ErrorKind::UnexpectedEof)?;
@@ -314,6 +315,7 @@ fn header(source: &mut Input) -> io::Result<Option<Header>> {
     }))
 }
 
+/// A variable-length integer: its value with the length marker still in, and its length.
 fn vint(source: &mut Input) -> io::Result<Option<(u64, u32)>> {
     let mut first = [0u8; 1];
     if source.read(&mut first)? == 0 {
@@ -376,6 +378,7 @@ fn invalid(why: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, why.to_owned())
 }
 
+/// A file that ends early is read as far as it goes.
 fn ending_early(walked: io::Result<Walked>) -> Result<Walked, Refusal> {
     match walked {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Walked::Done),

@@ -245,6 +245,7 @@ guarded! {
     #[uniffi::export]
     impl Core {
         /// Holds the table named `table` of every item of `type_id`, a pattern as a hydration reads it, and fills it.
+        /// Where another call holds the stream, or the copy is not hydrated, it leaves the table owed, as `fill_tables` does, and never waits.
         pub fn hold_table(
             &self,
             type_id: String,
@@ -272,6 +273,7 @@ guarded! {
         }
 
         /// Fills each table the copy holds that is not whole.
+        /// Where another call holds the stream it never waits: it answers `nil` and leaves the tables owed.
         pub fn fill_tables(&self, stop: Option<Arc<Stop>>) -> Result<Option<TableFill>, MarfaError> {
             Ok(self.inner.fill_tables(&flag_of(stop))?.map(Into::into))
         }

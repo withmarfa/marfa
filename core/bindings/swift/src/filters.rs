@@ -5,6 +5,7 @@ use crate::MarfaError;
 use crate::guard::guarded;
 
 /// The conditions of a filter and the one word that joins them.
+/// The grammar joins every condition with `AND` or every one with `OR`, never both.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FilterExpression {
     pub join: FilterJoin,

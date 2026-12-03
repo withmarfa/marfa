@@ -102,9 +102,11 @@ pub struct Edge {
 #[derive(Default)]
 pub struct SearchFilters {
     /// The states to answer; unset answers the active state.
+    /// An empty list is refused, and so is a list beside `allStates`.
     pub states: Option<Vec<ItemState>>,
     pub all_states: Option<bool>,
     /// The types to answer, each with its subtree: up to ten.
+    /// An empty list is refused.
     pub types: Option<Vec<String>>,
     /// One tier; unset answers both.
     pub tier: Option<Tier>,
@@ -114,12 +116,14 @@ pub struct SearchFilters {
     /// Exclusive upper bound on the item's own time.
     pub occurred_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
+    /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     pub filter: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
 }
 
 /// Narrowing for a list.
+/// Unset `states` answers the active state, as the server does; `allStates` lifts that. An empty `states` or `types` is refused, as is `states` beside `allStates` and more than ten types.
 #[napi(object)]
 #[derive(Default)]
 pub struct ListFilters {
@@ -133,10 +137,12 @@ pub struct ListFilters {
     /// Only the items stamped with this source.
     pub source: Option<String>,
     /// Inclusive lower bound on the time the item was last changed.
+    /// The list is then ordered by that time and id, oldest first, and a `sort` naming another order is refused `validation_error`.
     pub updated_after: Option<String>,
     /// Exclusive upper bound on the time the item was last changed.
     pub updated_before: Option<String>,
     /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
+    /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     pub filter: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
@@ -147,6 +153,7 @@ pub struct ListFilters {
 #[napi(object)]
 pub struct Sort {
     /// The server's own names: `created_at`, `updated_at`, `occurred_at` or `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`.
+    /// A property orders numbers and booleans (`false` before `true`) first, then text, and items lacking it last in either direction; ties go by id, oldest first. Left out, `created_at`, or `updated_at` beside `updatedAfter`.
     #[napi(ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | `properties.${string}`")]
     pub field: Option<String>,
     /// Left out, descending, or ascending beside `updatedAfter`.
@@ -249,6 +256,7 @@ pub struct SetAside {
     /// Whether every write the old queue holds was found, and every record that decides how a carried write is sent, and of the bytes an earlier set-aside keeps, was read; where not, or where a write did not read, the store set aside may hold more, and every byte the cache held as it was set aside stays until that store is removed or moved from where the set-aside put it.
     pub whole: bool,
     /// The carried writes held blocked `record_unread`, because a record that decides how each is sent could not be read; release one to send it without that record.
+    /// Where the store is built from another instance than the one the write was made for, or that one cannot be told, a release holds it `instance_changed` instead.
     pub record_unread: i64,
 }
 
@@ -269,6 +277,7 @@ pub struct CatchUpReport {
     pub read_only_held: i64,
     pub cursor: String,
     /// The catch-up changed the catalog the copy holds.
+    /// A catch-up that fails says the same on its error, as `catalogChanged`.
     pub catalog_changed: bool,
     /// The fill of the tables the copy holds that were not whole.
     pub tables: tables::TableFill,
@@ -452,6 +461,7 @@ pub struct ItemType {
     pub parent: Option<String>,
     pub version: i64,
     /// The `revision` the server last answered for the type, to send back as the `revision` of a `PUT` or `DELETE /types/{id}` (`types/revision-put-current`).
+    /// It changes when the copy syncs a changed type. Absent where the catalog carries none, such as a type Marfa ships.
     pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.
@@ -472,6 +482,7 @@ pub struct ItemType {
     /// The plugin that installed the type, absent for any other origin.
     pub plugin: Option<TypePlugin>,
     /// Whether a person can create items of the type.
+    /// `false` for a `system.*` or `app.*` type and for one connectors hold read only; it restricts no write and says nothing of what this credential may write.
     pub creatable: bool,
 }
 
@@ -671,11 +682,13 @@ pub enum Verdict {
         refusal: Refusal,
     },
     /// Stopped until something outside the queue changes.
+    /// A write held behind another that has no answer yet is not blocked: it has no verdict, and its `waiting` says so.
     Blocked {
         reason: BlockedReason,
         refusal: Option<Refusal>,
     },
     /// Refused until the ceiling; released by id.
+    /// The row's `answer` holds the last answer it got.
     Dead,
 }
 
@@ -760,6 +773,7 @@ pub struct Draft {
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     /// Edge type to the ids of the items it points at.
+    /// They are queued and sent with the create as one write: if the server refuses any, it makes none, and the create stays in the queue as refused.
     #[napi(ts_type = "Record<string, string[]>")]
     pub edges: Option<std::collections::HashMap<String, Vec<String>>>,
     /// The version this create is conditional on, where its natural key resolves a row the server holds.
@@ -779,10 +793,13 @@ pub struct Edit {
     /// When the item's content happened.
     pub occurred_at: Option<String>,
     /// Gives the item no time of its own again, so it is its creation time.
+    /// Refused beside `occurredAt`.
     pub clear_occurred_at: Option<bool>,
     /// Properties to remove from the item.
+    /// A name the item lacks is not an error; one also in `properties`, or a field the type requires, is refused before anything is queued.
     pub clear_properties: Option<Vec<String>>,
     /// The server refuses the change, merging none of it, where the item has moved past `baseVersion`: the queued write is refused with the reason `version_conflict`, and the copy shows the item as the server holds it.
+    /// A `baseVersion` older than the copy holds throws `version_conflict` and queues nothing, except `0` read behind this copy's own create that the server has yet to answer.
     pub exact: Option<bool>,
 }
 
@@ -852,10 +869,12 @@ pub struct QueuedWrite {
     /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
     /// The write's queue number, given when it was queued: higher than that of every write the store queued before it, never given twice and never changed.
+    /// Not the order writes are sent in, which a hydration changes when it puts kept row writes first.
     pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
     /// The highest `seq` the store had given when the answer was stored, so a write was queued before the answer when its `seq` is no higher.
+    /// Absent while unanswered, and for an answer stored before it was kept.
     pub answered_after_seq: Option<i64>,
 }
 
@@ -883,6 +902,7 @@ pub struct LastFailure {
 }
 
 /// How a file is attached.
+/// Every field has a default: the MIME type from the file's extension, the title from its name, the type from the MIME type.
 #[napi(object)]
 #[derive(Default)]
 pub struct Attachment {
@@ -930,6 +950,7 @@ pub struct DrainReport {
     /// Writes it gave a verdict without sending them: refused for a write they waited on or for bytes no longer held, or settled by another write's answer.
     pub unsent: i64,
     /// Writes whose request could not be made: each is counted against its write and waits for the next drain, or is dead at the ceiling.
+    /// The writes a refused credential parks are counted in `stopped`.
     pub unmade: i64,
     /// Why the drain ended before the queue was through: the server could not be reached, failed, or asked to be left alone for a while.
     pub unavailable: Option<String>,
@@ -1335,6 +1356,7 @@ fn object(value: Option<serde_json::Value>) -> Result<serde_json::Map<String, se
 }
 
 /// A link in a text, as `linkParts` reads it.
+/// Every position is a range of UTF-16 code units in the text, as a JavaScript string counts them.
 #[napi(object)]
 pub struct LinkParts {
     /// As it appears in the text, brackets included.
@@ -1767,10 +1789,12 @@ pub enum Change {
     /// No stream can be had, for `reason`; told once until one is had again.
     ServerUnreachable { reason: String, cursor: String },
     /// A stream is had again.
+    /// Where a drain has work queued, the follow drains once and tells `queueDrained` or `queueNotDrained`.
     ServerReachable { cursor: String },
     /// The queue was drained once a stream was had again, and what that drain did, as `drain` returns it.
     QueueDrained { report: DrainReport, cursor: String },
     /// The drain started once a stream was had again ended with an error: `code` is the same word a thrown error carries, and `reason` its message.
+    /// The answers it had recorded stay recorded.
     QueueNotDrained {
         code: String,
         reason: String,
@@ -1779,6 +1803,7 @@ pub enum Change {
     /// Told by a watch of a reading handle: another process saved to the store, which now has this data version.
     Saved { data_version: i64, cursor: String },
     /// Told by a watch, once, when what feeds it fails: `code` is the same word a thrown error carries, and `reason` its message.
+    /// A follow that failed holds no stream until the next hydration or catch-up; a reading handle's reads go on, and the first that works is told as `saved`.
     WatchFailed {
         code: String,
         reason: String,
@@ -1845,6 +1870,7 @@ enum Told {
 }
 
 /// A held stream or a place in a store's watch, stopped by `stop` or by being collected.
+/// A follow ends within a quarter second of either, and `onEnd` is called once it has.
 #[napi]
 pub struct Subscription {
     ending: Ending,
@@ -1942,6 +1968,7 @@ pub struct MarfaCore {
 }
 
 /// Raised to end a `hydrate`, `catchUp` or `drain` it was given to, soon after, with an error coded `canceled`.
+/// What the call had taken is consistent: an unfinished hydration answers lists and searches marked partial, a catch-up keeps the cursor it reached, and a drain leaves what it had not sent queued. A raised `Stop` stays raised, so a call given one afterwards ends at once.
 #[napi]
 pub struct Stop {
     flag: Arc<AtomicBool>,
@@ -2415,6 +2442,7 @@ impl MarfaCore {
     }
 
     /// Replaces the store at `path` that `open` refuses with `wrong_schema` by an empty one, and opens it.
+    /// Refuses with `reading_handle` while another process writes the store, with `wrong_schema` and its `unsent` count while it holds a write the server has not taken, and with `invalid` where `open` would not refuse it, leaving the store as it is. The new store keeps only the old store's file budget, so pins are lost.
     #[napi(factory)]
     pub fn replace_refused(
         env: Env,
@@ -2479,12 +2507,14 @@ impl MarfaCore {
     }
 
     /// Reads every page of the store at `path`, and checks each index against its rows.
+    /// Refuses with `store_damaged` and its `unsent` count where SQLite cannot read it, `wrong_schema` where another build made it, and `reading_handle` while another process, or another `MarfaCore` in this one, writes it. Changes nothing, and reads the whole file.
     #[napi]
     pub fn check_store(env: Env, path: String) -> Result<()> {
         marfa_core::Core::check_store(path).map_err(|error| failure(env, error))
     }
 
     /// Sets aside the store at `path`, which `open` refuses with `store_damaged`: moves it and its logs to `<path>.damaged-<n>` beside it (beside the file a symbolic link at `path` leads to), never deleting them, and makes a new store at `path` that carries every write its queue lets be read, under its id and idempotency key, with its body, base version and verdict, and the server and instance it was built from.
+    /// Close every `MarfaCore` on the store first; the new store holds no copy, so hydrate it, then drain. Refuses `invalid` for a store that opens as it is or a folder's store, `wrong_schema` for a store another build made, and `reading_handle` while another process writes it; calling again finishes one that stopped part way.
     #[napi]
     pub fn set_aside_damaged(env: Env, path: String) -> Result<SetAside> {
         let done =
@@ -2500,6 +2530,7 @@ impl MarfaCore {
     }
 
     /// Replaces the local copy with the declared types at `tier`, one tier or `all` for both.
+    /// `["*"]` alone is every type but the hidden ones (`system.*` and `app.*`); beside hidden types it adds them, and beside any other type it is refused `invalid`.
     #[napi]
     pub fn hydrate(
         &self,
@@ -2658,6 +2689,7 @@ impl MarfaCore {
     }
 
     /// What each of `targets`, the text between a link's brackets as `linkParts` gives it, could name from the copy alone, in order.
+    /// With `item`, each is read as a link in that item's body: `bound` where saving it there would make its edge. Refuses `item_not_found` for an item the copy does not hold.
     #[napi]
     pub fn link_candidates(
         &self,
@@ -2786,6 +2818,7 @@ impl MarfaCore {
     }
 
     /// Declares the types this app saves, each an object with its `id`, its `fields` and whatever else a type carries.
+    /// An app declares only types under `app.`, and a set that names another is refused. The call is the app's whole set and replaces every earlier declaration.
     #[napi]
     pub fn declare_types(
         &self,
@@ -2968,6 +3001,7 @@ impl MarfaCore {
     }
 
     /// Moves an item to another lifecycle state.
+    /// With `from`, the state the person saw it in, throws `state_conflict` and queues nothing where the copy shows another.
     #[napi]
     pub fn transition_item(
         &self,
@@ -2985,6 +3019,7 @@ impl MarfaCore {
     }
 
     /// Throws the error `createEdge` would throw for `draft` now, and queues nothing.
+    /// Returning is not the server's verdict, which a queued edge still meets.
     #[napi]
     pub fn check_edge(&self, env: Env, draft: EdgeDraft) -> Result<()> {
         let draft = marfa_core::EdgeDraft {
@@ -3000,6 +3035,7 @@ impl MarfaCore {
     }
 
     /// Throws the error `updateEdge` would throw for a move of edge `id`'s end now, whatever version the edit would carry, and queues nothing.
+    /// A move onto the end the edge holds already changes nothing and returns. Returning is not the server's verdict, which a queued move still meets.
     #[napi]
     pub fn check_edge_move(&self, env: Env, id: String, moves: EdgeMove) -> Result<()> {
         let end = match moves.end {
@@ -3100,6 +3136,7 @@ impl MarfaCore {
     }
 
     /// Writes one extension namespace, as its own write.
+    /// `readRevision` is the namespace's `revision` as a read answered it; the server then refuses the write if the namespace changed since.
     #[napi]
     pub fn write_extension(
         &self,
@@ -3191,6 +3228,7 @@ impl MarfaCore {
     }
 
     /// Where a blob's bytes are held, fetching them first where this store does not hold them yet.
+    /// Refused `bytes_absent` where they can be neither read nor fetched. No trim in this process takes the bytes before the promise resolves; after that a trim may, so open the path at once.
     #[napi(ts_return_type = "Promise<string>")]
     pub fn blob(&self, hash: String) -> AsyncTask<FetchBlob> {
         AsyncTask::new(FetchBlob {
@@ -3210,6 +3248,7 @@ impl MarfaCore {
     }
 
     /// Chooses the cache's budget, trims to it at once and answers the bytes the trim took.
+    /// Refused `invalid` for a budget that is not one, keeping the setting, and refused to a reading handle.
     #[napi]
     pub fn set_file_budget(&self, env: Env, budget: FileBudget) -> Result<i64> {
         marfa_core::FileBudget::try_from(budget)
@@ -3219,6 +3258,7 @@ impl MarfaCore {
     }
 
     /// Trims the cache to its budget now and answers the bytes it took.
+    /// Refused to a reading handle.
     #[napi]
     pub fn trim_files(&self, env: Env) -> Result<i64> {
         self.inner
@@ -3228,6 +3268,7 @@ impl MarfaCore {
     }
 
     /// Removes every file the cache holds that can be fetched again and answers the bytes it took, leaving the budget as it was.
+    /// Keeps the files of attachments, queued uploads and reads in progress, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
     #[napi]
     pub fn remove_fetched_files(&self, env: Env) -> Result<i64> {
         self.inner
@@ -3237,6 +3278,7 @@ impl MarfaCore {
     }
 
     /// Fetches the bytes of every file attached to an item the copy holds that the cache does not hold whole, smallest first, and answers what it fetched and the attachments after it, resuming the part of one an earlier fetch left.
+    /// Waits out a server that asks for a wait of a minute or less, and stops at the first the disk has no room for, once the server cannot be reached, or once it asks for a longer wait. Refused to a reading handle and for a folder's copy.
     #[napi]
     pub fn fetch_kept(&self, stop: Option<&Stop>) -> AsyncTask<FetchKept> {
         AsyncTask::new(FetchKept {
@@ -3255,6 +3297,7 @@ impl MarfaCore {
     }
 
     /// The thumbnail an item carries, from the copy with no request; null where its type declares none or it carries none.
+    /// An item the copy does not hold throws `not_found` naming `not_held`, and a held value that is not a thumbnail throws `decoding` naming the item.
     #[napi]
     pub fn thumbnail(&self, env: Env, id: String) -> Result<Option<Thumbnail>> {
         Ok(self
@@ -3268,6 +3311,7 @@ impl MarfaCore {
     }
 
     /// Sends a blocked or dead write again.
+    /// It keeps its idempotency key unless it was blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. Answers whether the row was one a release applies to.
     #[napi]
     pub fn release(&self, env: Env, id: String) -> Result<bool> {
         self.inner.release(&id).map_err(|error| failure(env, error))
@@ -3302,6 +3346,7 @@ impl MarfaCore {
     }
 
     /// Clears the writes the server has answered, and says how many went.
+    /// A refused write that carried content stays until it is discarded.
     #[napi]
     pub fn forget_answered(&self, env: Env) -> Result<i64> {
         Ok(count(
@@ -3312,6 +3357,7 @@ impl MarfaCore {
     }
 
     /// Clears only the named writes, under the rules `forgetAnswered` keeps, and says how many went.
+    /// An id that names no write, or one not answered, is ignored.
     #[napi]
     pub fn forget_answered_ids(&self, env: Env, ids: Vec<String>) -> Result<i64> {
         Ok(count(
@@ -3322,6 +3368,7 @@ impl MarfaCore {
     }
 
     /// Clears what `forgetAnswered` clears and returns each write it took, as `queue` showed it, in one step: two callers taking at once never both get one answer, and none is cleared unreturned.
+    /// A refused write that carried content stays until it is discarded.
     #[napi(ts_return_type = "Promise<Array<QueuedWrite>>")]
     pub fn take_answered(&self) -> AsyncTask<TakeAnswered> {
         AsyncTask::new(TakeAnswered {
@@ -3331,6 +3378,7 @@ impl MarfaCore {
     }
 
     /// Takes a refused write out of the queue, with the content it carried.
+    /// Answers whether the row was one a discard takes: refused, and with no write still waiting on it, or a create refused onto a row its natural key names that no read has found.
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn discard(&self, id: String) -> AsyncTask<Discard> {
         AsyncTask::new(Discard {
@@ -3419,6 +3467,7 @@ impl Task for TakeAnswered {
 }
 
 /// What a debug build lets a test hold and move.
+/// A release build has none of it.
 #[cfg(debug_assertions)]
 pub mod test_controls {
     use std::time::Duration;

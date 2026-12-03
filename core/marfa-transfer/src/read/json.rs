@@ -10,6 +10,7 @@ use crate::error::Refusal;
 use crate::read::{Budget, Limits};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
+/// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
 struct Strict(Value);
 
 impl<'de> Deserialize<'de> for Strict {

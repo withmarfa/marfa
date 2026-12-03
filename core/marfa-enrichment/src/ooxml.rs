@@ -174,6 +174,7 @@ pub(crate) fn read_pptx(package: &mut Package<'_>, sink: &mut Sink) -> Result<()
     Ok(())
 }
 
+/// The `r:id` of a sheet or slide entry, which shares its local name with the entry's own numeric `id`.
 pub(crate) fn qualified_id(start: &BytesStart<'_>) -> Option<String> {
     start
         .attributes()

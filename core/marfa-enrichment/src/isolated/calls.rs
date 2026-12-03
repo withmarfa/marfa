@@ -109,6 +109,7 @@ fn rules(
     Ok(rules)
 }
 
+/// The filter for this process, if this machine has a table of calls for it. `opens_files` says whether the reading has a data folder to open: without one no call can open anything at all.
 pub(super) fn filter(opens_files: bool) -> Option<BpfProgram> {
     let arch = TargetArch::try_from(std::env::consts::ARCH).ok()?;
     // SAFETY: getpid takes nothing and cannot fail.

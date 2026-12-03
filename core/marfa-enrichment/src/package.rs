@@ -33,6 +33,7 @@ impl std::fmt::Display for OutOfBudget {
 
 impl std::error::Error for OutOfBudget {}
 
+/// Counts the bytes that actually come out of `inner`, whatever the zip said they would be.
 pub(crate) struct Metered<'b, R> {
     inner: R,
     budget: &'b Budget,

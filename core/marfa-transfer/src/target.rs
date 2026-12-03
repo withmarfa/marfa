@@ -225,6 +225,7 @@ pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
         .collect()
 }
 
+/// The header a name finds: exactly, then without surrounding space, then folded the way a header finds a column.
 pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refusal> {
     let folded = fold(name.trim());
     let tiers: [&dyn Fn(&String) -> bool; 3] = [

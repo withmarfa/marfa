@@ -84,6 +84,7 @@ struct Piece<'a> {
     body: &'a [u8],
 }
 
+/// The boxes laid end to end in `data`. A box that runs past the end, or states a size too small to hold its own header, ends the list.
 fn boxes(mut data: &[u8]) -> impl Iterator<Item = Piece<'_>> {
     std::iter::from_fn(move || {
         let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as u64;

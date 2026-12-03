@@ -6,6 +6,7 @@
 use crate::{CatchUpError, MarfaError};
 
 /// What a caught panic says.
+/// The panic's own message is left out: it can carry what the call was working on.
 const FAULT_MESSAGE: &str = "the core failed while running this call";
 
 /// An error type that can say a panic ended the call.
@@ -38,6 +39,7 @@ pub(crate) fn run<T, E: Faulted>(call: impl FnOnce() -> Result<T, E>) -> Result<
 }
 
 /// Exports an impl block, written `#[uniffi::export] impl Name { ... }`, or the functions written beside it, each of which returns `Result<_, E>` with `E: Faulted`, so each ends a panic with `Fault`.
+/// A function that returns no `Result` goes in a plain `#[uniffi::export]` block under a `// unguarded:` line saying why it cannot fail; `every_export_is_guarded` fails any other export.
 macro_rules! guarded {
     (#[uniffi::export] impl $ty:ident { $($items:tt)* }) => {
         guarded!(@items $ty [] $($items)*);

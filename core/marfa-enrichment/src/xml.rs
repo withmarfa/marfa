@@ -66,6 +66,7 @@ pub(crate) fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
         .map(|attribute| unescape(&attribute.value))
 }
 
+/// Text with its predefined and numeric references replaced. A reference to an entity the document declares is dropped.
 pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

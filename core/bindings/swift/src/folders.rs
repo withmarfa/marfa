@@ -19,10 +19,12 @@ pub struct ListedFolder {
     /// Its sync is paused with `Folders.pause`.
     pub paused: bool,
     /// The opaque ID this directory's copy reports under, the `folder_store_id` the server returns for it in a folder's status.
+    /// It is not a path and names no machine. `nil` where the registry entry holds none.
     pub store: Option<String>,
 }
 
 /// Why a folder's directory is in cloud-synced or network storage, where two programs may sync the same files or changes may not be noticed.
+/// An app shows it; it is a warning, and the folder works.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum StorageCause {
     /// iCloud Drive syncs the files: the directory is below `Library/Mobile Documents`.
@@ -30,8 +32,10 @@ pub enum StorageCause {
     /// A cloud service's File Provider syncs the files: the directory is below `Library/CloudStorage`.
     CloudService,
     /// macOS reports the directory as ubiquitous outside both of those places, as it does for `Desktop` and `Documents` where iCloud's "Desktop & Documents" is on.
+    /// It reports every File Provider item so, so which service syncs it is not known: say "iCloud Drive or another cloud service".
     CloudSynced,
     /// A network file system, named as the operating system names it (`smbfs`, `nfs`, `afpfs`, `webdav`, `cifs` or `smb2`).
+    /// Changes made from another computer may not be noticed.
     NetworkFileSystem { kind: String },
 }
 
@@ -55,6 +59,7 @@ pub struct AddedFolder {
     /// Why the directory is in cloud-synced or network storage, where it is.
     pub storage: Option<StorageCause>,
     /// Git tracks the directory: it is in a git work tree whose index holds a file in it.
+    /// `false` where git cannot be run or errors. The folder is added all the same.
     pub git_tracked: bool,
 }
 
@@ -125,8 +130,10 @@ pub struct FirstSyncPlan {
     /// Files in the directory it will send, as new items or as the edits of the items they name.
     pub send: u64,
     /// Of the files it will write, those whose path a file it sends already has.
+    /// Both end up in the folder, and one of the two takes a number in its name; none is written over.
     pub beside: u64,
     /// Items whose file it will not write, because a file it does not send is at the path: one it holds back, or one it takes no part in.
+    /// That file stays as it is and no number is added.
     pub left: u64,
 }
 
@@ -268,6 +275,7 @@ pub enum FolderSyncOutcome {
     /// The sync ran.
     Done { sync: FolderSync },
     /// The first sync waits.
+    /// `confirm_first_sync` lets it go, and `remove` drops the folder, leaving its files.
     Waiting { plan: FirstSyncPlan },
 }
 
@@ -418,6 +426,7 @@ pub struct SettledHeld {
 }
 
 /// The folders on this computer that remember a directory, as `Folders::remembering` read them once.
+/// Pass it unchanged to `forget_remembered`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Remembered {
     /// The directory, made absolute as a folder records it.
@@ -437,6 +446,7 @@ pub struct RememberingFolder {
     pub dir: String,
     pub folder: String,
     /// The store read, which the forget finds again before it writes.
+    /// Compare it for equality and do not parse it.
     pub store: String,
     /// Its held files that wait on the directory.
     pub held: Vec<WaitingHeldFile>,
@@ -450,6 +460,7 @@ pub struct WaitingHeldFile {
     pub missing_since: String,
     pub reason: String,
     /// The other directories that keep it held once the directory is forgotten.
+    /// Where there are none, the forget releases it and the folder's next sync decides it again.
     pub still_waits_on: Vec<String>,
 }
 
@@ -496,6 +507,7 @@ pub struct RestoredRemoval {
     /// Files gone from the disk, written back.
     pub put_back: u64,
     /// Files gone from the disk that could not be written back, such as one whose bytes could not be fetched, each with why.
+    /// Every later sync tries each again.
     pub not_written_back: Vec<FlaggedFile>,
     /// Items that left elsewhere, restored at the next sync.
     pub restored: u64,
@@ -515,22 +527,28 @@ pub enum FolderEvent {
     /// The filesystem reported an error; the watch goes on.
     WatcherFailed { message: String },
     /// A hydration failed, and is tried again after `wait_ms`; or a pull met the copy changing under it, with the error `StreamIncomplete` and the reason `local_copy_changed`, and the next pass pulls again.
+    /// Told once for each run of failures.
     Retrying { error: MarfaError, wait_ms: u64 },
     /// The server cannot be reached; writes wait. Told when it changes.
     Unreachable { reason: String },
     /// The server answers again. Told when it changes.
     Reachable,
     /// The folder's directory is gone, and the watch waits for it.
+    /// Told once for as long as it stays gone.
     Waiting { reason: String },
     /// A pass that did something, or whose standing conditions changed.
     Passed { pass: FolderPass },
     /// A command or another call asked for the folder, and the watch let it go at the end of the step of its pass under way.
+    /// The watch waits, and takes the folder back once the folder is free: `TakenBack` says so.
     HandedOver,
     /// The folder was let go, and another process keeps it past the time a caller waits, with no command or call asking for it.
+    /// Told once; the watch takes the folder back once that process lets it go.
     HeldElsewhere,
     /// The directory's sync was paused with `Folders.pause`, and the watch let the folder go and waits, holding nothing, for `Folders.resume`.
+    /// Told once for each pause; the watch takes the folder back once it ends.
     Paused,
     /// The watch took the folder back and keeps it in step again.
+    /// It follows `HandedOver`, `HeldElsewhere` or `Paused`, and stands in for a second `Watching`.
     TakenBack,
     /// The call the folder was let go to removed the folder from this machine, so there is nothing to watch.
     Removed,
@@ -546,6 +564,7 @@ pub trait FolderListener: Send + Sync {
 }
 
 /// The folders on this machine, worked with one server's credential.
+/// Every method blocks; call from off the main thread.
 #[derive(uniffi::Object)]
 pub struct Folders {
     server: Option<marfa_core::Server>,
@@ -577,6 +596,7 @@ guarded! {
     #[uniffi::export]
     impl Folders {
         /// Supply both `url` and `key` for calls that contact the server.
+        /// Listing, removing unmatched files and discarding kept files work offline. `renewer` renews `key` when the server refuses it, for every folder these calls and watches work, as `CredentialRenewer` describes; it needs `url` and `key`.
         #[uniffi::constructor(default(renewer = None))]
         pub fn new(
             url: Option<String>,
@@ -589,6 +609,7 @@ guarded! {
         }
 
         /// Makes `dir` a folder that follows the `system.folder` `folder`, and lists it in the machine's registry.
+        /// The directory is made if it is not there. Its first sync waits: `sync` says what it will do, and `confirm_first_sync` lets it go. Reads the file system, so it can wait on a mount that does not answer. Over a folder a watch holds, asks the watch to let it go and waits up to 10 seconds, as every call that works a folder does: past that, it is refused with `ReadingHandle`, naming the folder.
         pub fn add(&self, dir: String, folder: String) -> Result<AddedFolder, MarfaError> {
             let added = marfa_core::Folder::add(&dir, &folder, self.server(), self.renew())
                 .map_err(asked(&dir))?;
@@ -642,16 +663,19 @@ guarded! {
         }
 
         /// Pauses the directory's sync until `resume`: a watch skips it, and `sync`, `confirm`, `restore` and the other calls that read the server's side or write either side are refused with `SyncPaused`.
+        /// Answers whether it was running.
         pub fn pause(&self, dir: String) -> Result<bool, MarfaError> {
             Ok(working(&dir, self.server(), self.renewal.as_ref())?.pause_sync()?)
         }
 
         /// Lets a paused directory's sync go on.
+        /// Answers whether it was paused.
         pub fn resume(&self, dir: String) -> Result<bool, MarfaError> {
             Ok(working(&dir, self.server(), self.renewal.as_ref())?.resume_sync()?)
         }
 
         /// Everything a folder does, once: sends what changed on disk, catches up with the server and writes out what its query matches.
+        /// A folder whose first sync waits to be confirmed is only read, and `Waiting` says what the sync will do.
         pub fn sync(&self, dir: String) -> Result<FolderSyncOutcome, MarfaError> {
             let synced = match working(&dir, self.server(), self.renewal.as_ref())?.sync()? {
                 marfa_core::Synced::Done(synced) => *synced,
@@ -675,11 +699,13 @@ guarded! {
         }
 
         /// Lets a folder's first sync go, at the next sync or watch.
+        /// Answers whether it was waiting. A paused removal is not touched.
         pub fn confirm_first_sync(&self, dir: String) -> Result<bool, MarfaError> {
             Ok(working(&dir, None, None)?.confirm_first_sync()?)
         }
 
         /// Lets a paused large removal go: its deletes are queued, and files whose items left elsewhere are taken away.
+        /// Refused while the first sync waits.
         pub fn confirm(&self, dir: String) -> Result<ConfirmedFolder, MarfaError> {
             let confirmed = working(&dir, None, None)?.confirm()?;
             Ok(ConfirmedFolder {
@@ -730,11 +756,13 @@ guarded! {
         }
 
         /// Which listed folders remember `dir`, a folder the registry may no longer list, or hold a file that waits on it, and for each such held file the other directories that still keep it held once `dir` is forgotten.
+        /// Show the person this before `forget_remembered`. Reads only, and asks no watch for a folder.
         pub fn remembering(&self, dir: String) -> Result<Remembered, MarfaError> {
             Ok(remembered(marfa_core::Folder::remembering(&dir)?))
         }
 
         /// Forgets the directory in each folder `remembered` names, once the person confirms it is gone for good, and takes it off each held file shown: one that waits on nothing else is decided again at its folder's next sync, and one that waits on other directories stays held on those.
+        /// Trashes and keeps nothing itself, and changes nothing while the registry lists `dir`. A folder another process does not let go, whose store is not the one shown or has moved, or that is no longer at its listed path, is left as it was and named in `not_changed`, as is each folder while anything but an empty directory stands at `dir`. Throws `invalid` for that only when `remembered` named no folder, read or not.
         pub fn forget_remembered(&self, remembered: Remembered) -> Result<Forgotten, MarfaError> {
             let done = marfa_core::Folder::forget_remembered(&shown(remembered))?;
             Ok(Forgotten {
@@ -763,6 +791,7 @@ guarded! {
         }
 
         /// Sends the delete of each named held file's item, checked against the item's version.
+        /// Show the person each file before calling.
         pub fn trash_held(
             &self,
             dir: String,
@@ -773,6 +802,7 @@ guarded! {
         }
 
         /// Keeps each named held file's item and lets the folder's file of it go.
+        /// With `write_back`, writes the file again where the folder's query holds the item, never over a file now at its path.
         pub fn keep_held(
             &self,
             dir: String,
@@ -786,6 +816,8 @@ guarded! {
         }
 
         /// Takes the folder off this machine: its state under `.marfa` goes and its files stay.
+        /// Refused while writes wait, except for a first sync still waiting to be confirmed, which this cancels, and except where another Marfa instance answers at the folder's server, which none of them can reach; the answer then names each file holding a change the folder could not send.
+        /// Follows no symbolic link, and takes a path through one only where it is the path the registry lists. Where that path is gone, passes through a link, or holds state the registry does not show to be the folder's own, the folder is only taken off the registry. A watch that holds the folder then ends with `Removed` or `Unlisted`.
         pub fn remove(&self, dir: String) -> Result<FolderRemoval, MarfaError> {
             marfa_core::Folder::remove_at_asking(&dir)
                 .map(FolderRemoval::from)
@@ -1217,6 +1249,7 @@ guarded! {
     #[uniffi::export]
     impl Folders {
         /// Takes away the named unmatched files, as `folders unmatched --remove` does once the person agrees, and never the items: the folder's placement of each ends, sent at the next sync.
+        /// A file is kept, with why, where its bytes differ from what the folder wrote, an edit of it waits or was held, it is not unmatched, or the path is not plainly a file inside the folder; a path named twice is taken once. Needs no server. Refused while the first sync waits and while the directory is paused.
         pub fn remove_unmatched(
             &self,
             dir: String,
@@ -1254,6 +1287,7 @@ guarded! {
         }
 
         /// Deletes each kept file that is unchanged since Marfa set it aside, whatever programs hold it, as `folders kept --discard` does once the person agrees.
+        /// One a program wrote to goes back to its path instead. Needs no server.
         pub fn discard_kept(&self, dir: String) -> Result<KeptDiscarded, MarfaError> {
             let done = working(&dir, None, None)?.discard_kept()?;
             Ok(KeptDiscarded {

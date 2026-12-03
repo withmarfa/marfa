@@ -38,6 +38,7 @@ pub struct FolderSettings {
 }
 
 /// What a folder does with a new file that its query would not hold.
+/// A file that already has an item is never affected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OutsideQuery {
     /// Make it an item and keep it in the folder, flagged unmatched.
@@ -161,11 +162,13 @@ guarded! {
     #[uniffi::export]
     impl Core {
         /// `None` where a whole copy does not hold it; part way through a hydration, one that has not arrived is `MarfaError.HydrationIncomplete`.
+        /// A row that is not a folder, or one naming a setting no folder follows, is `MarfaError.Invalid`.
         pub fn folder(&self, id: String) -> Result<Option<FolderRow>, MarfaError> {
             self.inner.folder(&id)?.map(row).transpose()
         }
 
         /// The listed items that match the folder's query.
+        /// A query the slice cannot answer whole is `MarfaError.Invalid`, never answered in part; a folder the copy does not hold is `MarfaError.NotFound` with the code `not_held`. While a hydration fills the copy, the answer is marked partial.
         pub fn list_in_folder(
             &self,
             id: String,
@@ -199,6 +202,7 @@ guarded! {
         }
 
         /// Sent to the folder door at once and never queued: with no server reachable it fails, and nothing waits to be sent.
+        /// `settings.title` is required. A repeat under the same `idempotency_key` is answered with the first folder.
         pub fn create_folder(
             &self,
             settings: FolderSettings,
@@ -212,6 +216,7 @@ guarded! {
         }
 
         /// Sent as `create_folder` is, based on `version`.
+        /// A setting changed since `version` is `MarfaError.Server` with status 409 and the code `version_conflict`; a revoked folder is `MarfaError.Validation` with the code `invalid_transition`.
         pub fn change_folder(
             &self,
             id: String,

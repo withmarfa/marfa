@@ -73,6 +73,7 @@ mod native {
 
     const OBJECTS_LOOKED_AT: usize = 4096;
 
+    /// Returns whether the time budget cut the reading of a scanned page short.
     pub(crate) fn read(
         bytes: &[u8],
         options: &Options,
@@ -116,6 +117,7 @@ mod native {
         Ok(cut_short)
     }
 
+    /// PDFium initializes once for the whole process, and its handle is shared by every reading.
     fn engine() -> Result<&'static Pdfium, Refusal> {
         static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
         PDFIUM

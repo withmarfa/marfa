@@ -10,6 +10,7 @@ use super::EXIT_BY_SIGNAL;
 use super::calls;
 use crate::Sandbox;
 
+/// The descriptors a child may hold: three standard ones, the sandbox's while it is set up, and one model file at a time.
 const MOST_DESCRIPTORS: u64 = 16;
 
 /// Address space a child may hold past `max_memory_bytes`, on top of the program's
@@ -55,6 +56,7 @@ pub(super) fn let_go_of_what_was_inherited() {
     };
 }
 
+/// Processor time and, where the kernel enforces it, address space.
 pub(super) fn take_limits(time_limit: Duration, max_memory: u64) {
     // SIGXCPU at the soft limit, which the parent reads as out of time. The hard limit
     // a second later is for code that catches it. Rounded up, because the limit is in
@@ -73,6 +75,7 @@ pub(super) fn take_limits(time_limit: Duration, max_memory: u64) {
     let _ = max_memory;
 }
 
+/// The program's size counts against its address space, and carries the OCR models.
 #[cfg(target_os = "linux")]
 fn program_size() -> u64 {
     std::fs::metadata("/proc/self/exe").map_or(256 * 1024 * 1024, |file| file.len())
@@ -92,6 +95,7 @@ fn close_descriptors_above_stderr() {
     close_listed_descriptors("/dev/fd");
 }
 
+/// A listing costs one call per open descriptor where a count through the limit could cost a million. Without one, the loop is all that is left, kept to a sane length.
 fn close_listed_descriptors(folder: &str) {
     let close = |fd: libc::c_int| {
         // SAFETY: nothing in this process holds a descriptor above 2 at this point.
@@ -195,6 +199,7 @@ impl CallFilter {
     }
 }
 
+/// macOS's sandbox holds everything a call filter would.
 #[cfg(not(target_os = "linux"))]
 pub(super) struct CallFilter;
 

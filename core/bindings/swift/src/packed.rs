@@ -32,6 +32,7 @@ use marfa_core::{Item, ItemState, Shown, Tier};
 use serde_json::{Map, Value};
 
 /// The layout's version.
+/// A change to the layout, or to `Item` or `JsonValue`, changes it, and the Swift package refuses a buffer of another version.
 pub(crate) const FORMAT: u32 = 3;
 
 pub(crate) fn pack(rows: &[(Item, Shown)]) -> Vec<u8> {

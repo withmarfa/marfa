@@ -736,6 +736,7 @@ pub mod testing {
         set_posix_acl(folder, name, &entries)
     }
 
+    /// False when this file system keeps no POSIX ACLs.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(crate) fn set_posix_acl(
         path: &Path,

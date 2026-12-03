@@ -418,6 +418,7 @@ impl Convert {
         }
     }
 
+    /// The instant a reading of the wall clock names in the zone, refused when a clock change skips or repeats it.
     fn instant(&self, wall: i64, shown: &str) -> Result<Value, String> {
         let zone = self.zone.as_ref().ok_or("The time has no time zone.")?;
         let zone_name = &self.zone_name;
