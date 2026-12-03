@@ -120,13 +120,11 @@ pub fn count_of_type(tx: &Transaction<'_>, edge_type: &str) -> Result<i64> {
     rows::count_of_type(tx, edge_type)
 }
 
-/// The items `id`'s edges of this type run to.
 pub(crate) fn targets_of(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result<Vec<String>> {
     let found = rows::leaving(tx, id, edge_type)?;
     Ok(found.into_iter().map(|edge| edge.to_id).collect())
 }
 
-/// The items whose edges of this type run to `id`.
 pub(crate) fn sources_of(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result<Vec<String>> {
     let found = rows::arriving(tx, id, edge_type)?;
     Ok(found.into_iter().map(|edge| edge.from_id).collect())

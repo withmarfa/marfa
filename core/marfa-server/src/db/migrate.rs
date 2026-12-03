@@ -9,7 +9,7 @@ pub struct Migration {
     pub sql: &'static str,
     /// A query that returns true when an unfinished file already has this migration's changes.
     pub done: Option<&'static str>,
-    /// Run after `sql`, in its transaction, for what SQL cannot compute.
+    // Run after `sql`, in its transaction, for what SQL cannot compute.
     pub fill: Option<fn(&Connection) -> rusqlite::Result<()>>,
 }
 

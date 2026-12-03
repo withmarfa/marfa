@@ -7,7 +7,6 @@ use rusqlite::{Connection, Statement, Transaction, params, params_from_iter};
 use crate::app::query::{Reach, Sql};
 use crate::app::refusal::Result;
 
-/// Which of a placement's names a lookup takes.
 #[derive(Clone, Copy)]
 pub(crate) enum Named {
     Any,
@@ -15,13 +14,12 @@ pub(crate) enum Named {
     FileName,
 }
 
-/// A placement whose stored path is not text names nothing, so `CASE` reads it only where it is.
+// A placement whose stored path is not text names nothing, so `CASE` reads it only where it is.
 const PLACEMENTS: &str = "SELECT e.seq, i.state IN ('active', 'archived'), \
      CASE WHEN json_type(e.properties, '$.path') = 'text' \
      THEN json_extract(e.properties, '$.path') END \
      FROM edges e JOIN items i ON i.id = e.from_id WHERE e.edge_type = 'in-folder'";
 
-/// Call at every write of an edge: it replaces the names the edge held.
 pub(super) fn keep(tx: &Transaction<'_>, edge_seq: i64) -> Result<()> {
     tx.prepare_cached("DELETE FROM placement_names WHERE edge_seq = ?1")?
         .execute([edge_seq])?;
@@ -57,7 +55,6 @@ fn index(
     Ok(())
 }
 
-/// Up to `limit` items in reach, outside the bin, placed under `name`; with `files_only`, those that hold bytes.
 pub(crate) fn placed_as(
     tx: &Transaction<'_>,
     reach: &Reach,
@@ -90,7 +87,6 @@ pub(crate) fn placed_as(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The paths an item outside the bin is placed at.
 pub(crate) fn paths_of(tx: &Transaction<'_>, item: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare_cached(&format!(
         "{PLACEMENTS} AND e.from_id = ?1 AND i.state IN ('active', 'archived') ORDER BY 3"

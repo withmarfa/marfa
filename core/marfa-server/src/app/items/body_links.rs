@@ -17,9 +17,9 @@ use crate::app::query::Reach;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
-/// The copy and the original may both hold a title, so three rows show that two items do.
+// The copy and the original may both hold a title, so three rows show that two items do.
 const TITLED_TO_SEE_AMBIGUITY: i64 = 3;
-/// A copy holds no placement, so two placed items are two items.
+// A copy holds no placement, so two placed items are two items.
 const PLACED_TO_SEE_AMBIGUITY: i64 = 2;
 
 const REFERENCES: &str = "references";
@@ -107,7 +107,7 @@ fn named_by_bodies(
     Ok(named)
 }
 
-/// The item the body is written to, which the copy stands in for, and what its writer sees.
+// The body is read as the original's, which the copy stands in for.
 struct Host<'a, 't, 'c> {
     unit: &'a Unit<'t, 'c>,
     catalog: &'a Catalog,
@@ -116,14 +116,14 @@ struct Host<'a, 't, 'c> {
     own_title: Option<String>,
     reach: Reach,
     files: Reach,
-    /// Titles as the server's title lookup answers them.
+    // A device asks the server's title lookup, which leaves out hidden types, and
+    // also reads the titles it holds, which for a file leaves out none.
     listed: Option<Titles<'a>>,
     listed_files: Option<Titles<'a>>,
-    /// Every file title the writer can read, hidden types included.
     read_files: Option<Titles<'a>>,
     paths: Vec<String>,
     referenced: Referenced,
-    /// The original's attached files, then the files it references.
+    // The original's attached files, then the files it references.
     own_files: Option<(Vec<Candidate>, Vec<Candidate>)>,
 }
 
@@ -334,7 +334,7 @@ impl<'a, 't, 'c> Host<'a, 't, 'c> {
         Ok((attached, referenced))
     }
 
-    /// Every file `name` could name, as many of each way of naming it as show whether one does.
+    // As many files of each way of naming it as `pick` needs to tell one from several.
     fn files_named(&mut self, name: &str, by_name: bool) -> Result<Vec<Candidate>> {
         let mut ids: BTreeSet<String> = BTreeSet::new();
         if !by_name {
@@ -355,6 +355,8 @@ impl<'a, 't, 'c> Host<'a, 't, 'c> {
                     .map(|row| row.id),
             );
         }
+        // A device has no copy to find: the body is the original's.
+        ids.remove(&self.copy.id);
         let mut found = Vec::new();
         for id in ids {
             if let Some(item) = self.live(&id)? {

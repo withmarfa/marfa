@@ -147,7 +147,7 @@ pub(super) fn delete(tx: &Transaction<'_>, edge: &Edge) -> Result<()> {
     Ok(())
 }
 
-/// Every insert and update of an edge ends here, so a placement's names follow its path.
+// Every insert and update of an edge ends here, so a placement's names follow its path.
 fn written(tx: &Transaction<'_>, id: &str) -> Result<Edge> {
     let edge = by_id(tx, id)?.ok_or_else(|| Refusal::internal("a written edge is gone"))?;
     if edge.edge_type == "in-folder" {
