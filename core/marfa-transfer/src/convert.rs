@@ -380,7 +380,7 @@ impl Convert {
         time::stored_ms(source)
             .map(time::written)
             .map_err(|unread| match unread {
-                time::Fault::Range => format!("\"{source}\" is outside the years 0000 to 9999."),
+                time::Fault::Range => format!("\"{source}\" is outside the years 0000 to 9999 in UTC."),
                 time::Fault::Form => format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."),
             })
     }
@@ -431,7 +431,7 @@ impl Convert {
             ),
         })?;
         if !(0..=9999).contains(&time::civil_date(ms).0) {
-            return Err(format!("\"{shown}\" is outside the years 0000 to 9999."));
+            return Err(format!("\"{shown}\" is outside the years 0000 to 9999 in UTC."));
         }
         Ok(Value::String(time::written(ms)))
     }
