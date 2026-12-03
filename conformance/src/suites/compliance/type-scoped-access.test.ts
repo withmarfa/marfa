@@ -24,9 +24,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * Mint a scoped key with `type_permissions` and return a client bound to it.
- */
 async function createScopedClient(
   label: string,
   typePermissions: Record<string, string>,
@@ -64,7 +61,6 @@ describe("type-scoped access control (type_permissions)", () => {
     expect(bookmark.status).toBe(403);
     expect(bookmark.error?.error.code).toBe("type_not_permitted");
 
-    // A denied type the listing names is refused, as the write was.
     const list = await scoped.listItems({ type: "core.bookmark" });
     expect(list.status).toBe(403);
     expect(list.error?.error.code).toBe("type_not_permitted");
@@ -76,8 +72,6 @@ describe("type-scoped access control (type_permissions)", () => {
       "core.bookmark": "write",
     });
 
-    // Seed with the file's own credential so the scoped client has a note to
-    // read.
     const adminNote = await client.createItem(
       createNote({ source: ctx.source }),
     );
@@ -92,7 +86,6 @@ describe("type-scoped access control (type_permissions)", () => {
     expect(writeNote.status).toBe(403);
     expect(writeNote.error?.error.code).toBe("type_not_permitted");
 
-    // `write` implies read.
     const bookmark = await scoped.createItem(createBookmark());
     expect(bookmark.ok).toBe(true);
     trackItem(ctx, bookmark.data.item.id);
@@ -150,7 +143,6 @@ describe("type-scoped access control (type_permissions)", () => {
     expect(note.ok).toBe(true);
     trackItem(ctx, note.data.item.id);
 
-    // Bookmark is not listed — implicit none.
     const bookmark = await scoped.createItem(createBookmark());
     expect(bookmark.ok).toBe(false);
     expect(bookmark.status).toBe(403);
@@ -176,7 +168,6 @@ describe("type-scoped access control (type_permissions)", () => {
   });
 
   it("scoped key list filtering only returns permitted types", async () => {
-    // Seed with the file's own credential, which holds both types.
     const note = await client.createItem(createNote({ source: ctx.source }));
     expect(note.ok).toBe(true);
     trackItem(ctx, note.data.item.id);
@@ -244,7 +235,6 @@ describe("type-scoped access control (type_permissions)", () => {
   });
 
   it("a key holding every type passes every type-scoped check", async () => {
-    // The file's own credential holds write on every type.
     const note = await client.createItem(createNote({ source: ctx.source }));
     expect(note.ok).toBe(true);
     trackItem(ctx, note.data.item.id);
@@ -269,9 +259,6 @@ describe("type-scoped access control (type_permissions)", () => {
     });
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
-    // The code, not only the status. A client acts on the code, and a
-    // status alone does not tell a body it can fix from a permission it
-    // does not hold.
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;

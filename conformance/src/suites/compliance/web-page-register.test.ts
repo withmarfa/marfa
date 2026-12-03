@@ -22,16 +22,7 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * A web page with no setup at all: it finds the endpoints and registers
- * itself from the browser, on an origin the instance has never seen, before
- * the owner approves it. And the registrations nobody approves, which any
- * page can now leave behind, are removed.
- *
- * Approving needs the owner signed in, and the reaper's case reads the
- * instance's whole set of registrations, so this file boots a server of its
- * own.
- */
+// A server of its own: approving needs the owner signed in, and the reaper's case reads the instance's whole set of registrations.
 let server: FreshServer;
 let issuer: string;
 let cookie: string;
@@ -58,7 +49,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Registers a web page from `origin`, as its own script would. */
 async function registerFrom(
   origin: string,
   extraHeaders: Record<string, string> = {},
@@ -87,7 +77,6 @@ async function registeredClient(origin: string): Promise<string> {
   return ((await response.json()) as { client_id: string }).client_id;
 }
 
-/** Where the owner's browser is sent when `clientId` asks for approval. */
 async function authorizeLandsAt(
   clientId: string,
   origin: string,
@@ -105,7 +94,6 @@ async function authorizeLandsAt(
   );
 }
 
-/** The owner approves `clientId`; answers the code and its verifier. */
 async function approve(
   clientId: string,
   origin: string,
@@ -171,7 +159,6 @@ describe("a page that has never been registered", () => {
       "Content-Type",
     );
     expect(asked.headers.get("access-control-allow-credentials")).toBeNull();
-    // Another method on the same address is not open to the page.
     const other = await preflight("DELETE");
     expect(other.headers.get("access-control-allow-origin")).toBeNull();
   });
@@ -343,7 +330,6 @@ describe("registrations nobody approves", () => {
 
     // Past the retention, an hour.
     await server.advanceClock(2 * HOUR_MS);
-    // The owner opens the approval for one of them after it aged.
     const consent = await authorizeLandsAt(offeredId, offered);
     expect(consent?.pathname).toBe("/auth/consent");
     const screen = await fetch(consent!, { headers: { cookie } });

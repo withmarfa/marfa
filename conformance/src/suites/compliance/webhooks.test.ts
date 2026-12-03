@@ -481,12 +481,7 @@ describe("outbound webhooks", () => {
   });
 
   it("calls out for a bulk write only when the call asks for fan-out", async () => {
-    // What `enable_fanout` governs is the outbound call and nothing else. It is
-    // off unless the caller says otherwise, because one bulk call writes
-    // thousands of items and a delivery per item per subscriber is not what the
-    // caller asked for. The event log is not conditional on it:
-    // `items/bulk-event-log` cites `sync/replay.test.ts` for that half, which
-    // is the half a client rebuilding its state depends on.
+    // `enable_fanout` governs the outbound call and nothing else: it is off unless the caller says otherwise, and the event log is not conditional on it.
     const created = await client.createWebhook({
       url: receiver.hookUrl("fanout"),
       events: ["item.created"],
@@ -494,7 +489,6 @@ describe("outbound webhooks", () => {
     expect(created.status).toBe(201);
     trackWebhook(ctx, created.data.id, client);
 
-    // Silent, because the call named no flag.
     const quiet = await client.bulkItems({
       items: [
         createNote({ source: ctx.source, properties: { body: "quiet" } }),
@@ -541,7 +535,6 @@ describe("outbound webhooks", () => {
         .length,
     ).toBe(1);
 
-    // And the silent write is a write: the item is there to be read.
     const read = await client.getItem(quietId);
     expect(read.ok).toBe(true);
   });
@@ -1010,13 +1003,11 @@ describe("outbound webhooks", () => {
       );
     }
 
-    // The refusals left the subscription where it was.
     const survived = await client.getWebhook(mine.data.id);
     expect(survived.ok).toBe(true);
     expect(survived.data.active).toBe(true);
   });
 
-  /** A key the run's key mints with `webhooks.manage` and the reach given. */
   async function keyWith(
     label: string,
     reach: Record<string, unknown>,
@@ -1099,7 +1090,6 @@ describe("outbound webhooks", () => {
       (await client.setItemExtension(id, "webhook.beta", { b: 2 })).ok,
     ).toBe(true);
 
-    // The second write's event is the one whose item holds both namespaces.
     const delivery = await receiver.waitFor(
       (r) =>
         r.path === "/hook/alpha-reader" &&

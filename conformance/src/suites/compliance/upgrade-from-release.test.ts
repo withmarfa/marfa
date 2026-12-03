@@ -38,28 +38,12 @@ import {
   stopServer,
 } from "../../../scripts/marfa-server.js";
 
-/**
- * A server upgrading a database an earlier release wrote.
- *
- * The database is `fixtures/database-v0.0.90.sql`, a text dump of the file the
- * published v0.0.90 release wrote at schema version 3, frozen in the
- * repository. Its header says how it was made and what it holds. No operation
- * can make an earlier release's database, so it is loaded into a file of the
- * fixture's own before each start, and the server under test is started on it.
- * The fixture never reads a migration the server carries, so it follows no edit
- * to one.
- *
- * **The first tests are the witness for the rest.** The file starts, takes
- * requests and answers its reads as v0.0.90 did (the type's origin apart, which
- * v0.0.91 renamed), so a refusal below is the alteration's doing and not a file
- * this build cannot upgrade.
- */
+// No operation can make an earlier release's database, so a dump of one is loaded into a file of the fixture's own before each start. The first tests are the witness for the rest: the file starts and answers its reads as v0.0.90 did, so a refusal below is the alteration's doing and not a file this build cannot upgrade.
 
 const COPY = "marfa.db.before-upgrade";
 /** The disk reserve setting's maximum, 1 TiB. The refusal it makes needs a volume with less than this free. */
 const HUGE_RESERVE = String(2 ** 40);
 
-/** What v0.0.90 answered to each read, recorded when the dump was made. */
 const ITEM1 = {
   item: {
     id: "01f00000-0000-7000-8000-000000000001",
@@ -219,7 +203,6 @@ const TYPE = {
 
 type Database = DatabaseSync;
 
-/** Every file beside the database that holds a copy from before an upgrade. */
 function copiesBeside(state: string): string[] {
   return readdirSync(state).filter((name) => name.startsWith(COPY));
 }
@@ -230,16 +213,10 @@ function userVersion(db: Database): number {
 
 interface Snapshot {
   userVersion: number;
-  /** A hash of each table's rows, in an order that does not depend on how the file stores them. */
   tables: Record<string, string>;
 }
 
-/**
- * The schema version and what every table holds. The rows are hashed whole and
- * sorted, because a copy made with VACUUM INTO is a different file that may
- * number its rows differently. The full-text tables are skipped because they
- * are virtual: what they hold is in their shadow tables, which are included.
- */
+// The rows are hashed whole and sorted, because a copy made with VACUUM INTO is a different file that may number its rows differently; the full-text tables are skipped because they are virtual, and their shadow tables are included.
 function snapshot(db: Database): Snapshot {
   const tables: Record<string, string> = {};
   const names = db
@@ -287,10 +264,6 @@ interface Started {
   url: string;
 }
 
-/**
- * Starts the server on a folder holding the dump (after `alter`), runs `use`
- * against it, and stops it, so the files are as they are once it has ended.
- */
 async function startedOn<T>(
   use: (started: Started) => Promise<T>,
   options: {
@@ -321,7 +294,6 @@ async function startedOn<T>(
   }
 }
 
-/** A start that ended without listening. */
 function expectRefusedWhole(refused: RefusedBoot): void {
   expect(refused.code).not.toBe(0);
   expect(listened(refused)).toBe(false);
@@ -347,7 +319,6 @@ describe("starting on a database an earlier release wrote", () => {
         ] as const) {
           const read = await client.getItem(id);
           expect(read.ok, JSON.stringify(read.error)).toBe(true);
-          // The recorded body is what v0.0.90 answered. This build adds the two addresses.
           expect(read.data, id).toEqual({
             ...recorded,
             item: {
@@ -402,7 +373,6 @@ describe("starting on a database an earlier release wrote", () => {
   it(
     "upgrades the database v0.0.90 wrote to the schema version this build makes, and answers its type as before but for the origin v0.0.91 renamed",
     async () => {
-      // The version a database this build makes from nothing has.
       const empty = tempFolder("marfa-upgrade-empty-");
       await startedOn(async () => undefined, { state: empty });
       const made = withInstanceDatabase(join(empty, "marfa.db"), userVersion);
@@ -448,11 +418,9 @@ describe("starting on a database an earlier release wrote", () => {
             expect(userVersion(db)).toBeGreaterThan(OLD_SCHEMA);
           });
           withInstanceDatabase(join(state, COPY), (db) => {
-            // The copy holds what the file held before the start, row for row.
             expect(snapshot(db)).toEqual(loaded);
             expect(userVersion(db)).toBe(OLD_SCHEMA);
             expect(itemIds(db)).toEqual([...ITEM_IDS]);
-            // A shape only the schema this build left behind no longer has.
             expect(
               db.prepare("SELECT origin FROM types WHERE id = ?").get(TYPE_ID)
                 ?.origin,
@@ -498,7 +466,6 @@ describe("starting on a database an earlier release wrote", () => {
         ).toBe("first");
       });
 
-      // The file an earlier release wrote, put back, with another marker.
       for (const suffix of ["", "-wal", "-shm"]) {
         rmSync(sqlitePath + suffix, { force: true });
       }
@@ -526,7 +493,6 @@ describe("starting on a database an earlier release wrote", () => {
 });
 
 describe("refusing to start on a database an earlier release wrote", () => {
-  /** Boots a refused start on the dump after `alter`, and removes its state. */
   async function refusedOn(
     alter: (db: Database) => void,
     check: (refused: RefusedBoot) => void | Promise<void>,
@@ -580,7 +546,6 @@ describe("refusing to start on a database an earlier release wrote", () => {
         expect(copiesBeside(state)).toEqual([COPY]);
       });
 
-      // A directory, holding a file, at the path the copy must take.
       const inTheWay = COPY;
       const refused = await bootRefused("upgrade-copy-unwritable", {
         prepare: (sqlitePath, state) => {
@@ -621,7 +586,6 @@ describe("refusing to start on a database an earlier release wrote", () => {
         },
         (refused) => {
           expectRefusedWhole(refused);
-          // The upgrade began, and the copy shows it, before it failed.
           expect(copiesBeside(refused.stateDir)).toEqual([COPY]);
           withInstanceDatabase(refused.sqlitePath, (db) => {
             expect(userVersion(db)).toBe(OLD_SCHEMA);
@@ -660,7 +624,6 @@ describe("refusing to start on a database an earlier release wrote", () => {
           expect(refused.code).toBe(78);
           withInstanceDatabase(refused.sqlitePath, (db) => {
             expect(userVersion(db)).toBe(OLD_SCHEMA);
-            // The row is the one the check can see, and the file still has it.
             expect(db.prepare("PRAGMA foreign_key_check").all()).toHaveLength(
               1,
             );

@@ -1112,7 +1112,6 @@ describe("who may read and write rows", () => {
   });
 });
 
-/** The digits a float is served as, for each whole number a row's value is refused for. */
 const KEPT_AS: Record<string, string> = {
   "1500000000000000001": "1500000000000000000",
   "9223372036854775807": "9223372036854776000",

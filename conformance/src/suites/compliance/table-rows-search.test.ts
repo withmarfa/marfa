@@ -139,7 +139,6 @@ async function search(
   return res.data;
 }
 
-/** Each hit as `item`, or `item table row` for a row. */
 function keys(hits: SearchResult[]): string[] {
   return hits.map((hit) =>
     hit.row
@@ -215,10 +214,8 @@ describe("searching rows", () => {
       { ref: target },
     ]);
     expect(await rowKeys(`${a} ${b}`)).toEqual([`${item} messages ${across}`]);
-    // A row needs every word: one alone in its columns is no match.
     expect(await rowKeys(`${a} nothingelse${b}`)).toEqual([]);
 
-    // The id written to an item column is withheld, so no retype makes it searchable.
     const retyped = await client.replaceType(
       type,
       {
@@ -264,7 +261,6 @@ describe("searching rows", () => {
     expect(scores[0]).toBe(1);
     expect([...scores].sort((x, y) => y - x)).toEqual(scores);
     expect(scores[1]).toBeGreaterThan(scores[2]!);
-    // Ascending turns the one ranking round.
     const worst = keys((await search(w, { direction: "asc" })).data);
     expect(new Set(worst.slice(0, 2))).toEqual(new Set(order.slice(2)));
   });
@@ -311,7 +307,6 @@ describe("searching rows", () => {
       );
     const ownerBefore = visible(await scored(client));
 
-    // Only what the narrow key may not read changes: words, lengths and counts.
     await write(hidden, "messages", [
       { op: "patch", id: secret!, values: { text: `${filler(40)} ${v}` } },
     ]);
@@ -456,7 +451,6 @@ describe("searching rows", () => {
     );
     expect(of(tied!)?.row?.column).toBe("subject");
     expect(of(tied!)?.snippet_html).toBe(`<mark>${w}</mark> first`);
-    // A phrase of three words outweighs two separate matches.
     const [a, b, c, d] = [word(), word(), word(), word()];
     const [phrased] = await put(item, "messages", [
       { subject: `${a}-${b}-${c}`, text: `${d} then ${d}` },
@@ -489,7 +483,6 @@ describe("searching rows", () => {
     ]);
     expect(await rowKeys(first)).toEqual([]);
     expect(await rowKeys(second)).toEqual([hit]);
-    // A patch of other columns leaves the text found.
     await write(item, "messages", [
       { op: "patch", id: row!, values: { author: "Bea" } },
     ]);
@@ -550,7 +543,6 @@ describe("searching rows", () => {
     expect(await found()).toEqual([hits[1]]);
     await change(chatTables());
     expect(await found()).toEqual(hits);
-    // Retyped to another text kind, the column stays searchable with its values.
     await change(
       chatTables({ ...MESSAGES, text: { type: "email", searchable: true } }),
     );
@@ -661,7 +653,6 @@ describe("searching rows", () => {
 
         await change(false);
         expect(await count(w)).toBe(0);
-        // The table is rebuilding, so its still searchable column answers nothing yet.
         expect(await count(`kept${w}`)).toBe(0);
         const run = await runJob(server, "table-row-cleanup");
         expect(run.outcome, String(run.error)).toBe("succeeded");

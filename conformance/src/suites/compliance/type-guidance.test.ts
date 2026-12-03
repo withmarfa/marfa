@@ -30,7 +30,6 @@ function unique(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-/** A string of exactly `count` Unicode code points, made of `unit` repeated. */
 function points(count: number, unit: string): string {
   return Array.from(
     { length: count },
@@ -38,7 +37,6 @@ function points(count: number, unit: string): string {
   ).join("");
 }
 
-/** What counts as a character: ASCII, an emoji and a letter with a combining mark. */
 const UNITS = ["a", "😀", "é"];
 
 const FIELDS = { title: { type: "string" } };
@@ -60,7 +58,6 @@ async function refused(
   await expectMatchesSchema("POST", "/types", 400, res.error);
 }
 
-/** Register through `as`, leaving removal to the shared cleanup. */
 async function register(
   as: MarfaClient,
   body: Definition,
@@ -394,7 +391,6 @@ describe("a type's description and guidance", () => {
       fields: FIELDS,
     });
     expect(user.status, JSON.stringify(user.error)).toBe(201);
-    // The same app type with no guidance registers, so the refusal is the guidance.
     const plain = await register(client, {
       id: `app.guide${name}.note`,
       fields: FIELDS,
@@ -425,7 +421,6 @@ describe("a type's description and guidance", () => {
     });
     expect(emptied.status, JSON.stringify(emptied.error)).toBe(200);
     expect((await client.getType(guided)).data).not.toHaveProperty("guidance");
-    // A key without schema.write registers an empty string: it adds nothing.
     const own = await keyFor("empty", []);
     const quiet = await register(own, {
       id: `user.guide-empty-key-${unique()}`,
@@ -472,7 +467,6 @@ describe("a type's description and guidance", () => {
     expect((await client.getType(guided)).data.guidance).toBe("Use it.");
   });
 
-  /** A plain type and a guided one, for the replacements below. */
   async function replaceCases(): Promise<[string, string, Definition][]> {
     const plain = `user.guide-add-${unique()}`;
     const guided = `user.guide-change-${unique()}`;

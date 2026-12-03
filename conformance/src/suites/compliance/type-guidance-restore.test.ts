@@ -16,11 +16,7 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * Guidance and descriptions go through an export and a restore. A type stored
- * over a limit can be held only by an archive that says so, so the fixture
- * edits the types' lines before it restores them.
- */
+// A type stored over a limit can be held only by an archive that says so, so the fixture edits the types' lines before it restores them.
 const KEPT = "user.guided-kept";
 const LONG = "user.stored-long";
 const APP = "app.guided.note";
@@ -49,7 +45,6 @@ type Line = {
   };
 };
 
-/** The archive with `edit` applied to each type line it names. */
 function edited(
   archive: Uint8Array,
   ids: string[],
@@ -136,7 +131,6 @@ describe("a type's guidance and descriptions in an archive", () => {
       if (line.type?.id === APP) line.type.guidance = "Use it.";
     });
     expect((await restoring.restoreArchive(bad)).status).toBe(400);
-    // Not the app type, and not the type beside it.
     expect((await worker.getType(APP)).status).toBe(404);
     expect((await worker.getType(BESIDE)).status).toBe(404);
     expect((await worker.getType(KEPT)).status).toBe(404);
@@ -241,7 +235,6 @@ describe("a type's guidance and descriptions in an archive", () => {
       );
       expect(listed?.description).toBe("d".repeat(300));
 
-      // A replacement that keeps any of the text is refused, naming each.
       const { provenance: _provenance, ...whole } = held;
       const kept = await own.replaceType(LONG, whole);
       expect(kept.status).toBe(400);
@@ -257,7 +250,6 @@ describe("a type's guidance and descriptions in an archive", () => {
       }
       expect((await own.getType(LONG)).data).toEqual(held);
 
-      // One that brings it within is taken.
       const fits = await own.replaceType(LONG, {
         ...whole,
         description: "Short.",
@@ -280,7 +272,6 @@ describe("a type's guidance and descriptions in an archive", () => {
   });
 });
 
-/** An app's access token holding `scope`, whose owner signed in just now. */
 async function appToken(scope: string): Promise<MarfaClient> {
   const issuer = await issuerOrigin(keyed);
   const app = await registerApp(keyed, scope);
@@ -345,7 +336,6 @@ describe("an app restoring an archive that carries guidance", () => {
   });
 
   it("places no blob bytes of an archive that carries guidance for an app without schema.write, though the owner places them", async () => {
-    /** An archive of one file item, its blob and a type that carries guidance. */
     const carrying = (name: string) => {
       const bytes = new Uint8Array(randomBytes(64));
       const hash = blobHash(bytes);
@@ -392,7 +382,6 @@ describe("an app restoring an archive that carries guidance", () => {
     const answer = await lacking.restoreArchive(refused.archive);
     expect(answer.status, JSON.stringify(answer.error)).toBe(403);
     expect((await reader.downloadBlob(refused.hash)).status).toBe(404);
-    // Not placed and left unrecorded: no store holds the bytes.
     expect(await diskHolds(keyed.controlSocket, refused.hash)).toBe(false);
   });
 

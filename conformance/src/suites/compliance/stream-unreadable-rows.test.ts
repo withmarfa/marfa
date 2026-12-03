@@ -44,9 +44,6 @@ describe("a stream that reaches a row the server cannot read", () => {
     async ({ signal }) => {
       const fresh = server!;
       const before = await note("readable-before");
-      // The three ways a row is unreadable: an item's payload that is not
-      // JSON, an item's payload that is JSON and names no type, and an edge's
-      // payload that is not JSON.
       const notJson = await note("payload-not-json");
       const noType = await note("item-without-type");
       const from = await note("edge-source");
@@ -131,8 +128,6 @@ describe("a stream that reaches a row the server cannot read", () => {
       for (const { name, fault, row } of damaged) {
         const id = BigInt(intact[row - 1]!.id!);
 
-        // From the start: the readable rows before the damage are sent, and
-        // the stream then ends in place of the damaged row.
         await fresh.setFault(`${fault}=${String(row)}`);
         let ended: SseEvent[];
         try {
@@ -151,8 +146,6 @@ describe("a stream that reaches a row the server cannot read", () => {
         ).toBe(true);
         expectTooOld(ended, "0");
 
-        // From just before it: nothing is sent, and the stream names the
-        // cursor the client sent.
         const cursor = String(id - 1n);
         await fresh.setFault(`${fault}=1`);
         let reached: SseEvent[];

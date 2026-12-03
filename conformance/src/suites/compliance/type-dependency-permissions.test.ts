@@ -268,7 +268,6 @@ it(
         expect(
           (await send(server.workingKey, "DELETE", `/types/${target}`)).status,
         ).toBe(200);
-        // The same registration succeeds when the caller can write its target.
         expect(
           (
             await send(server.workingKey, "POST", "/types", {

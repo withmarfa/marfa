@@ -10,18 +10,7 @@ import {
 import { PUBLIC_ONLY } from "../../utils/own-blob-server.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * A webhook reaches only public addresses unless the operator allows private
- * ones. The run's own server allows them, because every other webhook
- * fixture delivers to a receiver on loopback, so this file boots a server
- * with the setting at its default.
- *
- * A name is checked twice: when the subscription is registered, so the
- * person is told then, and at every attempt, since a name can come to
- * resolve elsewhere. The second can only be reached here by registering
- * the subscription under a server that allows private addresses and then
- * starting the same data again under one that does not.
- */
+// The run's own server allows private addresses, because every other webhook fixture delivers to a receiver on loopback, so this file boots a server with the setting at its default. A name is checked at registration and again at every attempt; the second is reachable only by registering under a server that allows private addresses and then starting the same data again under one that does not.
 const SETTING = "allow_private_addresses";
 const SEED = "MARFA_ALLOW_PRIVATE_ADDRESSES";
 let server: FreshServer | undefined;
@@ -233,7 +222,6 @@ describe("webhook addresses", () => {
   });
 
   it("refuses to point a subscription at an address that is not public, leaving the stored url", async () => {
-    // A name that does not resolve is accepted and never reached.
     const stored = "http://receiver.invalid/hook/stored";
     const created = await working.createWebhook({
       url: stored,

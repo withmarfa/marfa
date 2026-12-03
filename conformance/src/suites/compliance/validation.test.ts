@@ -45,8 +45,6 @@ describe("validation edge cases", () => {
   });
 
   it("rejects core.entity with no properties with invalid_properties naming name", async () => {
-    // A missing type-declared property is a properties-versus-schema failure,
-    // the same code every other schema failure answers with.
     const r = await client.createItem({
       type: "core.entity",
       source: ctx.source,
@@ -90,8 +88,6 @@ describe("validation edge cases", () => {
         [refused.status, refused.error?.error.code],
         `${label} was not refused`,
       ).toEqual([400, "invalid_id"]);
-      // Nothing was written: the natural key it named is still free, so a
-      // create naming it lands as a new item rather than an upsert.
       const free = await client.createItem(
         createNote({ source: ctx.source, source_id: sourceId }),
       );
@@ -109,8 +105,6 @@ describe("validation edge cases", () => {
   });
 
   it("rejects deep multi-segment type identifiers as unknown", async () => {
-    // Well-formed at any depth under a non-reserved root, so the refusal is
-    // the registration gate rather than the grammar.
     const r = await client.createItem({
       type: "com.example.app.category.subcategory.item",
       source: ctx.source,
@@ -120,7 +114,6 @@ describe("validation edge cases", () => {
   });
 
   it("stores a body at the field's length cap intact", async () => {
-    // `core.note` names `body` as its body and declares no `max_length`.
     const note = createNote({
       source: ctx.source,
       properties: {
@@ -340,7 +333,6 @@ describe("validation edge cases", () => {
   it("refuses an empty type, source, tags or filter rather than reading everything", async () => {
     const window = "from=2031-01-01T00:00:00Z&to=2031-01-02T00:00:00Z";
     const filter = encodeURIComponent('properties.body eq "x"');
-    // Every door that declares a narrowing key, with a value each takes.
     const doors: { path: string; key: string; value: string }[] = [
       { path: "/items", key: "type", value: "core.note" },
       { path: "/items", key: "source", value: ctx.source },
@@ -376,7 +368,6 @@ describe("validation edge cases", () => {
       };
     };
 
-    // What narrows nothing: no value, blanks, and a list of blank entries.
     const nothing: Record<string, string[]> = {
       type: ["", "%20", ",", ",%20,"],
       source: ["", "%20"],
@@ -439,7 +430,6 @@ describe("validation edge cases", () => {
       );
     }
 
-    // What narrows nothing: no value, blanks, and a list with no real entry.
     const nothing: Record<string, unknown[]> = {
       type: ["", " "],
       source: ["", " "],
@@ -513,7 +503,6 @@ describe("validation edge cases", () => {
     expect(alone.code).toBe("validation_error");
     expect(alone.details?.empty_parameters).toEqual(["filter.type"]);
 
-    // An undeclared key of the request, or of the filter, is named first.
     const body = refusal(await action({ filter: { type: "" }, dryrun: true }));
     expect(body.status).toBe(400);
     expect(body.code).toBe("validation_error");
@@ -526,7 +515,6 @@ describe("validation edge cases", () => {
     expect(filter.details?.unknown_body_fields).toEqual(["filter.bogus"]);
     expect(filter.details).not.toHaveProperty("empty_parameters");
 
-    // The empty value is refused ahead of the handler's own checks of the action.
     const lacking = refusal(
       await client.bulkAction({
         action: "update_tags",
@@ -571,14 +559,13 @@ describe("type identifier validation", () => {
   });
 
   it("accepts type identifier with exactly 2 segments", async () => {
-    // Asserts the grammar accepts a well-formed 2-segment identifier.
     const r = await client.createItem(createNote({ source: ctx.source }));
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
   });
 
   it("rejects type identifier exceeding 128 characters", async () => {
-    const segment = "a".repeat(64); // 64 * 2 + 1 dot = 129 chars
+    const segment = "a".repeat(64);
     const longType = `${segment}.${segment}`;
     expect(longType.length).toBeGreaterThan(128);
 
@@ -594,11 +581,6 @@ describe("type identifier validation", () => {
   });
 
   it("accepts type identifier at exactly 128 characters (grammar boundary)", async () => {
-    // The grammar permits identifiers up to 128 chars. This well-formed but
-    // unregistered 128-char identifier clears the grammar gate, so the create
-    // fails at the registration gate with `unknown_type` rather than the
-    // generic `validation_error` a 129-char identifier gets. The
-    // `unknown_type` code is the positive signal that the grammar accepted it.
     const typeId = `${"a".repeat(63)}.${"b".repeat(64)}`;
     expect(typeId.length).toBe(128);
 
@@ -611,10 +593,6 @@ describe("type identifier validation", () => {
   });
 
   it("accepts hyphens in type identifier segments (grammar boundary)", async () => {
-    // Hyphens are valid within a segment. `core.my-notes` clears the grammar
-    // gate (no `validation_error`); being unregistered, it stops at the
-    // registration gate with `unknown_type` — confirming the hyphen was
-    // grammatically accepted.
     const r = await client.createItem({
       type: "core.my-notes",
       source: ctx.source,
@@ -624,12 +602,7 @@ describe("type identifier validation", () => {
   });
 
   it("orders properties by the type's fields, then by the order they were sent", async () => {
-    // Every client that renders an item as a document reads the key order,
-    // because a file's frontmatter has one and JSON's insertion order is
-    // where it comes from. `core.note` declares body, title, language and
-    // notes in that order; this write sends three of them backwards and an
-    // undeclared one in the middle, so a server that echoed the request
-    // would fail here and one that sorted alphabetically would too.
+    // Clients that render an item as a document read the key order, so a server that echoed the request or sorted alphabetically would fail here.
     const r = await client.createItem({
       type: "core.note",
       source: ctx.source,
@@ -652,8 +625,6 @@ describe("type identifier validation", () => {
     expect(read.ok).toBe(true);
     expect(Object.keys(read.data.item.properties)).toEqual(declaredThenSent);
 
-    // And stable across a patch: a merge that appended the merged keys
-    // would move `title` to the end and reorder the person's document.
     const patched = await client.updateItem(r.data.item.id, {
       properties: { title: "still declared second" },
       version: r.data.item.version,
@@ -663,9 +634,6 @@ describe("type identifier validation", () => {
   });
 
   it("puts no property ahead of the type's own that a read of the type does not list", async () => {
-    // `links` and `attachments` are validated on every type, and `GET
-    // /types/core.note` lists neither, so neither is a field the type
-    // declares: each takes its place among the rest, in the order sent.
     const listed = await client.getType("core.note");
     expect(listed.ok).toBe(true);
     const declared = Object.keys(listed.data.fields);
@@ -709,8 +677,6 @@ describe("type identifier validation", () => {
       "courier",
       "anchor",
     ]);
-    // Sent on the version before that write, it is merged: the properties
-    // the item holds keep their places, and the one it adds goes after them.
     const behind = await client.updateItem(r.data.item.id, {
       properties: { zz: "added here", courier: "changed here", body: "kept" },
       properties_mode: "replace",
@@ -824,8 +790,6 @@ describe("type identifier validation", () => {
     trackItem(ctx, r.data.item.id);
     expect(Object.keys(r.data.item.properties)).toEqual(["body", "courier"]);
 
-    // A merge moves no key the item holds, so a declared field it adds goes
-    // after them, as an undeclared one does, in the order it was sent.
     const merged = await client.updateItem(r.data.item.id, {
       properties: { anchor: "added first", title: "declared, added second" },
       version: r.data.item.version,
@@ -838,7 +802,6 @@ describe("type identifier validation", () => {
       "title",
     ]);
 
-    // A whole edit is the item's properties as sent, in the order sent.
     const replaced = await client.updateItem(r.data.item.id, {
       properties: { anchor: "first", title: "second", body: "third" },
       properties_mode: "replace",

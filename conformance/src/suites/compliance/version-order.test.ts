@@ -72,7 +72,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** A note at version 1 whose title and body are its own. */
 async function note(
   properties: Record<string, unknown> = { title: "first", body: "first body" },
 ): Promise<string> {
@@ -86,11 +85,6 @@ async function note(
   return created.data.item.id;
 }
 
-/**
- * A note at version 2 holding one snapshot. Version 1 held the title
- * "first" and the body "first body"; the item's body has since moved on, so
- * a write naming version 1 that sets the body collides.
- */
 async function movedOn(): Promise<string> {
   const id = await note();
   const moved = await client.updateItem(id, {
@@ -101,11 +95,6 @@ async function movedOn(): Promise<string> {
   return id;
 }
 
-/**
- * `movedOn` with a natural key, so a create naming that key lands on it. The
- * item is at version 2; version 1 held "first body" and the item now holds
- * "second body".
- */
 async function keyedMovedOn(): Promise<{ id: string; sourceId: string }> {
   const sourceId = `keyed-${uuidv7()}`;
   const created = await client.createItem({
@@ -346,8 +335,6 @@ describe("the policies a type lists and the policies it answers", () => {
     const find = (id: string) =>
       (listed.data.data as unknown as Declared[]).find((t) => t.id === id);
 
-    // As declared: the child names only what it names, and a type that
-    // names nothing carries no policy.
     expect(find(parent)?.version_policy).toEqual({
       recent_days: 7,
       max_versions: 100,
@@ -361,7 +348,6 @@ describe("the policies a type lists and the policies it answers", () => {
     expect(find(bare)).not.toHaveProperty("version_policy");
     expect(find(bare)).not.toHaveProperty("merge_policy");
 
-    // Resolved: the chain walked, the child's fields over the parent's.
     const read = async (id: string) =>
       (await client.getType(id)).data as unknown as Declared;
     expect((await read(child)).version_policy).toEqual({
@@ -527,8 +513,6 @@ describe("the order PATCH /items/{id} asks its refusals in", () => {
       409,
       "version_conflict",
     );
-    // Naming a version no snapshot covers, the same write is refused for
-    // that, whatever the collision would have been.
     for (const version of [0, 3]) {
       expectRefusal(
         await patch(id, { ...colliding, version }),
@@ -558,7 +542,6 @@ describe("the order PATCH /items/{id} asks its refusals in", () => {
 
   it("asks for a collision before it judges the properties, without conflict=auto", async () => {
     const id = await movedOn();
-    // Collides on the body, which is also the wrong shape.
     const both = { properties: { body: 5 }, version: 1 };
     expectRefusal(await patch(id, both), 409, "version_conflict");
     // The witness: with nothing colliding, the same shape is judged.
@@ -598,7 +581,6 @@ describe("the order PATCH /items/{id} asks its refusals in", () => {
       });
       expect(registered.status, JSON.stringify(registered.error)).toBe(201);
     }
-    // Two items of one shape: version 2 now, and version 1 held "first body".
     const twin = async (type: string): Promise<string> => {
       const created = await client.createItem({
         type,
@@ -637,7 +619,6 @@ describe("the order PATCH /items/{id} asks its refusals in", () => {
       expect(refused.error?.error.details?.type, label).toBe(gone);
     }
 
-    // At the current version the item of a registered type takes the write.
     const current = { properties: { body: "third body" }, version: 2 };
     expect((await patch(liveId, current)).status).toBe(200);
     expectRefusal(await patch(goneId, current), 400, "unknown_type", "current");
@@ -742,7 +723,6 @@ describe("the order GET /items/{id}/versions asks its refusals in", () => {
       400,
       "invalid_id",
     );
-    // A well-formed id no item holds is the lookup's answer.
     expectRefusal(await client.getVersions(UNKNOWN_ID), 404, "item_not_found");
   });
 });

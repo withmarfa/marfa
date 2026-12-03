@@ -118,7 +118,6 @@ function nextAddress(): string {
   return `198.51.100.${String(addresses)}`;
 }
 
-/** A new browser session, by password, at the sign-in address `at`. */
 async function signIn(at = origin): Promise<string> {
   const response = await postSignInForm(server.apiUrl, at, TEST_OWNER, {
     [CLIENT_HEADER]: nextAddress(),
@@ -151,7 +150,6 @@ async function exchange(app: App, code: string, verifier: string) {
   };
 }
 
-/** Tokens for `app` from the browser `cookie`, through consent if none covers the scope. */
 async function connect(
   app: App,
   cookie: string,
@@ -204,7 +202,6 @@ async function switchState(): Promise<unknown> {
   return read.body[SWITCH];
 }
 
-/** A note the working key writes, which the archive and the backup taken after it hold. */
 async function note(): Promise<string> {
   const written = await call(server.workingKey, "POST", "/items", {
     type: "core.note",
@@ -290,7 +287,6 @@ function deviceDecision(
   });
 }
 
-/** The owner confirms the code and approves, from the browser `cookie`, everything the device page offers. */
 async function approveDevice(userCode: string, cookie: string): Promise<void> {
   await checkDeviceCode(server.apiUrl, origin, cookie, userCode);
   const page = await fetch(
@@ -315,7 +311,6 @@ function devicePoll(clientId: string, code: string) {
   });
 }
 
-/** Where the check step sends a browser it asks to sign in again. */
 function expectSignInAgain(answer: Response, userCode: string): void {
   expect(answer.status).toBe(302);
   const to = new URL(answer.headers.get("location")!, server.apiUrl);
@@ -326,7 +321,6 @@ function expectSignInAgain(answer: Response, userCode: string): void {
   );
 }
 
-/** A listener on loopback that answers each request with `listener`. */
 async function stand(
   listener: RequestListener,
 ): Promise<{ origin: string; server: Server }> {
@@ -343,7 +337,6 @@ async function fold(standing: Server): Promise<void> {
   await new Promise<void>((resolve) => standing.close(() => resolve()));
 }
 
-/** Addresses that do not answer as this instance, by why. */
 async function strangers(): Promise<{
   other: string;
   redirect: string;
@@ -375,14 +368,12 @@ async function strangers(): Promise<{
   };
 }
 
-/** The instance's own address under its other loopback name. */
 function otherName(at: string): string {
   const url = new URL(at);
   url.hostname = url.hostname === "localhost" ? "127.0.0.1" : "localhost";
   return url.origin;
 }
 
-/** Each act, as a request that reaches it and changes nothing a later act depends on. */
 function acts(): readonly {
   name: string;
   send(credential: string): Promise<Answer>;
@@ -444,8 +435,6 @@ describe("an app's token", () => {
     expect((await call(server.managementKey, "GET", "/config")).body).toEqual(
       before.body,
     );
-    // A token whose owner signed in just now holds no more than this one, and
-    // its sign-in is what the acts ask for.
     const fresh = await connect(app, await signIn());
     const turned = await call(fresh.access, "PATCH", "/config", {
       [SWITCH]: true,
@@ -624,7 +613,6 @@ describe("max_age at the authorization endpoint", () => {
         headers: { cookie: fresh },
       }),
     );
-    // Consent stands, so the new sign-in is the only step.
     expect(landed?.href.startsWith(CALLBACK), String(landed)).toBe(true);
     const code = landed!.searchParams.get("code");
     expect(code).toBeTruthy();
@@ -770,8 +758,6 @@ describe("max_age at the device authorization endpoint", () => {
 
   it("sends a browser that signed in longer ago than max_age to sign in again before it approves the code, and the token the code then issues passes the step-up check", async () => {
     const clientId = await deviceClient();
-    // A grant that holds the scope already, so an older browser may approve
-    // the next codes.
     const first = await deviceCode(clientId);
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     await approveDevice(first.body.user_code, await signIn());
@@ -799,8 +785,6 @@ describe("max_age at the device authorization endpoint", () => {
       await postDeviceCheck(server.apiUrl, origin, stale, userCode),
       userCode,
     );
-    // The session could not confirm the code, so its decision is sent to the
-    // check step.
     const decided = await deviceDecision(
       userCode,
       stale,
@@ -977,7 +961,6 @@ describe("the check that the new sign-in address answers as this instance", () =
         before.body,
       );
       expect(await issuerOrigin(server)).toBe(origin);
-      // Nothing ended: the token that asked still reads.
       expect((await call(access, "GET", "/config")).status).toBe(200);
     } finally {
       await away.fold();
@@ -1014,7 +997,6 @@ describe("the check that the new sign-in address answers as this instance", () =
           checked.body,
         );
       }
-      // A move is refused for the same reason the check names.
       const app = await registerApp(server, SCOPE);
       const { access } = await connect(app, await signIn());
       const moved = await call(access, "PATCH", "/config", {
@@ -1206,8 +1188,6 @@ describe("moving the sign-in address", () => {
     );
     expect(link.body.url).toBe(checked.body.next_steps[1].url);
 
-    // The app reconnects at the new issuer, and its grant still stands, so
-    // the new sign-in is the only step.
     expect(await issuerOrigin(server)).toBe(to);
     const proof = pkce();
     const landed = await sentTo(

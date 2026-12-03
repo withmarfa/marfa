@@ -15,15 +15,7 @@ import {
   type Received,
 } from "../../utils/webhook-receiver.js";
 
-/**
- * How long a delivery waits between attempts, and what a restart does to the
- * wait.
- *
- * A server of its own, because the waits run to hours and a fixture reaches
- * them only by moving the server's clock past each one, which the server
- * notices at once. The receiver is the harness's: it fails each attempt as
- * the case tells it to, and names a `Retry-After` when the case asks.
- */
+// A server of its own, because the waits run to hours and a fixture reaches them only by moving the server's clock past each one, which the server notices at once.
 const SECOND = 1000;
 /** The wait before the next attempt after the first, second, ... failure. */
 const SCHEDULE = [1, 5, 25, 125, 625, 3125, 15625].map((s) => s * SECOND);
@@ -35,7 +27,6 @@ interface Answer {
   status: number;
   retryAfter?: string;
 }
-/** What the receiver answers the nth attempt on a path with. */
 type Plan = (attempt: number) => Answer;
 const plans = new Map<string, Plan>();
 
@@ -80,8 +71,6 @@ function owner(): MarfaClient {
   });
 }
 
-/** Subscribes to `item.created` at a path of the receiver and writes one
- *  note, which is the delivery the case follows. */
 async function begin(label: string, plan: Plan): Promise<string> {
   plans.set(label, plan);
   const created = await owner().createWebhook({
@@ -112,8 +101,6 @@ async function deliveries(webhookId: string): Promise<WebhookDelivery[]> {
 const arrivals = (label: string): Received[] =>
   receiver.received.filter((r) => r.path === `/hook/${label}`);
 
-/** Waits until the receiver has taken `n` attempts and the server has
- *  recorded the nth, which is when its wait has been chosen. */
 async function attemptRecorded(
   label: string,
   webhookId: string,
@@ -164,7 +151,6 @@ async function waitOut(
   expect(timestamp).toBe(Math.floor(clock.now() / SECOND));
 }
 
-/** A Retry-After date `ms` ahead of the server's clock. */
 const dateAhead = (ms: number): string =>
   new Date(clock.now() + ms).toUTCString();
 
@@ -287,7 +273,6 @@ describe("webhook retry waits", () => {
 
         await clock.advance(120 * SECOND);
         await attemptRecorded(label, id, 2, "succeeded");
-        // The server finds nothing more to send.
         await settle();
         expect(arrivals(label), "a restart sent an attempt twice").toHaveLength(
           2,
@@ -320,7 +305,6 @@ describe("webhook retry waits", () => {
       };
       const a = await subscribe("queued-a", ["item.created"]);
       const b = await subscribe("queued-b", ["item.created"]);
-      // Entitled to none of what is written.
       const c = await subscribe("queued-c", ["item.trashed"]);
       try {
         // Stop with delivery creation and position advancement still uncommitted.

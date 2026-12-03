@@ -9,13 +9,6 @@ import {
 } from "../../utils/setup.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/**
- * A thumbnail is a field type of its own: a small image a writer supplies,
- * carried inside its item on every door that answers the item, and never
- * searched. A device holds it with the item rather than fetching it, which
- * is what lets a phone hold a library's thumbnails and not its bytes.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -103,7 +96,6 @@ describe("a thumbnail field", () => {
       ).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
     }
-    // Counting the one a subtype inherits.
     const inheriting = await client.registerType({
       id: `user.snapshot-child-${ctx.runId}`,
       parent: typeId,
@@ -245,8 +237,6 @@ describe("a thumbnail field", () => {
       "fields.cover.type",
       "inheritance_violation",
     ]);
-    // The same name and the same shape is the child redeclaring what its
-    // parent now declares, not a second thumbnail beside it.
     const same = await client.replaceType(parent, {
       id: parent,
       version: 2,
@@ -292,9 +282,6 @@ describe("a thumbnail field", () => {
       "an edge type declared a thumbnail property, which nothing reads",
     ).toBe(400);
     expect(edge.error?.error.code).toBe("validation_error");
-    // The format that stands for a thumbnail on a type's field is refused
-    // on an edge's property too, rather than dropped and the edge type
-    // registered as though it had carried none.
     const formatEdge = await client.registerEdgeType({
       label: "Test edge type",
       id: `mock.depicts-format.${ctx.runId}`,
@@ -395,7 +382,6 @@ describe("a thumbnail field", () => {
         uri(Buffer.from("GIF89a and more"), "image/png"),
       ],
       ["a link rather than the bytes", "https://example.com/thumb.png"],
-      // Bits the bytes do not use, which a strict decoder refuses.
       ["not canonical base64", "data:image/png;base64,iVBORw0KGgp="],
       [
         "an uppercase media type",
@@ -537,8 +523,6 @@ describe("a thumbnail field", () => {
     const words = await create({ title: "Words", body: "before" });
     expect(words.ok, JSON.stringify(words.error)).toBe(true);
 
-    // Both items are updated: one's thumbnail and one's body take the same
-    // image, so what the index holds afterwards is what the update wrote.
     const { token, image } = spelling("upd");
     const updated = await client.updateItem(made.data.item.id, {
       properties: { thumbnail: image },
@@ -566,11 +550,6 @@ describe("a thumbnail field", () => {
   });
 });
 
-/**
- * Two shipped types carry a thumbnail, so an app can show a grid of images
- * and works from what a device already holds. The writer supplies the image;
- * the server makes none.
- */
 describe("the thumbnail of a shipped type", () => {
   let blobRef = "";
   beforeAll(async () => {
@@ -581,7 +560,6 @@ describe("the thumbnail of a shipped type", () => {
   const shipped = [
     { type: "core.file.image" },
     { type: "core.media" },
-    // A subtype inherits the field from its parent.
     { type: "core.media.film" },
   ] as const;
   const propertiesOf = (type: string): Record<string, unknown> =>

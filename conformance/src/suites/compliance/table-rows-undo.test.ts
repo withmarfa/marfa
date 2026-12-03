@@ -113,16 +113,11 @@ async function keyClient(types: Record<string, string>): Promise<MarfaClient> {
   return new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
 }
 
-/** Four row ids in ascending order. */
 function ids(): [string, string, string, string] {
   const made = [uuidv7(), uuidv7(), uuidv7(), uuidv7()].sort();
   return [made[0]!, made[1]!, made[2]!, made[3]!];
 }
 
-/**
- * A batch that replaces r1, patches r2, deletes r3 and creates r4, over a
- * first batch that made r1 to r3.
- */
 async function mixedBatch(item: string) {
   const [r1, r2, r3, r4] = ids();
   await write(item, [
@@ -380,7 +375,6 @@ describe("undoing a batch", () => {
 });
 
 describe("undoing a batch of a table that names an order", () => {
-  /** Row ids in the order `tables/rows-sort` states: rows without the column last, a tie by id. */
   function sortedBy(
     held: Record<string, unknown>,
     column: string,
@@ -609,7 +603,6 @@ describe("an undo it cannot make", () => {
       { op: "put", id: r2, values: { amount: 2, about: shown } },
     ]);
 
-    // Put back: the narrow key deletes a row it may delete, and may not bring it back.
     const deleted = await write(
       item,
       [{ op: "delete", id: r1 }],
@@ -629,7 +622,6 @@ describe("an undo it cannot make", () => {
       about: hidden,
     });
 
-    // Replace: undoing the owner's change would remove a value the key may not read.
     const owners = await write(item, [
       { op: "patch", id: r2, values: { about: hidden } },
     ]);
@@ -644,7 +636,6 @@ describe("an undo it cannot make", () => {
       about: hidden,
     });
 
-    // A row holding a withheld value refuses an undo that leaves the column alone.
     const amounts = await write(item, [
       { op: "patch", id: r1, values: { amount: 5 } },
     ]);
@@ -674,7 +665,6 @@ describe("an undo it cannot make", () => {
       about: shown,
     });
 
-    // A created row holding a withheld value is removed.
     const created = await write(item, [
       { op: "put", id: r3, values: { amount: 3, about: hidden } },
     ]);
@@ -707,7 +697,6 @@ describe("an undo it cannot make", () => {
     const [r1] = ids();
     const answers: unknown[] = [];
     const owners: number[] = [];
-    // The row goes shown, then hidden, then back to shown or on to another hidden item.
     for (const now of [shown, since]) {
       const item = await itemOf(type);
       await write(item, [{ op: "put", id: r1, values: { about: shown } }]);

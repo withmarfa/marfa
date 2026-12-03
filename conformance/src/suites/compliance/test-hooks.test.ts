@@ -15,18 +15,10 @@ import { operatorOf, QUIET_SCHEDULE, runJob } from "../../utils/moved-clock.js";
 import { connectMcp, type McpConnection } from "../../utils/mcp.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * The test hooks: the routes on the private control socket that move the
- * server's clock and set a fault. They are the harness's, so what is held
- * here is that they are served nowhere an instance with data could be
- * reached, and that what they promise holds.
- */
-
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 const HOUR_MS = 3_600_000;
 
-/** Every route the hooks serve, with a body where one is read. */
 const ROUTES: [string, string, unknown?][] = [
   ["GET", "/_control/test/clock"],
   ["POST", "/_control/test/clock", { advance_ms: 1 }],
@@ -104,7 +96,6 @@ describe("the test hooks", () => {
             `${method} ${path}`,
           ).toBe(404);
         }
-        // Nor does it serve them to a caller holding no key.
         const bare = await fetch(`${server.apiUrl}/_control/test/clock`);
         expect(bare.status).toBe(404);
       } finally {
@@ -527,7 +518,6 @@ describe("the test hooks", () => {
         await server.setFault("fail:commit-full=item.create");
         await server.restart({ signal: "SIGKILL" });
         expect(await server.faults()).toEqual([]);
-        // The write the failure was aimed at lands: the restart cleared it.
         expect((await note(server.apiUrl, server.workingKey)).status).toBe(201);
         await server.setFault("hold:version-thinning:item");
         await server.restart();

@@ -17,13 +17,6 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * The tombstones a purge leaves, when the purge is the `trash-purge` job's,
- * and the jobs that must leave them alone. The job purges an item that has
- * been in the bin longer than the retention, so each case moves the server's
- * clock past it.
- */
-
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 const SOURCE = "tombstone-housekeeping";
@@ -55,7 +48,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** An item holding a link and a natural key, put in the bin. */
 async function binned(): Promise<{ id: string; link: string; key: string }> {
   serial += 1;
   const link = `link-${String(serial)}`;
@@ -113,7 +105,6 @@ describe("a tombstone and housekeeping", () => {
       const [tombstone] = left.byLink;
       expect(tombstone?.key).toBe(row.link);
       const purgedAt = tombstone?.purged_at ?? "";
-      // The purge time is the server's, which the clock was moved to.
       expect(purgedAt >= before && purgedAt <= after, purgedAt).toBe(true);
       expect(tombstone?.settled_at).toBe(purgedAt);
       expect(left.byKey).toEqual([
@@ -145,7 +136,6 @@ describe("a tombstone and housekeeping", () => {
       expect(Object.keys(await jobs(server)).sort()).toEqual(names.sort());
 
       expect(await tombstones(row.link, row.key)).toEqual(recorded);
-      // The jobs ran: the operator's listing records each finishing.
       const listed = await operatorOf(server).listHousekeeping();
       for (const job of listed.data.data) {
         expect(job.last_finished_at, job.name).not.toBeNull();

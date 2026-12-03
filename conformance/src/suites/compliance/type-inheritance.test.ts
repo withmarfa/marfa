@@ -48,12 +48,6 @@ describe("type inheritance rule", () => {
     ]);
   });
 
-  // A child may sharpen an inherited field's description or tighten it to
-  // required, but may not change what the field is. The server returns 400
-  // `inheritance_violation` when a child registered with an explicit `parent`
-  // changes an ancestor field's *shape*. Dotted ids alone do not imply
-  // inheritance — `parent` must be set.
-  //
   // Both halves of the boundary are pinned below, because an assertion in one
   // direction alone cannot tell "the rule works" from "the rule never fires".
   it("rejects a child type that changes an inherited field shape (inheritance_violation)", async () => {
@@ -69,7 +63,7 @@ describe("type inheritance rule", () => {
     const cr = await client.registerType({
       id: childId,
       parent: parentId,
-      fields: { url: { type: "integer" } }, // changes the inherited shape
+      fields: { url: { type: "integer" } },
     });
     expect(cr.ok).toBe(false);
     expect(cr.status).toBe(400);
@@ -115,8 +109,6 @@ describe("type inheritance rule", () => {
     });
     expect(pr.ok).toBe(true);
 
-    // Same shape, sharpened description — the documented legal move. If this
-    // ever starts rejecting, the rule above has grown teeth it should not have.
     const cr = await client.registerType({
       id: childId,
       parent: parentId,
@@ -141,7 +133,6 @@ describe("type inheritance rule", () => {
       fields: { url: { type: "string", required: true } },
     });
     expect(tightened.status, JSON.stringify(tightened.error)).toBe(201);
-    // Tightening binds the child's items and leaves the parent's alone.
     const bare = (type: string) =>
       client.createItem({ type, properties: {}, source: ctx.source });
     const refused = await bare(`${looseParent}.child`);
@@ -215,7 +206,6 @@ describe("type inheritance rule", () => {
         (e) => e.field,
       ),
     ).toContain("fields.url.type");
-    // The refusal changed nothing.
     expect(Object.keys((await client.getType(childId)).data.fields)).toEqual([
       "url",
       "extra",
@@ -232,8 +222,6 @@ describe("type inheritance rule", () => {
   });
 
   it("refuses a parent chain deeper than ten, and a circular one", async () => {
-    // A type's ancestors above it are what the cap counts: the eleventh
-    // ancestor is refused and the tenth is not.
     const chain = (i: number) => `user.chain-${ctx.runId}-${String(i)}`;
     expect(
       (await client.registerType({ id: chain(0), fields: {} })).status,
@@ -256,7 +244,6 @@ describe("type inheritance rule", () => {
     expect(tooDeep.error?.error.message).toContain("maximum depth of 10");
     expect((await client.getType(chain(11))).status).toBe(404);
 
-    // A replacement that makes a type its own ancestor, and its own parent.
     const loop = await client.replaceType(chain(9), {
       parent: chain(10),
       fields: {},
@@ -274,8 +261,6 @@ describe("type inheritance rule", () => {
     expect((await client.getType(chain(9))).data.parent).toBe(chain(8));
     expect((await client.getType(chain(5))).data.parent).toBe(chain(4));
 
-    // The subtypes below a type count with the ancestors above it: a root
-    // with two levels beneath it takes a parent eight deep, and not nine.
     const low = (i: number) => `user.low-${ctx.runId}-${String(i)}`;
     expect((await client.registerType({ id: low(0), fields: {} })).status).toBe(
       201,
@@ -512,7 +497,6 @@ describe("type inheritance rule", () => {
         })
       ).ok,
     ).toBe(true);
-    // The case the old whole-block rule lost: a child that sets only an icon.
     const iconOnly = `${parentId}.icon-only`;
     expect(
       (
@@ -541,7 +525,6 @@ describe("type inheritance rule", () => {
       body_field: "text",
       name_from_body: false,
     });
-    // Per hint, not whole: the parent's title fills the gap the child leaves.
     expect((await client.getType(partial)).data.display_hints).toEqual({
       title_field: "heading",
       body_field: "summary",
@@ -612,8 +595,6 @@ describe("type inheritance rule", () => {
       own_roles: [],
     });
 
-    // The parent stops playing the role: the subtype that declares it keeps
-    // it, and the one that only inherited it plays none.
     const replaced = await client.replaceType(parentId, {
       fields: { title: { type: "string" } },
     });
@@ -632,7 +613,6 @@ describe("type inheritance rule", () => {
     expect(r.ok).toBe(true);
     const ids = new Set(r.data.data.map((t) => t.id));
 
-    // The subtypes that have to resolve for inheritance-aware behavior.
     const expected = [
       "core.entity.person",
       "core.entity.place",

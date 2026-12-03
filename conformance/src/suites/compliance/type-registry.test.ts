@@ -36,7 +36,6 @@ function testTypeId(label: string): string {
   return `user.evaluator-${label}-${generateId().slice(-8).toLowerCase()}`;
 }
 
-/** Queue a bulk action, poll its job until terminal, and return the result. */
 async function runBulkAction(
   input: BulkActionInput,
 ): Promise<BulkActionResponse> {
@@ -109,9 +108,6 @@ describe("type registry", () => {
   });
 
   it("rejects type registration from a key without metadata.types:write", async () => {
-    // The registration door asks for the metadata map, not a
-    // permission: a key naming any map at all takes `metadata_permissions`
-    // empty, and content reach says nothing about the registry.
     const keyResp = await client.createKey({
       label: "no-schema-type-reg",
       source: `${ctx.source}-${"no-schema-type-reg"}`,
@@ -228,16 +224,12 @@ describe("type registry", () => {
       grant: { kind: "type", name: id, level: "write" },
     });
 
-    // Once the identifier is registered it has a scope of its own, which the
-    // grant names.
     expect((await client.registerType({ id, fields })).status).toBe(201);
     trackType(ctx, id, client);
     const held = await scopedClient.registerType({ id, fields });
     expect(held.status).toBe(403);
     expect(held.error?.error.details?.required_scope).toBeUndefined();
 
-    // A root nothing is registered under has no wildcard an app can be granted,
-    // so the refusal names none.
     const unheard = await scopedClient.registerType({
       id: `unheard-${generateId().slice(-8).toLowerCase()}.recipe`,
       fields,
@@ -300,7 +292,6 @@ describe("type registry", () => {
       expect((await client.deleteType(id, true)).status).toBe(200);
     }
 
-    // The scoped key changes the type its own map reaches.
     expect(
       (
         await scopedClient.replaceType(own, {
@@ -344,12 +335,7 @@ describe("type registry", () => {
   });
 
   it("refuses both schema.write doors to a key without it, and declares the refusal", async () => {
-    // `PUT` and `DELETE /types/{id}` gate on `schema.write` and published no
-    // 403 at all, so the refusal a caller is most likely to meet was the one
-    // response the document did not describe. Two halves are asserted, and
-    // the second is the one that reddens if the declaration goes again:
-    // `expectMatchesSchema` throws when the served document declares no such
-    // status for the door.
+    // Two halves are asserted: the refusal, and that the served document declares the status, since `expectMatchesSchema` throws when it declares none for the door.
     const typeId = testTypeId("schema-write-gate");
     const registered = await client.registerType({
       id: typeId,
@@ -386,9 +372,6 @@ describe("type registry", () => {
   });
 
   it("refuses both schema.write doors a platform-shipped type, and declares that refusal too", async () => {
-    // The other code the 403 now names. A credential that holds
-    // `schema.write` reaches the immutability check, so this is the arm the
-    // permission refusal above can never reach.
     const replaced = await client.replaceType("core.note", {
       id: "core.note",
       version: 99,
@@ -468,8 +451,6 @@ describe("type registry", () => {
     const created = await client.registerType(schema);
     expect(created.ok).toBe(true);
 
-    // The registry-CRUD smoke for the additive path; what a replacement
-    // does with the version is type-versioning.test.ts's.
     const updated = await client.replaceType(typeId, {
       ...schema,
       fields: {
@@ -489,7 +470,6 @@ describe("type registry", () => {
     };
     expect((await client.registerType(schema)).status).toBe(201);
 
-    // Undeclared, so nothing judges it yet.
     const created = await client.createItem({
       type: typeId,
       properties: { name: "kept", count: "not a number" },
@@ -538,9 +518,6 @@ describe("type registry", () => {
         (e) => e.field,
       );
 
-    // A write is judged on the properties it changes and on the fields the
-    // item must hold, so the stored value of the new field stands through a
-    // write that leaves it, and the field it lacks is met at the next write.
     const unrelated = await client.updateItem(before.id, {
       properties: { name: "renamed" },
       version: before.version,
@@ -549,7 +526,6 @@ describe("type registry", () => {
     expect(unrelated.error?.error.code).toBe("invalid_properties");
     expect(fieldsOf(unrelated)).toEqual(["rank"]);
 
-    // The same write changing the stored value of the new field is refused.
     const changed = await client.updateItem(before.id, {
       properties: { name: "renamed", count: "still not a number", rank: 1 },
       version: before.version,
@@ -695,8 +671,6 @@ describe("type registry", () => {
     expect(resynced.error?.error.code).toBe("unknown_type");
     expect((await client.getItem(id)).data.item.properties.name).toBe("kept");
 
-    // Registered again, under another shape: the item is the type's again and
-    // a write to it is held to that shape.
     const again = await client.registerType({
       id: typeId,
       fields: { name: { type: "number" } },
@@ -1090,11 +1064,6 @@ describe("type registry", () => {
   });
 
   it("rejects item with an unregistered type", async () => {
-    // Every item must carry a registered type. An identifier with no schema
-    // has nothing to validate against, so the server rejects it with
-    // `unknown_type` rather than persisting an ad-hoc / typo'd type. Custom
-    // types must be registered via POST /types before items of that type can
-    // be created.
     const unregisteredType = `user.evaluator-unregistered-${generateId().slice(-8).toLowerCase()}`;
 
     const item = await client.createItem({

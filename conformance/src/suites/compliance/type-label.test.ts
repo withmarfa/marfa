@@ -31,8 +31,6 @@ describe("type label compliance", () => {
   });
 
   it("register custom type with label", async () => {
-    // Labels are a property of any custom type, so the tier is incidental
-    // to what this file is about.
     const typeId = `user.label-test-${ctx.runId}`;
     const r = await client.registerType({
       id: typeId,
@@ -56,8 +54,6 @@ describe("type label compliance", () => {
 
     const fetched = await client.getType(typeId);
     expect(fetched.ok).toBe(true);
-    // Derived from the identifier's last segment: hyphen-separated words,
-    // each capitalized.
     const derived = typeId
       .split(".")
       .pop()!
@@ -284,8 +280,6 @@ describe("type label compliance", () => {
     trackType(ctx, typeId, client);
     expect((await client.getType(typeId)).data.plural).toBe("People");
 
-    // A child names no plural, so it gets one from its own label rather
-    // than its parent's plural.
     const child = `user.plural-child-${ctx.runId}`;
     expect(
       (
@@ -399,7 +393,6 @@ describe("type label compliance", () => {
     ]) {
       expect((await client.getType(id)).data.plural, id).toBe(plural);
     }
-    // The core types `types/shipped` names.
     const shipped = [
       "bookmark",
       "collection",

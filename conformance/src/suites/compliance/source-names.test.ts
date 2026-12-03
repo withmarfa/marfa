@@ -18,12 +18,6 @@ import {
 } from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * A source's name and mark (`keys-and-oauth/source-*`), and the counts of
- * items by source (`search-and-filters/stats-group`). Every source here is
- * built from this file's own, and `afterAll` clears every name it set.
- */
-
 interface Source {
   source: string;
   name: string;
@@ -78,7 +72,6 @@ async function listSources(as: MarfaClient): Promise<Source[]> {
   return listed.data.data;
 }
 
-/** A key the owner mints under a source built from this file's own. */
 async function mintKey(
   suffix: string,
   extra: Record<string, unknown> = {},
@@ -119,7 +112,6 @@ describe("GET /items/stats?by=source", () => {
     );
     expect(counted.status, JSON.stringify(counted.error)).toBe(200);
     await expectMatchesSchema("GET", "/items/stats", 200, counted.data);
-    // The untagged note is left out, so the tag filter holds.
     expect(counted.data).toEqual({ [ctx.source]: 2, [other.source]: 1 });
 
     const narrowed = await client.rawRequest<Record<string, number>>(
@@ -214,8 +206,7 @@ describe("a source's name", () => {
   it(
     "is an app's sign-in name for the source the app writes under",
     async () => {
-      // A source an app writes under is made by a sign-in, which needs an
-      // owner and an approval: the story needs a server of its own.
+      // A server of its own: an app's source is made by a sign-in, which needs an owner and an approval.
       const server = await bootFreshServer("source-names-app");
       try {
         const app = new MarfaClient({
@@ -498,7 +489,6 @@ describe("source names in an archive", () => {
     ) as { source_count: number };
     expect(manifest.source_count).toBe(1);
 
-    // A name set since the export stays.
     await nameSource(owner, ctx.source, { name: "Newer name", mark: null });
     const kept = await owner.restoreArchive(archive.data);
     expect(kept.ok, JSON.stringify(kept.error)).toBe(true);
@@ -507,7 +497,6 @@ describe("source names in an archive", () => {
       name: "Newer name",
     });
 
-    // With none set, the archive's is added.
     await nameSource(owner, ctx.source, { name: null });
     const added = await owner.restoreArchive(archive.data);
     expect(added.ok, JSON.stringify(added.error)).toBe(true);
@@ -550,8 +539,6 @@ describe("source names in an archive", () => {
     }
     expect((await readSource(owner, target)).data.name_from).toBe("code");
 
-    // An app's source is restored under the code a restore gives an app's
-    // items, which no app holds.
     const app = `oauth:${ctx.runId}:owner`;
     const restoredApp = `restored:${app}`;
     named.add(restoredApp);

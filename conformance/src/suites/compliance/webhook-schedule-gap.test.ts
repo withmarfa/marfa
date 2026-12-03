@@ -109,16 +109,8 @@ it(
   2 * FRESH_SERVER_TIMEOUT_MS,
 );
 
-/**
- * The server keeps its place in the event log as it queues webhook
- * deliveries, and a place the log cannot account for is one it must report,
- * rather than skip what lies between.
- *
- * A server of its own: no door moves the place or removes an event, so a
- * fault makes the server read an event, or the place, as absent. A fault
- * changes nothing the server is woken by, so the fixture moves the server's
- * clock by a millisecond after it arms or clears one.
- */
+// A server of its own: no door moves the place or removes an event, so a fault makes the server read an event, or the place, as absent.
+// A fault changes nothing the server is woken by, so the fixture moves the server's clock by a millisecond after it arms or clears one.
 let server: FreshServer | undefined;
 let receiver: Receiver;
 let webhookId: string;
@@ -157,7 +149,6 @@ async function head(): Promise<bigint> {
 
 let written = 0;
 
-/** Writes `count` notes and checks each added one event to the log. */
 async function write(count: number): Promise<void> {
   const before = await head();
   for (let n = 0; n < count; n += 1) {
@@ -171,7 +162,6 @@ async function write(count: number): Promise<void> {
   expect(await head()).toBe(before + BigInt(count));
 }
 
-/** The event ids the receiver was sent, in order of arrival. */
 const sent = (): string[] =>
   receiver.received.map(
     (r) => (JSON.parse(r.body) as { event_id: string }).event_id,
@@ -185,7 +175,6 @@ async function queued(): Promise<number> {
   return listed.data.data.length;
 }
 
-/** Waits until every note written so far was delivered, each once. */
 async function caughtUp(): Promise<void> {
   await waitFor(
     `all ${String(written)} notes to be delivered`,
@@ -256,8 +245,6 @@ describe("the place the server keeps in the event log for webhooks", () => {
         queuedBefore,
       );
 
-      // Once the place is accounted for again, what was written behind the
-      // gap is queued and sent, each event once.
       await server!.clearFault(fault.split("=")[0]);
       await wake();
       await caughtUp();

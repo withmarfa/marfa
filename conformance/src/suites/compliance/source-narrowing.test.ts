@@ -8,12 +8,7 @@ import {
   trackItem,
 } from "../../utils/setup.js";
 
-/**
- * Two sources hold items that share a tag and a word, so the only thing that
- * tells them apart is the source. A request that narrows by something else as
- * well would pass for the wrong reason, so each door is asked once with the
- * source and once without it.
- */
+// Each door is asked with the source and without it: a request narrowed by something else too would pass for the wrong reason.
 let client: MarfaClient;
 let other: MarfaClient;
 let ctx: TestContext;

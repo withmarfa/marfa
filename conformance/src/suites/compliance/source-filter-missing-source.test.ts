@@ -48,7 +48,6 @@ describe("an item that carries no source", () => {
     const sourceless = uuidv7();
     const sourced = uuidv7();
     const body = `missing source ${ctx.runId}`;
-    // A restored archive line may omit `source`.
     const rows = [
       { id: sourceless, type: "core.note", properties: { body } },
       {

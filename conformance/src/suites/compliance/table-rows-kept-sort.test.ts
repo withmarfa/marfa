@@ -68,7 +68,6 @@ async function walk(
   return seen;
 }
 
-/** The order `tables/rows-sort` states: rows without a value last, a tie by id ascending. */
 function expected(values: Held, direction: "asc" | "desc"): string[] {
   const byId = [...values.keys()].sort();
   const held = byId.filter((id) => values.get(id) !== undefined);
@@ -82,7 +81,6 @@ function expected(values: Held, direction: "asc" | "desc"): string[] {
   return [...held, ...none];
 }
 
-/** Lets the held job go, then runs it until a run finds nothing to key or remove. */
 async function settle(since: string): Promise<Cleaned[]> {
   await server.clearFault(HELD);
   const runs = new Map<string, Cleaned>();
@@ -114,7 +112,6 @@ async function settle(since: string): Promise<Cleaned[]> {
 const total = (runs: Cleaned[], of: "keyed" | "keys_removed") =>
   runs.reduce((sum, run) => sum + run[of], 0);
 
-/** Rows a batch puts or patches, whose keys it writes itself. */
 const written = (operations: readonly RowOperation[]) =>
   operations.filter((operation) => operation.op !== "delete").length;
 
@@ -233,7 +230,6 @@ it("keeps large table pages in order during key fills, row writes, and column ch
       limit: 1,
     });
     expect(filling.status).toBe(500);
-    // The change keyed the rows it wrote while the pair filled.
     expect(total(await settle(sortedAt), "keyed")).toBe(
       rows - written(operations),
     );

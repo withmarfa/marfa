@@ -16,11 +16,6 @@ import {
 } from "../../utils/archive.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * Who wrote each version, through an archive: an export carries each
- * version's writer, and a second server takes the archive back with them.
- * The writers are made as `version-writers.test.ts` makes them.
- */
 let server: FreshServer;
 let target: FreshServer;
 
@@ -46,7 +41,6 @@ interface Snapshot {
   writer: Writer | null;
 }
 
-/** The private local command's request, which carries no credential. */
 function local(
   method: string,
   path: string,
@@ -55,7 +49,6 @@ function local(
   return controlRequest(server.controlSocket, path, { method, body });
 }
 
-/** A key the local command mints. */
 async function mintKey(
   label: string,
   typePermissions: Record<string, string> = { "core.note": "write" },
@@ -117,7 +110,6 @@ async function changeNote(
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 }
 
-/** Every snapshot of an item that `bearer` may read. */
 async function versionsOf(
   bearer: string,
   id: string,
@@ -187,7 +179,6 @@ describe("who wrote each version, through an archive", () => {
     expect(
       writers(await versionsOf(target.workingKey, id, target.apiUrl)),
     ).toEqual([byFirst, bySecond]);
-    // The archived current version keeps its writer once it is left behind.
     const changed = await call(
       target.workingKey,
       "PATCH",

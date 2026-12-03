@@ -8,12 +8,7 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 
-/**
- * How a type map is ranked, asked of the same items at every door that reads
- * them: the listing, search, the tag counts and a read by id. A rule that held
- * on one door and not another would show an item in one answer and hide it in
- * the next, so each case asserts all four agree as well as what they answer.
- */
+// Each case asserts that the listing, search, tag counts and a read by id agree as well as what they answer.
 
 let ctx: TestContext;
 let client: MarfaClient;
@@ -74,7 +69,6 @@ async function keyWith(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
 }
 
-/** The seeded types each door shows the key, one sorted list per door. */
 async function seen(key: MarfaClient): Promise<Record<string, Type[]>> {
   const typeOf = (id: string): Type | undefined =>
     TYPES.find((type) => ids[type] === id);

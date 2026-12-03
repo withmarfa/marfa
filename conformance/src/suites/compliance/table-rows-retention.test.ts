@@ -17,13 +17,8 @@ import {
 } from "../../utils/moved-clock.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-/**
- * How long a table's change log keeps a batch. The age of a batch is a clock
- * a fixture cannot wait out, so each case writes its batches, moves the
- * server's clock forward and runs `table-row-cleanup` itself.
- */
+// The age of a batch is a clock a fixture cannot wait out, so each case moves the server's clock forward and runs `table-row-cleanup` itself.
 
-/** The scheduler leaves the cleanup to the case, which runs it when it means to. */
 const QUIET_CLEANUP = tuning(
   ...QUIET_TUNING,
   `interval.table-row-cleanup=${NEVER_MS}`,

@@ -493,7 +493,6 @@ describe("webhook host-name lookups", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(receiver.received.map((r) => r.path)).toEqual(["/hook/standing"]);
 
-    // With the permission back, its maker reads the delivery as canceled, never sent.
     const restored = await owner().updateKey(narrowed.id, {
       permissions: ["webhooks.manage"],
     });

@@ -47,7 +47,6 @@ interface Held {
   value: unknown;
 }
 
-/** Every value of every column that holds a time, in every table. */
 const storedTimes = (server: FreshServer): Held[] =>
   withInstanceDatabase(server.sqlitePath, (db) => {
     const held: Held[] = [];

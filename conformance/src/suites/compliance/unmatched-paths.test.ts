@@ -6,12 +6,6 @@ import { authenticateOwner } from "../../client/owner-session.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * What a request no door serves is answered: a path nobody serves, or a
- * method nobody serves on a path another method does. The answer is the
- * standard envelope, except for the one request a conditional-read proof
- * makes ambiguous.
- */
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -29,7 +23,6 @@ afterAll(async () => {
 });
 
 const PROOF = "a".repeat(64);
-/** Well formed, and the id of no instance. */
 const OTHER = "019537a0-7b80-7000-8000-0000000000ff";
 
 interface Answer {
@@ -58,7 +51,6 @@ async function ask(
 
 const asKey = () => ({ Authorization: `Bearer ${apiKey}` });
 
-/** Like {@link ask}, for a path whose answer may not be JSON when it fails. */
 async function askAny(
   method: string,
   path: string,

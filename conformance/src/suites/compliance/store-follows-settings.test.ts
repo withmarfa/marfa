@@ -38,12 +38,10 @@ function folder(name: string): string {
   return path;
 }
 
-/** The locator `GET /blobs/stores` gives the files area of a backup folder. */
 function filesOf(path: string): string {
   return join(path, "files", instance);
 }
 
-/** The locators of the stores beside the disk, and of those attached. */
 async function stores(): Promise<{ attached: string[]; recorded: string[] }> {
   const { operator } = clientsFor(server!);
   const listed = await operator.listBlobStores();
@@ -91,7 +89,6 @@ it("lists only the folder the last write to /config names once blob-replicate ru
   expect((await stores()).attached).toEqual([filesOf(passed)]);
 });
 
-/** Returns once the fault has fired. */
 async function firedOnce(fault: string): Promise<void> {
   for (let i = 0; i < 500; i++) {
     const armed = (await server!.faults()).find((one) => one.name === fault);
@@ -154,7 +151,6 @@ it("ends blob-replicate as failed while the settings cannot be read again after 
   await runJob(operator, "blob-replicate");
 });
 
-/** Uploads a file nothing names and has `blob-orphans` report it, as the only one reported. */
 async function reportedOrphan(): Promise<string> {
   const { operator, working } = clientsFor(server!);
   // A run purges only what an earlier run reported, so two clear what a failed try left.
@@ -178,7 +174,6 @@ it("purges nothing while the record of the folder in use cannot be written, and 
   const hash = await reportedOrphan();
 
   try {
-    // The record then names another folder while the first stays named and in use.
     await server!.setFault("fail:stores-record-lost");
     await name(folder("passed"));
     await firedOnce("fail:stores-record-lost");

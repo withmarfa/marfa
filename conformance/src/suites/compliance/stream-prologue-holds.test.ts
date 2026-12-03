@@ -72,7 +72,6 @@ async function task(label: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** A key that reads these types and nothing else, and the id to change it by. */
 async function viewer(
   label: string,
   types: string[],
@@ -101,7 +100,6 @@ const named =
   (events: SseEvent[]): boolean =>
     events.some((event) => event.event === name);
 
-/** The event id of the frame announcing `item` on a stream that reads everything. */
 async function eventIdOf(observer: StreamTap, item: string): Promise<bigint> {
   const events = await observer.until(
     (seen) => seen.some(announces(item)),
@@ -110,7 +108,6 @@ async function eventIdOf(observer: StreamTap, item: string): Promise<bigint> {
   return BigInt(events.find(announces(item))!.id!);
 }
 
-/** Opens a stream that reads everything and waits until it is live. */
 async function observe(): Promise<StreamTap> {
   const observer = await open();
   await observer.until(named("stream_live"), "the observing stream live");

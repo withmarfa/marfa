@@ -6,16 +6,9 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * An instance that is stopped ends the streams it has open with their closing
- * frame, and stops within the grace a container runtime gives it: the instance
- * chapter's `instance/stop-*` rules, and `events/incomplete-cursor`.
- */
-
 let server: FreshServer;
 /** A second server, because stopping one is the test and it stays stopped. */
 let served: FreshServer;
-/** A third, for the copy stream. */
 let copied: FreshServer;
 
 beforeAll(async () => {
@@ -61,7 +54,6 @@ describe("stopping the instance with an event stream open", () => {
       expect(JSON.parse(frame ?? "{}")).toMatchObject({
         event_type: "stream_incomplete",
         reason: "server_stopping",
-        // Nothing was sent on this stream, so there is no event to name.
         cursor: null,
       });
       expect(text).not.toMatch(/id: [^\n]*\nevent: stream_incomplete/);
@@ -138,7 +130,6 @@ describe("stopping the instance with an event stream open", () => {
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const decoder = new TextDecoder();
       let text = "";
-      // The stream was live, so the stop had something to end.
       while (!text.includes("event: stream_live")) {
         const chunk = await reader.read();
         expect(chunk.done, "the copy stream ended before it was live").toBe(

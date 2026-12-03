@@ -12,11 +12,6 @@ import {
   type StreamTap,
 } from "../../utils/stream-tap.js";
 
-/**
- * The edges of a hold on a stream: several streams waiting at one point, a
- * client that leaves while its stream waits, and a stop while streams wait.
- */
-
 let server: FreshServer;
 let stopped: FreshServer;
 let working: MarfaClient;
@@ -73,7 +68,6 @@ describe("several streams held at one point", () => {
     async (point) => {
       const name = `hold:${point}`;
       await server.setFault(name);
-      // A hold at the replay is reached by a stream that resumes.
       const resume = point === "stream-replay" ? { lastEventId: "0" } : {};
       const one = await open(resume);
       const two = await open(resume);
@@ -91,7 +85,6 @@ describe("several streams held at one point", () => {
           (seen) => seen.some(announces(sentinel)),
           `the sentinel after ${point}`,
         );
-        // The frame held while the stream waited is delivered once.
         expect(after.filter(announces(written))).toHaveLength(1);
       }
     },
@@ -113,7 +106,6 @@ describe("a client that leaves while its stream is held", () => {
       await server.clearFault(name);
       expect(await waiting(name)).toBeUndefined();
 
-      // The server carries on: a stream opens, goes live and receives.
       const again = await open();
       await again.until(named("stream_live"), "a later stream live");
       const written = await note(`after-${point}`);

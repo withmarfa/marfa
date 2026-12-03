@@ -17,14 +17,12 @@ const privateBody = "owner-history-private-body";
 function owner(path: string, init: RequestInit = {}) {
   return localFetch(server.controlSocket, server.apiUrl + path, init);
 }
-/** The owner's browser session, which counts only on the sign-in pages. */
 function browser(path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set("cookie", server.ownerCookie);
   headers.set("origin", server.apiUrl);
   return fetch(server.apiUrl + path, { ...init, headers });
 }
-/** The private local socket, which holds the owner's authority without a credential. */
 async function local(
   path: string,
   init: { method?: string; body?: unknown } = {},

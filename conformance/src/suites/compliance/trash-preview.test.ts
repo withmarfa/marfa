@@ -64,7 +64,6 @@ async function mint(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
 }
 
-/** The preview of one item, with that item's entry beside the whole. */
 async function previewOne(id: string, by: MarfaClient = client) {
   const r = await by.previewItemTrash([id]);
   return { ...r, item: r.data?.items?.[0] };
@@ -76,8 +75,6 @@ async function state(id: string): Promise<number> {
 
 let sharesType: string | undefined;
 
-/** A cascading edge type that lets a child hang from several items, which
- *  `parent-of` does not. */
 async function shares(): Promise<string> {
   if (sharesType) return sharesType;
   const id = `mock.shares.${ctx.runId}`;
@@ -93,7 +90,6 @@ async function shares(): Promise<string> {
   return id;
 }
 
-/** Two items whose trash each takes one shared child. */
 async function sharing(): Promise<{ a: string; b: string; shared: string }> {
   const a = await note();
   const b = await note();

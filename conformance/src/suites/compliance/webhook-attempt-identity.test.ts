@@ -5,10 +5,6 @@ import { MarfaClient } from "../../client/api.js";
 import { bootFreshServer, type FreshServer } from "../../utils/fresh-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * A delivery's attempt settles that delivery alone, even when a subscription
- * is deleted and made again while the attempt is in flight.
- */
 let server: FreshServer | undefined;
 let receiver: Server | undefined;
 const sockets = new Set<Socket>();

@@ -18,24 +18,13 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The browser doors under `/auth`: where they accept a post from, where a
- * sign-in may send the browser afterwards, and how many attempts they take.
- *
- * The limits count per caller address, and a fixture talks to the server
- * from one address. So this file boots a server of its own that believes a
- * header naming the client's address, the setting a deployment behind a
- * platform edge uses, and claims a different address with it wherever a case
- * is about one. The limits also count across a window, so a server of its
- * own keeps this file's attempts from meeting any other file's.
- */
+// A server of its own that believes a header naming the client's address: the limits count per address and across a window, so this keeps its attempts from meeting any other file's.
 let server: FreshServer | undefined;
 let origin: string;
 
 const CLIENT_HEADER = "x-conformance-client";
 const FOREIGN = "https://foreign.example";
 
-/** The doors a browser posts a form to. */
 const FORM_DOORS = [
   "/auth/sign-in",
   "/auth/device",
@@ -49,8 +38,6 @@ beforeAll(async () => {
     MARFA_TRUSTED_PROXY_HEADER: CLIENT_HEADER,
     MARFA_TRUSTED_PROXY_CIDRS: "127.0.0.0/8",
   });
-  // The origin the surface trusts is its own, which discovery names as the
-  // issuer.
   const discovery = await fetch(
     `${server.apiUrl}/.well-known/oauth-authorization-server`,
   );
@@ -78,7 +65,6 @@ function postForm(
   });
 }
 
-/** The sign-in form's answer for a password from `address`, the redirect not followed. */
 function signIn(password: string, address: string): Promise<Response> {
   return postSignInForm(
     server!.apiUrl,
@@ -121,8 +107,6 @@ describe("the sign-in surface", () => {
     );
     expect(own.status).toBe(302);
     expect(own.headers.get("location")).toContain("error=missing_field");
-    // A post naming no origin at all is answered by a door that opens no
-    // session.
     const unnamed = await postForm(
       "/auth/device",
       { user_code: "" },
@@ -350,19 +334,15 @@ describe("the sign-in surface", () => {
         signInAnswerOf(await signIn("not the password", guesser)).error,
       ).toBe("invalid_credentials");
     }
-    // The form says so, rather than that the password is wrong, and the
-    // right password is answered the same before it is judged.
     const throttled = await signIn(OWNER.password, guesser);
     expect(throttled.status).toBe(302);
     const refusal = signInAnswerOf(throttled);
     expect(refusal.error).toBe("too_many_attempts");
     expect(throttled.headers.get("set-cookie")).toBeNull();
-    // The wait is no longer than the address limit's fifteen minutes.
     expect(Number.isInteger(refusal.wait)).toBe(true);
     expect(refusal.wait).toBeGreaterThan(0);
     expect(refusal.wait).toBeLessThanOrEqual(15 * 60);
 
-    // The owner, somewhere else, signs in.
     const elsewhere = await signIn(OWNER.password, "198.51.100.20");
     expect(elsewhere.status).toBe(302);
     expect(signInAnswerOf(elsewhere).error).toBe(undefined);
@@ -437,13 +417,11 @@ describe("the sign-in surface", () => {
   });
 });
 
-/** A browser's navigation, as the headers say it. */
 const NAVIGATION = {
   accept: "text/html,application/xhtml+xml",
   "sec-fetch-mode": "navigate",
 };
 
-/** The session cookie a sign-in from `address` sets. */
 async function sessionCookie(address: string): Promise<string> {
   const signedIn = await signIn(OWNER.password, address);
   expect(signedIn.status).toBe(302);
@@ -452,9 +430,6 @@ async function sessionCookie(address: string): Promise<string> {
   return cookie!;
 }
 
-/** The consent screen's address for the authorization a sign-in page was sent
- *  for. The sign-in page carries the signed query itself, and the consent
- *  screen takes the same one. */
 function consentLink(signInUrl: URL): URL {
   const authorize = new URL(
     signInUrl.searchParams.get("return_to") ?? "",
@@ -467,8 +442,6 @@ function consentLink(signInUrl: URL): URL {
   return authorize;
 }
 
-/** Register an app the way any program can, and start its authorization:
- *  answered with where the instance sends a person who is not signed in. */
 async function startAuthorization(name: string): Promise<URL> {
   const registered = await fetch(`${server!.apiUrl}/oauth/register`, {
     method: "POST",
@@ -501,8 +474,6 @@ async function startAuthorization(name: string): Promise<URL> {
       headers: { ...NAVIGATION, [CLIENT_HEADER]: "192.0.2.50" },
     },
   );
-  // The provider answers a redirect as a 302 or, to a caller it takes for a
-  // program, as JSON naming the address.
   const where =
     authorize.status === 302
       ? authorize.headers.get("location")
@@ -533,8 +504,6 @@ describe("the pages a person reads at sign-in", () => {
   });
 
   it("tells a locked-out person how long to wait, in whole minutes rounded up, and names no passkey when the owner has none", async () => {
-    // The wait the page names is the one the real lock set: lock an address,
-    // follow the form's redirect, and read the page it lands on.
     const guesser = "203.0.113.60";
     for (let i = 0; i < 10; i++)
       expect(
@@ -556,11 +525,9 @@ describe("the pages a person reads at sign-in", () => {
     expect(real).toContain(
       `Try again in ${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}`,
     );
-    // This instance signs in at an address that cannot hold a passkey.
     expect(real).toMatch(/Try again in \d+ minutes?\./);
     expect(real.toLowerCase()).not.toContain("passkey");
 
-    // Whole minutes, rounded up, for waits either side of a minute.
     for (const [retryAfter, said] of [
       ["1", "1 minute"],
       ["60", "1 minute"],
@@ -645,7 +612,6 @@ describe("the pages a person reads at sign-in", () => {
     expect(signInUrl.pathname).toBe("/auth/sign-in");
     const named = visibleText(await (await fetch(signInUrl)).text());
     expect(named).toContain("Conformance Notes");
-    // An app that registered itself is marked unverified beside its name.
     expect(named).toContain("(unverified");
 
     const edited = new URL(signInUrl);
@@ -721,7 +687,6 @@ describe("the pages a person reads at sign-in", () => {
     const socket = server!.controlSocket;
     expect(socket).toContain("/");
     expect(text).not.toContain(socket);
-    // A query on the address changes nothing, and nor does a session.
     expect(
       (await fetch(`${server!.apiUrl}/auth/forgot-password?stray=1`)).status,
     ).toBe(200);
@@ -745,7 +710,6 @@ describe("the pages a person reads at sign-in", () => {
     expect(text).toContain("Marfa couldn’t check this request");
     expect(text).not.toContain("has expired");
 
-    // A signature the instance did not make is told the same.
     const forged = new URL(authorize);
     forged.searchParams.set(
       "sig",

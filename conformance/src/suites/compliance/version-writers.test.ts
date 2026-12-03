@@ -13,14 +13,6 @@ import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import { connect, issuerOrigin, registerApp } from "../../utils/signed-in.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * Who wrote each version: the sign-in whose request wrote it, kept with the
- * version. Each kind of sign-in writes here the way it does in use: a key and
- * an app through the item operations, the owner's browser through the approval
- * that records an app, the local command through the sign-in operations that
- * change that record, and the enrichment sweep on its own. How an archive
- * carries writers is in `version-writers-archive.test.ts`.
- */
 let server: FreshServer;
 let origin: string;
 
@@ -56,11 +48,9 @@ interface Snapshot {
 
 interface Browser {
   cookie: string;
-  /** Its session's ID in the sign-in listing. */
   id: string;
 }
 
-/** The owner signs in from a browser of its own address. */
 async function signIn(userAgent = SAFARI): Promise<Browser> {
   const before = new Set((await signIns()).map((row) => row.id));
   addresses += 1;
@@ -92,7 +82,6 @@ async function signIns(): Promise<ListedSignIn[]> {
   return response.body.data as ListedSignIn[];
 }
 
-/** The private local command's request, which carries no credential. */
 function local(
   method: string,
   path: string,
@@ -101,7 +90,6 @@ function local(
   return controlRequest(server.controlSocket, path, { method, body });
 }
 
-/** A key the local command mints. */
 async function mintKey(
   label: string,
   typePermissions: Record<string, string> = { "core.note": "write" },
@@ -165,7 +153,6 @@ async function changeNote(
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 }
 
-/** Every snapshot of an item that `bearer` may read. */
 async function versionsOf(
   bearer: string,
   id: string,
@@ -189,7 +176,6 @@ function writers(snapshots: Snapshot[]): (Writer | null)[] {
 
 const APP_SCOPE = "core.note:read core.note:write offline_access";
 
-/** An app registered under `name` and approved in `browser`. */
 async function approveApp(
   browser: Browser,
   name: string,
@@ -236,7 +222,6 @@ describe("who wrote each version", () => {
   });
 
   it("names the app that wrote a version by the id and name the sign-in listing gives it", async () => {
-    // A device's sign-in: the device grant, approved in the owner's browser.
     const app = await approvedApp(server, ["core.note:write"]);
     const id = await createNote(app.token);
     await changeNote(app.token, id, 1, "second");
@@ -248,7 +233,6 @@ describe("who wrote each version", () => {
       { kind: "app", id: listed!.id, name: "conformance" },
     ]);
 
-    // The name the owner gives the app names what it writes next.
     expect(await renameApp(listed!.id, "Desk laptop")).toBe(200);
     await changeNote(app.token, id, 2, "third");
     await changeNote(app.token, id, 3, "fourth");
@@ -286,7 +270,6 @@ describe("who wrote each version", () => {
       name: "Safari on macOS",
     };
     expect(writers(await versionsOf(reader.key, record.id))).toEqual([
-      // The browser's approval, then the local command's renames.
       byBrowser,
       { kind: "local", id: "local", name: "Local command" },
       { kind: "local", id: "local", name: "Local command" },
@@ -308,8 +291,6 @@ describe("who wrote each version", () => {
     const note = await createNote(minted.key);
     await changeNote(app.accessToken, note, 1, "by the app");
     await changeNote(minted.key, note, 2, "by the key");
-    // The record of the app that the other browser approved, renamed by the
-    // local command.
     expect(await renameApp(appRow.id, "app that ended")).toBe(200);
 
     const noteBefore = await versionsOf(reader.key, note);
@@ -327,7 +308,6 @@ describe("who wrote each version", () => {
     expect(await endSignIn(minted.id)).toBe(200);
     expect(await endSignIn(appRow.id)).toBe(200);
     expect(await endSignIn(otherSession.id)).toBe(200);
-    // Each is gone from the listing, so nothing live is left to name it.
     const live = (await signIns()).map((row) => row.id);
     expect(live).not.toContain(minted.id);
     expect(live).not.toContain(appRow.id);
@@ -387,13 +367,11 @@ describe("who wrote each version", () => {
     const reader = await mintKey("device before it signed in again");
     const sender = await mintKey("device after it signed in again");
     const id = await createNote(author.key);
-    // The device reads version 1 under its first sign-in and queues an edit.
     const read = await call(reader.key, "GET", `/items/${id}`);
     expect(read.status).toBe(200);
     expect((read.body.item as { version: number }).version).toBe(1);
     await changeNote(author.key, id, 1, "changed meanwhile");
 
-    // It sends the edit later, under its new sign-in, based on version 1.
     const sent = await call(sender.key, "PATCH", `/items/${id}`, {
       version: 1,
       properties: { title: "queued offline" },
@@ -525,7 +503,6 @@ interface Answered {
   writer?: Writer | null;
 }
 
-/** `GET /items/{id}` as `bearer` reads it, naming `include` and `state` as given. */
 async function readItem(
   bearer: string,
   id: string,
@@ -542,7 +519,6 @@ async function readItem(
   };
 }
 
-/** `POST /items/bulk-get` as `bearer` reads it. */
 async function bulkGet(
   bearer: string,
   ids: string[],
@@ -562,7 +538,6 @@ describe("who wrote an item's current version", () => {
     const byCreator = { kind: "key", id: creator.id, name: "creating key" };
     const byEditor = { kind: "key", id: editor.id, name: "editing key" };
 
-    // The item is still at version 1, which no snapshot holds.
     expect(await versionsOf(creator.key, id)).toEqual([]);
     const first = await readItem(creator.key, id);
     expect(first.status).toBe(200);
@@ -677,7 +652,6 @@ describe("who wrote an item's current version", () => {
     const id = (created.body.item as { id: string }).id;
     await changeNote(author.key, id, 1, "from the author");
 
-    // A stale write to a field nobody changed merges over version 2.
     const merged = await call(merger.key, "PATCH", `/items/${id}`, {
       version: 1,
       properties: { title: "both edit, retitled" },
@@ -737,7 +711,6 @@ describe("who wrote an item's current version", () => {
     });
 
     expect((await client.transitionItem(id, "archived")).status).toBe(200);
-    // The move wrote no version, so the writer is the one who wrote it.
     const archived = await readItem(minted.key, id);
     expect(archived.status).toBe(200);
     expect(archived.item.writer).toEqual(byKey);

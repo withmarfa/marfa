@@ -20,8 +20,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** A `user.*` type naming `version_policy`, as the suite's credentials may
- *  register one. */
 function declared(
   version_policy: object,
   id?: string,
@@ -152,7 +150,6 @@ describe("a type's version policy", () => {
 });
 
 describe("the version policy a type inherits", () => {
-  /** An item of `type` holding three snapshots, the newest read. */
   async function itemWithSnapshots(type: string): Promise<string> {
     const created = await client.createItem({
       type,
@@ -233,8 +230,6 @@ describe("the version policy a type inherits", () => {
     expect(await kept(items.overriding)).toBe(2);
   });
 
-  /** An item of `type` holding `snapshots` snapshots, none of them its
-   *  current version. */
   async function itemWithHistory(
     type: string,
     snapshots: number,
@@ -283,7 +278,6 @@ describe("the version policy a type inherits", () => {
 
   it("thins an item in the bin as it thins a live one", async () => {
     const type = await register(undefined, { max_versions: 1 });
-    // Each holds three snapshots before the run.
     const live = await itemWithHistory(type, 3);
     const binned = await itemWithHistory(type, 3);
     expect((await client.deleteItem(binned)).ok).toBe(true);

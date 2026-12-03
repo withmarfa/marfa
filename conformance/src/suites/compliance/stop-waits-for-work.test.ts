@@ -15,13 +15,6 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * A stop on `SIGTERM` while a bulk action and a housekeeping run are both in
- * flight. The target holds each where it stands; the stop lets them go, as a
- * run that was not held would have gone on, and the fixture then asks what
- * the storage was left holding: whether the work finished and wrote its
- * record, or was cut off when the storage closed.
- */
 let server: FreshServer;
 let writer: MarfaClient;
 const THINNING = "version-thinning";
@@ -33,8 +26,6 @@ const ROWS = 350;
 beforeAll(async () => {
   server = await bootFreshServer("stop-waits-for-work", {
     ...QUIET_SCHEDULE,
-    // The instance defaults the thinning of a plain type follows: a day, two
-    // days, twenty.
     MARFA_VERSION_RECENT_DAYS: "1",
     MARFA_VERSION_DAILY_SNAPSHOT_DAYS: "2",
     MARFA_VERSION_WEEKLY_SNAPSHOT_DAYS: "20",

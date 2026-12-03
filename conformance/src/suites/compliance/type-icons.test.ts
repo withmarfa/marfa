@@ -31,7 +31,6 @@ afterAll(async () => {
 });
 
 let minted = 0;
-/** A fresh custom type with a title and a body field. */
 async function register(
   extra: Partial<TypeSchema> = {},
   suffix = "",
@@ -60,12 +59,7 @@ function clearIcon(who: MarfaClient, id: string) {
   });
 }
 
-/**
- * Values no door takes as an icon: a bare name, a set the contract does not
- * accept, a name outside its set's pinned list, an alias, and malformed IDs.
- * `lucide:alert-circle` is an alias of `lucide:circle-alert` in the pinned
- * Lucide data.
- */
+// `lucide:alert-circle` is an alias of `lucide:circle-alert` in the pinned Lucide data.
 const REFUSED_ICONS = [
   "star",
   "github",
@@ -148,7 +142,6 @@ describe("a type's icon", () => {
       expect(normalized.status, `POST /types/normalize with ${bad}`).toBe(400);
       expect(JSON.stringify(normalized.error)).toContain("display_hints.icon");
     }
-    // The refused replacements left the type as it was.
     expect(await iconOf(id)).toBe("lucide:star");
   });
 
@@ -191,7 +184,6 @@ describe("a type's icon", () => {
     const listed = await client.listTypes();
     const found = listed.data.data.find((type) => type.id === child);
     expect(found?.display_hints).toEqual({ body_field: "text" });
-    // The read of the type itself resolves each hint.
     expect((await client.getType(child)).data.display_hints).toEqual({
       title_field: "heading",
       body_field: "text",
@@ -246,11 +238,8 @@ describe("the owner's icon for a type", () => {
     expect(
       listed.data.data.find((type) => type.id === parent)?.display_hints?.icon,
     ).toBe("lucide:heart");
-    // A child with no icon of its own follows its parent's, and one with its
-    // own keeps it.
     expect(await iconOf(inheriting)).toBe("lucide:heart");
     expect(await iconOf(own)).toBe("lucide:moon");
-    // The owner's icon for the child itself beats both.
     expect((await setIcon(owner, own, "lucide:sun")).status).toBe(200);
     expect(await iconOf(own)).toBe("lucide:sun");
   });
@@ -266,7 +255,6 @@ describe("the owner's icon for a type", () => {
     });
     expect(replaced.ok, JSON.stringify(replaced.error)).toBe(true);
     expect(await iconOf(id)).toBe("lucide:heart");
-    // The replacement did not copy the choice into the definition.
     expect((await clearIcon(owner, id)).status).toBe(200);
     expect(await iconOf(id)).toBe("lucide:moon");
   });
@@ -393,7 +381,6 @@ describe("the owner's icon for a type", () => {
         '"field":"icon"',
       );
     }
-    // A body with no string icon is not a name at all.
     for (const bad of [7, null]) {
       const refused = await setIcon(owner, id, bad);
       expect(refused.status, JSON.stringify(bad)).toBe(400);
@@ -451,8 +438,6 @@ describe("the owner's icon for a type", () => {
     expect(await iconOf(id)).toBe("lucide:heart");
     expect((await clearIcon(allowed, id)).status).toBe(200);
 
-    // A key a connector is registered under is held to the same rule: it
-    // changes the icon with schema.write on the type, and not without.
     const connector = await connectorFor(ctx, "icons", {
       keyChanges: {
         permissions: ["schema.write"],
@@ -490,14 +475,12 @@ describe("the owner's icon for a type", () => {
     ) as { type_icon_count: number };
     expect(manifest.type_icon_count).toBe(carried.length);
 
-    // An icon the owner chose since the export stays.
     expect((await setIcon(owner, id, "lucide:sun")).status).toBe(200);
     const kept = await owner.restoreArchive(archive.data);
     expect(kept.ok, JSON.stringify(kept.error)).toBe(true);
     expect(kept.data.type_icons_skipped).toBeGreaterThanOrEqual(1);
     expect(await iconOf(id)).toBe("lucide:sun");
 
-    // With none chosen, the archive's is added.
     expect((await clearIcon(owner, id)).status).toBe(200);
     const added = await owner.restoreArchive(archive.data);
     expect(added.ok, JSON.stringify(added.error)).toBe(true);

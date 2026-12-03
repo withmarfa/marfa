@@ -7,19 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-/**
- * A type below another can hold what its chain would refuse: a build that
- * ships a field, a status word or a thumbnail above it leaves the registered
- * type below in conflict, a state the registration doors refuse and so cannot
- * produce.
- *
- * **Arranged in the stored file, on a server of its own.** Each case registers
- * two sibling parents that agree, a middle type under the first and a leaf
- * under the middle with a harmless field, stops the server, rewrites the leaf's
- * stored fields to the conflicting ones, and boots the server on that file.
- * What is asserted is what the instance then answers to a replacement of the
- * middle type.
- */
+// Arranged in the stored file, on a server of its own: the registration doors refuse a conflict, so each case rewrites the leaf's stored fields while the server is stopped.
 let server: FreshServer | undefined;
 let client: MarfaClient;
 

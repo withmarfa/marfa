@@ -8,11 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * Who may register a `user.*` type: any credential whose type map grants
- * write on `user.*`. An app reaches that through the owner's approval, so
- * this file boots a server of its own for the app's sign-in.
- */
+// An app reaches write on `user.*` through the owner's approval, so this file boots a server of its own for the app's sign-in.
 let server: FreshServer;
 
 beforeAll(async () => {

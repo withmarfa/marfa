@@ -228,6 +228,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "keeps the pending deliveries a lowered limit leaves over it, across a restart",
     { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
@@ -242,6 +243,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "goes on attempting the pending deliveries a lowered limit leaves over it",
     { retry: 0, timeout: 120_000 },
@@ -278,6 +280,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "lists a webhook in attention once every recorded attempt has failed for a day",
     { retry: 0, timeout: 60_000 },
@@ -299,6 +302,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "clears a listed webhook from attention when it is pointed at another URL, turned off or deleted",
     { retry: 0 },
@@ -334,6 +338,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "drains the backlog once the receiver answers, clears the webhook from attention and queues the next delivery",
     { retry: 0, timeout: 120_000 },
@@ -373,6 +378,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "records a delivery past a subscription's pending bytes as canceled, with the reason",
     { retry: 0, timeout: 60_000 },
@@ -413,6 +419,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
+  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
   it(
     "refuses a redelivery past a subscription's pending limit with 409 backlog_full, keeping the delivery failed",
     { retry: 0, timeout: 120_000 },

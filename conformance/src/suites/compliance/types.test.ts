@@ -198,7 +198,6 @@ describe("type registration and listing", () => {
   });
 
   it("declares executable on core.file, which every file type inherits", async () => {
-    // A folder keeps a file's executable permission there (`folder-files/executable-created`).
     for (const id of ["core.file", "core.file.image"]) {
       const r = await client.getType(id);
       expect(r.ok, `GET /types/${id}`).toBe(true);
@@ -212,8 +211,6 @@ describe("type registration and listing", () => {
   });
 
   it("items of a custom type follow the universal lifecycle", async () => {
-    // Lifecycle is metadata-layer and universal (active | archived | trashed).
-    // Custom types inherit the same states; a schema declares none of its own.
     const typeName = `user.evaluator-lifecycle-${ctx.runId}`;
     await client.registerType({
       id: typeName,
@@ -279,13 +276,6 @@ describe("type registration and listing", () => {
     expect(registered.status).toBe(201);
   });
 
-  // Custom-type schemas may not declare property names that collide with
-  // first-class Item wire fields (`source_id`, `occurred_at`, `version`,
-  // `schema_version`, `tier`, `state`, `capture_latitude`,
-  // `capture_longitude`, plus the structural keys). Letting a property
-  // shadow a first-class field name produces ambiguous data: two values
-  // under the same key, with nothing telling downstream consumers which is
-  // authoritative. The server returns 400 `property_shadows_field`.
   it("rejects type registration whose property name shadows a first-class Item field", async () => {
     const id = `user.shadow-capture-${ctx.runId}`;
     const r = await client.registerType({
@@ -300,7 +290,6 @@ describe("type registration and listing", () => {
   });
 
   it("refuses each field named like one every item has", async () => {
-    // The names an item carries itself.
     const names = [
       "id",
       "type",
@@ -360,7 +349,6 @@ describe("type registration and listing", () => {
     expect(duplicate.status).toBe(409);
     expect(duplicate.error?.error.code).toBe("type_exists");
 
-    // Refused by the validator.
     const shadowing = await client.registerType({
       id,
       fields: { capture_latitude: { type: "number" } },
@@ -368,7 +356,6 @@ describe("type registration and listing", () => {
     expect(shadowing.status).toBe(400);
     expect(shadowing.error?.error.code).toBe("property_shadows_field");
 
-    // Refused before the validator, by the shape of the body.
     const unreadable = await client.registerType({
       id,
       fields: { name: { type: "not_a_field_type" } },
@@ -577,7 +564,6 @@ describe("type registration and listing", () => {
     expect(fields.phone.format).toBe("phone");
     expect(fields.contacts.items_fields?.value.format).toBe("phone");
 
-    // A number in any form a person or a vendor writes is kept as written.
     for (const value of ["+44 20 7946 0958 ext. 12", "1-800-FLOWERS", "x"]) {
       const created = await client.createItem({
         type: id,
@@ -814,7 +800,6 @@ describe("type registration and listing", () => {
   });
 });
 
-// Per-type merge policy drives client-side conflict resolution.
 describe("type merge_policy", () => {
   it("GET /types/core.note returns the artifact-declared merge_policy", async () => {
     const r = await client.getType("core.note");
@@ -823,9 +808,6 @@ describe("type merge_policy", () => {
     expect(r.data.merge_policy?.default).toBe("last_writer_wins");
     expect(r.data.merge_policy?.fields?.body).toBe("keep_both_copies");
     expect(r.data.merge_policy?.fields?.notes).toBe("keep_both_copies");
-    // Last-writer-wins fields must NOT appear under `fields` — they fall
-    // through to the `default` strategy. The artifact's principle is that
-    // only deviations from the default are listed.
     expect(r.data.merge_policy?.fields?.title).toBeUndefined();
     expect(r.data.merge_policy?.fields?.language).toBeUndefined();
   });
@@ -862,9 +844,6 @@ describe("type merge_policy", () => {
     } as TypeSchema);
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
-    // The code, not only the status. `invalid_schema` is what the validator
-    // answers when nothing more specific applies, and a 400 alone cannot
-    // tell it from the shape refusals the route's own body schema answers.
     expect(r.error?.error.code).toBe("invalid_schema");
   });
 
@@ -913,34 +892,19 @@ describe("type merge_policy", () => {
     expect(unknownStrategy.status).toBe(400);
     expect(unknownStrategy.error?.error.code).toBe("invalid_schema");
 
-    // Neither refusal replaced the type.
     const read = await client.getType(id);
     expect(read.data.merge_policy?.fields?.body).toBe("keep_both_copies");
   });
 
   it("a core child type exposes the parent's resolved merge_policy on GET", async () => {
-    // core.entity.person extends core.entity; the parent declares only
-    // `default: last_writer_wins` and no per-field overrides, and that is what
-    // the resolved policy must expose on the child.
     const fetched = await client.getType("core.entity.person");
     expect(fetched.ok).toBe(true);
     expect(fetched.data.merge_policy).toBeDefined();
     expect(fetched.data.merge_policy?.default).toBe("last_writer_wins");
-    // No keep-both fields on the entity branch.
     expect(fetched.data.merge_policy?.fields ?? {}).toEqual({});
   });
 
   it("a runtime-registered custom child type inherits the parent's resolved merge_policy on GET", async () => {
-    // A runtime-registered child of `core.note` without its own declaration
-    // inherits the parent's resolved policy: `body` and `notes` keep-both, default
-    // last-writer-wins. The inheritance is honored both at request time
-    // (this test) and at conflict time (covered in
-    // correctness/merge-policy.test.ts).
-    //
-    // The child is registered under `user.*`: inheriting from a core parent is
-    // the thing under test, and the child's own id has to sit outside the
-    // reserved namespaces because nothing registers a `core.*` type over
-    // HTTP.
     const childId = `user.note-evaluator-inherit-${ctx.runId}`;
     const cr = await client.registerType({
       id: childId,

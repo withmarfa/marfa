@@ -57,7 +57,6 @@ describe("a run of trash-purge", () => {
       });
 
       await movedClock(server).advance(2 * DAY_MS);
-      // Put in the bin after the move, so it is not yet old enough.
       const recent = await binned("recent");
 
       const first = await runJob(server, "trash-purge");
@@ -65,7 +64,6 @@ describe("a run of trash-purge", () => {
       expect(first.result).toEqual({ deleted: 0, passed_over: 1 });
       expect(await inBin()).toEqual([stuck, recent].sort());
 
-      // Removing the trigger lets the same purge succeed.
       withInstanceDatabase(server.sqlitePath, (db) => {
         db.exec("DROP TRIGGER refuse_one_purge");
       });

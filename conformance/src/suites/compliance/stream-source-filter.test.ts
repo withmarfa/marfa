@@ -117,7 +117,6 @@ async function edge(
   return r.data.edge.id;
 }
 
-/** The ids of the items and edges a stream's frames carry. */
 function idsOf(events: SseEvent[]): string[] {
   return events.flatMap((e) => {
     const data = e.data as { item?: { id?: string }; edge?: { id?: string } };
@@ -131,14 +130,11 @@ const carries =
   (events: SseEvent[]): boolean =>
     idsOf(events).includes(id);
 
-/** What each case writes, in order, and the sentinel written after it all. */
 interface Written {
   shownNote: string;
   hiddenNote: string;
   hiddenTask: string;
-  /** Its source item the filter hides, its target it shows. */
   hiddenToShown: string;
-  /** Its source item the filter shows, its target it hides. */
   shownToHidden: string;
   sentinel: string;
 }

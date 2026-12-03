@@ -1,9 +1,4 @@
-/**
- * A request whose JSON holds a surrogate escape with no partner is refused
- * at every door that stores text. Each door is asked twice: with a lone
- * surrogate, which is refused naming where it sits, and with a surrogate
- * pair, which is the witness that the door takes the same body otherwise.
- */
+// Each door is asked twice: with a lone surrogate, which is refused naming where it sits, and with a surrogate pair, the witness that the door takes the same body otherwise.
 import { randomBytes, randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,9 +34,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** A high surrogate with no low one after it. */
 const LONE = "\ud83d";
-/** The same high surrogate followed by its low one, a grinning face. */
 const PAIR = "😀";
 
 interface Answer {
@@ -91,9 +84,7 @@ interface Door {
   name: string;
   method: string;
   path: (prepared: Prepared) => string;
-  /** The status the same body is answered when its text is well-formed. */
   ok: number;
-  /** Where the refusal names the first fault, with U+FFFD for a lone surrogate. */
   at: string;
   body: (text: string, prepared: Prepared) => unknown;
   prepare?: () => Promise<Partial<Prepared>>;
@@ -373,7 +364,6 @@ const doors: Door[] = [
   },
 ];
 
-/** Two notes and an edge type that declares the one property a door names. */
 async function edgeWorld(): Promise<Partial<Prepared>> {
   const edgeType = `wellformed.edge${randomUUID().replaceAll("-", "")}`;
   const registered = await client.registerEdgeType({
@@ -421,7 +411,6 @@ describe("a surrogate escape with no partner", () => {
       expect(refused.errors).toHaveLength(1);
       expect(refused.errors?.[0]?.path).toBe(door.at);
       expect(refused.errors?.[0]?.message).toMatch(/not well-formed/);
-      // What the refusal says goes back out as JSON a strict decoder takes.
       expect(JSON.stringify(refused.data)).not.toMatch(/\\ud[89a-f]/i);
 
       const accepted = await send(
@@ -576,10 +565,6 @@ describe("a surrogate escape with no partner", () => {
 });
 
 describe("a restore", () => {
-  /**
-   * An archive of two notes, an edge between them and a type, with `text`
-   * placed in the one place `where` names.
-   */
   function archive(where: string, text: string, ids: Ids): Uint8Array {
     const item = (id: string, body: string) => ({
       id,

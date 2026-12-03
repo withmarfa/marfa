@@ -25,19 +25,15 @@ let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
 
-/** Reads tasks and events and holds nothing on notes or anything else. */
 let key: string;
 let noteId: string;
 let taskId: string;
 let eventId: string;
-/** Reads and writes `core.entity.person` and nothing else. */
 let personKey: string;
-/** Reads every `core.*` type, so its map reaches a name nothing registers under `core`. */
 let wildcardKey: string;
 let personId: string;
 let placeId: string;
 
-/** A registered type this key may not read, and one nothing registers. */
 const UNREADABLE = "core.note";
 const UNREGISTERED = "core.unreadable_filter_nothing_registers_this";
 const WINDOW = "from=2031-06-10T00:00:00.000Z&to=2031-06-11T00:00:00.000Z";
@@ -46,12 +42,9 @@ interface Seen {
   status: number;
   code: string | undefined;
   grant: { kind?: string; name?: string; level?: string } | undefined;
-  /** The refusal's message and details, whole, as the server sent them. */
   message?: string;
   details?: unknown;
-  /** The ids of the items the answer holds, from a page or an export. */
   ids: string[];
-  /** The types of those items. */
   types: string[];
 }
 
@@ -198,7 +191,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Every door that takes a `type` filter, asked of one type. */
 const DOORS: {
   name: string;
   ask: (type: string, as: string) => Promise<Seen>;
@@ -254,7 +246,6 @@ const DOORS: {
   },
 ];
 
-/** Every door that names a type to read, beside the lookup. */
 const LOOKUP_DOOR = {
   name: "POST /items/lookup",
   ask: (t: string, as: string) =>
@@ -262,7 +253,6 @@ const LOOKUP_DOOR = {
 };
 const READ_DOORS = [...DOORS, LOOKUP_DOOR];
 
-/** The doors that take a wildcard, and so refuse an unregistered type too. */
 const FILTER_DOORS = DOORS.filter((d) => !d.name.startsWith("POST"));
 
 describe("a registered type the key may not read is refused on every door", () => {
@@ -277,8 +267,6 @@ describe("a registered type the key may not read is refused on every door", () =
   );
 
   it("names the level read in the grant of every refusal", async () => {
-    // The level is the one the door asked for: a filter reads, so a key that
-    // writes the type is not offered a write grant it does not need.
     for (const door of DOORS) {
       const seen = await door.ask(UNREADABLE, key);
       expect(seen.status, door.name).toBe(403);
@@ -402,8 +390,6 @@ describe("a type nothing registers is refused as unknown to a key whose map read
     trackItem(ctx, made.data.item.id);
     expect((await client.deleteType(removed, true)).status).toBe(200);
 
-    // The listing refuses the name now that nothing registers it, so the
-    // bulk action is the one door that still reaches the item by it.
     const listed = await ask(apiKey, "GET", `/items?type=${removed}`);
     expect(listed.status).toBe(400);
     expect(listed.code).toBe("unknown_type");
@@ -426,8 +412,6 @@ describe("a type nothing registers is refused as unknown to a key whose map read
 });
 
 describe("a concrete type selects its descendants, so one is refused only when nothing under it is readable", () => {
-  // `core.entity` is registered and the key may not read it, but it reads
-  // `core.entity.person`, which a filter on `core.entity` selects.
   it("answers the readable descendants on every door", async () => {
     for (const door of [DOORS[0]!, DOORS[2]!, DOORS[3]!, DOORS[6]!]) {
       const seen = await door.ask("core.entity", personKey);
@@ -675,9 +659,6 @@ describe("POST /items/lookup refuses a type the key may not read", () => {
   });
 
   it("answers no tombstones to a key that reads only a type under the one named", async () => {
-    // A purged `core.entity` item leaves a tombstone under `core.entity`. This
-    // key reads `core.entity.person`, which the filter selects, and not
-    // `core.entity`, so it is answered and the tombstone is withheld.
     const sourceId = `unreadable-filter-tombstone-${ctx.runId}`;
     const made = await client.createItem({
       type: "core.entity",
@@ -718,7 +699,6 @@ describe("POST /items/lookup refuses a type the key may not read", () => {
 
 describe("a wildcard answers the types it matches that the key may read", () => {
   it("GET /items, /export and /search leave out what the key may not read", async () => {
-    // `core.*` matches notes, tasks and events; the key reads the last two.
     for (const door of [DOORS[0]!, DOORS[2]!, DOORS[3]!]) {
       const seen = await door.ask("core.*", key);
       expect(seen.status, door.name).toBe(200);
