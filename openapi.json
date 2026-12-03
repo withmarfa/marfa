@@ -16641,7 +16641,7 @@
             "description": "Each field of the target type, by name, and where its value comes from."
           },
           "tags": {
-            "description": "Where the service's tags land: `marfa` as Marfa tags, `none` to keep none, or `{ \"field\": <field> }` for a list of text on the target type, which `fields` must not fill. Only on a kind that declares `tags`; a save to any other kind is refused.",
+            "description": "Where the service's tags land: `marfa` (the default) as Marfa tags, `none` to keep none, or `{ \"field\": <field> }` for a list of text on the target type that `fields` does not fill. Only on a kind that declares `tags`; refused on any other.",
             "oneOf": [
               {
                 "type": "string",
@@ -16663,13 +16663,11 @@
                 ],
                 "additionalProperties": false
               }
-            ],
-            "default": "marfa"
+            ]
           },
           "favorite": {
             "type": "boolean",
-            "description": "`true` if the service's favorite becomes Marfa's `favorite` tag. Present only on a kind whose plugin declares `favorite`, and a save to any other kind is refused.",
-            "default": true
+            "description": "`true` (the default) if the service's favorite becomes Marfa's `favorite` tag. Only on a kind that declares `favorite`; refused on any other."
           }
         },
         "additionalProperties": false,
