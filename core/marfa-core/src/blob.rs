@@ -15,9 +15,6 @@ use crate::priority::inheriting;
 
 pub(crate) const PREFIX: &str = "sha256:";
 
-/// How long the bytes of a fetch that stopped are kept for a resume. A link
-/// is good for seven days at most, and bytes beyond that are not worth the
-/// space they take, which no budget counts.
 const PARTIAL_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub(crate) struct Cache {
@@ -26,36 +23,22 @@ pub(crate) struct Cache {
     parent: Option<crate::directory::Directory>,
     #[cfg(unix)]
     directory: std::sync::OnceLock<crate::directory::Directory>,
-    /// Held while bytes are taken in for an upload and queued, while the
-    /// cache is trimmed, and while fetched bytes take their name, so a trim
-    /// never takes bytes an upload is about to name and a fetch never marks
-    /// them out of backups.
+    /// Held while bytes are taken in for an upload and queued, trimmed, or named after a fetch, so a trim never takes bytes an upload is about to name.
     settling: Mutex<()>,
-    /// How the last partial file a fetch made was marked out of backups,
-    /// until `staged_mark` takes it.
     staged: Mutex<Option<Mark>>,
-    /// The bytes callers are reading, by name, with how many read each,
-    /// shared by every handle in the process on the same folder. Held by a
-    /// removal from the moment it reads the set until it is done, so a caller
-    /// that joins the set either is seen or finds its bytes gone and fetches
-    /// them again.
+    /// Held by a removal from when it reads the set until it is done, so a caller that joins the set is either seen or finds its bytes gone and fetches again.
     reading: Readers,
 }
 
 type ReadingSet = Mutex<HashMap<String, usize>>;
 type Readers = Arc<ReadingSet>;
 
-/// Which folder of fetched files a set of readers is for.
 #[derive(PartialEq, Eq)]
 enum Folder {
-    /// The device and inode of the folder holding the store, and the store's
-    /// file name.
     In(u64, u64, std::ffi::OsString),
-    /// Where the folder holding the store cannot be read.
     Named(PathBuf),
 }
 
-/// The set of readers every handle on `folder` shares.
 fn readers_of(folder: Folder) -> Readers {
     static SHARED: Mutex<Vec<(Folder, Weak<ReadingSet>)>> = Mutex::new(Vec::new());
     let mut shared = SHARED
@@ -74,7 +57,6 @@ fn readers_of(folder: Folder) -> Readers {
     readers
 }
 
-/// Keeps a caller's bytes from every removal until it is dropped.
 #[derive(Debug)]
 pub(crate) struct Reading {
     readers: Readers,
@@ -96,37 +78,29 @@ impl Drop for Reading {
     }
 }
 
-/// Bytes taken in for an upload: the name they are held under and their
-/// length.
 pub(crate) struct Taken {
     pub(crate) hash: String,
     pub(crate) size: u64,
 }
 
-/// Bytes fetched and kept.
 #[derive(Debug)]
 pub(crate) struct Fetched {
     pub(crate) path: PathBuf,
     pub(crate) mark: Mark,
 }
 
-/// Whether fetched bytes were kept out of backups.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     Excluded,
-    /// The system refused the mark, for this reason.
     Refused(String),
-    /// A queued upload names the bytes, so they stay in backups.
     Kept,
 }
 
-/// Why bytes did not arrive whole: the source failed, or the cache did.
 enum Copy {
     Source(io::Error),
     Cache(io::Error),
 }
 
-/// A file in the cache: a kept blob or a partial file.
 struct Held {
     read: SystemTime,
     size: u64,
@@ -134,15 +108,10 @@ struct Held {
     partial: bool,
 }
 
-/// A file the bytes of one fetch are written to.
 pub(crate) struct Staging {
     label: PathBuf,
     file: File,
-    /// The bytes in the file now, which a resume continues from.
     held: u64,
-    /// Whether the file is the one a fetch of the same bytes resumes from,
-    /// which this fetch has locked. Otherwise another fetch of them holds
-    /// that file, and this one writes a file of its own and keeps nothing.
     shared: bool,
 }
 
@@ -166,13 +135,11 @@ impl Cache {
         Self::for_folder(store, folder)
     }
 
-    /// The file `name` beside the store this cache is kept for.
     pub(crate) fn beside_store(&self, name: &str) -> PathBuf {
         self.dir.with_file_name(name)
     }
 
-    /// The folder of fetched bytes beside the store at `store`
-    /// (`device/blob-kept-beside`).
+    /// `device/blob-kept-beside`.
     pub(crate) fn dir_beside(store: &Path) -> PathBuf {
         let mut name = store.as_os_str().to_owned();
         name.push(".blobs");
@@ -294,8 +261,7 @@ impl Cache {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Keeps `hash`'s bytes from every removal while the answer is held. Taken
-    /// before the bytes are looked for or fetched.
+    /// Taken before the bytes are looked for or fetched.
     pub(crate) fn reading(&self, hash: &str) -> Result<Reading> {
         let name = hex_of(hash)?.to_string();
         *self.readers().entry(name.clone()).or_default() += 1;
@@ -305,8 +271,6 @@ impl Cache {
         })
     }
 
-    /// Marks held bytes as just read, so a trim takes the bytes read longest
-    /// ago first.
     pub(crate) fn touch(&self, path: &Path) {
         let _ = self
             .open_label(path, true, false)
@@ -325,12 +289,7 @@ impl Cache {
         }
     }
 
-    /// What the cache holds: every kept blob and every partial file, but not
-    /// a copy still arriving. Each entry is read by `stat`, never opened, so
-    /// a large cache costs no open per file. A folder not made yet holds
-    /// nothing, exactly; a folder or an entry that cannot be read is an
-    /// error, never a shorter list. An entry gone between the listing and its
-    /// `stat` was taken by another trim and does not count.
+    /// Each entry is read by `stat`, never opened. A folder or entry that cannot be read is an error, never a shorter list; an entry gone between the listing and its `stat` does not count.
     fn scan(&self) -> std::result::Result<Vec<Held>, String> {
         let entries = match self.entries() {
             Ok(entries) => entries,
@@ -359,8 +318,6 @@ impl Cache {
         Ok(found)
     }
 
-    /// Whether the entry is a regular file, its length and when it was last
-    /// read, following no link.
     fn stat_label(&self, label: &Path) -> io::Result<(bool, u64, SystemTime)> {
         #[cfg(unix)]
         if let Some(directory) = self.capability(false)? {
@@ -378,8 +335,6 @@ impl Cache {
         ))
     }
 
-    /// The size of each entry `scan` finds, by its name in the folder: the
-    /// hex of a kept blob's hash, or `.partial-` and that hex.
     pub(crate) fn sizes(&self) -> std::result::Result<HashMap<String, u64>, String> {
         Ok(self
             .scan()?
@@ -391,9 +346,7 @@ impl Cache {
             .collect())
     }
 
-    /// The volume holding the cache: read through the folder held open
-    /// where the cache is anchored, so a path that now names another place
-    /// does not change the answer.
+    /// Read through the folder held open where the cache is anchored, so a path that now names another place does not change the answer.
     pub(crate) fn volume(&self) -> Option<crate::file_cache::Volume> {
         use crate::file_cache::{Place, read_volume};
         #[cfg(unix)]
@@ -406,18 +359,7 @@ impl Cache {
         read_volume(Place::Named(&self.dir))
     }
 
-    /// Takes bytes larger than the budget, then the bytes read longest ago,
-    /// until what is left fits the budget `budget` gives for the bytes held,
-    /// and answers how many it took. Partial files of fetches count with the
-    /// rest, and are taken when no fetch holds them locked. Bytes named in
-    /// `kept`, bytes a caller is reading and partial files a fetch holds stay
-    /// whatever the budget, and one of them larger than the budget is not
-    /// counted against it, since no trim can take it. Bytes named in
-    /// `attachments`, and their partial files, stay too and are never
-    /// counted, so `budget` is given the bytes held less theirs. `None` takes
-    /// nothing. A cache that cannot be read takes nothing, since its bytes
-    /// are not all known. Called under `hold`, with `kept` and `attachments`
-    /// read under it, and no attachment made until it returns.
+    /// Called under `hold`, with `kept` and `attachments` read under it, and no attachment made until it returns. A cache that cannot be read takes nothing, since its bytes are not all known. Bytes in `attachments` are never counted, so `budget` is given the bytes held less theirs.
     pub(crate) fn trim(
         &self,
         kept: &HashSet<String>,
@@ -427,10 +369,7 @@ impl Cache {
         self.try_trim(kept, attachments, budget).unwrap_or(0)
     }
 
-    /// `trim`, answering why where the cache cannot be read. Called under
-    /// `hold`, with `kept` read under it. Spares only the `attachments`
-    /// given, so a caller that lets go of the connection before this
-    /// returns can lose the bytes of an attachment made meanwhile.
+    /// Called under `hold`, with `kept` read under it; a caller that lets go of the connection before this returns can lose the bytes of an attachment made meanwhile.
     pub(crate) fn try_trim(
         &self,
         kept: &HashSet<String>,
@@ -489,16 +428,12 @@ impl Cache {
         Ok(taken)
     }
 
-    /// Locks a partial file as a fetch does, if no fetch holds it. Nothing
-    /// is locked where the platform has no partial files.
     fn lock_partial(&self, label: &Path) -> Option<File> {
         let file = self.open_label(label, false, false).ok()?;
         self.lock_opened(file, label)
     }
 
-    /// Locks `file`, opened from `label`, if no fetch holds it and `label`
-    /// still names it: a fetch that dropped it unlinked it before letting go,
-    /// and another may since have made a file at the same path.
+    /// Locks `file`, opened from `label`, only if `label` still names it: a fetch that dropped it unlinked it first, and another may since have made a file at the same path.
     fn lock_opened(&self, file: File, label: &Path) -> Option<File> {
         #[cfg(unix)]
         {
@@ -512,10 +447,7 @@ impl Cache {
         }
     }
 
-    /// Takes the partial files of bytes other than `except` and
-    /// `attachments`, which no fetch holds, and answers how many bytes it
-    /// took. A fetch the volume has no room for makes room this way before
-    /// it is refused. Called with no attachment made until it returns.
+    /// Called with no attachment made until it returns.
     fn take_other_partials(&self, except: &Path, attachments: &HashSet<String>) -> u64 {
         let Ok(found) = self.scan() else {
             return 0;
@@ -587,10 +519,7 @@ impl Cache {
         false
     }
 
-    /// A process that ended mid-copy leaves its file behind, and only its age
-    /// tells it from a copy still being written. The partial files of
-    /// `attachments` stay whatever their age, for a fetch of attachments to
-    /// resume, and no partial file goes where `attachments` is unknown.
+    /// Only age tells a dead process's file from a copy being written. A partial file of `attachments` stays whatever its age; none goes where `attachments` is unknown.
     pub(crate) fn sweep_incoming(
         &self,
         older_than: Duration,
@@ -631,8 +560,6 @@ impl Cache {
         }
     }
 
-    /// `kept` reads the hashes queued uploads name, and is called under
-    /// `hold`.
     #[cfg(test)]
     pub(crate) fn keep(
         &self,
@@ -651,8 +578,6 @@ impl Cache {
         self.finish(hash, &found, &incoming, false, kept)
     }
 
-    /// Gives bytes that hashed to `found` the name `hash`, if it is theirs.
-    /// `marked` says whether `incoming` may carry a backup mark.
     fn finish(
         &self,
         hash: &str,
@@ -723,7 +648,6 @@ impl Cache {
         }
     }
 
-    /// Copies the file at `from` to a new file that carries no backup mark.
     fn copy_unmarked(&self, from: &Path) -> io::Result<PathBuf> {
         let copy = self.dir.join(format!(".incoming-{}", uuid::Uuid::now_v7()));
         let copied = (|| {
@@ -745,7 +669,6 @@ impl Cache {
         }
     }
 
-    /// Makes the folder the bytes are written to, if it is not made yet.
     fn ensure_folder(&self) -> io::Result<()> {
         #[cfg(unix)]
         if self.parent.is_some() {
@@ -808,7 +731,6 @@ impl Cache {
         options.open(label)
     }
 
-    /// Whether `label` still names the file `file` is open on.
     #[cfg(unix)]
     fn names(&self, file: &File, label: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -826,9 +748,6 @@ impl Cache {
             .is_ok_and(|named| (named.dev(), named.ino()) == (held.dev(), held.ino()))
     }
 
-    /// The file the bytes of `hash` are written to: the one an earlier fetch
-    /// of them left, locked so no other fetch writes it at once, or where
-    /// another holds it, a file of this fetch's own.
     pub(crate) fn stage(&self, hash: &str) -> Result<Staging> {
         let hex = hex_of(hash)?;
         self.ensure_folder()
@@ -885,8 +804,6 @@ impl Cache {
         })
     }
 
-    /// How the partial file the last fetch made was marked out of backups,
-    /// once, for the state report.
     pub(crate) fn staged_mark(&self) -> Option<Mark> {
         self.staged
             .lock()
@@ -894,7 +811,6 @@ impl Cache {
             .take()
     }
 
-    /// Empties the staging file, for bytes that start again.
     pub(crate) fn restart(&self, staging: &mut Staging) -> Result<()> {
         use std::io::{Seek, SeekFrom};
         staging
@@ -906,24 +822,17 @@ impl Cache {
         Ok(())
     }
 
-    /// Removes the staging file: its bytes are no use to a resume, or the
-    /// space they take is the person's to have back.
     pub(crate) fn drop_staging(&self, staging: Staging) {
         let _ = self.unlink_label(&staging.label);
     }
 
-    /// Lets go of the staging file, keeping what it holds for a resume where
-    /// it holds any.
     pub(crate) fn leave_staging(&self, staging: Staging) {
         if !staging.shared || staging.file.metadata().is_ok_and(|held| held.len() == 0) {
             self.drop_staging(staging);
         }
     }
 
-    /// Writes what `from` sends after the bytes the staging file holds, and
-    /// keeps the whole under `hash` if it hashes to it. `end` is how many
-    /// bytes the whole has, which a link that ends before is a link that
-    /// stopped.
+    /// `end` is how many bytes the whole has, which a link that ends before is a link that stopped.
     pub(crate) fn receive(
         &self,
         hash: &str,
@@ -1024,9 +933,7 @@ impl Cache {
         Ok(path)
     }
 
-    /// `settle` for fetched bytes. A power loss that undoes the name leaves
-    /// bytes that can be fetched again, so the fetch still gives the file it
-    /// holds when the folder cannot be synced.
+    /// A power loss that undoes the name leaves bytes that can be fetched again, so the fetch still gives the file it holds when the folder cannot be synced.
     fn settle_fetched(&self, incoming: &Path, hash: &str) -> Result<PathBuf> {
         let path = self.settle(incoming, hash)?;
         if let Err(error) = self.sync_folder() {
@@ -1065,25 +972,15 @@ impl Cache {
     }
 }
 
-/// How fetched bytes take their name.
 #[derive(Debug, PartialEq, Eq)]
 enum Naming {
-    /// No upload names them, so they are marked out of backups.
     Exclude,
-    /// An upload names them and its own file holds them, so the fetched
-    /// file goes.
     Reuse,
-    /// An upload may name them, and their file never had a mark.
     Rename,
-    /// An upload may name them, and their file may carry a mark, which can
-    /// come back when cleared soon after it was set, so they are copied to a
-    /// file that never had one.
+    /// An upload may name them, and a mark can come back when cleared soon after it was set, so they are copied to a file that never had one.
     Copy,
 }
 
-/// `kept` says whether the queue names the bytes (`None` where it cannot be
-/// read), `upload_held` whether the upload's file holds them, and `marked`
-/// whether the fetched file may carry a backup mark.
 fn naming(kept: Option<bool>, upload_held: bool, marked: bool) -> Naming {
     match kept {
         Some(false) => Naming::Exclude,
@@ -1093,18 +990,11 @@ fn naming(kept: Option<bool>, upload_held: bool, marked: bool) -> Naming {
     }
 }
 
-/// How the reason of a `BytesAbsent` begins where the server could not be
-/// reached, where it holds no bytes by the hash, where the link it gave could
-/// not be reached, and where the link stopped sending part way, so
-/// `why_absent` can tell them apart.
 const SERVER_UNREACHABLE: &str = "the server cannot be reached";
 const SERVER_HOLDS_NONE: &str = "the server holds none";
 const LINK_UNREACHABLE: &str = "the link cannot be reached";
 const LINK_STOPPED: &str = "the bytes stopped arriving";
 
-/// Why a fetch refused `BytesAbsent` for `reason` left the bytes unheld,
-/// and whether a fetch of other bytes from the same server would fare the
-/// same.
 pub(crate) fn why_absent(reason: &str) -> (crate::file_cache::NotHeldReason, bool) {
     use crate::file_cache::NotHeldReason as Why;
     if reason.starts_with(SERVER_UNREACHABLE) {
@@ -1118,8 +1008,6 @@ pub(crate) fn why_absent(reason: &str) -> (crate::file_cache::NotHeldReason, boo
     }
 }
 
-/// Whether the entry at `path` holds bytes `attachments` names, whole or in
-/// part.
 fn attachment_entry(attachments: &HashSet<String>, path: &Path) -> bool {
     names_kept(
         attachments,
@@ -1127,8 +1015,6 @@ fn attachment_entry(attachments: &HashSet<String>, path: &Path) -> bool {
     )
 }
 
-/// Whether the cache entry named `name` holds bytes `attachments` names,
-/// whole or in part.
 pub(crate) fn names_kept(attachments: &HashSet<String>, name: &str) -> bool {
     attachments.contains(name)
         || name
@@ -1161,11 +1047,7 @@ pub(crate) fn hex_of(hash: &str) -> Result<&str> {
         })
 }
 
-/// `stated` is the size the working copy states for the bytes, if it does;
-/// `kept` is as for `Cache::keep`; `attachments` reads the bytes of
-/// attachments, by hex, whose partial files a fetch with no room leaves in
-/// place, with a guard that keeps any attachment from being made until it
-/// is dropped.
+/// `attachments` carries a guard that keeps any attachment from being made until it is dropped.
 pub(crate) fn fetch<G>(
     cache: &Cache,
     http: &Http,
@@ -1233,24 +1115,14 @@ pub(crate) fn fetch<G>(
     )
 }
 
-/// How long a link may send nothing before the fetch is given up on. A blob
-/// can be large and a link slow, so silence has a shorter bound than the
-/// whole body. A stalled link must not hold the caller for the body's limit.
+/// A stalled link must not hold the caller for the body's limit.
 const LINK_IDLE: Duration = Duration::from_secs(60);
 
-/// A bound on the whole body, far past any fetch that is going on. The reader
-/// that watches for silence leaves its thread behind when it gives up, and a
-/// connection that stays silent for good would hold that thread for good; this
-/// ends it.
+/// The reader that watches for silence leaves its thread behind when it gives up; this ends a connection that stays silent for good.
 const LINK_BODY_MOST: Duration = Duration::from_secs(6 * 60 * 60);
 
 const LINK_REDIRECTS: u32 = 10;
 
-/// Fetches the bytes from `link`, continuing the bytes an earlier fetch of
-/// them left where the link serves a range. What a link sends is bounded by
-/// `stated`, or by the length the link states where nothing else does, so no
-/// fetch is unbounded. `room` answers the free space of the volume holding
-/// the cache, `None` where it cannot be read.
 #[allow(clippy::too_many_arguments)]
 fn pull<G>(
     cache: &Cache,
@@ -1267,7 +1139,6 @@ fn pull<G>(
         reason,
     };
     let mut staging = cache.stage(hash)?;
-    // Bytes held past the stated size cannot be a start of the file.
     if stated.is_some_and(|stated| staging.held > stated) {
         cache.restart(&mut staging)?;
     }
@@ -1395,10 +1266,7 @@ fn pull<G>(
     cache.receive(hash, staging, body, end, kept)
 }
 
-/// A reader whose reads fail once the source has sent nothing for `idle`. The
-/// HTTP client bounds a phase of a call, not a silence in one. The source is
-/// read on a thread of its own, which is left behind when a read gives up and
-/// ends when the source does, which `LINK_BODY_MOST` makes certain of.
+/// The HTTP client bounds a phase of a call, not a silence in one. The source is read on a thread of its own, left behind when a read gives up and ended by `LINK_BODY_MOST`.
 struct Idle {
     chunks: std::sync::mpsc::Receiver<io::Result<Vec<u8>>>,
     idle: Duration,
@@ -1455,7 +1323,6 @@ impl Read for Idle {
     }
 }
 
-/// What a link that sends more than the bound fails a read with.
 #[derive(Debug)]
 struct TooLong;
 
@@ -1486,9 +1353,7 @@ impl<R: Read> Read for Bounded<R> {
     }
 }
 
-/// Copies `from` to `to`, hashing it and counting it in `size`. `full_at` is
-/// a size past which writing fails as a full disk does, which no fixture can
-/// make a disk do.
+/// `full_at` is a size past which writing fails as a full disk does, which no fixture can make a disk do.
 fn pour(
     from: &mut impl Read,
     to: &mut impl Write,
@@ -1513,7 +1378,6 @@ fn pour(
     }
 }
 
-/// What a link answered.
 struct Opened {
     status: u16,
     length: Option<u64>,
@@ -1521,8 +1385,6 @@ struct Opened {
     body: Box<dyn Read + Send>,
 }
 
-/// The bytes a `206` answers: `first` through `last` of `total`, if the link
-/// knows the whole.
 struct ContentRange {
     first: u64,
     last: u64,
@@ -1542,7 +1404,6 @@ impl ContentRange {
 }
 
 enum Refusal {
-    /// The link answered `416` to a range.
     Unsatisfiable,
     Other(String),
 }
@@ -1591,8 +1452,6 @@ fn open(link: &str, from: u64) -> std::result::Result<Opened, Refusal> {
     })
 }
 
-/// Each MIME type a file's extension can stand for, with the extensions that
-/// do, the one a file is named with first.
 const MIME_TYPES: &[(&str, &[&str])] = &[
     ("image/png", &["png"]),
     ("image/jpeg", &["jpg", "jpeg"]),
@@ -1711,12 +1570,10 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// The bytes of every entry the cache holds.
     fn total(cache: &Cache) -> std::result::Result<u64, String> {
         Ok(cache.sizes()?.values().sum())
     }
 
-    /// A queue that names no upload.
     pub(crate) fn no_uploads() -> Option<HashSet<String>> {
         Some(HashSet::new())
     }
@@ -1763,7 +1620,6 @@ pub(crate) mod tests {
                     refused.err()
                 );
             }
-            // The witness: the same bytes are taken once the sync succeeds.
             let taken = cache
                 .take_reader(&source, File::open(&source).unwrap())
                 .unwrap();
@@ -1906,8 +1762,6 @@ pub(crate) mod tests {
         result
     }
 
-    /// A link on a port of its own that sends `body` and then, if asked,
-    /// goes quiet with the connection open.
     pub(crate) fn linking(body: Vec<u8>, then_silent: bool) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/bytes", listener.local_addr().unwrap());
@@ -1939,7 +1793,6 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::beside(&dir.path().join("store.sqlite"));
         let within = Duration::from_secs(10);
-        // The witness: a limit of exactly the body keeps it.
         let url = linking(bytes.clone(), false);
         assert!(
             pull(
@@ -1972,10 +1825,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A link on a port of its own that serves `body` to every request, and
-    /// answers a `Range` with `206` when `ranges` is set. The first
-    /// connection ends after `cut` bytes if it is given. The `Range` header
-    /// of each request is recorded.
     struct Ranged {
         url: String,
         asked: Arc<Mutex<Vec<Option<String>>>>,
@@ -2158,7 +2007,6 @@ pub(crate) mod tests {
             )
             .is_err()
         );
-        // The bytes held are not the start of the file any longer.
         let partial = cache
             .dir
             .join(format!(".partial-{}", hex_of(&hash).unwrap()));
@@ -2249,7 +2097,6 @@ pub(crate) mod tests {
             "{refused:?}"
         );
         assert!(left_behind(&cache).is_empty(), "{:?}", left_behind(&cache));
-        // The witness: with room for exactly the bytes the fetch is kept.
         let kept = pull(
             &cache,
             &hash,
@@ -2345,7 +2192,6 @@ pub(crate) mod tests {
             panic!("a full disk was not seen");
         };
         assert!(matches!(cache.unwritable(error), CoreError::StorageFull(_)));
-        // The witness: with room the same bytes are poured whole.
         let (mut hasher, mut size, mut sink) = (Sha256::new(), 0, Vec::new());
         assert!(pour(&mut &bytes[..], &mut sink, &mut hasher, &mut size, None).is_ok());
         assert_eq!(size, 5000);
@@ -2390,8 +2236,6 @@ pub(crate) mod tests {
         let (reading, large) = kept(&cache, &[b'r'; 100], 0);
         let (named, queued) = kept(&cache, &[b'q'; 100], 0);
         let guard = cache.reading(&format!("sha256:{reading}")).unwrap();
-        // 20 bytes besides the two large files, which are protected: they fit
-        // a budget of 25, so nothing is taken.
         assert_eq!(
             cache.trim(&HashSet::from([named.clone()]), &HashSet::new(), |_| Some(
                 25
@@ -2402,7 +2246,6 @@ pub(crate) mod tests {
             oldest.exists() && newest.exists(),
             "the trim emptied the cache for a file it could not take"
         );
-        // The witness: under a budget the rest do not fit, it takes the rest.
         assert_eq!(
             cache.trim(&HashSet::from([named.clone()]), &HashSet::new(), |_| Some(
                 10
@@ -2410,7 +2253,6 @@ pub(crate) mod tests {
             10
         );
         assert!(!oldest.exists() && newest.exists());
-        // Once nothing protects the large files, the next trim takes them first.
         drop(guard);
         let (_, small) = kept(&cache, b"cccccccccc", 500);
         cache.trim(&HashSet::from([named]), &HashSet::new(), |_| Some(25));
@@ -2435,7 +2277,6 @@ pub(crate) mod tests {
             .to_string();
         let attachments = HashSet::from([attached.clone(), partial_hex]);
         let mut given = None;
-        // 160 bytes are held, and only the 10 of the other file count.
         let taken = cache.trim(&HashSet::new(), &attachments, |held| {
             given = Some(held);
             Some(10)
@@ -2443,10 +2284,8 @@ pub(crate) mod tests {
         assert_eq!(given, Some(10));
         assert_eq!(taken, 0);
         assert!(whole.exists() && partial.exists() && other.exists());
-        // Under a budget of nothing, only the other file goes.
         assert_eq!(cache.trim(&HashSet::new(), &attachments, |_| Some(0)), 10);
         assert!(whole.exists() && partial.exists() && !other.exists());
-        // The witness: once they are no attachment's, the same trim takes them.
         assert_eq!(
             cache.trim(&HashSet::new(), &HashSet::new(), |_| Some(0)),
             150
@@ -2467,7 +2306,6 @@ pub(crate) mod tests {
             assert_eq!(naming(kept, false, false), Rename);
             assert_eq!(naming(kept, false, true), Copy);
         }
-        // An unread queue does not say whose file holds the bytes.
         assert_eq!(naming(None, true, true), Copy);
         assert_eq!(naming(None, true, false), Rename);
     }
@@ -2477,7 +2315,6 @@ pub(crate) mod tests {
         std::os::unix::fs::MetadataExt::ino(&fs::metadata(path).unwrap())
     }
 
-    /// The entries of the cache folder other than the blob `hex`.
     #[cfg(unix)]
     fn others(cache: &Cache, hex: &str) -> Vec<PathBuf> {
         let mut found = cache.entries().unwrap();
@@ -2521,8 +2358,6 @@ pub(crate) mod tests {
         assert!(!label.exists(), "the partial file was left behind");
         assert!(others(&cache, &hex).is_empty(), "a copy was left behind");
 
-        // The witness: where no upload names the bytes, the fetched file
-        // takes the name.
         let mut staging = cache.stage(&taken.hash).unwrap();
         let fetched_inode = std::os::unix::fs::MetadataExt::ino(&staging.file.metadata().unwrap());
         staging.file.write_all(&bytes[..4]).unwrap();
@@ -2551,8 +2386,6 @@ pub(crate) mod tests {
             assert_eq!(fetched.mark, Mark::Kept);
             (staged, inode(&fetched.path))
         };
-        // Another fetch holds the partial file, so this one writes a file of
-        // its own, which is never marked and is renamed as it is.
         let holder = cache.stage(&hash).unwrap();
         let own = cache.stage(&hash).unwrap();
         assert!(!own.shared);
@@ -2561,7 +2394,6 @@ pub(crate) mod tests {
         cache.drop_staging(holder);
         fs::remove_file(cache.held(&hash).unwrap().unwrap()).unwrap();
 
-        // The witness: the marked partial file is copied.
         let shared = cache.stage(&hash).unwrap();
         assert!(shared.shared);
         let (staged, held) = receive(shared);
@@ -2622,8 +2454,6 @@ pub(crate) mod tests {
             .unwrap();
             assert_eq!(fs::read(&fetched.path).unwrap(), bytes);
             assert!(!label.exists());
-            // With a size stated the link is not asked again; without one it
-            // is asked from the end and answers that it has nothing more.
             let asked_again = stated.is_none().then(|| Some("5000".to_string()));
             let expected: Vec<_> = std::iter::once(None).chain(asked_again).collect();
             assert_eq!(*link.asked.lock().unwrap(), expected, "{stated:?}");
@@ -2637,7 +2467,6 @@ pub(crate) mod tests {
         for (stated, held, keeps) in [
             (Some(5000), vec![0u8; 5000], false),
             (None, vec![0u8; 5000], false),
-            // The witness: the right bytes held are kept.
             (Some(5000), bytes.clone(), true),
             (None, bytes.clone(), true),
         ] {
@@ -2697,8 +2526,7 @@ pub(crate) mod tests {
     fn a_partial_file_is_kept_out_of_backups_from_the_start_and_the_bytes_an_upload_names_are_not()
     {
         use crate::file_cache::tests::excluded;
-        // The system excludes its own temporary folders, so the witness has to
-        // sit under the home folder.
+        // The system excludes its own temporary folders, so the test sits under the home folder.
         let home = std::env::var_os("HOME").expect("HOME");
         let area = tempfile::Builder::new()
             .prefix(".marfa-backup-test-")
@@ -2713,10 +2541,7 @@ pub(crate) mod tests {
         assert!(excluded(&label), "tmutil does not exclude the partial file");
         cache.leave_staging(staging);
 
-        // Finished where a queued upload names the bytes, the file is the
-        // upload's and goes into backups. A mark cleared soon after it was set
-        // can come back a few milliseconds later, so the file is read again
-        // after a pause, over several rounds.
+        // A mark cleared soon after it was set can come back a few milliseconds later, so the file is read again after a pause, over several rounds.
         let named = HashSet::from([hex_of(&hash).unwrap().to_string()]);
         for round in 0..20 {
             let area = tempfile::Builder::new()
@@ -2746,8 +2571,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Whether the file at `path` carries the backup exclusion mark itself,
-    /// read without starting a process.
     #[cfg(target_os = "macos")]
     fn has_backup_mark(path: &Path) -> bool {
         use std::os::unix::ffi::OsStrExt;
@@ -2774,11 +2597,7 @@ pub(crate) mod tests {
         label
     }
 
-    /// Locks the partial file at `label`, waiting for a hold that is not a
-    /// fetch's. A process another test thread starts holds a copy of every
-    /// descriptor open at that moment until it executes, and an advisory lock
-    /// lasts as long as any copy does, so a lock a fetch dropped can stay
-    /// taken for a moment where tests share a process.
+    // A process another test thread starts holds a copy of every open descriptor until it executes, and an advisory lock lasts as long as any copy does.
     #[cfg(unix)]
     fn lock_when_free(cache: &Cache, label: &Path) -> File {
         let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -2803,7 +2622,6 @@ pub(crate) mod tests {
         let left = partial_of(&cache, &[b'p'; 30], 500);
         assert!(left.exists());
         assert_eq!(total(&cache), Ok(40));
-        // A partial a fetch holds locked counts, and is never taken.
         let held = cache.stage(&name_of(&payload(1))).unwrap();
         assert_eq!(held.held, 0);
         let busy = held.label.clone();
@@ -2823,7 +2641,6 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::beside(&dir.path().join("store.sqlite"));
         let label = partial_of(&cache, b"old", 10);
-        // The witness: a partial that is still the one at its path locks.
         drop(lock_when_free(&cache, &label));
         let opened = cache.open_label(&label, false, false).unwrap();
         fs::remove_file(&label).unwrap();
@@ -2845,7 +2662,6 @@ pub(crate) mod tests {
         let other = Cache::beside(&dir.path().join("store.sqlite"));
         other.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(label.exists(), "the sweep took a partial a fetch holds");
-        // The witness: once let go, the same old partial is swept.
         cache.leave_staging(staging);
         other.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(!label.exists());
@@ -2874,7 +2690,6 @@ pub(crate) mod tests {
             label.exists(),
             "the sweep took a partial file with attachments unknown"
         );
-        // The witness: once no attachment's, the same old partial is swept.
         cache.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(!label.exists());
     }
@@ -2922,7 +2737,6 @@ pub(crate) mod tests {
             Some(3000),
             "a fetch with no room dropped the part of an attachment it held"
         );
-        // The witness: for bytes no attachment's, the same refusal drops it.
         let refused = pull(
             &cache,
             &hash,
@@ -2962,7 +2776,6 @@ pub(crate) mod tests {
         );
         assert!(fetched.is_ok(), "{fetched:?}");
         assert!(!other.exists());
-        // The witness: where taking them gives no room, the ask is refused.
         let again = partial_of(&cache, &[b'o'; 4000], 10);
         let full = || Some(1000);
         let refused = pull(
@@ -2982,9 +2795,6 @@ pub(crate) mod tests {
         assert!(!again.exists());
     }
 
-    /// A link that gzips its answer, with no length, to any ask that offers
-    /// gzip, and answers the rest as stored. The `Accept-Encoding` of each
-    /// ask is recorded.
     fn gzipping(body: Vec<u8>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/bytes", listener.local_addr().unwrap());
@@ -3046,7 +2856,6 @@ pub(crate) mod tests {
         assert_eq!(*offered, ["identity", "identity"]);
     }
 
-    /// A link that answers every ask `206` with the `Content-Range` given.
     fn lying(content_range: &str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/bytes", listener.local_addr().unwrap());
@@ -3294,8 +3103,6 @@ pub(crate) mod tests {
             let mime = mime_type_for(Path::new(name), None);
             assert_eq!(file_type_for(&mime, None), "core.file.webpage", "{name}");
         }
-        // The rest of text stays a file, and so does a page that says it is
-        // something else; a writer's own type wins.
         assert_eq!(file_type_for("text/plain", None), "core.file");
         assert_eq!(file_type_for("text/htmlish", None), "core.file");
         assert_eq!(file_type_for("text/html", Some("core.file")), "core.file");
@@ -3324,7 +3131,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Bytes kept under their name, read `ago` seconds ago.
     fn kept(cache: &Cache, bytes: &[u8], ago: u64) -> (String, PathBuf) {
         let hash = name_of(bytes);
         let path = cache.keep(&hash, bytes, no_uploads).unwrap().path;
@@ -3350,12 +3156,10 @@ pub(crate) mod tests {
             Cache::anchored(&directory, &root.join("core.sqlite"), true).unwrap(),
         ];
         for cache in caches {
-            // A folder not made yet holds nothing, exactly.
             let absent = Cache::beside(&dir.path().join("elsewhere").join("store.sqlite"));
             assert_eq!(total(&absent), Ok(0));
             let (_, path) = kept(&cache, b"cannot be listed", 0);
             let folder = path.parent().unwrap().to_path_buf();
-            // The witness: it counts and trims while the folder is readable.
             assert_eq!(total(&cache), Ok(16));
             let _shut = crate::test_folders::locked(&folder, 0o000);
             let sealed = fs::read_dir(&folder).is_err() && File::open(&path).is_err();
@@ -3410,8 +3214,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A cache's size is read without opening its files, so a file that
-    /// cannot be opened still counts and can still be taken.
     #[cfg(unix)]
     #[test]
     fn the_bytes_held_are_read_without_opening_each_file() {
@@ -3426,7 +3228,6 @@ pub(crate) mod tests {
         for cache in caches {
             let (_, readable) = kept(&cache, b"readable..", 0);
             let (_, sealed) = kept(&cache, b"sealed....", 100);
-            // The witness: both count while both can be opened.
             assert_eq!(total(&cache), Ok(20));
             let _shut = crate::test_folders::locked(&sealed, 0o000);
             assert!(

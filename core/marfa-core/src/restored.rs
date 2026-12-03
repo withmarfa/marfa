@@ -1,9 +1,3 @@
-//! A server restored to an earlier point: told from the event the copy last
-//! took and the receipts of the writes the server took from it, and answered
-//! by the writes that put back what the copy held that the server has lost
-//! (`device/expire-last-event-other`, `device/expire-write-lost` and
-//! `device/restored-kept`).
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -21,9 +15,6 @@ use crate::wire::{EventPayload, WireEdge, WireItemWithMetadata};
 use crate::{Core, Result};
 use marfa_rules::catalog::Catalog;
 
-/// Where a stream opens and what its first events say of the log: a copy
-/// that keeps an anchor asks from the event before it, so the event it last
-/// took comes again and is compared with what it took.
 pub(crate) struct Opening {
     cursor: u64,
     anchor: Option<(u64, String)>,
@@ -34,17 +25,11 @@ pub(crate) struct Opening {
     checked: bool,
 }
 
-/// What a frame means for the copy, read before anything else is.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
     Take,
-    /// An event the copy took already, which a stream opened at its anchor
-    /// carries again.
     Again,
-    /// The log holds another event where the copy's anchor was.
     Went(String),
-    /// The log no longer holds the anchor, though it still holds the cursor:
-    /// the stream is asked again from the cursor.
     AgedOut,
 }
 
@@ -64,7 +49,6 @@ impl Opening {
         })
     }
 
-    /// An opening with no anchor whose receipts are read already.
     #[cfg(test)]
     pub(crate) fn unanchored() -> Self {
         Self {
@@ -76,7 +60,6 @@ impl Opening {
         }
     }
 
-    /// The position the stream is asked from.
     pub(crate) fn from(&self) -> String {
         match &self.anchor {
             Some((id, _)) => (id - 1).to_string(),
@@ -124,17 +107,12 @@ impl Opening {
     }
 }
 
-/// Lets the stream be asked again from the cursor alone.
 pub(crate) fn forget_anchor(core: &Core) -> Result<()> {
     store::restored::forget_anchor(&*core.conn()?)
 }
 
 const LOST_WRITE: &str = "the server no longer holds a write it took from this copy";
 
-/// Reads each receipt the stream did not show the server holds, once a
-/// stream opened after it has reached the head, and ends the copy where the
-/// server has lost one. Every receipt of a row whose read says nothing of it
-/// (`heard`) is let go. Asked once for each stream.
 pub(crate) fn went_back(
     core: &Core,
     http: &Http,
@@ -165,8 +143,6 @@ pub(crate) fn went_back(
     Ok(())
 }
 
-/// Whether the server has lost what `receipt` says it took, or `None` where
-/// the read of its row said nothing of it (`heard`).
 fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bool>> {
     heard(match receipt.subject {
         Subject::Item => read_item(http, stop, &receipt.id).map(|row| {
@@ -196,9 +172,7 @@ fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bo
     })
 }
 
-/// What a read of one row answered, or `None` where the answer was about
-/// that row alone and said nothing of it: a body that does not read, or a
-/// refusal of the read itself (`device/expire-write-unreadable`).
+/// `None` where the answer was about that row alone: a body that does not read, or a refusal of the read itself (`device/expire-write-unreadable`).
 pub(crate) fn heard<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(read) => Ok(Some(read)),
@@ -210,9 +184,6 @@ pub(crate) fn heard<T>(read: Result<T>) -> Result<Option<T>> {
     }
 }
 
-/// An answer about the row read rather than about the server, the copy or
-/// the credential, which no later read of the same row would answer
-/// otherwise. A read answers `404` as no row (`Http::read_whole_with`).
 fn says_nothing(error: &CoreError) -> bool {
     match error {
         CoreError::Decoding(_)
@@ -224,11 +195,6 @@ fn says_nothing(error: &CoreError) -> bool {
     }
 }
 
-/// Whether the server's item, its stamp and whether it is in the bin, lacks
-/// what `receipt` says it took: a change at a version and time the server's
-/// row is not at or past. A removal is lost only where the item stands out
-/// of the bin and was not moved there since the removal, by version or by
-/// time.
 fn item_lost(receipt: &Receipt, held: Option<(Stamp, bool)>) -> bool {
     match (receipt.removal, held) {
         (false, None) => true,
@@ -270,22 +236,15 @@ fn read_edge(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<WireEdge
     ask_unless_stopped(stop, http, move |http| http.edge(&id))
 }
 
-/// What a row the copy held is to the row the server holds now.
 #[derive(Debug, PartialEq, Eq)]
 enum Against {
-    /// The server holds it as the copy did.
     Same,
-    /// Another writer has moved it on since the copy held it.
     Later,
     Gone,
     Behind,
 }
 
-/// A row the server holds at a later version and time than the copy held
-/// moved on through another writer, as did one at the same version with a
-/// later time and the same fields, since a write that keeps the version
-/// (tags, a move to or from the bin, a state) changes no field. Anything
-/// else at another version or time is behind what the copy held.
+/// A write that keeps the version (tags, a move to or from the bin, a state) changes no field, so a row at the same version with a later time and the same fields has moved on through another writer.
 fn against(held: (i64, &str), server: Option<(i64, &str)>, same_fields: bool) -> Against {
     let Some((version, updated_at)) = server else {
         return Against::Gone;
@@ -334,22 +293,16 @@ enum LostEdge {
     Remove(Edge),
 }
 
-/// What the copy held that the server it was filled from lacks, read once
-/// the copy is filled and before anything is put back.
 pub(crate) struct Lost {
     items: Vec<LostItem>,
     edges: Vec<LostEdge>,
-    /// The bytes a kept row names that the cache holds, with their type.
     uploads: Vec<(String, String)>,
-    /// Rows the fill refused as older than the copy's that the server holds
-    /// as the copy does or later, which the copy takes.
     taken_items: Vec<Item>,
     taken_edges: Vec<Edge>,
 }
 
 #[cfg(test)]
 impl Lost {
-    /// Items the server lacks, each to be made again.
     pub(crate) fn creating(items: Vec<Item>) -> Self {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
@@ -361,11 +314,6 @@ impl Lost {
     }
 }
 
-/// The server's row the filled copy holds: the one beneath any writes
-/// waiting on it. `None` where only a waiting create holds it, where the
-/// copy holds no row, where a refill in place has not brought the row it
-/// still holds from before, or where the fill kept that row over an earlier
-/// one the server gave.
 fn filled_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     if !store::untaken_creates_for_item(conn, id)?.is_empty()
         || store::refused_older(conn, Subject::Item, id)?
@@ -426,9 +374,6 @@ fn read_server_edge(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<E
     }))
 }
 
-/// The copy's own row of an item the fill refused as older, as `hold_copy`
-/// would set it aside: `None` where it holds none, a create of it waits, or
-/// the row is read only or `system.*`.
 fn copy_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     if !store::untaken_creates_for_item(conn, id)?.is_empty() {
         return Ok(None);
@@ -442,7 +387,6 @@ fn copy_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     Ok(Some(store::beneath_item(conn, id)?.unwrap_or(held)))
 }
 
-/// `copy_item` for an edge.
 fn copy_edge(conn: &Connection, id: &str) -> Result<Option<Edge>> {
     let Some(held) = store::edge_by_id(conn, id)? else {
         return Ok(None);
@@ -472,8 +416,6 @@ fn edge_against(held: &Edge, server: Option<&Edge>) -> Against {
     )
 }
 
-/// What the server lost of an item the copy holds, by `against`, where no
-/// create could make `held` again in the bin or `revoked`.
 fn lost_item(lost: &mut Lost, held: Item, server: Option<Item>) {
     match (item_against(&held, server.as_ref()), server) {
         (Against::Gone, _) if matches!(held.state, ItemState::Active | ItemState::Archived) => {
@@ -498,13 +440,6 @@ fn lost_edge(lost: &mut Lost, held: Edge, server: Option<Edge>) {
     }
 }
 
-/// Compares the rows set aside with the filled copy, reading the server for
-/// a row the copy does not hold; each row the fill refused as older with the
-/// server; and the removals the receipts keep with the server: every one
-/// after a restore, otherwise those no event has shown. A row whose read
-/// says nothing of it (`heard`) is set aside: nothing of it is kept, and no
-/// later comparison reads it. `None` where no restore was found, no
-/// hydration set rows aside to compare and the fill refused no row.
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
     let (held_items, held_edges, removals, restored) = {
         let conn = core.conn()?;
@@ -615,8 +550,6 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             }
         }
     }
-    // A row the server lost shows a restore, so every removal is read, as
-    // after one found by the stream.
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     for receipt in removals {
         if (receipt.seen && !went_back) || !named.insert((receipt.subject, receipt.id.clone())) {
@@ -705,14 +638,9 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
     }))
 }
 
-/// Queues what `lost` names, each write blocked `server_restored`, in the
-/// transaction that completes the fill and before the queue is laid over
-/// the copy. A write already waiting on an item put back waits on its
-/// create. Lets go of the rows set aside and the receipts of changes.
+/// Queued in the transaction that completes the fill and before the queue is laid over the copy.
 pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Result<()> {
     let Some(lost) = lost else {
-        // The copy is filled from the server: what a change receipt named is
-        // there, or went with the rows the fill cleared.
         store::forget_refused_older(tx)?;
         return store::restored::forget_change_receipts(tx);
     };
@@ -771,9 +699,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             }
         }
     }
-    // A write already waiting on a row the server no longer holds, or refused
-    // because the server did not hold it, is sent only once the create that
-    // puts the row back is answered.
+    // A write waiting on a row the server no longer holds is sent only once the create that puts the row back is answered.
     let kept_ids: HashSet<String> = kept.iter().cloned().collect();
     for row in store::queued_writes(tx)? {
         if kept_ids.contains(&row.id) {
@@ -810,8 +736,6 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         if row.kind.rows() {
             continue;
         }
-        // The server holds nothing the write could have changed, so a key
-        // it went under answers nothing the write is owed.
         store::restored::send_afresh(tx, &row.id)?;
         if row.kind == WriteKind::ReplaceTags {
             store::forget_read_tags(tx, &row.id)?;
@@ -829,7 +753,6 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             _ => false,
         };
         if over_create && row.base_version.is_some() {
-            // A create makes version 1.
             store::rebase(tx, &row.id, 1)?;
         }
         if refused_missing {
@@ -853,9 +776,6 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     store::restored::forget_change_receipts(tx)
 }
 
-/// Puts `item` as the server holds it where the copy holds no row, or holds
-/// one the fill kept over the server's earlier row, and pins it where the
-/// slice does not declare it.
 fn show_item(tx: &Connection, catalog: &Catalog, item: &Item) -> Result<()> {
     if !store::item_held(tx, &item.id)? {
         store::upsert_item(
@@ -870,7 +790,6 @@ fn show_item(tx: &Connection, catalog: &Catalog, item: &Item) -> Result<()> {
     crate::write::pin_unless_declared(tx, catalog, &item.r#type, item.tier, &item.id)
 }
 
-/// `show_item` for an edge, which is never pinned.
 fn show_edge(tx: &Connection, edge: &Edge) -> Result<()> {
     if store::edge_by_id(tx, &edge.id)?.is_none() {
         store::upsert_edge(tx, &edge.as_wire())?;
@@ -935,12 +854,10 @@ fn keep_create(
     store::upsert_item(tx, &row, Some(&held.tags), &catalog.indexing(&held.r#type))?;
     crate::write::pin_unless_declared(tx, catalog, &held.r#type, held.tier, &held.id)?;
     let create = enqueue(tx, WriteKind::CreateItem, held, None, &payload, bytes)?;
-    // The create goes first: a write already waiting on the item is made to
-    // wait on it, and a create that followed that write would wait forever.
+    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
     store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());
     if !held.tags.is_empty() {
-        // The create carries no tags, so the row it makes holds none.
         kept.push(queue_tags(tx, held, &[], std::slice::from_ref(&create))?);
     }
     Ok(create)
@@ -998,7 +915,6 @@ fn keep_update(
     Ok(())
 }
 
-/// `read` are the tags the server held when the copy was compared with it.
 fn queue_tags(
     tx: &Connection,
     held: &Item,
@@ -1015,8 +931,6 @@ fn queue_tags(
     enqueue(tx, WriteKind::ReplaceTags, held, None, &payload, depends_on)
 }
 
-/// Moves the row the server holds as `server` to `state`, as `delete_item`,
-/// `restore_item` and `transition_item_from` do.
 fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<String> {
     let (kind, payload, base_version) = match (server.state, state) {
         (_, ItemState::Trashed) => (
@@ -1170,15 +1084,12 @@ mod tests {
         let taken = receipt(false, Some(3), Some(PAST_TEN));
         assert!(item_lost(&taken, None));
         assert!(item_lost(&taken, Some((at(2, PAST_TEN), false))));
-        // A write that keeps the version, such as a tag write, is lost at
-        // its version with an earlier time.
         assert!(item_lost(&taken, Some((at(3, TEN), false))));
         assert!(!item_lost(&taken, Some((at(3, PAST_TEN), false))));
         assert!(!item_lost(&taken, Some((at(4, TEN), true))));
         assert!(edge_lost(&taken, None));
         assert!(edge_lost(&taken, Some(at(2, PAST_TEN))));
         assert!(!edge_lost(&taken, Some(at(3, PAST_TEN))));
-        // A row found missing names no version: only its absence is a loss.
         let missing = receipt(false, None, None);
         assert!(item_lost(&missing, None));
         assert!(!item_lost(&missing, Some((at(1, TEN), false))));
@@ -1194,14 +1105,10 @@ mod tests {
             Some((at(3, "2026-11-19T09:00:00.000Z"), false))
         ));
         assert!(item_lost(&removed, Some((at(2, PAST_TEN), false))));
-        // Taken out of the bin after the removal, at the version a move to
-        // the bin keeps.
         assert!(!item_lost(&removed, Some((at(3, PAST_TEN), false))));
         assert!(!item_lost(&removed, Some((at(4, TEN), false))));
         assert!(!item_lost(&removed, Some((at(3, TEN), true))));
         assert!(!item_lost(&removed, None));
-        // A removal whose event the stream never showed has no time to
-        // order by, and the version decides.
         let unseen = receipt(true, Some(3), None);
         assert!(item_lost(&unseen, Some((at(3, PAST_TEN), false))));
         let edge = receipt(true, None, None);
@@ -1221,10 +1128,7 @@ mod tests {
             against(held, Some((2, "2026-11-19T09:00:00.000Z")), true),
             Against::Behind
         );
-        // Another writer's tags or state keep the version and every field.
         assert_eq!(against(held, Some((3, PAST_TEN)), true), Against::Later);
-        // A restored server that took a write since can reach the same
-        // version with other content, and a later version made earlier.
         assert_eq!(against(held, Some((3, PAST_TEN)), false), Against::Behind);
         assert_eq!(
             against(held, Some((4, "2026-11-19T09:00:00.000Z")), true),
@@ -1253,8 +1157,6 @@ mod tests {
             server: None,
         }));
         assert!(says_nothing(&server(409)));
-        // The witness: the server, the network or the credential failing
-        // still ends the catch-up.
         assert!(!says_nothing(&server(503)));
         assert!(!says_nothing(&CoreError::Network("x".into())));
         assert!(!says_nothing(&CoreError::Unauthorized {
@@ -1310,8 +1212,6 @@ mod tests {
                 == Some(crate::model::HydrateRestart::HeadPastLog)
         ));
 
-        // A first event past the anchor is no evidence either way, and
-        // events up to the cursor were taken already.
         let mut lagging = anchored(9, 7, &print);
         assert_eq!(
             lagging.heard("item.updated", Some("8"), &payload(Some(("b", 1, at)))),
@@ -1322,8 +1222,6 @@ mod tests {
             Heard::Take
         );
 
-        // An event before the anchor, which a stream asked from the anchor
-        // should not carry, leaves the anchor still to compare.
         let mut early = anchored(7, 7, &print);
         assert_eq!(
             early.heard("item.updated", Some("6"), &payload(Some(("b", 1, at)))),

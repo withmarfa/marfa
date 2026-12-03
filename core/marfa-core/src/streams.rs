@@ -1,6 +1,3 @@
-//! The one cursor a working copy moves, and the calls that move it: hydration,
-//! catch-up and follow, one at a time.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -14,12 +11,9 @@ use crate::{
     store, telemetry,
 };
 
-/// What moves the one cursor now.
 #[derive(Default)]
 pub(crate) struct Streaming {
     pub(crate) holder: Option<Mover>,
-    /// A follow is open, holding the stream or waiting for a hydration
-    /// without it, so a second follow is refused at once.
     following: bool,
 }
 
@@ -28,12 +22,9 @@ pub(crate) enum Mover {
     Hydration,
     CatchUp,
     Follow,
-    /// A table fill an app started, which moves no cursor.
     Fill,
 }
 
-/// The one stream, and the wake of the calls waiting for a table fill to
-/// let it go.
 #[derive(Default)]
 pub(crate) struct Stream {
     state: Mutex<Streaming>,
@@ -57,7 +48,6 @@ impl Drop for FollowClaim<'_> {
     }
 }
 
-/// Holds nothing a panic could leave half-written.
 pub(crate) fn streaming_of(stream: &Stream) -> MutexGuard<'_, Streaming> {
     stream
         .state
@@ -76,24 +66,13 @@ pub(crate) fn one_at_a_time() -> CoreError {
 }
 
 impl Core {
-    /// Refused while a catch-up or a follow runs on this handle: a follow
-    /// left running across a hydration would apply events read against the
-    /// old slice to the new copy. A caller stops its follow first. A watch is
-    /// not stopped: the hydration takes its stream, and gives it back. A
-    /// table fill that `hold_table` or `fill_tables` runs is waited for.
-    ///
-    /// `types` is the slice's types. `store::EVERY_TYPE` alone is every type
-    /// but the hidden ones (`system.*` and `app.*`), hydrated in one pass with no need to read the catalog
-    /// and name its types first; beside hidden types it adds them, and
-    /// beside any other type it is `Invalid`.
+    /// Refused while a catch-up or a follow runs on this handle: a follow left running across a hydration would apply events read against the old slice to the new copy. A table fill is waited for.
+    /// `store::EVERY_TYPE` alone is every type but the hidden ones (`system.*` and `app.*`); beside any other type it is `Invalid`.
     pub fn hydrate(&self, types: &[String], tier: SliceTier) -> Result<HydrateReport> {
         self.hydrate_with(types, tier, &[])
     }
 
-    /// `hydrate_with`, ended with `Canceled` soon after `stop` is raised. The
-    /// copy is then unfinished, as after a hydration that failed part way: it
-    /// answers lists and searches marked partial and refuses writes; the queue is untouched.
-    /// Stopped while it waits for a table fill, it leaves the copy as it was.
+    /// Ended with `Canceled` soon after `stop` is raised, leaving the copy unfinished: lists and searches answer marked partial and writes are refused; the queue is untouched. Stopped while it waits for a table fill, it leaves the copy as it was.
     pub fn hydrate_until(
         &self,
         types: &[String],
@@ -104,11 +83,7 @@ impl Core {
         self.hydrate_filling(types, tier, edge_types, None, Fill::Any, stop)
     }
 
-    /// `hydrate_until` for a slice narrowed past its types and tier by
-    /// `query`: the copy then holds, of the rows its types and tier take,
-    /// those the query takes (`device/slice-query-outside`). `None` is
-    /// `hydrate_until`. A query that narrows by edges or another row is
-    /// `Invalid`, since an event cannot be judged by the row it carries.
+    /// `hydrate_until` for a slice narrowed by `query` (`device/slice-query-outside`). A query that narrows by edges or another row is `Invalid`, since an event cannot be judged by the row it carries.
     pub fn hydrate_sliced(
         &self,
         types: &[String],
@@ -120,16 +95,7 @@ impl Core {
         self.hydrate_filling(types, tier, edge_types, query, Fill::Any, stop)
     }
 
-    /// `hydrate_until` for a copy that must only ever be filled again in
-    /// place (`device/refill-in-place-only`): wherever the fill could not
-    /// keep the rows, queue and files the copy holds, it is refused
-    /// `CopyExpired` with the reason before anything is cleared, and the copy
-    /// stays as it was. The reasons are `not_stale`, `instance_changed`,
-    /// `reach_changed`, `slice_changed` and `head_past_log`. A refusal of the
-    /// credential or the reach by the server still ends a stale copy,
-    /// keeping the queue (`device/refill-in-place-only-server-ends`), and
-    /// can also carry `reach_changed`: the copy's `hydration` then reads
-    /// `Expired`, where a refused fill leaves a stale copy `Stale`.
+    /// For a copy that must only ever be filled again in place (`device/refill-in-place-only`): where the fill could not keep the rows, queue and files, it is refused `CopyExpired` with a reason before anything is cleared. The reasons are `not_stale`, `instance_changed`, `reach_changed`, `slice_changed` and `head_past_log`. A refusal of the credential or reach by the server still ends a stale copy (`device/refill-in-place-only-server-ends`).
     pub fn hydrate_in_place_only(
         &self,
         types: &[String],
@@ -170,8 +136,7 @@ impl Core {
         Ok(report)
     }
 
-    /// Holds every edge of `edge_types` the key reads, whichever ends the
-    /// copy holds. `types` reads as in [`Core::hydrate`].
+    /// Holds every edge of `edge_types` the key reads, whichever ends the copy holds.
     pub fn hydrate_with(
         &self,
         types: &[String],
@@ -181,16 +146,13 @@ impl Core {
         self.hydrate_until(types, tier, edge_types, &NEVER_STOPPED)
     }
 
-    /// A failure does not say whether the catalog changed before it;
-    /// `catch_up_until` does.
+    /// A failure does not say whether the catalog changed before it; `catch_up_until` does.
     pub fn catch_up(&self) -> Result<CatchUpReport> {
         self.catch_up_until(&NEVER_STOPPED)
             .map_err(|failed| failed.error)
     }
 
-    /// Ended with `Canceled` soon after `stop` is raised, keeping the cursor
-    /// of the last event taken. A table fill that `hold_table` or
-    /// `fill_tables` runs is waited for.
+    /// Ended with `Canceled` soon after `stop` is raised, keeping the cursor of the last event taken.
     pub fn catch_up_until(
         &self,
         stop: &AtomicBool,
@@ -209,7 +171,6 @@ impl Core {
         result
     }
 
-    /// `waits` has it wait for a table fill rather than be refused.
     fn catch_up_pass(
         &self,
         stop: &AtomicBool,
@@ -248,10 +209,6 @@ impl Core {
         self.caught_up_to_head(CAUGHT_UP_WAIT, stop).map(drop)
     }
 
-    /// Takes the server's events through the last one its log holds now,
-    /// waiting on whatever moves the cursor rather than taking any twice.
-    /// `Some` says why the copy is not there yet; an error is one a caller
-    /// may not get past.
     pub(crate) fn caught_up_to_head(
         &self,
         within: Duration,
@@ -262,7 +219,6 @@ impl Core {
         let _ends_by = http::EndsBy::hold(Some(deadline));
         let target = match catch_up::last_carried(self, self.http()?, deadline, stop) {
             Ok(target) => target,
-            // The copy is no longer the server's, which a writer has recorded.
             Err(CoreError::CopyExpired { reason, server }) if reason == http::INSTANCE_CHANGED => {
                 return Err(CoreError::CopyExpired { reason, server });
             }
@@ -320,7 +276,6 @@ impl Core {
             .is_some_and(|cursor| cursor >= target))
     }
 
-    /// A catch-up pass that `deadline` stops as `stop` does.
     fn catch_up_by(
         &self,
         deadline: std::time::Instant,
@@ -344,30 +299,10 @@ impl Core {
         })
     }
 
-    /// `on_change` is called with no lock on the store held, so it may read
-    /// the row it is told about.
-    ///
-    /// On a copy never hydrated, or whose hydration is under way or was
-    /// interrupted, it waits, asking the server nothing, until a hydration
-    /// completes and no hydration or catch-up still holds the stream, then
-    /// follows. It waits the same way while a table fill that `hold_table` or
-    /// `fill_tables` runs holds the stream. `stop` ends the wait as it ends
-    /// the follow. An expired copy is refused at once, as it stands. A second
-    /// follow is refused at once, waiting or not.
-    ///
-    /// `told_unreachable` says the caller was last told `server.unreachable`
-    /// by a follow before this one, so this one says `server.reachable` when
-    /// a stream first takes an event or goes live, and nothing before
-    /// (`device/follow-told-reachable`).
-    ///
-    /// Each time it says `server.reachable` with work queued for a drain,
-    /// it drains once, on a thread of its own so the stream is read
-    /// meanwhile, and tells `queue.drained` or `queue.not_drained`
-    /// (`device/follow-drains-reachable`). That drain waits for one under
-    /// way to end, and then does only the work left. That drain watches
-    /// `stop` as `drain_until` does, and the follow raises `stop` itself
-    /// when it ends, however it ends, so no write goes out after either:
-    /// give each follow a flag of its own.
+    /// `on_change` is called with no lock on the store held, so it may read the row it is told about.
+    /// On a copy not yet hydrated it waits, asking the server nothing, until a hydration completes, then follows; `stop` ends the wait. An expired copy, or a second follow, is refused at once.
+    /// `told_unreachable` says the caller was last told `server.unreachable`, so this follow says `server.reachable` when a stream first takes an event or goes live (`device/follow-told-reachable`).
+    /// Each time it says `server.reachable` with work queued it drains once, on a thread of its own (`device/follow-drains-reachable`). The follow raises `stop` itself when it ends, so give each follow a flag of its own.
     pub fn follow(
         &self,
         stop: &AtomicBool,
@@ -387,8 +322,6 @@ impl Core {
         )
     }
 
-    /// The follow a watch holds. `owes_drain` has it drain once at its first
-    /// stream, as it does after the server was lost.
     pub(crate) fn follow_watched(
         &self,
         stop: &AtomicBool,
@@ -425,11 +358,7 @@ impl Core {
         self.follow_claimed(http, streaming, stop, how, on_change, |_| {}, on_contact)
     }
 
-    /// A folder's watch hydrates its copy on the thread that follows it, so
-    /// this refuses a copy that is not hydrated rather than wait for a
-    /// hydration that thread would never run. It never drains: the watch's
-    /// own pass drains, and keeps the folder's books as it does. A table fill
-    /// is waited for.
+    /// A folder's watch hydrates its copy on the thread that follows it, so this refuses a copy that is not hydrated rather than wait for a hydration that thread would never run.
     pub(crate) fn follow_observed(
         &self,
         stop: &AtomicBool,
@@ -462,7 +391,6 @@ impl Core {
         )
     }
 
-    /// `None` where `stop` was raised while it waited.
     fn claim_stream_once_hydrated(&self, stop: &AtomicBool) -> Result<Option<StreamClaim<'_>>> {
         let mut waited = false;
         let mut met = false;
@@ -553,12 +481,7 @@ impl Core {
         self.try_claim_stream(mover).map_err(|_| one_at_a_time())
     }
 
-    /// Waits while a table fill holds the stream, and is refused with any
-    /// other holder. A free stream is claimed before `stop` is looked at;
-    /// `None` where `stop` was raised while it waited.
-    ///
-    /// No caller holds the connection or the watch's lock while it waits,
-    /// as the fill needs the one and the watch's dispatcher the other.
+    /// A free stream is claimed before `stop` is looked at. No caller holds the connection or the watch's lock while it waits, as the fill needs the one and the watch's dispatcher the other.
     pub(crate) fn claim_stream_waiting(
         &self,
         mover: Mover,
@@ -582,9 +505,7 @@ impl Core {
         }
     }
 
-    /// Waits at most one poll for a table fill to let the stream go. A
-    /// call's first wait reaches `stream-waiting-for-fill` with the lock let
-    /// go, so a call held there never holds up the fill's end.
+    /// A call's first wait reaches `stream-waiting-for-fill` with the lock let go, so a call held there never holds up the fill's end.
     fn wait_for_fill<'a>(
         &'a self,
         streaming: MutexGuard<'a, Streaming>,
@@ -608,7 +529,6 @@ impl Core {
         }
     }
 
-    /// Refused with what holds the stream.
     pub(crate) fn try_claim_stream(
         &self,
         mover: Mover,
