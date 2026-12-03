@@ -835,7 +835,7 @@ it(
 );
 
 it(
-  "verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover",
+  "verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover",
   async () => {
     // A server of its own, with no stand-in for Sigstore.
     const install = await installed("updates-swap-sigstore", "sigstore");

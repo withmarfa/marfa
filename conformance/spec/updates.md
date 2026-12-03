@@ -240,7 +240,7 @@ When the server judges a release's proof of origin, the server MUST accept it on
 
 **Reason:** a file in a release is not proof by itself. The server fetches no trust root, so a new one arrives in a newer release, and an owner whose server is too old to know Sigstore's current keys installs the release with the install script.
 
-**Tests:** `compliance/updates-swap.test.ts › verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover`.
+**Tests:** `compliance/updates-swap.test.ts › verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover`.
 
 ### `updates/swap-proof-signer`
 
