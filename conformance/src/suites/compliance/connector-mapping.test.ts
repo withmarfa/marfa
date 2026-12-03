@@ -153,7 +153,7 @@ describe("reading a mapping", () => {
 });
 
 describe("a plugin's default mapping", () => {
-  it("refuses at install a default_mapping that names a target type, enabled or a member a kind's mapping does not hold, or a field its own type refuses, naming each path", async () => {
+  it("refuses at install a default_mapping that names a target type or a member a kind's mapping does not hold, or a field its own type refuses, naming each path", async () => {
     const part = fresh();
     const plugin: ConnectorPlugin = {
       name: `defaults-${part}`,
@@ -169,7 +169,7 @@ describe("a plugin's default mapping", () => {
           name: "issue",
           type: plugin.issue,
           direction: "in",
-          default_mapping: { enabled: false, colour: "red" },
+          default_mapping: { colour: "red" },
         },
         {
           name: "comment",
@@ -184,7 +184,6 @@ describe("a plugin's default mapping", () => {
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
       "connector.kinds.0.default_mapping.colour",
-      "connector.kinds.0.default_mapping.enabled",
       "connector.kinds.1.default_mapping.target_type",
     ]);
     expect((await owner.getPlugin(plugin.name)).status).toBe(404);
@@ -1165,7 +1164,7 @@ describe("a mapping in an archive", () => {
       };
       const target = await bootFreshServer("connector-mapping-defaults");
       try {
-        const shape = withDefault({ enabled: false });
+        const shape = withDefault({ colour: "red" });
         const misshapen = await local(target).restoreArchive(shape.edited);
         expect(misshapen.status).toBe(400);
         expect(misshapen.error?.error.code).toBe("validation_error");

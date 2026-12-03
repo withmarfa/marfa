@@ -782,7 +782,7 @@ While a registered type declares a thumbnail field under a name other than the t
 
 While no field of a registered type conflicts with a type in its chain, the server MUST omit `conflicts` from that type's entry in `GET /types`.
 
-**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`., `compliance/type-conflicts-thumbnail.test.ts › keeps the shipped parent and a subtype that agrees free of conflicts`.
+**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`, `compliance/type-conflicts-thumbnail.test.ts › keeps the shipped parent and a subtype that agrees free of conflicts`.
 
 ### `types/conflict-items-served`
 

@@ -794,6 +794,11 @@ describe("mapping previews", () => {
         ["result.source_item"],
       ],
       [{ type: plugin.issue, properties: fields, fields }, ["result.fields"]],
+      [
+        { type: plugin.issue, properties: fields, tags: "later" },
+        ["result.tags"],
+      ],
+      [{ type: plugin.issue, properties: fields, tags: [1] }, ["result.tags"]],
       [{ title: "Rendered" }, ["result.type", "result.properties"]],
     ] as const) {
       const refused = await own.answerMappingPreview(plugin.name, preview.id, {
@@ -819,6 +824,7 @@ describe("mapping previews", () => {
       type: plugin.issue,
       properties: fields,
       title: "Rendered",
+      tags: ["reading", "later"],
       source_item: item.id,
     };
     const kept = await own.answerMappingPreview(plugin.name, preview.id, {

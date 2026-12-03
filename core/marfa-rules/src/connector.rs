@@ -140,7 +140,6 @@ impl Field {
     }
 }
 
-/// Where a kind's tags land.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tags {
     Marfa,
@@ -170,7 +169,6 @@ impl Tags {
     }
 }
 
-/// Which of `tags` and `favorite` a kind's entry may hold.
 #[derive(Clone, Copy)]
 struct Declared {
     tags: bool,

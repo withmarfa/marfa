@@ -76,54 +76,59 @@ afterAll(async () => {
   await server?.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-describe.each(PARENTS)("a registered subtype of %s that declares a thumbnail of its own", (parent) => {
-  it("lists a text field named thumbnail as a conflict with the inherited thumbnail", async () => {
-    const { type, body } = await listed(idOf("text", parent));
-    expect(type.conflicts).toEqual([
-      {
-        field: "thumbnail",
-        attribute: "type",
-        inherited_from: parent,
-        inherited: 'type "thumbnail"',
-        declared: 'type "string"',
-      },
-    ]);
-    await expectMatchesSchema("GET", "/types", 200, body);
-  });
+describe.each(PARENTS)(
+  "a registered subtype of %s that declares a thumbnail of its own",
+  (parent) => {
+    it("lists a text field named thumbnail as a conflict with the inherited thumbnail", async () => {
+      const { type, body } = await listed(idOf("text", parent));
+      expect(type.conflicts).toEqual([
+        {
+          field: "thumbnail",
+          attribute: "type",
+          inherited_from: parent,
+          inherited: 'type "thumbnail"',
+          declared: 'type "string"',
+        },
+      ]);
+      await expectMatchesSchema("GET", "/types", 200, body);
+    });
 
-  it("lists a second thumbnail under another name as a conflict", async () => {
-    const { type, body } = await listed(idOf("another", parent));
-    expect(type.conflicts).toEqual([
-      {
-        field: "cover",
-        attribute: "thumbnail",
-        inherited_from: parent,
-        inherited: 'the thumbnail "thumbnail"',
-        declared: 'a second thumbnail "cover"',
-      },
-    ]);
-    await expectMatchesSchema("GET", "/types", 200, body);
-  });
+    it("lists a second thumbnail under another name as a conflict", async () => {
+      const { type, body } = await listed(idOf("another", parent));
+      expect(type.conflicts).toEqual([
+        {
+          field: "cover",
+          attribute: "thumbnail",
+          inherited_from: parent,
+          inherited: 'the thumbnail "thumbnail"',
+          declared: 'a second thumbnail "cover"',
+        },
+      ]);
+      await expectMatchesSchema("GET", "/types", 200, body);
+    });
 
-  it("keeps serving the items of both", async () => {
-    for (const shape of Object.keys(SHAPES) as (keyof typeof SHAPES)[]) {
-      const id = idOf(shape, parent);
-      const properties =
-        parent === "core.bookmark"
-          ? { url: "https://example.com/held" }
-          : { name: "Held" };
-      const created = await client.createItem({ type: id, properties });
-      expect(created.status, `${id}: ${JSON.stringify(created.error)}`).toBe(201);
-      const items = await client.listItems({ type: id });
-      expect(items.status).toBe(200);
-      expect(items.data.data).toHaveLength(1);
-      const read = await client.getItem(created.data.item.id);
-      expect(read.status).toBe(200);
-      expect(read.data.item.type).toBe(id);
-    }
-  });
+    it("keeps serving the items of both", async () => {
+      for (const shape of Object.keys(SHAPES) as (keyof typeof SHAPES)[]) {
+        const id = idOf(shape, parent);
+        const properties =
+          parent === "core.bookmark"
+            ? { url: "https://example.com/held" }
+            : { name: "Held" };
+        const created = await client.createItem({ type: id, properties });
+        expect(created.status, `${id}: ${JSON.stringify(created.error)}`).toBe(
+          201,
+        );
+        const items = await client.listItems({ type: id });
+        expect(items.status).toBe(200);
+        expect(items.data.data).toHaveLength(1);
+        const read = await client.getItem(created.data.item.id);
+        expect(read.status).toBe(200);
+        expect(read.data.item.type).toBe(id);
+      }
+    });
 
-  it("keeps the shipped parent and a subtype that agrees free of conflicts", async () => {
-    expect((await listed(parent)).type.conflicts).toBeUndefined();
-  });
-});
+    it("keeps the shipped parent and a subtype that agrees free of conflicts", async () => {
+      expect((await listed(parent)).type.conflicts).toBeUndefined();
+    });
+  },
+);

@@ -286,11 +286,19 @@ When `POST /plugins` sends a later version of an installed plugin whose connecto
 
 ### `plugins/connector-default-mapping`
 
-If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `tier`, `status_overrides` and `fields`, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `connector.kinds.<index>.default_mapping`.
+If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `enabled`, `tier`, `status_overrides` and `fields`, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `connector.kinds.<index>.default_mapping`.
 
-**Reason:** a default lands a kind on its own type, where the key's type map alone decides what the connector writes (`plugins/reach-own-types`). A default the server takes is the one it answers, gives tiers by and reaches by, so the three never disagree.
+**Reason:** a default lands a kind on its own type, where the key's type map alone decides what the connector writes (`plugins/reach-own-types`). A default the server takes is the one it answers, gives tiers by and reaches by, so the three never disagree. A default that turns the kind off is judged by shape alone, as a saved kind that is off is (`plugins/mapping-disabled-shape`). The owner's `tags` and `favorite` are not a default: a kind that does not want them does not declare them (`plugins/connector-kind-flags`).
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses at install a default_mapping that names a target type, enabled or a member a kind's mapping does not hold, or a field its own type refuses, naming each path`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses at install a default_mapping that names a target type or a member a kind's mapping does not hold, or a field its own type refuses, naming each path`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+
+### `plugins/connector-kind-flags`
+
+If a kind in a bundle's `connector.kinds` gives `tags` or `favorite` that is not a boolean, or a `default_mapping` that holds `tags`, `favorite` or an `enabled` that is not a boolean, then the server MUST answer `400 validation_error` with `details.errors` naming each path, such as `connector.kinds.<index>.tags` or `connector.kinds.<index>.default_mapping.favorite`.
+
+**Reason:** `tags` and `favorite` on a kind say that the kind brings the person's own tags and favorite flag, so the owner's mapping offers a choice for each (`plugins/mapping-tags-default`).
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › refuses at install a kind whose tags or favorite is not a boolean, and a default_mapping holding tags, favorite or an enabled that is not a boolean, naming each path`.
 
 ### `plugins/connector-refused-nothing`
 
@@ -483,6 +491,12 @@ If `POST /restore` would restore a plugin whose connector names a `default_mappi
 **Reason:** a restored plugin's default is the mapping its connector's key reaches by until the owner saves one, so it is judged as installing judges it.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose plugin's default_mapping installing would refuse, naming its line, and restores nothing`.
+
+### `plugins/restore-default-enabled`
+
+When `POST /restore` restores a plugin whose connector names a `default_mapping` that holds `enabled` and otherwise passes `plugins/connector-default-mapping`, the server MUST restore the plugin and answer that kind's `enabled` as the default gives it, as `plugins/mapping-default-enabled` does.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › accepts a restore of a plugin whose default_mapping holds enabled, and answers that kind off on the instance it lands on`.
 
 ### `plugins/restore-connector-held`
 
@@ -1318,13 +1332,13 @@ The server MUST NOT write a one-time link's code, a host's key or a connector's 
 
 ## A connector's mapping
 
-A plugin's `connector` object names its `source` and its `kinds`. Each kind has a `name`, its own `type` (one of the bundle's types), a `direction` (`in`, `out` or `both`) and, optionally, a `default_mapping`: an object with any of `tier`, `status_overrides` and `fields` of one kind's entry below (`plugins/connector-default-mapping`). A plugin's connector key is a live key whose own `source` is the source the server recorded for an installed plugin's connector (`plugins/connector-recorded`), which one plugin alone holds (`plugins/connector-source-plugin`).
+A plugin's `connector` object names its `source` and its `kinds`. Each kind has a `name`, its own `type` (one of the bundle's types), a `direction` (`in`, `out` or `both`) and, optionally, a `default_mapping`: an object with any of `enabled`, `tier`, `status_overrides` and `fields` of one kind's entry below (`plugins/connector-default-mapping`). A kind may also declare `tags` and `favorite`, each `true` or `false`, which say that it brings the person's own tags and favorite flag (`plugins/connector-kind-flags`). A plugin's connector key is a live key whose own `source` is the source the server recorded for an installed plugin's connector (`plugins/connector-recorded`), which one plugin alone holds (`plugins/connector-source-plugin`).
 
-The mapping is the owner's choice of what each kind brings: `{ version, kinds, rewrites }`, where `kinds` holds one entry per kind of the connector, `{ enabled, target_type, tier, status_overrides, fields }`. `fields` is keyed by a field of `target_type`, each `{ "from": <field of the kind's own type> }`, `{ "fixed": <value> }` or `{ "template": <Jinja text> }`. `status_overrides` maps a status word of the kind's own type to a status word of `target_type`. The connector applies the mapping as it writes; the server stores it, judges it and decides from it what the connector's key may write.
+The mapping is the owner's choice of what each kind brings: `{ version, kinds, rewrites }`, where `kinds` holds one entry per kind of the connector, `{ enabled, target_type, tier, status_overrides, fields }`, and, on a kind that declares them, `tags` (`"marfa"`, `"none"` or `{ "field": <field of target_type> }`) and `favorite` (a boolean). `fields` is keyed by a field of `target_type`, each `{ "from": <field of the kind's own type> }`, `{ "fixed": <value> }` or `{ "template": <Jinja text> }`. `status_overrides` maps a status word of the kind's own type to a status word of `target_type`. The connector applies the mapping as it writes; the server stores it, judges it and decides from it what the connector's key may write.
 
 ### `plugins/mapping-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector/mapping` for an installed plugin with a `connector`, the server MUST answer `200` with `version`, `kinds` holding one entry for each kind the plugin's `connector` names, each with `enabled`, `target_type`, `tier`, `status_overrides` and `fields`, and `rewrites`.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector/mapping` for an installed plugin with a `connector`, the server MUST answer `200` with `version`, `kinds` holding one entry for each kind the plugin's `connector` names, each with `enabled`, `target_type`, `tier`, `status_overrides` and `fields`, with `tags` where the kind declares `tags` and `favorite` where it declares `favorite` (`plugins/mapping-tags-default`), and `rewrites`.
 
 **Reason:** the connector reads its mapping as it runs, and an app draws the owner's mapping page from the same answer.
 
@@ -1332,7 +1346,7 @@ When a caller holding `connectors.manage`, or the plugin's connector key, sends 
 
 ### `plugins/mapping-default`
 
-While no mapping has been saved for a plugin, the server MUST answer `GET /plugins/{name}/connector/mapping` with `version` `0` and each kind's entry holding `enabled` `true`, `target_type` the kind's own type, and each member its `default_mapping` names, and otherwise `tier` `feed`, `status_overrides` `{}` and `fields` holding `{ "from": <field> }` for each field `target_type` declares that the kind's own type also declares.
+While no mapping has been saved for a plugin, the server MUST answer `GET /plugins/{name}/connector/mapping` with `version` `0` and each kind's entry holding `enabled` as `plugins/mapping-default-enabled` gives it, `target_type` the kind's own type, and each member its `default_mapping` names, and otherwise `tier` `feed`, `status_overrides` `{}` and `fields` holding `{ "from": <field> }` for each field `target_type` declares that the kind's own type also declares.
 
 **Reason:** a new connector starts at the feed under its own types, as the plugin's author meant it, until the owner chooses otherwise.
 
@@ -1368,11 +1382,11 @@ When a caller holding `connectors.manage` sends `PUT /plugins/{name}/connector/m
 
 ### `plugins/mapping-save-defaults`
 
-When `PUT /plugins/{name}/connector/mapping` leaves out a kind, or a member of a kind's entry, the server MUST store that kind or member as its default (`plugins/mapping-default`) gives it, except that, in an entry whose `target_type` is not the kind's own type, `fields` left out are `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares, and `status_overrides` left out are `{}`.
+When `PUT /plugins/{name}/connector/mapping` leaves out a kind, or a member of a kind's entry, the server MUST store that kind or member as its default (`plugins/mapping-default`) gives it, including `enabled` as the plugin's default gives it, and `tags` `"marfa"` and `favorite` `true` for a kind that declares them, except that, in an entry whose `target_type` is not the kind's own type, `fields` left out are `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares, and `status_overrides` left out are `{}`, and `fields` left out never hold the field the entry's `tags` names.
 
-**Reason:** a kind's default `fields` and `status_overrides` are made for its own type, and on another target they would name fields and status words that type may not declare.
+**Reason:** a kind's default `fields` and `status_overrides` are made for its own type, and on another target they would name fields and status words that type may not declare. A field `tags` fills has one writer (`plugins/mapping-tags-field-once`).
 
-**Tests:** `compliance/connector-mapping.test.ts › saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`, `› stores the fields both types declare for a target type a saved kind names without fields, and its own defaults once it lands back`, `› stores no status overrides for a target type a saved kind names without them, and its own defaults once it lands back`.
+**Tests:** `compliance/connector-mapping.test.ts › saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`, `› stores the fields both types declare for a target type a saved kind names without fields, and its own defaults once it lands back`, `› stores no status overrides for a target type a saved kind names without them, and its own defaults once it lands back`, `compliance/connector-mapping-choices.test.ts › stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
 
 ### `plugins/mapping-stale`
 
@@ -1392,9 +1406,9 @@ If a caller without `connectors.manage` sends `PUT /plugins/{name}/connector/map
 
 ### `plugins/mapping-shape`
 
-If `PUT /plugins/{name}/connector/mapping` sends a body that is not an object holding `version` as a whole number and `kinds` as an object, a member other than `version` and `kinds`, a kind's entry that is not an object or holds a member other than `enabled`, `target_type`, `tier`, `status_overrides` and `fields`, an `enabled` that is not a boolean, a `target_type` that is not text, a `tier` other than `feed` or `library`, a `status_overrides` that is not an object of text, or a field entry that is not an object holding exactly one of `from` as text, `fixed` or `template` as text, then the server MUST answer `400 validation_error` with `details.errors` naming the `path` of each.
+If `PUT /plugins/{name}/connector/mapping` sends a body that is not an object holding `version` as a whole number and `kinds` as an object, a member other than `version` and `kinds`, a kind's entry that is not an object or holds a member other than `enabled`, `target_type`, `tier`, `status_overrides`, `fields`, `tags` and `favorite`, an `enabled` or a `favorite` that is not a boolean, a `tags` that is not `"marfa"`, `"none"` or an object holding exactly `field` as text, a `target_type` that is not text, a `tier` other than `feed` or `library`, a `status_overrides` that is not an object of text, or a field entry that is not an object holding exactly one of `from` as text, `fixed` or `template` as text, then the server MUST answer `400 validation_error` with `details.errors` naming the `path` of each.
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses 400 validation_error a mapping whose shape is wrong, naming each path`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses 400 validation_error a mapping whose shape is wrong, naming each path`, `compliance/connector-mapping-choices.test.ts › refuses tags or favorite on a kind that does not declare it, and a favorite or tags of the wrong shape, naming each path`.
 
 ### `plugins/mapping-unknown-kind`
 
@@ -1458,7 +1472,51 @@ When `PUT /plugins/{name}/connector/mapping` holds a kind with `enabled` `false`
 
 **Reason:** a kind that brings nothing gives no reach, so a target type deleted since it was chosen does not stop the owner saving the rest. Turning the kind on again is a save, judged whole.
 
-**Tests:** `compliance/connector-mapping.test.ts › saves a disabled kind whose target type is not registered, and refuses the same kind enabled`.
+**Tests:** `compliance/connector-mapping.test.ts › saves a disabled kind whose target type is not registered, and refuses the same kind enabled`, `compliance/connector-mapping-choices.test.ts › refuses a target type without the tags field when the kind is on, and takes it when the kind is off`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+
+### `plugins/mapping-default-enabled`
+
+While no mapping has been saved for a plugin, the server MUST answer each kind's `enabled` as its `default_mapping` gives it, and `true` for a kind whose `default_mapping` leaves it out.
+
+**Reason:** an author may ship a kind turned off, such as one that brings the pictures of a bookmark, for the owner to turn on.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+
+### `plugins/mapping-tags-default`
+
+While no mapping has been saved for a plugin, the server MUST answer `tags` `"marfa"` for each kind that declares `tags` and `favorite` `true` for each kind that declares `favorite`.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › answers tags marfa and favorite true for a kind that declares them, and neither for one that does not, before a mapping is saved`.
+
+### `plugins/mapping-tags-absent`
+
+The server MUST NOT answer `tags` for a kind that does not declare `tags`, nor `favorite` for a kind that does not declare `favorite`, whatever a stored mapping holds.
+
+**Reason:** a choice is the owner's answer to something the plugin offers, so a kind that offers nothing has none to show. A newer version that stops declaring a member leaves a stored choice unanswered, as an entry for a kind it no longer names is (`plugins/mapping-kinds-from-plugin`).
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › answers tags marfa and favorite true for a kind that declares them, and neither for one that does not, before a mapping is saved`, `compliance/connector-mapping-choices.test.ts › answers neither member for a kind whose plugin declares them false`, `compliance/connector-mapping-choices.test.ts › stops answering a choice for a member it no longer declares, refuses a save that names it, and takes a save that leaves it out`.
+
+### `plugins/mapping-tags-undeclared`
+
+If `PUT /plugins/{name}/connector/mapping` gives `tags` or `favorite` to a kind that does not declare it, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.tags` or `kinds.<kind>.favorite`.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › refuses tags or favorite on a kind that does not declare it, and a favorite or tags of the wrong shape, naming each path`.
+
+### `plugins/mapping-tags-field`
+
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` where its `target_type` declares no field of that name or one that is not a list of text, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.tags.field`.
+
+**Reason:** a comma-joined text cannot be carried back to the service, so only a list of text holds the tags. A kind that is off is judged by shape alone (`plugins/mapping-disabled-shape`), so a target type that lost the field does not stop the owner turning the kind off.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › refuses a tags field that is not a list of text, that the target type does not declare, or that fields also fills, naming the path`, `compliance/connector-mapping-choices.test.ts › refuses a target type without the tags field when the kind is on, and takes it when the kind is off`.
+
+### `plugins/mapping-tags-field-once`
+
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` and also an entry for `<name>` in its `fields`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<name>`.
+
+**Reason:** a field has one writer: the tags or the field's own entry.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › refuses a tags field that is not a list of text, that the target type does not declare, or that fields also fills, naming the path`.
 
 ### `plugins/mapping-judged-committed`
 
@@ -1679,6 +1737,14 @@ When a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/
 **Reason:** the owner sees how many items a rewrite would move before asking for it. Items already on the target type stay where they are. The server does not know which kind wrote an item, so a type two kinds were mapped onto before counts the connector's items of both under each kind. A kind that is off writes nothing, so a rewrite moves none of its items.
 
 **Tests:** `compliance/connector-mapping.test.ts › counts exactly the items under the connector's source that a rewrite would move onto a kind's target type, from its own type and from a type it was mapped onto before, and changes no item on a save or a rewrite`, `compliance/connector-reach.test.ts › counts and opens under each kind the connector's own items of both kinds on a type both were mapped onto before, and moves each onto its own kind's target`, `› counts nothing and moves from no type for a kind turned off`.
+
+### `plugins/rewrite-default-off`
+
+While no mapping has been saved and a kind's `default_mapping` gives `enabled` `false`, the server MUST treat that kind in `POST /plugins/{name}/connector/mapping/rewrite` and in `rewrites` as it treats a kind a saved mapping turns off: left out when no kind is named, with `count` 0 and no type to move from.
+
+**Reason:** a kind that is off writes nothing, however it came to be off, so a rewrite moves none of its items.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › counts a kind its plugin turns off as it counts one the owner saved off: left out with no kind named, and nothing to move`.
 
 ### `plugins/rewrite-request`
 
@@ -1954,9 +2020,9 @@ If `POST /plugins/{name}/connector/previews/{id}` sends a body holding neither o
 
 ### `plugins/preview-result-form`
 
-If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends holds a member other than `type`, `properties`, `title` and `source_item`, gives as `type` other than the `target_type` of the preview's `mapping`, or of its kind in the mapping in force where its `mapping` is `null`, gives as `properties` other than an object, gives a `title` that is not text, or gives a `source_item` that is neither text nor `null`, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `result.type`, and change nothing.
+If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends holds a member other than `type`, `properties`, `title`, `tags` and `source_item`, gives as `type` other than the `target_type` of the preview's `mapping`, or of its kind in the mapping in force where its `mapping` is `null`, gives as `properties` other than an object, gives a `title` that is not text, gives `tags` that is not a list of text, or gives a `source_item` that is neither text nor `null`, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `result.type`, and change nothing.
 
-**Reason:** an app and a connector agree on one form: the item as it would land, its target type and its fields in `properties`, with the title it would show and the `id` of the item it was rendered from, or `null` where the connector rendered it from its service. The server checks the form and never renders a field itself.
+**Reason:** an app and a connector agree on one form: the item as it would land, its target type and its fields in `properties`, with the title it would show, the tags it would land with and the `id` of the item it was rendered from, or `null` where the connector rendered it from its service. The server checks the form and never renders a field itself.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a result that is not an item of the kind's target type, naming each path, and keeps one that is`.
 

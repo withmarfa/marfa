@@ -1770,7 +1770,7 @@ marfa plugins status [OPTIONS] <NAME>
 
 ### marfa plugins mapping
 
-A plugin connector's mapping: for each kind it brings, whether it comes in, the type and tier it lands as, its status words and its fields.
+A plugin connector's mapping: for each kind it brings, whether it comes in, the type and tier it lands as, its status words and its fields, and, where the plugin declares them, where its tags land and whether its favorites carry.
 
 ```text
 marfa plugins mapping [OPTIONS] <COMMAND>

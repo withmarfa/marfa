@@ -271,6 +271,130 @@ describe("plugins from the terminal", () => {
     }
   });
 
+  it("sets where a kind's tags land and whether its favorites carry from a YAML file, shows both, and refuses a tags field the type does not hold", async () => {
+    const name = `${root}-tagged`;
+    const source = `clit${root.replaceAll(/[^a-z0-9]/g, "").slice(-10)}`;
+    const folder = tempFolder("marfa-plugin-tags-");
+    const bundle = join(folder, `${name}.plugin.json`);
+    const type = `${source}.bookmark`;
+    writeFileSync(
+      bundle,
+      JSON.stringify({
+        ...bundleOf(name, type, "1.0.0"),
+        types: [
+          {
+            ...definition(type),
+            fields: {
+              title: { type: "string" },
+              keywords: { type: "array", items_type: "string" },
+              note: { type: "string" },
+            },
+          },
+        ],
+        connector: {
+          source,
+          source_name: "Bookmarks",
+          kinds: [
+            {
+              name: "bookmark",
+              type,
+              direction: "in",
+              tags: true,
+              favorite: true,
+            },
+          ],
+          runs: { on: "host" },
+        },
+      }),
+    );
+    const minted = await new MarfaClient({
+      baseUrl: c.apiUrl,
+      controlSocket: process.env.MARFA_CONTROL_SOCKET,
+    }).createKey({
+      label: "plugins mapping tags",
+      source: `${source}-owner`,
+      permissions: ["schema.write", "connectors.manage"],
+      type_permissions: { [`${source}.*`]: "write" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    const owner = new Cli(requireBinary(), c.apiUrl, minted.data.key);
+    interface Shown {
+      version: number;
+      kinds: Record<
+        string,
+        {
+          tags?: unknown;
+          favorite?: boolean;
+          fields: Record<string, unknown>;
+        }
+      >;
+    }
+    try {
+      await owner.json(["plugins", "install", bundle]);
+      const shown = await owner.json<Shown>([
+        "plugins",
+        "mapping",
+        "show",
+        name,
+      ]);
+      expect(shown.kinds.bookmark).toMatchObject({
+        tags: "marfa",
+        favorite: true,
+      });
+
+      const yaml = join(folder, "mapping.yaml");
+      writeFileSync(
+        yaml,
+        "kinds:\n  bookmark:\n    tags:\n      field: keywords\n    favorite: false\n",
+      );
+      const set = await owner.json<Shown>([
+        "plugins",
+        "mapping",
+        "set",
+        name,
+        yaml,
+      ]);
+      expect(set.version).toBe(1);
+      expect(set.kinds.bookmark?.tags).toEqual({ field: "keywords" });
+      expect(set.kinds.bookmark?.favorite).toBe(false);
+      expect(set.kinds.bookmark?.fields).toHaveProperty("title");
+      expect(set.kinds.bookmark?.fields).not.toHaveProperty("keywords");
+      const kept = await owner.json<Shown>([
+        "plugins",
+        "mapping",
+        "show",
+        name,
+      ]);
+      expect(kept.kinds.bookmark).toEqual(set.kinds.bookmark);
+
+      const wrong = join(folder, "wrong.json");
+      writeFileSync(
+        wrong,
+        JSON.stringify({
+          version: 1,
+          kinds: { bookmark: { tags: { field: "note" } } },
+        }),
+      );
+      const refused = await owner.refused([
+        "plugins",
+        "mapping",
+        "set",
+        name,
+        wrong,
+      ]);
+      expect(refused.envelope.error.server?.code).toBe("validation_error");
+      expect(JSON.stringify(refused.envelope)).toContain(
+        "kinds.bookmark.tags.field",
+      );
+    } finally {
+      await owner.run(["plugins", "remove", name]);
+      await new MarfaClient({
+        baseUrl: c.apiUrl,
+        controlSocket: process.env.MARFA_CONTROL_SOCKET,
+      }).revokeKey(minted.data.id);
+    }
+  });
+
   it("installs a plugin by name from a release's index, checking its SHA-256, and sends no credential", async () => {
     const name = `${root}-named`;
     const id = `${root}.named-thing`;

@@ -398,6 +398,8 @@ export interface MappingKind {
   tier: "feed" | "library";
   status_overrides: Record<string, string>;
   fields: Record<string, MappingField>;
+  tags?: "marfa" | "none" | { field: string };
+  favorite?: boolean;
 }
 
 export interface ConnectorMapping {
