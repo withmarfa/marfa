@@ -179,6 +179,10 @@ pub enum Change {
         ids: Vec<String>,
         digest: Option<String>,
     },
+    /// Each distinct id once, with the version it was read at.
+    TrashNamed {
+        named: Vec<(String, Option<i64>)>,
+    },
     Restore {
         id: String,
         version: Option<i64>,
@@ -238,6 +242,7 @@ impl Change {
                 ..
             } => "item.delete",
             Change::Trash { .. } => "items.trash",
+            Change::TrashNamed { .. } => "items.trash_named",
             Change::Restore { .. }
             | Change::Owner {
                 act: OwnerAct::Restore,
@@ -953,6 +958,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             } => self.transition(&id, &state, from.as_deref(), version),
             Change::Delete { id, version } => self.delete(id, version),
             Change::Trash { ids, digest } => self.trash(ids, digest.as_deref()),
+            Change::TrashNamed { named } => self.trash_named(named),
             Change::Restore { id, version } => self.restore(&id, version),
             Change::Purge { id, version } => self.purge(id, version),
             Change::Owner { act, id, version } => {
@@ -2606,6 +2612,24 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         }
         self.unit.audit_set(
             "items.trash",
+            Some(json!({ "ids": ids, "trashed": moved.len() })),
+        )?;
+        Ok(done_ok())
+    }
+
+    fn trash_named(&self, named: Vec<(String, Option<i64>)>) -> Result<Done> {
+        let asked: Vec<Asked> = named
+            .into_iter()
+            .map(|(id, version)| Asked { id, version })
+            .collect();
+        let plan = plan::plan(&self.gate(), Act::BinAlone, &asked)?;
+        let moved = self.moved_to_bin(&plan.moving)?;
+        for item in &moved {
+            self.announce("item.trashed", item)?;
+        }
+        let ids: Vec<&str> = asked.iter().map(|asked| asked.id.as_str()).collect();
+        self.unit.audit_set(
+            "items.trash_named",
             Some(json!({ "ids": ids, "trashed": moved.len() })),
         )?;
         Ok(done_ok())

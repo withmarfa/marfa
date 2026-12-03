@@ -1258,11 +1258,11 @@ While an edge's type is not registered, the server MUST NOT refuse `DELETE /item
 
 ### `edges/block-named`
 
-If `DELETE /items/{id}` or a transition into the bin is refused `400 edge_constraint_violation` for `block` edges whose edge type and both ends the key may read, then the server MUST name each of them in `details.blocking_edges`, wherever in the cascade it stands.
+If `DELETE /items/{id}`, a transition into the bin or `POST /items/trash-named` is refused `400 edge_constraint_violation` for `block` edges whose edge type and both ends the key may read, then the server MUST name each of them in `details.blocking_edges`, wherever it stands among what the request would move.
 
 **Reason:** which edge types block is the registration's `cascade_on_delete`, and the refusal itself is `items/trash-blocked`.
 
-**Tests:** `correctness/edges/edges-cascade.test.ts › custom edge-type with cascade_on_delete=block refuses from item delete while edges exist`, `› names every blocking edge in the cascade, not only the first it meets`, `› names every blocking edge in the cascade on a transition into the bin, as a delete does`, `compliance/edge-hidden-limits.test.ts › counts the edge without naming it, where a key that reads the type is told which`.
+**Tests:** `correctness/edges/edges-cascade.test.ts › custom edge-type with cascade_on_delete=block refuses from item delete while edges exist`, `› names every blocking edge in the cascade, not only the first it meets`, `› names every blocking edge in the cascade on a transition into the bin, as a delete does`, `compliance/edge-hidden-limits.test.ts › counts the edge without naming it, where a key that reads the type is told which`, `compliance/trash-named.test.ts › refuses the whole request for a block edge on either end, and between two named items`.
 
 ### `edges/block-hidden-left-out`
 
@@ -1308,7 +1308,7 @@ When a key deletes an item whose `parent-of` children include children whose typ
 
 ## Parts and their hosts
 
-An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, makes its from item a part and its to item that part's host. A part goes to the bin when its last host does, and comes back with any of them. A part whose hosts are all in the bin stays a part in the bin only while it went there with them.
+An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, makes its from item a part and its to item that part's host. A part goes to the bin when its last host does, but for a host `POST /items/trash-named` moves there (`items/trash-named`), and comes back with any of them. A part whose hosts are all in the bin stays a part in the bin only while it went there with them.
 
 ### `edges/parts-trash`
 

@@ -1274,11 +1274,11 @@ When the revocation of a key commits before an item write bearing that key begin
 
 ### `items/idempotency-operations`
 
-The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
+The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
 
 **Reason:** a client resends a write whose answer it lost. A tag or extension write checks what its sender read only when it names it, so one applied a second time would undo a change made between the two sends.
 
-**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`.
+**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`.
 
 ### `items/idempotency-replay`
 
@@ -1674,7 +1674,7 @@ If a delete or a transition into the bin would move an item that a `block` edge 
 
 When the server refuses a move into the bin with `edge_constraint_violation`, the server MUST name in `details.blocking_edges` no edge the key may not read.
 
-**Tests:** `compliance/edge-hidden-limits.test.ts › refuses a delete held by a blocking edge it cannot see, naming no hidden id`, `correctness/edges/edges-cascade.test.ts › a block edge refuses a transition into the bin as it refuses a delete`.
+**Tests:** `compliance/edge-hidden-limits.test.ts › refuses a delete held by a blocking edge it cannot see, naming no hidden id`, `correctness/edges/edges-cascade.test.ts › a block edge refuses a transition into the bin as it refuses a delete`, `compliance/trash-named.test.ts › names no blocking edge the key may not read`.
 
 ### `items/trash-blocked-bulk`
 
@@ -1783,6 +1783,98 @@ When the trash a preview describes would move an item whose type the key may not
 If `DELETE /items/{id}` would be refused with `400 edge_constraint_violation`, `400 validation_error`, `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-preview` names, then the server MUST answer the preview with the same refusal.
 
 **Tests:** `compliance/trash-preview.test.ts › refuses with the same edge_constraint_violation a delete is refused with, where a block edge holds the item`, `› refuses a key that may only read the item's type with 403 type_not_permitted`, `› answers 404 item_not_found for an item in the trash, and 400 invalid_id for an ID that is not one`.
+
+### `items/trash-named`
+
+When `POST /items/trash-named` names items, the server MUST move into the bin each distinct item its `items` name and no other item.
+
+**Reason:** an app removes its own item without taking what hangs from it, so the cascades of `items/trash-cascade` and the parts of `edges/parts-trash` do not apply, even where every host of a part is named.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`, `› bins a named item once however often it is named`.
+
+### `items/trash-named-edges`
+
+When `POST /items/trash-named` moves an item into the bin, the server MUST keep every edge the item holds.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`.
+
+### `items/trash-named-atomic`
+
+If the server refuses an entry of `POST /items/trash-named`, then the server MUST leave every item the request names as it was.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`, `› refuses the whole request for a block edge on either end, and between two named items`.
+
+### `items/trash-named-version`
+
+If an entry of `POST /items/trash-named` names a `version` other than the one its item holds, then the server MUST answer `409 version_conflict` with the item's state under `current`.
+
+**Reason:** each version is judged in the write that moves the items, so an item changed since the caller read it is never binned unseen.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`.
+
+### `items/trash-named-access`
+
+If `DELETE /items/{id}` would be refused with `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-named` names, then the server MUST answer the request with the same refusal.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a named item the key may not write, read or find out of the bin, as a delete does`.
+
+### `items/trash-named-blocked`
+
+If a `block` edge holds an item `POST /items/trash-named` names, as its from item or its to item, including an edge between two named items, then the server MUST answer `400 edge_constraint_violation`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses the whole request for a block edge on either end, and between two named items`.
+
+### `items/trash-named-beneath-block`
+
+When a `block` edge holds no item `POST /items/trash-named` names, the server MUST NOT refuse the request for that edge, even where the edge holds an item a cascade would reach from a named one.
+
+**Reason:** the cascade does not move that item, so nothing the edge holds goes to the bin.
+
+**Tests:** `compliance/trash-named.test.ts › is not refused for a block edge on a child it leaves in place`.
+
+### `items/trash-named-repeat`
+
+If two entries of `POST /items/trash-named` name one item with different `version` values, an entry that names none counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`.
+
+### `items/trash-named-bounds`
+
+If `items` on `POST /items/trash-named` holds no entry or more than 20, then the server MUST answer `400 validation_error` naming `items`.
+
+**Tests:** `compliance/trash-named.test.ts › takes 1 to 20 entries and refuses none or 21`.
+
+### `items/trash-named-malformed`
+
+If an entry of `POST /items/trash-named` holds a member other than `id` and `version`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses an entry that does not read, binning nothing`.
+
+### `items/trash-named-marks`
+
+When `POST /items/trash-named` moves an item into the bin, the server MUST answer it with no `trashed_by_cascade` or `trashed_with`.
+
+**Reason:** each named item went on its own, so a restore of one brings back no other item the request named.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`.
+
+### `items/trash-named-announced`
+
+When `POST /items/trash-named` moves items into the bin, the server MUST announce an `item.trashed` for each of them.
+
+**Tests:** `compliance/trash-named.test.ts › announces item.trashed for each named item and for no other`.
+
+### `items/trash-named-restore`
+
+When a restore brings back an item `POST /items/trash-named` moved into the bin, the server MUST leave in the bin every other item that request moved.
+
+**Tests:** `compliance/trash-named.test.ts › brings back one named item at a time, and leaves what an earlier trash took where it is`.
+
+### `items/trash-named-earlier-marks`
+
+When a restore brings back an item `POST /items/trash-named` moved into the bin, the server MUST leave in the bin each item an earlier trash moved there without marking it `trashed_with` that item.
+
+**Tests:** `compliance/trash-named.test.ts › brings back one named item at a time, and leaves what an earlier trash took where it is`.
 
 ### `items/cascade-mark`
 

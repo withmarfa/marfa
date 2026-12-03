@@ -279,6 +279,7 @@ fn item_doors(app: Arc<App>) -> Routes {
         .route("/items/lookup", post(lookup::lookup))
         .route("/items/tombstones", post(lookup::settle))
         .route("/items/trash", post(trash::trash))
+        .route("/items/trash-named", post(trash::trash_named))
         .route("/items/trash-preview", post(trash::preview))
         .route("/items/{id}", get(items::read).patch(items::update))
         .route("/items/{id}/transition", post(trash::transition))
