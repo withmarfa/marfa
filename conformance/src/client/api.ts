@@ -412,6 +412,19 @@ export class MarfaClient {
     });
   }
 
+  async trashNamedItems(
+    items: { id: string; version?: number }[],
+    options?: { idempotencyKey?: string },
+  ): Promise<ApiResponse<{ ok: boolean }>> {
+    return this.request<{ ok: boolean }>("/items/trash-named", {
+      method: "POST",
+      body: { items },
+      ...(options?.idempotencyKey && {
+        headers: { "Idempotency-Key": options.idempotencyKey },
+      }),
+    });
+  }
+
   async purgeItem(
     id: string,
     options?: { version?: number },

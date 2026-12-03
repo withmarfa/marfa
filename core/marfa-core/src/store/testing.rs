@@ -35,7 +35,22 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_15(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema
+               SET sql = replace(sql, char(10) || '      ''trash_named_item'',', '')
+               WHERE type = 'table' AND name = 'queue';
+             PRAGMA writable_schema = RESET;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_14(path: &std::path::Path) {
+    as_schema_15(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

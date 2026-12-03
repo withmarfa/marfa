@@ -811,6 +811,10 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<QueuedWrite>(["items", "trash", id]);
   }
 
+  async trashNamedItem(id: string): Promise<Outcome<QueuedWrite>> {
+    return this.json<QueuedWrite>(["items", "trash-named", id]);
+  }
+
   async purgeItem(
     id: string,
     version?: number,

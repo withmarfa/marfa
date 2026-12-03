@@ -2426,6 +2426,12 @@ If a batch of `marfa --socket PATH items bin empty --confirm PURGE` lists a dele
 
 **Tests:** `cli/item-summaries.test.ts › stops an uncertain bin emptying and exposes its outcome through the real socket CLI`.
 
+### `cli/trash-named-cli`
+
+When `marfa items trash-named` names items, the CLI MUST send them to `POST /items/trash-named`, giving a version to each item named as `ID@VERSION` and to no other.
+
+**Tests:** `cli/items.test.ts › trashes only the items trash-named names, judging the version after an @`.
+
 ## An app's data
 
 ### `cli/app-data-delete-pages`

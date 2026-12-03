@@ -607,7 +607,7 @@ fn every_write_to_a_row_or_an_edge_follows_the_one_ahead_of_it() {
     assert_eq!(queue(WriteKind::UploadBlob, None).follows, None);
     assert_eq!(
         Subject::Item.kinds().len() + Subject::Edge.kinds().len(),
-        13
+        14
     );
 }
 

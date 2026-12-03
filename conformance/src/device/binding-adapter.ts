@@ -718,6 +718,10 @@ export class BindingDevice {
     return this.call("deleteItem", id);
   }
 
+  trashNamedItem(id: string): Call<BindingQueuedWrite> {
+    return this.call("trashNamedItem", id);
+  }
+
   release(id: string): Call<boolean> {
     return this.call("release", id);
   }

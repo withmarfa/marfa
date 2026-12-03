@@ -28,6 +28,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("deleteItem", "items trash"),
     reached("previewItemTrash", "items trash"),
     reached("trashItems", "items trash"),
+    reached("trashNamedItems", "items trash-named"),
     reached("restoreItem", "items restore"),
     reached("transitionItem", "items transition"),
     reached("listItemVersions", "items versions"),

@@ -794,6 +794,17 @@ impl Core {
         self.transition_locally(id, WriteKind::DeleteItem, ItemState::Trashed, None, "{}")
     }
 
+    /// As `delete_item`, but the server moves only this item: nothing a cascade or a part would take goes with it.
+    pub fn trash_named_item(&self, id: &str) -> Result<QueuedWrite> {
+        self.transition_locally(
+            id,
+            WriteKind::TrashNamedItem,
+            ItemState::Trashed,
+            None,
+            "{}",
+        )
+    }
+
     pub(crate) fn seen(&self, id: &str) -> Result<Option<Seen>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
@@ -863,6 +874,7 @@ impl Core {
                 depends_on: &[],
             },
         )?;
+        store::note_trash_scope(&tx, id, queued.kind)?;
         tx.commit()?;
         Ok(queued)
     }
@@ -932,9 +944,11 @@ impl Core {
                 }))),
             });
         }
-        let deleting = kind == WriteKind::DeleteItem;
+        let deleting = kind.deletes_item();
         let carried = match kind {
-            WriteKind::DeleteItem => serde_json::json!({ "version": held.version }).to_string(),
+            WriteKind::DeleteItem | WriteKind::TrashNamedItem => {
+                serde_json::json!({ "version": held.version }).to_string()
+            }
             WriteKind::TransitionItem => serde_json::json!({
                 "state": state.as_str(),
                 "from": held.state.as_str(),
@@ -967,6 +981,7 @@ impl Core {
         if deleting {
             store::record_read(&tx, &queued.id, &serde_json::to_value(&held)?)?;
         }
+        store::note_trash_scope(&tx, id, kind)?;
         tx.commit()?;
         Ok(queued)
     }

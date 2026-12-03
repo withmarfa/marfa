@@ -223,7 +223,14 @@ fn move_deletes_behind(
     answered: &WireItem,
     acknowledged: bool,
 ) -> Result<()> {
-    for (id, base) in store::unsent_writes_behind(conn, row, &answered.id, WriteKind::DeleteItem)? {
+    let mut behind = store::unsent_writes_behind(conn, row, &answered.id, WriteKind::DeleteItem)?;
+    behind.extend(store::unsent_writes_behind(
+        conn,
+        row,
+        &answered.id,
+        WriteKind::TrashNamedItem,
+    )?);
+    for (id, base) in behind {
         if base.is_none_or(|base| base >= answered.version) {
             continue;
         }
