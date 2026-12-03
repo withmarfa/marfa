@@ -7376,6 +7376,18 @@ export interface components {
              */
             allow_private_addresses: boolean;
             /**
+             * @description Identifies the stored `enforcement`, or that none is stored: equal enforcement has an equal value. Send it with a change to `enforcement` so a change made since you read isn't undone.
+             * @example 9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20
+             */
+            enforcement_revision: string;
+            /**
+             * @description Types the `source_allowlist` you sent names that no key or app may create items of under a listed source. Present only in the answer to a write that sets the list and leaves such a type.
+             * @example [
+             *       "core.note"
+             *     ]
+             */
+            types_without_writer?: string[];
+            /**
              * @description The key of each secret setting stored with a value Marfa can read, present only while one is. Marfa never returns a secret's value.
              * @example [
              *       "object_store_secret_access_key"
@@ -8627,6 +8639,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "conflict" | "instance_changed" | "sign_in_address_change_unconfirmed" | "sign_in_address_check_failed";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "conflict" | "instance_changed" | "sign_in_address_change_unconfirmed" | "sign_in_address_check_failed" | "version_conflict";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -45443,7 +45472,8 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f"
+                     *       "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
+                     *       "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                      *     }
                      */
                     "application/json": components["schemas"]["InstanceConfig"];
@@ -45759,6 +45789,11 @@ export interface operations {
                      * @example deployment.environment=staging
                      */
                     otel_resource_attributes?: string;
+                    /**
+                     * @description The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.
+                     * @example 9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20
+                     */
+                    enforcement_revision?: string;
                     /** @description The secret settings `GET /config` says are set, accepted so you can send back what it returned. It sets nothing. */
                     secrets_set?: string[];
                     /**
@@ -45941,7 +45976,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                     *       "name": "Example instance"
+                     *       "name": "Example instance",
+                     *       "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                      *     }
                      */
                     "application/json": components["schemas"]["InstanceConfig"];
@@ -46008,8 +46044,9 @@ export interface operations {
             /**
              * @description - `conflict`: the settings changed during the address check. Send it again.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
-             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.
-             *     - `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.
+             *     - `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.
+             *     - `sign_in_address_check_failed`: see `details.reason`.
+             *     - `version_conflict`: `enforcement` changed since your `enforcement_revision`.
              */
             409: {
                 headers: {
@@ -46019,7 +46056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"];
+                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -46308,6 +46345,11 @@ export interface operations {
                      * @example deployment.environment=staging
                      */
                     otel_resource_attributes?: string | null;
+                    /**
+                     * @description The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.
+                     * @example 9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20
+                     */
+                    enforcement_revision?: string;
                     /** @description The secret settings `GET /config` says are set, accepted so you can send back what it returned. It sets nothing. */
                     secrets_set?: string[];
                     /**
@@ -46490,7 +46532,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                     *       "name": "Example instance"
+                     *       "name": "Example instance",
+                     *       "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                      *     }
                      */
                     "application/json": components["schemas"]["InstanceConfig"];
@@ -46557,8 +46600,9 @@ export interface operations {
             /**
              * @description - `conflict`: the settings changed during the address check. Send it again.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
-             *     - `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.
-             *     - `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.
+             *     - `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.
+             *     - `sign_in_address_check_failed`: see `details.reason`.
+             *     - `version_conflict`: `enforcement` changed since your `enforcement_revision`.
              */
             409: {
                 headers: {
@@ -46568,7 +46612,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"];
+                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -49265,6 +49309,8 @@ export interface operations {
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
+                        /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
+                        types_without_writer?: string[];
                         /** @description How many connector state documents Marfa stored, for sources the instance held none for. */
                         connector_states_added: number;
                         /** @description How many connector state documents Marfa skipped because the instance already holds one for the source. */
@@ -50071,6 +50117,8 @@ export interface operations {
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
+                        /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
+                        types_without_writer?: string[];
                         /** @description How many connector state documents Marfa stored, for sources the instance held none for. */
                         connector_states_added: number;
                         /** @description How many connector state documents Marfa skipped because the instance already holds one for the source. */

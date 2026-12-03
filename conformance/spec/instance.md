@@ -2754,6 +2754,62 @@ If a read or a write meets pages of the database file that SQLite cannot read, t
 
 `GET /config`, `PUT /config` and `PATCH /config` hold the instance's display name, levers and live settings. What a lever does is `types/strict-mode`, `types/source-allowlist` and `types/source-filter`, and the bounds of a retention are `housekeeping/retention-days-range`. That `PUT /config` replaces the configuration whole is `types/config`, and the code a lever missing a member gets is `types/config-lever-missing-field`.
 
+### `instance/config-revision-read`
+
+When a key holding `config.manage` reads or writes `/config`, the server MUST answer an `enforcement_revision` beside the configuration, whether or not `enforcement` is stored.
+
+**Reason:** the three levers are one setting a write replaces whole, so a client that changes one needs to say which `enforcement` it read.
+
+**Tests:** `compliance/enforcement-writes.test.ts › answers an enforcement_revision that changes with the enforcement and not with another setting`.
+
+### `instance/config-revision-equal`
+
+While the `enforcement` the server stores is the same, the server MUST answer the same `enforcement_revision`, whatever other settings change.
+
+**Reason:** a client compares an `enforcement_revision` it read earlier, so equal enforcement that carried another one would refuse a write that loses nothing.
+
+**Tests:** `compliance/enforcement-writes.test.ts › answers an enforcement_revision that changes with the enforcement and not with another setting`.
+
+### `instance/config-revision-changes`
+
+When the stored `enforcement` changes, by `PUT /config`, `PATCH /config` or a restore, the server MUST answer a different `enforcement_revision`.
+
+**Tests:** `compliance/enforcement-writes.test.ts › answers an enforcement_revision that changes with the enforcement and not with another setting`, `› refuses a revision read before a restore added to the enforcement`.
+
+### `instance/config-revision-stale`
+
+If `PUT /config` or `PATCH /config` would change the stored `enforcement` and names an `enforcement_revision` other than the current one, then the server MUST answer `409 version_conflict` with the current one in `details.enforcement_revision`.
+
+**Reason:** the client read the enforcement before another write changed it, and its write would undo an access rule unseen. A `PUT` that leaves `enforcement` out removes it, so it is such a change.
+
+**Tests:** `compliance/enforcement-writes.test.ts › refuses a PATCH naming a revision the enforcement has changed since, and writes nothing of the request`, `› refuses a PUT naming a stale revision, whether it replaces the enforcement or leaves it out`, `› lets one of the writes naming one revision change the enforcement`, `› refuses a revision read before a restore added to the enforcement`.
+
+### `instance/config-revision-stale-unwritten`
+
+If the server refuses a write for a stale `enforcement_revision`, then the server MUST NOT write any setting the body names.
+
+**Tests:** `compliance/enforcement-writes.test.ts › refuses a PATCH naming a revision the enforcement has changed since, and writes nothing of the request`.
+
+### `instance/config-revision-unchanged`
+
+When a `PUT /config` or `PATCH /config` that would leave the stored `enforcement` as it is names an `enforcement_revision` other than the current one, the server MUST NOT refuse it for that.
+
+**Reason:** it can undo nothing, and a body sent back whole carries the `enforcement_revision` it was read with.
+
+**Tests:** `compliance/enforcement-writes.test.ts › takes a write naming a stale revision that leaves the enforcement as it is`.
+
+### `instance/config-revision-optional`
+
+When `PUT /config` or `PATCH /config` names no `enforcement_revision`, the server MUST write the `enforcement` the body asks for, whatever it holds.
+
+**Tests:** `compliance/enforcement-writes.test.ts › takes a write that names no revision, whatever changed since the caller read`.
+
+### `instance/config-revision-invalid`
+
+If `PUT /config` or `PATCH /config` names an `enforcement_revision` that is not a non-empty string, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/enforcement-writes.test.ts › refuses a revision that is not text, writing nothing`.
+
 ### `instance/config-name`
 
 When `PUT /config` supplies `name`, the server MUST store it with whitespace at each end removed.
@@ -2888,7 +2944,7 @@ When a key holding `config.manage` sends `GET /config`, the server MUST answer e
 
 When a key holding `config.manage` sends `GET /config`, the server MUST leave out the field of each setting that has not been set.
 
-**Reason:** an instance that has set nothing answers its `instance_id` alone.
+**Reason:** an instance that has set nothing answers its `instance_id` and `enforcement_revision` alone.
 
 **Tests:** `compliance/instance-config.test.ts › reads back each setting that has been set, and no field for one that has not`.
 

@@ -38,7 +38,13 @@ beforeAll(async () => {
   const current = await client.getConfig();
   expect(current.ok).toBe(true);
   await expectMatchesSchema("GET", "/config", 200, current.data);
-  originalConfig = current.data as Record<string, unknown>;
+  // Putting it back is meant to overwrite what the tests set since, so it names no revision.
+  const { enforcement_revision, ...held } = current.data as Record<
+    string,
+    unknown
+  >;
+  expect(enforcement_revision).toBeDefined();
+  originalConfig = held;
 });
 
 async function setConfig(
@@ -98,20 +104,22 @@ describe("the configuration door", () => {
     };
     const written = await setConfig(lever);
     await expectMatchesSchema("PUT", "/config", 200, written);
-    expect(written).toEqual({ instance_id: instanceId, ...lever });
+    const enforcement_revision = expect.any(String) as unknown;
+    const bare = { instance_id: instanceId, enforcement_revision };
+    expect(written).toEqual({ ...bare, ...lever });
     const read = await client.getConfig();
     expect(read.ok).toBe(true);
-    expect(read.data).toEqual({ instance_id: instanceId, ...lever });
+    expect(read.data).toEqual({ ...bare, ...lever });
 
     const cleared = await setConfig({});
-    expect(cleared).toEqual({ instance_id: instanceId });
+    expect(cleared).toEqual(bare);
     const readAgain = await client.getConfig();
-    expect(readAgain.data).toEqual({ instance_id: instanceId });
+    expect(readAgain.data).toEqual(bare);
 
     const patched = await client.patchConfig(lever);
     expect(patched.status, JSON.stringify(patched.error)).toBe(200);
     await expectMatchesSchema("PATCH", "/config", 200, patched.data);
-    expect(patched.data).toEqual({ instance_id: instanceId, ...lever });
+    expect(patched.data).toEqual({ ...bare, ...lever });
     await setConfig({});
   });
 

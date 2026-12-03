@@ -37,6 +37,13 @@ impl Levers {
         Value::Object(self.0.clone())
     }
 
+    pub fn source_allowlist(&self) -> Option<(Vec<String>, Vec<String>)> {
+        self.0.get("source_allowlist").map(|block| {
+            let scope = Scope::of(block);
+            (scope.types, scope.sources)
+        })
+    }
+
     pub fn from_body(value: &Value) -> Result<Levers> {
         Levers::from_body_at(value, "enforcement_override")
     }
@@ -227,6 +234,11 @@ impl Holding {
             .as_ref()
             .filter(|scope| scope.types.iter().any(|held| held == type_id))
             .map(|scope| scope.sources.as_slice())
+    }
+
+    pub fn admits(&self, type_id: &str, source: &str) -> bool {
+        self.allowed_sources(type_id)
+            .is_none_or(|allowed| allowed.iter().any(|name| name == source))
     }
 
     pub fn listed_sources(&self, rules: &Rules, type_id: &str) -> Option<&[String]> {

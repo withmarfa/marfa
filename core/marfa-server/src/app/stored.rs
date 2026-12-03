@@ -380,6 +380,8 @@ pub fn restore(
 pub struct RestoredLevers {
     pub added: Vec<String>,
     pub skipped: Vec<String>,
+    /// The types and sources of the source allow-list, where the restore stored it.
+    pub allowlist: Option<(Vec<String>, Vec<String>)>,
 }
 
 /// An unreadable enforcement row must survive a restore intact.
@@ -399,8 +401,8 @@ fn plan_levers(
                 return Ok((
                     None,
                     RestoredLevers {
-                        added: Vec::new(),
                         skipped,
+                        ..RestoredLevers::default()
                     },
                 ));
             }
@@ -426,8 +428,11 @@ pub fn restore_enforcement(
     tx: &Transaction<'_>,
     archived: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<RestoredLevers> {
-    let (levers, restored) = plan_levers(tx, archived)?;
+    let (levers, mut restored) = plan_levers(tx, archived)?;
     if let Some(levers) = levers {
+        if restored.added.iter().any(|name| name == "source_allowlist") {
+            restored.allowlist = levers.source_allowlist();
+        }
         put(
             tx,
             super::config::ENFORCEMENT_ROW,

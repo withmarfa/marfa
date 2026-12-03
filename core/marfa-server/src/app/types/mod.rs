@@ -105,7 +105,7 @@ fn presented(mut schema: Obj, held: Option<&Provenance>, registry: &Registry) ->
 }
 
 /// Hex SHA-256 of `stored` with keys in sorted order, so equal content has one digest.
-fn digest(stored: &Value) -> String {
+pub(crate) fn digest(stored: &Value) -> String {
     fn write(value: &Value, out: &mut String) {
         match value {
             Value::Object(members) => {

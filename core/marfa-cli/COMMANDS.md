@@ -2789,7 +2789,7 @@ marfa config get [OPTIONS]
 
 ### marfa config replace
 
-Replace the instance configuration whole. Needs `config.manage`.
+Replace the instance configuration whole. A body that carries the `enforcement_revision` from `config get` is refused if it would change `enforcement` and `enforcement` has changed since. Needs `config.manage`.
 
 ```text
 marfa config replace [OPTIONS]
@@ -2804,7 +2804,7 @@ marfa config replace [OPTIONS]
 
 ### marfa config update
 
-Change only the settings the body names; `null` removes one. Needs `config.manage`.
+Change only the settings the body names; `null` removes one. With `enforcement`, send the `enforcement_revision` from `config get`, so a change made since is refused rather than undone. Needs `config.manage`.
 
 ```text
 marfa config update [OPTIONS]

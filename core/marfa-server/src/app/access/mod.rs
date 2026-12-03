@@ -15,6 +15,7 @@ mod schema;
 mod tools;
 mod vendors;
 mod webhooks;
+mod writers;
 
 use rusqlite::Transaction;
 use serde_json::{Value, json};
@@ -39,6 +40,7 @@ pub use vendors::{
     sign_in_reach, unknown_maker_reach,
 };
 pub use webhooks::{Listener, Maker, attention_listeners, standing_maker};
+pub use writers::types_without_writer;
 
 macro_rules! permissions {
     ($($variant:ident = $wire:literal;)*) => {

@@ -779,6 +779,7 @@ export interface RestoreArchiveResponse {
   secrets_to_set: string[];
   enforcement_added: string[];
   enforcement_skipped: string[];
+  types_without_writer?: string[];
   not_restored: { kind: string; message: string }[];
   previous_instance?: {
     instance_id: string;
