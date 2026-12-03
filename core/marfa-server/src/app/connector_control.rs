@@ -373,13 +373,15 @@ fn asked(
     let mapping = match held.get("mapping") {
         None | Some(Value::Null) => None,
         Some(draft @ Value::Object(_)) => match kind {
-            Some(kind) => match connector::read_draft(draft, kind, rules, "mapping", &may_write) {
-                Ok(entry) => Some(entry.to_json()),
-                Err(faults) => {
-                    problems.extend(faults);
-                    None
+            Some(kind) => {
+                match connector::read_draft(draft, connector, kind, rules, "mapping", &may_write) {
+                    Ok(entry) => Some(entry.to_json()),
+                    Err(faults) => {
+                        problems.extend(faults);
+                        None
+                    }
                 }
-            },
+            }
             None => None,
         },
         Some(_) => {

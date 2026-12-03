@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Map, Value};
 
@@ -136,6 +138,24 @@ pub fn names_source(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT EXISTS (SELECT 1 FROM connectors WHERE source = ?1)")?
         .query_row([source], |row| row.get(0))?)
+}
+
+// The agreements are walked source by source, never row by row.
+pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare_cached(
+        "WITH RECURSIVE agreed(source) AS ( \
+             SELECT MIN(source) FROM connector_agreements \
+             UNION ALL \
+             SELECT (SELECT MIN(source) FROM connector_agreements WHERE source > agreed.source) \
+             FROM agreed WHERE agreed.source IS NOT NULL \
+         ) \
+         SELECT source FROM agreed WHERE source IS NOT NULL \
+         UNION SELECT source FROM connectors \
+         UNION SELECT s.source FROM connectors c JOIN api_key_sources s ON s.key_id = c.key_id \
+         UNION SELECT source FROM connector_states",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn hosted_of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {

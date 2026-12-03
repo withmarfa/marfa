@@ -3842,7 +3842,7 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.124, the first that gives each table row a version (`tables/row-version`); a device cannot hold a table of an older server, which answers rows without one, or send it the delete that names one (`device/table-write-delete-version`). The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that gives each table row a version (`tables/row-version`); a device cannot hold a table of an older server, which answers rows without one, or send it the delete that names one (`device/table-write-delete-version`). The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 

@@ -10721,19 +10721,15 @@ export interface components {
             fields?: {
                 [key: string]: components["schemas"]["ConnectorMappingField"];
             };
-            /**
-             * @description Where the service's tags land: `marfa` as Marfa tags, `none` to keep none, or `{ "field": <field> }` for a list of text on the target type, which `fields` must not fill. Only on a kind that declares `tags`; a save to any other kind is refused.
-             * @default marfa
-             */
-            tags: ("marfa" | "none") | {
+            /** @description Where the service's tags land: `marfa` (the default) as Marfa tags, `none` to keep none, or `{ "field": <field> }` for a list of text on the target type that `fields` does not fill. Only on a kind that declares `tags`; refused on any other. */
+            tags?: ("marfa" | "none") | {
                 /** @description A field of the target type that holds a list of text. */
                 field: string;
             };
-            /**
-             * @description `true` if the service's favorite becomes Marfa's `favorite` tag. Present only on a kind whose plugin declares `favorite`, and a save to any other kind is refused.
-             * @default true
-             */
-            favorite: boolean;
+            /** @description `true` (the default) if the service's favorite becomes Marfa's `favorite` tag. Only on a kind that declares `favorite`; refused on any other. */
+            favorite?: boolean;
+            /** @description `true` lets the connector read, write and delete the owner's items of the target type, existing ones included, as it does its own there, so edits and deletions at the service reach them. `false` by default. Only on a `both` kind. */
+            owner_items?: boolean;
         };
         /** @description A plugin connector's mapping. */
         ConnectorMapping: {

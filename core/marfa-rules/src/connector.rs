@@ -10,7 +10,7 @@ use crate::schema::Problem;
 pub const TIERS: [&str; 2] = ["feed", "library"];
 pub const DEFAULT_TIER: &str = "feed";
 const DIRECTIONS: [&str; 3] = ["in", "out", "both"];
-const ENTRY_MEMBERS: [&str; 7] = [
+const ENTRY_MEMBERS: [&str; 8] = [
     "enabled",
     "target_type",
     "tier",
@@ -18,8 +18,9 @@ const ENTRY_MEMBERS: [&str; 7] = [
     "fields",
     "tags",
     "favorite",
+    "owner_items",
 ];
-/// A plugin's `default_mapping` leaves out `target_type`, which the type map alone decides, and the owner's `tags` and `favorite`.
+/// A plugin's `default_mapping` leaves out `target_type`, which the type map alone decides, and the owner's `tags`, `favorite` and `owner_items`.
 const DEFAULT_MEMBERS: [&str; 4] = ["enabled", "tier", "status_overrides", "fields"];
 const TEXT_FIELD: &str = "string";
 
@@ -34,6 +35,12 @@ pub struct Kind {
     default_fields: bool,
 }
 
+impl Kind {
+    pub fn two_way(&self) -> bool {
+        self.direction == "both"
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Connector {
     pub source: String,
@@ -43,6 +50,10 @@ pub struct Connector {
 impl Connector {
     pub fn kind(&self, name: &str) -> Option<&Kind> {
         self.kinds.iter().find(|kind| kind.name == name)
+    }
+
+    pub fn owns(&self, type_id: &str) -> bool {
+        self.kinds.iter().any(|kind| kind.own_type == type_id)
     }
 }
 
@@ -55,6 +66,7 @@ fn own_entry(own_type: &str) -> Entry {
         fields: BTreeMap::new(),
         tags: None,
         favorite: None,
+        owner_items: None,
     }
 }
 
@@ -173,20 +185,23 @@ impl Tags {
 struct Declared {
     tags: bool,
     favorite: bool,
+    owner_items: bool,
 }
 
 impl Declared {
     const NONE: Declared = Declared {
         tags: false,
         favorite: false,
+        owner_items: false,
     };
     const ALL: Declared = Declared {
         tags: true,
         favorite: true,
+        owner_items: true,
     };
 }
 
-/// `tags` and `favorite` are `Some` only for a kind that declares them.
+/// `tags` and `favorite` are `Some` only for a kind that declares them, `owner_items` only for a two-way kind.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub enabled: bool,
@@ -196,6 +211,7 @@ pub struct Entry {
     pub fields: BTreeMap<String, Field>,
     pub tags: Option<Tags>,
     pub favorite: Option<bool>,
+    pub owner_items: Option<bool>,
 }
 
 impl Entry {
@@ -217,6 +233,9 @@ impl Entry {
         }
         if let Some(favorite) = self.favorite {
             held["favorite"] = json!(favorite);
+        }
+        if let Some(owner_items) = self.owner_items {
+            held["owner_items"] = json!(owner_items);
         }
         held
     }
@@ -262,6 +281,7 @@ pub fn default_entry(kind: &Kind, catalog: Option<&Catalog>) -> Entry {
     let mut entry = kind.default.clone();
     entry.tags = kind.tags.then_some(Tags::Marfa);
     entry.favorite = kind.favorite.then_some(true);
+    entry.owner_items = kind.two_way().then_some(false);
     if !kind.default_fields {
         entry.fields = catalog
             .map(|catalog| identity(&kind.own_type, &entry.target_type, catalog))
@@ -295,6 +315,7 @@ fn read_entry(
             && match member {
                 "tags" => declared.tags,
                 "favorite" => declared.favorite,
+                "owner_items" => declared.owner_items,
                 _ => true,
             }
     };
@@ -302,9 +323,12 @@ fn read_entry(
         if !takes(member) {
             let named_by_mapping = matches!(member.as_str(), "tags" | "favorite")
                 && members.contains(&member.as_str());
+            let one_way = member == "owner_items" && members.contains(&member.as_str());
             problems.push(problem(
                 &path(member),
-                if named_by_mapping {
+                if one_way {
+                    "Is set only on a kind whose direction is both."
+                } else if named_by_mapping {
                     "Is not declared by this kind."
                 } else if ENTRY_MEMBERS.contains(&member.as_str()) {
                     "Is not set by a plugin's default mapping."
@@ -372,6 +396,11 @@ fn read_entry(
         Some(Value::Bool(favorite)) => entry.favorite = Some(*favorite),
         Some(_) => problems.push(problem(&path("favorite"), "Must be true or false.")),
     }
+    match held.get("owner_items") {
+        None => {}
+        Some(Value::Bool(owner_items)) => entry.owner_items = Some(*owner_items),
+        Some(_) => problems.push(problem(&path("owner_items"), "Must be true or false.")),
+    }
     match held.get("fields") {
         None => {}
         Some(Value::Object(fields)) => {
@@ -422,6 +451,7 @@ fn read_named(
     let declared = Declared {
         tags: kind.tags,
         favorite: kind.favorite,
+        owner_items: kind.two_way(),
     };
     let mut entry = read_entry(value, default, at, &ENTRY_MEMBERS, declared, problems)?;
     let own_target = entry.target_type == kind.own_type;
@@ -528,7 +558,7 @@ pub fn stored(value: &Value) -> Option<Kinds> {
     Some(kinds)
 }
 
-/// An archived mapping's `kinds` as `connector` now declares them: an entry for a kind it no longer names is left out, and so are the `tags` and `favorite` of a kind that no longer declares them.
+/// An archived mapping's `kinds` as `connector` now declares them, without the kinds it no longer names or the choices a kind no longer offers.
 pub fn declared_kinds(kinds: &Value, connector: &Connector) -> Value {
     let Some(held) = kinds.as_object() else {
         return kinds.clone();
@@ -544,6 +574,9 @@ pub fn declared_kinds(kinds: &Value, connector: &Connector) -> Value {
                     }
                     if !kind.favorite {
                         members.remove("favorite");
+                    }
+                    if !kind.two_way() {
+                        members.remove("owner_items");
                     }
                 }
                 Some((name.clone(), entry))
@@ -566,6 +599,9 @@ pub fn in_force(stored: Option<&Kinds>, connector: &Connector, catalog: Option<&
                         .tags
                         .map(|_| held.tags.clone().unwrap_or(Tags::Marfa)),
                     favorite: default.favorite.map(|_| held.favorite.unwrap_or(true)),
+                    owner_items: default
+                        .owner_items
+                        .map(|_| held.owner_items.unwrap_or(false)),
                     ..held.clone()
                 },
             };
@@ -598,13 +634,25 @@ pub fn judge(
                 &may_write,
                 &mut problems,
             );
+            judge_owner_items(connector, entry, &at, &mut problems);
         }
     }
     problems
 }
 
+// The key's type map alone decides a connector's own types, so the choice could neither open nor close them.
+fn judge_owner_items(connector: &Connector, entry: &Entry, at: &str, problems: &mut Vec<Problem>) {
+    if entry.owner_items == Some(true) && connector.owns(&entry.target_type) {
+        problems.push(problem(
+            &format!("{at}.owner_items"),
+            "Is set only where the target type is none of the connector's own types.",
+        ));
+    }
+}
+
 pub fn read_draft(
     value: &Value,
+    connector: &Connector,
     kind: &Kind,
     catalog: &Catalog,
     at: &str,
@@ -624,6 +672,7 @@ pub fn read_draft(
             &may_write,
             &mut problems,
         );
+        judge_owner_items(connector, &entry, at, &mut problems);
     }
     if problems.is_empty() {
         Ok(entry)
@@ -985,6 +1034,53 @@ mod tests {
             })
         );
         assert_eq!(declared_kinds(&json!([1]), &tagging()), json!([1]));
+    }
+
+    #[test]
+    fn only_a_two_way_kind_holds_the_owner_items_choice_off_until_a_save_names_it() {
+        let catalog = Catalog::empty();
+        let kinds = kinds_json(&in_force(None, &tagging(), None));
+        assert_eq!(kinds["mark"]["owner_items"], json!(false));
+        assert!(kinds["page"].get("owner_items").is_none());
+
+        let read = |kinds: Value| {
+            read_body(
+                &json!({ "version": 0, "kinds": kinds }),
+                &tagging(),
+                &catalog,
+            )
+        };
+        let (_, saved) = read(json!({ "mark": { "owner_items": true } })).unwrap();
+        assert_eq!(saved["mark"].owner_items, Some(true));
+        let stored = stored(&kinds_json(&saved)).unwrap();
+        assert_eq!(
+            in_force(Some(&stored), &tagging(), None)["mark"].owner_items,
+            Some(true)
+        );
+        let refused = read(json!({ "page": { "owner_items": false } })).unwrap_err();
+        assert_eq!(refused[0].path, "kinds.page.owner_items");
+
+        let one_way = connector_of(
+            json!({ "connector": { "source": "trk", "kinds": [
+                { "name": "mark", "type": "trk.mark", "direction": "in" },
+            ] } })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            in_force(Some(&stored), &one_way, None)["mark"].owner_items,
+            None
+        );
+        assert!(
+            declared_kinds(&kinds_json(&saved), &one_way)["mark"]
+                .get("owner_items")
+                .is_none()
+        );
+
+        let mut problems = Vec::new();
+        judge_owner_items(&tagging(), &saved["mark"], "kinds.mark", &mut problems);
+        assert_eq!(problems[0].path, "kinds.mark.owner_items");
     }
 
     #[test]

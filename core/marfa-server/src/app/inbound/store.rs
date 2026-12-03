@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::clock::{Stamp, Unread, readable};
@@ -128,6 +130,14 @@ pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
              UNION ALL SELECT 1 FROM inbound_endpoints WHERE source = ?1 LIMIT 1",
         )?
         .exists([source])?)
+}
+
+pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT source FROM inbound_sources UNION SELECT source FROM inbound_endpoints",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<bool> {

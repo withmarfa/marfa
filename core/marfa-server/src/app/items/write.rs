@@ -1331,6 +1331,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             }
             return self.acknowledge(&row);
         }
+        self.caller().require_item_creation(&put.type_id, &source)?;
         self.refuse_unlisted_source(&put.type_id, &source)?;
         refuse_version_missing(&put)?;
         self.create(put, &source)
@@ -1459,8 +1460,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let moving = to.is_some_and(|declared| declared != row.type_id);
         if moving {
             if let Some(destination) = update.type_id.as_deref() {
-                self.gate()
-                    .type_gate_under(destination, Some(&row.source))?;
+                self.gate().moving_to(&row, destination)?;
             }
         } else if let Some(declared) = update.type_id.as_deref() {
             require_declared(declared, &row)?;
@@ -2422,6 +2422,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             stale_read_tags(self.unit.tx(), None, read)?;
         }
         refuse_uncreatable(&put)?;
+        self.caller().require_item_creation(&put.type_id, source)?;
         Ok(Entered::Created(self.created(put, source)?.id))
     }
 
@@ -2435,8 +2436,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     ) -> Result<Landing> {
         let moving = retype && put.type_id != row.type_id;
         if moving {
-            self.gate()
-                .type_gate_under(&put.type_id, Some(&row.source))?;
+            self.gate().moving_to(&row, &put.type_id)?;
         } else {
             refuse_other_type(&row, &put.type_id, named_by_id)?;
         }
@@ -2766,7 +2766,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let gate = self.gate();
         let row = gate.readable_row(&selected.id)?;
         gate.row_gate(&row)?;
-        gate.type_gate_under(to, Some(&row.source))?;
+        gate.moving_to(&row, to)?;
         self.change_row(
             row,
             Writing {
@@ -2835,8 +2835,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn settle(&self, type_id: &str, keys: &Keys, settled_at: &str) -> Result<Done> {
         check_keys(&self.catalog, type_id, Some(keys))?;
+        // A tombstone is settled under the key's own source, so only that source takes the mapping.
         let under = match keys {
-            Keys::Natural { source, .. } => Some(source.as_str()),
+            Keys::Natural { source, .. } => {
+                Some(source.as_str()).filter(|source| *source == self.caller().own_source())
+            }
             Keys::Links(_) => None,
         };
         self.gate().type_gate_under(type_id, under)?;

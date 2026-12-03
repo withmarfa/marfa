@@ -1,8 +1,8 @@
 //! The server releases a device core works with.
 
 /// The oldest server release this core works with, as the root's `version` writes it.
-/// 0.0.124 is the first release that gives table rows versions; a device cannot read a table of an older one.
-pub const OLDEST_SERVER: &str = "0.0.124";
+/// 0.0.125 is the first release that gives table rows versions; a device cannot read a table of an older one.
+pub const OLDEST_SERVER: &str = "0.0.125";
 
 /// Whether the release a server names is older than [`OLDEST_SERVER`]. A name
 /// that is not three whole numbers, and `0.0.0`, which an unstamped build
@@ -41,9 +41,9 @@ mod tests {
         assert!(is_too_old("0.0.74"));
         assert!(is_too_old("0.0.70"));
         assert!(!is_too_old(OLDEST_SERVER));
-        assert!(is_too_old("0.0.123"));
+        assert!(is_too_old("0.0.124"));
         assert!(is_too_old("0.0.91"));
-        assert!(!is_too_old("0.0.125"));
+        assert!(!is_too_old("0.0.126"));
         assert!(!is_too_old("0.1.0"));
         assert!(!is_too_old("1.0.0"));
     }

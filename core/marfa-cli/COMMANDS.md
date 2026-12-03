@@ -1790,7 +1790,7 @@ marfa plugins mapping show [OPTIONS] <NAME>
 
 ### marfa plugins mapping set
 
-Replace the mapping with the `kinds` a JSON or YAML file holds, such as one `marfa plugins mapping show` printed and you edited. Sends the file's `version`, or the version read now if it names none, so a mapping saved since is refused rather than overwritten. A kind or member left out takes its default. Needs `connectors.manage`.
+Replace the mapping with the `kinds` a JSON or YAML file holds, such as one `marfa plugins mapping show` printed and you edited. Sends the file's `version`, or the version read now if it names none, so a mapping saved since is refused rather than overwritten. A kind or member left out takes its default. On a two-way kind, `owner_items: true` lets the connector's key read, write and delete your own items of the target type, existing ones included, as it does its own there, so edits and deletions made at the service reach them; items another connector holds stay closed. Needs `connectors.manage`.
 
 ```text
 marfa plugins mapping set [OPTIONS] <NAME> <FILE>

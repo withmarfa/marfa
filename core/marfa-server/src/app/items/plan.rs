@@ -181,6 +181,11 @@ impl<'c> Gate<'_, 'c> {
         self.type_gate_under(&row.type_id, Some(&row.source))
     }
 
+    pub fn moving_to(&self, row: &Item, to: &str) -> Result<()> {
+        self.type_gate_under(to, Some(&row.source))?;
+        self.caller.require_move_onto(&row.type_id, &row.source, to)
+    }
+
     pub fn moving_gate(&self, row: &Item, to: &str) -> Result<()> {
         if !self.caller.moves_back(&row.type_id, &row.source, to) {
             return self.row_gate(row);

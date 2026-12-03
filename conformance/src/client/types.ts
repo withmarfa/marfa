@@ -400,6 +400,7 @@ export interface MappingKind {
   fields: Record<string, MappingField>;
   tags?: "marfa" | "none" | { field: string };
   favorite?: boolean;
+  owner_items?: boolean;
 }
 
 export interface ConnectorMapping {

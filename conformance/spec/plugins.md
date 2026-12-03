@@ -1334,11 +1334,11 @@ The server MUST NOT write a one-time link's code, a host's key or a connector's 
 
 A plugin's `connector` object names its `source` and its `kinds`. Each kind has a `name`, its own `type` (one of the bundle's types), a `direction` (`in`, `out` or `both`) and, optionally, a `default_mapping`: an object with any of `enabled`, `tier`, `status_overrides` and `fields` of one kind's entry below (`plugins/connector-default-mapping`). A kind may also declare `tags` and `favorite`, each `true` or `false`, which say that it brings the person's own tags and favorite flag (`plugins/connector-kind-flags`). A plugin's connector key is a live key whose own `source` is the source the server recorded for an installed plugin's connector (`plugins/connector-recorded`), which one plugin alone holds (`plugins/connector-source-plugin`).
 
-The mapping is the owner's choice of what each kind brings: `{ version, kinds, rewrites }`, where `kinds` holds one entry per kind of the connector, `{ enabled, target_type, tier, status_overrides, fields }`, and, on a kind that declares them, `tags` (`"marfa"`, `"none"` or `{ "field": <field of target_type> }`) and `favorite` (a boolean). `fields` is keyed by a field of `target_type`, each `{ "from": <field of the kind's own type> }`, `{ "fixed": <value> }` or `{ "template": <Jinja text> }`. `status_overrides` maps a status word of the kind's own type to a status word of `target_type`. The connector applies the mapping as it writes; the server stores it, judges it and decides from it what the connector's key may write.
+The mapping is the owner's choice of what each kind brings: `{ version, kinds, rewrites }`, where `kinds` holds one entry per kind of the connector, `{ enabled, target_type, tier, status_overrides, fields }`, on a kind that declares them, `tags` (`"marfa"`, `"none"` or `{ "field": <field of target_type> }`) and `favorite` (a boolean), and, on a kind whose `direction` is `both`, `owner_items` (a boolean), the owner's choice that their own items of `target_type` sync with the connector too (`plugins/reach-owner-write`). `fields` is keyed by a field of `target_type`, each `{ "from": <field of the kind's own type> }`, `{ "fixed": <value> }` or `{ "template": <Jinja text> }`. `status_overrides` maps a status word of the kind's own type to a status word of `target_type`. The connector applies the mapping as it writes; the server stores it, judges it and decides from it what the connector's key may write.
 
 ### `plugins/mapping-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector/mapping` for an installed plugin with a `connector`, the server MUST answer `200` with `version`, `kinds` holding one entry for each kind the plugin's `connector` names, each with `enabled`, `target_type`, `tier`, `status_overrides` and `fields`, with `tags` where the kind declares `tags` and `favorite` where it declares `favorite` (`plugins/mapping-tags-default`), and `rewrites`.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector/mapping` for an installed plugin with a `connector`, the server MUST answer `200` with `version`, `kinds` holding one entry for each kind the plugin's `connector` names, each with `enabled`, `target_type`, `tier`, `status_overrides` and `fields`, with `tags` where the kind declares `tags` and `favorite` where it declares `favorite` (`plugins/mapping-tags-default`), with `owner_items` where the kind's `direction` is `both` (`plugins/mapping-owner-items-default`), and `rewrites`.
 
 **Reason:** the connector reads its mapping as it runs, and an app draws the owner's mapping page from the same answer.
 
@@ -1396,6 +1396,14 @@ When `PUT /plugins/{name}/connector/mapping` leaves out `tags` or `favorite` of 
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out`.
 
+### `plugins/mapping-owner-items-save-default`
+
+When `PUT /plugins/{name}/connector/mapping` leaves out `owner_items` of a kind whose `direction` is `both`, the server MUST store `owner_items` as `false`, whatever an earlier save stored.
+
+**Reason:** the choice opens the owner's items to the connector, so an app that does not know the member closes them rather than keeps them open.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › stores the choice off for a save that leaves it out`.
+
 ### `plugins/mapping-save-fields-fill`
 
 When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `target_type` is not the kind's own type, the server MUST store `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares.
@@ -1438,7 +1446,7 @@ If a caller without `connectors.manage` sends `PUT /plugins/{name}/connector/map
 
 ### `plugins/mapping-shape`
 
-If `PUT /plugins/{name}/connector/mapping` sends a body that is not an object holding `version` as a whole number and `kinds` as an object, a member other than `version` and `kinds`, a kind's entry that is not an object or holds a member other than `enabled`, `target_type`, `tier`, `status_overrides`, `fields`, `tags` and `favorite`, an `enabled` or a `favorite` that is not a boolean, a `tags` that is not `"marfa"`, `"none"` or an object holding exactly `field` as text, a `target_type` that is not text, a `tier` other than `feed` or `library`, a `status_overrides` that is not an object of text, or a field entry that is not an object holding exactly one of `from` as text, `fixed` or `template` as text, then the server MUST answer `400 validation_error` with `details.errors` naming the `path` of each.
+If `PUT /plugins/{name}/connector/mapping` sends a body that is not an object holding `version` as a whole number and `kinds` as an object, a member other than `version` and `kinds`, a kind's entry that is not an object or holds a member other than `enabled`, `target_type`, `tier`, `status_overrides`, `fields`, `tags`, `favorite` and `owner_items`, an `enabled`, a `favorite` or an `owner_items` that is not a boolean, a `tags` that is not `"marfa"`, `"none"` or an object holding exactly `field` as text, a `target_type` that is not text, a `tier` other than `feed` or `library`, a `status_overrides` that is not an object of text, or a field entry that is not an object holding exactly one of `from` as text, `fixed` or `template` as text, then the server MUST answer `400 validation_error` with `details.errors` naming the `path` of each.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses 400 validation_error a mapping whose shape is wrong, naming each path`, `compliance/connector-mapping-choices.test.ts › refuses tags or favorite on a kind that does not declare it, and a favorite or tags of the wrong shape, naming each path`.
 
@@ -1452,7 +1460,7 @@ If `PUT /plugins/{name}/connector/mapping` names in `kinds` a kind the plugin's 
 
 If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type` that names no registered type, that sits under `system`, or that the caller's type map does not grant write on, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.target_type`.
 
-**Reason:** a mapping gives the connector's key write on its target type for the connector's own items (`plugins/reach-target-own-source`), so no caller hands on a write it does not hold.
+**Reason:** a mapping gives the connector's key write on its target type for the connector's own items (`plugins/reach-target-own-source`), and with `owner_items` for the owner's items too (`plugins/reach-owner-write`), so no caller hands on a write it does not hold.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a target type that is not registered, is a system type or that the caller may not write`.
 
@@ -1558,6 +1566,38 @@ If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "f
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › refuses a tags field that is not a list of text, that the target type does not declare, or that fields also fills, naming the path`.
 
+### `plugins/mapping-owner-items-default`
+
+While no mapping has been saved for a plugin, the server MUST answer `owner_items` `false` for each kind whose `direction` is `both`.
+
+**Reason:** the owner's items reach a connector only once the owner says so.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › reaches none of the owner's items until the owner turns the choice on`, `› refuses the choice on a one-way kind and on a kind's own type, and answers it only for a two-way kind`.
+
+### `plugins/mapping-owner-items-absent`
+
+The server MUST NOT answer `owner_items` for a kind whose `direction` is not `both`, whatever a stored mapping holds.
+
+**Reason:** a newer version of a plugin may make a kind one-way, and a stored choice then gives no reach.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › refuses the choice on a one-way kind and on a kind's own type, and answers it only for a two-way kind`.
+
+### `plugins/mapping-owner-items-one-way`
+
+If `PUT /plugins/{name}/connector/mapping` gives `owner_items` to a kind whose `direction` is not `both`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.owner_items`.
+
+**Reason:** a one-way kind never carries the owner's items to its service and back, so the choice would hand over write for nothing.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › refuses the choice on a one-way kind and on a kind's own type, and answers it only for a two-way kind`.
+
+### `plugins/mapping-owner-items-own-type`
+
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `owner_items` `true` with a `target_type` that is one of its connector's kinds' own types, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.owner_items`.
+
+**Reason:** the key's type map alone decides the connector's own types (`plugins/reach-own-types`), so the choice could neither open nor close them.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › refuses the choice on a one-way kind and on a kind's own type, and answers it only for a two-way kind`.
+
 ### `plugins/mapping-judged-committed`
 
 When the server judges `PUT /plugins/{name}/connector/mapping`, the server MUST judge it against the types and the caller's grants as they stand in the write that stores it.
@@ -1600,7 +1640,7 @@ When `DELETE /plugins/{name}` removes a plugin, the server MUST remove its saved
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` is none of its connector's kinds' own types and its type map does not grant write on, when the key creates an item of that type under its own source, or writes an item of that type whose `source` is its own source through any door that writes an item, the server MUST take the write as it would were that type granted write in its type map.
 
-**Reason:** a connector mapped onto a type the owner chose writes there only what it brought. The reach is read from the mapping each time, never copied into the key's type map, so the two cannot disagree.
+**Reason:** a connector mapped onto a type the owner chose writes there what it brought, and the owner's items only where the owner chose that too (`plugins/reach-owner-write`). The reach is read from the mapping each time, never copied into the key's type map, so the two cannot disagree.
 
 **Tests:** `compliance/connector-reach.test.ts › creates, updates, tags, links, fills the table of, trashes, restores and purges its own items on its mapped target type`, `› leaves the owner's child, comment and attachment on its item where they are through its trash, restore and purge, and carries its own`, `› retypes its own item into the mapped target type and back, refusing a move that falls short of the type it enters`.
 
@@ -1616,7 +1656,7 @@ When a plugin's connector key reads or writes an item of one of its connector's 
 
 When a connector key, which is a plugin's connector key or any key that holds a connector registration, moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
 
-**Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. The owner's items do not go with the connector's, whichever door it uses and whatever type they are. The server decides it on the items as they stand in the write that moves them.
+**Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. An item the connector could not move itself does not go with the connector's, whichever door it uses and whatever type it is, so the owner's items go only where the owner opened them (`plugins/reach-owner-write`). The server decides it on the items as they stand in the write that moves them.
 
 **Tests:** `compliance/connector-reach.test.ts › leaves the owner's child, comment and attachment on its item where they are through its trash, restore and purge, and carries its own`.
 
@@ -1630,19 +1670,19 @@ If the stored `connector` object of the plugin whose connector holds a plugin's 
 
 ### `plugins/reach-target-other-source`
 
-While a plugin's connector key holds no write on a type in its type map, when the key reads or writes an item of that type whose `source` is not its own, through any door, the server MUST answer as it answers a key whose type map does not reach that type.
+While a plugin's connector key holds no write on a type in its type map, when the key reads or writes an item of that type whose `source` is not its own, other than an owner's item that `plugins/reach-owner-write` or `plugins/reach-owner-read` opens to it, through any door, the server MUST answer as it answers a key whose type map does not reach that type.
 
-**Reason:** a mapping onto a type that also holds the owner's items never opens those items to the connector. Each door answers as it does for a type the key cannot reach, so the connector learns nothing of the owner's items.
+**Reason:** a mapping onto a type that also holds the owner's items opens none of them to the connector unless the owner chose it. Each door answers as it does for a type the key cannot reach, so the connector learns nothing of the owner's items.
 
 **Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `› mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`, `› refuses to move the owner's item of its own type into the target type, an item into a type outside its reach, and its own item once the kind is off`, `› writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
 
 ### `plugins/reach-create-own-source`
 
-If a plugin's connector key creates an item of an enabled kind's `target_type` that its type map does not grant write on, naming as `source` one it claims rather than its own, then the server MUST answer `403 type_not_permitted`.
+If a plugin's connector key creates an item of an enabled kind's `target_type` that its type map does not grant write on, naming as `source` one it claims or an import source rather than its own, then the server MUST answer `403 type_not_permitted`.
 
-**Reason:** a claimed source holds other writers' items; the mapping's reach is for the connector's own.
+**Reason:** a claimed source and an import source hold other writers' items; the mapping lets the connector create only its own, whatever the owner opened to it (`plugins/reach-owner-write`).
 
-**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`.
+**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `compliance/connector-reach-owner.test.ts › creates no item under a source that is not its own, and moves an owner's item only where the choice opens it`.
 
 ### `plugins/reach-read-own`
 
@@ -1654,9 +1694,9 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 ### `plugins/reach-list-own`
 
-While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `GET /items`, the server MUST answer it as it would were that type granted read in its type map, whatever items that type holds, with no item of that type whose `source` is not its own in any page.
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `GET /items`, the server MUST answer it as it would were that type granted read in its type map, whatever items that type holds, with no item of that type whose `source` is not its own in any page, other than an owner's item `plugins/reach-owner-read` opens to it.
 
-**Reason:** a connector finds its rows by listing them, with any filter a listing takes, among them a relation to another item. The owner's items of the type stay out of every page and every cursor, as `plugins/reach-target-other-source` keeps them out of every other door. A listing of the type or of a type above it answers an empty page while the type holds none of the key's items, so it says nothing of the owner's. The MCP tool `marfa_find` lists as the key's type map reaches (`plugins/reach-mcp-reads`).
+**Reason:** a connector finds its rows by listing them, with any filter a listing takes, among them a relation to another item. The owner's items of the type stay out of every page and every cursor unless the owner chose otherwise, as `plugins/reach-target-other-source` keeps them out of every other door. A listing of the type or of a type above it answers an empty page while the type holds none of the key's items, so it says nothing of the owner's. The MCP tool `marfa_find` lists as the key's type map reaches (`plugins/reach-mcp-reads`).
 
 **Tests:** `compliance/connector-reach.test.ts › lists its own items of the mapped type page by page and none of the owner's, which the owner lists beside them, and lists, streams and settles none once the kind is off`, `› lists the mapped type and its parent as an empty page while it holds no items, and while it holds only the owner's`.
 
@@ -1686,15 +1726,15 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 ### `plugins/reach-edges-other-source`
 
-While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, the server MUST NOT answer the key an edge whose from item is of that type and has a `source` other than its own, whatever its to item, on any door that `plugins/reach-edges-own` names.
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, the server MUST NOT answer the key an edge whose from item is of that type and has a `source` other than its own, other than an owner's item `plugins/reach-owner-read` opens to it, whatever its to item, on any door that `plugins/reach-edges-own` names.
 
-**Reason:** an owner's link into the connector's item is the owner's statement, and the key reads none of the owner's items of the type.
+**Reason:** an owner's link into the connector's item is the owner's statement, and the key reads none of the owner's items of the type the owner did not open.
 
 **Tests:** `compliance/connector-reach.test.ts › reads an edge from its own item of the mapped type on every edge door, and never one from the owner's item into its own`, `› fills each page of the edge listing and of an item's edges with the edges from its own items, between many from the owner's, and pages to the end`.
 
 ### `plugins/reach-events-own`
 
-While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key holds open `GET /events` without `copy=true`, the server MUST send it each event of an item of that type whose `source` is its own, and of an edge from such an item, as it would were that type granted read in its type map, and no event of another item of that type.
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key holds open `GET /events` without `copy=true`, the server MUST send it each event of an item of that type whose `source` is its own, and of an edge from such an item, as it would were that type granted read in its type map, and no event of another item of that type other than of an owner's item `plugins/reach-owner-read` opens to it.
 
 **Reason:** a connector carries a change the owner made to its own items back to its service.
 
@@ -1712,7 +1752,7 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of that type whose `source` is its own, the server MUST answer that item as it would were that type granted read in its type map.
 
-**Reason:** a connector keeps an agreement for every item it syncs, its rows on a mapped type among them. The owner's items of the type, and another source's, stay skipped and left out, as `plugins/reach-target-other-source` keeps them out of every door. The mapping is read in the write that commits the agreements (`plugins/reach-committed`).
+**Reason:** a connector keeps an agreement for every item it syncs, its rows on a mapped type among them. Another source's items, and the owner's unless the owner opened them (`plugins/reach-owner-read`), stay skipped and left out, as `plugins/reach-target-other-source` keeps them out of every door. The mapping is read in the write that commits the agreements (`plugins/reach-committed`).
 
 **Tests:** `compliance/connector-reach.test.ts › writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› skips its own items of the mapped type once the kind is off, keeps their agreements, and answers them again once it is back`, `› decides an agreement held on the writer by the mapping saved while it waited`.
 
@@ -1767,6 +1807,66 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 **Reason:** a cleared request says the move is done, so the reach it opened ends with it.
 
 **Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+
+### `plugins/reach-owner-source`
+
+The server MUST treat an item as one of the owner's items only while no connector holds its `source`: it is not an installed plugin's connector's source, not a source a plugin's connector key claims, not the source or a claimed source of a connector registration's key, and not a source that keeps a connector's state document, an agreement or an inbound endpoint.
+
+**Reason:** an item written by a key, an app or an import, or under no named source, is the owner's, and an item a connector brought stays that connector's, after its plugin is removed too.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › reads, lists, streams, writes and purges the owner's items once the choice is on, whatever key, app or import wrote them`, `› never counts as the owner's an item another connector holds, by its source, a claim or what it keeps`.
+
+### `plugins/reach-owner-write`
+
+While a plugin's connector key's mapping holds an enabled kind with `owner_items` `true` whose `target_type` is none of its connector's kinds' own types and its type map does not grant write on, when the key writes one of the owner's items of that type (`plugins/reach-owner-source`) through any door that writes an item, the server MUST take the write as it would were that type granted write in its type map.
+
+**Reason:** edits and deletions made at the service reach the owner's items, existing ones included, which is what the owner chose.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › reads, lists, streams, writes and purges the owner's items once the choice is on, whatever key, app or import wrote them`, `› ends the reach at once when the choice is turned off, and when the owner moves the item to another type`, `› keeps the choice through an export and a restore, refusing a line the save would refuse and leaving it out of a kind no longer two-way`.
+
+### `plugins/reach-owner-read`
+
+While a plugin's connector key's mapping holds an enabled kind with `owner_items` `true` whose `target_type` is none of its connector's kinds' own types and its type map does not grant read on, on every door that `plugins/reach-read-own`, `plugins/reach-list-own`, `plugins/reach-edges-own`, `plugins/reach-edges-inline`, `plugins/reach-events-own` and `plugins/reach-agreements-own` name, the server MUST answer each of the owner's items of that type (`plugins/reach-owner-source`) as it answers the key's own item of that type there.
+
+**Reason:** a connector syncs the owner's items as it syncs its own, and every other door answers the type as its type map reaches it.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › reads, lists, streams, writes and purges the owner's items once the choice is on, whatever key, app or import wrote them`, `› reaches none of the owner's items until the owner turns the choice on`.
+
+### `plugins/reach-owner-off`
+
+When a saved mapping turns `owner_items` off, or turns off or moves the kind that held it, the server MUST answer every later read and write of the plugin's connector key to one of the owner's items of that type as it does where `owner_items` was never turned on, unless another enabled kind of that mapping holds it on that type.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › ends the reach at once when the choice is turned off, and when the owner moves the item to another type`.
+
+### `plugins/reach-owner-per-plugin`
+
+The server MUST decide whether a plugin's connector key reaches the owner's items of a type by that plugin's own mapping alone.
+
+**Reason:** with two connectors mapped onto one type, each has the owner's items only where the owner turned the choice on for it.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › gives each of two connectors mapped onto one type the owner's items only by its own mapping`.
+
+### `plugins/reach-owner-committed`
+
+When a plugin's connector key writes one of the owner's items, the server MUST decide `owner_items` and whether a connector holds the item's source on the state the write commits.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › decides a write held on the writer by the choice saved while it waited`, `› never counts as the owner's an item another connector holds, by its source, a claim or what it keeps`.
+
+### `plugins/reach-owner-move`
+
+If a plugin's connector key moves one of the owner's items it writes only through `plugins/reach-owner-write` to a type that statement does not open to it, then the server MUST answer `403 type_not_permitted`.
+
+**Reason:** an item moved onto a type the key's type map writes would stay in reach after the owner turned the choice off.
+
+**Tests:** `compliance/connector-reach-owner.test.ts › creates no item under a source that is not its own, and moves an owner's item only where the choice opens it`.
+
+### `plugins/reach-cells`
+
+While a plugin's connector key's mapping opens an item to it (`plugins/reach-read-own`, `plugins/reach-owner-read`), the server MUST treat that item as one the key may read where a column of type `item` names it, in a row write, in the row reads `plugins/reach-read-own` names and in the `rows.changed` events `plugins/reach-events-own` sends.
+
+**Reason:** a cell naming an item the key reads would otherwise be withheld from it, and refused when it writes it back (`tables/rows-item-withheld`, `tables/rows-item-missing`).
+
+**Tests:** `compliance/connector-reach-owner.test.ts › judges a cell naming a mapped item as the key reads that item, on the write, the read and the event`, `› judges a cell naming an owner's item by the choice, on the write, the read and the event`.
 
 ## Rewriting existing items
 

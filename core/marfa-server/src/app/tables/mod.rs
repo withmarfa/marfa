@@ -261,6 +261,8 @@ impl Outcome {
     }
 }
 
+pub(crate) type Named = (String, String);
+
 pub(crate) enum Changed {
     Held {
         values: Map<String, Value>,
@@ -335,7 +337,8 @@ impl Sight {
         if let Some(known) = self.seen.get(id) {
             return Ok(*known);
         }
-        let sees = items::type_of(tx, id)?.is_some_and(|type_id| caller.may_read_type(&type_id));
+        let sees = items::type_and_source_of(tx, id)?
+            .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source));
         self.seen.insert(id.to_string(), sees);
         Ok(sees)
     }
@@ -392,7 +395,7 @@ struct Batch<'a, 'c> {
     version: Option<i64>,
     /// Capture each row only before its first change in the batch.
     logged: HashSet<String>,
-    referenced: HashMap<String, Option<String>>,
+    referenced: HashMap<String, Option<Named>>,
     sight: Sight,
     changed: Vec<(String, Changed)>,
     count: i64,
@@ -475,16 +478,16 @@ impl Batch<'_, '_> {
                 .and_then(|refs| refs.get(column))
                 .and_then(Value::as_str)
                 == Some(id);
+            let reads = |(type_id, source): &Named| self.unit.caller.may_read_item(type_id, source);
             let found = if unchanged {
-                items::type_of(tx, id)?.filter(|type_id| self.unit.caller.may_read_type(type_id))
+                items::type_and_source_of(tx, id)?.filter(reads)
             } else {
                 match self.referenced.get(id) {
                     Some(known) => known.clone(),
-                    None => items::live_type_of(tx, id)?
-                        .filter(|type_id| self.unit.caller.may_read_type(type_id)),
+                    None => items::live_type_and_source_of(tx, id)?.filter(reads),
                 }
             };
-            let Some(type_id) = found else {
+            let Some((type_id, source)) = found else {
                 return Err(refused_at(
                     index,
                     &format!("values.{column}"),
@@ -511,7 +514,8 @@ impl Batch<'_, '_> {
                 ));
             }
             if !unchanged {
-                self.referenced.insert(id.to_string(), Some(type_id));
+                self.referenced
+                    .insert(id.to_string(), Some((type_id, source)));
             }
         }
         Ok(())
@@ -539,7 +543,7 @@ impl Batch<'_, '_> {
             for id in refs.values().filter_map(Value::as_str) {
                 if !self.referenced.contains_key(id) {
                     self.referenced
-                        .insert(id.to_string(), items::type_of(tx, id)?);
+                        .insert(id.to_string(), items::type_and_source_of(tx, id)?);
                 }
             }
         }

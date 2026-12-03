@@ -766,7 +766,7 @@ If a write names a well-formed type identifier that nothing registered, and the 
 
 ### `items/create-type-not-permitted`
 
-If a key writes an item of a type its type map does not grant write on, other than as `plugins/reach-target-own-source` allows, then the server MUST answer `403 type_not_permitted`.
+If a key writes an item of a type its type map does not grant write on, other than as `plugins/reach-target-own-source` or `plugins/reach-owner-write` allows, then the server MUST answer `403 type_not_permitted`.
 
 **Tests:** `compliance/error-codes.test.ts › rejects creation of out-of-scope type`.
 
@@ -946,7 +946,7 @@ When a key sends `POST /items/titles`, the server MUST read an item's title from
 
 When a key sends `POST /items/titles`, the server MUST leave out every item that the key could not list through `GET /items` in any state.
 
-**Reason:** a title lookup reveals only items the key can list. A connector mapping gives the key access to its own source on the current target type (`plugins/reach-list-own`) and on a former target type during its rewrite (`plugins/reach-former-read`).
+**Reason:** a title lookup reveals only items the key can list. A connector mapping gives the key access to its own source on the current target type (`plugins/reach-list-own`), to the owner's items there where the owner chose it (`plugins/reach-owner-read`), and to its own source on a former target type during its rewrite (`plugins/reach-former-read`).
 
 **Tests:** `compliance/item-titles.test.ts › leaves out an item whose type the key may not read, and refuses a key that reads no type`, `compliance/connector-reach.test.ts › finds its own items of the mapped type by bytes and by title and none of the owner's, and on the former target type only while a rewrite is open`.
 
