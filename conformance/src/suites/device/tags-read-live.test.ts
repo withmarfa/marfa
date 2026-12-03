@@ -94,7 +94,6 @@ it("sends a tag replace naming the tags it read, and blocks it as a conflict onc
       tags: ["mine"],
       read_tags: ["theirs"],
     });
-    // The copy keeps what the person wrote while the write is blocked.
     expect(value(await device.get(moved.id)).tags).toEqual(["mine"]);
 
     // Released, the person chose to replace the tags as the item now stands.
@@ -168,7 +167,6 @@ it("sends a tag replace queued behind this device's own tag write, update and cr
     const madeId = created.item_id!;
     trackItem(ctx, madeId);
     const afterCreate = value(await device.replaceTags(madeId, ["fresh"]));
-    // A create by natural key that lands on an item the server already holds.
     const onto = value(
       await device.create({
         type: "core.note",

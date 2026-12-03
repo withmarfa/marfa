@@ -6,14 +6,6 @@ import type { Outcome } from "../../device/protocol.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A queued transition names the state the copy showed for its item
- * (`queue-and-verdicts/transition-names-from`), so a device that was offline
- * cannot undo a state change another device made meanwhile. Against a real
- * server and the real binary, with a second device or a direct write as the
- * other device.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -34,8 +26,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A copy of the active library, holding `pinned` in any state
- *  (`device/pin-holds`), since the slice alone lets go of an archived item. */
 async function device(
   label: string,
   pinned: string[] = [],
@@ -73,8 +63,6 @@ async function serverState(id: string): Promise<string | undefined> {
   return listed.data.data[0]?.state;
 }
 
-/** The state the copy shows `id` in, the bin included, which a read by id
- *  does not answer (`items/get-missing`). */
 async function shown(copy: CliDevice, id: string): Promise<string | undefined> {
   const rows = value(
     await copy.list({
@@ -102,12 +90,10 @@ it("refuses a queued unarchive once another device has trashed the item, and lea
   value(await a.drain());
   expect(await serverState(parent)).toBe("archived");
 
-  // Offline, A undoes its archive.
   const undo = value(await a.transitionItem(parent, "active"));
   expect(undo.body).toEqual({ state: "active", from: "archived" });
   expect(await shown(a, parent)).toBe("active");
 
-  // B, which held the item archived, moves it to the bin.
   value(await b.catchUp());
   value(await b.deleteItem(parent));
   value(await b.drain());
@@ -127,7 +113,6 @@ it("refuses a queued unarchive once another device has trashed the item, and lea
   expect(await serverState(child)).toBe("trashed");
   expect(await shown(a, parent)).toBe("trashed");
 
-  // The refused undo is the person's to discard, as any refused write is.
   expect(value(await a.discard(undo.id))).toBe(true);
   expect(value(await a.queue()).some((queued) => queued.id === undo.id)).toBe(
     false,
@@ -149,11 +134,9 @@ it("refuses a queued undo to active once another device has restored and archive
   value(await a.drain());
   expect(await serverState(id)).toBe("trashed");
 
-  // Offline, A takes the item out of the bin by moving it to active.
   const undo = value(await a.transitionItem(id, "active"));
   expect(undo.body).toEqual({ state: "active", from: "trashed" });
 
-  // Elsewhere the item is restored and archived.
   expect((await client.restoreItem(id)).ok).toBe(true);
   expect((await client.transitionItem(id, "archived")).ok).toBe(true);
 

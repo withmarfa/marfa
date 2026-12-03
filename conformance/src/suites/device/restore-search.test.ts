@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { hydratedHarness, type Harness } from "./harness.js";
 
-/**
- * An item that leaves the bin is found by a local search again
- * (`device/index-fields`, `device/search-no-bin`): the copy takes it out of its
- * index when a delete or a transition puts it in the bin, and the same item
- * outside the bin matches on its title, body and tags.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -35,7 +28,6 @@ async function started(label: string): Promise<Harness> {
   });
 }
 
-/** The ids a local search answers, whatever the state. */
 async function found(h: Harness, query: string): Promise<string[]> {
   const hits = await h.device.search(query, { allStates: true });
   expect(hits.ok, JSON.stringify(hits)).toBe(true);

@@ -19,7 +19,6 @@ const rows: {
   created_at: string;
   updated_at: string;
 }[] = [];
-// An RFC 3339 date-time spelled every way the rule allows.
 const dateTimes = [
   "2026-01-01T00:00:00Z",
   "2026-01-01t00:00:00z",
@@ -32,7 +31,6 @@ const dateTimes = [
   "2000-02-29T00:00:00Z",
   "9999-12-31T23:59:59.9999Z",
 ];
-// A bound or a filter literal also takes a date alone.
 const dates = ["2026-01-01", "0000-01-01", "0099-02-01", "2000-02-29"];
 const spellings = [...dateTimes, ...dates];
 const invalid = [

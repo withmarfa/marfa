@@ -365,11 +365,6 @@ it("keeps a dead edge create over an existing server edge", async () => {
 const drawnTarget = "01a00000-0000-7000-8000-0000000000d1";
 const servedEdge = "01a00000-0000-7000-8000-0000000000d2";
 
-/**
- * A create drawn to one target, which the server accepts with an answer that
- * carries no block of its edges, so the device owes a read of them. Each read
- * of the item's edges answers what `listing` holds then.
- */
 async function createdWithUnreadEdge(
   label: string,
   listing: () => Answer,

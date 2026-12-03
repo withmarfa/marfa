@@ -46,7 +46,6 @@ async function hydrated(label: string): Promise<Harness> {
   return started;
 }
 
-/** The writes sent to an item's door, and the reads of it made under the copy's reach. */
 function itemCalls(started: Harness, id: string) {
   const asked = started.server.requests.filter(
     (request) => request.pathname === `/items/${id}`,
@@ -71,7 +70,6 @@ function hydrations(started: Harness): number {
   ).length;
 }
 
-/** Both doors answer, and the read of the first is refused under a changed reach. */
 function scriptWrites(
   started: Harness,
   type: string,

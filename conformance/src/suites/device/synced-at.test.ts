@@ -20,13 +20,6 @@ import {
 import type { Answer } from "../../device/scripted-server.js";
 import type { DeviceUnderTest } from "../../device/protocol.js";
 
-/**
- * `synced_at` is what an app shows as "updated 5 minutes ago" or "offline
- * since 10:42". A stamp moved by a pull that failed tells a person their
- * items are current when they are not, and one lost on reopen tells them the
- * copy never synced.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -50,7 +43,6 @@ async function syncedAt(device: DeviceUnderTest): Promise<string | null> {
   return status.value.synced_at ?? null;
 }
 
-/** The time a stamp names, checked to be one an app can read. */
 function readTime(stamp: string | null): number {
   expect(stamp, "no time was recorded").not.toBeNull();
   expect(stamp).toMatch(RFC3339_UTC);
@@ -62,10 +54,6 @@ async function tick(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-/**
- * A hydration of one note, then each replay after the hydration's own
- * answering the next of `replays`, the last repeating.
- */
 function scriptPulls(server: Harness["server"], ...replays: Answer[]): void {
   let asked = 0;
   scriptHydration(server, {

@@ -5,17 +5,7 @@ import { describe, expect, it } from "vitest";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A device upgrading a store an earlier release made (the device chapter,
- * `device/schema-upgrade` and `device/schema-upgrade-keeps-queue`).
- *
- * Each `fixtures/store-v*.sql` is a text dump of a store a published release
- * wrote with its own server and command line, frozen in the repository; its
- * header says how it was made. 0.0.89 wrote the first store version a build
- * upgrades, and the others the versions between that one and the next. No
- * command can make an earlier release's store, so each test loads a dump into
- * a store of its own.
- */
+/** Each `fixtures/store-v*.sql` is a text dump of a store a published release wrote; no command can make an earlier release's store, so each test loads a dump into a store of its own. */
 
 const RELEASES: ReadonlyArray<readonly [release: string, version: number]> = [
   ["0.0.89", 11],
@@ -23,7 +13,6 @@ const RELEASES: ReadonlyArray<readonly [release: string, version: number]> = [
   ["0.0.119", 13],
 ];
 
-/** The columns of a queued write that an upgrade has to keep. */
 const KEPT =
   "SELECT id, idempotency_key, kind, item_id, payload AS body, base_version, verdict, reason FROM queue ORDER BY seq";
 
@@ -64,7 +53,6 @@ function storeId(store: string): unknown {
   return read(store, "SELECT value FROM meta WHERE key = 'store_id'")[0]?.value;
 }
 
-/** The version this build makes a store at, read from one it makes here. */
 async function versionThisBuildMakes(): Promise<number> {
   const device = new CliDevice({
     binary: requireBinary(),

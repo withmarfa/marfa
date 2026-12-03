@@ -46,7 +46,6 @@ import {
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import { BUILT_FOR } from "../../device/scripted-server.js";
 
-/** One `core.file` item naming `hash`, for a hydration to pull. */
 function hydrateOneFile(server: Harness["server"], hash: string): void {
   scriptHydration(server, {
     head: "10",
@@ -68,24 +67,9 @@ function hydrateOneFile(server: Harness["server"], hash: string): void {
   });
 }
 
-/**
- * "A device holds a working copy": one slice of one server, and nothing else.
- *
- * The slice is what makes a small app small and what keeps a phone from
- * holding a library. A device that quietly held an item outside its slice would
- * be a device whose size nobody can predict from what it declared, and one
- * that quietly dropped an item inside it would be a device that answers a
- * question wrongly with no way for the caller to tell.
- */
-
 let harness: Harness | undefined;
 
-/**
- * A PNG's signature, then base64 that spells `word`: `/` makes the word a
- * token of its own. Held as text, it is found by a search for the word, which
- * is what makes a thumbnail's absence from a search the thumbnail rule's
- * doing rather than the tokenizer's.
- */
+/** A PNG's signature, then base64 spelling `word` with a `/`, which makes the word a token of its own: held as text, it is found by a search for the word. */
 const pngOf = (word: string) => `data:image/png;base64,iVBORw0KGgoA/${word}`;
 
 afterEach(async () => {
@@ -102,8 +86,7 @@ describe("the working copy holds one slice", () => {
       "GET",
       "/events",
       copyReplay("13", [
-        // The control. An item of a declared type has to land, or every
-        // assertion below passes against a device that applied nothing at all.
+        // The control: an item of a declared type has to land, or every assertion below passes against a device that applied nothing at all.
         copyItemEvent(
           "11",
           "item.created",
@@ -156,8 +139,7 @@ describe("the working copy holds one slice", () => {
       "GET",
       "/events",
       copyReplay("12", [
-        // The control, again: without a library item landing, an empty copy
-        // would satisfy the assertion about the feed item.
+        // The control, again: without a library item landing, an empty copy would satisfy the assertion about the feed item.
         copyItemEvent(
           "11",
           "item.created",
@@ -248,8 +230,6 @@ describe("the working copy holds one slice", () => {
   it("holds a named edge type whole, whichever end it holds", async () => {
     harness = await startHarness("edge-type-whole");
     const { server, device } = harness;
-    // Two projects outside the slice, one over the other, over a ticket in
-    // it: neither edge starts at an item the slice holds.
     scriptHydration(server, {
       head: "10",
       items: { "core.note": [{ item: { id: "ticket" } }] },
@@ -305,8 +285,6 @@ describe("the working copy holds one slice", () => {
       "the report does not name the edge types the slice holds whole",
     ).toEqual(["parent-of"]);
 
-    // A hydration declares the slice whole, so one naming no edge type
-    // holds none again.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     expect(await ids(device.edgesFrom("outer"))).toEqual([]);
   });
@@ -314,8 +292,7 @@ describe("the working copy holds one slice", () => {
   it("keeps an item however old it is", async () => {
     harness = await startHarness("no-expiry");
     const { server, device } = harness;
-    // Four years before the log's retention could reach, and older than any
-    // window a sweeper would plausibly be given.
+    // Four years before the log's retention could reach, and older than any window a sweeper would plausibly be given.
     const ancient = "2022-01-01T00:00:00.000Z";
     scriptHydration(server, {
       head: "10",
@@ -347,8 +324,7 @@ describe("the working copy holds one slice", () => {
     const held = await device.list({ allStates: true });
     expect(held.ok).toBe(true);
     const ids = held.ok ? held.value.map((item) => item.id).sort() : [];
-    // The control: the items a sweeper would have kept are there, so a missing
-    // old item is an expiry rather than a copy that never landed.
+    // The control: the items a sweeper would have kept are there, so a missing old item is an expiry rather than a copy that never landed.
     expect(
       ids,
       "the recent items are missing, so this says nothing about the old one",
@@ -401,11 +377,7 @@ describe("the working copy holds one slice", () => {
       (await device.hydrate(["user.snapshot", "core.note"], "library")).ok,
     ).toBe(true);
 
-    // The command opens the store with no transport, so it has no server to
-    // ask and a count of requests here could never move. That the core
-    // reads the held item rather than asking is the core's own test, over a
-    // server that records every request:
-    // `a_thumbnail_is_read_from_the_held_row_and_never_searched`.
+    // The command opens the store with no transport, so a count of requests here could never move; the core's own test covers the held row being read (`a_thumbnail_is_read_from_the_held_row_and_never_searched`).
     const out = `${device.store}.thumbnail.png`;
     const held = await device.thumbnail("snap", out);
     expect(held.ok, JSON.stringify(held)).toBe(true);
@@ -416,9 +388,6 @@ describe("the working copy holds one slice", () => {
       "the thumbnail's bytes are not the image the item carried",
     ).toEqual(Buffer.from(image.replace(/^data:[^,]*,/, ""), "base64"));
 
-    // An item whose type declares none carries none, and an item the copy
-    // does not hold is refused as that rather than answered as one that
-    // carries none.
     const none = await device.thumbnail("beside", `${out}.none`);
     expect(none.ok && none.value.thumbnail).toBeNull();
     const absent = await device.thumbnail("not-held", `${out}.absent`);
@@ -427,8 +396,7 @@ describe("the working copy holds one slice", () => {
       "the thumbnail of an item the copy does not hold was answered, or refused as though the server had said so",
     ).toEqual(["not_found", "not_held"]);
 
-    // The image's base64 is not searchable. The witness: the same image
-    // held as a note's text is found.
+    // The witness: the same image held as a note's text is found.
     const hits = await device.search("unicornsXYZ");
     expect(hits.ok).toBe(true);
     if (!hits.ok) return;
@@ -447,10 +415,7 @@ describe("the working copy holds one slice", () => {
     harness = await startHarness("thumbnail-late-type");
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
-    // The type is registered after the device's catalog was read: the
-    // hydration and the first stream read it without the type, and every read
-    // after with it. Queued behind the hydration's own catalog answer, which
-    // the hydration takes.
+    // The type is registered after the device's catalog was read: the hydration and the first stream read it without the type, and every read after with it.
     const late = wireType("core.note.snapshot", {
       parent: "core.note",
       titleField: "title",
@@ -520,9 +485,7 @@ describe("the working copy holds one slice", () => {
           ...(thumbnail ? { thumbnail: { type: "thumbnail" } } : {}),
         },
       });
-    // The type gains its thumbnail after the device read the catalog: the
-    // hydration and the first stream read it without one, every read after
-    // with it.
+    // The type gains its thumbnail after the device read the catalog: the hydration and the first stream read it without one, every read after with it.
     let reads = 0;
     scriptHydration(server, {
       head: "10",
@@ -594,8 +557,6 @@ describe("the working copy holds one slice", () => {
   });
 
   describe("keeps a thumbnail out of its index when the catalog was already read again for another image", () => {
-    /** The catalog, holding `user.photo` with `cover` as its thumbnail or
-     *  without a thumbnail at all. */
     const photos = (withCover: boolean) => ({
       kind: "json" as const,
       status: 200,
@@ -614,8 +575,6 @@ describe("the working copy holds one slice", () => {
         next_cursor: null,
       },
     });
-    // An image under a string property, which sends the device to the
-    // catalog once and is then taken as the text it is.
     const icon = pngOf("iconwordXYZ");
     const cover = pngOf("unicornsXYZ");
     const photo = (id: string, properties: Record<string, unknown>) =>
@@ -629,9 +588,7 @@ describe("the working copy holds one slice", () => {
       harness = await startHarness("thumbnail-after-spent");
       const { server, device } = harness;
       scriptHydration(server, { head: "10", catalog: photos(false) });
-      // `cover` becomes the thumbnail only at the read after the one `icon`
-      // sends the device to, so only a device that looks past `icon` to
-      // `cover` reads the catalog that declares it.
+      // `cover` becomes the thumbnail only at the read after the one `icon` sends the device to, so only a device that looks past `icon` to `cover` reads the catalog that declares it.
       let reads = 0;
       server.copyAnswer("GET", "/types", () => {
         reads += 1;
@@ -646,8 +603,6 @@ describe("the working copy holds one slice", () => {
             "item.created",
             photo("first", { title: "First", body: "as sent", icon }),
           ),
-          // `icon` comes first, and the device has read the catalog again
-          // for it already.
           copyItemEvent(
             "12",
             "item.created",
@@ -681,8 +636,7 @@ describe("the working copy holds one slice", () => {
       harness = await startHarness("thumbnail-declared-later");
       const { server, device } = harness;
       scriptHydration(server, { head: "10", catalog: photos(false) });
-      // The type declares `cover` its thumbnail only after the device's
-      // third read, which the third stream opened with.
+      // The type declares `cover` its thumbnail only after the device's third read, which the third stream opened with.
       let reads = 0;
       server.copyAnswer("GET", "/types", () => {
         reads += 1;
@@ -698,9 +652,7 @@ describe("the working copy holds one slice", () => {
         "item.created",
         photo("second", { title: "Second", body: "zebraword", cover }),
       );
-      // The first stream meets `cover` and is opened again; the second takes
-      // it as the text it still is and ends; the third, on a catalog read
-      // just before the type declared it, carries an item written after.
+      // The first stream meets `cover` and is opened again; the second takes it as the text it still is and ends; the third, on a catalog read just before the type declared it, carries an item written after.
       let opened = 0;
       server.copyAnswer("GET", "/events", (request) => {
         opened += 1;
@@ -733,9 +685,7 @@ describe("the working copy holds one slice", () => {
       harness = await startHarness("thumbnail-catch-up-after-spent");
       const { server, device } = harness;
       scriptHydration(server, { head: "10", catalog: photos(false) });
-      // The hydration's replay reads once and the catch-up's start once;
-      // `cover` becomes the thumbnail only at the read after the one `icon`
-      // sends the catch-up to.
+      // The hydration's replay reads once and the catch-up's start once; `cover` becomes the thumbnail only at the read after the one `icon` sends the catch-up to.
       let reads = 0;
       server.copyAnswer("GET", "/types", () => {
         reads += 1;
@@ -837,8 +787,6 @@ describe("the working copy holds one slice", () => {
       expect(created.ok, JSON.stringify(created)).toBe(true);
       if (!created.ok) return;
       const id = created.value.item_id ?? "";
-      // The server's item carries a title and an image the local one did
-      // not; the certified read after the receipt supplies the indexed baseline.
       scriptWrites(server, {
         read: [
           answers.updated(
@@ -931,9 +879,6 @@ describe("the working copy holds one slice", () => {
         version: 1,
       });
       expect(edit.ok, JSON.stringify(edit)).toBe(true);
-      // The edit is refused, and the item read back carries an image in its
-      // title and in its thumbnail, so what the index holds afterwards is
-      // what the read-back wrote.
       scriptWrites(server, {
         update: [refusal(400, "invalid_properties", "not this edit")],
         read: [
@@ -971,8 +916,6 @@ describe("the working copy holds one slice", () => {
         properties: { title: "Made here" },
       });
       expect(created.ok, JSON.stringify(created)).toBe(true);
-      // The key names an item the server holds, which the refusal names and
-      // the device reads, carrying an image in its title and its thumbnail.
       const row = {
         id: "landed",
         type: "user.snapshot",
@@ -1030,8 +973,6 @@ describe("the working copy holds one slice", () => {
           ],
         },
       });
-      // Another device's write brings the image; this device's edit of the
-      // title, not yet sent, is laid back over it.
       server.copyAnswer(
         "GET",
         "/events",
@@ -1080,8 +1021,6 @@ describe("the working copy holds one slice", () => {
     hydrateOneFile(server, hash);
     expect((await device.hydrate(["core.file"], "library")).ok).toBe(true);
 
-    // A blob the server holds no bytes for is absent bytes too, not a
-    // missing item.
     const unheld = hashOf(Buffer.from("never uploaded\n"));
     server.copyAnswer(
       "GET",
@@ -1138,7 +1077,6 @@ describe("the working copy holds one slice", () => {
       `/blobs/${hash}/url`,
       writeAnswers.link(`${server.url}/links/${hex}`),
     );
-    // An object store refusing a signature that has run out.
     server.copyAnswer("GET", `/links/${hex}`, {
       kind: "bytes",
       status: 403,
@@ -1167,8 +1105,7 @@ describe("the working copy holds one slice", () => {
     const bytes = Buffer.from("fetched once\n");
     const hash = hashOf(bytes);
     const hex = hash.slice("sha256:".length);
-    // A link spelled the way an object store signs one, which a device that
-    // rebuilt the URL would spell differently.
+    // A link spelled the way an object store signs one, which a device that rebuilt the URL would spell differently.
     const link = `/links/${hex}?X-Sig=a%2Fb%3D&Expires=1`;
     server.copyAnswer(
       "GET",
@@ -1232,7 +1169,6 @@ describe("the working copy holds one slice", () => {
     const { server, device } = harness;
     const bytes = Buffer.from("the bytes the name is for\n");
     const hash = scriptBlob(server, bytes, Buffer.from("something else\n"));
-    // Bytes that do hash to their name, fetched beside them.
     const kept = scriptBlob(
       server,
       Buffer.from("the bytes this name is for\n"),
@@ -1247,8 +1183,7 @@ describe("the working copy holds one slice", () => {
       "the device kept bytes that are not the blob they were fetched as, so the name answers a different file",
     ).toBe(false);
     if (!altered.ok) expect(altered.refusal.code).toBe("decoding");
-    // The altered blob's own link was followed, so the refusal is the check
-    // on what came back and not a fetch that never happened.
+    // The altered blob's own link was followed, so the refusal is the check on what came back and not a fetch that never happened.
     expect(
       server.requests.some(
         (request) =>
@@ -1392,8 +1327,7 @@ describe("the working copy belongs to one server", () => {
         })
       ).ok,
     ).toBe(true);
-    // The default budget follows the volume's free bytes, which other
-    // processes change between the two status reads.
+    // The default budget follows the volume's free bytes, which other processes change between the two status reads.
     const fixed = await device.fileBudget("100");
     expect(fixed.ok, JSON.stringify(fixed)).toBe(true);
     const before = await device.status();
@@ -1498,7 +1432,6 @@ describe("the working copy belongs to one server", () => {
         copyItemEvent("11", "item.created", wireItem({ id: "followed" })),
       ]),
     );
-    // Only the writer can apply the event and report its cursor.
     const writer = device.holdFollow(20);
     try {
       await vi.waitFor(
@@ -1688,9 +1621,7 @@ describe("the working copy belongs to one server", () => {
     harness = await hydratedHarness("reader-first", {
       items: { "core.note": [{ item: { id: "n1" } }] },
     });
-    // A path where nothing has been made: the reading open refuses it and
-    // leaves nothing there. The witness: an ordinary open of such a path
-    // makes the store.
+    // A path where nothing has been made: the reading open refuses it and leaves nothing there. The witness: an ordinary open of such a path makes the store.
     const made = `${harness.device.store}.made`;
     expect((await harness.device.reopen({ store: made }).status()).ok).toBe(
       true,
@@ -1706,11 +1637,7 @@ describe("the working copy belongs to one server", () => {
     if (!nowhere.ok) expect(nowhere.refusal.code).toBe("no_store");
     expect(existsSync(absent)).toBe(false);
 
-    // Never writes, even where a writer died with a save still in its
-    // journal and the reader is the last to close: a writer that closes
-    // last folds the journal into the file, and a reader must not. The
-    // hydration's head read is still the answer at the front, so the follow
-    // reads it, waits, and asks again for this one.
+    // Never writes, even where a writer died with a save still in its journal and the reader is the last to close: a writer that closes last folds the journal into the file, and a reader must not.
     harness.server.copyAnswer(
       "GET",
       "/events",
@@ -1743,9 +1670,7 @@ describe("the working copy belongs to one server", () => {
       "the writer closing last left the file as it was, so the check above proves nothing",
     ).toBe(false);
 
-    // The helper starts first and waits for saves. `changes` opens to read
-    // whether or not it is told to, so it starts here without `--reader`,
-    // and the app starting after it is the writer all the same.
+    // `changes` opens to read whether or not it is told to, so it starts here without `--reader`, and the app starting after it is the writer all the same.
     const reader = harness.device.hold(["changes", "--for-seconds", "20"]);
     const pause = (ms: number) =>
       new Promise((resolve) => setTimeout(resolve, ms));
@@ -1767,9 +1692,7 @@ describe("the working copy belongs to one server", () => {
         told(),
         "the reader reported a save before anything saved",
       ).toHaveLength(1);
-      // Three saves a third of a second apart, each told once: a reader
-      // that polled slowly would fold two into one, and one that forgot
-      // what it had seen would tell each again at every poll.
+      // Three saves a third of a second apart, each told once: a reader that polled slowly would fold two into one, and one that forgot what it had seen would tell each again at every poll.
       for (const title of ["first", "second", "third"]) {
         const wrote = await harness.device.create({
           type: "core.note",
@@ -1851,8 +1774,7 @@ describe("the working copy belongs to one server", () => {
     const reading = harness.device.reopen({ reader: true });
     expect((await reading.get("n1")).ok).toBe(true);
 
-    // What a writer of another version would have left: every table the
-    // reader reads, under a version number that is not its own.
+    // What a writer of another version would have left: every table the reader reads, under a version number that is not its own.
     const store = new DatabaseSync(harness.device.store);
     try {
       const { user_version } = store.prepare("PRAGMA user_version").get() as {
@@ -1889,7 +1811,6 @@ describe("the working copy belongs to one server", () => {
     });
     const store = harness.device.store;
     const log = `${store}-wal`;
-    // An empty log holds nothing of the store, so it counts as no log.
     const held = () => ({
       store: readFileSync(store).toString("hex"),
       log: existsSync(log) ? readFileSync(log).toString("hex") || null : null,
@@ -1904,9 +1825,7 @@ describe("the working copy belongs to one server", () => {
         db.close();
       }
     };
-    // A store whose log holds the version and frames the store file does not:
-    // SQLite checkpoints a log into its store as the last connection closes,
-    // so the pair is copied while a connection holds the log.
+    // SQLite checkpoints a log into its store as the last connection closes, so the pair is copied while a connection holds the log.
     const leavingFrames = (version: number) => {
       const db = new DatabaseSync(store);
       const copy = `${store}.frames`;
@@ -1986,8 +1905,7 @@ describe("the working copy belongs to one server", () => {
       items: { "core.note": [{ item: { id: "n1" } }] },
     });
     const store = harness.device.store;
-    // A store in write-ahead mode needs an index file beside it to be read. A
-    // name that leads nowhere stands for the file the volume has no room for.
+    // A store in write-ahead mode needs an index file beside it to be read; a name that leads nowhere stands for the file the volume has no room for.
     symlinkSync(join(dirname(store), "nowhere", "index"), `${store}-shm`);
     const opens = () => [
       harness?.device.get("n1"),
@@ -2024,7 +1942,6 @@ describe("the working copy belongs to one server", () => {
     const held = await harness.device.queue();
     expect(held.ok ? held.value.length : held).toBe(1);
 
-    // What an earlier build left: the same tables, with no version set.
     const queuedRows = () => {
       const reading = new DatabaseSync(harness!.device.store);
       try {
@@ -2175,7 +2092,6 @@ describe("the working copy belongs to one server", () => {
       properties: { title: "unsent", body: "unsent" },
     });
     expect(queued.ok, JSON.stringify(queued)).toBe(true);
-    // A build no release stamped has no release older than itself.
     for (const release of ["0.0.1", "999.0.0"]) {
       const store = new DatabaseSync(harness.device.store);
       try {
@@ -2466,8 +2382,6 @@ describe("the working copy belongs to one server", () => {
     const queued = await device.replaceTags("n1", ["held"]);
     expect(queued.ok, JSON.stringify(queued)).toBe(true);
 
-    // What an earlier build would have left: a queue that admits a kind this
-    // build no longer queues, here the metadata merge it once sent.
     const reshape = (kind: string) => {
       const store = new DatabaseSync(device.store, {
         enableForeignKeyConstraints: false,
@@ -2535,11 +2449,7 @@ describe("the working copy belongs to one server", () => {
     harness = await hydratedHarness("one-writer", {
       items: { "core.note": [{ item: { id: "n1" } }] },
     });
-    // A command that holds the store: a drain whose write the server accepts
-    // and never answers. Every other command opens the store, does its work
-    // and exits, so two of them never overlap and both are legitimately the
-    // writer — the rule is about two at once, and nothing else here makes
-    // that happen.
+    // Every other command opens the store, does its work and exits, so two of them never overlap and both are legitimately the writer: the rule is about two at once.
     const queued = await harness.device.create({
       type: "core.note",
       properties: { title: "held open", body: "held open" },
@@ -2566,10 +2476,7 @@ describe("the working copy belongs to one server", () => {
       );
 
       const second = harness.device.reopen();
-      // It reads. A second opener is limited rather than refused, because a
-      // file one process is writing is still a file another can read, and
-      // refusing to open it would make a running watcher lock a person out
-      // of their own copy.
+      // A second opener is limited rather than refused: a file one process is writing is still a file another can read.
       const listed = await second.list();
       expect(
         listed.ok,
@@ -2579,7 +2486,6 @@ describe("the working copy belongs to one server", () => {
       expect((await second.status()).ok).toBe(true);
       expect((await second.search("n1")).ok).toBe(true);
 
-      // And it writes nothing.
       const wrote = await second.create({
         type: "core.note",
         properties: { title: "from the reader", body: "from the reader" },
@@ -2650,7 +2556,6 @@ describe("who may read a store", () => {
   it("gives two stores sharing a stem a writer each", async () => {
     harness = await hydratedHarness("two-stems");
     const { device, server } = harness;
-    // One store held open by a drain whose write the server never answers.
     expect(
       (
         await device.create({
@@ -2671,7 +2576,6 @@ describe("who may read a store", () => {
         },
         { timeout: 10_000, interval: 25 },
       );
-      // Its neighbour: the same stem, another extension.
       const neighbour = device.reopen({
         store: join(dirname(device.store), "core.db"),
       });
@@ -2697,8 +2601,7 @@ describe("who may read a store", () => {
       Buffer.from("bytes kept beside the store\n"),
     );
     expect((await device.blob(hash)).ok).toBe(true);
-    // Held open by a drain whose write the server never answers, so the
-    // journals SQLite keeps beside an open store are there to read.
+    // Held open by a drain whose write the server never answers, so the journals SQLite keeps beside an open store are there to read.
     expect(
       (
         await device.create({
@@ -2781,13 +2684,8 @@ describe("the working copy says what it is", () => {
   it("answers a read before any hydration from what the copy holds", async () => {
     harness = await startHarness("read-before-hydration");
     const { device } = harness;
-    // A store made and never hydrated: a path with no store at all is
-    // refused before any slice is asked about (45).
     expect((await device.status()).ok).toBe(true);
 
-    // Every read door answers, because a refusal on one and an empty page on
-    // another would be two answers to one question. Nothing has been saved,
-    // so each answers that it holds nothing.
     const listed = await device.listAnswer();
     expect(
       listed.ok && listed.value,
@@ -2862,8 +2760,6 @@ describe("the working copy says what it is", () => {
       ).toBe(false);
     }
 
-    // The state report makes one, so a caller can ask what a store holds
-    // before its first hydration (5).
     const status = await device.status();
     expect(status.ok, JSON.stringify(status)).toBe(true);
     expect(
@@ -2871,7 +2767,6 @@ describe("the working copy says what it is", () => {
       "the state report answered without making the store it reports on",
     ).toBe(true);
 
-    // So does a hydration, on a path of its own.
     const fresh = new CliDevice({
       binary: requireBinary(),
       store: newStore("no-store-hydrate"),
@@ -2888,10 +2783,6 @@ describe("the working copy says what it is", () => {
     ).toBe(true);
   });
 
-  /**
-   * Three notes, one to a page, whose second page dies while `cut` holds, so
-   * a hydration lands the first and stops there, as an interrupted one does.
-   */
   function scriptPartial(server: Harness["server"], cut: () => boolean): void {
     scriptHydration(server, {
       head: "10",
@@ -3064,7 +2955,6 @@ describe("the working copy says what it is", () => {
   it("reports the items its listings brought apart from a write still waiting while a hydration fills the copy", async () => {
     harness = await startHarness("partial-listed");
     const { server, device } = harness;
-    // The report makes the copy a create needs.
     expect((await device.status()).ok).toBe(true);
     const queued = await device.create({
       type: "core.note",
@@ -3072,8 +2962,6 @@ describe("the working copy says what it is", () => {
     });
     expect(queued.ok, JSON.stringify(queued)).toBe(true);
     if (!queued.ok) return;
-    // The waiting create is pinned and the server has not taken it, so the
-    // read of every pin ahead of the listings finds nothing by its id.
     server.copyAnswer(
       "GET",
       `/items/${queued.value.item_id ?? ""}`,
@@ -3097,8 +2985,7 @@ describe("the working copy says what it is", () => {
   it("leaves the expected count out of its report where the server did not count the slice", async () => {
     harness = await startHarness("partial-uncounted");
     const { server, device } = harness;
-    // Ahead of the counting answer the script adds, so this hydration's count
-    // is the one refused.
+    // Ahead of the counting answer the script adds, so this hydration's count is the one refused.
     server.answer(
       "GET",
       "/items/stats",
@@ -3124,8 +3011,7 @@ describe("the working copy says what it is", () => {
       head: "10",
       items: { "core.note": [{ item: { id: "n1" } }] },
     });
-    // Answers are taken in order, so the second hydration is the one that
-    // dies part way.
+    // Answers are taken in order, so the second hydration is the one that dies part way.
     server.copyAnswer("GET", "/items", { kind: "drop" });
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     // The witness: the hydrated copy takes an edit of the item it holds.
@@ -3136,12 +3022,8 @@ describe("the working copy says what it is", () => {
     expect(edited.ok, JSON.stringify(edited)).toBe(true);
     const queued = await device.queue();
     expect(queued.ok && queued.value).toHaveLength(1);
-    // A hydration that is not a refill of an aged-out copy clears the copy
-    // before it reads a page, so this one leaves n1 unheld.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(false);
 
-    // A new item conflicts with nothing the server holds, so the copy takes
-    // it and keeps it for the drain after the hydration.
     const created = await device.create({
       type: "core.note",
       properties: { title: "taken", body: "taken" },
@@ -3151,7 +3033,6 @@ describe("the working copy says what it is", () => {
       `a copy part way through a hydration refused a new item, so the person cannot write until it ends: ${JSON.stringify(created)}`,
     ).toBe(true);
 
-    // An item the copy does not hold has no version to write from.
     const refused = await device.update("n1", {
       version: 1,
       properties: { title: "refused" },
@@ -3192,7 +3073,6 @@ describe("the working copy says what it is", () => {
     expect((await device.catchUp()).ok).toBe(false);
     const after = await device.status();
     expect(after.ok && after.value.hydration).toBe("stale");
-    // The copy takes the write and keeps it for after the refill.
     const write = await device.create({
       type: "core.note",
       properties: { title: "kept", body: "kept" },
@@ -3208,21 +3088,13 @@ describe("the working copy says what it is", () => {
   });
 
   it("reports an interrupted re-hydration as in progress, not as a copy that aged out", async () => {
-    // The state the other three words are defined against. A hydration
-    // clears the cursor before it reads a page and leaves the previous
-    // slice declared, so a re-hydration that dies partway leaves a store
-    // that declares a slice and holds no cursor — which is the shape of a
-    // copy whose cursor aged out. The two are told apart by the marker, and
-    // which of them wins is a claim `device/report-fields` makes in words.
     harness = await startHarness("interrupted-rehydration");
     const { server, device } = harness;
     scriptHydration(server, {
       head: "10",
       items: { "core.note": [{ item: { id: "first" } }] },
     });
-    // Queued behind the snapshot the first hydration takes: the server
-    // hands out its answers in order, so the second hydration is the one
-    // that dies partway.
+    // Queued behind the snapshot the first hydration takes: the server hands out its answers in order, so the second hydration is the one that dies partway.
     server.copyAnswer("GET", "/items", { kind: "drop" });
 
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
@@ -3256,11 +3128,6 @@ describe("the working copy says what it is", () => {
 });
 
 describe("a local read answers the active state unless asked otherwise", () => {
-  /**
-   * Three items, one per state, in one slice. Hydration asks the server for
-   * every state (`device/list-default-active`), so what the copy holds is not in question
-   * here and what a read answers is.
-   */
   async function hydrateEveryState(label: string): Promise<void> {
     harness = await startHarness(label);
     scriptHydration(harness.server, {
@@ -3290,11 +3157,7 @@ describe("a local read answers the active state unless asked otherwise", () => {
       "the hydration failed, so nothing below is a statement about a read",
     ).toBe(true);
 
-    // The slice is a type list and a tier, never a state: a hydration that
-    // asked for the default would land only active items, and every read
-    // below would then be answered by a copy that never held the others.
-    // The scripted server honors the parameter, so this is what keeps the
-    // widening under test rather than assumed.
+    // The slice is a type list and a tier, never a state: a hydration that asked for the default would land only active items. The scripted server honors the parameter, so this keeps the widening under test.
     const itemReads = harness.server.requests.filter(
       (request) => request.pathname === "/items",
     );
@@ -3310,7 +3173,6 @@ describe("a local read answers the active state unless asked otherwise", () => {
     }
   }
 
-  /** Every id the copy holds, whatever state it is in. */
   async function heldIds(): Promise<string[]> {
     const everything = await harness!.device.list({ allStates: true });
     expect(
@@ -3343,8 +3205,7 @@ describe("a local read answers the active state unless asked otherwise", () => {
       "a local list naming no state answers the bin, so a deleted item still reads as present on the device",
     ).not.toContain("binned");
 
-    // The copy holds all three, so the absences above are the read's doing
-    // rather than a hydration that never landed them.
+    // The copy holds all three, so the absences above are the read's doing rather than a hydration that never landed them.
     expect(
       await heldIds(),
       "the widening flag does not widen, so the items the default hides are unreachable and the case above proves nothing",
@@ -3365,9 +3226,7 @@ describe("a local read answers the active state unless asked otherwise", () => {
     await hydrateEveryState("local-search-state-default");
     const device = harness!.device;
 
-    // This case's own store, so the list case's control does not carry: a
-    // hydration that stopped landing non-active items would make both
-    // absences below true for the wrong reason.
+    // This case's own store, so the list case's control does not carry: a hydration that stopped landing non-active items would make both absences below true for the wrong reason.
     expect(
       await heldIds(),
       "the copy does not hold the items the search must not answer, so the absences below say nothing about the search",
@@ -3392,8 +3251,6 @@ describe("a local read answers the active state unless asked otherwise", () => {
       "a local search answers the bin, so a deleted item is still findable on the device",
     ).not.toContain("binned");
 
-    // A caller who names a state is answered it, which is what makes the
-    // default a default rather than the only selection the door has.
     const filed = await device.search("zqlocal", { state: "archived" });
     expect(
       filed.ok,
@@ -3409,7 +3266,6 @@ describe("a local read answers the active state unless asked otherwise", () => {
     await hydrateEveryState("local-search-bin");
     const device = harness!.device;
 
-    // The copy holds it, so what follows is the index rather than the slice.
     expect(
       await heldIds(),
       "the copy does not hold the item in the bin, so a search that misses it proves nothing about the index",
@@ -3432,9 +3288,7 @@ describe("a local read answers the active state unless asked otherwise", () => {
       ).not.toContain("binned");
     }
 
-    // The control, and it is the whole point of the case: the widening does
-    // reach the archive. Without it the two absences above would be
-    // satisfied by a widening that reached nothing at all.
+    // The control, and it is the whole point of the case: the widening does reach the archive. Without it the two absences above would be satisfied by a widening that reached nothing at all.
     const widened = await device.search("zqlocal", { allStates: true });
     expect(widened.ok).toBe(true);
     expect(
@@ -3593,8 +3447,7 @@ describe("a local search narrows as a list does", () => {
       ).toBe(true);
       return hits.ok ? hits.value.map((hit) => hit.item.id).sort() : [];
     };
-    // The control: unnarrowed, the search finds all four, so every absence
-    // below is the narrowing.
+    // The control: unnarrowed, the search finds all four, so every absence below is the narrowing.
     expect(await ids({})).toEqual(["file", "image", "note", "photo"]);
     expect(
       await ids({ type: "core.file" }),
@@ -3615,17 +3468,6 @@ describe("a local search narrows as a list does", () => {
   });
 });
 
-/**
- * A local read takes the server's listing grammar and answers it from the
- * copy (`device/filter-grammar-refused` and `device/filter-as-server`).
- *
- * A filter the copy answered differently from the server would show one set
- * of items offline and another online for the same question, with nothing to
- * say which is right. Four notes: `root` is the parent of `child`, which is the parent of
- * `grandchild` and refers to `stranger`. Every expression below selects some
- * of the four and not all of them, so each answer is the narrowing and not a
- * listing that ignored it.
- */
 describe("a local read narrows by the listing grammar", () => {
   const edge = (id: string, source: string, target: string, type: string) => ({
     id,
@@ -3882,8 +3724,7 @@ describe("a local read narrows by the listing grammar", () => {
 
   it("narrows a local search by the listing grammar and beneath, as a list does", async () => {
     await hydrateFamily("filter-search");
-    // The control: every note carries the word, so every absence below is
-    // the narrowing.
+    // The control: every note carries the word, so every absence below is the narrowing.
     expect(await searched({})).toEqual(ALL);
     expect(
       await searched({ filter: 'properties.status eq "open"' }),
@@ -3907,13 +3748,7 @@ describe("a local read narrows by the listing grammar", () => {
 });
 
 describe("a local list narrows on the item's own time", () => {
-  /**
-   * Both bounds are exclusive, which is one rule across the whole API
-   * (`search-and-filters/own-time-exclusive`). A device that read either of them
-   * inclusively would answer a bounded list differently from the server it
-   * copies, and the item that tells the two apart is the one sitting exactly
-   * on the instant.
-   */
+  /** Both bounds are exclusive: the item that tells the two apart is the one sitting exactly on the instant. */
   const ON_LOWER = "2026-03-01T00:00:00.000Z";
   const INSIDE = "2026-03-02T00:00:00.000Z";
   const ON_UPPER = "2026-03-03T00:00:00.000Z";
@@ -3976,9 +3811,7 @@ describe("a local list narrows on the item's own time", () => {
     await hydrateFourRows("bounds-single");
     const device = harness!.device;
 
-    // One bound at a time, because a pair can agree by accident: a filter
-    // that applied only the lower bound would pass the case above for the
-    // upper one, since nothing there sits above the window and below it.
+    // One bound at a time, because a pair can agree by accident: a filter that applied only the lower bound would pass the case above for the upper one.
     const above = await device.list({ occurredAfter: ON_LOWER });
     expect(above.ok).toBe(true);
     if (above.ok) {
@@ -4009,14 +3842,6 @@ describe("a local list narrows on the item's own time", () => {
   });
 });
 
-/**
- * An edge is read from either end.
- *
- * The replies in a thread point at the thread they are in and a file points
- * at the item it is attached to, so the question an app asks of the item on
- * screen is what points at it. A copy that answered only the edges an item
- * starts from would leave the app asking every item it holds for its edges.
- */
 describe("a local read of edges answers both ends", () => {
   const edge = (id: string, source: string, target: string, type: string) => ({
     id,

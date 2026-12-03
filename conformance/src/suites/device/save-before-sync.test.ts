@@ -10,15 +10,6 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * "A copy saves before it has reached a server."
- *
- * An app that has a person's note in its hand when no server is named, or
- * none is reachable, has to be able to keep it: a copy that refuses every
- * write until a first sync has made the person's save depend on a network
- * they were not using. These fixtures run the binary with no server at all.
- */
-
 function value<T>(answer: Outcome<T>): T {
   expect(answer.ok, JSON.stringify(answer)).toBe(true);
   if (!answer.ok) throw new Error(answer.refusal.raw);
@@ -106,7 +97,6 @@ describe("a copy no server has been named for", () => {
     const ids: Record<string, string> = {};
     for (const [type, properties] of [
       ["core.media", { title: "A work" }],
-      // A subtype reads the thumbnail it inherits.
       ["core.media.film", { title: "A film" }],
       [
         "core.file.image",
@@ -181,8 +171,6 @@ describe("a copy no server has been named for", () => {
         `${JSON.stringify(properties)} was queued against a type that refuses it`,
       ).toBe("validation");
     }
-    // Declaring it again with another rule replaces the first, and a write is
-    // held to the one in force.
     value(
       await device.declareTypes([
         {
@@ -254,8 +242,6 @@ describe("a copy no server has been named for", () => {
         }),
       ).kind,
     ).toBe("create_item");
-    // The app renames its type. A declaration is the whole set, so the old
-    // name is no longer one the copy holds a write to.
     value(await device.declareTypes([{ id: "app.dish.entry", fields: {} }]));
     expect(
       value(await device.declaredTypes()).map((held) => held.id),
@@ -766,7 +752,6 @@ describe("a copy no server has been named for", () => {
   it("holds a member of a list's entries to the checks a declaration makes of a field, naming the field", async () => {
     const device = await offline("save-declare-member-checks");
     const word = { value: "open", group: "not_started" };
-    // Each is refused on a field of its own and on a member of a list.
     const checks: [string, Record<string, unknown>][] = [
       ["a type that is not a field type", { type: "nonsense" }],
       ["items_type status", { type: "array", items_type: "status" }],
@@ -807,7 +792,6 @@ describe("a copy no server has been named for", () => {
         ["a field", { shelf: definition }],
         ["a member", { shelf: entries(definition) }],
       ] as const) {
-        // A member is a plain value, so a status is refused there by its kind.
         const refused = await device.declareTypes([
           { id: "app.ticket.entry", fields: list },
         ]);

@@ -8,13 +8,6 @@ import { cleanup, createTestContext, trackType } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { marfa, NO_KEYCHAIN, refusal } from "./types-scaffold.shared.js";
 
-/**
- * "A type's guidance, kept in a Markdown file beside its definition."
- *
- * The real binary against a real server: the file beside `PATH.json` reaches
- * the server as the type's `guidance`.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let env: Record<string, string>;
@@ -42,7 +35,6 @@ afterAll(async () => {
 const idOf = (name: string) =>
   `user.${name}_${ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
 
-/** Writes `<name>.json`, and `<name>.md` where `markdown` is given, and returns the JSON path. */
 function write(
   name: string,
   definition: object,
@@ -61,7 +53,6 @@ async function registered(id: string) {
   return (await client.getType(id)).status === 200;
 }
 
-/** The commands that send a definition, each with the request it makes of the scripted server. */
 const COMMANDS = [
   {
     verb: "register",
@@ -83,11 +74,9 @@ const COMMANDS = [
   },
 ];
 
-/** How many requests that change something the scripted server has seen. */
 const writes = () =>
   heard.requests.filter((request) => request.method !== "GET").length;
 
-/** The body of the request `command` sends for `rest`, read off the scripted server. */
 async function bodySent(
   command: (typeof COMMANDS)[number],
   id: string,
@@ -148,8 +137,6 @@ describe("a type's guidance beside its definition", () => {
       const body = await bodySent(command, named, ["--file", path]);
       expect(body.guidance, command.verb).toBe("Sent.");
     }
-    // No such file, or a file that inline and stdin input never read: the request carries
-    // the definition and no `guidance`.
     writeFileSync(join(folder, "-.md"), "Not sent.");
     for (const command of sending) {
       const named = idOf(`quiet_${command.verb}`);
@@ -183,7 +170,6 @@ describe("a type's guidance beside its definition", () => {
     trackType(ctx, id, client);
     expect((await client.getType(id)).data).not.toHaveProperty("guidance");
 
-    // Inline and stdin input name no file, even when a matching file exists.
     writeFileSync(join(folder, "-.md"), "Not sent.");
     const sources: [
       string[],
@@ -211,7 +197,6 @@ describe("a type's guidance beside its definition", () => {
       );
     }
 
-    // A replacement from each source holds no guidance, so it removes what was stored.
     const replacements: [
       string[],
       (text: string) => { args: string[]; input?: string },
@@ -276,7 +261,6 @@ describe("a type's guidance beside its definition", () => {
     expect((await client.getType(id)).data).not.toHaveProperty("guidance");
   });
 
-  /** Runs register, replace and normalize on `path`. */
   async function onEach(path: string, id: string, via: Record<string, string>) {
     return [
       await marfa(["--json", "types", "register", "--file", path], via),
@@ -536,7 +520,6 @@ describe("a type's guidance beside its definition", () => {
     expect(text.stdout).toContain(
       `guidance of ${parent}:\nParent rules.\n\nSecond paragraph.`,
     );
-    // A type with no guidance, and no ancestor that has any, prints none.
     const plain = idOf("print_plain");
     expect(
       (await client.registerType({ id: plain, fields: FIELDS } as never))

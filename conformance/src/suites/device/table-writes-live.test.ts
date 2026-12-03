@@ -29,13 +29,6 @@ import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { requireBinary, requireModule } from "./harness.js";
 
-/**
- * Row writes on a working copy (`device.md`, "Writing a table on a device",
- * and `queue-and-verdicts.md`, "Row writes"), against a fresh server and the
- * real binary: what a write shows at once, how a drain sends it and what its
- * verdict does to the rows the copy holds.
- */
-
 let server: FreshServer;
 let working: MarfaClient;
 let minter: MarfaClient;
@@ -165,7 +158,6 @@ function deviceFor(
   });
 }
 
-/** A device holding the `steps` table of every item of `type`, whole. */
 async function holding(
   type: string,
   label: string,
@@ -207,7 +199,6 @@ async function keyFor(
   return { id: minted.data.id, key: minted.data.key };
 }
 
-/** A fault gate a debug build waits at, by reach, until it is released. */
 class Gate {
   readonly path: string;
 
@@ -237,31 +228,22 @@ class Gate {
   }
 }
 
-/** What the proxy answers a row write or an undo in place of the server. */
 type Reply =
   | { forward: boolean; status: number; body: string }
   | { forward: true; lose: true }
   | { forward: false; gateway: number };
 
-/** Between a device and the server, answering row writes and undos as told. */
 class RowsProxy {
-  /** Taken one per row write or undo, in order; the server answers the rest. */
   readonly replies: Reply[] = [];
-  /** Answers every row write to `item` while set. */
   refusing: { item: string; gateway: number } | null = null;
-  /** What the proxy answers the event stream while set: a refusal, a stream that ends at once, or one that stays open and says nothing. */
   events: "refuse" | "end" | "silent" | null = null;
-  /** Each request for the event stream that reached the proxy. */
   eventRequests = 0;
   /** The request for the event stream, counted as `eventRequests` counts, that the proxy holds 8 seconds before it passes it on. */
   slowEventRequest = 0;
   /** Holds each read of a table's rows 8 seconds before it passes it on, while set. */
   slowRowReads = false;
-  /** Awaited before the server's answer to a row write is passed on, while set. */
   holdAnswer: (() => Promise<void>) | null = null;
-  /** The method and path of each request that reached the proxy, in order. */
   readonly asked: string[] = [];
-  /** Each row write that reached the proxy, in order. */
   readonly sent: { key: string | undefined; body: unknown }[] = [];
   private contract = "";
 
@@ -411,7 +393,6 @@ async function proxied(): Promise<RowsProxy> {
   return proxy;
 }
 
-/** A drain with `fault` set for the binary it starts. */
 async function drainWith(
   device: CliDevice,
   fault: string,
@@ -439,7 +420,6 @@ async function until(
   }
 }
 
-/** A type whose `steps` table has a required column, an item holding one row, and a device holding the table whole. */
 async function sized(label: string): Promise<{
   type: string;
   item: string;
@@ -521,7 +501,6 @@ describe("a write the copy shows at once", () => {
     });
   });
 
-  /** A device holding one row whose `ref` its key may not read. */
   async function judging(label: string): Promise<{
     device: CliDevice;
     item: string;
@@ -1011,7 +990,6 @@ describe("what a verdict does to the rows a copy holds", () => {
           { op: "patch", id: row, values: { note: "mine" } },
         ]),
       );
-      // The binding reads a verdict into its parts.
       const report = value(
         await device.call<{
           verdicts: { id: string; verdict: { verdict: string } | null }[];
@@ -1185,7 +1163,6 @@ describe("what a verdict does to the rows a copy holds", () => {
 });
 
 describe("a drain catches up before it sends row writes", () => {
-  /** A row, a device holding its table whole, and a write of the device that another writer's change then overlaps. */
   async function overlapped(label: string, url = server.apiUrl) {
     const type = await tableType();
     const item = await itemOf(type);
@@ -1509,7 +1486,6 @@ describe("a drain catches up before it sends row writes", () => {
     }
   });
 
-  /** A held table whose write is sent with the overlap on `count` applied, and its answer held until its own event and `later` other batches are applied. */
   async function judgedLate(
     label: string,
     later: number,
@@ -1771,7 +1747,6 @@ describe("a drain catches up before it sends row writes", () => {
     });
   });
 
-  /** Two items of one type, each with a row a device holding the table whole patches, and another writer then patches. */
   async function overlappedTwice(label: string, url: string) {
     const type = await tableType();
     const items = [await itemOf(type), await itemOf(type)];
@@ -2067,7 +2042,6 @@ describe("how a drain sends row writes", () => {
 });
 
 describe("a batch the drain cannot settle at once", () => {
-  /** Two writes to one row, which a drain sends in one batch. */
   async function twoWrites(label: string) {
     const type = await tableType();
     const item = await itemOf(type);

@@ -9,12 +9,7 @@ import type { Item, Outcome, Tier } from "../../device/protocol.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A slice of both tiers (`device/tier-all-hydrate`, `device/tier-all-listing` and `device/tier-all-move`), against a real server and
- * the real binary. Every device step is its own process, so each one opens
- * the store afresh, as an app does after a restart, and a local write runs in
- * a process that names no server at all.
- */
+/** Every device step is its own process, so each one opens the store afresh, as an app does after a restart, and a local write runs in a process that names no server at all. */
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -72,7 +67,6 @@ async function onServer(
   return { tier: read.data.item.tier, version: read.data.item.version };
 }
 
-/** The tier the copy shows each id at, and `null` for one it does not hold. */
 async function shown(
   copy: CliDevice,
   ids: string[],
@@ -95,7 +89,6 @@ it("hydrates both tiers, keeps a triage made offline through a restart and its d
     [record]: "library",
   });
 
-  // Triaged with no server named: the edit moves the item to the library.
   const offline = copy.reopen({ url: undefined, key: undefined });
   value(
     await offline.update(inbox, {
@@ -122,7 +115,6 @@ it("hydrates both tiers, keeps a triage made offline through a restart and its d
     [record]: "library",
   });
 
-  // A move made elsewhere, which a catch-up reads.
   const moved = await client.updateItem(record, {
     version: (await onServer(record)).version,
     tier: "feed",
@@ -269,7 +261,6 @@ it("re-saves an item moved to the feed by its natural key from a copy of the lib
   value(await copy.catchUp());
   expect((await shown(copy, [id]))[id]).toBe("library");
 
-  // A person moves it to the feed, which the copy no longer holds.
   const moved = await client.updateItem(id, {
     version: (await onServer(id)).version,
     tier: "feed",
@@ -293,7 +284,6 @@ it("re-saves an item moved to the feed by its natural key from a copy of the lib
     read.data.item.tier,
     "a re-save naming no tier from a copy of the library moved an item a person moved to the feed",
   ).toBe("feed");
-  // Answered at the feed, the item leaves a copy of the library.
   value(await copy.catchUp());
   expect(await shown(copy, [id, again.item_id ?? ""])).toEqual({
     [id]: null,

@@ -704,7 +704,6 @@ it("groups by status group across types with different words, with no status las
     statusItem(5, "fixture.sprint", { phase: "abandoned" }),
     statusItem(6, "fixture.sprint", { phase: "backlog" }),
     statusItem(7, "fixture.sprint", { phase: "shipped" }),
-    // No status, and a word the type does not declare (the sprint's word on a task).
     statusItem(8, "fixture.task", {}),
     statusItem(9, "fixture.task", { stage: "backlog" }),
   ];
@@ -718,7 +717,6 @@ it("groups by status group across types with different words, with no status las
     { key: "canceled", count: 1 },
     { key: null, count: 2 },
   ]);
-  // Each group holds the items the filter term selects.
   const filters: Array<[string, number]> = [
     ['status_group eq "not_started"', 2],
     ['status_group eq "in_progress"', 1],
@@ -748,7 +746,6 @@ it("groups by status group across types with different words, with no status las
     "in_progress",
     "completed",
   ]);
-  // Only the groups that hold items are answered.
   await copy(
     items.slice(0, 1).concat(items.slice(2, 3)),
     { group: { by: "status_group" } },

@@ -3,11 +3,7 @@ import { promisify } from "node:util";
 import { refusalLine } from "../../device/cli-adapter.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * What the `types scaffold` fixtures share: the binary run with nothing
- * inherited from `MARFA_*`, and what it printed. It is not a test file, so the
- * `include` globs in `vitest.config.ts` do not run it.
- */
+/** Not a test file, so the `include` globs in `vitest.config.ts` do not run it. */
 
 const run = promisify(execFile);
 
@@ -17,7 +13,6 @@ export interface Ran {
   stderr: string;
 }
 
-/** The binary with only the `MARFA_*` variables `env` names, run in `cwd` and given `input` on standard input. */
 export async function marfa(
   args: string[],
   env: Record<string, string> = {},
@@ -48,7 +43,6 @@ export async function marfa(
   }
 }
 
-/** The refusal on standard error, from `--json`. */
 export function refusal(ran: Ran): {
   error: { code: string; message: string };
   exit: number;

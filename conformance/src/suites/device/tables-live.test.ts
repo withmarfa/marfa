@@ -22,13 +22,6 @@ import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { tapStream } from "../../utils/stream-tap.js";
 import { requireBinary, requireModule } from "./harness.js";
 
-/**
- * The tables a working copy holds (`tables.md`, "Tables a device holds" and
- * the sections after it), against a fresh server and the real binary: which
- * tables a device holds, how it fills them whole up to the cap, how it
- * applies `rows.changed`, and the reads it answers from the copy.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 
 let server: FreshServer;
@@ -100,7 +93,6 @@ async function write(
   return (answer.data as unknown as { results: { id: string }[] }).results;
 }
 
-/** `count` rows of `steps`, written in batches of 1000. */
 async function filled(item: string, count: number, from = 0): Promise<void> {
   for (let at = 0; at < count; at += 1000) {
     const size = Math.min(1000, count - at);
@@ -137,7 +129,6 @@ async function serverPage(
   return answer.data;
 }
 
-/** Every row of the table, by id, as the server answers it. */
 async function serverRows(
   item: string,
   client = working,
@@ -156,7 +147,6 @@ async function serverRows(
   return rows;
 }
 
-/** Every row the device answers, with whether each page came from the copy. */
 async function deviceRows(
   device: CliDevice,
   item: string,
@@ -202,7 +192,6 @@ async function hydrated(
   return device;
 }
 
-/** A device driven through the binding, which can hold a table while it follows. */
 async function hydratedBinding(
   types: string[],
   label: string,
@@ -223,7 +212,6 @@ async function hydratedBinding(
 const FILL_CLAIMED = "table-fill-claimed";
 const WAITING_FOR_FILL = "stream-waiting-for-fill";
 
-/** Holds `steps` of `type`, its fill held once it has taken the stream. */
 async function fillHeld(
   device: BindingDevice,
   type: string,
@@ -293,7 +281,6 @@ async function purge(item: string): Promise<void> {
   expect(out.ok, JSON.stringify(out.error)).toBe(true);
 }
 
-/** Waits for the table of `item` that `device` holds to reach `state` with `rows`. */
 async function reached(
   device: CliDevice,
   item: string,
@@ -329,8 +316,6 @@ describe("which tables a device holds", () => {
     expect(held.fill).toMatchObject({ whole: 1, online: 0, unfilled: 0 });
     const tables = value(await device.heldTables());
     expect(tables.choices).toEqual([{ type: both, table: "steps" }]);
-    // The server holds rows in the notes table and in the other type's
-    // steps table, which the device was not asked to hold.
     expect(tables.tables).toEqual([
       { item: chosen, table: "steps", state: "whole", rows: 3 },
     ]);
@@ -961,7 +946,6 @@ describe("applying rows.changed", () => {
       await settled("the row patched");
       await write(item, [{ op: "delete", id: gone!.id }]);
       await settled("the row deleted");
-      // An item that comes into the copy while the follow runs has its table filled too.
       const later = await itemOf(type);
       await write(later, [{ op: "put", values: { count: 9 } }]);
       const started = Date.now();
@@ -1136,7 +1120,6 @@ describe("applying rows.changed", () => {
       baseUrl: server.apiUrl,
       apiKey: narrow.key,
     });
-    // The note is outside both slices.
     const narrowDevice = await hydrated([type], "ref-narrow", narrow.key);
     const everyDevice = await hydrated([type], "ref-every");
     for (const device of [narrowDevice, everyDevice]) {

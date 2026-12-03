@@ -43,35 +43,20 @@ afterEach(async () => {
 
 type Rows = Record<string, Array<{ item: WireItemOptions }>>;
 
-/**
- * A hydrated copy whose next catch-up is told its cursor aged out of the
- * event log. The server's items are `rows`, read live, so a fixture changes
- * what the refill finds by changing them; `head` is the log's head as every
- * read of it answers.
- */
 async function agedOut(
   label: string,
   rows: Rows,
   options: {
     pageSize?: number;
     drop?: (offset: number) => boolean;
-    /** What happens to the hydrated copy before its cursor ages out. */
     before?: (h: Harness) => Promise<void>;
-    /** The instance every read of the log names, the scripted one unless
-     *  named. */
     instance?: () => string;
-    /** The reach every read of the log's head names, the scripted one
-     *  unless named. */
     reach?: () => string;
-    /** The type catalog every read of it answers, the shipped one unless
-     *  named. */
     catalog?: () => Answer;
   } = {},
 ): Promise<{
   h: Harness;
   head: { now: string };
-  /** What a read of the log's head, or of the type catalog, answers in
-   *  place of its answer while set. */
   refuse: { head?: Answer; types?: Answer };
 }> {
   harness = await startHarness(label);
@@ -157,10 +142,6 @@ async function ids(
   };
 }
 
-/**
- * Every queued write as its kind and the item it names, sorted, once each is
- * shown blocked `server_restored`.
- */
 async function keptBlocked(h: Harness): Promise<Array<[string, string]>> {
   const queued = await h.device.queue();
   expect(queued.ok, JSON.stringify(queued)).toBe(true);
@@ -181,7 +162,6 @@ async function hydration(h: Harness): Promise<string | undefined> {
   return status.ok ? status.value.hydration : undefined;
 }
 
-/** That `call` was refused as a copy whose cursor aged out, sending nothing. */
 async function refusedAgedOut(
   h: Harness,
   call: string,
@@ -226,13 +206,11 @@ describe("a copy whose cursor aged out", () => {
       { item: { id: "changed", version: 2, properties: { title: "after" } } },
       { item: { id: "added" } },
     ];
-    // Meanwhile the copy answers what it held, marked stale.
     expect(await ids(h)).toEqual({
       ids: ["changed", "gone"],
       completeness: "stale",
     });
-    // An edge read joins items the refill may change, and its answer could
-    // not say which, so it waits for the refill.
+    // An edge read joins items the refill may change, and its answer could not say which, so it waits for the refill.
     const edges = await h.device.edgesFrom("changed");
     expect(
       edges.ok ? "answered" : edges.refusal.code,
@@ -286,8 +264,6 @@ describe("a copy whose cursor aged out", () => {
           held.server.copyAnswer("GET", `/items/${id}/edges`, edgesPage([]));
           expect((await held.device.pin(id)).ok).toBe(true);
         }
-        // A copy an earlier release made held both, listed and unpinned, by
-        // an event.
         const db = new DatabaseSync(held.device.store);
         try {
           db.prepare("DELETE FROM pins").run();
@@ -351,8 +327,6 @@ describe("a copy whose cursor aged out", () => {
       interrupted.ok,
       "the refill was not interrupted, so nothing below is about one that was",
     ).toBe(false);
-    // The walk had not reached every page, so the copy cannot know `c` is
-    // gone: it keeps it, and says the answer may be out of date.
     expect(await ids(h)).toEqual({
       ids: ["a", "b", "c"],
       completeness: "stale",
@@ -457,8 +431,6 @@ describe("a copy whose cursor aged out", () => {
       "the broken-off refill did not take the newer item, so nothing below shows it going",
     ).toBe(5);
 
-    // The server is restored from a backup whose log ends at 2, before the
-    // head the refill started from, holding `a` at an earlier version.
     head.now = "2";
     rows["core.note"] = [
       { item: { id: "a", version: 2 } },
@@ -481,8 +453,6 @@ describe("a copy whose cursor aged out", () => {
       restored.ok && restored.value.version,
       "the copy kept a version the restored server never had",
     ).toBe(2);
-    // What the copy held and the restored server lacks waits to be put back:
-    // `a` as the copy held it, and `b`, which the server no longer holds.
     expect(await keptBlocked(h)).toEqual([
       ["create_item", "b"],
       ["update_item", "a"],
@@ -493,11 +463,6 @@ describe("a copy whose cursor aged out", () => {
     });
   });
 
-  /**
-   * A copy holding `a` at version 5 whose refill in place lists it at
-   * version 2, with a read of `a` by id answering `read`. Answers how many
-   * times the refill read `a`.
-   */
   async function refilledOverEarlier(
     label: string,
     read: WireItemOptions,
@@ -541,8 +506,7 @@ describe("a copy whose cursor aged out", () => {
   });
 
   it("takes the item a refill in place lists at an earlier version than the copy held where the server holds it later, keeping nothing", async () => {
-    // The listing page was read before a write moved `a` on, so a read by id
-    // finds it past the copy's version.
+    // The listing page was read before a write moved `a` on, so a read by id finds it past the copy's version.
     const { h, reads } = await refilledOverEarlier("refill-earlier-later", {
       id: "a",
       version: 6,
@@ -601,7 +565,6 @@ describe("a copy whose cursor aged out", () => {
       ],
     };
     const { h } = await agedOut("refill-keeps", rows, {
-      // An item outside the slice, held only by its pin.
       before: async (held) => {
         scriptPin(held.server, { id: "pinned", tier: "feed" });
         expect((await held.device.pin("pinned")).ok).toBe(true);
@@ -689,8 +652,6 @@ describe("a copy whose cursor aged out", () => {
         "the newer page was not laid under the waiting edit",
       ).toBe("new");
     }
-    // The write keeps the version it was made against, so the server
-    // judges it against the change it never saw.
     expect(await h.device.queue()).toEqual(queued);
   });
 });
@@ -758,8 +719,7 @@ describe("a refill's sweep", () => {
         { item: { id: "swept" } },
       ],
     };
-    // The edge write is made while the copy is whole, since a copy that
-    // is not whole refuses one (`device/write-edge-refused-incomplete`).
+    // The edge write is made while the copy is whole, since a copy that is not whole refuses one (`device/write-edge-refused-incomplete`).
     const { h } = await agedOut("refill-keeps-edge-ends", rows, {
       before: async (whole) => {
         const linked = await whole.device.createEdge({
@@ -773,7 +733,6 @@ describe("a refill's sweep", () => {
     const queued = await h.device.queue();
     expect(queued.ok && queued.value).toHaveLength(1);
 
-    // The server lists neither end now.
     rows["core.note"] = [];
     const refilled = await h.device.hydrate(["core.note"], "library");
     expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
@@ -811,8 +770,6 @@ describe("a stale copy before its refill reads a page", () => {
     const held = await h.device.get("a");
     expect(held.ok && held.value.version).toBe(5);
 
-    // The server is restored from a backup whose log ends at 2, before the
-    // cursor 10 the copy held, holding `a` at an earlier version.
     head.now = "2";
     rows["core.note"] = [
       { item: { id: "a", version: 2 } },
@@ -1005,7 +962,6 @@ describe("an edge write to a copy that is not whole", () => {
     }
     const queued = await h.device.queue();
     expect(queued.ok && queued.value).toEqual([]);
-    // An item write is still taken.
     expect(
       (
         await h.device.update("from", {
@@ -1091,7 +1047,6 @@ describe("an edge write to a copy that is not whole", () => {
       read: [answers.updated(answered)],
     });
     expect((await h.device.drain()).ok).toBe(true);
-    // The edit's answer queues the link's edge, which the next drain sends.
     const made: Record<string, WireEdgeOptions> = {};
     scriptWrites(h.server, {
       edges: [
@@ -1151,8 +1106,6 @@ describe("a copy that expired for another reason", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     expect((await device.catchUp()).ok).toBe(false);
 
-    // The log behind the copy's cursor is not the one it followed, so what
-    // it holds may describe items the server never had.
     const read = await device.list();
     expect(read.ok, "a copy that follows another log answered reads").toBe(
       false,
@@ -1307,18 +1260,15 @@ describe("a copy a first hydration is filling", () => {
 });
 
 describe("a fill asked to happen only in place", () => {
-  /** What a refused fill must leave exactly as it was. */
   async function kept(h: Harness): Promise<unknown> {
     const status = await h.device.status();
-    // The default budget follows the volume's free bytes, which other
-    // processes change between the two reads.
+    // The default budget follows the volume's free bytes, which other processes change between the two reads.
     if (status.ok && status.value.file_cache.setting === "default") {
       status.value.file_cache.budget = null;
     }
     const listed = await h.device.listAnswer();
     const queue = await h.device.queue();
     const held = listed.ok ? listed.value.items.map((item) => item.id) : [];
-    // Refused on a stale copy, whose status counts its edges instead.
     const edges = await Promise.all(
       held.map(async (id) => ({
         id,
@@ -1341,9 +1291,6 @@ describe("a fill asked to happen only in place", () => {
     return { status, listed, queue, edges, files };
   }
 
-  /** That an in-place fill was refused `copy_expired` with `reason`,
-   *  leaving the copy, its edges, its state, its queue and its files as they
-   *  were. */
   async function refusedInPlace(
     h: Harness,
     reason: string,
@@ -1363,8 +1310,6 @@ describe("a fill asked to happen only in place", () => {
     ).toEqual(before);
   }
 
-  /** A stale copy holding `a` and `b`, linked, with an edit, a create and
-   *  a file attached to `b` queued. */
   async function staleWithWrites(
     label: string,
     options: Parameters<typeof agedOut>[2] = {},
@@ -1405,14 +1350,11 @@ describe("a fill asked to happen only in place", () => {
       fileOf("kept.bin", "kept bytes"),
     );
     expect(attached.ok, JSON.stringify(attached)).toBe(true);
-    // The file's item is the copy's own create, held pinned outside the
-    // slice, which the server does not hold yet.
     aged.h.server.copyAnswer(
       "GET",
       /^\/items\/[^/]+$/,
       refusal(404, "not_found", "No such item"),
     );
-    // A stale copy refuses edge reads, so its status counts the edges kept.
     const status = await aged.h.device.status();
     expect(
       status.ok && status.value.edges,
@@ -1573,9 +1515,7 @@ describe("a fill asked to happen only in place", () => {
       "the in-place fill was not interrupted, so nothing below is about one that was",
     ).not.toBe("filled");
     expect(await hydration(h)).toBe("stale");
-    // The interrupted refill started from the head the aged-out catch-up
-    // read, 900. A log ending at 50 is past the cursor the copy held when it
-    // went stale, 10, but behind where that refill started.
+    // The interrupted refill started from the head the aged-out catch-up read, 900. A log ending at 50 is past the cursor the copy held when it went stale, 10, but behind where that refill started.
     head.now = "50";
     await refusedInPlace(h, "head_past_log");
 

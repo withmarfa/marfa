@@ -20,13 +20,6 @@ import {
 } from "../../device/scripted-server.js";
 import type { Change } from "../../device/protocol.js";
 
-/**
- * The watch an app's listeners share: one source for a store, told to however
- * many listeners. The command line runs one listener, so the rules that need
- * two, or a hydration or catch-up called on a running watch, cannot be driven
- * through it (see the contract).
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -40,7 +33,6 @@ interface Watched {
   stderr: string;
 }
 
-/** Runs `watch` for `seconds` and reads the line it printed for each change. */
 async function watched(
   device: Harness["device"],
   seconds: number,
@@ -115,7 +107,6 @@ function createsSent(server: Harness["server"]): string[] {
 }
 
 describe("a watch", () => {
-  /** The same stream, held open, on a store of its own. */
   async function scenario(label: string): Promise<Harness> {
     const started = await startHarness(label);
     scriptHydration(started.server, { head: "10" });
