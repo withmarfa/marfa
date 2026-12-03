@@ -349,7 +349,7 @@ impl Directory {
                 fs::RenameFlags::NOREPLACE,
             )
             .map_err(|errno| {
-                // exFAT on macOS answers ENOTSUP; Linux before the flag, EINVAL.
+                // exFAT on macOS 27 answers ENOTSUP; Linux answers EINVAL where the file system lacks the flag (renameat2(2)).
                 let unsupported = errno == Errno::NOTSUP
                     || errno == Errno::OPNOTSUPP
                     || errno == Errno::NOSYS
@@ -536,6 +536,8 @@ mod tests {
         std::fs::remove_file(path.join("before/one/two")).unwrap();
         std::fs::rename(path.join("moved"), path.join("before/one/two")).unwrap();
 
+        // The witness: standing empty where it was made, each is taken back,
+        // last made first, and the directory there before stays.
         assert!(
             !made[0].take_back().unwrap(),
             "a directory holding another was removed"

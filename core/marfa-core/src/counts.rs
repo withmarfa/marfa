@@ -437,6 +437,8 @@ mod tests {
                 }
             }
         }
+        // The witness: the fixture has something in every group and
+        // something the rule leaves out, so the equality is not zero equals zero.
         let counts = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap();
         assert_eq!(counts[0].total, 8);
         assert_eq!(
@@ -476,6 +478,7 @@ mod tests {
         let conn = tasks();
         let catalog = crate::catalog::load(&conn).unwrap();
         let anchors = named(&[PARENT]);
+        // The witness: the same count is answered while the copy holds every item.
         assert_eq!(
             linked(&conn, &catalog, &anchors, "parent-of", true).unwrap()[0].total,
             8
@@ -563,6 +566,7 @@ mod tests {
         put(&conn, "hidden", "acme.task", "active", json!({}));
         store::upsert_edge(&conn, &wire_edge("h", "lone", "hidden", "parent-of")).unwrap();
         store::pin(&conn, "hidden").unwrap();
+        // The witness: the same pin, listed, is counted in both directions.
         crate::reach::set_listed(&conn, "hidden", true).unwrap();
         let counted = |anchor: &str, backref| {
             linked(&conn, &catalog, &named(&[anchor]), "parent-of", backref).unwrap()[0].total
@@ -586,6 +590,7 @@ mod tests {
         let counted =
             || linked(&conn, &catalog, &named(&["lone"]), "parent-of", true).unwrap()[0].total;
         let listing = || listed(&conn, "id eq \"hidden\"");
+        // The witness: listed before the refill, the child is counted and listed after it too.
         crate::reach::set_listed(&conn, "hidden", true).unwrap();
         store::start_refill(&conn).unwrap();
         assert_eq!((counted(), listing()), (1, 1));
@@ -608,6 +613,7 @@ mod tests {
             linked(&conn, &catalog, &anchors, "parent-of", true).unwrap()[0].total,
             1
         );
+        // The witness: a counted item the narrow slice lacks is still refused.
         store::upsert_edge(&conn, &wire_edge("b", "outside", "elsewhere", "parent-of")).unwrap();
         let refusal = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap_err();
         assert!(
@@ -690,6 +696,7 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
+        // The witness: the asked ids once each, in order, are answered.
         let server = Scripted::start();
         let core = copy(&server);
         holding_a_catalog(&core);
@@ -859,6 +866,7 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
+        // The witness: each kind is answered when its answer is whole.
         for (counted, answer) in [
             (&link, vec![grouped(one), grouped(two)]),
             (&rows, vec![bare(one), bare(two)]),
@@ -941,6 +949,7 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
+        // The witness: groups below the total, and members the device does not know, are answered.
         for (counted, count) in [
             (
                 &link,
@@ -979,6 +988,7 @@ mod tests {
             "{refusal:?}"
         );
         assert!(server.seen("/items/counts").is_empty());
+        // The witness: the same copy whose server answers as its own instance asks it.
         let server = Scripted::start();
         server.on("/", vec![scripted::root(scripted::INSTANCE)]);
         server.on(
@@ -1030,6 +1040,7 @@ mod tests {
             _ => core.served_counts(std::slice::from_ref(&id), counted),
         };
         for counted in [&link, &rows] {
+            // The witness: the copy's own instance is asked, and named on the request.
             let (server, core) = at_its_own_address(scripted::INSTANCE);
             server.on("/items/counts", vec![answer(counted)]);
             ask(&core, counted).unwrap();
@@ -1119,6 +1130,7 @@ mod tests {
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
         assert_eq!(store::request_limit(&writer.conn().unwrap()).unwrap(), None);
 
+        // The witness: the writer's own count stores the limit its server's root names.
         writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap();
@@ -1147,6 +1159,7 @@ mod tests {
         assert!(server.seen("/items/counts").is_empty());
         assert!(!crate::reach::expired(&writer.conn().unwrap()).unwrap());
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
+        // The witness: the writer's count expires the copy.
         let refusal = writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap_err();
@@ -1169,6 +1182,7 @@ mod tests {
         );
         assert!(!crate::reach::expired(&writer.conn().unwrap()).unwrap());
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
+        // The witness: the writer's count expires the copy.
         writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap_err();

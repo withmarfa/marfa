@@ -416,6 +416,8 @@ mod tests {
             ids(&conn, Some("part eq false AND state eq \"active\""), None),
             ["host", "mention", "on-binned"]
         );
+        // The witness for `on-binned`: its host back out of the bin makes it
+        // a part again.
         conn.execute("UPDATE items SET state = 'active' WHERE id = 'binned'", [])
             .unwrap();
         assert!(ids(&conn, Some("part eq true"), None).contains(&"on-binned".to_string()));
@@ -599,6 +601,8 @@ mod tests {
             [],
         )
         .unwrap();
+        // The witness: before the guard SQLite raised `malformed JSON` for the
+        // whole query, whatever the other rows held.
         let unguarded = conn.query_row(
             "SELECT json_extract(properties, '$.rating') FROM items WHERE id = 'stranger'",
             [],
@@ -857,6 +861,7 @@ mod tests {
     #[test]
     fn refuses_a_backref_the_copy_cannot_answer_whole() {
         let conn = family();
+        // The witness: the same expression is answered once the type is held.
         assert_eq!(
             ids_whole(
                 &conn,

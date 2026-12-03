@@ -1450,7 +1450,6 @@ enum Key {
 }
 
 impl Key {
-    /// With no `sort`, the table's own `order` column, or `id` for a table that names none.
     fn of(sort: Option<&str>, definition: &Map<String, Value>) -> Result<Key> {
         let columns = columns(definition);
         let order = marfa_rules::schema::order_of(definition)
@@ -1541,7 +1540,6 @@ fn scope(
     scope
 }
 
-/// The scope, the row id (a UUID as 16 bytes) and the sort key as JSON, in URL-safe base64.
 fn cursor_of(scope: &[u8; SCOPE_BYTES], key: &Value, id: &str) -> String {
     let mut bytes = scope.to_vec();
     match Uuid::parse_str(id) {
@@ -2332,6 +2330,7 @@ mod tests {
                 &asked(Some("values.at"), 2, Some(cursor)),
             )
         };
+        // The witness: a cursor in the current scope is taken.
         resumed(&current).expect("a cursor in the current scope");
         let by_id = asked(Some("id"), 2, None);
         let named = json!([

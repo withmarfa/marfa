@@ -96,7 +96,7 @@ macro_rules! record {
     }};
 }
 
-/// On failure the error's code goes out as an error event, or, with `unanswered` and a predicate on the error, as a warning for one request that got no answer; the predicate is the one the operation decides by.
+/// On failure the error's code goes out as an error event; with `unanswered` and a predicate, as a warning for a request that got no answer.
 #[cfg(feature = "telemetry")]
 macro_rules! ended {
     ($span:expr, $result:expr, |$ok:ident| { $($field:ident = $value:expr),+ $(,)? }) => {

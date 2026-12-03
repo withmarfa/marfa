@@ -326,6 +326,8 @@ mod tests {
         PROBED.with_borrow_mut(Vec::clear);
         assert!(WriterLock::held_named(&vfs, "request-lock").is_err());
         assert!(PROBED.with_borrow(Vec::is_empty));
+        // The witness: an open that was to make the file, in a folder that
+        // has gone, does probe.
         std::fs::remove_dir(&folder).unwrap();
         assert!(WriterLock::claim_named(&vfs, "request-lock", true).is_err());
         assert_eq!(PROBED.with_borrow(Vec::len), 1);
@@ -362,6 +364,8 @@ mod tests {
                 claim.map(|lock| lock.handle())
             );
         }
+        // The witness: with the file writable again, the same call claims it
+        // and an exclusive holder is seen.
         mode(0o600);
         let claim = WriterLock::claim_named(&vfs, name, true).unwrap();
         assert_eq!(claim.handle(), Handle::Writer);
@@ -388,6 +392,7 @@ mod tests {
                 claim.map(|lock| lock.handle())
             );
         }
+        // The witness: with the file writable again, the same call claims it.
         mode(0o600);
         let claim = WriterLock::claim(Some(&store)).unwrap();
         assert_eq!(claim.handle(), Handle::Writer);
@@ -477,6 +482,8 @@ mod tests {
         let store = dir.path().join("core.sqlite");
         let claim = claim_after(&store, |path| std::fs::remove_file(path).unwrap()).unwrap();
         assert_eq!(claim.handle(), Handle::Writer);
+        // The witness that it holds the file its name reaches: a later opener
+        // finds it held.
         let later = WriterLock::claim(Some(&store)).unwrap();
         assert_eq!(
             later.handle(),
@@ -574,6 +581,8 @@ mod tests {
             crate::store::suffixed(&path, "-journal"),
         )
         .unwrap();
+        // The witness: the claim fails with room on the volume, and is a
+        // store failure, since nothing says the volume is the cause.
         let claim = WriterLock::claim(Some(&store));
         assert!(
             matches!(claim, Err(CoreError::Store(_))),
@@ -612,6 +621,8 @@ mod tests {
             temp.path().join(DIRECTORY_LOCK),
         )
         .unwrap();
+        // The witness: the claim fails with room on the volume, and is a
+        // store failure, since nothing says the volume is the cause.
         let claim = WriterLock::claim_directory(&vfs);
         assert!(
             matches!(claim, Err(CoreError::Store(_))),
@@ -648,6 +659,7 @@ mod tests {
             claim.map(|lock| lock.handle())
         );
         assert_eq!(opens, 1, "the failure was retried");
+        // The witness: the name goes, and the same failure is then retried.
         std::fs::remove_file(&path).unwrap();
         let mut opens = 0;
         let claim = WriterLock::claim_opened(
@@ -815,6 +827,7 @@ mod tests {
             );
             String::from_utf8_lossy(&output.stdout).into_owned()
         };
+        // The witness: with no writer here, the other process takes the role.
         assert!(probe(&alias).contains("handle Writer"));
         let _writer = WriterLock::claim(Some(&store)).unwrap();
         for path in [&store, &alias] {

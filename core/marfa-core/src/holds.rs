@@ -11,7 +11,7 @@ use crate::{
 };
 
 impl Core {
-    /// Refused where neither the server nor the copy holds `id`, and `NotFound` with `trashed` where the server holds it in the bin.
+    /// Answers whether it was pinned already. Refused where neither the server nor the copy holds `id`, and `NotFound` with `trashed` where the server holds it in the bin.
     pub fn pin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
@@ -183,6 +183,7 @@ impl Core {
         }
     }
 
+    /// A row the slice does not take leaves the copy, unless writes to it still wait. Answers whether it was pinned.
     pub fn unpin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -192,7 +193,7 @@ impl Core {
         Ok(pinned)
     }
 
-    /// Where another call holds the stream, or the copy is not hydrated, it leaves them owed and never waits.
+    /// Holds the table and fills it. Where another call holds the stream, or the copy is not hydrated, the fill is left owed and never waits.
     pub fn hold_table(&self, type_id: &str, table: &str) -> Result<TableHold> {
         self.hold_table_until(type_id, table, &NEVER_STOPPED)
     }
@@ -232,6 +233,7 @@ impl Core {
         })
     }
 
+    /// Releases a choice, retaining tables held by other choices. Answers whether it was held.
     pub fn let_go_table(&self, type_id: &str, table: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         busy::retrying(&self.conn, &NEVER_STOPPED, || {

@@ -349,7 +349,7 @@ fn left_part_made(making: &Path) -> bool {
     })
 }
 
-/// Whether the log holds a committed frame, or cannot be shown not to; SQLite reads no log beside an empty file.
+/// Whether the log holds a committed frame, or cannot be shown not to. SQLite 3.54.1 deletes a log beside a database file of no pages (`pagerOpenWalIfPresent`).
 fn commits(log: std::io::Result<File>) -> bool {
     let mut log = match log {
         Ok(log) => log,

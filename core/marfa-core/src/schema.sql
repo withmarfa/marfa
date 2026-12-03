@@ -405,23 +405,13 @@ CREATE TABLE IF NOT EXISTS queue (
   -- failure more than fifteen minutes after it, or after a time the clock has
   -- not reached, begins a new run instead of adding to this one.
   environmental_last INTEGER,
-  -- A JSON `{"status": ..., "text": ...}`: the last answer the server gave the
-  -- write that was no answer to it, a `429` included, `status` null where
-  -- nothing answered and `text` null where the body was not text. A failure
-  -- that was not the write's own, such as a credential renewal that failed,
-  -- leaves it as it was.
+  -- A JSON `{"status": ..., "text": ...}`: the last answer the server gave that was no answer to the write, a `429` included. A failure that was not the write's own leaves it as it was.
   last_failure TEXT,
-  -- The number of the write's last send: one past the highest number any write
-  -- holds, taken when it is sent. Null for a write never sent. A drain tests a
-  -- stuck write with the write sent least recently, the lowest number, a null
-  -- first. A number rather than a time, so a clock set back reorders nothing.
+  -- A number rather than a time, so a clock set back reorders nothing: a drain tests the write sent least recently, a null first.
   last_sent_seq INTEGER,
   queued_at TEXT NOT NULL,
   answered_at TEXT,
-  -- The instance the write was made for, kept with the write so a set-aside
-  -- that cannot read `meta` still knows it: null while the copy names none,
-  -- which the next hydration's instance takes, and empty where it cannot be
-  -- told.
+  -- The instance the write was made for, so a set-aside that cannot read `meta` still knows it; null takes the next hydration's instance.
   made_for TEXT,
   made_for_origin TEXT,
   -- The queue number, given once by `queue_seq_given` and never changed or
@@ -540,17 +530,12 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   path TEXT NOT NULL,
   item_id TEXT NOT NULL,
   missing_since TEXT NOT NULL,
-  -- Why a sweep kept the file's binding: `arriving`, until the folder the
-  -- file moved to takes it, `unsure`, with `reason`, held until the person
-  -- settles it, or `carried`, while the file at `reason`, which the scan holds or
-  -- skips, carries its identity or its item's ID. A pull writes no file over
-  -- any of them.
+  -- Why a sweep kept the binding: `arriving` until the file's new folder takes it, `unsure` until the person settles it, `carried` while the file at `reason` carries its identity. A pull writes no file over any.
   kept TEXT CHECK (kept IN ('arriving', 'unsure', 'carried')),
   reason TEXT,
   identity TEXT,
   content_hash TEXT,
-  -- The directories an `unsure` row still waits on. NULL means the hold
-  -- predates this record and cannot be released by forgetting a directory.
+  -- The directories an `unsure` row waits on; NULL cannot be released by forgetting a directory.
   waits_on TEXT,
   PRIMARY KEY (path, item_id)
 ) WITHOUT ROWID;

@@ -602,6 +602,7 @@ mod tests {
         let notes = copy(None, &["core.note", FOLDER_TYPE], "library", &[]);
         put(&notes, "note", "core.note", "active", "library", &[]);
         put(&notes, "parent", "core.note", "active", "library", &[]);
+        // The witness: a query the slice answers is listed.
         folder(
             &notes,
             "active",
@@ -681,6 +682,7 @@ mod tests {
             "a wildcard opened a hidden type"
         );
         assert!(!takes(&["*"], Tier::Library, FOLDER_TYPE, Tier::Library));
+        // The witness that the tier still holds for every other type.
         assert!(!takes(
             &["core.note"],
             Tier::Feed,

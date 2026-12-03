@@ -1512,6 +1512,7 @@ mod tests {
                 "{text}"
             );
         }
+        // The witness: a whole number a float holds, a fraction and a large float are taken.
         for sent in [
             json!({ "amount": 9_007_199_254_740_992_i64 }),
             json!({ "amount": 1_152_921_504_606_847_000_u64 }),
@@ -1879,6 +1880,7 @@ mod tests {
             );
             assert_eq!(none, Vec::new());
         }
+        // The witnesses: another value is a clash both ways.
         for ops in [patch(json!(2.0)), put(json!(2.0))] {
             let (_, found) =
                 judged_write(json!({ "count": 1 }), json!({ "count": 5 }), ops, "patched");
@@ -1916,6 +1918,7 @@ mod tests {
             assert_eq!(row.values, values(json!({ "count": 1, "note": "a" })));
             assert_eq!(row.updated_at, "2026-11-19T10:00:00.000Z");
         }
+        // The witness: another number lands as it was sent.
         let held = Held {
             values: values(json!({ "count": 1 })),
             withheld: Vec::new(),

@@ -117,6 +117,7 @@ mod tests {
     #[test]
     fn a_thread_started_under_utility_work_runs_at_utility_and_under_default_work_at_default() {
         let (plain, inherited) = children_of(QOS_CLASS_UTILITY);
+        // The witness: a plain spawn does not take its creator's class.
         assert_eq!(plain, DEFAULT);
         assert_eq!(inherited, UTILITY);
         let (_, inherited) = children_of(QOS_CLASS_DEFAULT);

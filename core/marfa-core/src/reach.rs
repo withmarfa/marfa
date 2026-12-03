@@ -158,7 +158,7 @@ impl Context {
         })
     }
 
-    /// Confirmed once for the operation and again after a renewal.
+    /// Sends each request only once the server's root names the copy's instance, confirmed once for the operation and again after a renewal.
     pub(crate) fn http(&self, http: &Http) -> Http {
         http.for_reach(&self.fence).confirming(&self.confirmation)
     }
@@ -428,6 +428,8 @@ mod tests {
         assert!(!cut.contains("yes"), "{cut}");
         message(r#"{"event_type":"item.created","item":{"id""#);
 
+        // The witness: the same field of the wrong type, with the data whole,
+        // is a frame the copy cannot accept.
         for data in [
             r#"{"listed":"yes","event_type":"item.created"}"#,
             r#"{"listed":1,"event_type":"item.created"}"#,
@@ -460,6 +462,7 @@ mod tests {
             event_payload(Some("stream_cursor"), None, &marker).unwrap_err(),
             invalid()
         );
+        // The witness: the same marker naming its cursor once is accepted.
         let once = format!(
             r#"{{"event_type":"stream_cursor","cursor":"2","instance_id":"i","reach":"{fence}"}}"#
         );
@@ -948,6 +951,7 @@ mod tests {
                 server.paths()
             );
             if !replaced {
+                // The witness: the walk goes on under the new credential.
                 hydrated.unwrap();
                 assert_eq!(server.seen("/items").len(), 2);
                 continue;
@@ -1029,6 +1033,7 @@ mod tests {
         );
         assert!(!store::hydrated(&core.conn().unwrap()).unwrap());
         assert!(matches!(core.get("x"), Err(CoreError::HydrationIncomplete)));
+        // The witness: the same copy hydrates whole when it is not stopped.
         let report = core
             .hydrate_until(
                 &types,
@@ -1474,6 +1479,7 @@ mod tests {
         let (_dir, core) = core(&server);
         ready(&core);
         let answered = || store::another_instance_answered(&core.conn().unwrap()).unwrap();
+        // The witness: an expiry for another reason records nothing.
         let context = Context::capture(&core.conn().unwrap()).unwrap();
         context.expire(&core, "reach_changed").unwrap();
         assert!(!answered());

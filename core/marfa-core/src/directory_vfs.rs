@@ -71,7 +71,7 @@ impl DirectoryVfs {
         &self.directory
     }
 
-    /// So no lock of this process on the file is dropped.
+    /// Looks `name` up without opening it: closing any descriptor of a file drops the process's POSIX locks on it.
     pub(crate) fn stat(&self, name: &str) -> std::io::Result<()> {
         rustix::fs::statat(&self.directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
             .map(drop)
@@ -146,6 +146,7 @@ mod tests {
         for name in ["apfs", "hfs", "macfuse", "osxfuse", "fuse-t", "exfat"] {
             assert!(admitted(name), "{name} was refused");
         }
+        // The witness: the same check refuses what does not lock.
         for name in ["nfs", "smbfs", "afpfs", "webdav"] {
             assert!(!admitted(name), "{name} was admitted");
         }

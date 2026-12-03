@@ -100,6 +100,7 @@ impl Core {
         Ok(self.release_one(id, None)?.released > 0)
     }
 
+    /// Releases the named write only while it is blocked for `reason`; answers `false` for a missing write or another reason, changing nothing.
     pub fn release_if_blocked(&self, id: &str, reason: BlockedReason) -> Result<bool> {
         Ok(self.release_one(id, Some(reason))?.released > 0)
     }
@@ -178,6 +179,7 @@ impl Core {
         })
     }
 
+    /// Reads every affected row back before changing the queue or copy.
     pub fn withdraw(&self, id: &str) -> Result<Vec<String>> {
         self.lock.refuse_unless_writer()?;
         if store::queued_write(&*self.conn()?, id)?.is_none() {

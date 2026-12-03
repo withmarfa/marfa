@@ -655,6 +655,7 @@ mod tests {
             &core,
             json!({"sort":[{"by":"created_at","direction":"asc"}]}),
         );
+        // The witness: the same view with another timestamp answers.
         assert_eq!(ids(&core), ["a"]);
         view(
             &core,

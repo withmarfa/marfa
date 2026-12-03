@@ -117,6 +117,7 @@ mod tests {
         done.recv_timeout(Duration::from_secs(2))
             .expect("the wait outlasted its stop, or panicked");
         assert!(started.elapsed() < Duration::from_secs(1));
+        // Witness: unstopped, a wait lasts as long as it was asked to.
         let started = Instant::now();
         wait(&AtomicBool::new(false), MS(60), MS(10));
         assert!(started.elapsed() >= MS(60));
@@ -175,7 +176,7 @@ mod manual {
             .clone()
     }
 
-    /// Set it before the calls whose waits it is to read: a wait asked of one clock is not moved to the other.
+    /// Switches to the manual clock. Set it before the calls whose waits it is to read: a wait asked of one clock is not moved to the other.
     pub fn set_manual(on: bool) {
         let next = on.then(|| Arc::new(Manual::new()));
         let before = {

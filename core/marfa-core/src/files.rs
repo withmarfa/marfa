@@ -867,7 +867,7 @@ impl Core {
         })
     }
 
-    /// Trims to the setting at once, so a lowered budget gives the space back without waiting for a fetch. Refused to a reading handle.
+    /// Trims to the setting at once, so a lowered budget gives the space back without waiting for a fetch. Answers how many bytes the trim took. Refused to a reading handle.
     pub fn set_file_budget(&self, setting: FileBudget) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         // The setting and the trim to it are one step: under the cache's
@@ -885,12 +885,13 @@ impl Core {
         Ok(self.trim_blobs_to(setting))
     }
 
+    /// Trims the cache to its budget now and answers how many bytes it took. Refused to a reading handle.
     pub fn trim_files(&self) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         Ok(self.trim_blobs())
     }
 
-    /// Takes every cached file a device can fetch again, keeping attachments, queued uploads, a set-aside's unread writes, reads in progress and partial files. An attachment made meanwhile can lose its bytes, which the next fetch of kept files brings back.
+    /// Takes every cached file a device can fetch again, keeping attachments, queued uploads, a set-aside's unread writes, reads in progress and partial files. An attachment made meanwhile can lose its bytes, which the next fetch of kept files brings back. Answers how many bytes it took; where the store or the cache cannot be read, takes nothing and answers the error. Refused to a reading handle.
     pub fn remove_fetched_files(&self) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         let Some(cache) = &self.cache else {

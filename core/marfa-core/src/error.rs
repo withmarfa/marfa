@@ -40,12 +40,14 @@ pub enum CoreError {
     Unauthorized {
         code: String,
         message: String,
+        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("forbidden", Some(code), message))]
     Forbidden {
         code: String,
         message: String,
+        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("validation", Some(code), message))]
@@ -54,11 +56,13 @@ pub enum CoreError {
         message: String,
         /// The copy's own details; a server's details belong in `server`.
         details: Option<Box<serde_json::Value>>,
+        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("unknown type", None, message))]
     UnknownType {
         message: String,
+        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("rate limited", Some(code), message))]
@@ -162,7 +166,11 @@ pub enum CoreError {
     },
     /// A store removal was refused because its unsent writes are not those the confirmation was given with.
     #[error("{}", unsent_differs(path, *unsent))]
-    UnsentDiffers { path: String, unsent: Option<u64> },
+    UnsentDiffers {
+        path: String,
+        /// `None` where the writes the store holds cannot be read.
+        unsent: Option<u64>,
+    },
     /// The cursor is dropped, so the copy reports itself expired until a hydration, which keeps the queue.
     #[error("{}", copy_expired(reason))]
     CopyExpired {
@@ -199,7 +207,7 @@ pub enum CoreError {
         "This server runs Marfa {served}. Update the server to Marfa {oldest} or later to use this app."
     )]
     ServerTooOld { served: String, oldest: String },
-    /// The caller's stop was raised. A hydration left unfinished answers marked partial; an upload or keyed write in flight is queued as sent, under its key, for the next drain.
+    /// The caller's stop was raised; what had been taken is consistent. A hydration left unfinished answers marked partial; an upload or keyed write in flight is queued as sent, under its key, for the next drain.
     #[error("the operation was stopped before it finished")]
     Canceled,
     #[error(
@@ -467,7 +475,7 @@ impl CoreError {
         }
     }
 
-    /// Whether the server could not be reached or answered with its own trouble: network, timeout, rate limit or `5xx`.
+    /// Whether the server could not be reached or answered with its own trouble: network, timeout, rate limit or `5xx`. A full disk or a failed local read is environmental but not the server being unavailable.
     pub fn is_unreachable(&self) -> bool {
         match self {
             CoreError::RenewalFailed(cause) => cause.is_unreachable(),
@@ -935,6 +943,7 @@ mod tests {
                 assert!(!said.contains(advice), "{advice}: {said}");
             }
         }
+        // The witness: a store that is no folder's keeps the device's words.
         let device = CoreError::WrongSchema {
             path: "/notes/.marfa/core.sqlite".into(),
             reason: "r".into(),
@@ -988,6 +997,7 @@ mod tests {
         let none = refused_device(Some(0), Some("0.0.80"));
         assert!(none.contains("last saved by release 0.0.80"), "{none}");
         assert!(!none.contains("MARFA_VERSION"), "{none}");
+        // The witness: with no release, the writes it holds name none to install.
         let unknown = refused_device(Some(2), None);
         assert!(
             unknown.contains("the release that last saved it is not known"),
@@ -1018,6 +1028,7 @@ mod tests {
                 "{older}"
             );
             assert!(!older.contains("use that release"), "{older}");
+            // The witness: a later release is a downgrade, and numbers compare as numbers.
             for newer in [
                 said("0.0.79", "0.0.80", unsent),
                 said("0.0.9", "0.0.10", unsent),
@@ -1186,6 +1197,7 @@ mod tests {
                 "{code} is not snake case"
             );
         }
+        // The witness: a code a variant answers is in the list.
         assert!(
             CODES.contains(
                 &CoreError::BytesAbsent {
@@ -1322,6 +1334,7 @@ mod tests {
         let quoted = message(r#"{"count":"private words"}"#);
         assert!(quoted.starts_with("/rows: "), "{quoted}");
         assert!(!quoted.contains("private words"), "{quoted}");
+        // The witness: serde's own text for this does quote the value.
         let own = serde_json::from_str::<Row>(r#"{"count":"private words"}"#)
             .unwrap_err()
             .to_string();

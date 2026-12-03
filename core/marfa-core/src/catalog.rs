@@ -1372,6 +1372,7 @@ mod tests {
         assert_eq!(item_types(&conn), Err(CoreError::NoCatalog));
         assert_eq!(edge_types(&conn), Err(CoreError::NoCatalog));
         assert_eq!(store::catalog_version(&conn).unwrap(), None);
+        // The witness: an instance with no edge types is a catalog, and answers.
         let conn = held(serde_json::json!([]), serde_json::json!([]));
         assert_eq!(edge_types(&conn), Ok(Vec::new()));
         assert!(matches!(

@@ -29,7 +29,7 @@ fn ends_moved(held: &model::Edge, edit: &EdgeEdit) -> EdgeEdit {
     edit
 }
 
-/// The type is judged from the catalog the copy holds; one it does not hold is left to the server.
+/// Refuses what the server refuses of every such move, judged against the edge as the copy shows it. The type is judged from the catalog the copy holds; one it does not hold is left to the server.
 fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> Result<()> {
     let (moved, from_id, to_id) = match (edit.from_id.as_deref(), edit.to_id.as_deref()) {
         (None, None) => return Ok(()),
@@ -74,7 +74,7 @@ fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> R
     )
 }
 
-/// An edge the copy could not take is refused: no event about it would reach the copy, so it would sit there as written for good.
+/// An edge the copy could not take is refused: no event about it would reach the copy, so it would sit there as written for good. So is one the server would refuse for what the copy holds.
 fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
     if let Some(id) = &draft.id {
         marfa_rules::validation::id("id", id)?;
@@ -278,7 +278,7 @@ impl Core {
         refuse_unqueueable_edge(&conn, draft)
     }
 
-    /// One transaction with its statement journals in memory, each write judged on the copy as the ones before it left it. A result is the write queued, `None` for an edit that changes nothing, or an error `tolerated` says the copy may refuse a create or an edit with: that operation leaves no trace and the rest go on. Any other error, and any error of a delete, fails the batch.
+    /// One transaction with its statement journals in memory, each write judged on the copy as the ones before it left it. A result is the write queued, `None` for an edit that changes nothing, or an error `tolerated` says the copy may refuse a create or an edit with: that operation leaves no trace and the rest go on. Any other error, and any error of a delete, fails the batch, and none of it is queued.
     pub fn queue_edge_ops(
         &self,
         ops: &[EdgeOp],

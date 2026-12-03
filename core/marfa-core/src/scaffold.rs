@@ -460,6 +460,7 @@ mod tests {
         }
         let too_long = format!("user.{}", "a".repeat(124));
         assert!(refusal(&too_long, None, &[]).contains("128"));
+        // Witness: ids at the edges of those rules are taken.
         for id in [
             "user.recipe",
             "app.notes.entry",
@@ -497,6 +498,8 @@ mod tests {
             let message = refusal("user.recipe", None, &fields);
             assert!(message.contains(reason), "{fields:?}: {message}");
         }
+        // Witness: the same names and kinds, written so the rule is met, are taken,
+        // and so is any name the registry takes, however it is spelled.
         scaffold_type(
             "user.recipe",
             None,
@@ -530,6 +533,7 @@ mod tests {
                 "{parent}"
             );
         }
+        // Witness: a parent the grammar takes, shipped or not, is.
         for parent in ["core.note", "user.base", "acme.base.thing"] {
             scaffold_type("user.child", Some(parent), None, &[]).unwrap();
         }
@@ -575,6 +579,7 @@ mod tests {
             retyped_items.contains("different items_type"),
             "{retyped_items}"
         );
+        // Witness: the same fields, restated as the parent has them or left out, are taken.
         scaffold_type(
             "user.child",
             Some("core.task"),

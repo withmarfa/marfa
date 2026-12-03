@@ -548,6 +548,8 @@ mod tests {
             types: Some(vec![name.into()]),
             ..Default::default()
         };
+        // The witnesses: a held type answers, and a wildcard that names
+        // nothing answers an empty page.
         assert!(list(&conn, &catalog, &named("core.note"), None).is_ok());
         assert!(
             list(&conn, &catalog, &named("core.taks.*"), None)
@@ -652,6 +654,8 @@ mod tests {
             ids(&conn, named(vec!["core.file"; 11]), Sort::default()),
             vec!["d"]
         );
+        // The witness: eleven different entries are refused, so the repeats
+        // above were counted once.
         let eleven: Vec<String> = (0..11).map(|i| format!("acme{i}.*")).collect();
         let refused = ListFilters {
             types: Some(eleven),

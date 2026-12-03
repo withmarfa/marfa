@@ -17,7 +17,7 @@ pub(crate) const MIN_FREE_SHARE: (i64, i64) = (1, 2);
 
 pub(crate) const RETRY_AFTER_BUSY: Duration = Duration::from_secs(30);
 
-/// So a failure that stands is not met again at every pass.
+/// Waited after a failed `VACUUM`, so a failure that stands is not met again at every pass.
 pub(crate) const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(15 * 60);
 
 #[cfg(test)]

@@ -780,6 +780,7 @@ mod tests {
             "edge_constraint_violation",
             "a collection joining an album, as nesting",
         );
+        // The witness: the same two collections on an edge type that is not flat.
         assert_create_queued(&core, &edge(SERIES, ALBUM, "mock.loose"), "a loose edge");
     }
 
@@ -839,6 +840,7 @@ mod tests {
             &edge(NOTE_A, LOOPED, "mock.files"),
             "an item whose parent chain loops, which only the server can judge",
         );
+        // The witness: a chain read to its top is still judged.
         assert_create_refused(
             &core,
             &edge(NOTE_A, TASK, "mock.files"),
@@ -859,6 +861,7 @@ mod tests {
             "edge_cycle",
             "the edge that closes a, b, an item outside the slice, c",
         );
+        // The witness: the same edges on an edge type that is not acyclic.
         hold(&core, "ab-loose", NOTE_A, NOTE_B, "mock.loose");
         hold(&core, "bc-loose", NOTE_B, NOTE_C, "mock.loose");
         assert_create_queued(&core, &edge(NOTE_C, NOTE_A, "mock.loose"), "a loose cycle");
@@ -1007,6 +1010,7 @@ mod tests {
             "an album's member made a collection",
         );
         assert_eq!(queued(&core), before, "a refused retype was queued");
+        // The witness: the same retypes pass once the edges are gone.
         {
             let conn = core.conn().unwrap();
             conn.execute("DELETE FROM edges WHERE id IN ('notes', 'member')", [])
@@ -1065,6 +1069,8 @@ mod tests {
             DUPLICATE,
             "a second notes edge from a to b",
         );
+        // The witnesses: the reverse triple, and a repeat of the held edge's
+        // own id, which the server acknowledges rather than refuses.
         assert_create_queued(&core, &edge(NOTE_B, NOTE_A, "mock.notes"), "b to a");
         assert_create_queued(
             &core,
@@ -1263,6 +1269,8 @@ mod tests {
             report.unavailable.is_some(),
             "the read went through: {report:?}"
         );
+        // The witness: the refusal is recorded, the read is still owed, and
+        // the copy still shows the refused edge.
         let queue = core.queue().unwrap();
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].verdict, Some(crate::Verdict::Refused));
@@ -1381,6 +1389,7 @@ mod tests {
             )
             .unwrap();
         }
+        // The witness: refused, with no read owed, the edge still counts.
         assert_refused_for(
             core.check_edge(&other),
             TARGET_FULL,
@@ -1465,6 +1474,7 @@ mod tests {
             ))],
         );
         core.drain().unwrap();
+        // The witness: the refusal stays in the queue, and its read landed.
         assert_eq!(
             core.queue().unwrap()[0].verdict,
             Some(crate::Verdict::Refused)
@@ -1666,6 +1676,7 @@ mod tests {
         );
         assert_eq!(queued(&core), before, "a refused move was queued");
 
+        // The witness: a free end takes the move, and the check queued nothing.
         core.check_edge_move(HELD_EDGE, End::To, NOTE_C).unwrap();
         assert_eq!(queued(&core), before, "the check queued a write");
         core.update_edge(HELD_EDGE, &target(NOTE_C)).unwrap();
@@ -1733,6 +1744,7 @@ mod tests {
             SOURCE_FULL,
             "a second edge from b that also closes a, b, a",
         );
+        // The witness: with b's edge gone, the same edge is refused for its cycle.
         {
             let conn = core.conn().unwrap();
             conn.execute("DELETE FROM edges WHERE id = 'bc'", [])
@@ -1886,6 +1898,7 @@ mod tests {
             SOURCE_FULL,
             "a second part edge from d that also closes c, d, c",
         );
+        // The witness: with d's edge gone, the same edge is the part cycle.
         core.delete_edge("da").unwrap();
         assert_parts_cycle(
             &core,

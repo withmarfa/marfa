@@ -167,7 +167,7 @@ pub struct Item {
     pub updated_at: String,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// Absent outside the bin state, and for a row an archive restored to the bin without the time.
+    /// When the item went to the bin, or a `system.*` item was revoked; absent outside that state, and for a row an archive restored to the bin without the time.
     pub trashed_at: Option<String>,
     /// Advice for showing the item: a write to it is sent as any other is (`items/read-only-writable`).
     #[serde(default)]
@@ -283,9 +283,9 @@ pub struct ListFilters {
     /// Both ends of the own-time range are exclusive.
     pub occurred_after: Option<String>,
     pub occurred_before: Option<String>,
-    /// Inclusive, so a caller resuming from its latest `updated_at` misses none. Orders the list by `updated_at`, then id; another sort is refused.
+    /// Only rows changed at or after this time, inclusive, so a caller resuming from its latest `updated_at` misses none. Orders the list by `updated_at`, then id; another sort is refused.
     pub updated_after: Option<String>,
-    /// Exclusive; leaves the order as it is.
+    /// Only rows changed before this time, exclusive; leaves the order as it is.
     pub updated_before: Option<String>,
     /// A `backref` condition is refused `Invalid` unless the copy holds its edge type whole.
     pub filter: Option<String>,
@@ -522,9 +522,9 @@ pub enum Hydration {
     Never,
     InProgress,
     Complete,
-    /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Local reads and writes are refused, where `Never` answers them.
+    /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Set only on that answer. Local reads and writes are refused, where `Never` answers them.
     Expired,
-    /// The event log let the kept cursor go. Set only on that answer; local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
+    /// The event log let the kept cursor go. Set only on that answer: a store whose cursor aged out and has not asked since still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
     Stale,
 }
 
@@ -572,13 +572,13 @@ pub struct Edit {
     pub source_id: Option<String>,
     pub r#type: Option<String>,
     pub tier: Option<Tier>,
-    /// In any form the server reads as a time.
+    /// When the item's content happened, in any form the server reads as a time.
     pub occurred_at: Option<String>,
     /// Gives the item no time of its own again, by sending the row's `created_at`; refused beside `occurred_at`.
     pub clear_occurred_at: bool,
     /// A property left out is cleared; otherwise they merge over the row's.
     pub replace_properties: bool,
-    /// Removed from the item; every other property stays as the row holds it. Refused where a name is also in `properties`.
+    /// Properties removed from the item; every other property stays as the row holds it. Refused where a name is also in `properties`.
     pub clear_properties: Vec<String>,
     /// Sent with `version_match: exact`: the server refuses `version_conflict` once the item is past `base_version`; an earlier one is refused before queueing.
     pub exact: bool,
@@ -625,14 +625,14 @@ pub struct Draft {
     pub properties: Map<String, Value>,
     pub tags: Vec<String>,
     pub tier: Option<Tier>,
-    /// Unset, the server gives `active`.
+    /// The state the item starts in, one its type's lifecycle can reach. Unset, the server gives `active`.
     pub state: Option<ItemState>,
     pub source: Option<String>,
     pub source_id: Option<String>,
     pub occurred_at: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// Sent in the create's own request, so the server makes the item and every edge or none.
+    /// Edge type to the ids the new item points to; sent in the create's own request, so the server makes the item and every edge or none.
     pub edges: BTreeMap<String, Vec<String>>,
     pub base_version: Option<i64>,
 }
@@ -1178,6 +1178,7 @@ pub(crate) const OVER_REQUEST_LIMIT: &str = "over_request_limit";
 
 pub(crate) const OVER_REQUEST_LIMIT_WRITE: &str = "This write is ";
 
+/// A body's `size` and the server's `limit`, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLimit {
     pub size: u64,
@@ -1282,6 +1283,7 @@ pub struct LastFailure {
 }
 
 impl LastFailure {
+    /// The most characters of a text body kept.
     pub const TEXT_LIMIT: usize = 200;
 
     pub fn of(status: Option<u16>, body: &[u8]) -> LastFailure {
@@ -1862,6 +1864,7 @@ mod tests {
         for body in [&b"\xff\xfe\x00 not text"[..], b"\x00\x01 page", b"  \r\n "] {
             assert_eq!(LastFailure::of(Some(500), body).text, None, "{body:?}");
         }
+        // Witness: the same words without the control characters are kept.
         assert!(LastFailure::of(Some(500), b"page").text.is_some());
     }
 
@@ -1914,6 +1917,7 @@ mod tests {
                 .map(BlockedReason::as_str)
                 .contains(&AWAITING_DEPENDENCY)
         );
+        // The witness: each reason that stops a write is one a caller names.
         for reason in BlockedReason::ALL {
             assert_eq!(reason.as_str().parse::<BlockedReason>().unwrap(), reason);
         }

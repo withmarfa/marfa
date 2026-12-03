@@ -81,8 +81,7 @@ impl SliceQuery {
             .collect()
     }
 
-    /// The member states and the bin: a member trashed stays in the copy, so
-    /// its file's departure and its restore are told as they are today.
+    /// The member states and the bin: a member trashed stays in the copy, so its file's departure and its restore are told.
     fn listed_states(&self) -> Vec<&'static str> {
         let mut states = self.member_states();
         states.push(ItemState::Trashed.as_str());
@@ -123,7 +122,6 @@ impl SliceQuery {
             })
     }
 
-    /// States always named, in one order, `beneath`, and the filter only where it needs no edges or other rows. `None` where that narrows nothing.
     pub(crate) fn for_copy(&self) -> Result<Option<SliceQuery>> {
         let member = self.member_states();
         let filter = if self.relational()? {
@@ -202,7 +200,6 @@ impl SliceQuery {
         Ok(())
     }
 
-    /// Whether a copy narrowed by this query holds every member of `asked`.
     pub(crate) fn covers(&self, asked: &SliceQuery) -> Result<bool> {
         if self.nothing {
             return Ok(false);
@@ -217,7 +214,6 @@ impl SliceQuery {
         Ok(asked.for_copy()?.as_ref() == Some(self))
     }
 
-    /// Only a filter or `beneath` leaves conflicted copies out of the main listing.
     pub(crate) fn lists_conflicted_apart(&self) -> bool {
         self.filter.is_some() || self.beneath.is_some()
     }
@@ -244,10 +240,7 @@ fn push_states(states: &[&str], clauses: &mut Vec<String>, values: &mut Vec<Valu
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reading {
-    /// Whether the folder shows the row (`SliceQuery::narrow`).
     Shows,
-    /// Whether a copy narrowed by the query holds the row
-    /// (`SliceQuery::takes`).
     Holds,
 }
 
