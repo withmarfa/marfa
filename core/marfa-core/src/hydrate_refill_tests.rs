@@ -1,8 +1,3 @@
-//! A copy whose cursor the event log let go answers what it holds marked
-//! stale and queues writes, and the next hydration under the same instance,
-//! reach and slice fills it again over those rows, taking out only what the
-//! walk and the replay did not bring once both are done.
-
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -14,7 +9,6 @@ use crate::{Completeness, Core, CoreError, Edit, HydrateReport, SliceTier, store
 
 const TOO_OLD: &str = "event: catchup_too_old\ndata: {\"event_type\":\"catchup_too_old\",\"min_retained_id\":\"50\",\"requested\":\"10\"}\n\n";
 
-/// A note at `version`, with the edges named as `(id, target)` inline.
 fn row(id: &str, version: i64, edges: &[(&str, &str)]) -> Value {
     let payload: Value = serde_json::from_str(&scripted::item_payload(
         "item.updated",
@@ -119,20 +113,14 @@ fn put(core: &Core, rows: &[Value]) {
     }
 }
 
-/// A whole copy of `kept`, `changed`, `gone` and `pinned`, each at version 1,
-/// with the edges `stays` from `kept` and `dropped` from `changed`, whose
-/// catch-up then found the log aged past its cursor.
 pub(crate) fn aged_out(server: &Scripted) -> Arc<Core> {
     aged_out_on(server, copy(server))
 }
 
-/// `aged_out` for `core`, a copy `scripted_copy` made.
 fn aged_out_on(server: &Scripted, core: Arc<Core>) -> Arc<Core> {
     aged_out_after(server, core, |_| {})
 }
 
-/// `aged_out_on`, with `before` done to the whole copy before its cursor ages
-/// out.
 pub(crate) fn aged_out_after(
     server: &Scripted,
     core: Arc<Core>,
@@ -162,14 +150,10 @@ pub(crate) fn aged_out_after(
         Err(CoreError::CopyExpired { .. })
     ));
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Stale);
-    // The pinned row is read before the copy is replaced, so a refill that
-    // reaches its pages has had it answered.
     server.on("/items/bulk-get", vec![pinned_row()]);
     core
 }
 
-/// The pages a refill reads: `kept` as it was, `changed` at version 2 without
-/// the edge it had, and `added`; the pinned row read by id.
 pub(crate) fn refill_pages() -> Vec<Answer> {
     vec![
         page(
@@ -370,7 +354,6 @@ fn a_refill_keeps_a_pinned_row_and_a_row_a_waiting_write_names_that_the_walk_lef
     let core = aged_out(&server);
     core.add_tag("gone", "mine").unwrap();
     server.on("/items", vec![page(vec![row("kept", 1, &[])], None)]);
-    // The server leaves the pin out of its answer as it does for a row gone.
     server.on("/items/bulk-get", vec![no_pins()]);
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
 
@@ -479,7 +462,6 @@ fn a_write_while_the_copy_is_stale_is_queued_on_the_held_version_and_sent_after_
     );
     assert_eq!(core.queue().unwrap().len(), 3);
 
-    // The walk brings `changed` at version 2 beneath the waiting update.
     server.on("/items", refill_pages());
     server.on("/items/bulk-get", vec![pinned_row()]);
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
@@ -511,8 +493,6 @@ fn a_write_while_the_copy_is_stale_is_queued_on_the_held_version_and_sent_after_
     );
 }
 
-/// A copy never hydrated whose first fill took one page holding `held` and
-/// failed asking for the next.
 fn first_fill_interrupted(server: &Scripted) -> Arc<Core> {
     let core = Core::open_in_memory(Some(crate::Server {
         url: server.url(),
@@ -522,7 +502,6 @@ fn first_fill_interrupted(server: &Scripted) -> Arc<Core> {
     first_fill_interrupted_on(server, core, &[("core.note", None)])
 }
 
-/// `first_fill_interrupted` for `core`, under a catalog of `types`.
 fn first_fill_interrupted_on(
     server: &Scripted,
     core: Core,
@@ -585,7 +564,6 @@ fn a_write_during_a_first_fill_is_taken_for_a_held_row_or_a_new_one_and_refused_
     assert_eq!(server.seen("/items").len(), asked);
     assert_eq!(core.queue().unwrap().len(), 2);
 
-    // The rest of the fill brings `held` at a later version beneath the write.
     server.on(
         "/items",
         vec![page(
@@ -612,8 +590,6 @@ fn a_write_during_a_first_fill_is_taken_for_a_held_row_or_a_new_one_and_refused_
     );
 }
 
-/// An `item.updated` event at `id` (the event's position) for the note
-/// `item` at `version`, listed as `listed` says.
 fn item_event(id: &str, item: &str, version: i64, listed: bool) -> String {
     let mut payload: Value = serde_json::from_str(&scripted::item_payload(
         "item.updated",
@@ -630,8 +606,6 @@ fn item_event(id: &str, item: &str, version: i64, listed: bool) -> String {
 fn a_held_row_only_the_replay_brings_keeps_the_edges_it_reads() {
     let server = Scripted::start();
     let core = aged_out(&server);
-    // `kept` was out of the slice's listing while the walk read it, and the
-    // replay brings it back.
     server.on("/items", vec![page(vec![row("changed", 2, &[])], None)]);
     server.on("/items/bulk-get", vec![pinned_row()]);
     server.on(
@@ -674,8 +648,7 @@ fn a_held_row_only_the_replay_brings_keeps_the_edges_it_reads() {
 fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
     let server = Scripted::start();
     let mut aimed = None;
-    // The edge writes are queued while the copy is whole: one that is not
-    // takes none (`device/write-edge-refused-incomplete`).
+    // `device/write-edge-refused-incomplete`
     let core = aged_out_after(&server, copy(&server), |core| {
         put(
             core,
@@ -685,8 +658,6 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
                 row("idle", 1, &[]),
             ],
         );
-        // `stays` moves from `kept` to `moved-to`, and a new edge points at
-        // `aimed-at`; the walk brings neither row.
         core.update_edge(
             "stays",
             &crate::EdgeEdit {
@@ -843,7 +814,6 @@ fn a_narrowed_reach_after_the_cursor_aged_out_ends_the_stale_copy() {
 fn a_refill_whose_server_was_restored_clears_rather_than_keep_later_versions() {
     let server = Scripted::start();
     let core = aged_out(&server);
-    // The refill takes `kept` at version 5 and is cut off.
     server.on(
         "/items",
         vec![
@@ -855,8 +825,6 @@ fn a_refill_whose_server_was_restored_clears_rather_than_keep_later_versions() {
     assert!(hydrate(&core).is_err());
     assert_eq!(core.get("kept").unwrap().unwrap().version, 5);
 
-    // The server is restored from a backup whose log ends at 2, holding
-    // `kept` at version 2.
     server.on(
         "/items",
         vec![page(
@@ -890,7 +858,6 @@ fn a_refill_whose_server_was_restored_clears_rather_than_keep_later_versions() {
     assert_eq!(kept_blocked(&core), held_lost());
 }
 
-/// The server answers it holds neither `gone` nor either edge the copy held.
 fn lost_on(server: &Scripted) {
     for path in ["/items/gone", "/edges/stays", "/edges/dropped"] {
         server.on(
@@ -900,7 +867,6 @@ fn lost_on(server: &Scripted) {
     }
 }
 
-/// Every queued write, as its kind and subject, each blocked `server_restored`.
 fn kept_blocked(core: &Core) -> Vec<(String, String)> {
     let queue = core.queue().unwrap();
     for write in &queue {
@@ -923,9 +889,6 @@ fn kept_blocked(core: &Core) -> Vec<(String, String)> {
     kept
 }
 
-/// What `aged_out` held that the restored server lacks: `gone` and both
-/// edges. `kept` at a later version carries the same fields as the version
-/// the server holds, so no edit puts anything back.
 fn held_lost() -> Vec<(String, String)> {
     let mut lost: Vec<(String, String)> = [
         ("CreateEdge", "dropped"),
@@ -958,7 +921,6 @@ fn a_drain_or_catch_up_of_a_stale_copy_says_its_cursor_aged_out() {
     }
     assert_eq!(listed(&core).unwrap().0, Completeness::Stale);
 
-    // A refill begun and broken off leaves the copy stale, and it says so.
     server.on(
         "/items",
         vec![
@@ -1010,7 +972,6 @@ fn the_status_of_a_stale_copy_says_stale_until_its_refill_completes() {
     hydrate(&core).unwrap();
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Complete);
 
-    // The witness: a copy expired for another reason reports expired.
     crate::reach::expire(&core.conn().unwrap()).unwrap();
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Expired);
 }
@@ -1021,7 +982,6 @@ const FILE_TYPES: &[(&str, Option<&str>)] = &[
     ("core.file.image", Some("core.file")),
 ];
 
-/// A note and an image file, on disk where a file's bytes are held.
 fn files_in(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let photo = dir.join("photo.png");
     std::fs::write(&photo, b"twelve bytes").unwrap();
@@ -1030,9 +990,6 @@ fn files_in(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (photo, longer)
 }
 
-/// Each file write the copy takes while it is not whole: a new file, a file
-/// added or attached to a held row, and new bytes for a held file; and one
-/// it refuses, for a row it does not hold.
 fn file_writes_while_not_whole(core: &Core, dir: &std::path::Path, held: &str) -> String {
     let (photo, longer) = files_in(dir);
     let draft = crate::Draft {
@@ -1085,7 +1042,6 @@ fn a_stale_copy_queues_file_writes_to_held_rows_and_new_files() {
         asked,
         "a file write on a stale copy reached the server"
     );
-    // Four uploads, three file items, an attachment edge and an update.
     assert_eq!(core.queue().unwrap().len(), 9);
     assert!(core.blob_held(&attached).unwrap());
 }
@@ -1107,8 +1063,6 @@ fn a_first_fill_queues_file_writes_to_held_rows_and_new_files_and_keeps_their_by
     assert_eq!(core.queue().unwrap().len(), 9);
 
     server.on("/items", vec![page(vec![row("arriving", 1, &[])], None)]);
-    // The server holds none of the files yet, so it leaves out the pins
-    // their bodies hold.
     server.on("/items/bulk-get", vec![no_pins()]);
     server.on(
         "/events",
@@ -1126,7 +1080,6 @@ fn a_follow_waits_out_a_refill_begun_and_refuses_a_stale_copy_none_has_begun() {
     let server = Scripted::start();
     let core = aged_out(&server);
     let stop = AtomicBool::new(false);
-    // The witness: a stale copy no refill has begun is refused at once.
     assert_eq!(
         core.follow(&stop, false, |_| {}),
         Err(CoreError::CopyExpired {
@@ -1174,8 +1127,6 @@ fn a_follow_waits_out_a_refill_begun_and_refuses_a_stale_copy_none_has_begun() {
 
 #[test]
 fn a_refusal_of_the_credential_or_reach_before_a_refill_reads_a_page_ends_the_stale_copy() {
-    // The witness: a refusal that says nothing of the credential or the
-    // reach leaves the copy stale.
     let server = Scripted::start();
     let core = aged_out(&server);
     server.on("/events", vec![scripted::refusal(503, "unavailable")]);
@@ -1229,14 +1180,11 @@ fn a_refusal_of_the_credential_or_reach_before_a_refill_reads_a_page_ends_the_st
 #[test]
 fn a_server_restored_before_any_refill_clears_rather_than_fill_over_later_versions() {
     let server = Scripted::start();
-    // The copy holds `kept` at version 5, read before its cursor 10 aged out.
     let core = aged_out_after(&server, copy(&server), |core| {
         put(core, &[row("kept", 5, &[])]);
     });
     assert_eq!(core.get("kept").unwrap().unwrap().version, 5);
 
-    // The server is restored from a backup whose log ends at 2, holding
-    // `kept` at version 2.
     server.on(
         "/items",
         vec![page(
@@ -1265,14 +1213,10 @@ fn a_server_restored_before_any_refill_clears_rather_than_fill_over_later_versio
     assert_eq!(kept_blocked(&core), held_lost());
 }
 
-/// A receipt of a write the server answered for the item `id` at `version`
-/// and the time every scripted row carries, which no event has shown unless
-/// `seen`.
 fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
     receipt_of(core, "item", id, version, removal, seen);
 }
 
-/// `receipt` for a `subject` of `item` or `edge`.
 fn receipt_of(core: &Core, subject: &str, id: &str, version: i64, removal: bool, seen: bool) {
     core.conn()
         .unwrap()
@@ -1306,8 +1250,6 @@ fn a_restore_comparison_sets_aside_a_removal_whose_read_says_nothing() {
     let core = aged_out_after(&server, copy(&server), |core| {
         put(core, &[row("kept", 5, &[])]);
     });
-    // A removal of an item the copy no longer holds, which the server now
-    // refuses to read.
     receipt(&core, "binned", 1, true, true);
     server.on(
         "/items/binned",
@@ -1386,7 +1328,6 @@ fn a_refill_of_the_same_instance_keeps_a_row_the_server_lost_that_the_walk_left_
     );
 }
 
-/// `row` for `id` at `version`, titled `title`, in `state` since `updated_at`.
 fn row_as(id: &str, version: i64, title: &str, state: &str, updated_at: &str) -> Value {
     let mut row = row(id, version, &[]);
     row["item"]["properties"]["title"] = title.into();
@@ -1410,8 +1351,6 @@ fn beneath_version(core: &Core, subject: crate::model::Subject, id: &str) -> Opt
 #[test]
 fn a_refill_in_place_puts_back_an_edit_the_server_holds_at_an_earlier_version() {
     let server = Scripted::start();
-    // This device's edit made `kept` version 2, and the server was then
-    // restored to version 1 and written past the copy's cursor and anchor.
     let core = aged_out_after(&server, copy(&server), |core| {
         put(
             core,
@@ -1493,7 +1432,6 @@ fn a_refill_in_place_puts_back_an_edge_edit_the_server_holds_at_an_earlier_versi
 #[test]
 fn a_refill_in_place_puts_back_in_the_bin_an_item_the_server_holds_out_of_it() {
     let server = Scripted::start();
-    // This device trashed `kept`, which keeps its version and moves its time.
     let core = aged_out_after(&server, copy(&server), |core| {
         put(
             core,
@@ -1528,9 +1466,6 @@ fn a_refill_in_place_puts_back_in_the_bin_an_item_the_server_holds_out_of_it() {
 fn a_refill_in_place_puts_back_an_edit_the_stream_showed_that_the_server_holds_at_an_earlier_version()
  {
     let server = Scripted::start();
-    // The stream showed this device's edit, so its receipt is seen and names
-    // nothing to set aside; the server was then restored to version 1 and
-    // written past the copy's cursor and anchor.
     let core = aged_out_after(&server, copy(&server), |core| {
         put(
             core,
@@ -1608,9 +1543,6 @@ fn a_refill_in_place_puts_back_an_edge_edit_the_stream_showed_that_the_server_ho
     );
 }
 
-/// A copy that took `kept` at version 2 from a write's answer while the
-/// refill's page still listed version 1, and a server that now holds
-/// `server_row`.
 fn answered_while_listed(server_row: Value) -> (Scripted, Arc<Core>) {
     let server = Scripted::start();
     let core = aged_out_after(&server, copy(&server), |core| {
@@ -1683,7 +1615,6 @@ fn a_write_answered_while_a_refill_lists_its_row_takes_the_later_row_the_server_
 #[test]
 fn a_restore_found_in_a_copy_with_nothing_to_set_aside_still_puts_back_a_removal() {
     let server = Scripted::start();
-    // Every item the copy holds is read only, so nothing is set aside.
     let core = aged_out_after(&server, copy(&server), |core| {
         core.conn()
             .unwrap()
@@ -1738,7 +1669,6 @@ fn a_hydration_under_another_reach_keeps_nothing_its_reads_cannot_tell_lost() {
             other,
         )],
     );
-    // A type the key no longer reads answers `404`, as a lost item does.
     server.on(
         "/items/gone",
         vec![scripted::certified_under(
@@ -1831,7 +1761,6 @@ fn an_edge_write_waits_for_a_whole_copy_and_an_item_write_does_not() {
             .map(|edge| edge.to_id),
         Some("changed".into())
     );
-    // An item write is still taken.
     core.add_tag("kept", "mine").unwrap();
 
     server.on("/items", refill_pages());
@@ -1839,7 +1768,6 @@ fn an_edge_write_waits_for_a_whole_copy_and_an_item_write_does_not() {
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
     hydrate(&core).unwrap();
 
-    // The witness: the whole copy takes each of them.
     core.update_edge("stays", &edited).unwrap().unwrap();
     core.create_edge(&crate::EdgeDraft {
         to_id: "added".into(),
@@ -1871,8 +1799,6 @@ fn an_edge_write_part_way_through_a_first_fill_is_refused() {
     assert_eq!(core.queue().unwrap().len(), 1);
 }
 
-/// `row`, a note whose body links to `linked` by id, with the `references`
-/// edge `edge` that link made.
 fn linking_row(id: &str, version: i64, linked: &str, edge: &str) -> Value {
     let mut row = row(id, version, &[]);
     row["item"]["properties"]["body"] = json!(format!("see [[{linked}]]"));
@@ -1943,7 +1869,6 @@ fn a_body_edit_of_a_held_note_with_links_is_queued_while_the_copy_is_stale() {
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
     hydrate(&core).unwrap();
 
-    // Whole again, the copy answers the links the edit's body carries.
     let links = core.body_links("linking").unwrap();
     assert_eq!(
         links
@@ -2000,7 +1925,6 @@ fn a_keyed_create_queued_while_stale_reads_its_body_on_the_row_it_lands_on() {
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
     hydrate(&core).unwrap();
 
-    // The server answers the create with `held`, the row its key names.
     {
         let mut conn = core.conn().unwrap();
         let tx = conn.transaction().unwrap();
@@ -2068,8 +1992,6 @@ fn a_refill_interrupted_and_resumed_under_another_instance_or_reach_says_why_it_
         server.on("/events", vec![head("60")]);
         assert!(matches!(hydrate(&core), Err(CoreError::Server { .. })));
         {
-            // As kept by a refill under another server or key: the server's
-            // answers now name `scripted::INSTANCE` and its reach.
             let conn = core.conn().unwrap();
             assert!(
                 store::meta_get(&conn, store::META_HYDRATE_RESUME)
@@ -2114,8 +2036,6 @@ fn a_refill_forgets_the_removals_it_read_past_but_one_still_waiting() {
     let core = aged_out_after(&server, copy(&server), |core| {
         core.delete_edge("stays").unwrap();
         let conn = core.conn().unwrap();
-        // A removal whose event the copy never read, as one past an aged
-        // cursor.
         store::removal_sent(&conn, crate::model::Subject::Item, "added").unwrap();
         store::removal_accepted(&conn, crate::model::Subject::Item, "added").unwrap();
     });
@@ -2172,7 +2092,6 @@ fn hidden_row(id: &str, version: i64) -> Value {
     json!({"item": payload["item"], "metadata": payload["metadata"], "listed": true})
 }
 
-/// The answer to a read by id of `rows`, as the server answers one.
 fn read_by_id(rows: &[Value]) -> Answer {
     let body = json!({
         "data": rows.iter().map(|row| row["item"].clone()).collect::<Vec<_>>(),
@@ -2185,8 +2104,6 @@ fn read_by_id(rows: &[Value]) -> Answer {
     scripted::certified(scripted::json(200, &body.to_string()))
 }
 
-/// A copy of every type but the hidden ones that holds two `app.thing` rows,
-/// one the server will answer and one it will not, before its cursor ages out.
 fn holding_hidden(server: &Scripted, types: &str) -> Arc<Core> {
     server.on(
         "/types",
@@ -2303,8 +2220,6 @@ fn binned_hidden_row(id: &str, version: i64) -> Value {
     row
 }
 
-/// The version and state the copy holds `id` at, which a read by id leaves
-/// out where the row is in the bin.
 fn binned_in(core: &Core, id: &str) -> Option<(i64, String)> {
     core.conn()
         .unwrap()

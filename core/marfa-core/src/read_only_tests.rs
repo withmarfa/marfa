@@ -1,7 +1,3 @@
-//! An item's `read_only` in the copy: what an answer brings, what a copy made
-//! before it held the flag becomes, what the copy learns with no event, and
-//! that the flag never stops a write.
-
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -34,8 +30,6 @@ fn frame(kind: &str, item: Value) -> String {
     json!({"event_type": kind, "item": item, "metadata": {"tags": []}, "listed": true}).to_string()
 }
 
-/// One catch-up's stream: each event as `(id, payload)`, then the marker that
-/// says it is live.
 fn replay(events: &[(&str, String)]) -> Answer {
     let first = events.first().map_or("10", |(id, _)| id);
     let last = events.last().map_or("10", |(id, _)| id);
@@ -48,7 +42,6 @@ fn replay(events: &[(&str, String)]) -> Answer {
     scripted::stream(frames, Then::End)
 }
 
-/// `POST /items/bulk-get` answering each row as `(id, source, read_only)`.
 fn asked(rows: &[(&str, &str, Option<bool>)]) -> Answer {
     let items: Vec<Value> = rows
         .iter()
@@ -85,8 +78,6 @@ fn put(core: &Core, id: &str, source: &str, read_only: bool) {
     store::lay_waiting_writes_over(&conn, &row.id, &|type_id| catalog.indexing(type_id)).unwrap();
 }
 
-/// The server and the copy agree on the catalog, so a catch-up changes none
-/// of it and `changes_since` can name rows.
 fn holding_the_servers_catalog(server: &Scripted, core: &Core) {
     store::replace_catalog(
         &core.conn().unwrap(),
@@ -116,7 +107,6 @@ fn held_copy(server: &Scripted) -> Arc<Core> {
     core
 }
 
-/// As a copy long past its last look, whichever the store it holds.
 fn owed(core: &Core) {
     store::meta_set(&core.conn().unwrap(), store::META_READ_ONLY_READ, "0").unwrap();
 }
@@ -160,7 +150,6 @@ fn asks(server: &Scripted) -> usize {
     server.seen("/items/bulk-get").len()
 }
 
-/// The ids of each read of `read_only`, in the order they were sent.
 fn asked_ids(server: &Scripted) -> Vec<Vec<String>> {
     server
         .seen("/items/bulk-get")
@@ -179,7 +168,6 @@ fn asked_ids(server: &Scripted) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// An answer that every row of a large copy is read-only.
 fn bench_answers(core: &Core) -> store::ReadOnlyKnown {
     store::read_only_samples(&core.conn().unwrap(), 0)
         .unwrap()
@@ -188,7 +176,6 @@ fn bench_answers(core: &Core) -> store::ReadOnlyKnown {
         .collect()
 }
 
-/// The row a look will ask of first for `source`.
 fn sample_of(core: &Core, source: &str) -> String {
     store::read_only_samples(&core.conn().unwrap(), 0)
         .unwrap()
@@ -198,7 +185,6 @@ fn sample_of(core: &Core, source: &str) -> String {
         .id
 }
 
-/// Whether the copy still owes a look at `read_only`.
 fn looked_for(core: &Core) -> bool {
     store::read_only_owed(
         &core.conn().unwrap(),
@@ -291,7 +277,6 @@ fn a_copy_that_looked_within_the_interval_asks_nothing() {
     core.catch_up().unwrap();
     assert_eq!(asks(&server), 0);
 
-    // The witness: the same copy past its interval does ask.
     owed(&core);
     server.on(
         "/items/bulk-get",
@@ -519,8 +504,6 @@ fn a_catch_up_reports_the_events_it_applied_apart_from_the_rows_it_held() {
     assert_eq!((report.applied, report.read_only_held), (1, 5));
 }
 
-/// A look at the copy's rows, moving them `page` at a time, as a catch-up runs
-/// one.
 fn look_in_pages(core: &Core, page: usize, held: &mut u64) -> crate::Result<()> {
     let context = Context::capture(&core.conn().unwrap()).unwrap();
     let http = core.http().unwrap();
@@ -989,13 +972,6 @@ fn a_row_beneath_that_cannot_be_read_is_left_as_it_was() {
     assert_eq!(kept, "not json");
 }
 
-/// A flip of every row of a large copy, and how long a read beside it waits.
-/// With `MARFA_READ_BENCH_ROWS` set, it builds that many; `MARFA_READ_ONLY_PAGE`
-/// tries another page. Run it in a release build:
-///
-/// ```sh
-/// MARFA_READ_BENCH_ROWS=200000 cargo test --release -p marfa-core read_only_bench -- --nocapture
-/// ```
 #[test]
 fn read_only_bench_times_a_flip_and_a_read_beside_it() {
     let number = |name: &str| std::env::var(name).ok().and_then(|n| n.parse().ok());

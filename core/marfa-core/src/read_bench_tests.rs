@@ -1,13 +1,3 @@
-//! Reads across a large working copy. Each test builds a hydrated copy of a
-//! few hundred notes, a tenth of them linking to others, and checks what the
-//! reads answer. With `MARFA_READ_BENCH_ROWS` set, `read_bench_times_the_reads`
-//! builds that many and prints how long each read takes; run it in a release
-//! build:
-//!
-//! ```sh
-//! MARFA_READ_BENCH_ROWS=50000 cargo test --release -p marfa-core read_bench -- --nocapture
-//! ```
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -16,8 +6,6 @@ use serde_json::json;
 use crate::model::ListFilters;
 use crate::{Core, reach, scripted, store};
 
-/// Every tenth note links to the two notes after it, with the `references`
-/// edges a hydration would bring for those links.
 fn linked(index: usize) -> bool {
     index.is_multiple_of(10)
 }
@@ -102,8 +90,6 @@ fn linked_ids(rows: usize) -> Vec<String> {
         .collect()
 }
 
-/// The notes each active linked note links to first, which each have an
-/// incoming link that counts.
 fn linked_targets(rows: usize) -> Vec<String> {
     (0..rows)
         .filter(|index| linked(*index) && !index.is_multiple_of(50))
@@ -220,8 +206,6 @@ fn read_bench_times_the_reads() {
     assert_eq!(hundred.items.len(), 100);
 }
 
-/// 100 anchors counted in one call equal the list each count names, and with
-/// `MARFA_READ_BENCH_ROWS` set the call's 95th percentile is printed.
 #[test]
 fn read_bench_times_the_counts() {
     use crate::{Counted, counts::MOST_IDS};
@@ -241,8 +225,6 @@ fn read_bench_times_the_counts() {
         Counted::Backref("references".into()),
         Counted::Edge("references".into()),
     ] {
-        // An anchor of `backref` links out and one of `edge` is linked to, so
-        // each is counted where it has something to count.
         let (anchors, expected) = match counted {
             Counted::Backref(_) => (linked_ids(rows), 2),
             _ => (linked_targets(rows), 1),
@@ -276,10 +258,6 @@ fn read_bench_times_the_counts() {
     }
 }
 
-/// 100 held tables counted in one call give the rows each holds, and with
-/// `MARFA_READ_BENCH_ROWS` set, over that many items of 130 types and
-/// `MARFA_READ_BENCH_TABLE_ROWS` rows in each table, the call's 95th
-/// percentile is printed.
 #[test]
 fn read_bench_times_the_row_counts() {
     use crate::Counted;

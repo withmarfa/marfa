@@ -27,14 +27,11 @@ const FAST_SAVES: SavesPace = SavesPace {
     retry_most: Duration::from_millis(40),
 };
 
-/// What a listener was told, in order.
 #[derive(Default)]
 struct Heard {
     changes: Mutex<Vec<Change>>,
     ended: Mutex<Vec<Option<CoreError>>>,
-    /// Each change takes this long to be told.
     slow: Option<Duration>,
-    /// The core's strong count when it was told it ended.
     held_at_end: Mutex<Option<usize>>,
     core: Mutex<Option<Arc<Core>>>,
     panics: bool,
@@ -69,8 +66,6 @@ impl Heard {
             .collect()
     }
 
-    /// Without `catalog.changed`, which the first stream tells where the
-    /// scripted catalog differs from the copy's.
     fn kinds(&self) -> Vec<String> {
         self.events()
             .iter()
@@ -175,7 +170,6 @@ fn watch(core: &Arc<Core>, listener: &Arc<Heard>) -> crate::Listening {
         .unwrap()
 }
 
-/// The server answers a request it does not name the contract of.
 fn another_contract() -> Answer {
     Answer::Json {
         status: 200,
@@ -187,7 +181,6 @@ fn another_contract() -> Answer {
     }
 }
 
-/// An answer released when the test says, so a follow stays where it is.
 fn until(ready: &Arc<AtomicBool>, answer: Answer) -> Answer {
     Answer::WaitFor {
         ready: Arc::clone(ready),
@@ -199,7 +192,6 @@ fn until(ready: &Arc<AtomicBool>, answer: Answer) -> Answer {
 fn one_stream_is_read_for_every_listener_and_each_is_told_in_order() {
     let server = Scripted::start();
     let core = copy(&server);
-    // Held until both have joined, so neither joins after a change is told.
     let ready = Arc::new(AtomicBool::new(false));
     server.on(
         "/events",
@@ -334,8 +326,6 @@ fn the_store_is_let_go_before_the_last_listener_is_told_it_ended() {
         Some(1),
         "the watch still held the store when its last listener was told it ended"
     );
-    // The watch starts again for a listener that comes after, and is told of
-    // the event after the one the copy took, which comes again first.
     let again = listener();
     let _next = watch(&core, &again);
     again.wait_for_kind("item.created", 1);
@@ -383,9 +373,7 @@ fn a_dispatcher_that_falls_behind_makes_the_source_wait_and_loses_nothing() {
     let (first, second) = (listener(), listener());
     let _one = watch(&core, &first);
     let _two = watch(&core, &second);
-    // The source is asking, so the dispatcher is past its first turn.
     server.wait_for("/events", 1, Duration::from_secs(5));
-    // Held where it takes what is queued, while the stream floods in.
     core.watch.held_up.store(true, Ordering::SeqCst);
     ready.store(true, Ordering::Relaxed);
     let until = Instant::now() + Duration::from_secs(20);
@@ -393,7 +381,6 @@ fn a_dispatcher_that_falls_behind_makes_the_source_wait_and_loses_nothing() {
         assert!(Instant::now() < until, "the queue never filled");
         thread::sleep(MS(5));
     }
-    // More than a queue holds is in the stream, and the source waits for room.
     thread::sleep(MS(200));
     assert!(core.watch.queued_changes() <= 1_024 + 1);
     core.watch.held_up.store(false, Ordering::SeqCst);
@@ -476,7 +463,6 @@ fn a_catch_up_that_reaches_the_server_ends_the_outage_even_when_the_follow_it_re
     let heard = listener();
     let _listening = watch(&core, &heard);
     heard.wait_for_kind("server.unreachable", 1);
-    // Held on its second ask, so the catch-up is the next stream anyone has.
     server.wait_for("/events", 2, Duration::from_secs(5));
     core.catch_up().unwrap();
     heard.wait_for_kind("watch.failed", 1);
@@ -489,7 +475,6 @@ fn a_catch_up_that_reaches_the_server_ends_the_outage_even_when_the_follow_it_re
         heard.events().last(),
         Some(ChangeEvent::WatchFailed(CoreError::ContractMismatch { .. }))
     ));
-    // A listener that joins now is told what holds, and not the outage.
     let late = listener();
     let _next = watch(&core, &late);
     late.wait_for_kind("watch.failed", 1);
@@ -550,7 +535,6 @@ fn a_held_stream_whose_event_cannot_be_taken_for_now_tells_only_that_the_server_
     );
     let heard = listener();
     let _listening = watch(&core, &heard);
-    // Three streams were had and their event refused; the fourth read waits.
     server.wait_for("/items/n1", 4, Duration::from_secs(5));
     assert!(server.seen("/events").len() >= 4);
     thread::sleep(MS(100));
@@ -673,7 +657,6 @@ fn a_drain_that_leaves_a_write_undelivered_is_finished_by_the_next_stream_the_wa
     assert_eq!((report.answered, report.undelivered), (1, 0));
     assert_eq!(creates(&server), sent + 1);
     assert!(!store::drain_owed(&core.conn().unwrap()).unwrap());
-    // Nobody was told the server was gone, so nobody is told it is back.
     assert_eq!(heard.kinds(), ["queue.drained"]);
 }
 
@@ -764,7 +747,6 @@ fn a_reading_handles_listeners_are_told_each_save_after_the_version_they_read() 
             FAST_SAVES,
         )
         .unwrap();
-    // The version it read when it joined is not a save.
     thread::sleep(MS(100));
     assert!(
         first.changes.lock().unwrap().is_empty(),
@@ -805,7 +787,6 @@ fn a_reading_handles_listeners_are_told_each_save_after_the_version_they_read() 
         "a listener was told a save from before it joined"
     );
     assert!(versions(&first).windows(2).all(|pair| pair[0] < pair[1]));
-    // Quiet, it tells nothing.
     let told = first.changes.lock().unwrap().len();
     thread::sleep(MS(100));
     assert_eq!(first.changes.lock().unwrap().len(), told);
@@ -865,7 +846,6 @@ fn a_listener_that_says_it_was_told_unreachable_is_told_reachable_when_it_joins_
         .watch(true, Arc::clone(&late) as Arc<dyn WatchListener>)
         .unwrap();
     late.wait_for_kind("server.reachable", 1);
-    // The witness: one that says nothing of an outage is told nothing.
     let quiet = listener();
     let _three = watch(&core, &quiet);
     thread::sleep(MS(150));
@@ -882,12 +862,9 @@ fn an_outage_a_slow_listener_hears_late_does_not_owe_a_drain_the_follow_already_
         vec![
             stream(vec![created("n1", "11")], Then::End),
             scripted::refusal(503, "unavailable"),
-            // At the cursor the first stream left.
             scripted::stream(vec![scripted::copy_marker("stream_cursor", "11")], held()),
         ],
     );
-    // Hears the first change slowly, so the dispatcher is behind the follow
-    // when the follow loses the server and has it back.
     let slow = Arc::new(Heard {
         slow: Some(MS(400)),
         ..Heard::default()
@@ -955,8 +932,6 @@ fn a_save_is_told_with_the_cursor_the_store_holds_then() {
     assert_eq!(heard.changes.lock().unwrap()[0].cursor, "42");
 }
 
-/// Runs `call` on another thread and gives up on it after a few seconds, so
-/// a hang fails the test instead of stopping the run.
 fn within<T: Send + 'static>(what: &str, call: impl FnOnce() -> T + Send + 'static) -> T {
     let (sent, got) = mpsc::channel();
     thread::spawn(move || {
@@ -983,7 +958,6 @@ fn a_watch_started_after_a_fault_in_the_dispatcher_works_and_a_catch_up_is_not_h
     let _one = watch(&core, &first);
     first.wait_for_kind("item.created", 1);
     core.watch.fault_once.store(true, Ordering::SeqCst);
-    // Joins on the turn that faults.
     let second = listener();
     let _two = watch(&core, &second);
     for heard in [&first, &second] {
@@ -998,7 +972,6 @@ fn a_watch_started_after_a_fault_in_the_dispatcher_works_and_a_catch_up_is_not_h
     again.wait_for_kind("item.created", 1);
     thread::sleep(MS(200));
     assert_eq!(again.kinds(), ["item.created"], "{:?}", again.kinds());
-    // A catch-up while the new watch exists takes its stream.
     let caught = Arc::clone(&core);
     within("a catch-up after a dispatcher fault", move || {
         caught.catch_up().unwrap()
@@ -1018,8 +991,6 @@ fn a_catch_up_called_as_the_dispatcher_faults_is_not_held() {
     let heard = listener();
     let _listening = watch(&core, &heard);
     heard.wait_for_kind("item.created", 1);
-    // The turn the call wakes is the one that faults, with the source's end
-    // still to come.
     core.watch.fault_once.store(true, Ordering::SeqCst);
     let caught = Arc::clone(&core);
     within("a catch-up as the dispatcher faulted", move || {
@@ -1083,7 +1054,6 @@ fn a_joiner_is_told_the_state_as_of_its_join_not_a_later_one_a_slow_listener_has
             ),
         ],
     );
-    // Busy with the first change while the follow loses the server.
     let slow = Arc::new(Heard {
         slow: Some(MS(500)),
         ..Heard::default()
@@ -1135,8 +1105,6 @@ fn a_joiner_hears_nothing_that_was_queued_before_it_joined() {
     let _one = watch(&core, &early);
     early.wait_for_kind("item.created", 1);
     assert!(entered.load(Ordering::SeqCst));
-    // The dispatcher is held at its next turn, so the three are queued
-    // before the joiner joins and are taken together with it.
     core.watch.held_up.store(true, Ordering::SeqCst);
     let before = core.watch.pushed();
     ready.store(true, Ordering::SeqCst);
@@ -1166,7 +1134,6 @@ fn a_catch_up_that_succeeds_as_the_dispatcher_starts_still_ends_the_outage_a_joi
         "/events",
         vec![at_head("10"), scripted::refusal(503, "unavailable")],
     );
-    // The dispatcher is made but held before its first turn.
     core.watch.held_up.store(true, Ordering::SeqCst);
     let joiner = listener();
     let _listening = core
@@ -1182,7 +1149,6 @@ fn a_catch_up_that_succeeds_as_the_dispatcher_starts_still_ends_the_outage_a_joi
 fn the_store_is_let_go_before_a_last_listener_is_told_it_ended_while_a_faulted_source_ends() {
     let server = Scripted::start();
     let core = copy(&server);
-    // A source that is slow to notice it was stopped.
     core.watch.set_follow_pace(Pace {
         stop_poll: MS(300),
         ..QUICK
@@ -1207,7 +1173,6 @@ fn the_store_is_let_go_before_a_last_listener_is_told_it_ended_while_a_faulted_s
     let second = listener();
     let _two = watch(&core, &second);
     first.wait_for_end();
-    // The source of the faulted dispatcher is still stopping.
     let last = listener();
     *last.core.lock().unwrap() = Some(Arc::clone(&core));
     let leaving = watch(&core, &last);

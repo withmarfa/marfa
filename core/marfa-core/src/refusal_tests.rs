@@ -1,6 +1,3 @@
-//! What a working copy refuses before it sends, and how it puts itself back
-//! when the server refuses what it sent.
-
 use crate::scripted::{self, Scripted};
 use crate::stop_tests::{copy, holding_a_catalog, note};
 use crate::{Core, CoreError, ListFilters, Server, SliceTier, Sort, store};
@@ -32,7 +29,6 @@ fn a_drain_on_a_copy_without_its_reach_sends_nothing() {
     let queue = core.queue().unwrap();
     assert_eq!(queue.len(), 2);
     assert!(queue.iter().all(|row| row.verdict.is_none()));
-    // With no server to be reached the refusal is the same.
     let offline = Core::open_in_memory(Some(Server {
         url: "http://127.0.0.1:9".into(),
         key: "k".into(),
@@ -76,7 +72,6 @@ fn a_create_refused_for_its_id_is_put_back_and_can_be_discarded() {
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
-    // Queued as a store an earlier build made could hold it.
     {
         let conn = core.conn().unwrap();
         let ghost = note(Some("my-note-1"));
@@ -341,7 +336,6 @@ fn a_status_word_the_type_does_not_declare_is_refused_only_where_a_write_changes
     ] {
         core.create_item(&task(taken)).unwrap();
     }
-    // A row the server holds with a word the type no longer declares.
     let id = uuid::Uuid::now_v7().to_string();
     {
         let conn = core.conn().unwrap();
@@ -361,7 +355,6 @@ fn a_status_word_the_type_does_not_declare_is_refused_only_where_a_write_changes
         )
         .unwrap();
     }
-    // A create naming the row's natural key is an update of it.
     let keyed = |properties: serde_json::Value| crate::Draft {
         source: Some("test".into()),
         source_id: Some("old-task".into()),
@@ -387,7 +380,6 @@ fn a_status_word_the_type_does_not_declare_is_refused_only_where_a_write_changes
         core.update_item(&id, &edit(serde_json::json!({ "status": "waiting" })))
             .unwrap_err()
     ));
-    // A synced file sends every property, the stored word among them.
     core.update_item(
         &id,
         &crate::Edit {
@@ -424,7 +416,6 @@ fn a_stale_keyed_create_judges_the_status_word_against_the_row_it_lands_on() {
         )
         .unwrap();
     }
-    // Read at an earlier version, so the server merges it as a stale upsert.
     let keyed = |properties: serde_json::Value| crate::Draft {
         source: Some("test".into()),
         source_id: Some("old-task".into()),
@@ -494,7 +485,6 @@ fn a_move_into_a_type_that_does_not_declare_the_status_word_is_refused() {
         core.get(&waiting).unwrap().unwrap().r#type,
         "app.acme.chore"
     );
-    // The witness: a row holding a word the type declares moves.
     let open = held("completed");
     core.update_item(&open, &to_task).unwrap();
     assert_eq!(core.get(&open).unwrap().unwrap().r#type, "core.task");
@@ -502,7 +492,6 @@ fn a_move_into_a_type_that_does_not_declare_the_status_word_is_refused() {
 
 #[test]
 fn a_subtype_adds_status_words_after_the_ones_it_inherits() {
-    // A copy that has never reached a server holds the types it declares.
     let core = Core::open_in_memory(None).unwrap();
     core.declare_types(&[serde_json::json!({
         "id": "app.acme.chore",
@@ -584,7 +573,6 @@ fn a_status_field_with_no_words_in_its_chain_is_refused() {
         };
         assert!(message.contains("stage"), "{case}: {message}");
     }
-    // The witnesses: a chain that gives the field its words, declared or shipped.
     declare(vec![
         serde_json::json!({ "id": "app.acme.base", "fields": words }),
         ticket(serde_json::json!({ "parent": "app.acme.base" })),
@@ -636,7 +624,6 @@ fn a_declaration_is_held_to_the_text_rules_a_registration_applies() {
         };
         assert!(message.contains(refused), "{definition}: {message}");
     }
-    // The witness: the same text at its limit, and empty guidance on an app type, are declared.
     core.declare_types(&[
         serde_json::json!({ "id": "app.acme.entry", "description": over(200), "fields": fields }),
         serde_json::json!({ "id": "app.acme.note", "guidance": "", "fields": fields }),
@@ -741,9 +728,6 @@ fn a_whole_number_a_float_would_change_is_refused_before_it_is_queued() {
 
 #[test]
 fn a_float_a_binding_hands_over_is_held_in_the_digits_the_server_serves() {
-    // The Node binding passes these large JavaScript numbers as floats,
-    // as does the Swift binding's `Number(f64)` case.
-    // Swift's separate `Integer(i64)` case reaches the integer guard.
     let core = copy(&Scripted::start());
     let float = |number: f64| serde_json::Number::from_f64(number).unwrap();
     for (number, served) in [
@@ -767,9 +751,6 @@ fn a_float_a_binding_hands_over_is_held_in_the_digits_the_server_serves() {
             })
             .unwrap();
         assert_eq!(row, format!(r#"{{"n":{served},"list":[{served}]}}"#));
-        // The witness that the text differs and the number does not: the write
-        // carries the float as it was given, which the server reads as the
-        // same number.
         let payload = payload_of(&core, &queued);
         assert_eq!(payload["properties"]["n"].as_f64(), Some(number));
     }

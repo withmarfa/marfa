@@ -1,5 +1,3 @@
-//! What a device does with the release a server's root names.
-
 use marfa_rules::release::OLDEST_SERVER;
 
 use crate::contract::CONTRACT_VERSION;
@@ -28,7 +26,6 @@ fn too_old(served: &str) -> CoreError {
     }
 }
 
-/// What a copy holds that a refusal must leave as it was.
 fn held(core: &crate::Core) -> (Option<String>, Vec<crate::QueuedWrite>) {
     let cursor = store::meta_get(&core.conn().unwrap(), store::META_EVENT_CURSOR).unwrap();
     (cursor, core.queue().unwrap())

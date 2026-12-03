@@ -1,6 +1,3 @@
-//! The tier a keyed create naming none is sent with, decided by a lookup of
-//! its natural key before its first send.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -19,9 +16,6 @@ fn open(server: &Scripted, dir: &Path) -> Core {
     .unwrap()
 }
 
-/// A copy of the library holding `core.note`, which holds no row under any
-/// natural key, and whose server answers every create unavailable, so a
-/// create stays sent and unanswered under the body it went with.
 pub(crate) fn library_copy(server: &Scripted, dir: &Path) -> Core {
     let core = open(server, dir);
     {
@@ -55,8 +49,6 @@ pub(crate) fn keyed(source_id: &str, tier: Option<Tier>) -> Draft {
     }
 }
 
-/// What `POST /items/lookup` answers where the server holds `held`, each a
-/// row at the feed under the source `reader`.
 pub(crate) fn found(held: &[&str]) -> scripted::Answer {
     let data: Vec<Value> = held
         .iter()
@@ -100,14 +92,9 @@ fn a_keyed_create_whose_key_names_a_server_row_goes_with_no_tier_decided_once() 
         let core = library_copy(&server, dir.path());
         core.create_item(&keyed("article-1", None)).unwrap()
     };
-    // The choice outlives the process that queued the create.
     let core = open(&server, dir.path());
     assert_eq!(shown_tier(&core, &queued), Some(Tier::Library));
-    server.on(
-        "/items/lookup",
-        // Asked again, the server would say it holds no such row.
-        vec![found(&["article-1"]), found(&[])],
-    );
+    server.on("/items/lookup", vec![found(&["article-1"]), found(&[])]);
 
     let report = core.drain().unwrap();
     assert_eq!(report.undelivered, 1, "{report:?}");
@@ -129,8 +116,6 @@ fn a_keyed_create_whose_key_names_a_server_row_goes_with_no_tier_decided_once() 
         "the copy showed the row elsewhere before any answer"
     );
 
-    // Sent again under its key, the body is the one first sent, whatever a
-    // lookup would answer now.
     core.drain().unwrap();
     assert_eq!(server.seen("/items/lookup").len(), 1);
     let sent = bodies(&server, "/items");
@@ -148,7 +133,6 @@ fn a_keyed_create_whose_key_names_no_server_row_goes_at_the_slices_tier() {
     server.on("/items/lookup", vec![found(&[])]);
 
     core.drain().unwrap();
-    // One lookup asks for every waiting create of the type and source.
     assert_eq!(
         bodies(&server, "/items/lookup"),
         [json!({
@@ -199,7 +183,6 @@ fn a_lookup_the_server_cannot_answer_now_holds_the_create() {
             bodies(&server, "/items").is_empty(),
             "a create went before its key was looked up"
         );
-        // The witness: the next pass, answered, sends it.
         server.on("/items/lookup", vec![found(&["article-1"])]);
         core.drain().unwrap();
         let sent = bodies(&server, "/items");
@@ -277,8 +260,6 @@ fn a_lookup_refused_for_several_keys_asks_again_in_halves_down_to_one() {
     for key in ["article-a", "article-bad", "article-c"] {
         core.create_item(&keyed(key, None)).unwrap();
     }
-    // Each create is counted and left unanswered, so the drain goes on to
-    // the next.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],
@@ -387,14 +368,12 @@ fn a_keyed_create_naming_no_source_is_looked_up_under_its_credentials_own() {
         "the device named a source the caller did not"
     );
 
-    // Learned once for the credential: the next create asks the lookup alone.
     core.create_item(&unsourced("article-2")).unwrap();
     server.on("/items/lookup", vec![found(&[])]);
     core.drain().unwrap();
     assert_eq!(server.seen("/keys/current").len(), 1);
     assert_eq!(bodies(&server, "/items/lookup")[1]["source"], "reader");
 
-    // A row the copy holds under the learned source is the row the key names.
     {
         let conn = core.conn().unwrap();
         let mut held = store::testing::note("held", "server", "body", "2026-01-01T00:00:00Z");
@@ -428,7 +407,6 @@ fn a_keyed_create_whose_source_cannot_be_learned_goes_with_no_tier() {
         ..keyed("article-1", None)
     })
     .unwrap();
-    // A signed-in app's token, which that door refuses.
     server.on("/keys/current", vec![scripted::refusal(403, "forbidden")]);
     core.drain().unwrap();
     assert!(server.seen("/items/lookup").is_empty());
@@ -469,7 +447,6 @@ fn only_a_keyed_create_whose_tier_the_slice_chose_is_looked_up() {
         .unwrap();
     }
     server.on("/items/lookup", vec![found(&[])]);
-    // A tier named, a key naming a held row, and no key at all.
     core.create_item(&keyed("named-1", Some(Tier::Feed)))
         .unwrap();
     core.create_item(&keyed("held-1", None)).unwrap();
@@ -484,14 +461,11 @@ fn only_a_keyed_create_whose_tier_the_slice_chose_is_looked_up() {
             None
         );
     }
-    // The witness: a key the copy holds no row under is chosen a tier.
     let chosen = core.create_item(&keyed("article-1", None)).unwrap();
     assert_eq!(
         store::chosen_tier(&core.conn().unwrap(), &chosen.id).unwrap(),
         Some(Tier::Library)
     );
-    // A create behind one still waiting under its key is asked about too, at
-    // the tier that create goes with.
     for (source_id, tier) in [("article-1", Tier::Library), ("named-1", Tier::Feed)] {
         let again = core.create_item(&keyed(source_id, None)).unwrap();
         assert_eq!(
@@ -543,7 +517,6 @@ fn a_lookup_refusing_the_credential_parks_the_queue_and_sends_nothing() {
     let row = core.queue().unwrap().pop().unwrap();
     assert_eq!(row.verdict, Some(crate::Verdict::Blocked));
     assert_eq!(row.reason.as_deref(), Some("credential_refused"));
-    // Released, it is decided again, since it never went.
     assert!(store::unsent(&core.conn().unwrap(), &queued.id).unwrap());
 }
 
@@ -637,7 +610,6 @@ fn a_source_learned_for_another_credential_is_not_taken_for_the_one_in_use() {
         )
         .unwrap();
     }
-    // The same copy with another key, whose own source is not yet known.
     let core = Core::open(
         dir.path().join("core.sqlite"),
         Some(Server {
@@ -652,7 +624,6 @@ fn a_source_learned_for_another_credential_is_not_taken_for_the_one_in_use() {
         Some(Tier::Library),
         "a create under a new credential was matched to a row under the old credential's source, so the drain will not decide its tier"
     );
-    // The witness: under the credential it was learned for, the row is matched.
     drop(core);
     let core = open(&server, dir.path());
     let matched = core.create_item(&unsourced("held-1")).unwrap();

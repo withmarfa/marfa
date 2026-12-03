@@ -10,9 +10,6 @@ fn authorizations(server: &Scripted, path: &str) -> Vec<String> {
         .collect()
 }
 
-/// A file added under one key whose upload the server took and whose item it
-/// held back with a rate limit, so the item still waits when the copy next
-/// drains.
 fn taken_upload_then_held_item(server: &Scripted, dir: &std::path::Path) -> (String, String) {
     let core = copy_in_keyed(server, dir, "first");
     holding_a_catalog(&core);
@@ -27,8 +24,6 @@ fn taken_upload_then_held_item(server: &Scripted, dir: &std::path::Path) -> (Str
     server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
     let report = core.drain().unwrap();
     assert_eq!(report.undelivered, 1, "the item was not held back");
-    // The witness for what follows: the same key draining again does not
-    // send the bytes again.
     let again = core.drain().unwrap();
     assert_eq!(again.undelivered, 1);
     assert_eq!(authorizations(server, "/blobs"), ["Bearer first"]);
@@ -97,8 +92,6 @@ fn keeps_the_bytes_a_waiting_file_names_after_their_upload_is_taken() {
         "a trim let go of bytes a waiting file still names"
     );
 
-    // The witness: once the file is taken, nothing waits on the bytes and
-    // the same trim lets them go.
     let file_id = added.item.item_id.clone().unwrap();
     let r#type = core.get(&file_id).unwrap().unwrap().r#type;
     let (receipt, read) = created(&file_id, &r#type);
@@ -131,7 +124,6 @@ fn a_renewed_token_does_not_send_a_taken_upload_again() {
     );
     server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
     assert_eq!(core.drain().unwrap().undelivered, 1);
-    // The token is renewed while the file is held back again.
     server.on(
         "/items",
         vec![
@@ -147,7 +139,6 @@ fn a_renewed_token_does_not_send_a_taken_upload_again() {
     server.on("/items", vec![scripted::json(201, &receipt)]);
     server.on(&format!("/items/{file_id}"), vec![read]);
     assert_eq!(core.drain().unwrap().undelivered, 0);
-    // The witness: the renewal happened, and the file went out under it.
     assert_eq!(
         authorizations(&server, "/items").last().map(String::as_str),
         Some("Bearer fresh")
@@ -216,14 +207,10 @@ fn sends_a_taken_upload_again_only_once_the_write_waiting_on_it_is_released() {
         authorizations(&server, "/items").last().map(String::as_str),
         Some("Bearer second")
     );
-    // Answered, the file holds the bytes no longer.
     core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
     assert!(!core.blob_held(&hash).unwrap());
 }
 
-/// A file added and its content updated under the key `first`, with both
-/// uploads taken and the create counted once and left waiting, so the
-/// update waits on the create and on the second upload.
 struct UpdatedFile {
     core: std::sync::Arc<crate::Core>,
     create: String,
@@ -264,7 +251,6 @@ fn file_updated_while_its_create_waits(server: &Scripted, dir: &std::path::Path)
         .find_map(|queued| queued.blob.filter(|hash| *hash != first))
         .unwrap();
     server.on("/blobs", vec![taken(&first, 20), taken(&second, 28)]);
-    // Counted, not environmental, so the pass goes on to the second upload.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],
@@ -309,8 +295,6 @@ fn keeps_the_bytes_of_a_file_update_refused_with_a_dead_create_until_it_is_relea
         first,
         second,
     } = file_updated_while_its_create_waits(&server, dir.path());
-    // The create reaches the refusal ceiling, and the next pass refuses the
-    // update waiting on it before sending it, as `readiness` does.
     crate::store::record_verdict(
         &core.conn().unwrap(),
         &create,
@@ -339,8 +323,6 @@ fn keeps_the_bytes_of_a_file_update_refused_with_a_dead_create_until_it_is_relea
         "a trim let go of bytes a refused update that can be released still names"
     );
 
-    // Released under a new key, the create releases the update with it, and
-    // both uploads go again under that key ahead of them.
     drop(core);
     let core = copy_in_keyed(&server, dir.path(), "second");
     assert!(core.release(&create).unwrap());
@@ -385,7 +367,6 @@ fn lets_go_the_bytes_of_a_file_update_refused_behind_a_withdrawn_create() {
         crate::store::withdraw(&conn, &row, &held).unwrap();
     }
     assert_eq!(queued(&core, &update).verdict, Some(Verdict::Refused));
-    // No release can send the update again, so nothing waits on the bytes.
     assert!(!core.release(&update).unwrap());
 
     core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
@@ -424,8 +405,6 @@ fn writes_down_a_renewal_left_in_memory_when_a_drain_ends() {
     let first = crate::store::credential_digest("Bearer first");
     assert_eq!(sent_as().as_deref(), Some(first.as_str()));
 
-    // A renewal whose callback found the connection held waits in memory,
-    // and this drain has nothing to send.
     let fresh = crate::store::credential_digest("Bearer fresh");
     core.renewals.lock().unwrap().push((first, fresh.clone()));
     core.drain().unwrap();
@@ -456,7 +435,6 @@ fn withdrawing_bytes_sent_again_under_a_new_key_refuses_the_file_sent_before() {
     let (upload, file) = (queue[0].clone(), queue[1].clone());
     assert_eq!(upload.verdict, None, "the bytes were not made to go again");
     assert!(!crate::store::unsent(&core.conn().unwrap(), &file.id).unwrap());
-    // What a withdrawal reads to learn whether the create made anything.
     server.on("/items", vec![crate::upload_again_tests::empty_bin()]);
     server.on(
         &format!("/items/{file_id}"),
@@ -526,7 +504,6 @@ fn bytes_sent_again_after_a_renewal_reach_no_other_instance() {
         );
         let drained = core.drain();
         if !replaced {
-            // The witness: the bytes go out again under the new credential.
             assert_eq!(drained.unwrap().undelivered, 1);
             assert_eq!(
                 authorizations(&server, "/blobs"),

@@ -211,9 +211,6 @@ fn with_no_server_held_bytes_are_answered_and_the_rest_are_absent() {
     ));
 }
 
-/// Two readers on one shared handle under a budget of zero: the second
-/// reader's trim must not take the bytes the first has fetched and not
-/// yet answered.
 #[cfg(debug_assertions)]
 #[test]
 fn a_trim_on_another_thread_keeps_the_bytes_a_caller_is_reading() {
@@ -260,7 +257,6 @@ fn a_trim_on_another_thread_keeps_the_bytes_a_caller_is_reading() {
             "another thread's trim took the bytes a caller was about to read"
         );
     });
-    // The witness: once both are answered, the next trim takes them.
     assert_eq!(core.trim_files().unwrap(), 24 + 25);
     assert!(!core.blob_held(&first).unwrap());
     assert!(!core.blob_held(&second).unwrap());
@@ -307,14 +303,10 @@ fn a_trim_through_the_writer_keeps_the_bytes_a_reading_handle_is_reading() {
             "the writer's trim took the bytes a reading handle was about to read"
         );
     });
-    // The witness: once the reading handle is answered, a trim takes them.
     assert_eq!(core.trim_files().unwrap(), bytes.len() as u64);
     assert!(!core.blob_held(&hash).unwrap());
 }
 
-/// Bytes an upload names are the only copy until the server has them,
-/// whether the upload is queued after they were fetched or while a fetch
-/// of them is arriving.
 #[cfg(debug_assertions)]
 #[cfg(target_os = "macos")]
 #[test]
@@ -413,8 +405,6 @@ fn two_budgets_set_at_once_each_trim_to_the_one_they_stored() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let keep_all = scope.spawn(|| core.set_file_budget(FileBudget::KeepAll));
-        // Long enough for a second call that is not held back to store
-        // its budget over the first one's.
         std::thread::sleep(std::time::Duration::from_millis(200));
         crate::fault::release(point);
         assert_eq!(
@@ -428,10 +418,6 @@ fn two_budgets_set_at_once_each_trim_to_the_one_they_stored() {
     assert_eq!(core.file_budget().unwrap(), FileBudget::KeepAll);
 }
 
-/// The queue is written here without the cache's settling lock, which
-/// every public call that queues an upload takes, so the trim's own read
-/// is all that keeps the write from landing between what it read and
-/// what it takes.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upload_queued_while_a_trim_reads_what_to_keep_waits_for_the_trim() {
@@ -465,7 +451,6 @@ fn an_upload_queued_while_a_trim_reads_what_to_keep_waits_for_the_trim() {
             queue_upload(&core.conn().unwrap(), &hash, "text/plain").unwrap();
             std::time::Instant::now()
         });
-        // Long enough for a write that is not held back to land.
         std::thread::sleep(std::time::Duration::from_millis(200));
         crate::fault::release(&point);
         let (taken, trimmed) = trim.join().unwrap();

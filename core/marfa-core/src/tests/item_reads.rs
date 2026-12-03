@@ -15,7 +15,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
             )
             .unwrap();
         }
-        // A conflicted copy of "row", whose properties are among the damaged.
         let copy = store::testing::note("copy", "copy", "kept", "2026-01-01T00:00:00Z");
         store::put_server_item(
             &conn,
@@ -38,7 +37,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
             )
             .unwrap();
         };
-        // Text that is not JSON, and JSON that is not an object.
         unreadable("items", "torn", r#"{"title":"#);
         unreadable("items", "bare", "[1]");
         unreadable("edges", "link", "{");
@@ -46,7 +44,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
     let filters = ListFilters::default();
     let search = SearchFilters::default();
 
-    // The witness: each refusing read fails whole on the same store.
     assert!(matches!(
         core.list_shown(&filters, Sort::default()),
         Err(CoreError::Store(message)) if message.contains("torn") || message.contains("bare")
@@ -83,8 +80,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
             .contains("not a JSON object")
     );
 
-    // A damaged row matches no property condition, so a filtered list and
-    // a filtered search leave it out and still answer.
     let titled = |title: &str| format!(r#"properties.title eq "{title}""#);
     let only_calm = core
         .list_kept(
@@ -154,7 +149,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
     assert_eq!(core.edges_to_kept("row").unwrap().len(), 2);
     assert_eq!(core.edges_of_type_kept("references").unwrap().len(), 1);
 
-    // Contained to the row: a write to a readable row still queues.
     core.update_item(
         "calm",
         &Edit {
@@ -180,8 +174,6 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
 #[test]
 fn every_edge_of_one_type_is_read_at_once() {
     let core = Core::open_in_memory(None).unwrap();
-    // A copy that has never reached a server answers from what it holds,
-    // which is nothing yet.
     assert_eq!(core.edges_of_type("in-thread"), Ok(Vec::new()));
     {
         let conn = core.conn().unwrap();
@@ -292,8 +284,6 @@ fn a_thumbnail_is_read_from_the_held_row_and_never_searched() {
         )
         .unwrap();
     }
-    // A PNG's signature, then base64 that spells a word a search could
-    // find: `/` splits it into a token of its own.
     let data = "iVBORw0KGgoA/unicornsXYZ";
     let thumbnail = format!("data:image/png;base64,{data}");
     let create = |r#type: &str, properties: Value| {

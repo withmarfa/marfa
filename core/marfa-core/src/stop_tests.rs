@@ -20,7 +20,6 @@ pub(crate) fn copy_keyed(server: &Scripted, key: &str) -> Arc<Core> {
     scripted_copy(server, core)
 }
 
-/// On disk, where a blob's bytes can be held.
 fn copy_in(server: &Scripted, dir: &std::path::Path) -> Arc<Core> {
     copy_in_keyed(server, dir, "k")
 }
@@ -234,8 +233,6 @@ fn a_stopped_catch_up_reports_canceled_after_a_failed_read() {
     }
 }
 
-/// The receipt a create of `id` as `type` is answered with, and the
-/// certified read of the row after it.
 pub(crate) fn created(id: &str, r#type: &str) -> (String, Answer) {
     let item = serde_json::from_str::<serde_json::Value>(&scripted::item_payload(
         "item.created",
@@ -269,11 +266,6 @@ fn sent(core: &Core, id: &str) -> bool {
         .unwrap()
 }
 
-/// Stops a drain while the first request to `path` waits, lets that
-/// request's answer arrive after the drain has ended, then drains again.
-/// The write left in flight must stay sent and unanswered, its late answer
-/// dropped, and the next drain must send it again under the same key and
-/// take the server's replay.
 fn left_in_flight_then_replayed(
     server: &Scripted,
     core: Arc<Core>,
@@ -329,8 +321,6 @@ fn left_in_flight_then_replayed(
     );
     let asked = server.seen(path);
     assert_eq!(asked.len(), 2, "{path}");
-    // An upload carries no key: the server takes the same bytes as the same
-    // blob, and answers it as one it holds.
     if path != "/blobs" {
         assert!(verdict.replayed, "{path}: the replay was not taken as one");
         assert!(asked[0].idempotency_key.is_some(), "{path}");
@@ -344,8 +334,6 @@ fn left_in_flight_then_replayed(
 
 #[test]
 fn a_stopped_drain_leaves_its_write_in_flight_for_the_next_drain_to_send_again() {
-    // A create, and one a natural key names, which is looked up only before
-    // its first send.
     for keyed in [false, true] {
         let server = Scripted::start();
         let core = copy(&server);
@@ -382,8 +370,6 @@ fn a_stopped_drain_leaves_its_write_in_flight_for_the_next_drain_to_send_again()
         );
     }
 
-    // An upload, which carries no key: the server takes the same bytes as
-    // the same blob.
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
     let core = copy_in(&server, dir.path());
@@ -568,8 +554,6 @@ pub(crate) fn holding_a_catalog(core: &Core) {
     store::replace_catalog(&conn, &marfa_rules::builtin::catalog().unwrap()).unwrap();
 }
 
-/// Takes every connection and answers none, as a server still being reached
-/// does: a request to it waits until its own time runs out.
 fn silent_server() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -668,9 +652,6 @@ fn a_stop_ends_a_call_whose_first_request_waits_on_a_silent_server() {
 fn a_stopped_read_finishes_a_renewal_under_way_and_sends_nothing_after() {
     use std::sync::atomic::AtomicUsize;
     let server = Scripted::start();
-    // The catalog is read in two requests. The first is refused once and
-    // renews while the stop is raised; it would then be sent again, and the
-    // second would follow.
     server.on(
         "/types",
         vec![
@@ -775,13 +756,10 @@ fn a_read_started_for_work_at_utility_runs_at_utility_and_one_for_other_work_doe
                 .unwrap()
         })
     };
-    // The witness: asked for from work at the default class, the read is not
-    // lowered.
     assert_ne!(read(false), UTILITY);
     assert_eq!(read(true), UTILITY);
 }
 
-/// Raises the stop while the first request to `path` waits; returns how the drain ended and how long it took.
 fn stopped_while_waiting_on(
     server: &Scripted,
     core: &Arc<Core>,
@@ -806,7 +784,6 @@ fn stopped_while_waiting_on(
 
 #[test]
 fn a_stop_ends_a_drain_waiting_on_a_lookup_or_the_credentials_own_source() {
-    // A create naming a source asks a lookup; one naming none asks the credential's own source.
     for (source, path) in [(Some("notes"), "/items/lookup"), (None, "/keys/current")] {
         let server = Scripted::start();
         let core = copy(&server);
@@ -849,7 +826,6 @@ fn a_stop_ends_a_drain_waiting_on_a_lookup_or_the_credentials_own_source() {
             "{path}: sent after the stop"
         );
 
-        // The witness: the same drain, no longer held, sends the create.
         late.store(true, Ordering::Relaxed);
         let report = core.drain().unwrap();
         assert_eq!(report.answered, 1, "{path}: {report:?}");
@@ -899,7 +875,6 @@ fn a_stop_ends_a_drain_waiting_on_a_read_back_and_leaves_the_read_owed() {
         "the read the stop cut short was not kept owed"
     );
 
-    // The witness: the next drain makes the read and sends nothing again.
     late.store(true, Ordering::Relaxed);
     core.drain().unwrap();
     assert!(

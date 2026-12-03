@@ -1,6 +1,3 @@
-//! A store reached by a plain path: one identity through every name, and the
-//! file system it lives on admitted before a lock is claimed.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,8 +21,6 @@ fn on(server: &Scripted, path: &Path) -> Arc<Core> {
     core
 }
 
-/// `real.sqlite` with the names that reach it: one link, and a link to that
-/// link.
 #[cfg(unix)]
 fn names(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let real = dir.join("real.sqlite");
@@ -37,7 +32,6 @@ fn names(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     (real, alias, chained)
 }
 
-/// Queues an upload through `queue`, and drains it through `drain`.
 #[cfg(unix)]
 fn queued_through_drained_through(queue: &Path, drain: &Path) {
     let server = Scripted::start();
@@ -131,7 +125,6 @@ fn a_reader_through_one_name_keeps_bytes_from_a_trim_through_another() {
         .unwrap()
         .trim(&HashSet::new(), &HashSet::new(), |_| Some(10));
     assert!(read_file.exists(), "bytes a reader holds were trimmed");
-    // The witness: the same trim takes bytes nobody reads.
     assert!(!spare_file.exists(), "the trim took nothing");
 }
 
@@ -150,9 +143,7 @@ fn a_plain_path_on_a_file_system_that_does_not_lock_is_refused_before_a_lock_is_
         );
         let present: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert!(present.is_empty(), "a refused open left {present:?}");
-        // An in-memory store holds no file to lock.
         assert_eq!(Core::open_in_memory(None).unwrap().handle(), Handle::Writer);
     }
-    // The witness: the same path opens as the writer where files lock.
     assert_eq!(Core::open(&path, None).unwrap().handle(), Handle::Writer);
 }

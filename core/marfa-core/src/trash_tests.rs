@@ -1,5 +1,3 @@
-//! Previewing and trashing several items at once.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -24,7 +22,6 @@ fn open(server: Option<&Scripted>, dir: &Path) -> Core {
     .unwrap()
 }
 
-/// A hydrated copy holding `rows`, each active at version 1.
 fn copy(server: Option<&Scripted>, dir: &Path, rows: &[&str]) -> Core {
     let core = open(server, dir);
     {
@@ -67,8 +64,6 @@ fn waiting_write(core: &Core, id: &str, item: &str) {
         .unwrap();
 }
 
-/// The writes a trash was refused over, each with the item it waits for, read
-/// from the details of the `writes_waiting` refusal.
 fn waiting_in(refusal: Result<TrashReport, CoreError>) -> Vec<(String, String)> {
     match refusal {
         Err(CoreError::Validation {
@@ -145,8 +140,6 @@ fn trashed_event(id: &str, version: i64) -> String {
     event.to_string()
 }
 
-/// The server's log after the cursor the copy holds: `item.trashed` for each
-/// of `rows` at its version, as a catch-up reads it.
 fn log_holds(server: &Scripted, rows: &[(&str, i64)]) {
     server.on("/types", vec![certified(scripted::types(&[(NOTE, None)]))]);
     server.on("/edge-types", vec![certified(scripted::edge_types(&[]))]);
@@ -287,7 +280,6 @@ fn a_preview_at_another_instance_expires_the_copy_and_asks_nothing() {
 fn an_accepted_trash_settles_the_copy_from_the_servers_events() {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
-    // `c` is named and the copy does not hold it; `d` is taken and held.
     let core = copy(Some(&server), dir.path(), &["a", "b", "d", "keep"]);
     let preview = previewed(&core, &server, &["a", "b", "c"], &[("d", "")]);
     server.on("/items/trash", vec![scripted::json(200, r#"{"ok":true}"#)]);
@@ -331,7 +323,6 @@ fn a_trash_is_refused_while_a_write_waits_for_a_named_or_a_taken_item() {
         let core = copy(Some(&server), dir.path(), &["a", "d", "other"]);
         let preview = previewed(&core, &server, &["a"], &[("d", "")]);
         waiting_write(&core, "w1", "other");
-        // The witness: a write for an unrelated item does not stop it.
         server.on("/items/trash", vec![scripted::json(200, r#"{"ok":true}"#)]);
         log_holds(&server, &[("a", 2), ("d", 2)]);
         waiting_write(&core, "w2", waiting_for);
@@ -412,7 +403,6 @@ fn a_trash_offline_fails_with_the_network_error_and_the_events_settle_a_lost_ans
     assert_eq!(state_of(&core, "a"), Some((ItemState::Active, 1)));
     drop(core);
 
-    // The server did trash them: the events say so once the copy follows.
     let server = Scripted::start();
     server.on("/types", vec![certified(scripted::types(&[(NOTE, None)]))]);
     server.on("/edge-types", vec![certified(scripted::edge_types(&[]))]);
@@ -503,7 +493,6 @@ fn an_accepted_trash_whose_head_is_asked_of_another_instance_expires_the_copy() 
         let report = core.trash_items(&preview).unwrap();
         assert_eq!(server.seen("/items/trash").len(), 1, "replaced {replaced}");
         if !replaced {
-            // The witness: the head is asked of the copy's own instance.
             assert!(report.settled, "{report:?}");
             assert!(!server.seen("/events").is_empty());
             assert!(!reach::expired(&core.conn().unwrap()).unwrap());
@@ -626,7 +615,6 @@ fn a_restore_the_copy_took_before_the_answer_is_kept() {
     assert_eq!(state_of(&core, "a"), Some((ItemState::Active, 3)));
 }
 
-/// Holds the trash at its instance check, runs `during`, then lets it go.
 fn while_held(
     core: &Core,
     server: &Scripted,
@@ -749,7 +737,6 @@ fn a_trash_lets_its_items_go_after_a_refusal_a_network_failure_and_no_server() {
     core.update_item("a", &edit()).unwrap();
 }
 
-/// Holds `ids` as a trash does, outside any request.
 fn hold(core: &Core, ids: &[&str]) -> store::HeldRemoving {
     let conn = core.conn().unwrap();
     core.hold_removing(
@@ -912,7 +899,6 @@ fn a_create_naming_no_source_under_the_key_of_a_held_item_is_refused_while_its_s
     assert_eq!(queue_len(&core), 0);
 }
 
-/// Edge `edge` from `b` to `c`, and the edit that moves it to start from `a`.
 fn edge_from_b(core: &Core) -> (crate::wire::WireEdge, crate::EdgeEdit) {
     let kind = json!({
         "id": "test-edge", "cardinality": "one-to-one", "written_from": "from",

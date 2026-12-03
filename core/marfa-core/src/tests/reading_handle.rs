@@ -1,7 +1,5 @@
 use super::*;
 
-/// A new door reaching the guard only through a helper is the one case
-/// this does not see.
 #[test]
 fn a_reading_handle_is_refused_at_every_write_door() {
     let dir = tempfile::tempdir().unwrap();
@@ -9,8 +7,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
 
     let writer = Core::open(&path, None).unwrap();
     {
-        // Hydrated by hand: an unhydrated store refuses every write anyway,
-        // and a case that leaned on that would pass with no lock at all.
         let conn = writer.conn().unwrap();
         store::meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
         store::meta_set(&conn, reach::FENCE, crate::scripted::FENCE).unwrap();
@@ -195,7 +191,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
             "withdraw_alone",
             reader.withdraw_alone("blocked").unwrap_err(),
         ),
-        // Refused at the handle before the missing server, so not `NoServer`.
         ("drain", reader.drain().unwrap_err()),
         ("forget_answered", reader.forget_answered().unwrap_err()),
         (
@@ -397,8 +392,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
          it is a door nothing here covers"
     );
 
-    // Functions that call `refuse_unless_writer` and are not doors a test can
-    // hand a reading handle to.
     let helpers: &[&str] = &[
         "send_to_view_door",
         "send_to_folder_door",
@@ -406,12 +399,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "keep_relocated_origin",
         "with_upload",
         "with_upload_reader",
-        // Makes a core rather than taking one, so no reading handle can
-        // reach it; `replace_tests` claims the role first and is refused.
         "replace_refused",
-        // Take no core either; `remove_tests` and `damage_tests` hold the
-        // role from another core and are refused.
-        // `read_unsent` and `remove_agreed` claim through it.
         "claim_unsent",
         "check_store",
         "set_aside_damaged",
@@ -424,15 +412,10 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "write_create",
         "write_update",
         "drain_checked",
-        // A folder's core is made only by `opened`, which refuses a
-        // reading lock, so no reading handle reaches a core that calls this.
         "clear_answered",
-        // Makes a folder's core from a lock rather than taking one.
         "opened",
     ];
 
-    // Every file of the crate, so a door in any folder is read, except the
-    // files that hold only tests.
     fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
@@ -463,8 +446,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         let mut in_tests = false;
         let mut after_cfg_test = false;
         for line in source.lines() {
-            // A test module, top level and closed at column 0, is
-            // passed over; anything after it is read again.
             if line.starts_with("mod tests {")
                 || (after_cfg_test && line.starts_with("mod ") && line.ends_with(" {"))
             {
@@ -779,7 +760,6 @@ fn a_reader_alone_reads_what_a_writer_left_in_its_log() {
     let path = dir.path().join("core.sqlite");
     let writer = Core::open(&path, None).unwrap();
     save_rows(&writer);
-    // A crashed writer can leave committed pages in the log without a shared index.
     let left = dir.path().join("left");
     std::fs::create_dir(&left).unwrap();
     let copy = left.join("core.sqlite");
@@ -832,7 +812,6 @@ fn a_reader_that_cannot_make_the_logs_index_refuses_and_changes_nothing() {
             }
             (folder, copy)
         };
-        // Without the log, both copies need the writer's final checkpoint.
         let copies = if with_log {
             let copies = (copy_into("writable"), copy_into("left"));
             drop(writer);
@@ -903,7 +882,6 @@ fn a_clean_store_stays_unchanged_and_a_new_log_stays_empty_after_a_read() {
         assert_eq!(left.len(), 0, "a reader wrote into the log");
     }
 
-    // The witness: the same read through a writable open changes the file.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute("DELETE FROM meta WHERE key = ?1", [store::META_STORE_ID])
         .unwrap();

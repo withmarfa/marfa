@@ -29,7 +29,6 @@ fn file_waiting_on_taken_bytes(server: &Scripted, dir: &Path) -> Waiting {
     assert_eq!(core.drain().unwrap().undelivered, 1);
     let file_id = added.item.item_id.clone().unwrap();
     let r#type = core.get(&file_id).unwrap().unwrap().r#type;
-    // What a refused create reads to learn that it made nothing.
     server.on(
         &format!("/items/{file_id}"),
         vec![scripted::certified(scripted::refusal(
@@ -57,7 +56,6 @@ fn absent() -> scripted::Answer {
     scripted::refusal(404, "blob_not_found")
 }
 
-/// A refused create reads the bin to learn whether it made anything.
 pub(crate) fn empty_bin() -> scripted::Answer {
     scripted::certified(scripted::json(200, r#"{"data":[],"next_cursor":null}"#))
 }
@@ -122,7 +120,6 @@ fn refuses_the_file_when_the_bytes_sent_again_are_refused_too_and_keeps_them() {
             Some("blob_not_found".into())
         )
     );
-    // Final: nothing goes again.
     let sent = server.seen("/items").len();
     core.drain().unwrap();
     assert_eq!(uploads_sent(&server), 2);
@@ -218,7 +215,6 @@ fn the_file_waits_while_its_bytes_cannot_go_again_and_is_refused_with_them() {
     core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
     assert!(core.blob_held(&hash).unwrap());
 
-    // The next drain sends the bytes before the file.
     let (receipt, read) = created(&file_id, &r#type);
     server.on("/blobs", vec![taken(&hash)]);
     server.on("/items", vec![scripted::json(201, &receipt)]);
@@ -271,7 +267,6 @@ fn one_sending_of_the_bytes_serves_two_files_that_name_them() {
     }
     let hash = core.queue().unwrap()[0].blob.clone().unwrap();
     server.on("/blobs", vec![taken(&hash)]);
-    // Counted, not environmental, so the pass goes on to the second upload.
     server.on(
         "/items",
         vec![scripted::refusal(409, "idempotency_key_in_flight")],
@@ -303,7 +298,6 @@ fn one_sending_of_the_bytes_serves_two_files_that_name_them() {
     );
 }
 
-/// What `set_aside` records for an upload that fails alone.
 pub(crate) fn set_aside(core: &crate::Core, id: &str) {
     crate::store::record_verdict(
         &core.conn().unwrap(),
@@ -333,7 +327,6 @@ fn withdrawing_bytes_sent_again_refuses_the_file_sent_before_and_keeps_it() {
     let (upload, file) = (queue[0].clone(), queue[1].clone());
     assert_eq!(upload.verdict, None, "the bytes were not made to go again");
     assert!(!crate::store::unsent(&core.conn().unwrap(), &file.id).unwrap());
-    // What a withdrawal reads to learn whether the create made anything.
     server.on("/items", vec![empty_bin()]);
     server.on(
         &format!("/items/{file_id}"),
@@ -469,7 +462,6 @@ fn sets_aside_an_upload_whose_bytes_fail_to_open_alike_in_successive_drains() {
     );
     assert!(set_aside.withdrawable());
     assert!(uploads_sent(&server) == 0);
-    // The cause is fixed and the write released: the bytes go.
     std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o644)).unwrap();
     server.on("/blobs", vec![taken(&hash)]);
     server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
@@ -490,7 +482,6 @@ fn a_purge_refusal_names_the_upload_a_deleted_file_waits_on_and_its_exits() {
     };
     core.delete_item(&file_id).unwrap();
     let upload = upload_of(&core);
-    // Before it is set aside the upload is a write a drain can still move.
     let before = refusal(&core);
     assert!(before.contains("drain"), "{before}");
     for _ in 0..2 {

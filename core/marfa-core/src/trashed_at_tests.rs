@@ -1,7 +1,3 @@
-//! When a held row went to the bin: stamped by a delete made here, cleared by
-//! a restore, overwritten by the server's own time, and the order of a list
-//! of the bin alone.
-
 use std::sync::Arc;
 
 use serde_json::json;
@@ -40,7 +36,6 @@ fn held(core: &Core, id: &str) -> Item {
         .unwrap()
 }
 
-/// Waits out the clock's resolution, so two stamps taken either side differ.
 fn tick() {
     std::thread::sleep(std::time::Duration::from_millis(5));
 }
@@ -97,8 +92,6 @@ fn the_server_time_replaces_the_one_stamped_here() {
     core.delete_item("b").unwrap();
     assert!(held(&core, "a").trashed_at.is_some());
 
-    // The server's row arrives in the bin with its own time while the delete
-    // made here still waits: it keeps the server's time.
     let mut binned = note("a", "trashed");
     binned.version = 2;
     binned.updated_at = "2030-03-03T03:03:03.000Z".into();
@@ -109,8 +102,6 @@ fn the_server_time_replaces_the_one_stamped_here() {
         Some("2030-03-03T03:03:03.000Z")
     );
 
-    // The server's row arrives live while the delete still waits: the delete
-    // laid over it is stamped when it was queued.
     let queued_at = store::waiting_writes_for_item(&core.conn().unwrap(), "b")
         .unwrap()
         .pop()
@@ -139,8 +130,6 @@ fn a_list_of_the_bin_alone_is_newest_binned_first() {
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
-    // Created a to f, oldest first; binned in another order, with two ties
-    // and two rows that kept no time and stand at their updated_at.
     for (id, created, updated, trashed) in [
         (
             "a",

@@ -1,6 +1,3 @@
-//! A copy whose rows left gives the disk its freed pages back, only when most
-//! of the file is free, and loses nothing by it.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -16,8 +13,6 @@ fn go() -> AtomicBool {
     AtomicBool::new(false)
 }
 
-/// Large enough that a few hundred rows fill well past the 1,024 free pages
-/// the rule asks for.
 fn bulk() -> String {
     "lorem ipsum dolor sit amet ".repeat(400)
 }
@@ -44,8 +39,6 @@ pub(crate) fn put(core: &Core, id: &str, title: &str) {
     store::put_server_item(&conn, &row, Some(&[]), &catalog).unwrap();
 }
 
-/// A copy that held `held` rows and let all but `kept` go, with a pin, a
-/// queued write and a folder file bound to a kept row.
 fn shrunk(dir: &Path, held: usize, kept: usize) -> Core {
     let core = open(dir);
     fill_and_let_go(&core, held, kept);
@@ -73,7 +66,6 @@ fn shrunk(dir: &Path, held: usize, kept: usize) -> Core {
     core
 }
 
-/// `held` rows put in the copy, all but the first `kept` let go.
 pub(crate) fn fill_and_let_go(core: &Core, held: usize, kept: usize) {
     for n in 0..held {
         put(core, &format!("n{n:04}"), &format!("note {n} needle{n}"));
@@ -102,9 +94,6 @@ fn wal_size(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Every row of every table the store keeps, by table, without the rowids
-/// (checked on their own) and without the search index's shadow tables (read
-/// through search).
 fn rows(conn: &Connection) -> BTreeMap<String, Vec<String>> {
     let tables: Vec<String> = conn
         .prepare(
@@ -170,7 +159,6 @@ fn the_file_falls_after_a_large_eviction() {
 #[test]
 fn a_store_with_little_to_free_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    // Half the rows kept and a few free pages: no rewrite.
     let core = shrunk(dir.path(), 40, 30);
     let before = (file_size(dir.path()), rows(&core.conn().unwrap()));
     assert!(!due(&core.conn().unwrap()).unwrap());
@@ -184,7 +172,6 @@ fn a_store_with_little_to_free_is_left_alone() {
 #[test]
 fn many_free_pages_in_a_mostly_live_file_are_left_alone() {
     let dir = tempfile::tempdir().unwrap();
-    // 1,024 free pages are not at least half of a file this size.
     let core = shrunk(dir.path(), 1400, 1000);
     let (pages, free): (i64, i64) = {
         let conn = core.conn().unwrap();
@@ -299,7 +286,6 @@ fn a_store_held_by_another_writer_is_skipped_quietly_and_tried_later() {
     let dir = tempfile::tempdir().unwrap();
     let core = shrunk(dir.path(), 700, 9);
     let before = rows(&core.conn().unwrap());
-    // Another connection mid-write, as another process's would be.
     let other = Connection::open(dir.path().join("core.sqlite")).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
 
@@ -313,7 +299,6 @@ fn a_store_held_by_another_writer_is_skipped_quietly_and_tried_later() {
     assert_eq!(wait, 5000, "the connection keeps its wait");
 
     other.execute_batch("ROLLBACK").unwrap();
-    // The refusal is waited out, not tried again at once.
     assert!(matches!(core.reclaim_space(&go()), Reclaim::Skipped));
     *core.reclaim_held_until.lock().unwrap() = None;
     assert!(matches!(
@@ -359,7 +344,6 @@ fn a_reader_holding_a_view_delays_the_report_until_the_file_is_smaller() {
         .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
         .unwrap();
 
-    // The rewrite is in the log, but the file has not shrunk: not reported.
     let first = core.reclaim_space(&go());
     assert!(matches!(first, Reclaim::Skipped), "{first:?}");
     assert!(
@@ -374,8 +358,6 @@ fn a_reader_holding_a_view_delays_the_report_until_the_file_is_smaller() {
         "the reader still sees its own view"
     );
 
-    // The store no longer has free pages, yet the checkpoint is still owed:
-    // it waits out the busy backoff, then runs by itself.
     reader.execute_batch("COMMIT").unwrap();
     assert!(!due(&core.conn().unwrap()).unwrap());
     let early = core.reclaim_space(&go());
@@ -412,8 +394,6 @@ fn a_checkpoint_a_reader_prevented_is_made_by_the_next_writer_after_a_reopen() {
         .unwrap();
     assert!(matches!(core.reclaim_space(&go()), Reclaim::Skipped));
 
-    // The writer closes with the rewrite in the log; the reader's connection
-    // stays open, so nobody makes the last-connection checkpoint.
     reader.execute_batch("COMMIT").unwrap();
     drop(core);
     assert!(
@@ -436,9 +416,6 @@ fn a_checkpoint_a_reader_prevented_is_made_by_the_next_writer_after_a_reopen() {
     drop(reader);
 }
 
-/// A reader that holds a view of the store, and keeps its connection open
-/// after the view is released, so no close makes the last-connection
-/// checkpoint.
 fn read_view(dir: &Path) -> Connection {
     let reader = Connection::open(dir.join("core.sqlite")).unwrap();
     reader.execute_batch("BEGIN").unwrap();
@@ -450,7 +427,6 @@ fn read_view(dir: &Path) -> Connection {
     reader
 }
 
-/// Rounds until one answers `Nothing`, each past the backoff, at most `cap`.
 fn settle(core: &Core, cap: usize) -> Vec<String> {
     let mut answers = Vec::new();
     for _ in 0..cap {
@@ -467,8 +443,6 @@ fn settle(core: &Core, cap: usize) -> Vec<String> {
 
 #[test]
 fn a_log_a_reader_kept_from_the_file_is_truncated_once_the_reader_lets_go() {
-    // The reader starts before the store grows: the growth stays in the log
-    // and the main file stays small, so the file's length says nothing.
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path());
     let reader = read_view(dir.path());
@@ -570,14 +544,11 @@ fn a_failed_rewrite_leaves_the_store_as_it_was_and_is_not_tried_in_a_loop() {
     let dir = tempfile::tempdir().unwrap();
     let core = shrunk(dir.path(), 700, 9);
     let (before, size) = (rows(&core.conn().unwrap()), file_size(dir.path()));
-    // An error of the kind a full disk raises, from inside the rewrite: armed
-    // only once the preliminary reads are done, so it cannot fire on them.
     static REWRITING: AtomicBool = AtomicBool::new(false);
     crate::reclaim::TEST_BEFORE_REWRITE.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(|conn: &mut Connection| {
             let _ = conn.progress_handler(
                 1,
-                // Interrupts the rewrite once, then lets later statements run.
                 Some(|| !REWRITING.swap(true, std::sync::atomic::Ordering::SeqCst)),
             );
         }));

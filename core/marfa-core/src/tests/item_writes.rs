@@ -129,7 +129,6 @@ fn a_clear_beside_a_set_lays_both_and_refuses_one_name_in_both() {
     ));
     assert!(core.queue().unwrap().is_empty());
 
-    // The witness: setting one property and clearing another is queued.
     let apart = Edit {
         properties: properties(serde_json::json!({ "title": "mine" })),
         ..clear(3, &["notes"])
@@ -173,7 +172,6 @@ fn a_clear_of_a_required_field_is_refused_on_the_held_and_an_earlier_version() {
         assert_eq!(code, "invalid_properties");
         assert!(core.queue().unwrap().is_empty());
     }
-    // The witness: an optional field clears.
     core.update_item("typed", &clear(3, &["read"])).unwrap();
     assert!(
         !core
@@ -229,8 +227,6 @@ fn a_moved_clear_drops_a_name_it_never_read_a_value_for() {
     store::move_edit(&conn, &queued.id, 5, None).unwrap();
     let body: Value = serde_json::from_str(&store::payload_of(&conn, &queued.id).unwrap()).unwrap();
     assert_eq!(body["version"], 5);
-    // On version 5 the server would remove a `never-held` written since,
-    // which this edit never saw.
     assert_eq!(body["clear_properties"], serde_json::json!(["notes"]));
 }
 
@@ -252,7 +248,6 @@ fn a_create_with_state_location_and_edges_is_one_write_the_copy_already_shows() 
     };
     let queued = core.create_item(&draft).unwrap();
     let id = queued.item_id.clone().unwrap();
-    // One write carries all three, as the server takes them.
     let writes = core.queue().unwrap();
     assert_eq!(writes.len(), 1);
     let body: Value =
@@ -339,11 +334,7 @@ fn a_keyed_create_naming_no_tier_leaves_the_held_rows_tier_and_sends_none() {
             ..Default::default()
         };
         let resynced = core.create_item(&keyed("article-1")).unwrap();
-        // The witness: a key naming no held row is queued at the slice's
-        // tier, which the drain sends where a lookup finds no row.
         let fresh = core.create_item(&keyed("article-2")).unwrap();
-        // A key naming a create still waiting is queued at that create's tier,
-        // which it lands at whether or not the first is refused.
         let again = core.create_item(&keyed("article-2")).unwrap();
         let shown = |write: &QueuedWrite| {
             core.get(write.item_id.as_deref().unwrap())
@@ -373,8 +364,6 @@ fn a_keyed_create_naming_no_tier_leaves_the_held_rows_tier_and_sends_none() {
         assert_eq!(sent(&again), sent(&fresh), "{slice}");
         assert!(!store::pinned(&conn, resynced.item_id.as_deref().unwrap()).unwrap());
 
-        // Laid back over a copy hydrated again, the re-save shows the tier
-        // of the row its key names.
         let resynced_id = resynced.item_id.clone().unwrap();
         store::clear_slice(&conn).unwrap();
         let mut inbox = store::testing::note("inbox", "server", "body", "2026-01-01T00:00:00Z");
@@ -409,7 +398,6 @@ fn a_create_naming_no_tier_takes_the_slices_and_library_in_a_slice_of_both() {
         ("all", Some(Tier::Feed), Tier::Feed, false),
         ("feed", None, Tier::Feed, false),
         ("library", None, Tier::Library, false),
-        // The witness that a create the slice does not hold is told apart.
         ("library", Some(Tier::Feed), Tier::Feed, true),
     ] {
         let core = held_copy();

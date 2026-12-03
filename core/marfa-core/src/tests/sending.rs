@@ -24,8 +24,6 @@ fn a_refusal_puts_back_what_was_beneath_the_write_and_keeps_what_still_waits() {
     let held = || core.get("row").unwrap().unwrap();
     assert_eq!(held().properties["title"], "mine");
 
-    // The tag lands with an answer carrying no row, so the row beneath
-    // the writes still waiting holds it too.
     {
         let conn = core.conn().unwrap();
         store::record_verdict(
@@ -170,14 +168,10 @@ fn forgetting_named_answered_writes_keeps_every_other_answer() {
         vec![second.id.clone(), unanswered.id.clone()],
         "an answer nobody named was forgotten with the one that was, so an app never reads it"
     );
-    // The witness: an unrestricted clearing takes the answer kept above.
     assert_eq!(core.forget_answered().unwrap(), 1);
     assert_eq!(ids(&core), vec![unanswered.id.clone()]);
 }
 
-/// A held copy whose queue holds a refused edit with content, a refused
-/// tag, an accepted tag and a tag still waiting, with their ids in that
-/// order.
 fn answered_queue() -> (Core, [String; 4]) {
     let core = held_copy();
     let edited = core
@@ -244,7 +238,6 @@ fn taking_answered_writes_clears_what_forgetting_them_clears() {
     let (forgetter, forgetter_ids) = answered_queue();
     let taken = taker.take_answered().unwrap().len();
     assert_eq!(forgetter.forget_answered().unwrap(), taken);
-    // Each copy mints its own ids, so a write is named by its place.
     let left = |core: &Core, ids: &[String; 4]| {
         core.queue()
             .unwrap()
@@ -308,8 +301,6 @@ fn a_release_by_reason_releases_that_reason_and_no_other() {
             )
             .unwrap();
         }
-        // A dead row carrying the reason's own text, so a release that
-        // read the reason column without the verdict would take it too.
         conn.execute(
             "INSERT INTO queue (id, kind, idempotency_key, payload, verdict, reason, sent, queued_at)
              VALUES ('dead', 'update_item', 'dead', '{}', 'dead', 'key_spent', 1, '2026-01-01T00:00:00Z')",

@@ -74,7 +74,6 @@ fn properties(value: serde_json::Value) -> serde_json::Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
-/// `{"deep": [[...]]}` with `arrays` arrays inside the one object.
 fn nested(arrays: usize) -> serde_json::Map<String, Value> {
     let mut inner = Value::Null;
     for _ in 0..arrays {

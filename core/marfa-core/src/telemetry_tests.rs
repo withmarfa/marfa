@@ -1,7 +1,3 @@
-//! What the core records through `tracing` once the `telemetry` feature is
-//! on and a host has installed a subscriber. The subscriber here stands in
-//! for a host's exporter: it keeps every span, field and event it is given.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +21,6 @@ struct EventLog {
     level: Level,
     target: String,
     fields: BTreeMap<String, String>,
-    /// The span the event was recorded inside.
     within: Option<String>,
 }
 
@@ -125,7 +120,6 @@ impl Recorder {
     }
 }
 
-/// Everything `run` records on this thread.
 fn recorded<T>(run: impl FnOnce() -> T) -> (T, Log) {
     let recorder = Recorder::default();
     let result = tracing::subscriber::with_default(recorder.clone(), run);
@@ -150,7 +144,6 @@ impl Log {
             .collect()
     }
 
-    /// Every span left open and every span still entered.
     fn open_spans(&self) -> Vec<&str> {
         self.spans
             .iter()
@@ -159,7 +152,6 @@ impl Log {
             .collect()
     }
 
-    /// Every name and value anything was recorded under.
     fn text(&self) -> Vec<String> {
         let mut text = Vec::new();
         for span in &self.spans {
@@ -197,7 +189,6 @@ fn error_events(log: &Log) -> Vec<&EventLog> {
         .collect()
 }
 
-/// A copy with one item queued and a server that takes it.
 fn copy_with_a_write(server: &Scripted, draft: &Draft, key: &str) -> (Arc<Core>, String) {
     let core = copy_keyed(server, key);
     holding_a_catalog(&core);
@@ -222,7 +213,6 @@ fn copy_with_a_write(server: &Scripted, draft: &Draft, key: &str) -> (Arc<Core>,
     (core, id)
 }
 
-/// A server whose log has nothing past the copy's cursor.
 fn at_the_head(server: &Scripted) {
     server.on(
         "/events",
@@ -513,7 +503,6 @@ fn a_write_error_that_ends_the_drain_is_recorded_once() {
     assert_eq!(log.open_spans(), Vec::<&str>::new());
 }
 
-/// A create the server refuses, whose read-back the server cannot answer.
 fn copy_with_a_refused_write(server: &Scripted) -> Arc<Core> {
     let (core, id) = copy_with_a_write(server, &note(None), "k");
     server.on("/items", vec![scripted::refusal(400, "validation_error")]);
@@ -720,8 +709,6 @@ fn no_content_key_or_credential_reaches_a_span_or_an_event() {
             ),
         )],
     );
-    // The log carries the create the drain sends, so the copy has no write
-    // to read back once the stream reaches the head.
     let mut created: serde_json::Value =
         serde_json::from_str(&scripted::item_payload("item.created", &id, "core.note", 1)).unwrap();
     created["listed"] = true.into();
@@ -762,8 +749,6 @@ fn no_content_key_or_credential_reaches_a_span_or_an_event() {
     });
     let (found, refused_search, drained, refused_drain, caught_up) = outcomes;
 
-    // The witness: each operation ran, took the secrets in, and was
-    // recorded, so a log without them is not a log of nothing.
     assert!(drained.answered >= 1, "{drained:?}");
     assert!(caught_up.is_ok(), "{caught_up:?}");
     assert_eq!(refused_drain, CoreError::NoCursor);
@@ -847,7 +832,6 @@ fn a_watch_report_carries_exactly_its_closed_list_of_numbers_and_the_release() {
     assert!(log.events.is_empty(), "{log:?}");
     assert_eq!(log.open_spans(), Vec::<&str>::new());
 
-    // A figure the system would not give is left out, not sent as zero.
     let unread = crate::telemetry::WatchReport {
         cpu_millis: None,
         resident_bytes: None,
@@ -861,7 +845,6 @@ fn a_watch_report_carries_exactly_its_closed_list_of_numbers_and_the_release() {
     assert!(!span.fields.contains_key("peak_resident_bytes"));
     assert_eq!(span.fields["files"], "1000");
 
-    // Files no folder has been counted for are left out, not sent as zero.
     let uncounted = crate::telemetry::WatchReport {
         files: None,
         ..unread
@@ -872,8 +855,6 @@ fn a_watch_report_carries_exactly_its_closed_list_of_numbers_and_the_release() {
     assert_eq!(span.fields["folders"], "2");
 }
 
-/// Runs the record's keeping on this thread, under a recorder, while `drive`
-/// runs beside it, and ends the keeping when `drive` does.
 #[cfg(debug_assertions)]
 fn kept_while(
     record: &crate::folder::WatchRecord,
@@ -928,12 +909,10 @@ fn a_watch_reports_at_its_start_and_again_a_day_later_on_the_clock_it_waits_by()
     let quiet = Duration::from_millis(400);
 
     let recorder = kept_while(&record, |recorder| {
-        // Nothing is watched and the wait for a folder has not passed.
         std::thread::sleep(quiet);
         assert_eq!(reports(recorder), 0);
         crate::clock::advance(Duration::from_secs(6));
         until(recorder, 1);
-        // The day has not passed, so no loop of the watch reports again.
         crate::clock::advance(Duration::from_secs(23 * 3600));
         std::thread::sleep(quiet);
         assert_eq!(reports(recorder), 1);

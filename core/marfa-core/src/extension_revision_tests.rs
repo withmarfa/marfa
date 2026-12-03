@@ -1,5 +1,3 @@
-//! An extension write guarded by the namespace's revision the caller read.
-
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::restored::Lost;
 use crate::scripted::{self, Answer, Scripted, certified};
@@ -35,7 +33,6 @@ fn copy(server: &Scripted, dir: &std::path::Path) -> std::sync::Arc<Core> {
     core
 }
 
-/// The server's refusal of a guarded write, with the namespace now.
 fn conflict(document: serde_json::Value) -> Answer {
     let body = serde_json::json!({
         "error": { "code": "version_conflict", "message": "scripted" },
@@ -141,7 +138,6 @@ fn takes_a_resend_whose_refusal_shows_the_namespace_holds_what_it_leaves() {
     for (removes, holds, accepted) in [
         (false, serde_json::json!({ "pinned": true }), true),
         (true, serde_json::Value::Null, true),
-        // The witnesses: a namespace holding something else is a conflict.
         (false, serde_json::json!({ "pinned": false }), false),
         (true, serde_json::json!({ "pinned": true }), false),
     ] {

@@ -38,8 +38,6 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     store::suffixed(path, suffix)
 }
 
-/// A store holding `count` creates the server has not taken, closed so its
-/// log is emptied into the file.
 fn store_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     let dir = folder();
     let path = dir.path().join("core.sqlite");
@@ -52,8 +50,6 @@ fn store_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     (dir, path, queued)
 }
 
-/// A store built from `scripted::INSTANCE` holding `count` creates queued
-/// since, which the server has not taken.
 fn store_built_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     let dir = folder();
     let path = dir.path().join("core.sqlite");
@@ -67,14 +63,12 @@ fn store_built_with(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrit
     (dir, path, queued)
 }
 
-/// What a hydration from `instance` does to the store's meta and queue.
 fn built_from(core: &Core, instance: &str) {
     let conn = core.conn().unwrap();
     store::block_for_another_instance(&conn, instance, "http://scripted.test").unwrap();
     store::meta_set(&conn, store::META_INSTANCE_ID, instance).unwrap();
 }
 
-/// What a write is: what carries it to the server and what it says.
 fn sent(write: &QueuedWrite) -> (String, String, String, Option<i64>, Option<String>) {
     (
         write.id.clone(),
@@ -100,7 +94,6 @@ fn page_of(path: &Path, table: &str) -> (u64, u64) {
     (size as u64, root as u64)
 }
 
-/// Overwrites the page that holds `table`'s rows, as a failing disk would.
 fn damage_table(path: &Path, table: &str) {
     let (size, root) = page_of(path, table);
     overwrite(path, (root - 1) * size, size as usize);
@@ -131,12 +124,10 @@ fn set_aside(path: &Path) -> SetAside {
 #[test]
 fn a_store_damaged_outside_its_queue_is_refused_by_name_with_its_writes_counted() {
     let (_dir, path, queued) = store_with(2);
-    // The witness: the store opens and reads before it is damaged.
     Core::check_store(&path).unwrap();
     damage_table(&path, "items");
     let before = bytes(&path);
 
-    // The damage is met part way through a read, which names no path.
     let core = Core::open(&path, None).unwrap();
     let id = queued[0].item_id.clone().unwrap();
     let error = core.get(&id).unwrap_err();
@@ -221,7 +212,6 @@ fn numbers(writes: &[QueuedWrite]) -> Vec<(String, i64, Option<i64>)> {
 #[test]
 fn a_set_aside_numbers_on_above_every_number_the_damaged_store_gave() {
     let (_dir, path, queued) = store_with(2);
-    // Writes since cleared took the numbers up to 50.
     store::meta_set(
         &Connection::open(&path).unwrap(),
         store::META_QUEUE_SEQ,
@@ -295,8 +285,6 @@ fn a_store_that_opens_is_not_set_aside() {
     assert!(!beside(&path, ".damaged-1").exists());
 }
 
-/// Runs `sql` so that what it wrote stays in the store's write-ahead log, as
-/// a process that ended without closing the store leaves it.
 fn in_log(path: &Path, sql: &str) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch("PRAGMA wal_autocheckpoint = 0;")
@@ -311,8 +299,6 @@ fn in_log(path: &Path, sql: &str) {
     let _ = std::fs::remove_file(beside(path, "-shm"));
 }
 
-/// A store whose last write is only in its log, a crash's, and whose file
-/// is damaged outside the queue.
 fn damaged_with_log() -> (tempfile::TempDir, PathBuf) {
     let (dir, path, _) = store_with(1);
     damage_table(&path, "items");
@@ -411,7 +397,6 @@ fn a_write_queued_before_any_instance_goes_to_the_first_one_a_set_aside_store_is
     for id in [&queued[0].id, &later.id] {
         assert_eq!(reason_of(&core, id), None);
     }
-    // Taken by that instance, each is held when the copy moves again.
     built_from(&core, crate::scripted::INSTANCE);
     for id in [&queued[0].id, &later.id] {
         assert_eq!(reason_of(&core, id).as_deref(), Some("instance_changed"));
@@ -424,7 +409,6 @@ fn a_write_released_from_instance_changed_goes_to_the_instance_it_was_released_f
     let core = Core::open(&path, None).unwrap();
     built_from(&core, ANOTHER_INSTANCE);
     assert!(core.release(&queued[0].id).unwrap());
-    // Released for this instance, it is not held again by a set-aside.
     drop(core);
     damage_table(&path, "meta");
     set_aside(&path);
@@ -489,7 +473,6 @@ fn removing_losing_all_refuses_a_store_whose_queue_reads_and_keeps_its_writes() 
     damage_table(&path, "queue");
     assert!(matches!(Core::read_unsent(&path), Err(CoreError::Store(_))));
 
-    // The app's earlier read does not establish what removal will find.
     std::fs::write(&path, &good).unwrap();
     damage_table(&path, "items");
     let before = bytes(&path);
@@ -519,7 +502,6 @@ fn removing_losing_all_goes_for_a_damaged_store_whose_queue_reads_empty() {
     assert!(!path.exists());
 }
 
-/// The flag each operation that can refuse `store_damaged` gives for `path`.
 fn stopped_flags(path: &Path) -> Vec<(&'static str, Option<bool>)> {
     let flag = |outcome: Result<()>| match outcome {
         Err(CoreError::StoreDamaged {
@@ -550,7 +532,6 @@ fn mark_carrying(path: &Path) {
 fn every_operation_gives_the_same_set_aside_flag_for_a_damaged_store_with_a_set_aside_marked() {
     let (_dir, path, _) = store_with(1);
     damage_table(&path, "items");
-    // The witness: with no set-aside the flag is false wherever it is given.
     for (name, flag) in stopped_flags(&path) {
         assert_ne!(flag, Some(true), "{name}");
     }
@@ -598,7 +579,6 @@ fn removing_losing_all_goes_for_a_queue_with_one_readable_write_and_one_that_doe
         )
         .unwrap();
     }
-    // The witness: the queue does not list, though one write in it reads.
     assert!(matches!(Core::read_unsent(&path), Err(CoreError::Store(_))));
     assert!(matches!(
         Core::remove_store(&path, &store::confirmation(&[])),
@@ -723,7 +703,6 @@ fn a_store_another_core_writes_is_neither_checked_nor_set_aside() {
 
 #[test]
 fn a_writer_that_meets_damage_leaves_the_log_and_the_file_as_they_were() {
-    // The witness: a store that reads loses its log into the file at close.
     let (_held, healthy, _) = store_with(1);
     in_log(
         &healthy,
@@ -758,7 +737,6 @@ fn a_folders_store_whose_header_is_damaged_is_not_removed_or_replaced() {
     overwrite(&path, 0, 100);
     let before = bytes(&path);
 
-    // The witness: the same file anywhere else is removed.
     let elsewhere = dir.path().join("copy.sqlite");
     std::fs::copy(&path, &elsewhere).unwrap();
     Core::remove_store_losing_all(&elsewhere).unwrap();
@@ -797,8 +775,6 @@ fn a_listed_folders_store_reached_by_another_name_is_not_removed() {
     std::os::unix::fs::symlink(&state, &link).unwrap();
     let path = link.join(store::FOLDER_STORE);
 
-    // The witness: unlisted, the folder's state reached by another name is
-    // taken for a store of its own.
     overwrite(&path, 0, 100);
     let copy = bytes(&path);
     Core::remove_store_losing_all(&path).unwrap();
@@ -855,7 +831,6 @@ fn a_store_whose_set_aside_stopped_is_not_removed_or_replaced_until_it_finishes(
         Core::remove_store(&path, &crate::store::confirmation(&[])).err(),
         Core::remove_store_losing_all(&path).err(),
         Core::replace_refused(&path, None).err(),
-        // Not shown as no writes, which the store set aside still holds.
         Core::read_unsent(&path).err(),
     ] {
         let refused = refused.expect("refused");
@@ -902,8 +877,6 @@ fn a_file_a_set_aside_did_not_make_is_left_where_it_makes_the_new_store() {
     let damaged_bytes = bytes(&path);
     let made = beside(&path, ".carrying");
 
-    // The witness: what a set-aside made before it carried anything is its
-    // own, and is made again.
     {
         let conn = store::open(&made).unwrap();
         store::meta_set(&conn, "set_aside_making", "true").unwrap();
@@ -1039,8 +1012,6 @@ fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_ma
             [ids[1]],
         )
         .unwrap();
-        // Rows enough that the instance and the instance the write was
-        // carried for sit on different pages of `meta`.
         for at in 0..16 {
             store::meta_set(&conn, &format!("filler/{at}"), &"x".repeat(1000)).unwrap();
         }
@@ -1074,7 +1045,6 @@ fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_ma
     set_aside(&path);
     let core = Core::open(&path, None).unwrap();
     let conn = core.conn().unwrap();
-    // The witness: the instance itself still reads.
     assert_eq!(
         store::meta_get(&conn, store::META_INSTANCE_ID)
             .unwrap()
@@ -1096,8 +1066,6 @@ fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_ma
     );
 }
 
-/// A store holding an edge write a body made, from a body write that came
-/// back conflicted on the body, so the edge must not be sent.
 fn store_with_a_lost_bodys_edge() -> (tempfile::TempDir, PathBuf, String) {
     let (dir, path, queued) = store_with(1);
     let write = &queued[0];
@@ -1144,8 +1112,6 @@ fn verdict_of(path: &Path, id: &str) -> (Option<crate::Verdict>, Option<String>)
 
 #[test]
 fn a_carried_write_whose_guarding_record_does_not_read_is_held() {
-    // The witness: with its record read, the edge is carried waiting, and
-    // the record goes with it.
     let (_held, path, edge) = store_with_a_lost_bodys_edge();
     damage_table(&path, "items");
     let done = set_aside(&path);
@@ -1227,7 +1193,6 @@ fn a_log_with_no_store_of_a_set_asides_beside_it_is_left_and_named() {
         assert!(!beside(&path, ".damaged-1").exists(), "{name}{log}");
         assert!(!beside(&path, name).exists(), "{name}{log}");
 
-        // The witness: with the log moved, the set-aside goes ahead.
         std::fs::remove_file(&stray).unwrap();
         assert_eq!(set_aside(&path).carried, 1, "{name}{log}");
     }
@@ -1240,8 +1205,6 @@ fn a_new_store_left_part_made_is_removed_only_where_it_holds_nothing_or_a_set_as
     let marked = |path: &Path| {
         store::make_marked(&making(path), &[("set_aside_making", "true")]).unwrap();
     };
-    // A crash part way through the transaction that makes it leaves frames
-    // in the log that no commit made part of the store.
     let crashed = |path: &Path| logged(path, false);
     for (left, make) in [
         ("empty", &empty as &dyn Fn(&Path)),
@@ -1285,8 +1248,6 @@ fn a_new_store_left_part_made_is_removed_only_where_it_holds_nothing_or_a_set_as
     }
 }
 
-/// An empty file at `<path>.making` with a log beside it that holds a table
-/// of rows, committed or not, as a process that ended part way leaves it.
 fn logged(path: &Path, committed: bool) {
     empty_with_log(&beside(path, ".making"), committed);
 }
@@ -1372,8 +1333,6 @@ fn every_carried_write_whose_record_does_not_read_is_held_whatever_its_verdict()
         );
     }
 
-    // Released, a write keeps the key the server spent, so a drain is
-    // refused under it again.
     let core = Core::open(&path, None).unwrap();
     assert!(core.release(&queued[0].id).unwrap());
     let released = core
@@ -1399,7 +1358,6 @@ fn a_write_held_record_unread_keeps_its_reason_when_the_copy_moves_to_another_in
     built_from_another_instance(&core);
     let conn = core.conn().unwrap();
     let reason = |id: &str| store::queued_write(&conn, id).unwrap().unwrap().reason;
-    // The witness: a write that was waiting is held for the instance.
     assert_eq!(reason(&waiting.id).as_deref(), Some("instance_changed"));
     assert_eq!(reason(&edge).as_deref(), Some("record_unread"));
 }
@@ -1463,9 +1421,6 @@ fn reason_of(core: &Core, id: &str) -> Option<String> {
 
 const ANOTHER_INSTANCE: &str = "another-instance";
 
-/// A store built from `scripted::INSTANCE` whose `count` creates are carried
-/// by a set-aside that cannot read their body checks, so each is held
-/// `record_unread`.
 fn carried_record_unread(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     let (dir, path, queued) = store_built_with(count);
     damage_table(&path, "body_checks");
@@ -1482,7 +1437,6 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
     let (_dir, path, queued) = carried_record_unread(2);
     let core = Core::open(&path, None).unwrap();
     let (first, second) = (&queued[0].id, &queued[1].id);
-    // The witness: with the instance unchanged, one release sends it.
     assert!(core.release(second).unwrap());
     assert_eq!(reason_of(&core, second), None);
 
@@ -1496,8 +1450,6 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
 
 #[test]
 fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
-    // The witness: with the instance unchanged, a later set-aside's store
-    // sends the write on one release.
     for (damaged, moved, held) in [("items", false, false), ("items", true, true)] {
         let (_dir, path, queued) = carried_record_unread(1);
         if moved {
@@ -1523,8 +1475,6 @@ fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
 
 #[test]
 fn a_write_released_from_record_unread_before_hydration_is_held_by_another_instance() {
-    // Built from the second instance, then set aside where its meta does not
-    // read, the store names no instance until it is hydrated again.
     for (hydrated_from, held) in [(crate::scripted::INSTANCE, false), (ANOTHER_INSTANCE, true)] {
         let (_dir, path, queued) = carried_record_unread(1);
         damage_table(&path, "meta");
@@ -1542,7 +1492,6 @@ fn a_write_released_from_record_unread_before_hydration_is_held_by_another_insta
     }
 }
 
-/// Makes the carried writes one row batch, led by the first.
 fn one_batch(core: &Core, queued: &[QueuedWrite]) {
     let conn = core.conn().unwrap();
     conn.execute("UPDATE queue SET kind = 'write_rows'", [])
@@ -1587,8 +1536,6 @@ fn a_conditional_release_of_a_batch_member_checks_its_reason_before_releasing_th
 
 #[test]
 fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
-    // The witness: with the instance unchanged, a release by reason sends
-    // the batch.
     let (_dir, path, queued) = carried_record_unread(2);
     let core = Core::open(&path, None).unwrap();
     one_batch(&core, &queued);
@@ -1654,8 +1601,6 @@ fn a_write_held_record_unread_from_a_store_whose_instance_does_not_read_needs_on
     }
 }
 
-/// A store whose every page is in its log and whose file was emptied, as a
-/// truncation or a copy taken of the log alone leaves it.
 fn emptied_with_log(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrite>) {
     let (dir, path, queued) = store_with(count);
     in_log(&path, "VACUUM;");
@@ -1665,8 +1610,6 @@ fn emptied_with_log(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrit
 
 #[test]
 fn every_open_refuses_an_empty_file_whose_log_holds_writes_and_a_set_aside_carries_them() {
-    // The witness: a log with nothing committed beside an empty file is an
-    // empty store, which opens.
     let (_dir, path, _) = store_with(0);
     store::remove(&path).unwrap();
     empty_with_log(&path, false);
@@ -1782,7 +1725,6 @@ fn a_log_whose_tail_is_torn_or_foreign_still_gives_its_committed_writes() {
         if tail == "torn" {
             log.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 0, 11]);
         } else {
-            // A frame whose salt is not the log's, as a reused log leaves.
             let mut frame = log[32..32 + 24 + 4096].to_vec();
             frame[8] ^= 1;
             log.extend_from_slice(&frame);
@@ -1797,8 +1739,6 @@ fn a_log_whose_tail_is_torn_or_foreign_still_gives_its_committed_writes() {
     }
 }
 
-/// Takes the ACL entries off a folder when dropped, so the folder is removed
-/// even when the test fails while it holds one.
 #[cfg(target_os = "macos")]
 struct AclCleared(PathBuf);
 
@@ -1847,7 +1787,6 @@ fn a_log_that_cannot_be_copied_to_be_read_stops_the_set_aside_before_anything_mo
     );
 }
 
-/// What stands beside `path` other than its own file, log and writer lock.
 #[cfg(target_os = "macos")]
 fn present_beside(path: &Path) -> Vec<std::ffi::OsString> {
     let own = [
@@ -1865,8 +1804,6 @@ fn present_beside(path: &Path) -> Vec<std::ffi::OsString> {
 
 #[test]
 fn a_write_refused_unsent_whose_record_does_not_read_is_held_past_its_dependencys_release() {
-    // The witness: with its record read, the edge is carried refused, and
-    // releasing the dead write it depends on releases it.
     for (damaged, kept) in [("items", None), ("body_edges", Some("record_unread"))] {
         let (_dir, path, edge) = store_with_a_lost_bodys_edge();
         let body: String = {
@@ -1905,8 +1842,6 @@ fn a_write_refused_unsent_whose_record_does_not_read_is_held_past_its_dependency
     }
 }
 
-/// Puts back the page of `index` from `before`, as a copy taken while the
-/// store was written leaves an index out of step with its rows.
 fn index_from(path: &Path, before: &[u8], index: &str) {
     let conn = Connection::open(path).unwrap();
     let size: i64 = conn
@@ -1960,7 +1895,6 @@ fn a_device_store_in_a_folder_named_like_a_folders_state_is_set_aside() {
     let dir = folder_in_temp();
     let state = dir.path().join(crate::folder::STATE_DIR);
     std::fs::create_dir(&state).unwrap();
-    // The witness: the folder's store's name, in any case, is refused.
     for name in [
         store::FOLDER_STORE.to_string(),
         store::FOLDER_STORE.to_uppercase(),
@@ -2003,7 +1937,6 @@ fn a_device_store_in_a_listed_folders_state_by_another_name_is_set_aside() {
         .unwrap();
     let link = dir.path().join("elsewhere");
     std::os::unix::fs::symlink(&state, &link).unwrap();
-    // The witness: the folder's store's name there is refused.
     let folders = link.join(store::FOLDER_STORE);
     drop(Core::open(&folders, None).unwrap());
     damage_table(&folders, "items");
@@ -2048,7 +1981,6 @@ fn a_set_aside_stopped_after_the_new_store_took_the_path_answers_when_asked_agai
         Core::open(&path, None).unwrap().queue().unwrap()[0].id,
         queued[0].id
     );
-    // Answered once, the store opens as it is.
     assert!(matches!(
         Core::set_aside_damaged(&path),
         Err(CoreError::Invalid(said)) if said.contains("nothing to set aside")
@@ -2057,8 +1989,6 @@ fn a_set_aside_stopped_after_the_new_store_took_the_path_answers_when_asked_agai
 
 const FETCHED: &str = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
 
-/// A store whose cache holds an upload's bytes and bytes no write names,
-/// with a budget of nothing, closed.
 fn store_with_bytes() -> (tempfile::TempDir, PathBuf, String) {
     let (dir, path, _) = store_with(0);
     let core = Core::open(&path, None).unwrap();
@@ -2088,8 +2018,6 @@ fn cached(path: &Path, name: &str) -> bool {
 
 #[test]
 fn bytes_a_set_aside_could_not_read_every_write_for_stay_until_the_store_set_aside_goes() {
-    // The witness: after a set-aside that read every write, a trim takes
-    // the bytes no carried write names.
     let (_dir, path, hash) = store_with_bytes();
     damage_table(&path, "items");
     assert!(set_aside(&path).whole);
@@ -2114,7 +2042,6 @@ fn bytes_a_set_aside_could_not_read_every_write_for_stay_until_the_store_set_asi
             .len()
     };
     assert_eq!(keeps(&path), 2);
-    // A later set-aside that reads every write keeps them too.
     damage_table(&path, "items");
     assert!(set_aside(&path).whole);
     Core::open(&path, None).unwrap().trim_files().unwrap();
@@ -2133,7 +2060,6 @@ fn keeps(path: &Path) -> Vec<String> {
     store::meta_keys(&Connection::open(path).unwrap(), "set_aside_keeps/").unwrap()
 }
 
-/// Overwrites the page that holds `index`'s entries.
 fn damage_index(path: &Path, index: &str) {
     let conn = Connection::open(path).unwrap();
     let size: i64 = conn
@@ -2150,8 +2076,6 @@ fn damage_index(path: &Path, index: &str) {
     overwrite(path, (root as u64 - 1) * size as u64, size as usize);
 }
 
-/// A store set aside once without reading every write, so its cache's bytes
-/// are kept while `.damaged-1` stands, then damaged in its meta table.
 fn kept_then_meta_damaged() -> (tempfile::TempDir, PathBuf, String, SetAside) {
     let (dir, path, hash) = store_with_bytes();
     damage_table(&path, "queue");
@@ -2170,7 +2094,6 @@ fn trim_at_nothing(path: &Path) {
 
 #[test]
 fn an_earlier_set_asides_kept_bytes_survive_a_later_set_aside_that_cannot_read_meta() {
-    // Its keys still read through the meta table's key index.
     let (_dir, path, hash, first) = kept_then_meta_damaged();
     let hex = blob::hex_of(&hash).unwrap().to_string();
     set_aside(&path);
@@ -2178,14 +2101,11 @@ fn an_earlier_set_asides_kept_bytes_survive_a_later_set_aside_that_cannot_read_m
     trim_at_nothing(&path);
     assert!(cached(&path, &hex));
     assert!(cached(&path, FETCHED));
-    // The witness: once the earlier store set aside is gone, a trim takes them.
     store::remove(Path::new(&first.set_aside)).unwrap();
     trim_at_nothing(&path);
     assert!(!cached(&path, FETCHED));
     assert!(keeps(&path).is_empty());
 
-    // Where neither the table nor its keys read, the later set-aside keeps
-    // every byte itself, and says it may have missed something.
     let (_dir, path, hash, first) = kept_then_meta_damaged();
     let hex = blob::hex_of(&hash).unwrap().to_string();
     damage_index(&path, "sqlite_autoindex_meta_1");

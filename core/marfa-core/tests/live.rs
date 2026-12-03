@@ -35,8 +35,6 @@ fn seed(args: &[&str]) -> String {
 
 const CHANGES_NAMED: u32 = 1000;
 
-/// Names what a catch-up took into the copy, read back from the store so it
-/// lists only what that catch-up applied.
 fn describe_changes(core: &Core, changes: &CopyChanges) -> String {
     if changes.everything {
         return "everything".into();
@@ -75,7 +73,6 @@ fn hydrate_list_search_and_catch_up_against_a_live_server() {
         &format!("{marker} one"),
         &format!("live{marker},alpha{marker}"),
     ]);
-    // Equal token counts and match frequencies give the first two rows tied ranks.
     let second = seed(&[
         "note",
         "Second",
@@ -92,7 +89,6 @@ fn hydrate_list_search_and_catch_up_against_a_live_server() {
     let core = Core::open(&path, Some(server()))
         .unwrap()
         .with_catch_up_idle(Duration::from_secs(2));
-    // The default budget follows free space, so reopening can change the status.
     core.set_file_budget(FileBudget::KeepAll).unwrap();
     let report = core
         .hydrate(
@@ -384,7 +380,6 @@ fn field(text: &str, name: &str) -> String {
         .to_string()
 }
 
-// Sign-in may use a different origin from the API address.
 fn sign_in_origin(url: &str) -> String {
     let found = ureq::get(format!("{url}/.well-known/oauth-authorization-server"))
         .call()
@@ -398,9 +393,6 @@ fn sign_in_origin(url: &str) -> String {
     format!("{scheme}://{host}")
 }
 
-/// The access token of a signed-in app: the way a device holds one, a
-/// device code the owner approves for reading notes. Unlike a key, it is a
-/// bound credential, so a read under a reach is judged against its grant.
 fn app_token(url: &str) -> String {
     let form = "application/x-www-form-urlencoded";
     let registered = post(

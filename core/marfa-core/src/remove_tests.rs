@@ -1,6 +1,3 @@
-//! Removing a store: only under the writer lock, only losing the writes the
-//! caller was shown, and only the store's own names.
-
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
@@ -13,7 +10,6 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Every name the store at `path` is made of.
 fn names(path: &Path) -> Vec<PathBuf> {
     ["", "-wal", "-shm", "-journal", ".blobs", ".writer-lock"]
         .into_iter()
@@ -21,8 +17,6 @@ fn names(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Each name beside `path`'s store that is there, with the bytes of the
-/// store, its log and each file of bytes it keeps.
 fn held(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut held = Vec::new();
     for name in names(path) {
@@ -48,7 +42,6 @@ fn held(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     held
 }
 
-/// What `held` returns but the shared-memory index.
 fn held_but_index(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let index = beside(path, "-shm");
     held(path)
@@ -80,18 +73,14 @@ fn queue(path: &Path, id: &str) {
         .unwrap();
 }
 
-/// The confirmation `read_unsent` gives, as an app takes it when it shows
-/// the writes.
 fn shown(path: &Path) -> String {
     Core::read_unsent(path).unwrap().confirmation
 }
 
-/// The confirmation of no writes, which a path with no store answers.
 fn nothing() -> String {
     crate::store::confirmation(&[])
 }
 
-/// The confirmation of the one write `queue_one` makes.
 fn q1() -> String {
     crate::store::confirmation(&[crate::UnsentWrite {
         id: "q1".into(),
@@ -102,8 +91,6 @@ fn q1() -> String {
     }])
 }
 
-/// Changes the stored write `id` with `set`, as a drain or an edit can
-/// while no app holds the writes it showed.
 fn change(path: &Path, id: &str, set: &str) {
     let changed = Connection::open(path)
         .unwrap()
@@ -112,8 +99,6 @@ fn change(path: &Path, id: &str, set: &str) {
     assert_eq!(changed, 1);
 }
 
-/// A store this build opens, holding one write the server has not taken and
-/// one file of fetched bytes, let go of by every core.
 fn store_with_one_unsent() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("copy.sqlite");
@@ -134,7 +119,6 @@ fn differs(result: crate::Result<()>) -> Option<u64> {
 #[test]
 fn a_store_whose_unsent_writes_are_those_shown_is_removed_with_its_names() {
     let (dir, path) = store_with_one_unsent();
-    // Not the store's own names, so they stay.
     let neighbors = [
         dir.path().join("copy.db"),
         dir.path().join("copy.sqlite.refused-1"),
@@ -168,12 +152,9 @@ fn a_store_whose_unsent_writes_are_those_shown_is_removed_with_its_names() {
     let mut kept = neighbors.to_vec();
     kept.sort();
     assert_eq!(left, kept, "a name of the store was left behind");
-    // The path is free for a new store.
     drop(Core::open(&path, None).unwrap());
 }
 
-/// Each field `read_unsent` shows, changed under the same write id after
-/// the person was shown it, refuses the removal and leaves the store whole.
 #[test]
 fn a_write_changed_after_it_was_shown_refuses_the_removal() {
     for set in [
@@ -221,9 +202,6 @@ fn a_write_queued_after_the_writes_were_shown_refuses_the_removal() {
     assert_eq!(Core::open(&path, None).unwrap().queue().unwrap().len(), 2);
 }
 
-/// The race a count or an id list cannot see together: the write shown is
-/// answered and another queued, so the store holds as many writes as were
-/// shown, and not the ones shown.
 #[test]
 fn a_write_answered_and_another_queued_after_the_writes_were_shown_refuses_the_removal() {
     let (_dir, path) = store_with_one_unsent();
@@ -276,8 +254,6 @@ fn a_confirmation_that_is_not_one_refuses_the_removal() {
     }
 }
 
-/// The confirmation covers what removing the store loses, which is the
-/// writes, so a copy of the store holding the same writes takes it too.
 #[test]
 fn the_same_writes_at_another_path_are_removed_with_their_confirmation() {
     let (dir, path) = store_with_one_unsent();
@@ -301,7 +277,6 @@ fn a_store_holding_nothing_unsent_is_removed_with_the_confirmation_of_nothing() 
     assert!(listed.writes.is_empty());
     assert_eq!(listed.confirmation, nothing());
 
-    // The witness: the confirmation of a store holding a write is refused.
     let (_other_dir, other) = store_with_one_unsent();
     assert_eq!(differs(Core::remove_store(&path, &shown(&other))), Some(0));
     assert!(path.exists());
@@ -322,7 +297,6 @@ fn a_store_another_process_writes_is_refused_and_left_as_it_was() {
     ));
     assert_eq!(held(&path), before);
 
-    // The witness: once the writer lets go, the same call removes it.
     drop(writer);
     Core::remove_store(&path, &q1()).unwrap();
     gone(&path);
@@ -356,8 +330,6 @@ fn a_write_held_only_in_the_log_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("copy.sqlite");
     drop(Core::open(&path, None).unwrap());
-    // A process that ended without closing the store leaves its writes in
-    // the log.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA wal_autocheckpoint = 0;")
         .unwrap();
@@ -398,23 +370,19 @@ fn a_store_whose_writes_cannot_be_read_is_refused() {
 fn a_path_with_no_store_is_removed_with_what_is_left_there() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("copy.sqlite");
-    // What a removal stopped part way leaves.
     std::fs::create_dir_all(beside(&path, ".blobs")).unwrap();
     std::fs::write(beside(&path, ".blobs").join("fetched"), b"bytes").unwrap();
     std::fs::write(beside(&path, ".writer-lock"), b"").unwrap();
 
     assert_eq!(differs(Core::remove_store(&path, &q1())), Some(0));
     assert!(beside(&path, ".blobs").exists());
-    // An app reading the path again is shown no writes.
     let listed = Core::read_unsent(&path).unwrap();
     assert!(listed.writes.is_empty());
     Core::remove_store(&path, &listed.confirmation).unwrap();
     gone(&path);
 
-    // Nothing at all, not even the folder.
     let absent = dir.path().join("absent").join("copy.sqlite");
     assert_eq!(Core::read_unsent(&absent).unwrap().confirmation, nothing());
-    // Reading a path with no store makes no lock there.
     let unmade = dir.path().join("unmade.sqlite");
     assert_eq!(Core::read_unsent(&unmade).unwrap().confirmation, nothing());
     assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
@@ -422,8 +390,6 @@ fn a_path_with_no_store_is_removed_with_what_is_left_there() {
     assert!(!dir.path().join("absent").exists());
 }
 
-/// No lock is made at a path with no store, so a folder the app cannot write
-/// to still lists no writes.
 #[cfg(unix)]
 #[test]
 fn a_path_with_no_store_in_a_folder_that_cannot_be_written_lists_none() {
@@ -487,7 +453,6 @@ fn a_symbolic_link_is_removed_and_what_it_leads_to_is_kept() {
     );
     assert!(target_store.exists());
 
-    // A link inside the folder of bytes goes, and what it leads to stays.
     let (_held, path) = store_with_one_unsent();
     std::os::unix::fs::symlink(&outside, beside(&path, ".blobs").join("link")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, beside(&path, ".blobs").join("folder")).unwrap();
@@ -507,8 +472,6 @@ fn a_store_a_folder_made_before_it_was_bound_is_refused() {
     queue_one(&path);
     let before = held(&path);
 
-    // The witness: this store names no folder, and the same store anywhere
-    // else is removed.
     let elsewhere = dir.path().join("copy.sqlite");
     std::fs::copy(&path, &elsewhere).unwrap();
     Core::remove_store(&elsewhere, &q1()).unwrap();
@@ -520,15 +483,12 @@ fn a_store_a_folder_made_before_it_was_bound_is_refused() {
     assert_eq!(held(&path), before);
 }
 
-/// A removal that fails after the fetched bytes are gone, as a crash there
-/// would, leaves the store, and asking again finishes it.
 #[cfg(unix)]
 #[test]
 fn a_removal_that_stopped_after_the_fetched_bytes_is_finished_by_asking_again() {
     use std::os::unix::fs::PermissionsExt;
 
     let (_dir, path) = store_with_one_unsent();
-    // A shared-memory name that cannot be removed yet.
     let stuck = beside(&path, "-shm");
     std::fs::create_dir_all(stuck.join("inner")).unwrap();
     std::fs::write(stuck.join("inner").join("file"), b"").unwrap();
@@ -552,7 +512,6 @@ fn a_removal_that_stopped_after_the_fetched_bytes_is_finished_by_asking_again() 
     Core::remove_store(&path, &q1()).unwrap();
     gone(&path);
 
-    // A new store at the path keeps none of the old fetched bytes.
     drop(Core::open(&path, None).unwrap());
     assert!(
         !beside(&path, ".blobs").join("fetched").exists(),

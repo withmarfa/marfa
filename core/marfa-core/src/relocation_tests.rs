@@ -138,7 +138,6 @@ fn relocation_gates_every_transport_door_and_clone_with_an_anonymous_identity() 
         assert!(request.body.is_empty());
     }
     assert_eq!(core.queue().unwrap(), before);
-    // The same doors send once the identity agrees, including the public call.
     server.on("/", vec![scripted::root(scripted::INSTANCE)]);
     for door in 0..9 {
         ask(http, door).unwrap();
@@ -202,7 +201,6 @@ fn relocation_refused_or_malformed_identity_never_renews_or_sends_credentials() 
         );
         assert_eq!(origin(&core), OLD_ORIGIN);
         assert_eq!(core.queue().unwrap(), before);
-        // A temporary failure is not remembered as a permanent refusal.
         server.on("/", vec![scripted::root(scripted::INSTANCE)]);
         server.on(
             "/types",
@@ -593,8 +591,6 @@ fn relocation_preserves_deferred_body_checks_after_readback_commit() {
     .unwrap();
     {
         let conn = core.conn().unwrap();
-        // The previous process committed the accepted edit and its read-back,
-        // then stopped before the deferred body check was applied.
         conn.execute("UPDATE queue SET verdict = 'accepted'", [])
             .unwrap();
         assert_eq!(
@@ -844,7 +840,6 @@ fn a_write_made_before_any_hydration_is_held_by_a_first_hydration_from_another_o
             (None, None, None)
         ]
     );
-    // What the first hydration, from the second origin, commits as it begins.
     store::block_for_another_instance(&conn, scripted::INSTANCE, "http://b.test:8600").unwrap();
     let held = (
         Some("blocked".to_string()),

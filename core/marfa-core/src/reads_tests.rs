@@ -1,6 +1,3 @@
-//! The reads of many rows in one call answer what the reads of one row
-//! answer, and `changes_since` names what changed since a cursor.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -61,8 +58,6 @@ fn ids(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
-/// A whole copy of the notes `a`, `b` and `c`, with `ab` from `a` to `b` and
-/// `ba` back.
 fn notes(server: &Scripted) -> Arc<Core> {
     let core = copy(server);
     holding_a_catalog(&core);
@@ -139,7 +134,6 @@ fn get_items_kept_keeps_a_row_it_cannot_read_where_shown_refuses_it() {
     assert!(store::unreadable(&refused), "{refused:?}");
 }
 
-/// Stored properties that nest `levels` deep, counting the properties object.
 fn nested(levels: usize) -> String {
     let inner = (1..levels).fold("null".to_string(), |inner, _| format!("[{inner}]"));
     format!(r#"{{"deep":{inner}}}"#)
@@ -292,7 +286,6 @@ fn body_links_of_answers_what_body_links_answers_for_each_item_it_can_read() {
     );
 }
 
-/// The events of a catch-up after cursor 10, ending live at `last`.
 fn caught_up(server: &Scripted, core: &Core, events: Vec<String>, last: &str) {
     let mut frames = vec![scripted::copy_marker("stream_cursor", "10")];
     frames.extend(events);
@@ -343,8 +336,6 @@ fn without_cursor(changes: CopyChanges) -> CopyChanges {
 fn changes_since_names_the_rows_and_edges_changed_moved_and_purged() {
     let server = Scripted::start();
     let core = notes(&server);
-    // The first catch-up holds the server's catalog in place of the one the
-    // copy was made with, which is a change to every row.
     caught_up(&server, &core, Vec::new(), "10");
     let first = core.changes_since(None, 100).unwrap();
     assert!(first.everything);
@@ -405,8 +396,6 @@ fn changes_since_names_what_a_refill_changed_and_took_out() {
     let server = Scripted::start();
     let mut since = String::new();
     let core = aged_out_after(&server, copy(&server), |core| {
-        // The catch-up that ages the copy out holds the server's catalog,
-        // which is a change to every row unless the copy holds it already.
         caught_up(&server, core, Vec::new(), "10");
         since = core.changes_since(None, 100).unwrap().cursor;
     });
@@ -424,8 +413,6 @@ fn changes_since_names_what_a_refill_changed_and_took_out() {
     assert!(hydrate(&core).unwrap().in_place);
     let changes = core.changes_since(Some(&since), 100).unwrap();
 
-    // The refill writes again each row and edge it brings, so the rows it
-    // left as they were are named too.
     assert_eq!(
         without_cursor(changes),
         CopyChanges {
@@ -585,7 +572,6 @@ fn declaring_one_type_twice_in_a_set_is_refused() {
             "{set:?}"
         );
     }
-    // The witness: the type declared once is taken.
     core.declare_types(&[task]).unwrap();
     assert_eq!(core.declared_types().unwrap().len(), 1);
 }
@@ -823,7 +809,6 @@ fn changes_since_is_refused_part_way_through_a_hydration_as_every_read_of_edges_
     }
 }
 
-/// Adds `count` edges and removes them, in one transaction.
 fn remove_edges(core: &Core, count: usize) {
     let mut conn = core.conn().unwrap();
     let tx = conn.transaction().unwrap();
@@ -838,7 +823,6 @@ fn remove_edges(core: &Core, count: usize) {
     tx.commit().unwrap();
 }
 
-/// The rows of `edge_changes` and the floor.
 fn edge_changes(core: &Core) -> (usize, i64) {
     let conn = core.conn().unwrap();
     let rows: i64 = conn
@@ -858,7 +842,6 @@ fn a_cursor_from_before_the_removed_edges_an_open_lets_go_answers_everything() {
     let old = core.changes_since(None, 100).unwrap().cursor;
     let made = 2 * store::EDGE_CHANGES_KEPT + 1;
     remove_edges(&core, made);
-    // The witness: before the open lets them go, each removal is named.
     let named = core.changes_since(Some(&old), u32::MAX).unwrap();
     assert_eq!(named.removed_edges.len(), made);
     let recent = named.cursor;
@@ -912,7 +895,6 @@ fn a_reading_open_lets_go_of_nothing() {
     drop(reader);
     drop(writer);
 
-    // The witness: the writer's open lets the same rows go.
     let reopened = Core::open(&path, None).unwrap();
     assert_eq!(edge_changes(&reopened).0, store::EDGE_CHANGES_KEPT);
 }
@@ -935,12 +917,10 @@ fn letting_go_of_removed_edges_keeps_the_held_ones_and_what_a_later_cursor_names
         remove(id);
     }
     let later = core.changes_since(None, 100).unwrap().cursor;
-    // Four removed rows, twice the two kept: within the slack.
     store::prune_edge_changes(&core.conn().unwrap(), 2).unwrap();
     assert_eq!(edge_changes(&core), (8, 0));
     remove("e4");
     remove("e5");
-    // The witness: before the copy lets go, the old cursor names each.
     assert_eq!(
         core.changes_since(Some(&old), 100).unwrap().removed_edges,
         ids(&["e0", "e1", "e2", "e3", "e4", "e5"])
@@ -1033,7 +1013,6 @@ fn changes_since_names_each_table_a_fill_or_a_later_row_changed_and_no_other() {
         "a fill was not named, or a table it left alone was"
     );
 
-    // The witness: nothing changed, or only the fill's place, names no table.
     held(
         &core,
         "UPDATE item_tables SET cursor = 'page' WHERE item_id = 'b'",
@@ -1042,7 +1021,6 @@ fn changes_since_names_each_table_a_fill_or_a_later_row_changed_and_no_other() {
     let quiet = core.changes_since(Some(&filled.cursor), 100).unwrap();
     assert_eq!(quiet.tables, Vec::new());
 
-    // A row changed to one of the same size is a change.
     assert!(row(&core, "a", 2));
     let later = core.changes_since(Some(&quiet.cursor), 100).unwrap();
     assert_eq!(later.tables, vec![named("a", "steps")]);

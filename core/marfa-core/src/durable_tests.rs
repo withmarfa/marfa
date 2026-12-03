@@ -1,11 +1,3 @@
-//! A system stop cannot be staged here, so these read the setting back from
-//! an opened writer. `durable_commit_bench` runs only with
-//! `MARFA_TEST_DURABLE_BENCH` set:
-//!
-//! ```sh
-//! MARFA_TEST_DURABLE_BENCH=1 cargo test --release -p marfa-core durable_commit_bench -- --nocapture
-//! ```
-
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
