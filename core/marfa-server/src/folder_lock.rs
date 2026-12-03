@@ -1,6 +1,7 @@
 //! The folder's own descriptor is locked first, before anything in it is made or changed, and
 //! every write goes through it, so a folder renamed or replaced at its path takes no write meant
 //! for the one that was locked.
+//! The lock file inside is the only lock another machine sees on a network share.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -169,6 +170,7 @@ pub fn as_removed<T>(run: impl FnOnce() -> T) -> T {
 pub struct DirLocked {
     dir: File,
     shared: Option<String>,
+    /// On a network share the descriptor may take no lock.
     locked: bool,
 }
 
