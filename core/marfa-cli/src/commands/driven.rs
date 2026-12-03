@@ -1,11 +1,4 @@
-//! Tests that run every command in the binary, in this process, against a
-//! server that answers one way: what each does when the server redirects, and
-//! what each sends, held to `openapi.json`.
-//!
-//! Nothing here lists a command's arguments. The parser says which are
-//! missing and which values it refuses, and the walk gives each the first
-//! value it takes, so a command added to the tree is driven without being
-//! named.
+//! Runs every command against a server that answers one way, holding what each sends to `openapi.json`.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -20,8 +13,6 @@ use crate::door::{Received, read_request};
 
 const GUESSES: [&str; 4] = ["x", "1", "{}", "2026-01-01T00:00:00Z"];
 
-/// A server on a local port that answers every request the one way it was
-/// told to, and keeps what it was asked.
 struct Server {
     url: String,
     asked: Arc<Mutex<Vec<Received>>>,
@@ -72,15 +63,11 @@ impl Server {
     }
 }
 
-/// A flag of a command, with the values it takes where the parser
-/// names them.
 struct Flag {
     spelling: String,
     values: Vec<String>,
 }
 
-/// A command the tree holds at its leaves: the words that name it, and what
-/// it takes.
 struct Leaf {
     words: Vec<String>,
     flags: Vec<Flag>,
@@ -159,7 +146,6 @@ fn every_leaf() -> Vec<Leaf> {
     found
 }
 
-/// These operations have no public HTTP transport to redirect.
 fn socket_only(words: &[String]) -> bool {
     words == ["setup", "status"]
         || words == ["setup", "code"]
@@ -167,9 +153,6 @@ fn socket_only(words: &[String]) -> bool {
         || words == ["owner", "recover"]
 }
 
-/// Where a command has no use: what is not a request to the server, what
-/// writes this machine's own state, or needs a person at a terminal. Each
-/// says why.
 fn skipped(words: &[String]) -> bool {
     let first = words.first().map(String::as_str);
     // A working copy is the core's, and its requests are the core's own, held
@@ -200,11 +183,6 @@ fn skipped(words: &[String]) -> bool {
         || words == ["keys", "forget"]
 }
 
-/// What a command is given beyond what the parser requires, because it
-/// would otherwise read it from a terminal.
-/// A command line the parser takes, for `words` with `extra` given beyond what
-/// it requires: each argument the parser says is missing or refuses given the
-/// first value it takes.
 fn command_line(
     url: &str,
     words: &[String],
@@ -285,7 +263,6 @@ fn command_line(
                 else {
                     return Err(error.to_string());
                 };
-                // A closed set names its values, and the first is taken.
                 if let Some(valid) = named(ContextKind::ValidValue).first() {
                     entry.2 = Some(valid.clone());
                 } else {
@@ -301,7 +278,6 @@ fn command_line(
     Err("the arguments never settled".to_string())
 }
 
-/// A directory for the files the commands read.
 fn fixture(label: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("marfa-driven-{label}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -309,8 +285,6 @@ fn fixture(label: &str) -> (PathBuf, PathBuf) {
     (dir, file)
 }
 
-/// What a command that takes its body from a file is given in it: the body
-/// it can read and send.
 fn file_body(words: &[String]) -> &'static str {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["items", "bulk"] => r#"{"items":[]}"#,
@@ -329,8 +303,6 @@ fn file_body(words: &[String]) -> &'static str {
     }
 }
 
-/// What a command is given that the walk's guesses would get wrong: a name the
-/// server's document must know.
 fn given(words: &[String]) -> Vec<(String, Option<String>)> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["config", "unset"] => vec![("<NAME>".into(), Some("version_recent_days".into()))],
@@ -584,7 +556,6 @@ fn owner_password_checks_the_credential_first_and_sends_both_passwords_once() {
     assert!(!printed.contains("passphrase"), "{printed}");
 }
 
-/// The document the server publishes, read as the commands are held to it.
 pub(super) struct Document(Value);
 
 impl Document {
@@ -599,8 +570,6 @@ impl Document {
         )
     }
 
-    /// The operation a request is for: the template with the most fixed
-    /// segments that the path fits, so `/items/stats` is not `/items/{id}`.
     fn operation(&self, method: &str, path: &str) -> Option<(&str, &Value)> {
         let method = method.to_ascii_lowercase();
         let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -626,7 +595,6 @@ impl Document {
         best.map(|(_, template, operation)| (template, operation))
     }
 
-    /// A schema with its references followed.
     fn resolved<'a>(&'a self, schema: &'a Value) -> &'a Value {
         let mut schema = schema;
         while let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
@@ -639,7 +607,6 @@ impl Document {
         schema
     }
 
-    /// Whether `schema`, or a branch of its `allOf`, declares the property.
     fn declares(&self, schema: &Value, key: &str) -> bool {
         let schema = self.resolved(schema);
         schema
@@ -652,9 +619,6 @@ impl Document {
                 .is_some_and(|branches| branches.iter().any(|branch| self.declares(branch, key)))
     }
 
-    /// What is wrong with `value` against `schema`: a key the schema does not
-    /// declare, or a value outside an enum. Where a schema leaves a part of
-    /// the value open, as `additionalProperties: {}` does, the part is not read.
     fn mismatches(&self, schema: &Value, value: &Value, at: &str, found: &mut Vec<String>) {
         let schema = self.resolved(schema);
         for combined in ["oneOf", "anyOf"] {
@@ -721,9 +685,6 @@ impl Document {
         }
     }
 
-    /// What an answer is wrong with, against the response the document
-    /// publishes for the status: a key it does not declare, or a value outside
-    /// an enum. An answer whose status the operation does not publish is wrong.
     pub(super) fn answered(
         &self,
         request: &Received,
@@ -760,10 +721,6 @@ impl Document {
         }
     }
 
-    /// What a request sent is wrong with, against the operation it is for.
-    /// A value outside an enum is the command's only where the command named
-    /// the value (`values_named`): a flag that takes any text leaves the
-    /// refusal to the server.
     pub(super) fn held(&self, request: &Received, values_named: bool) -> Result<String, String> {
         let method = request.method();
         let (path, query) = request
@@ -818,10 +775,6 @@ impl Document {
     }
 }
 
-/// The operations no request in the walk reaches, each with its reason. The
-/// walk keeps a command's first request and stops at the server's refusal, so
-/// a command whose first request is another door's, and a command not driven,
-/// do not reach theirs.
 const MISSED: &[&str] = &[
     // `plugins sign-in --wait` reads the sign-in only once the start answers.
     "getPluginConnectorSignIn",
@@ -854,9 +807,7 @@ const MISSED: &[&str] = &[
     "unlinkCloud",
 ];
 
-/// The witness for the walk's claim that nothing it sends is off the document:
-/// a request that is held is let through, and each way of being off it is
-/// refused.
+/// The witness for the walk's claim that nothing it sends is off the document.
 #[test]
 fn the_document_check_lets_a_held_request_through_and_refuses_each_way_off_it() {
     let document = Document::read();
@@ -921,8 +872,6 @@ fn required_enum_flags_are_driven_and_held_to_the_document() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A command's every request, sent in turn: the leaf by itself, and then with
-/// each flag, and each value a flag names, including required flags.
 #[test]
 fn every_request_a_command_sends_is_one_the_document_publishes() {
     let server = Server::answering(
@@ -1008,8 +957,6 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
     );
 }
 
-/// The paged operations whose command does not take `--limit`, `--cursor` and
-/// `--all`, each with why.
 const PAGES_ITSELF: &[(&str, &str)] = &[(
     "emptyTrash",
     "`items bin empty` sends each batch's cursor back itself, until the server names none",
@@ -1066,9 +1013,6 @@ fn every_command_for_a_paged_operation_takes_the_same_paging_options() {
     );
 }
 
-/// What an import and an export send, as they send it: the transfer machine's
-/// requests are written by hand in another crate, so the walk's one request per
-/// command does not reach them.
 #[test]
 fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
     use super::transfer::standing::{Answered, Stand, TABLE, TABLE_ITEM};
@@ -1130,8 +1074,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
     say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
     std::fs::write(path("books.csv"), "isbn,title,year,tags\n111,Dune,1966,fiction\n222,Emma,1815,fiction\n333,Persuasion,1817,\n").unwrap();
     say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
-    // A new table is made and filled, and again with the answer to its
-    // making lost, which is settled by asking for the table.
     std::fs::write(path("cellar.csv"), "name,vintage\nAlba,2019\n").unwrap();
     for lost in [false, true] {
         if lost {
@@ -1151,7 +1093,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
             "--yes",
         ]);
     }
-    // A page of items whose outcome is unknown is settled by reading them.
     std::fs::write(path("more.csv"), "isbn,title,year\n444,Villette,1853\n").unwrap();
     stand.with_server(|server| {
         // The import reads the shelf once, then writes the page.
@@ -1161,7 +1102,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
             .insert(next, marfa_transfer::stand_in::Fault::UnknownWritten);
     });
     say(&[&books[..], &[&path("more.csv"), "--yes"]].concat());
-    // Items found again by their ids are read in one question.
     let held: Vec<String> = stand.with_server(|server| {
         server
             .items
@@ -1245,8 +1185,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         );
     }
 
-    // What the stand-in answered is held to the document too, since the
-    // import reads `results[].outcome`, `batch` and `next_cursor` from it.
     let answers = stand.take_answers();
     let unlike: Vec<String> = answers
         .iter()
@@ -1286,7 +1224,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
             .any(|answered| answered.body.to_string().contains("\"write_outcome\"")),
         "no answer carried `write_outcome`"
     );
-    // The table whose making was lost was asked for by its id.
     assert!(
         answers.iter().any(|answered| {
             answered.request.method() == "GET"

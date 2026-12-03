@@ -43,12 +43,9 @@ pub struct ExportArgs {
     pub occurred_before: Option<String>,
 }
 
-/// How long an archive export waits for the server's first byte. The server
-/// checks the whole selection before it sends an archive, so the wait grows
-/// with the instance (about two minutes for 250,000 items).
+/// The server checks the whole selection before it sends an archive, so the first byte can take minutes.
 const ARCHIVE_WAIT: Duration = Duration::from_secs(30 * 60);
 
-/// How long the wait goes unremarked, and how often it is remarked on after.
 const FIRST_REMARK: Duration = Duration::from_secs(5);
 const REMARK_EVERY: Duration = Duration::from_secs(15);
 
@@ -78,7 +75,7 @@ pub fn run(args: ExportArgs, remote: &Remote, out: &Printer) -> Result<(), CliEr
     run_waiting(args, remote, out, ARCHIVE_WAIT)
 }
 
-/// An archive is bytes, so it is not poured onto a screen; this is checked before the server is asked.
+/// Checked before the server is asked.
 fn refuse_terminal(args: &ExportArgs, stdout_is_terminal: bool) -> Result<(), CliError> {
     if args.output.is_none() && stdout_is_terminal {
         return Err(CliError::Usage(
@@ -133,15 +130,8 @@ fn run_waiting(
     }
 }
 
-/// Writes the export to a file beside `path`, then names that file `path`
-/// only once the stream has ended whole and, for an archive, lists no missing
-/// blobs, so an export cut short, or one that lacks files, never replaces an
-/// earlier backup at `path`.
-///
-/// An archive that lacks blobs is kept whole beside `path` as
-/// `<path>.incomplete`, replacing only an earlier file of that name, and is
-/// answered as [`CliError::ArchiveKeptApart`]. An archive whose manifest
-/// cannot be read is not an archive, so it is removed like a cut stream.
+/// Writes beside `path` and names the file `path` only once the stream ended whole and, for an archive, lists no missing blobs, so a cut or incomplete export never replaces an earlier backup.
+/// An archive that lacks blobs is kept as `<path>.incomplete` and answered as [`CliError::ArchiveKeptApart`].
 fn write_whole(path: &Path, reader: &mut ArchiveTap<impl Read>) -> Result<u64, CliError> {
     let mut partial = Partial::beside(path)?;
     let written = match partial.copy_from(reader) {
@@ -191,8 +181,6 @@ fn write_whole(path: &Path, reader: &mut ArchiveTap<impl Read>) -> Result<u64, C
     }
 }
 
-/// Says something on a thread of its own while it is held, first after
-/// `first` and then every `every`, and stops, joined, when dropped.
 struct Remarks {
     done: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<JoinHandle<()>>,
@@ -247,7 +235,6 @@ const TAR_BLOCK: usize = 512;
 const MANIFEST: &[u8] = b"manifest.json";
 const FILES: &[u8] = b"files.ndjson.gz";
 const CARRIED: &str = "carried";
-/// A line of `files.ndjson.gz` holds one hash, a state, a media type and a size.
 const FILE_LINE_CAP: usize = 64 * 1024;
 
 /// Inspects the passing stream because stdout cannot be read back.
@@ -255,12 +242,10 @@ struct ArchiveTap<R> {
     inner: R,
     stage: Stage,
     manifest: Option<Vec<u8>>,
-    /// Set only once the complete file list has been read.
     lacking: Option<Vec<String>>,
 }
 
 enum Stage {
-    /// The bytes so far of the header of entry `entry`.
     Header {
         entry: usize,
         held: Vec<u8>,
@@ -280,7 +265,6 @@ enum Stage {
     Done,
 }
 
-/// Retains only missing hashes as the file list inflates.
 #[derive(Default)]
 struct FileLines {
     pending: Vec<u8>,
@@ -342,7 +326,6 @@ impl Write for FileLines {
     }
 }
 
-/// The name and size a ustar header holds, or `None` when it holds neither.
 fn header(block: &[u8]) -> Option<(&[u8], u64)> {
     let name = &block[..100];
     let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(100)];
@@ -504,7 +487,6 @@ mod tests {
         tar
     }
 
-    /// Copies `bytes` through the tap in small reads, as a stream arrives.
     fn tapped(bytes: Vec<u8>) -> Result<Vec<u8>, CliError> {
         struct Trickle(io::Cursor<Vec<u8>>);
         impl Read for Trickle {
@@ -532,8 +514,6 @@ mod tests {
         assert_eq!(tapped(whole.clone()).unwrap(), whole);
     }
 
-    /// A source that hands over `good` bytes and then fails, as a stream cut
-    /// short by the server does.
     struct CutShort(usize);
     impl Read for CutShort {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -710,8 +690,6 @@ mod tests {
             message.contains(&incomplete.display().to_string()),
             "{message}"
         );
-        // The bytes are where the message says, the path and the directory
-        // are as they were.
         assert_eq!(std::fs::read(kept).unwrap(), lacking);
         assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert!(incomplete.is_dir());
@@ -753,8 +731,6 @@ mod tests {
         ));
     }
 
-    /// A server that answers each connection after `delay`, with `body` under
-    /// a `Content-Length` of `claimed`, then closes. Returns its URL.
     fn slow_server(delay: Duration, body: Vec<u8>, claimed: usize, accepts: usize) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

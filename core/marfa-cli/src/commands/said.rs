@@ -1,6 +1,3 @@
-//! The one line a write prints: what it did, and the id and the title or name
-//! of what it changed.
-
 use serde_json::Value;
 
 use crate::output::printable;
@@ -9,7 +6,6 @@ fn text<'a>(record: &'a Value, name: &str) -> &'a str {
     record.get(name).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The id, and the title or name where the record carries one, as `id "title"`.
 pub fn called(record: &Value) -> String {
     let property = |name: &str| {
         record
@@ -31,7 +27,6 @@ pub fn called(record: &Value) -> String {
     }
 }
 
-/// An answer that wraps the item it wrote, as `created note 01a1 "Soup"`.
 pub fn item(verb: &str, answer: &Value) -> String {
     let record = answer.get("item").unwrap_or(answer);
     let mut line = format!("{verb} {}", called(record));
@@ -47,7 +42,6 @@ pub fn item(verb: &str, answer: &Value) -> String {
     line
 }
 
-/// An answer that is the item's tags: the tags it now has.
 pub fn tags(verb: &str, id: &str, answer: &Value) -> String {
     let tags: Vec<&str> = answer
         .get("tags")
@@ -67,7 +61,6 @@ pub fn tags(verb: &str, id: &str, answer: &Value) -> String {
     format!("{verb} {}; it now has {now}", printable(id))
 }
 
-/// A batch of table rows: what became of each, counted, and the batch's id.
 pub fn rows(table: &str, answer: &Value) -> String {
     let results = answer
         .get("results")

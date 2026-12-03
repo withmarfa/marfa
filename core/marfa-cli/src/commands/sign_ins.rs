@@ -118,7 +118,6 @@ pub fn run(command: SignInsCommand, remote: &Remote, out: &Printer) -> Result<()
     }
 }
 
-/// The sign-ins `kinds` names, less the ones kept, from a listing.
 fn chosen(answer: &Value, kinds: &[Kind], keep: &[String]) -> Vec<String> {
     let kinds = if kinds.is_empty() {
         &[Kind::Browser]
@@ -166,7 +165,6 @@ fn is_already_ended(error: &CliError) -> bool {
     matches!(error, CliError::Refused { status: 404, code, .. } if code == "sign_in_not_found")
 }
 
-/// What `end-all` did: the sign-ins it ended and the ones it could not.
 struct Outcome {
     ended: Vec<String>,
     failed: Vec<(String, CliError)>,
@@ -254,7 +252,6 @@ fn end_all(
     }
 }
 
-/// One line a sign-in: id, kind, name, and when it was last used.
 fn listing(answer: &Value) -> String {
     let rows = answer
         .get("data")

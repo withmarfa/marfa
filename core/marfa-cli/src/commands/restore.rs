@@ -51,7 +51,6 @@ fn texts(answer: &serde_json::Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The lines a restore's answer gives a person beside the answer itself.
 fn notes(answer: &serde_json::Value) -> Vec<String> {
     let mut notes = Vec::new();
     let skipped = texts(answer, "entries_skipped");

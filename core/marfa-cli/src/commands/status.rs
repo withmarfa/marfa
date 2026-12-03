@@ -82,7 +82,6 @@ pub fn run(remote: &Remote, out: &Printer) -> Result<(), CliError> {
     })
 }
 
-/// How many items there are in each state, or that there are none.
 pub fn items_line(stats: &Value) -> String {
     let counted: Vec<String> = stats
         .as_object()
@@ -103,7 +102,6 @@ pub fn items_line(stats: &Value) -> String {
     }
 }
 
-/// The instance as a line: its id, its name and the release it runs.
 pub fn instance_line(instance: &Value) -> String {
     let text = |name: &str| match instance.get(name) {
         Some(Value::String(text)) => printable(text),

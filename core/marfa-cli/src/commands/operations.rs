@@ -209,7 +209,6 @@ pub const OPERATIONS: &[Operation] = &[
     reached("unlinkCloud", "cloud unlink"),
 ];
 
-/// Published operations no command sends, each with why.
 #[cfg(test)]
 pub const NO_COMMAND: &[(&str, &str)] = &[
     (

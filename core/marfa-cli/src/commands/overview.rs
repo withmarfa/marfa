@@ -32,8 +32,6 @@ fn strings(value: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// A section of the answer: its heading, one line per row, and how many more
-/// the server held than it sent.
 fn section(
     lines: &mut Vec<String>,
     overview: &Value,
@@ -67,8 +65,6 @@ fn with_description(head: String, entry: &Value) -> String {
     }
 }
 
-/// The overview as text for a person: the instance, the credential, then one
-/// section for each list the server sent.
 pub fn describe(overview: &Value) -> String {
     let overview = &crate::output::printable_value(overview);
     let empty = Value::Null;

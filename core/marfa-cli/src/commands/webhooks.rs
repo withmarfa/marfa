@@ -255,10 +255,7 @@ fn listed_text(answer: &Value) -> String {
     table_with_head(&head, &rows).join("\n")
 }
 
-/// A created webhook, with the secret it answered on a line of its own,
-/// above the rest, as `keys create` leads with a new key. The secret is not
-/// in the description of the webhook, and a secret the caller supplied is
-/// not printed back.
+/// The new secret leads, as `keys create` leads with a key; a secret the caller supplied is not printed back.
 fn created_text(answer: &Value, args: &WebhookCreateArgs) -> String {
     let field = |name: &str| answer.get(name).and_then(Value::as_str).unwrap_or("");
     let events: Vec<&str> = answer
@@ -286,7 +283,6 @@ fn created_text(answer: &Value, args: &WebhookCreateArgs) -> String {
     access::indented(&first, &lines)
 }
 
-/// As [`created_text`] shows a new secret.
 fn replaced_text(answer: &Value, args: &WebhookReplaceSecretArgs) -> String {
     let field = |name: &str| answer.get(name).and_then(Value::as_str).unwrap_or("");
     let named = format!(

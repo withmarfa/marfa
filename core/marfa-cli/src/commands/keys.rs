@@ -243,8 +243,6 @@ pub struct KeyCreateArgs {
 }
 
 impl KeyCreateArgs {
-    /// Whether a flag names a part of what the key holds, which is what lets a
-    /// mint stand without taking the caller's set.
     fn names_access(&self) -> bool {
         let maps = &self.maps;
         self.no_permissions
@@ -315,7 +313,6 @@ fn hold_nothing(body: &mut Map<String, Value>) {
     }
 }
 
-/// Names every permission and `*` at `write` in each map.
 fn hold_everything(body: &mut Map<String, Value>) {
     body.insert(
         "permissions".into(),
@@ -380,8 +377,6 @@ pub struct ExpiryArgs {
 }
 
 impl ExpiryArgs {
-    /// The `expires_at` the flags name, given the time now in seconds since
-    /// the Unix epoch.
     pub fn instant(&self, now: u64) -> Result<Option<String>, CliError> {
         if let Some(text) = &self.expires_in {
             let seconds = parse_duration(text)?;
@@ -403,8 +398,6 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// A whole number of seconds from a number and one unit: `s`, `m`, `h`, `d`
-/// or `w`. A week is seven days, and a day twenty-four hours.
 fn parse_duration(text: &str) -> Result<u64, CliError> {
     let invalid = || {
         CliError::Invalid(format!(
@@ -436,7 +429,6 @@ fn parse_duration(text: &str) -> Result<u64, CliError> {
         .ok_or_else(|| CliError::Invalid(format!("--expires-in: `{text}` is too far ahead")))
 }
 
-/// The time `after` seconds past `now`, as `2030-01-31T12:00:00Z`.
 fn format_instant(now: u64, after: u64) -> Result<String, CliError> {
     // Four-digit years only, the range the server accepts.
     const LAST_SECOND_OF_9999: u64 = 253_402_300_799;
@@ -608,8 +600,6 @@ pub fn run(
     }
 }
 
-/// One line naming a key, then what it claims and when it was made and used,
-/// then what it holds in the words the pages use.
 fn key_text(key: &Value) -> String {
     let field = |name: &str| key.get(name).and_then(Value::as_str);
     let text = |name: &str| printable(field(name).unwrap_or(""));
@@ -657,7 +647,6 @@ fn key_text(key: &Value) -> String {
     access::indented(&line, &lines)
 }
 
-/// Each key as `key_text` writes it, one after another.
 fn listing(answer: &Value) -> String {
     let keys = answer
         .get("data")
@@ -670,10 +659,7 @@ fn listing(answer: &Value) -> String {
     keys.iter().map(key_text).collect::<Vec<_>>().join("\n")
 }
 
-/// Checked against the server first, so a wrong key fails here, not later.
-/// The check is the key reading itself, which every key may do whatever it
-/// holds (`keys-and-oauth/current-key`): a key that reaches no type is kept
-/// as readily as one that reaches them all.
+/// Checked against the server first, with the key reading itself, which every key may do (`keys-and-oauth/current-key`).
 fn keep(remote: &Remote, out: &Printer, resume: &dyn Fn(&str)) -> Result<(), CliError> {
     credentials::refuse_if_off()?;
     let key = match remote.credential() {
@@ -723,7 +709,6 @@ fn read_line(empty: &str) -> Result<String, CliError> {
     Ok(line)
 }
 
-/// A minted key is shown once, so the plaintext leads the line.
 fn print_minted(answer: &Value, out: &Printer) -> Result<(), CliError> {
     out.report(answer, minted_text)
 }

@@ -138,7 +138,6 @@ pub fn data_delete_request(vendor: &str) -> Request {
     Request::delete(&["app-vendors", vendor, "data"])
 }
 
-/// The types with their counts, then the page of items with each one's state.
 fn data_text(answer: &Value) -> String {
     let text = |value: &Value, name: &str| match &value[name] {
         Value::String(held) => printable(held),
@@ -198,7 +197,6 @@ fn data_text(answer: &Value) -> String {
     lines.join("\n")
 }
 
-/// The removed items, removed types and remaining items one removal answered.
 fn removal_counts(vendor: &str, answer: &Value) -> Result<(u64, u64, u64), CliError> {
     let count = |name: &str| {
         answer.get(name).and_then(Value::as_u64).ok_or_else(|| {
@@ -214,7 +212,6 @@ fn removal_counts(vendor: &str, answer: &Value) -> Result<(u64, u64, u64), CliEr
     ))
 }
 
-/// A failure after some pages, which only a request that got no answer may carry on from.
 fn partly_deleted(vendor: &str, items: u64, error: CliError) -> CliError {
     if items == 0 {
         return error;
@@ -233,7 +230,6 @@ fn partly_deleted(vendor: &str, items: u64, error: CliError) -> CliError {
     ))
 }
 
-/// Each request takes up to 1,000 items; the types go with the one that empties the namespace.
 fn delete_data(vendor: &str, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     let (mut items, mut types) = (0_u64, 0_u64);
     loop {

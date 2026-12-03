@@ -36,7 +36,6 @@ pub fn list_request() -> Request {
     Request::get(&["connector-hosts"])
 }
 
-/// A host named by its ID, or by a name exactly one host has.
 pub fn resolve(remote: &Remote, host: &str) -> Result<String, CliError> {
     if marfa_rules::validation::id("host", host).is_ok() {
         return Ok(host.to_string());

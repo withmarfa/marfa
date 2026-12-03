@@ -201,7 +201,6 @@ pub struct GroupsArgs {
 }
 
 impl GroupsArgs {
-    /// The body `POST /items/{id}/tables/{table}/groups` takes.
     pub fn body(&self) -> Map<String, Value> {
         let group: Vec<Value> = self
             .groups
@@ -310,7 +309,6 @@ pub fn undo_request(item: &str, table: &str, batch: &str) -> Request {
     Request::post(&["items", item, "tables", table, "batches", batch, "undo"])
 }
 
-/// Paths within the one row `put` or `patch` sent, not its place in the batch.
 pub fn for_one_row(error: CliError) -> CliError {
     let CliError::Refused {
         status,
