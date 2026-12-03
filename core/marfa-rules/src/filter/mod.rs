@@ -70,7 +70,6 @@ pub enum Literal {
 }
 
 impl Literal {
-    /// The text a pattern operator matches.
     pub fn text(&self) -> String {
         match self {
             Literal::Text(text) => text.clone(),

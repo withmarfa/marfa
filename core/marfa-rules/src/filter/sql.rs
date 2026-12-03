@@ -8,7 +8,6 @@ use crate::error::{Result, RuleError};
 use crate::query::escape_like;
 use crate::schema::{TEXT_KEY_CLOSE, text_key_open};
 
-/// A value a compiled statement binds to a `?`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Bind {
     Null,
@@ -19,14 +18,11 @@ pub enum Bind {
 /// Where compiled SQL goes: its text, and the values its `?` marks bind in order.
 pub trait Sink {
     fn push(&mut self, text: &str);
-    /// Writes a `?` and keeps `value` for it.
     fn bind(&mut self, value: Bind);
 }
 
-/// What an item filter's storage differs in.
 #[derive(Clone, Copy, Debug)]
 pub struct Items<'a> {
-    /// The alias of the table holding the items.
     pub alias: &'a str,
     /// Guard malformed JSON so one damaged row cannot fail the query.
     pub unreadable_properties: bool,
@@ -54,7 +50,6 @@ impl Items<'_> {
 /// A term of an item filter that reads a relation, which each storage writes in its own tables.
 #[derive(Clone, Copy, Debug)]
 pub enum Relation<'a> {
-    /// The item holds this tag.
     Tag(&'a Literal),
     Tags {
         present: bool,
@@ -63,10 +58,8 @@ pub enum Relation<'a> {
         edge_type: &'a str,
         backref: bool,
         negated: bool,
-        /// The item at the far end, when the term names one.
         to: Option<&'a Literal>,
     },
-    /// Whether the item is selected as a part of a host, rather than not.
     Part {
         selected: bool,
     },
@@ -82,7 +75,6 @@ pub fn bound(literal: &Literal) -> Bind {
     }
 }
 
-/// Binds each entry, with `, ` between.
 pub fn list<S: Sink>(out: &mut S, entries: &[impl AsRef<str>]) {
     for (at, entry) in entries.iter().enumerate() {
         if at > 0 {
@@ -104,7 +96,6 @@ fn operator(compare: Compare) -> &'static str {
     }
 }
 
-/// `held` compared with `value`.
 pub fn compared<S: Sink>(
     out: &mut S,
     held: impl FnOnce(&mut S),
@@ -121,7 +112,6 @@ pub fn compared<S: Sink>(
     out.push(" ESCAPE '\\'");
 }
 
-/// How a text compares with a text literal in [`held_property`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Texts {
     /// Byte by byte, for a column whose type the table declares.
@@ -216,13 +206,7 @@ fn json_path<S: Sink>(out: &mut S, name: &str) {
     out.bind(Bind::Text(format!("$.{name}")));
 }
 
-/// A condition on member `name` of the item's `properties`.
-///
-/// A list is judged by its scalar members when the literal is text, or when it
-/// is a number or a boolean compared with `eq`, `neq` or `contains`. `neq`
-/// holds when no member is equal. `contains` with a number or a boolean uses
-/// that equality: a text search would still match the digits of another number.
-/// Any other comparison reads the whole value.
+/// A condition on member `name` of the item's `properties`. A list is judged by its scalar members for text, and for a number or a boolean under `eq`, `neq` or `contains`; `neq` holds when no member is equal, and any other comparison reads the whole value. `contains` with a number or a boolean uses equality, because a text search would match the digits of another number.
 fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Literal) {
     let source = items.properties();
     items.guarded(out, |out| {
@@ -472,7 +456,6 @@ pub fn row_filter<S: Sink>(
     })
 }
 
-/// A row filter that names only columns `has_column` says the table declares.
 pub fn table_filter(filter: &str, has_column: impl Fn(&str) -> bool) -> Result<Expression> {
     let expression = parse_rows(filter)?;
     for condition in &expression.conditions {
@@ -487,7 +470,6 @@ pub fn table_filter(filter: &str, has_column: impl Fn(&str) -> bool) -> Result<E
     Ok(expression)
 }
 
-/// A column a table adds up, by the way it adds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Adding {
     pub name: String,
@@ -495,7 +477,6 @@ pub struct Adding {
     pub way: String,
 }
 
-/// The columns of `columns` that add up and that a client can name.
 pub fn adding(columns: &Map<String, Value>) -> Vec<Adding> {
     columns
         .iter()
@@ -511,7 +492,7 @@ pub fn adding(columns: &Map<String, Value>) -> Vec<Adding> {
         .collect()
 }
 
-/// `count` counts the rows that hold any value. `number` gives a value held as a number, `typed` a date as itself (`order_value_key_sql`), and `held` the value as stored. A total takes only the values the column's own type takes: an `integer` column's whole numbers in the exact range, and a `datetime` column's times as `datetime_instant_sql` reads them. A datetime extremum is answered as UTC text.
+/// `count` counts the rows that hold any value. `number` gives a value held as a number, `typed` a date as itself (`order_value_key_sql`), `held` the value as stored. A total takes only the values the column's own type takes; a datetime extremum is answered as UTC text.
 pub fn total<S: Sink>(
     out: &mut S,
     adding: &Adding,

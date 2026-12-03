@@ -424,13 +424,11 @@ impl Schedule {
         None
     }
 
-    /// The first occurrence.
     pub fn span(&self) -> (i64, i64) {
         (self.start_ms, self.end_of(self.start_ms))
     }
 }
 
-/// Whether no month a rule can reach has any day of the month it names.
 fn names_no_day(rule: &Rule) -> bool {
     let Some(days) = &rule.bymonthday else {
         return false;

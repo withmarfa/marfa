@@ -33,7 +33,6 @@ impl Ordered {
     }
 }
 
-/// The registry as it stands, and as it would stand once the type is replaced.
 struct Replaced<'a> {
     before: &'a Registry,
     after: Registry,
@@ -473,7 +472,6 @@ pub fn declared_conflicts(types: &[Value]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Each field as stored, with a required name an ancestor gives restated in the type.
 fn stored_fields(fields: &Obj, required_names: &[String], ancestry: &Ancestry) -> Obj {
     let mut normalized = Map::new();
     for (name, definition) in fields {
@@ -604,7 +602,6 @@ fn thumbnail_names(fields: Option<&Obj>, ancestry: &Ancestry) -> HashSet<String>
     found
 }
 
-/// The faults in a type's description, guidance and nested descriptions, as a registration finds them.
 pub fn text_issues(obj: &Obj) -> Vec<Issue> {
     let mut errors = Vec::new();
     validate_text(
@@ -1250,7 +1247,6 @@ fn validate_status_fields(
     }
 }
 
-/// Each word `child` declares for its status field that a type above it already gives.
 fn word_repeats<'a>(registry: &'a Registry, child: &'a Obj) -> Vec<(&'a str, &'a str)> {
     let rows = registry.chain_through(child);
     let mut name: Option<&str> = None;
@@ -1366,7 +1362,6 @@ fn validate_thumbnails(
     }
 }
 
-/// The names of the thumbnail fields a type holds, its own and those it inherits.
 fn thumbnails_through<'a>(registry: &'a Registry, child: &'a Obj) -> HashSet<&'a str> {
     let mut names: HashSet<&str> = HashSet::new();
     for row in registry.chain_through(child) {

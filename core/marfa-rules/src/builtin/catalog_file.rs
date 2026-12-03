@@ -346,7 +346,6 @@ pub(super) fn register_types(types: &[Source]) -> Result<Vec<Registered>, Vec<St
     Ok(held.into_values().collect())
 }
 
-/// A lowercase word, or words joined by single hyphens, that starts with a letter.
 fn is_kebab_word(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.split('-').all(|part| {

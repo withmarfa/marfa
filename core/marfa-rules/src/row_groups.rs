@@ -1,6 +1,4 @@
-//! Totals by group over a table's rows: the groupings a read names, the key
-//! each row is counted under and the order of the groups, as a working copy
-//! and the server answer them.
+//! Totals by group over a table's rows, answered the same by a working copy and the server.
 
 use std::collections::HashMap;
 
@@ -22,7 +20,6 @@ pub const KEY_FUNCTION: &str = "marfa_row_group_key";
 const BODY_KEYS: [&str; 3] = ["group", "filter", "time_zone"];
 const GROUPING_KEYS: [&str; 2] = ["by", "bucket"];
 
-/// What a read names wrong, by the field at fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub field: String,
@@ -36,7 +33,6 @@ fn refused(field: impl Into<String>, message: impl Into<String>) -> Refused {
     }
 }
 
-/// One level of grouping: a column the table declares, its type, and the bucket a date falls in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grouping {
     pub column: String,
@@ -44,7 +40,6 @@ pub struct Grouping {
     pub bucket: Option<DateBucket>,
 }
 
-/// A read of a table's groups, judged against the table's columns.
 #[derive(Clone, Debug)]
 pub struct Asked {
     pub groupings: Vec<Grouping>,
@@ -52,7 +47,6 @@ pub struct Asked {
     pub zone: Zone,
 }
 
-/// The zone a read names, or UTC.
 pub fn zone_named(name: Option<&str>) -> Result<Zone, Refused> {
     match name {
         None => Ok(Zone::UTC),
@@ -65,7 +59,6 @@ pub fn zone_named(name: Option<&str>) -> Result<Zone, Refused> {
     }
 }
 
-/// Reads a body of `group`, `filter` and `time_zone`, refusing any other key.
 pub fn asked(body: &Map<String, Value>, columns: &Map<String, Value>) -> Result<Asked, Refused> {
     if let Some(key) = body.keys().find(|key| !BODY_KEYS.contains(&key.as_str())) {
         return Err(refused(
@@ -95,7 +88,6 @@ pub fn asked(body: &Map<String, Value>, columns: &Map<String, Value>) -> Result<
     })
 }
 
-/// The groupings `group` names: one or two, each `by` a column the table declares and a `bucket` only on a date.
 pub fn groupings(
     group: Option<&Value>,
     columns: &Map<String, Value>,
@@ -173,7 +165,6 @@ fn grouping(at: usize, entry: &Value, columns: &Map<String, Value>) -> Result<Gr
     })
 }
 
-/// A value SQLite hands the key function.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Held<'a> {
     Null,
@@ -227,9 +218,7 @@ impl Grouping {
         )
     }
 
-    /// The key a row is counted under, as JSON text, or `None` for the null group.
-    ///
-    /// `json_type` and `raw` are the value as `json_type` and `json_extract` read it. `typed` is a date's or datetime's sort key (`order_value_key_sql`), a date as itself and a datetime as UTC milliseconds, and for an `item` column the id the row records as written to a column of type `item`.
+    /// The key a row is counted under, as JSON text, or `None` for the null group. `json_type` and `raw` are the value as `json_type` and `json_extract` read it. `typed` is a date's or datetime's sort key (`order_value_key_sql`), or for an `item` column the id the row records.
     pub fn key(
         &self,
         zone: &Zone,
@@ -283,7 +272,7 @@ impl Grouping {
     }
 }
 
-/// `KEY_FUNCTION(level, json_type, raw, typed, outer)` for grouping `level`, the caller writing each value of the column and, for the inner grouping, the outer key's number.
+/// `KEY_FUNCTION(level, json_type, raw, typed, outer)` for grouping `level`; `outer` is the outer key's number for the inner grouping.
 pub fn key_sql<S: Sink>(
     out: &mut S,
     level: usize,
@@ -312,11 +301,10 @@ pub fn key_sql<S: Sink>(
     out.push(")");
 }
 
-/// A read met more than [`MAX_GROUPS`] groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooMany;
 
-/// The groups a read meets, each numbered as it first appears so SQL groups by a small integer, and refused at the first group past [`MAX_GROUPS`].
+/// The groups a read meets, each numbered as it first appears so SQL groups by a small integer; refused past [`MAX_GROUPS`].
 #[derive(Debug)]
 pub struct Keys {
     groupings: Vec<Grouping>,
@@ -377,7 +365,6 @@ impl Keys {
     }
 }
 
-/// One group as SQL counted it: the number [`Keys::number`] gave its key, its count and its totals as answered.
 #[derive(Clone, Debug)]
 pub struct Counted {
     pub number: i64,
@@ -398,7 +385,7 @@ fn group_of(key: &Value, counted: &Counted) -> Value {
     Value::Object(group)
 }
 
-/// The answer: `row_count` and `totals` over every row selected, and the groups in key order, the null group last, each outer group holding its inner ones where the read names two groupings.
+/// `row_count` and `totals` over every row selected, then the groups in key order, the null group last, each outer group holding its inner ones.
 pub fn answer(
     keys: &Keys,
     row_count: Value,

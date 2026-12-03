@@ -6,8 +6,7 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-/// An id as the server mints one, in its hyphenated form: what a link names
-/// an item by, whatever items are titled.
+/// An id as the server mints one, in its hyphenated form.
 pub fn is_id(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
@@ -16,8 +15,7 @@ pub fn is_id(text: &str) -> bool {
         })
 }
 
-/// What was typed inside `[[ ]]`, in a body's link or a frontmatter line,
-/// and the name it is read as, which is what comes before a `|` or a `#`.
+/// What was typed inside `[[ ]]`, and the name it is read as: what comes before a `|` or `#`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {
     pub raw: String,
@@ -34,11 +32,8 @@ impl Typed {
     }
 }
 
-/// Byte ranges into the text between a link's brackets: the name up to the
-/// first `|` or `#`; where `#` comes first, a heading up to the next `|`; and
-/// an alias after the first `|`. Each is trimmed, and an empty heading or
-/// alias is none. With `escaped`, the backslash of a `\|` is part of the bar,
-/// so it ends no name or heading.
+/// With `escaped`, the backslash of a `\|` is part of the bar, so it ends no name or heading.
+/// The name runs to the first `|` or `#`; where `#` comes first, a heading runs to the next `|`; an alias follows the first `|`. Each is trimmed, and an empty heading or alias is none.
 struct Split {
     name: Range<usize>,
     heading: Option<Range<usize>>,
@@ -78,8 +73,6 @@ fn split(inner: &str, escaped: bool) -> Split {
     }
 }
 
-/// `range` of `text` without the white space `str::trim` takes off; an
-/// empty range where nothing is left, at its start.
 fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
     let part = &text[range.clone()];
     let start = range.start + (part.len() - part.trim_start().len());
@@ -91,8 +84,6 @@ fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
     }
 }
 
-/// A `[[`…`]]` in a body outside code and comments: its byte range, the
-/// `!` of an embed included, and the range between its brackets.
 struct Bracketed {
     whole: Range<usize>,
     inner: Range<usize>,
@@ -102,13 +93,11 @@ struct Bracketed {
 }
 
 impl Bracketed {
-    /// What it holds in `body`, as it is read.
     fn read<'a>(&self, body: &'a str) -> Cow<'a, str> {
         read_bars(&body[self.inner.clone()], self.escaped)
     }
 }
 
-/// `written` with each `\|` read as `|`, if it is `escaped`.
 fn read_bars(written: &str, escaped: bool) -> Cow<'_, str> {
     if escaped {
         Cow::Owned(written.replace("\\|", "|"))
@@ -117,11 +106,8 @@ fn read_bars(written: &str, escaped: bool) -> Cow<'_, str> {
     }
 }
 
-/// Each `[[`…`]]` and `![[`…`]]` in `body` outside code and comments, in one
-/// pass. One holds no line break and no `[[`: the last `[[` before a `]]` on
-/// its line opens it, so a bracket left open never takes in the link after
-/// it. The brackets are found with code and comments blanked, so a `]]` in a
-/// code span closes nothing; the caller reads what they hold from `body`.
+/// The last `[[` before a `]]` on a line opens it, so a bracket left open never takes in the link after it.
+/// Found with code and comments blanked, so a `]]` in a code span closes nothing.
 fn bracketed(body: &str) -> Vec<Bracketed> {
     let text = without_code(body);
     let bytes = text.as_bytes();
@@ -158,23 +144,19 @@ fn bracketed(body: &str) -> Vec<Bracketed> {
     found
 }
 
-/// The links of `body`: each `[[`…`]]` that is not an embed.
 fn link_brackets(body: &str) -> impl Iterator<Item = Bracketed> {
     bracketed(body).into_iter().filter(|found| !found.embed)
 }
 
 /// A link in a body that names another item.
 pub struct BodyLink {
-    /// The text between its brackets, trimmed, as it is read. This is what
-    /// the link is bound and recorded by.
+    /// The text between its brackets, trimmed, as read: what the link is bound and recorded by.
     pub target: String,
     /// The same text as it is written.
     pub written: String,
 }
 
-/// The links of a body that name another item, in order and once for each
-/// way they read. A link naming only a heading stays within this document, so
-/// it is no edge.
+/// Links naming another item, in order and once for each way they read; a heading-only link is no edge.
 pub fn body_links(body: &str) -> Vec<BodyLink> {
     let mut found: Vec<BodyLink> = Vec::new();
     for bracket in link_brackets(body) {
@@ -193,7 +175,6 @@ pub fn body_links(body: &str) -> Vec<BodyLink> {
     found
 }
 
-/// The text each link of a body is read as (`BodyLink::target`).
 pub fn links(body: &str) -> Vec<String> {
     body_links(body)
         .into_iter()
@@ -205,13 +186,10 @@ pub fn links(body: &str) -> Vec<String> {
 /// UTF-16 code units in the text, as an editor counts them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkParts {
-    /// As it appears in the text, brackets included.
     pub text: String,
     pub start: u64,
     pub end: u64,
-    /// The text between the brackets, trimmed, with each `\|` of a link in a
-    /// table cell read as `|`, which is what a link is bound by and what
-    /// `link_candidates` takes.
+    /// The text between the brackets, trimmed, with `\|` in a table cell read as `|`: what a link is bound by.
     pub target: String,
     /// What the link names. Empty for a link to a heading of the same text.
     pub name: LinkPart,
@@ -223,15 +201,13 @@ pub struct LinkParts {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkPart {
-    /// As it is read, which is as it is written but for a `\|` in the alias of
-    /// a link in a table cell. `start` and `end` place it as it is written.
+    /// As read, so a `\|` in the alias of a table-cell link is `|`; `start` and `end` place it as written.
     pub text: String,
     pub start: u64,
     pub end: u64,
 }
 
-/// Every link in `text` in order, repeats included: each that the edges of a
-/// body are read from, and each naming only a heading.
+/// Every link in `text` in order, repeats and heading-only links included.
 pub fn link_parts(text: &str) -> Vec<LinkParts> {
     let mut units = Utf16::new(text);
     let mut found = Vec::new();
@@ -280,8 +256,6 @@ pub fn link_parts(text: &str) -> Vec<LinkParts> {
     found
 }
 
-/// Byte offsets as UTF-16 offsets, asked in increasing order, in one pass
-/// over the text.
 struct Utf16<'a> {
     text: &'a str,
     byte: usize,
@@ -316,8 +290,7 @@ pub enum Embed {
     Named { raw: String, name: String },
     /// `![alt](path)`, the path as `local` reads it.
     Path { raw: String, path: String },
-    /// `![alt](a b.png)`: a raw space, which ends a Markdown path, so what
-    /// the parentheses hold is kept whole to say so.
+    /// `![alt](a b.png)`: a raw space ends a Markdown path, so what the parentheses hold is kept whole.
     Spaced { raw: String, path: String },
 }
 
@@ -390,8 +363,6 @@ pub fn embeds(body: &str) -> Vec<Embed> {
     found
 }
 
-/// The table cells of a text, in a quote or a callout too, read once a link
-/// or an embed asks and walked in the order of the text.
 struct TableCells<'a> {
     text: &'a str,
     cells: Option<Peekable<std::vec::IntoIter<Range<usize>>>>,
@@ -402,7 +373,6 @@ impl<'a> TableCells<'a> {
         TableCells { text, cells: None }
     }
 
-    /// Whether a cell holds the byte offset `at`, asked in increasing order.
     fn holds(&mut self, at: usize) -> bool {
         let text = self.text;
         let cells = self
@@ -413,10 +383,7 @@ impl<'a> TableCells<'a> {
     }
 }
 
-/// The byte ranges of the table cells in `text`, in order. Read from the raw
-/// body: a blanked code span would change what a header row says and so
-/// whether a table is one. A `[[` is never found in code, so a table in a
-/// fenced block adds no link or embed.
+/// Read from the raw body: a blanked code span would change what a header row says, and so whether a table is one.
 fn table_cells_of(text: &str) -> Vec<Range<usize>> {
     pulldown_cmark::Parser::new_ext(text, pulldown_cmark::Options::ENABLE_TABLES)
         .into_offset_iter()
@@ -430,8 +397,7 @@ fn table_cells_of(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// A body with its code and comments blanked, byte for byte, since Obsidian
-/// shows an embed in either as text: fenced blocks, inline spans, `%%` and `<!-- -->`.
+/// A body with code and comments blanked byte for byte, as Obsidian shows an embed in either as text.
 fn without_code(body: &str) -> String {
     let blank = |out: &mut [u8]| {
         out.iter_mut()
@@ -513,7 +479,6 @@ fn without_code(body: &str) -> String {
 enum Image {
     /// A destination, and how much of the text after `![` the image takes.
     Path(String, usize),
-    /// Text a raw space runs through, which is no destination.
     Spaced(String, usize),
 }
 
@@ -573,11 +538,7 @@ fn is_address(destination: &str) -> bool {
             .all(|glyph| glyph.is_ascii_alphanumeric() || matches!(glyph, '+' | '.' | '-'))
 }
 
-/// The file a destination names, read in CommonMark's order: a backslash
-/// before ASCII punctuation is that character, then the first `?` or `#`
-/// ends the path (an escaped one is literal in the destination, which is
-/// still a URL), then each percent escape is its byte. `%5C` and `%23` so
-/// stay a backslash and a `#` in the name.
+/// CommonMark's order: a backslash before ASCII punctuation is that character, then the first `?` or `#` ends the path, then each percent escape is its byte, so `%5C` and `%23` stay a backslash and a `#` in the name.
 fn local(destination: &str) -> String {
     let bytes = destination.as_bytes();
     let mut unescaped = Vec::with_capacity(bytes.len());
@@ -912,7 +873,6 @@ mod tests {
         assert_eq!(embeds(coded), vec![named("![[t.png\\|200]]", "t.png")]);
     }
 
-    /// `cell` in a table of its own, in a quote and in a callout.
     fn tables_holding(cell: &str) -> [String; 3] {
         let table = format!("| h | h |\n| - | - |\n| a | {cell} |");
         let quoted = |first: &str| {

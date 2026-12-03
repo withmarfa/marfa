@@ -15,11 +15,10 @@ const BODY_PROPERTY: &str = "body";
 pub struct ItemDisplay {
     /// None where no name field holds text, so each app chooses its own word.
     pub name: Option<String>,
-    /// The body's text with Markdown removed, from after the headings it starts with; None where nothing is left beyond them and the line the item is named by.
+    /// The body's text with Markdown removed, after the headings it starts with; None where nothing is left beyond them and the line the item is named by.
     pub preview: Option<String>,
 }
 
-/// The name `display` gives, without building the preview.
 pub fn display_name(
     properties: &Map<String, Value>,
     title_field: Option<&str>,
@@ -68,7 +67,6 @@ pub fn title_name(properties: &Map<String, Value>, title_field: Option<&str>) ->
         })
 }
 
-/// The name of a part named after its host: the edge type's label, a space and the host's name.
 pub fn part_name(label: &str, host_name: &str) -> Option<String> {
     let mut plain = Plain::new(NAME_POINTS);
     plain.push_str(label);
@@ -77,7 +75,7 @@ pub fn part_name(label: &str, host_name: &str) -> Option<String> {
     plain.finish()
 }
 
-/// A part named after its host. Its name comes from no line of its body, so the preview leaves none out for the name.
+/// A part named after its host. Its name comes from no line of its body, so the preview leaves none out.
 pub fn part_display(
     properties: &Map<String, Value>,
     body_field: Option<&str>,
@@ -186,12 +184,11 @@ impl<'a> Iterator for Lines<'a> {
     }
 }
 
-/// Control characters read as spaces, whitespace runs collapsed, ends trimmed, cut at `limit` code points. It stops taking text past `limit`, so a long body is not read to its end.
+/// Control characters read as spaces, whitespace runs collapsed, ends trimmed, cut at `limit` code points. It stops taking text past `limit`.
 struct Plain {
     text: String,
     points: usize,
     space: bool,
-    /// Whether it was given anything but whitespace, a control character included.
     seen: bool,
     limit: usize,
 }
@@ -255,7 +252,6 @@ impl Plain {
     }
 }
 
-/// Lines up to and including the index `skipped` are left out, and so are the headings before the first text.
 fn preview(text: &str, skipped: Option<usize>) -> Option<String> {
     let mut plain = Plain::new(PREVIEW_POINTS);
     let notes = Notes::new(text);
@@ -322,7 +318,6 @@ fn fold(label: &str) -> String {
     label.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// The label of a footnote definition that opens `content`, `[^label]:`.
 fn footnote_definition(content: &str) -> Option<&str> {
     let rest = content.strip_prefix("[^")?;
     let close = rest.find(']')?;
@@ -373,15 +368,11 @@ fn yaml_line(line: &str) -> bool {
 struct Markdown<'a> {
     lines: Peekable<Enumerate<Lines<'a>>>,
     fence: Option<(char, usize)>,
-    /// Inside a footnote definition, which runs on over the indented lines after its first.
     footnote: bool,
-    /// Inside a table, whose rows follow its delimiter row.
     table: bool,
-    /// Set while the lines of headings are passed over.
     skip_headings: bool,
     /// Inside a paragraph, a quote's or a list item's included, so no later line of it opens a setext heading.
     paragraph: bool,
-    /// Where set, the labels of the footnote definitions read.
     labels: Option<HashSet<String>>,
 }
 
@@ -402,7 +393,6 @@ impl<'a> Markdown<'a> {
         }
     }
 
-    /// The case folded labels of the footnote definitions on the lines that are not in a fence, front matter or another definition.
     fn definitions(text: &'a str) -> HashSet<String> {
         let mut markdown = Markdown::new(text);
         markdown.labels = Some(HashSet::new());
@@ -481,7 +471,6 @@ impl<'a> Iterator for Markdown<'a> {
     }
 }
 
-/// The cells of `text` where `next` is the delimiter row that makes it a table's header.
 fn table_header(text: &str, next: Option<&str>) -> Option<Vec<String>> {
     if !text.contains('|') {
         return None;
@@ -506,7 +495,6 @@ fn is_underline(line: &str) -> bool {
     })
 }
 
-/// Whether `line`, which is no underline, ends the paragraph above it.
 fn ends_paragraph(line: &str, next: Option<&str>) -> bool {
     let content = line.trim_start_matches(char::is_whitespace);
     // CommonMark lets a list item end a paragraph only where it holds text and is a bullet or numbered 1.
@@ -589,7 +577,6 @@ fn cells(row: &str) -> Vec<String> {
     cells
 }
 
-/// The column count of a delimiter row, none where `row` is not one.
 fn delimiter_columns(row: &str) -> Option<usize> {
     let row = row.trim();
     if !row.contains('|') {
@@ -680,7 +667,6 @@ fn list_marker(line: &str) -> Option<&str> {
     marker(rest, ".").or_else(|| marker(rest, ")"))
 }
 
-/// The rest of `line` after a callout's `[!type]` marker and its `+` or `-`.
 fn callout_marker(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("[!")?;
     let close = rest.find(']')?;
@@ -824,7 +810,6 @@ fn reference(chars: &[char]) -> Option<(String, usize)> {
     (decoded != source).then_some((decoded, name + 2))
 }
 
-/// The index of the `==` that closes a highlight whose text starts at `from`.
 fn highlight_close(chars: &[char], from: usize) -> Option<usize> {
     let mut at = from;
     while at < chars.len() {

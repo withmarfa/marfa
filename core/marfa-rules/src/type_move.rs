@@ -10,7 +10,6 @@ pub enum Holder {
     View,
 }
 
-/// Why a move cannot rewrite a setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     FilterTerm,
@@ -23,7 +22,6 @@ pub struct Named {
     pub reason: Option<Reason>,
 }
 
-/// The fields of one folder or view that name `from`, and its settings as the move leaves them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Moved {
     pub named: Vec<Named>,
@@ -101,7 +99,6 @@ pub fn settings(
     moved
 }
 
-/// The fields that name `type_id` as a move would rewrite them.
 pub fn names(holder: Holder, settings: &Map<String, Value>, type_id: &str) -> Vec<&'static str> {
     let mut named = Vec::new();
     let query = settings.get("query").and_then(Value::as_object);

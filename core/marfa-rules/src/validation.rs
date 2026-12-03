@@ -215,7 +215,6 @@ pub fn cleared_names(cleared: &[String], set: &Map<String, Value>) -> Result<(),
     refuse(Code::ValidationError, faults)
 }
 
-/// Whether `id` is a lowercase UUIDv7, the only form the server accepts as an id.
 pub fn is_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     let hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
@@ -568,12 +567,8 @@ pub fn url_value(text: &str) -> Option<String> {
     taken.then_some(kept)
 }
 
-/// The longest an owner's username may be, in characters.
 pub const MAX_USERNAME_CHARS: usize = 64;
 
-/// The owner's username as stored, or None where the text is refused. Surrounding whitespace is
-/// trimmed and ASCII capitals are lowercased; what remains is 1 to 64 of `a` to `z`, `0` to `9`, `.`,
-/// `_` and `-`.
 pub fn username(text: &str) -> Option<String> {
     let name = text.trim().to_ascii_lowercase();
     let kept = |ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ".-_".contains(ch);

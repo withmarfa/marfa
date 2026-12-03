@@ -6,7 +6,6 @@ use super::{Issue, Obj};
 use crate::error::RuleError;
 use crate::grammar;
 
-/// A body the server refuses before it judges the definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Early {
     NoFields,
@@ -36,7 +35,6 @@ impl Early {
         }
     }
 
-    /// The root a refusal names in `details.namespace`.
     pub fn namespace(self) -> Option<&'static str> {
         match self {
             Early::Reserved(root) => Some(root),
@@ -81,7 +79,6 @@ pub fn early_refusal(body: &Obj) -> Result<Option<Early>, RuleError> {
     Ok(grammar::is_common(id).then_some(Early::Installed))
 }
 
-/// What `validate_type`'s faults are answered as: the first of these a fault carries, else `invalid_schema`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaVerdict {
     PropertyShadowsField,

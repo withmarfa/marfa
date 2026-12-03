@@ -346,7 +346,6 @@ pub fn cascade_reach<G: Graph>(graph: &G, start: &str) -> Result<Vec<String>, G:
     Ok(reached)
 }
 
-/// None where the path does not lie inside a folder.
 pub fn depth_inside_folder(path: &str) -> Option<usize> {
     let bytes = path.as_bytes();
     let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';

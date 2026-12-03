@@ -93,7 +93,6 @@ pub const MAX_POLICY_VERSIONS: i64 = 1_000_000;
 pub const MERGE_STRATEGIES: [&str; 2] = ["last_writer_wins", "keep_both_copies"];
 pub const REFUSED_TYPE_KEYS: [&str; 3] = ["states", "default_state", "transitions"];
 
-/// One fault in a registration, as the wire's `details.errors` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Issue {
     pub field: String,

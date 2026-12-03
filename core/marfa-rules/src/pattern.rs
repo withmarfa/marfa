@@ -12,7 +12,6 @@ use unicode_normalization::UnicodeNormalization;
 /// One line of a list, as it decides between two that match.
 #[derive(Debug, Clone)]
 pub struct Line {
-    /// The line's place in its list.
     pub index: usize,
     pub is_whitelist: bool,
     pub is_only_dir: bool,
@@ -59,7 +58,6 @@ pub fn compile_list(list: &str, lines: &[String]) -> Result<Compiled, String> {
 #[derive(Debug)]
 pub struct Set {
     pub set: RegexSet,
-    /// Each pattern in `set`, in order.
     pub lines: Vec<Line>,
 }
 
@@ -70,8 +68,7 @@ pub struct Built {
     pub folded: Set,
 }
 
-/// A list ready to match with, or the refusal naming the line that is no
-/// pattern, or saying the list compiles past the bound.
+/// A list ready to match with, or the refusal naming the line that is no pattern or that the list compiles past the bound.
 pub fn build_list(list: &str, lines: &[String]) -> Result<Built, String> {
     let compiled = compile_list(list, lines)?;
     let set = |form: Form| match limited_set(&form.regexes) {
@@ -87,8 +84,6 @@ pub fn build_list(list: &str, lines: &[String]) -> Result<Built, String> {
     })
 }
 
-/// The refusal for a form that failed to compile together: the line whose
-/// regex fails alone, or the list's length.
 fn read_again(list: &str, lines: &[String], form: &Form, error: &regex::Error) -> String {
     for (regex, line) in form.regexes.iter().zip(&form.lines) {
         if let Err(why) = limited(&mut RegexBuilder::new(regex)).build() {
@@ -106,9 +101,7 @@ fn limited_set(regexes: &[String]) -> Result<RegexSet, regex::Error> {
         .build()
 }
 
-/// Whether the include and ignore lists hold no more text together than a
-/// device compiles. Counting costs nothing, so it is judged on the settings a
-/// write leaves.
+/// Whether the two lists hold no more text together than a device compiles. Counting costs nothing, so it is judged on the settings a write leaves.
 pub fn check_text(include: &[String], ignore: &[String]) -> Result<(), (&'static str, String)> {
     let mut held = 0;
     for (path, lines) in [("include", include), ("ignore", ignore)] {
@@ -125,8 +118,7 @@ pub fn check_text(include: &[String], ignore: &[String]) -> Result<(), (&'static
     Ok(())
 }
 
-/// Whether every line of a list is a pattern and the list compiles within the
-/// bound. Each list stands alone, so two lists compile within twice the bound.
+/// Whether every line is a pattern and the list compiles within the bound. Each list stands alone, so two lists compile within twice the bound.
 pub fn check_list(list: &str, lines: &[String]) -> Result<(), String> {
     build_list(list, lines)?;
     if list == "include" {
@@ -183,10 +175,7 @@ const SET_LIMIT: usize = 1 << 20;
 /// The characters the include and ignore lists may hold together.
 pub const MAX_TEXT: usize = 6_144;
 
-/// A gitignore line, read as git reads one: a comment or a blank line is
-/// nothing, `!` negates, a leading `/` anchors it to the folder, a trailing
-/// `/` matches only a directory, and a line with no other `/` matches a name
-/// at any depth. Answers the line's regex and what else it says.
+/// A gitignore line, read as git reads one: `!` negates, a leading `/` anchors it to the folder, a trailing `/` matches only a directory, and a line with no other `/` matches a name at any depth. Answers the line's regex and what else it says.
 fn compile(index: usize, line: &str) -> std::result::Result<Option<(String, Line)>, String> {
     if line.starts_with('#') {
         return Ok(None);
@@ -289,10 +278,7 @@ fn by_character(bytes: &str) -> String {
     case_free(&decoded)
 }
 
-/// The regex with each literal character standing for every character the
-/// name comparison folds with it, and each class holding every character it
-/// folds with one of its members. A `?` or a class still takes one character
-/// of the name as written.
+/// Each literal character stands for every character the name comparison folds with it; a `?` or class still takes one character.
 fn case_free(source: &str) -> String {
     let mut out = String::with_capacity(source.len() * 2);
     let mut chars = source.chars().peekable();
@@ -385,8 +371,6 @@ fn case_free(source: &str) -> String {
     out
 }
 
-/// Every character the name comparison folds as it folds `ch`, `ch` among
-/// them, or none where nothing else folds with it.
 fn folded_with(ch: char) -> &'static [char] {
     // Read once from every cased character, so a letter more than one case
     // step from another, such as `ß` and `ẞ` or the three forms of `ǅ`, is

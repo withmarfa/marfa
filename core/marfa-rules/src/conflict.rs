@@ -150,7 +150,6 @@ pub fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// The properties of `sent` whose values `held` does not already hold, by `same`.
 pub fn changed<'a>(
     sent: impl IntoIterator<Item = (&'a String, &'a Value)>,
     held: &Map<String, Value>,
@@ -350,7 +349,6 @@ pub fn laid_over(
     merged
 }
 
-/// What a file's reading of its bytes sets: the text, and the size or length of an image, a video or a sound.
 pub const READ_FROM_BYTES: [&str; 4] = ["extracted_text", "width", "height", "duration"];
 
 /// Drops from `result` what was read from the bytes `held` names when `result` names other bytes, except what `sent` sets.

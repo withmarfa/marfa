@@ -50,10 +50,8 @@ pub const MAX_QUERY_CHARS: usize = 500;
 /// Most distinct words a search's text holds.
 pub const MAX_QUERY_TERMS: usize = 16;
 
-/// Most distinct tags a listing or a search narrows by.
 pub const MAX_FILTER_TAGS: usize = crate::validation::MAX_TAGS_PER_ITEM;
 
-/// An input past a bound: the request part and a message naming the bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PastBound {
     pub field: &'static str,
@@ -76,7 +74,6 @@ pub fn fts_expression(query: &str) -> Option<String> {
     fts_phrases(query).map(|phrases| phrases.join(" "))
 }
 
-/// The phrases of [`fts_expression`], in its order.
 pub fn fts_phrases(query: &str) -> Option<Vec<String>> {
     let query = query.trim();
     if query.chars().count() > 2 && query.starts_with('"') && query.ends_with('"') {
@@ -131,7 +128,7 @@ pub fn check_query(query: &str) -> Result<(), PastBound> {
     Ok(())
 }
 
-/// The tags a list narrows by: each trimmed, blank ones and repeats dropped, in the order given. Refuses more than [`MAX_FILTER_TAGS`] of them, or one longer than [`MAX_TAG_LENGTH`](crate::validation::MAX_TAG_LENGTH) characters.
+/// Each tag trimmed, blank ones and repeats dropped, in the order given. Refuses more than [`MAX_FILTER_TAGS`] of them, or one longer than [`MAX_TAG_LENGTH`](crate::validation::MAX_TAG_LENGTH) characters.
 pub fn filter_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Result<Vec<String>, PastBound> {
     let mut kept: Vec<String> = Vec::new();
     for tag in tags

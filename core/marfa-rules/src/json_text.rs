@@ -32,7 +32,6 @@ pub fn too_deep(bytes: &[u8]) -> bool {
     false
 }
 
-/// A string as JSON escapes it, U+FFFD for each lone surrogate, and whether it held one.
 fn decoded(bytes: &[u8], mut at: usize) -> (String, bool, usize) {
     let hex = |at: usize| -> Option<u32> {
         let digits = bytes.get(at..at + 4)?;

@@ -79,9 +79,7 @@ pub struct Settings<'a> {
 pub enum Beneath<'a> {
     /// An item, which the folder holds with everything under it.
     Item(&'a str),
-    /// A file inside the folder, whose item the folder holds with everything
-    /// under it once the file has been sent. Until then the folder holds
-    /// nothing from the server.
+    /// A file inside the folder: its item is held with everything under it once the file has been sent, and nothing from the server until then.
     File(&'a str),
 }
 
@@ -94,9 +92,7 @@ impl<'a> Beneath<'a> {
     }
 }
 
-/// Why `path` is no file inside a folder that a folder can send, if it is
-/// not. Whether the folder's own lists and types take the file is for the
-/// device, which has the file.
+/// Why `path` is no file a folder can send; whether the folder's lists and types take it is for the device.
 pub fn check_beneath_file(path: &str) -> Result<(), String> {
     let refuse = |why: &str| {
         Err(format!(
@@ -143,8 +139,6 @@ pub fn names_every_type(types: &[String]) -> bool {
     types.is_empty() || types.iter().any(|named| named.trim() == EVERY_TYPE)
 }
 
-/// The types a copy of the folder declares: `*` for every type, and the
-/// trimmed types otherwise.
 pub fn slice_types(types: &[String]) -> Vec<String> {
     if names_every_type(types) {
         vec![EVERY_TYPE.to_string()]
@@ -176,7 +170,6 @@ pub fn declares_type(catalog: &Catalog, declared: &[String], row_type: &str) -> 
     })
 }
 
-/// Whether a folder with the query's types holds `named`.
 pub fn holds_type(catalog: &Catalog, types: &[String], named: &str) -> bool {
     declares_type(catalog, &slice_types(types), named)
 }
@@ -196,8 +189,6 @@ pub fn check_default_type(
     }
 }
 
-/// A placement directory a device cannot write to is refused: an absolute or
-/// drive-absolute one, one with a backslash or NUL, and one with a `..` name.
 fn check_placement(type_id: &str, directory: &str) -> Result<(), String> {
     if depth_inside_folder(directory).is_some() {
         return Ok(());
@@ -250,9 +241,7 @@ fn check_filter(text: &str) -> Result<(), Violation> {
     Ok(())
 }
 
-/// Whether the two lists hold no more text than a device compiles, every line
-/// is a pattern and each list compiles within the bound. It compiles them, so
-/// a server runs it before its writer and not inside it.
+/// It compiles the lists, so a server runs it before its writer and not inside it.
 pub fn check_patterns(include: &[String], ignore: &[String]) -> Result<(), Violation> {
     pattern::check_text(include, ignore)
         .map_err(|(path, message)| Violation::invalid(path, message))?;
@@ -262,7 +251,6 @@ pub fn check_patterns(include: &[String], ignore: &[String]) -> Result<(), Viola
     Ok(())
 }
 
-/// Checks complete settings, patterns included.
 pub fn check(catalog: Option<&Catalog>, settings: &Settings) -> Result<(), Violation> {
     check_patterns(settings.include, settings.ignore)?;
     check_settled(catalog, settings)

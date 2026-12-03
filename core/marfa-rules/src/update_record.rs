@@ -1,5 +1,4 @@
-//! The record of a self-update across the restarts that try the new release, which the server
-//! and `marfa server run` both keep, and the moves of the programs it describes.
+//! The record of a self-update across the restarts that try the new release.
 //!
 //! The swap replaces only `marfa-server` and stages the new `marfa` as `.marfa.next`, so the
 //! `marfa server run` of the running release supervises the new server's first starts.
@@ -39,7 +38,6 @@ pub fn previous_of(programs: &Path, name: &str) -> PathBuf {
     programs.join(format!(".{name}.previous"))
 }
 
-/// The new release's `marfa`, which waits until the new server has settled.
 pub fn next_marfa(programs: &Path) -> PathBuf {
     programs.join(".marfa.next")
 }
@@ -93,7 +91,6 @@ pub struct Last {
     pub release: String,
     pub finished_at: String,
     pub reason: Option<String>,
-    /// The [`Pending::attempt`] this outcome ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<String>,
 }
@@ -105,7 +102,6 @@ impl Last {
     }
 }
 
-/// The `update` folder beside the database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder(PathBuf);
 
@@ -202,8 +198,7 @@ impl Folder {
         self.read(LAST)
     }
 
-    /// `at` is the time the update ended, as `time::written` gives it, and `attempt` the
-    /// [`Pending::attempt`] it ends.
+    /// `at` is the time the update ended, as `time::written` gives it, and `attempt` the [`Pending::attempt`] it ends.
     pub fn end(
         &self,
         at: &str,
@@ -223,7 +218,6 @@ impl Folder {
         self.write(LAST, &text)
     }
 
-    /// The file a `marfa server run` locks while it supervises a try of the new release.
     pub fn supervisor_lock(&self) -> io::Result<File> {
         self.make()?;
         File::options()
@@ -436,15 +430,13 @@ pub fn cannot_put_back(
     }
 }
 
-/// The file beside `database` that names the release of the last server to serve on it.
 pub fn release_record(database: &Path) -> PathBuf {
     let mut path = database.as_os_str().to_owned();
     path.push(".release");
     PathBuf::from(path)
 }
 
-/// The release [`release_record`] names, or `None` when no server that keeps it has served on
-/// `database`.
+/// The release [`release_record`] names, or `None` when no server that keeps it has served on `database`.
 pub fn served_release(database: &Path) -> io::Result<Option<String>> {
     let path = release_record(database);
     let mut text = String::new();
@@ -497,7 +489,6 @@ pub fn keep_served_release(database: &Path, release: &str) -> io::Result<()> {
     )
 }
 
-/// Drops a `.marfa.next` left by an update that ended without it.
 pub fn drop_next(programs: &Path) -> io::Result<()> {
     match fs::remove_file(next_marfa(programs)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),

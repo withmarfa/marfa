@@ -70,7 +70,6 @@ impl WireEdgeType {
     }
 }
 
-/// The last segment of the id, with each hyphen and underscore made a space and each word capitalized.
 pub fn label_from_id(id: &str) -> String {
     label_from_name(id.rsplit('.').next().unwrap_or(id))
 }

@@ -37,7 +37,6 @@ impl Ancestry {
     }
 }
 
-/// What a type inherits, and the types that inherit from it.
 pub(super) struct Lineage<'a> {
     pub ancestry: Ancestry,
     pub tables: Vec<(String, String, Obj)>,
@@ -85,7 +84,6 @@ impl Registry {
         self.icons.get(id).map(String::as_str)
     }
 
-    /// The owner's icon, where there is one, in place of the author's.
     pub fn owned(&self, id: &str) -> Option<Obj> {
         let mut row = self.get(id)?.clone();
         if let Some(icon) = self.icon_of(id) {
@@ -182,7 +180,6 @@ impl Registry {
         false
     }
 
-    /// Root first, ending with `row`.
     pub(super) fn chain_through<'a>(&'a self, row: &'a Obj) -> Vec<&'a Obj> {
         let mut chain = text(row, "parent")
             .filter(|parent| Some(*parent) != text(row, "id"))
@@ -230,7 +227,6 @@ impl Registry {
         held
     }
 
-    /// Each table the types from `parent` up declare, as (name, owner, definition).
     pub fn inherited_tables(&self, parent: &str) -> Vec<(String, String, Obj)> {
         let mut found: Vec<(String, String, Obj)> = Vec::new();
         for row in self.chain_above(parent) {

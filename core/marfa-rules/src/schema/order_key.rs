@@ -1,11 +1,9 @@
 //! The SQL that keys a value for ordering, shared by the server and a working copy: a table's `order` column, a datetime and a text that reads as one.
 
-/// Milliseconds since the epoch of `local`, a date and time read as UTC.
 const LOCAL_MS: &str = "CAST(round((julianday(local) - 2440587.5) * 86400000.0) AS INTEGER)";
 
 const DATE_SHAPE: &str = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]";
 
-/// Whether `column` may be written into [`order_value_key_sql`]'s SQL.
 pub fn order_column_inlinable(column: &str) -> bool {
     column
         .bytes()

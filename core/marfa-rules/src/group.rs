@@ -37,14 +37,12 @@ pub enum Bucket {
     Presence,
 }
 
-/// An `edge[<type>]` or `backref[<type>]` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EdgeField<'a> {
     pub backref: bool,
     pub edge_type: &'a str,
 }
 
-/// A view's `group` read and judged, borrowing from its settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grouping<'a> {
     pub by: Option<&'a str>,
@@ -152,7 +150,6 @@ pub fn edge_field(field: &str) -> Option<EdgeField<'_>> {
         })
 }
 
-/// The `<name>` of a `properties.<name>` field: a letter or underscore, then letters, digits and underscores.
 pub fn property_name(field: &str) -> Result<&str, String> {
     let name = field
         .strip_prefix("properties.")
@@ -176,7 +173,6 @@ pub fn day_of_text(text: &str, zone: &Zone) -> Option<i64> {
     time::epoch_ms(text).map(|ms| zone.day_of(ms))
 }
 
-/// The first date of the bucket `text` falls in, as `YYYY-MM-DD`, or `None` where it is no date.
 pub fn bucket_start(text: &str, bucket: DateBucket, zone: &Zone) -> Option<String> {
     let day = day_of_text(text, zone)?;
     let (year, month, day_of_month) = civil_from_days(match bucket {
@@ -194,7 +190,6 @@ pub fn bucket_start(text: &str, bucket: DateBucket, zone: &Zone) -> Option<Strin
     ))
 }
 
-/// A group key for a date value: its bucket's first date, or `null` for a missing or invalid date.
 pub fn date_key(value: &Value, bucket: DateBucket, zone: &Zone) -> Value {
     value
         .as_str()
@@ -232,14 +227,12 @@ pub fn compare_keys(a: &Value, b: &Value) -> Ordering {
     })
 }
 
-/// `not_started`, `in_progress`, `completed`, `canceled`, then no status.
 pub fn status_rank(key: &Value) -> usize {
     key.as_str()
         .and_then(|group| STATUS_GROUPS.iter().position(|named| *named == group))
         .unwrap_or(STATUS_GROUPS.len())
 }
 
-/// The values a `group` setting lists under `name`, such as `order` or `hidden`.
 fn listed<'a>(group: Option<&'a Value>, name: &str) -> impl Iterator<Item = &'a Value> {
     group
         .and_then(|g| g.get(name))
@@ -248,7 +241,6 @@ fn listed<'a>(group: Option<&'a Value>, name: &str) -> impl Iterator<Item = &'a 
         .flatten()
 }
 
-/// The groups `group.hidden` leaves, counted so far, each under the key it was first counted with.
 #[derive(Debug)]
 pub struct Tally {
     hidden: HashSet<String>,
@@ -274,7 +266,6 @@ impl Tally {
         Some(())
     }
 
-    /// The number of groups counted, leaving out hidden ones.
     pub fn len(&self) -> usize {
         self.groups.len()
     }

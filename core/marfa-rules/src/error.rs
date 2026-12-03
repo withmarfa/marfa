@@ -11,7 +11,6 @@ pub enum Code {
     InvalidProperties,
     InvalidId,
     UnknownType,
-    /// The input is not one a caller may give.
     Invalid,
     Decoding,
 }
