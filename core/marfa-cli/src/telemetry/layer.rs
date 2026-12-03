@@ -1,10 +1,4 @@
-//! The `tracing` layer that turns the core's spans and the command's own into
-//! `Finished` spans.
-//!
-//! Privacy is kept here as well as in the core: the layer exports a span's
-//! name, the fields on the allowlist below and nothing else, and a word only
-//! when it looks like one. The core records no more than that either, so a
-//! field added there reaches a collector only once it is added to this list.
+//! A span's name and the fields on the allowlist below are exported, and a word only when it looks like one: a field added in the core reaches a collector only once added here.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +13,6 @@ use tracing_subscriber::registry::LookupSpan;
 use super::export::Sink;
 use super::otlp::{self, Attribute, Finished};
 
-/// Counts and statuses.
 pub const NUMBERS: &[&str] = &[
     "answered",
     "applied",
@@ -42,14 +35,11 @@ pub const NUMBERS: &[&str] = &[
     "uptime_seconds",
 ];
 
-/// Names the code fixes: an outcome, a write's kind, an error code, the release.
 pub const WORDS: &[&str] = &["code", "kind", "outcome", "release"];
 
-/// The span the command opens, and the field that names it.
 pub const ROOT: &str = "command";
 
-/// A name is a few plain characters, so that nothing a person typed or stored
-/// can ride in on a field that is allowed.
+/// A name is a few plain characters, so nothing a person typed or stored can ride in on an allowed field.
 const LONGEST: usize = 64;
 
 fn plain(text: &str) -> bool {
@@ -60,7 +50,6 @@ fn plain(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b' '))
 }
 
-/// Most events kept on one span.
 const MOST_EVENTS: usize = 32;
 
 struct Open {
@@ -74,10 +63,8 @@ struct Open {
     error: bool,
 }
 
-/// Collects the allowed fields of a span or an event.
 struct Fields<'a> {
     attributes: &'a mut Vec<(&'static str, Attribute)>,
-    /// Set only for the root span, whose name is a field's value.
     name: Option<&'a mut Option<String>>,
 }
 
@@ -116,8 +103,7 @@ impl Visit for Fields<'_> {
         }
     }
 
-    /// Everything else, a message above all, which can be built from any
-    /// text, is left out.
+    /// A message, which can be built from any text, is left out.
     fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
 }
 
@@ -139,9 +125,7 @@ impl Export {
     }
 }
 
-/// The core's spans and events carry the `marfa_core` target and the
-/// command's the binary's own; anything else that records through `tracing`
-/// in this process is not ours to export.
+/// Anything else that records through `tracing` in this process is not ours to export.
 fn ours(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
     target == "marfa_core" || target.starts_with("marfa_core::") || target.starts_with("marfa::")
@@ -259,8 +243,6 @@ where
     }
 }
 
-/// A random id for a span. The operating system's source failing leaves the
-/// clock and a counter, which are unique if not unguessable.
 pub fn fresh() -> [u8; 8] {
     random()
 }
@@ -402,8 +384,7 @@ mod tests {
         );
     }
 
-    /// The witness is the allowed fields beside them in the same spans: the
-    /// layer does export, and exports only what is on the list.
+    /// The witness is the allowed fields beside them in the same spans: the layer exports only what is on the list.
     #[test]
     fn only_the_allowlist_is_exported_and_a_word_only_when_it_is_plain() {
         let secret = "SECRET-token-123";

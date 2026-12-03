@@ -1,14 +1,10 @@
-//! The server's output on a Mac, in a file of bounded size.
-
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-/// The size at which the log is moved aside.
 pub const LIMIT: u64 = 10 * 1024 * 1024;
 
-/// A log that keeps one older file, `<name>.1`, beside the current one.
 pub struct RotatingLog {
     path: PathBuf,
     file: File,
@@ -45,8 +41,7 @@ impl RotatingLog {
         PathBuf::from(name)
     }
 
-    /// Moves a full log aside. A log that cannot be moved is written on, so
-    /// the server's output is never lost to a full-file check.
+    /// A log that cannot be moved is written on, so the server's output is never lost to a full-file check.
     fn rotate(&mut self) {
         if std::fs::rename(&self.path, self.older()).is_err() {
             return;

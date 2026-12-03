@@ -1,12 +1,4 @@
-//! Credentials are kept in the operating system's credential store.
-//!
-//! The login keychain asks the person before a rebuilt binary may read an
-//! item another build wrote, so a test waiting on it waits forever. Tests use
-//! isolated credential stores; process fixtures share plain files.
-//! `MARFA_KEYCHAIN` selects a file keychain on macOS for unattended runs, with
-//! prompts refused. `--no-keychain` and `MARFA_NO_KEYCHAIN` turn the keychain
-//! off: nothing reads or writes it, and a command that needs to keep
-//! something refuses.
+//! The login keychain asks the person before a rebuilt binary may read an item another build wrote, so a test waiting on it waits forever: tests use isolated stores.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +16,6 @@ trait Keychain: Sync {
     fn get(&self, account: &str) -> Result<Option<String>, CliError>;
     fn set(&self, account: &str, text: &str) -> Result<(), CliError>;
     fn delete(&self, account: &str) -> Result<bool, CliError>;
-    /// The file or folder the entries are kept in; `None` for the person's
-    /// own keychain.
     fn location(&self) -> Option<&std::path::Path>;
 }
 
@@ -73,9 +63,7 @@ impl Keychain for System {
     }
 }
 
-/// The one door to the keychain. Every function below that reaches it
-/// returns before it does while the keychain is off, so a call that gets
-/// here then is a missed check.
+/// Every function below that reaches it returns before it does while the keychain is off, so a call that gets here then is a missed check.
 fn keychain() -> &'static dyn Keychain {
     assert!(!is_off(), "a keychain call while the keychain is off");
     chosen()
@@ -106,8 +94,6 @@ struct Unavailable(std::path::PathBuf);
 
 #[cfg(all(not(test), not(target_os = "macos")))]
 impl Keychain for Unavailable {
-    // A keychain file cannot exist here, so it holds nothing; keeping or
-    // removing an entry is what is refused.
     fn get(&self, _: &str) -> Result<Option<String>, CliError> {
         Ok(None)
     }
@@ -147,7 +133,6 @@ thread_local! {
     static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Treats the keychain as absent for the rest of the run.
 pub fn turn_off() {
     #[cfg(not(test))]
     OFF.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -167,8 +152,6 @@ pub fn is_off() -> bool {
     OFF.with(std::cell::Cell::get)
 }
 
-/// `MARFA_NO_KEYCHAIN` set to a true word; empty, unset or any other value
-/// leaves the keychain on.
 pub fn off_by_environment() -> bool {
     // An in-process test of `run` meets the keychain as CI does, whatever the
     // variable is in the shell that runs the suite. `tests/no_keychain.rs`
@@ -179,8 +162,6 @@ pub fn off_by_environment() -> bool {
     crate::environment::flag("MARFA_NO_KEYCHAIN")
 }
 
-/// For what needs the keychain to keep or remove something, and says what to
-/// do instead.
 pub fn refusal(instead: &str) -> CliError {
     CliError::Usage(format!(
         "the keychain is off (--no-keychain or MARFA_NO_KEYCHAIN), so nothing can be kept in it or removed from it; {instead}"
@@ -189,7 +170,6 @@ pub fn refusal(instead: &str) -> CliError {
 
 const KEY_INSTEAD: &str = "pass a key with --key or MARFA_API_KEY on each command instead";
 
-/// What a command that finds no credential tells the person to do.
 pub fn advice() -> &'static str {
     if is_off() {
         "set MARFA_API_KEY or pass --key"
@@ -198,8 +178,6 @@ pub fn advice() -> &'static str {
     }
 }
 
-/// `advice`, or for a server a profile named, which takes its key from the
-/// keychain alone, what that profile needs.
 pub fn advice_for(profile: Option<&str>) -> String {
     match profile {
         None => advice().to_string(),
@@ -263,7 +241,6 @@ impl Kept {
     }
 }
 
-/// For a command that needs the keychain to keep or remove something.
 pub fn refuse_if_off() -> Result<(), CliError> {
     if is_off() {
         return Err(refusal(KEY_INSTEAD));
@@ -538,8 +515,6 @@ mod isolated {
         }
     }
 
-    /// The run's own folder, which its credential locks sit in as well as
-    /// its keychain, removed when the run ends.
     fn folder() -> &'static std::path::Path {
         FOLDER.get_or_init(|| {
             let nanos = std::time::SystemTime::now()
@@ -566,8 +541,7 @@ mod isolated {
     #[cfg(target_os = "macos")]
     static KEYCHAIN: std::sync::LazyLock<super::file::File> = std::sync::LazyLock::new(create);
 
-    /// Named anything but `login`: macOS adds a keychain of that name to the
-    /// person's search list and will not unlock it with its own password.
+    /// Not named `login`: macOS adds a keychain of that name to the person's search list.
     #[cfg(target_os = "macos")]
     fn create() -> super::file::File {
         use security_framework::os::macos::keychain::CreateOptions;

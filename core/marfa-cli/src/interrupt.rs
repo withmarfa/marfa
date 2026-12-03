@@ -1,31 +1,21 @@
-//! Ctrl-C as a request to stop, for the commands that look for one.
-
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-/// Shared by the signal-waiting thread and the command it stops.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// Set once the interrupt has arrived, which a `--for` limit never sets.
 static SIGNALED: AtomicBool = AtomicBool::new(false);
 
-/// Set by a command that runs until it is stopped, when the interrupt is what
-/// stopped it.
 static ENDED: AtomicBool = AtomicBool::new(false);
 
-/// Set before the stop is armed by a command that a service manager stops,
-/// so that `SIGTERM` raises the stop as Ctrl-C does.
+/// Set before the stop is armed by a command that a service manager stops, so that `SIGTERM` raises the stop as Ctrl-C does.
 static ON_TERMINATE: AtomicBool = AtomicBool::new(false);
 
-/// Set once `SIGTERM` has arrived, for a command that takes it.
 static TERMINATED: AtomicBool = AtomicBool::new(false);
 
-/// The first of the two signals to arrive, or 0 before one has.
 static ARRIVED: AtomicI32 = AtomicI32::new(0);
 
-/// The process that sent [`ARRIVED`], or 0 where the platform did not say.
 static SENDER: AtomicI32 = AtomicI32::new(0);
 
-/// The status a shell gives a process that died of Ctrl-C.
 pub const INTERRUPTED: u8 = crate::error::Exit::Interrupted as u8;
 
 /// What a debug build with the `stop-notice` fault writes to stderr once the
@@ -47,35 +37,26 @@ pub fn stop_after(seconds: Option<u64>) -> &'static AtomicBool {
     &STOP
 }
 
-/// Whether Ctrl-C has arrived, which a `--for` limit never does.
 pub fn signaled() -> bool {
     SIGNALED.load(Ordering::Acquire)
 }
 
-/// For a command that a service manager runs and stops: `SIGTERM` raises
-/// the stop as Ctrl-C does, and the command ends as one that completed. A
-/// second `SIGTERM` changes nothing, since a manager that will not wait
-/// sends `SIGKILL`. Call before any thread is made, as for
-/// `stop_on_interrupt`.
+/// For a command a service manager stops: `SIGTERM` raises the stop as Ctrl-C does, and the command ends as one that completed. A second `SIGTERM` changes nothing, since a manager that will not wait sends `SIGKILL`. Call before any thread is made.
 pub fn stop_on_terminate_too() {
     ON_TERMINATE.store(true, Ordering::Relaxed);
 }
 
-/// Whether Ctrl-C or, for a command that takes it, `SIGTERM` has arrived.
 pub fn asked_to_stop() -> bool {
     signaled() || TERMINATED.load(Ordering::Acquire)
 }
 
-/// For a command that runs until the person stops it: call when it returns.
-/// The process then leaves with the status the interrupt gave it before this
-/// command handled the signal itself.
+/// The process then leaves with the status the interrupt gave it before this command handled the signal itself.
 pub fn ended_by_interrupt() {
     if signaled() {
         ENDED.store(true, Ordering::Relaxed);
     }
 }
 
-/// The status the process leaves with after `exit` from the command.
 pub fn status(exit: u8) -> u8 {
     if ENDED.load(Ordering::Relaxed) {
         INTERRUPTED
@@ -109,13 +90,7 @@ fn block_in_this_thread() {
     }
 }
 
-/// Starts a thread that neither Ctrl-C nor `SIGTERM` is ever delivered to,
-/// for work that runs beside a command that handles them itself. Both are
-/// blocked around the start, so neither can reach the thread before the
-/// thread has them blocked. `SIGTERM` is blocked whether or not the command
-/// takes it, since such a thread, as telemetry's, starts before the command
-/// says. A thread that does not block a signal the command takes still raises
-/// the stop (`arrived`), but takes the signal in the middle of what it does.
+/// Both signals are blocked around the start, so neither can reach the thread first. `SIGTERM` is blocked whether or not the command takes it, since such a thread, as telemetry's, starts before the command says.
 pub fn spawn_apart(
     name: &str,
     work: impl FnOnce() + Send + 'static,
@@ -133,18 +108,14 @@ pub fn spawn_apart(
     }
 }
 
-/// What stopped a command that took the interrupt or `SIGTERM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stop {
     pub signal: &'static str,
-    /// The process that sent it, where the platform said: for Ctrl-C, Linux
-    /// names none and macOS names the process that wrote the key to the
-    /// terminal.
+    /// Linux names none for Ctrl-C; macOS names the process that wrote the key to the terminal.
     pub sender: Option<u32>,
 }
 
 impl Stop {
-    /// How a log line says it: `SIGTERM, sent by process 4821`.
     pub fn describe(&self) -> String {
         match self.sender {
             Some(pid) => format!("{}, sent by process {pid}", self.signal),
@@ -153,7 +124,6 @@ impl Stop {
     }
 }
 
-/// The signal that stopped the command, once it has arrived.
 pub fn stopped_by() -> Option<Stop> {
     let signal = match ARRIVED.load(Ordering::Acquire) {
         0 => return None,
@@ -168,11 +138,7 @@ pub fn stopped_by() -> Option<Stop> {
     })
 }
 
-/// Runs in whichever thread has the signal unblocked, which is the one that
-/// waits in `stop_on_interrupt` unless a thread made without `spawn_apart`
-/// left it unblocked; the handler raises the stop itself, so that such a
-/// thread's taking the signal does not lose it. It does only what a handler
-/// may: store to atomics and end the process.
+/// Runs in whichever thread has the signal unblocked, so it raises the stop itself, and does only what a handler may: store to atomics and end the process.
 extern "C" fn arrived(signal: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     if ARRIVED
         .compare_exchange(0, signal, Ordering::AcqRel, Ordering::Acquire)
@@ -205,15 +171,8 @@ unsafe fn sender_of(info: &libc::siginfo_t) -> i32 {
     unsafe { info.si_pid() }
 }
 
-/// Ctrl-C raises the stop and does not interrupt what the process is doing: a
-/// handler would fail a request in flight with `EINTR`, which reads as the
-/// network failing rather than as a stop. The signal is blocked here, which
-/// every thread made afterwards inherits, and one thread, with it unblocked
-/// only while it waits in `sigsuspend`, takes it. So a command calls this
-/// before it makes any thread, bar those that `spawn_apart`.
-///
-/// A second Ctrl-C ends the process at once, with the status a shell gives
-/// one that died of it.
+/// Ctrl-C raises the stop and does not interrupt what the process is doing: a handler would fail a request in flight with `EINTR`, which reads as the network failing. The signal is blocked here, which every thread made afterwards inherits, and one thread takes it in `sigsuspend`, so call this before making any thread bar those that `spawn_apart`.
+/// A second Ctrl-C ends the process at once, with the status a shell gives one that died of it.
 pub fn stop_on_interrupt() {
     block_in_this_thread();
     let set = interrupt_set();

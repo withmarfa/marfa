@@ -1,7 +1,4 @@
-//! A file that holds a server's address and a key for it, for a watch that
-//! runs where no one is signed in to unlock the keychain: `folders watch
-//! --key-file`, which `folders autostart on --key-file` writes into the agent.
-//! The agent holds the file's path, never what is in it.
+//! A key file holds a server's address and a key for a watch with no signed-in person to unlock the keychain; the agent holds the file's path, never what is in it.
 
 use std::io::Read as _;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -15,7 +12,6 @@ use crate::error::CliError;
 const URL_NAME: &str = "MARFA_API_URL";
 const KEY_NAME: &str = "MARFA_API_KEY";
 
-/// The most a key file may hold: it is two short lines.
 const LIMIT: u64 = 16 * 1024;
 
 pub struct KeyFile {
@@ -27,9 +23,7 @@ fn refuse(path: &Path, why: impl std::fmt::Display) -> CliError {
     CliError::Invalid(format!("the key file {}: {why}", path.display()))
 }
 
-/// The file's address and key. Refused, with the reason and never a value,
-/// for a file that is a link, that is not the person's own, that others can
-/// read, or that lacks either name.
+/// Refused, with the reason and never a value, for a link, a file that is not the person's own, one others can read, or one that lacks either name.
 pub fn read(path: &Path) -> Result<KeyFile, CliError> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -111,22 +105,15 @@ pub fn read(path: &Path) -> Result<KeyFile, CliError> {
     }
 }
 
-/// The key file a running watch takes its server and key from, and the
-/// directory the watch was given, if any. Set once, at the start of the watch.
 static ACTIVE: OnceLock<(PathBuf, Option<PathBuf>)> = OnceLock::new();
 
-/// Makes `path` the file the watch reads, after checking it once, so a fault
-/// ends the command at its start.
 pub fn activate(path: &Path, dir: Option<&Path>) -> Result<(), CliError> {
     load(path, dir)?;
     let _ = ACTIVE.set((std::path::absolute(path)?, dir.map(Path::to_path_buf)));
     Ok(())
 }
 
-/// The file's address and key now, checked again: it is read each time a
-/// folder is opened, so a key that was rotated in the file is the one used,
-/// and a file that has since become unsafe, or lies inside a folder added
-/// since, is refused for that folder alone. `None` where no watch named one.
+/// Read each time a folder is opened, so a rotated key is the one used, and a file that has since become unsafe, or lies inside a folder added since, is refused for that folder alone.
 pub fn active() -> Option<Result<KeyFile, CliError>> {
     let (path, dir) = ACTIVE.get()?;
     Some(load(path, dir.as_deref()))
@@ -137,11 +124,7 @@ fn load(path: &Path, dir: Option<&Path>) -> Result<KeyFile, CliError> {
     read(&path)
 }
 
-/// `path` made absolute, and refused where it lies inside a folder the
-/// registry lists or inside `also`, a directory a watch is given, because the
-/// watch would send the key to the server as a file of that folder. A
-/// registry that cannot be read lists none here: the watch says so itself and
-/// goes on.
+/// Refused inside a folder the registry lists or inside `also`, because the watch would send the key to the server as a file of that folder.
 pub fn placed(path: &Path, also: Option<&Path>) -> Result<PathBuf, CliError> {
     let absolute = std::path::absolute(path)?;
     let real = std::fs::canonicalize(&absolute).unwrap_or_else(|_| absolute.clone());

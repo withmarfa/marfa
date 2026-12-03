@@ -13,7 +13,6 @@ use crate::output::Printer;
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
-/// Where `marfa plugins install <name>` reads the index and the bundles.
 pub const DEFAULT_RELEASE: &str = "https://github.com/withmarfa/plugins/releases/latest/download";
 const RELEASE_VARIABLE: &str = "MARFA_PLUGINS_URL";
 const REDIRECTS: u32 = 5;
@@ -257,7 +256,6 @@ pub fn control_request(name: &str) -> Request {
     Request::get(&["plugins", name, "connector"])
 }
 
-/// `act` is `pause`, `resume` or `run`.
 pub fn act_request(name: &str, act: &str) -> Request {
     Request::post(&["plugins", name, "connector", act])
 }
@@ -279,7 +277,6 @@ pub fn rewrite_request(name: &str, dry_run: bool, kinds: &[String]) -> Request {
 }
 
 impl PluginsCommand {
-    /// The commands that contact no server.
     pub fn is_offline(&self) -> bool {
         matches!(
             self,
@@ -405,7 +402,6 @@ pub fn run(
     }
 }
 
-/// How often `--wait` reads whether the sign-in finished.
 const SIGN_IN_STEP: Duration = Duration::from_secs(2);
 
 fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliError> {
@@ -453,8 +449,6 @@ fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliE
     }
 }
 
-/// After a plugin with a connector installs, `--host` assigns it; with no flag and one host
-/// on the instance, the CLI names that host and assigns nothing.
 fn installed(
     remote: &Remote,
     args: &InstallArgs,
@@ -497,8 +491,6 @@ fn installed(
     })
 }
 
-/// Each `name=value` as the kind the listing gives its setting. A secret named here is refused
-/// before anything is sent, and its value is never repeated.
 fn settings_body(plugin: &str, pairs: &[String], listing: &Value) -> Result<Value, CliError> {
     let mut body = serde_json::Map::new();
     for pair in pairs {
@@ -637,9 +629,8 @@ fn control_words(name: &str, answer: &Value) -> String {
     )
 }
 
-/// How often `--wait` reads whether the connector answered.
 const PREVIEW_STEP: Duration = Duration::from_secs(1);
-/// The longest `--wait` stays: a preview's 10 minutes on the server, and a little more.
+/// A preview lasts 10 minutes on the server; this waits a little more.
 const PREVIEW_WAIT: Duration = Duration::from_secs(10 * 60 + 30);
 
 fn preview(
@@ -710,7 +701,6 @@ fn preview(
     }
 }
 
-/// A draft of one kind's mapping, from a JSON or YAML file holding one object.
 fn draft_file(path: &Path) -> Result<Value, CliError> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| CliError::Invalid(format!("cannot read {}: {error}", path.display())))?;
@@ -761,7 +751,6 @@ fn rewrite_words(name: &str, answer: &Value) -> String {
     }
 }
 
-/// The `kinds` of a mapping file, and its `version` where it names one.
 fn mapping_file(path: &Path) -> Result<(Option<i64>, Value), CliError> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| CliError::Invalid(format!("cannot read {}: {error}", path.display())))?;
@@ -901,7 +890,6 @@ fn write_json(path: &Path, value: &Value) -> Result<(), CliError> {
         .map_err(|error| CliError::Invalid(format!("cannot write {}: {error}", path.display())))
 }
 
-/// The bytes to install: a name fetched, a source folder built, or a bundle file read.
 fn bundle_for(args: &InstallArgs) -> Result<String, CliError> {
     // A name means the release whatever the working folder holds.
     if plugin::is_name(&args.source) {
@@ -946,7 +934,6 @@ fn object(bytes: &[u8], said: &str) -> Result<Obj, CliError> {
     }
 }
 
-/// The bytes as text, once they read as one JSON object.
 fn object_text(bytes: Vec<u8>, said: &str) -> Result<(Obj, String), CliError> {
     let bundle = object(&bytes, said)?;
     let text =
@@ -960,7 +947,6 @@ fn read_bundle(path: &Path) -> Result<String, CliError> {
     Ok(object_text(bytes, &path.display().to_string())?.1)
 }
 
-/// The files of a source folder that a bundle is built from.
 fn source_files(folder: &Path) -> Result<Vec<SourceFile>, CliError> {
     match std::fs::metadata(folder) {
         Ok(held) if held.is_dir() => {}
@@ -1175,14 +1161,12 @@ fn index_of(folder: &Path) -> Result<Value, CliError> {
     Ok(plugin::index(listed))
 }
 
-/// The release a plugin is fetched from, with a client that sends no credential.
 struct Release {
     base: String,
     agents: marfa_core::http::Agents,
 }
 
 impl Release {
-    /// `MARFA_PLUGINS_URL` where it is set and not empty, else the plugins repository's latest release.
     fn from_environment() -> Result<Release, CliError> {
         match std::env::var(RELEASE_VARIABLE) {
             Ok(address) => Release::at(Some(address)),

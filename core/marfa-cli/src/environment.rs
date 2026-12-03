@@ -1,5 +1,3 @@
-//! Settings the environment can turn on.
-
 /// Whether the variable `name` is set to a true word (`1`, `true`, `yes` or
 /// `on`, in any case). Empty, unset or any other value is off.
 pub fn flag(name: &str) -> bool {

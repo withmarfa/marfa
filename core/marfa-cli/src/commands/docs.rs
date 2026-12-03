@@ -1,8 +1,4 @@
-//! `marfa docs`: the public docs site, read over plain HTTP.
-//!
-//! The site is not a Marfa instance, so nothing here uses `Remote` or
-//! `marfa_core::http::Http`: both send a credential and check the contract
-//! header, and the site has neither.
+//! `marfa docs`: the public docs site. It is not a Marfa instance, so nothing here uses `Remote`, which sends a credential.
 
 use std::time::Duration;
 
@@ -26,8 +22,6 @@ const SITE_VARIABLE: &str = "MARFA_DOCS_URL";
 const CONNECT_BUDGET: Duration = Duration::from_secs(10);
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(30);
-/// The most of an answer the command reads: a page or a list of pages is far
-/// smaller.
 const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
 /// Read Marfa's public docs: search them, list their pages, or print one.
@@ -101,8 +95,6 @@ struct Topics {
     pages: Vec<Topic>,
 }
 
-/// A page read: where it came from, and its Markdown as served, read as
-/// UTF-8.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Page {
     pub path: String,
@@ -116,7 +108,6 @@ struct Answer {
     body: String,
 }
 
-/// The docs site and a client that holds no credential.
 pub struct Site {
     base: String,
     agents: marfa_core::http::Agents,
@@ -124,7 +115,6 @@ pub struct Site {
 }
 
 impl Site {
-    /// `MARFA_DOCS_URL` where it is set and not empty, else the public site.
     pub fn from_environment() -> Result<Site, CliError> {
         match std::env::var(SITE_VARIABLE) {
             Ok(address) if !address.trim().is_empty() => Site::at(&address),
@@ -153,7 +143,6 @@ impl Site {
                 "{SITE_VARIABLE} is {address:?}, which is not an http or https address with a host and no query or fragment"
             )));
         }
-        // The platform trust store, as the rest of the binary uses.
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
@@ -224,9 +213,6 @@ impl Site {
         ))
     }
 
-    /// A body as text. A body the command will not read, because it is
-    /// larger than it reads or is not UTF-8, is an answer it cannot decode,
-    /// which a retry does not change; one that fails part way is the network.
     fn read(&self, path: &str, body: &mut ureq::Body) -> Result<String, CliError> {
         let cannot = |what: String| {
             CliError::Core(CoreError::Decoding(format!(
@@ -247,7 +233,6 @@ impl Site {
         String::from_utf8(bytes).map_err(|_| cannot("it is not UTF-8".into()))
     }
 
-    /// What a status other than the one a call expects says.
     fn refused(&self, path: &str, status: u16) -> CliError {
         self.unreachable(format!("answered {status} for {path}"))
     }
@@ -274,7 +259,6 @@ impl Site {
         Ok((value, typed))
     }
 
-    /// The answer as the site sent it: `{ "hits": [...] }`.
     pub fn search(&self, query: &str, limit: Option<u8>) -> Result<Value, CliError> {
         let mut parameters = vec![("q", query.to_string())];
         if let Some(limit) = limit {
@@ -283,7 +267,6 @@ impl Site {
         Ok(self.json::<Hits>("/api/docs/search", &parameters)?.0)
     }
 
-    /// The answer as the site sent it: `{ "pages": [...] }`.
     pub fn topics(&self) -> Result<Value, CliError> {
         Ok(self.json::<Topics>("/api/docs/topics", &[])?.0)
     }
@@ -312,9 +295,6 @@ impl Site {
     }
 }
 
-/// One path for every way a page is named: `files`, with a
-/// leading slash, a leading `docs/`, a trailing `.md`, or the whole address
-/// of the page.
 pub fn page_path(named: &str) -> Result<String, CliError> {
     let refused = || {
         CliError::Invalid(format!(
@@ -350,7 +330,6 @@ pub fn page_path(named: &str) -> Result<String, CliError> {
     }
 }
 
-/// A snippet or description on one line, however the site wrapped it.
 fn one_line(text: &str) -> String {
     printable(&text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -384,28 +363,20 @@ fn describe_hits(query: &str, hits: &Hits, closest: &[&Topic]) -> String {
         .join("\n")
 }
 
-/// A page's address as the path `marfa docs` takes, or the address itself
-/// where it is not one.
 fn address_path(url: &str) -> String {
     Url::parse(url).map_or_else(|_| url.to_string(), |url| url.path().to_string())
 }
 
-/// The most pages a miss offers.
 const CLOSEST: usize = 5;
 
-/// The pages whose title, path or description holds the most words of the
-/// query, best first, none that holds none.
 fn closest<'a>(query: &str, topics: &'a Topics) -> Vec<&'a Topic> {
     let words: Vec<String> = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.chars().count() >= 2)
-        .map(|word| {
-            // "archives" finds "archive".
-            match word.strip_suffix('s') {
-                Some(stem) if stem.chars().count() >= 3 => stem.to_string(),
-                _ => word.to_string(),
-            }
+        .map(|word| match word.strip_suffix('s') {
+            Some(stem) if stem.chars().count() >= 3 => stem.to_string(),
+            _ => word.to_string(),
         })
         .collect();
     let mut scored: Vec<(usize, &Topic)> = topics
@@ -420,7 +391,6 @@ fn closest<'a>(query: &str, topics: &'a Topics) -> Vec<&'a Topic> {
             )
             .to_lowercase();
             let title = page.title.to_lowercase();
-            // A word in the title counts double.
             let score = words
                 .iter()
                 .map(|word| {
@@ -440,8 +410,6 @@ fn closest<'a>(query: &str, topics: &'a Topics) -> Vec<&'a Topic> {
         .collect()
 }
 
-/// A heading of a Markdown page: its depth, its text, the anchor the site
-/// gave it where it wrote one as a trailing `[#anchor]`, and the line it is on.
 struct Heading {
     level: usize,
     text: String,
@@ -449,7 +417,6 @@ struct Heading {
     line: usize,
 }
 
-/// The ATX headings of a page, leaving out lines inside a fenced code block.
 fn headings(markdown: &str) -> Vec<Heading> {
     let mut found = Vec::new();
     let mut fence: Option<(char, usize)> = None;
@@ -502,8 +469,6 @@ fn headings(markdown: &str) -> Vec<Heading> {
     found
 }
 
-/// A heading as a reader types it: no code marks or emphasis, one space
-/// between words, lower case.
 fn plain(text: &str) -> String {
     text.chars()
         .filter(|c| !matches!(c, '`' | '*' | '_'))
@@ -514,8 +479,6 @@ fn plain(text: &str) -> String {
         .to_lowercase()
 }
 
-/// The anchor a heading has on the site: lower case, words joined by `-`,
-/// punctuation dropped.
 fn anchor(text: &str) -> String {
     plain(text)
         .chars()
@@ -524,9 +487,6 @@ fn anchor(text: &str) -> String {
         .replace(' ', "-")
 }
 
-/// The part of `markdown` under the heading `asked`, up to the next heading
-/// of the same depth or a higher one. Where no heading is named so, the
-/// headings the page has, each indented by its depth.
 fn section(markdown: &str, asked: &str) -> Result<String, Vec<String>> {
     let found = headings(markdown);
     let wanted = plain(asked.trim().trim_start_matches('#'));
@@ -562,8 +522,6 @@ fn section(markdown: &str, asked: &str) -> Result<String, Vec<String>> {
     Ok(text)
 }
 
-/// A page as a terminal may be shown it: every control character but the
-/// line break and the tab made visible, as `printable` does for other text.
 fn for_terminal(markdown: &str) -> String {
     markdown
         .split_inclusive('\n')
@@ -609,8 +567,6 @@ pub fn run(args: DocsArgs, named: &Named, out: &Printer) -> Result<(), CliError>
             let answer = site.search(&query, limit)?;
             let hits: Hits = serde_json::from_value(answer.clone())?;
             out.report(&answer, |_| {
-                // A miss is helped with the page titles nearest the query; a
-                // site that cannot list them still gets the plain miss.
                 let topics: Option<Topics> = hits
                     .hits
                     .is_empty()
@@ -659,7 +615,6 @@ pub fn run(args: DocsArgs, named: &Named, out: &Printer) -> Result<(), CliError>
                 out.raw(&page.markdown)
             }
         }
-        // clap refuses a bare `docs` and prints the help.
         (None, None) => Err(CliError::Usage(
             "a page or a subcommand is required; --help lists them".into(),
         )),
@@ -923,8 +878,6 @@ mod tests {
         answer("302 Found", "text/plain", "").with_header("Location", to)
     }
 
-    /// A site that answers each connection with these bytes, whole, and
-    /// closes it.
     fn raw_site(reply: &'static [u8]) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -992,7 +945,6 @@ mod tests {
             error.to_string().contains("larger than 16 bytes"),
             "{error}"
         );
-        // A refusal is read from its status, not its body.
         assert_eq!(
             site.page("files").unwrap_err().code(),
             "docs_page_not_found"

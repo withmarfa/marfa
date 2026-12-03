@@ -2,15 +2,10 @@ use std::io;
 
 use marfa_core::{CatchUpFailed, ContractRefusal, CoreError, ERROR_CODES, ServerAnswer};
 
-/// Agents read the exit code and the code string. The help and the command
-/// reference list the codes from the lists they are made from, and each exit
-/// code with its `Exit::meaning`.
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
     #[error(transparent)]
     Core(CoreError),
-    /// Named by its cause; the envelope adds whether the catch-up changed the
-    /// catalog the copy holds before it failed, which the copy keeps.
     #[error(
         "{error}{}",
         if *catalog_changed { "; the catalog this copy holds changed before the catch-up failed" } else { "" }
@@ -19,8 +14,6 @@ pub enum CliError {
         error: Box<CliError>,
         catalog_changed: bool,
     },
-    /// Named by its cause; the count is what an emptied bin had lost before a
-    /// batch failed.
     #[error(
         "{purged} items were deleted before this failed, and the failed batch may have deleted more: {error}"
     )]
@@ -31,20 +24,15 @@ pub enum CliError {
     SecretRefused { error: Box<CliError> },
     #[error("{0}")]
     Io(io::Error),
-    /// The core's `ReadingHandle`, said of the folder rather than its store.
     #[error("{}", marfa_core::folder::held_by_another(.0))]
     FolderHeld(std::path::PathBuf),
-    /// The core's `OpenedToRead`, said of the command line's `--reader`.
     #[error(
         "the working copy was opened with --reader, which only reads: run the command without --reader to write"
     )]
     OpenedWithReader,
-    /// `FolderHeld`, for a command that asked the process holding the folder
-    /// to let it go and waited.
     #[error("{}", marfa_core::folder::not_handed_over(.0))]
     FolderNotHandedOver(std::path::PathBuf),
     #[error("{0}")]
-    /// A watch that ended; the answer is the server's, where one ended it.
     Watch(String, Option<Box<ServerAnswer>>),
     /// A folder whose server answers as another Marfa instance, which holds
     /// neither the folder nor its key, so no retry reaches it.
@@ -64,14 +52,10 @@ pub enum CliError {
         message: String,
         retry_after_seconds: Option<u64>,
         details: Option<Box<serde_json::Value>>,
-        /// The server's `X-Request-ID` for this answer, which a report of the
-        /// problem can quote.
         request_id: Option<String>,
     },
     #[error("{0}")]
     Usage(String),
-    /// The service manager, Docker, Tailscale or the server did not do what
-    /// `marfa server` needs; the message says what to start or install.
     #[error("{0}")]
     Install(String),
     #[error("no working copy named: pass --db or set MARFA_DB")]
@@ -90,7 +74,6 @@ pub enum CliError {
     #[error("no credential for {origin}: {}", crate::credentials::advice_for(profile.as_deref()))]
     NoCredential {
         origin: String,
-        /// The profile that named the server, whose own advice differs.
         profile: Option<String>,
     },
     /// A profile's key command gave no key. The message names the profile and
@@ -107,51 +90,36 @@ pub enum CliError {
         "the credential that holds this stream has ended: sign in again with `marfa login`, or use a new key"
     )]
     CredentialEnded,
-    /// A device code the server no longer holds or that ran out, which only a
-    /// new `marfa login` replaces.
     #[error("the sign-in code is no longer valid: run `marfa login` again")]
     DeviceCodeEnded,
-    /// The connector sign-in `plugins sign-in --wait` waited on ended with no token set:
-    /// `status` is `failed`, `expired` or `replaced`.
     #[error(
         "the sign-in of plugin {plugin} {}, so it set no token: run `marfa plugins sign-in {plugin}` again",
         sign_in_end(status)
     )]
     SignInEnded { plugin: String, status: String },
-    /// The mapping preview `plugins mapping preview --wait` waits on failed or ended unanswered.
     #[error("the mapping preview of {plugin} ended: {reason}")]
     PreviewEnded { plugin: String, reason: String },
     #[error("{0}")]
     Invalid(String),
-    /// A plugin source folder's definition file named other than its id.
     #[error("{0}")]
     FileNameMismatch(String),
-    /// A Marfa Cloud link that ended without being made.
     #[error("{0}")]
     CloudLinkFailed(String),
-    /// An export written whole but for the files it names and does not carry.
     #[error(
         "the archive lacks {} blob(s), which its files.ndjson.gz marks not_carried or lost: {}; it holds everything else it names",
         .0.len(),
         hash_list(.0)
     )]
     ArchiveLacksBlobs(Vec<String>),
-    /// An incomplete archive kept beside the requested path.
     #[error("{}", archive_kept_apart(.missing, .target, .incomplete, .kept, *.target_held, .refused.as_deref()))]
     ArchiveKeptApart {
         missing: Vec<String>,
         target: std::path::PathBuf,
-        /// Where the archive belongs: `<target>.incomplete`.
         incomplete: std::path::PathBuf,
-        /// Where the archive is: `incomplete`, or the partial file when the
-        /// move to `incomplete` was refused.
         kept: std::path::PathBuf,
         target_held: bool,
-        /// Why the move to `incomplete` was refused, when it was.
         refused: Option<String>,
     },
-    /// A restore that wrote what the archive carries, of an archive that
-    /// lacks blobs it names.
     #[error(
         "{} blob(s) the archive names are in neither the archive nor this instance: {}; `marfa blobs upload` with their bytes restores them",
         .0.len(),
@@ -206,8 +174,6 @@ pub enum CliError {
 }
 
 impl CliError {
-    /// A refusal for a row the working copy does not hold, which no server
-    /// was asked.
     pub fn not_held(id: &str) -> Self {
         CliError::Core(CoreError::not_held(format!(
             "{id} is not held in this working copy"
@@ -325,7 +291,6 @@ pub enum Exit {
 }
 
 impl Exit {
-    /// Every exit code, in the order the help lists them.
     pub const ALL: [Exit; 7] = [
         Exit::Done,
         Exit::Refused,
@@ -336,7 +301,6 @@ impl Exit {
         Exit::Interrupted,
     ];
 
-    /// What the code tells an agent, as the help and the command reference say it.
     pub fn meaning(self) -> &'static str {
         match self {
             Exit::Done => "done",
@@ -362,9 +326,7 @@ impl Exit {
     }
 }
 
-/// The core's own errors are named by `CoreError::code`; this names the rest.
-/// One list drives the match and `OWN_CODES`, so a variant added here fails to
-/// compile until it has a code, and the code then joins what the help lists.
+/// One list drives the match and `OWN_CODES`, so a variant added here fails to compile until it has a code.
 macro_rules! own_codes {
     ($($pattern:pat => $code:literal,)*) => {
         const OWN_CODES: &[&str] = &[$($code),*];
@@ -416,7 +378,6 @@ own_codes! {
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
 }
 
-/// What the server's own refusal is named by, from its status.
 pub(crate) fn refused_code(status: u16) -> &'static str {
     match status {
         400 | 422 => "validation",
@@ -430,7 +391,6 @@ pub(crate) fn refused_code(status: u16) -> &'static str {
     }
 }
 
-/// Every name `refused_code` answers.
 pub(crate) const REFUSED_CODES: &[&str] = &[
     "validation",
     "unauthorized",
@@ -442,8 +402,7 @@ pub(crate) const REFUSED_CODES: &[&str] = &[
     "server",
 ];
 
-/// Every code a refusal on stderr can carry, each once: the core's, then the
-/// binary's own. `closed_output` is left out, as nothing is printed for it.
+/// `closed_output` is left out, as nothing is printed for it.
 pub fn codes() -> Vec<&'static str> {
     let mut codes: Vec<&'static str> = Vec::new();
     for code in ERROR_CODES
@@ -555,7 +514,6 @@ impl CliError {
         }
     }
 
-    /// The server's answer, independent of the command's classification.
     fn server(&self) -> Option<ServerAnswer> {
         match self {
             CliError::CatchUp { error, .. }
@@ -585,8 +543,6 @@ impl CliError {
         }
     }
 
-    /// The server's `X-Request-ID` for the answer that refused, where the
-    /// command read one.
     pub fn request_id(&self) -> Option<String> {
         self.server().and_then(|answer| answer.request_id)
     }
@@ -663,8 +619,6 @@ fn contract_said(served: Option<&str>, status: Option<u16>) -> String {
     }
 }
 
-/// The message of an archive kept beside its path: what it lacks, where it
-/// is, and whether the path was left alone.
 fn archive_kept_apart(
     missing: &[String],
     target: &std::path::Path,
@@ -699,8 +653,6 @@ fn archive_kept_apart(
     )
 }
 
-/// The first few hashes, and how many more: a message names what is
-/// missing without growing with an instance that lost every file.
 fn hash_list(hashes: &[String]) -> String {
     const SHOWN: usize = 10;
     let shown = hashes[..hashes.len().min(SHOWN)].join(", ");
@@ -749,35 +701,25 @@ impl From<serde_json::Error> for CliError {
     }
 }
 
-/// How a drain's report sets the exit code, said after the exit codes.
 pub const DRAIN_EXITS: &str = "`marfa device drain` prints its complete report on stdout and sets the exit code from it: 0 when the pass completed (refused writes included), 3 when writes went undelivered or the pass could not run, and 5 when a credential stopped the pass. These exits print no additional refusal on stderr. The report counts refused verdicts separately, in plain text.";
 
-/// What a failed catch-up adds to its refusal, said after the drain.
 pub const CATCH_UP_FAILED: &str = "When `marfa device catch-up` fails, the refusal says whether the catch-up had already changed the catalog the copy holds; the copy keeps that change. With --json, the refusal carries this as \"catalog_changed\" beside \"exit\".";
 
-/// What a refusal from the server adds to its message, said after the catch-up.
 pub const REQUEST_ID_SAID: &str = "When the server refuses a command, the refusal ends with the server's `X-Request-ID` on a line of its own, `Request ID: <id>`; quote it when you report the problem. With --json the refusal carries it as \"server.request_id\". A failure the command line met without a server's answer shows none.";
 
-/// The refusal `--json` prints, said after the drain and the catch-up: what
-/// it is, its shape, and the words before the codes its `error.code` can be.
 pub const JSON_REFUSAL: &str = "With --json a refusal is the last line of stderr, one JSON object, after any plain lines such as a warning or the write line:";
 pub const JSON_REFUSAL_SHAPE: &str = r#"{"error":{"code":...,"message":...,"server":{"status":...,"code":...,"details":...,"request_id":...}|null,"local":{"code":...,"details":...}|null,"retry_after_seconds":...},"exit":N}"#;
 pub const JSON_REFUSAL_CODES: &str = "where error.code is one of:";
 
-/// The width the help wraps an exit code's meaning to, continuing under its first word.
 const MEANING_WIDTH: usize = 70;
 
-/// Where the footer of `marfa --help` sends a reader for what a command does.
 pub const DOCS_HINT: &str = "Docs: run `marfa docs search <query>` to read what a command does. https://docs.marfa.so/llms.txt indexes every page.";
 
-/// The footer of `marfa --help`: where the docs are, then the exit codes.
 pub fn long_help_footer() -> &'static str {
     static FOOTER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FOOTER.get_or_init(|| format!("{DOCS_HINT}\n\n{}", exit_codes_help()))
 }
 
-/// The exit codes and every code a refusal can carry, the second read from
-/// the lists the codes are made from rather than written out again.
 pub fn exit_codes_help() -> &'static str {
     static HELP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HELP.get_or_init(|| {
@@ -965,7 +907,6 @@ mod tests {
         assert!(matches!(no_keychain, CliError::NoKeychain(_)));
     }
 
-    /// The codes in the help, as an agent reads them.
     fn listed() -> Vec<&'static str> {
         exit_codes_help()
             .split("one of: ")

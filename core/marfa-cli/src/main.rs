@@ -394,7 +394,6 @@ enum Command {
     },
 }
 
-/// Where the command's server and key come from, as `run` reads them.
 fn named_of(cli: &Cli) -> Named {
     let profile = match &cli.profile {
         Some(name) => Some(profiles::Chosen::new(
@@ -457,11 +456,7 @@ fn main() -> ExitCode {
     ExitCode::from(status)
 }
 
-/// What `Cli::try_parse` does, and the command's names as well, which are the
-/// only part of a command line that is safe to report: the subcommands the
-/// parser matched, never an argument or a value.
-/// Whether `--json` is among the arguments, read from the raw line: a refused
-/// command line has no parsed flags.
+/// Read from the raw line, since a refused command line has no parsed flags.
 fn json_in(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
     args.into_iter()
         .skip(1)
@@ -500,9 +495,7 @@ fn refused(error: &CliError, json: bool) -> ExitCode {
     ExitCode::from(error.exit() as u8)
 }
 
-/// What a refusal says on standard error: its message, then a server's
-/// request ID on a line of its own. An install's log tail keeps its line
-/// breaks; everything else about it is escaped as any other text is.
+/// An install's log tail keeps its line breaks; everything else is escaped as any other text is.
 fn refusal_text(error: &CliError) -> String {
     let mut text = match error {
         CliError::Install(log) => output::printable_lines(log),
@@ -529,8 +522,6 @@ fn print_refusal(error: &CliError, json: bool, aim: Option<&hint::Aim>) {
     }
 }
 
-/// `--json` is read from the raw arguments: a refused command line has no
-/// parsed flags.
 fn usage(
     error: &clap::Error,
     args: impl IntoIterator<Item = std::ffi::OsString>,
@@ -563,8 +554,6 @@ fn usage(
     Some(CliError::Usage(message))
 }
 
-/// What `--socket` refuses before anything is sent: commands that have no
-/// use for it, including folder commands that resolve their own server.
 fn socket_refusal(command: &Command) -> Option<CliError> {
     if matches!(
         command,
@@ -593,8 +582,6 @@ fn socket_refusal(command: &Command) -> Option<CliError> {
     None
 }
 
-/// The commands that sign in, sign out, keep or forget a credential in the
-/// keychain, which a profile whose key comes from a key command never reads.
 fn keychain_profile_refusal(command: &Command, named: &Named) -> Result<(), CliError> {
     let what = match command {
         Command::Login(args) if !args.print_token => "login",

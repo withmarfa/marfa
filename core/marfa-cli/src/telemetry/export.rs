@@ -1,19 +1,14 @@
-//! Finished spans wait here and a thread of their own posts them, so that a
-//! command never waits on a collector while it runs, and a long-lived one
-//! (a folder watch) sends as it goes rather than all at its end.
+//! A thread of its own posts finished spans, so a command never waits on a collector.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::otlp::{Finished, Poster, Resource, request};
 
-/// A batch goes at this many spans, or when this long has passed.
 const BATCH: usize = 512;
 const INTERVAL: Duration = Duration::from_secs(5);
 
-/// What waits for a post. Past this, a span is dropped and counted, so that a
-/// collector that does not answer cannot make a watch grow without bound. The
-/// run's root span is never dropped.
+/// Past this a span is dropped and counted, so a collector that does not answer cannot grow a watch without bound; the root span is never dropped.
 const MOST_WAITING: usize = 2048;
 
 #[derive(Default)]
@@ -38,7 +33,6 @@ impl Shared {
     }
 }
 
-/// Where the layer puts a span that has ended.
 pub trait Sink: Send + Sync {
     fn push(&self, span: Finished);
 }
@@ -48,7 +42,6 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    /// `None` where the thread cannot be made: the run then sends nothing.
     pub fn start(poster: Poster, resource: Resource) -> Option<Exporter> {
         let shared = Arc::new(Shared::default());
         let worker = Arc::clone(&shared);
@@ -61,8 +54,7 @@ impl Exporter {
         self.shared.lock().dropped
     }
 
-    /// Hands what is left to the thread and waits for it, up to `budget`. The
-    /// thread is left to the process's end if it has not finished by then.
+    /// The thread is left to the process's end if it has not finished within `budget`.
     pub fn close(&self, budget: Duration) {
         let deadline = Instant::now() + budget;
         let mut state = self.shared.lock();
@@ -161,7 +153,6 @@ mod tests {
         }
     }
 
-    /// An exporter with nothing posting, so the queue only fills.
     fn stalled() -> Exporter {
         Exporter {
             shared: Arc::new(Shared::default()),

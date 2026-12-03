@@ -1,8 +1,3 @@
-//! `marfa server run`: the server as a child of this process, which a service runs.
-//! A server that refused its database is not run again: a restart meets the same refusal.
-//!
-//! During a self-update, the old release's supervisor stays in place until the new server settles.
-
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,35 +22,27 @@ use crate::error::CliError;
 use crate::server::logs::{self, RotatingLog};
 use crate::server::{Folder, RunArgs, files, launchd, native, shell_word};
 
-/// What the server's exit status says of its database: 78 is a refusal that
-/// a restart will not change.
+/// A refusal of the database, which a restart will not change.
 pub const REFUSED: i32 = 78;
 
-/// What the service says when the server refused its database, which
-/// `install` and `status` look for in the log.
+/// Said by the service when the server refused its database; `install` and `status` look for it in the log.
 pub const REFUSED_DATABASE: &str = "will not start on the database";
 
 const SERVER: &str = record::SERVER;
 
-/// What both service managers start again, as a failed exit.
+/// A failed exit, which both service managers start again.
 const RESTART: i32 = 75;
 
-/// How long a start of a new release may run without settling, from its start or from the end
-/// of its database upgrade.
 const TRIAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// How long a start of a new release may spend upgrading the database. An upgrade rewrites the
-/// database in one transaction, which a large database on a slow disk takes many minutes for.
+/// An upgrade rewrites the database in one transaction, which takes many minutes on a large database on a slow disk.
 const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// How long a start of a new release waits for the last server of the install to let go of its
-/// files, which a server that outlived its `marfa server run` holds until it ends.
+/// A server that outlived its `marfa server run` holds its files until it ends.
 const LET_GO_WAIT: Duration = Duration::from_secs(30);
 
-/// How long a server ended at the trial limit has to stop before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(30);
 
-/// How often a start of a new release looks whether its update has settled.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 const POLL: Duration = Duration::from_millis(100);
@@ -87,8 +74,7 @@ fn forward_stops() {
     }
 }
 
-/// macOS has no parent-death signal; there the service manager's clean-up of the process group
-/// stops the child, and a start of a new release waits for it to let go of its files.
+/// macOS has no parent-death signal; there the service manager's clean-up of the process group stops the child.
 #[cfg(target_os = "linux")]
 fn die_with_the_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;
@@ -111,7 +97,6 @@ fn die_with_the_parent(command: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 fn die_with_the_parent(_command: &mut Command) {}
 
-/// A limit a test sets shorter through `name`; a release build reads no such variable.
 fn limit(name: &str, otherwise: Duration) -> Duration {
     #[cfg(debug_assertions)]
     if let Some(ms) = std::env::var(name).ok().and_then(|ms| ms.parse().ok()) {
@@ -148,8 +133,6 @@ fn record_of(dir: &Path) -> record::Folder {
     record::Folder::beside(&native::Layout::new(dir).database())
 }
 
-/// The files a server of the install in `dir` locks while it runs, named as the server names
-/// them: beside the database, in the blob folder and beside the control socket.
 fn server_locks(dir: &Path) -> Vec<PathBuf> {
     let layout = native::Layout::new(dir);
     let with = |path: PathBuf, suffix: &str| {
@@ -172,13 +155,11 @@ fn held(lock: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
-/// A new server that an update swapped in, under the `marfa` of either release.
 fn trying(pending: &Pending, own: &str, theirs: &str) -> bool {
     theirs == pending.to && (own == pending.from || own == pending.to)
 }
 
-/// The server beside this `marfa`. Another release is refused because the two share a database
-/// and a socket, except a new server the install in `dir` is trying after an update.
+/// Another release is refused because the two share a database and a socket, except a new server the install in `dir` is trying after an update.
 pub fn locate(dir: Option<&Path>) -> Result<PathBuf, CliError> {
     let server = beside()?;
     let theirs = release(&server)?;
@@ -190,8 +171,6 @@ pub fn locate(dir: Option<&Path>) -> Result<PathBuf, CliError> {
     Ok(server)
 }
 
-/// Whether the install in `dir`, whose service runs `serviced`, is trying a new server of an
-/// update between `serviced` and this `marfa`'s release, which the service already names.
 pub fn trying_update(dir: &Path, serviced: &str) -> bool {
     record_of(dir)
         .pending()
@@ -203,8 +182,6 @@ pub fn trying_update(dir: &Path, serviced: &str) -> bool {
         })
 }
 
-/// What `server` says when it will not run on the install's settings and `database`, or `None`
-/// when it will, or when it could not be asked: a server asked to start judges both again.
 pub fn will_not_open(
     server: &Path,
     database: &Path,
@@ -236,7 +213,6 @@ fn agree(server: &Path, theirs: &str, own: &str) -> Result<(), CliError> {
 }
 
 enum Sink {
-    /// To this process's own, which a service manager keeps.
     Inherit,
     File(Arc<Mutex<RotatingLog>>),
 }
@@ -278,20 +254,16 @@ fn now() -> String {
 }
 
 enum Start {
-    /// A start of the new release of an update that has not settled, counted in this record.
     Trial(Pending),
-    /// Any other start, of a server that reports this release.
     Plain(String),
 }
 
-/// The install `--dir` names, as this process supervises its server's updates.
 struct Install {
     record: record::Folder,
     database: PathBuf,
     environment: Vec<(String, String)>,
     server_locks: Vec<PathBuf>,
-    /// Held while this process runs, so a second `marfa server run` of the install counts no
-    /// start; `None` when another holds it.
+    /// Held while this process runs, so a second `marfa server run` of the install counts no start.
     lock: Option<File>,
 }
 
@@ -317,8 +289,7 @@ impl Install {
         }
     }
 
-    /// Names `release` as the one on the database. A release put back may be one that keeps no
-    /// such record itself.
+    /// A release put back may be one that keeps no such record itself.
     fn name_release(&self, sink: &Sink, release: &str) {
         if let Err(error) = keep_served_release(&self.database, release) {
             sink.say(&format!(
@@ -327,8 +298,7 @@ impl Install {
         }
     }
 
-    /// Whether `pending`'s own attempt has an outcome already: a record kept after it ended lets
-    /// the old `marfa` go on starting the new server, which is then no longer on trial.
+    /// A record kept after it ended lets the old `marfa` go on starting the new server, which is then no longer on trial.
     fn ended(&self, pending: &Pending) -> bool {
         self.record
             .last()
@@ -337,7 +307,6 @@ impl Install {
             .is_some_and(|last| last.ends(pending))
     }
 
-    /// Whether the update `trial` counts has settled or ended since this start began.
     fn settled(&self, trial: &Pending) -> bool {
         match self.record.pending() {
             Ok(Some(now)) => now.to != trial.to || now.attempt != trial.attempt || self.ended(&now),
@@ -346,7 +315,6 @@ impl Install {
         }
     }
 
-    /// The first lock the last server of the install still holds after [`LET_GO_WAIT`].
     fn still_held(&self) -> Option<&Path> {
         let wait = limit("MARFA_TEST_LET_GO_MS", LET_GO_WAIT);
         let began = Instant::now();
@@ -359,8 +327,7 @@ impl Install {
         }
     }
 
-    /// Counts this start before any program of the new release runs, so a start that hangs or
-    /// dies on its first word is counted too. Ends the process when this start may not run.
+    /// Counts this start before any program of the new release runs, so a start that hangs on its first word is counted too.
     fn begin(&self, sink: &Sink, server: &Path, pending: Pending) -> Result<Start, CliError> {
         // Before anything is decided or moved: a server that outlived its run may still be
         // changing the database.
@@ -423,8 +390,6 @@ impl Install {
         }
     }
 
-    /// Puts the old server back when it can run, and otherwise finishes the swap, so the next
-    /// start runs one release whole. Ends the process for the service to start again.
     fn roll_back(&self, sink: &Sink, pending: &Pending, why: &str) -> ! {
         let (from, to, programs) = (&pending.from, &pending.to, &pending.programs);
         let why = &match &pending.limit_ended {
@@ -464,9 +429,7 @@ impl Install {
         std::process::exit(RESTART);
     }
 
-    /// Ends the update as `failed` with release `pending.to` in place, so that a start runs it
-    /// again. When its `marfa` cannot be put in place, the record stays, ended, so that the old
-    /// `marfa` goes on starting the new server.
+    /// When its `marfa` cannot be put in place, the record stays, ended, so the old `marfa` goes on starting the new server.
     fn finish_forward(&self, sink: &Sink, pending: &Pending, why: &str, stays: &str) -> ! {
         let (from, to) = (&pending.from, &pending.to);
         match finish_swap(&pending.programs) {
@@ -491,8 +454,6 @@ impl Install {
         std::process::exit(RESTART);
     }
 
-    /// Ends an update the programs on disk no longer match. `true` when this start goes on to
-    /// try the new server.
     fn reconcile(&self, sink: &Sink, pending: &Pending, theirs: &str) -> bool {
         let (from, to, programs) = (&pending.from, &pending.to, &pending.programs);
         if trying(pending, OWN, theirs) {
@@ -684,7 +645,6 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
     std::process::exit(exit_code(status, stopped));
 }
 
-/// Where a start of the new release stands with the database upgrade the server marks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Starting,
@@ -692,8 +652,6 @@ enum Stage {
     Upgraded,
 }
 
-/// Waits for a start of the new release, and ends it when its update has not settled within
-/// its limit: its status, and why the limit ended it.
 fn on_trial(
     install: &Install,
     sink: &Sink,
@@ -752,7 +710,6 @@ fn on_trial(
     }
 }
 
-/// Stops the server as a service manager does, and kills it when it does not end in time.
 fn stop(child: &mut Child) -> std::io::Result<ExitStatus> {
     // SAFETY: a signal to a process this one started and has not yet waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
@@ -776,8 +733,6 @@ fn exit_code(status: ExitStatus, stopped: bool) -> i32 {
     }
 }
 
-/// After a start of the new release while its update had not settled. Returns only when the
-/// update has settled or ended meanwhile, and the exit is then as for any other server.
 fn ended_trial(
     install: &Install,
     sink: &Sink,

@@ -1,7 +1,3 @@
-//! Profiles as a process: which server and which key a command uses when a
-//! profile, the command line and the environment each name one, and that a
-//! key never reaches a server it was not named for.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -20,7 +16,6 @@ const PROFILE_KEY: &str = "marfa_k1_profile_key_5d1c";
 const OUTSIDE_KEY: &str = "marfa_k1_outside_key_9b2e";
 const FAILING_STDOUT: &str = "marfa_k1_failing_stdout_3a7f";
 
-/// Each request's line and its bearer.
 type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 struct Server {
@@ -29,11 +24,7 @@ struct Server {
 }
 
 impl Server {
-    /// A server that answers every request alike and keeps the line and the
-    /// bearer of each. It reads a request whole, body included, before it
-    /// answers and closes: a close with request bytes unread resets the
-    /// connection, and macOS then refuses the client's next socket option
-    /// with `EINVAL` (os error 22) in place of reading the answer.
+    /// Reads a request whole before answering: a close with request bytes unread resets the connection, and macOS then refuses the client's next socket option with `EINVAL`.
     fn answering(status: &'static str, body: &'static str) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -88,8 +79,6 @@ impl Server {
     }
 }
 
-/// A home folder of the test's own, with a profile file where the binary
-/// looks for one on this system.
 struct Home {
     keychain: Isolated,
     home: PathBuf,
@@ -121,9 +110,6 @@ impl Home {
         file
     }
 
-    /// `demo` sends a key command's key to `profiled`, `kept` uses the
-    /// keychain's credential for `kept_at`, and `broken` has a key command
-    /// that fails after printing to stdout.
     fn profiles(&self, profiled: &Server, kept_at: &str) {
         self.write(&format!(
             "# Test servers.\n\n[demo]\nurl = \"{}\"\nkey_command = [\"printf\", \"%s\\n\", \"{PROFILE_KEY}\"]\n\n[kept]\nurl = \"{kept_at}\"\n\n[broken]\nurl = \"{}\"\nkey_command = [\"sh\", \"-c\", \"printf {FAILING_STDOUT}; echo the vault is locked >&2; exit 7\"]\n",
@@ -146,8 +132,6 @@ impl Home {
     }
 }
 
-/// A refusal is the last line of stderr, after any plain line such as the
-/// write line.
 fn envelope(output: &Output) -> serde_json::Value {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let last = stderr.trim_end().lines().last().unwrap_or_default();
@@ -201,14 +185,12 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
         ("MARFA_PROFILE", "kept"),
     ];
 
-    // --profile reads none of the three variables.
     let output = home.run(&args(&with(&["--profile", "demo"], GET)), &everything);
     assert_eq!(refused(&output).0, 1, "{}", shown(&output));
     assert_eq!(profiled.bearers(), vec![profile.clone()]);
     assert!(outside.bearers().is_empty());
     profiled.reset();
 
-    // --url or --key beside --profile is refused before anything is sent.
     for beside in [
         &["--url", outside.url.as_str()][..],
         &["--key", OUTSIDE_KEY][..],
@@ -221,7 +203,6 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
         assert!(message.contains("--profile"), "{message}");
     }
 
-    // --url and --key are today's rules, and MARFA_PROFILE is not read.
     let output = home.run(
         &args(&with(&["--url", &outside.url, "--key", OUTSIDE_KEY], GET)),
         &[("MARFA_PROFILE", "demo")],
@@ -238,13 +219,11 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
     );
     outside.reset();
 
-    // MARFA_PROFILE alone.
     let output = home.run(GET, &[("MARFA_PROFILE", "demo")]);
     assert_eq!(refused(&output).0, 1, "{}", shown(&output));
     assert_eq!(profiled.bearers(), vec![profile.clone()]);
     profiled.reset();
 
-    // MARFA_PROFILE beside MARFA_API_URL or MARFA_API_KEY is refused, naming both.
     for (name, value) in [
         ("MARFA_API_URL", outside.url.as_str()),
         ("MARFA_API_KEY", OUTSIDE_KEY),
@@ -259,7 +238,6 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
         assert!(!message.contains(OUTSIDE_KEY), "{message}");
     }
 
-    // An empty MARFA_PROFILE is unset.
     let output = home.run(
         GET,
         &[
@@ -272,7 +250,6 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
     assert_eq!(outside.bearers(), vec![outside_key]);
     outside.reset();
 
-    // A key with no server stays refused.
     let output = home.run(GET, &[("MARFA_API_KEY", OUTSIDE_KEY)]);
     assert_eq!(refused(&output).1, "no_server");
 
@@ -401,7 +378,6 @@ fn a_write_names_its_server_and_profile_first_and_a_read_does_not() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.lines().next(), Some(line.as_str()), "{stderr}");
     assert_eq!(stderr.matches("writing to").count(), 1, "{stderr}");
-    // Every request reached the server, the write included.
     assert_eq!(
         profiled
             .lines()
@@ -411,7 +387,6 @@ fn a_write_names_its_server_and_profile_first_and_a_read_does_not() {
         vec!["GET", "POST", "POST", "DELETE"]
     );
 
-    // Without a profile, the line names the server alone.
     let output = home.run(
         &["--url", &profiled.url, "items", "trash", "i1"],
         &[("MARFA_NO_KEYCHAIN", "1"), ("MARFA_API_KEY", OUTSIDE_KEY)],
@@ -422,7 +397,6 @@ fn a_write_names_its_server_and_profile_first_and_a_read_does_not() {
         Some(format!("marfa: writing to {}", profiled.url).as_str()),
         "{stderr}"
     );
-    // Under --json the line is printed too, and the refusal is the last line.
     let output = home.run(
         &["--json", "--profile", "demo", "items", "trash", "i1"],
         &env,
@@ -432,7 +406,6 @@ fn a_write_names_its_server_and_profile_first_and_a_read_does_not() {
     assert_eq!(stderr.lines().count(), 2, "{stderr}");
     assert_eq!(stderr.lines().next(), Some(line.as_str()), "{stderr}");
     assert_eq!(refused(&output).1, "not_found");
-    // A read under --json prints nothing but its refusal.
     let output = home.run(&["--json", "--profile", "demo", "items", "get", "i1"], &env);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
@@ -546,7 +519,6 @@ fn commands_that_take_no_server_refuse_the_flag_and_ignore_the_variable() {
     assert_eq!(code, 2, "{message}");
     assert!(message.contains("MARFA_PROFILE"), "{message}");
 
-    // A command that needs no server runs with a profile named that does not exist.
     let output = home.run(&["--json", "operations"], &[("MARFA_PROFILE", "missing")]);
     assert!(output.status.success(), "{}", shown(&output));
     assert!(profiled.bearers().is_empty());
@@ -572,7 +544,6 @@ fn login_signs_in_to_the_profiles_server() {
         &[("MARFA_API_URL", "http://127.0.0.1:9")],
     );
     assert!(!output.status.success(), "{}", shown(&output));
-    // The sign-in asked the profile's server, not the one the variable names.
     assert!(!refusing.lines().is_empty(), "{}", shown(&output));
 }
 

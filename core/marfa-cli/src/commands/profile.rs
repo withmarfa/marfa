@@ -42,13 +42,9 @@ pub struct ProfileUpdateArgs {
     clear_avatar: bool,
 }
 
-/// The largest avatar the server accepts, so a larger file is refused here
-/// before the upload starts and the server's reply is cut off.
+/// The server's limit, checked before the upload so its reply is not cut off.
 const AVATAR_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
 
-/// The request that stores the avatar in `file`, built only once the file
-/// opens, is a regular file and fits the limit, so a bad path fails before
-/// anything is sent.
 pub(super) fn avatar_request(file: &Path) -> Result<Request, CliError> {
     let unreadable = |reason: &dyn std::fmt::Display| {
         CliError::Invalid(format!("cannot read {}: {reason}", file.display()))

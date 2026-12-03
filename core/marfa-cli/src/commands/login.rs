@@ -174,8 +174,6 @@ pub fn run(
     }
 }
 
-/// The line that ends a sign-in, and under it what the app was given, in the
-/// words the pages use.
 fn signed_in_text(origin: &str, scope: Option<&str>) -> String {
     let line = format!("signed in to {origin}; the token is in the keychain");
     match scope {
@@ -184,10 +182,7 @@ fn signed_in_text(origin: &str, scope: Option<&str>) -> String {
     }
 }
 
-/// What the person is told to do. The code is written as the pages write it,
-/// in two groups of four, so what they read here is what they see there. The
-/// address keeps the code as the server issued it, which the page accepts in
-/// either form.
+/// The code is written as the pages write it, in two groups of four; the address keeps it as the server issued it, which the page accepts in either form.
 fn approval_sentence(page: &str, user_code: &str, stream: crate::style::Stream) -> String {
     let code: String = user_code
         .chars()
@@ -370,7 +365,6 @@ mod tests {
             approval_sentence(page, "SG35FYDE", crate::style::Stream::Out),
             "Open https://marfa.example/auth/device?user_code=SG35FYDE and enter the code SG35-FYDE\nWaiting for the approval..."
         );
-        // Typed in lower case or already grouped, it reads the same.
         assert!(
             approval_sentence(page, "sg35fyde", crate::style::Stream::Out)
                 .contains("the code SG35-FYDE\n")

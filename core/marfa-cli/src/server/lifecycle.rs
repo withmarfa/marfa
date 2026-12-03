@@ -1,5 +1,3 @@
-//! `marfa server upgrade`, `start`, `stop`, `restart`, `status` and `uninstall`.
-
 use std::path::Path;
 
 use marfa_rules::server_log::{
@@ -23,8 +21,6 @@ use crate::error::CliError;
 use crate::output::Printer;
 use crate::style::{self, Stream};
 
-/// The service of a native install, after a check that this account can
-/// manage it.
 fn service_of<'a>(
     state: &'a State,
     folder: &'a Folder,
@@ -39,8 +35,6 @@ fn service_of<'a>(
         trace,
     })
 }
-
-// ---- upgrade ------------------------------------------------------------
 
 pub fn upgrade(args: UpgradeArgs, out: &Printer) -> Result<(), CliError> {
     let steps = Steps { quiet: out.json };
@@ -148,7 +142,6 @@ fn upgrade_native(
     });
     out.report(&report, |_| {
         let moved = match (changed, &from) {
-            // The programs were already the target's, and its server was not running.
             (false, _) if moves => format!("Started {target}, which this install is on."),
             (false, _) => format!("Already on {target}."),
             (true, Some(from)) => format!("Upgraded from {from} to {target}."),
@@ -161,7 +154,6 @@ fn upgrade_native(
     })
 }
 
-/// The release the server answering on `port` says it is, while one answers.
 fn running_release(port: u16) -> Option<String> {
     http_agent(port)
         .get(&format!("http://127.0.0.1:{port}/"))
@@ -171,10 +163,7 @@ fn running_release(port: u16) -> Option<String> {
         .and_then(|body| body["version"].as_str().map(str::to_string))
 }
 
-/// The release a native install is on: the one serving it, `running`, else the one that last
-/// served its database. `Err` says why it cannot be told. The `MARFA_RELEASE` line in `.env` is
-/// no source: `marfa` and `marfa-server` up to 0.0.85 do not keep it up to date when they update
-/// themselves, so it may name an earlier release than the one that last served.
+/// The `MARFA_RELEASE` line in `.env` is no source: `marfa` and `marfa-server` up to 0.0.85 do not keep it up to date when they update themselves, so it may name an earlier release than the one that last served.
 pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Result<String, String> {
     if let Some(running) = running {
         return Ok(running);
@@ -193,10 +182,7 @@ pub(super) fn install_release(folder: &Folder, running: Option<String>) -> Resul
     }
 }
 
-/// Why `target` was not started on the install. When the programs the service runs, `program`,
-/// are already `target`'s, the next start of the service, such as at the next boot, would meet
-/// the same refusal, so `from` is put back first. When `target` is the release the install is
-/// on, there is nothing to go back to or move to.
+/// When the programs the service runs are already `target`'s, the next start of the service, such as at the next boot, would meet the same refusal, so `from` is put back first.
 fn cannot_open(
     target: &str,
     from: Option<&str>,
@@ -231,9 +217,7 @@ fn cannot_open(
 const INSTALL_SCRIPT: &str =
     "https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh";
 
-/// How to put `from` back once the programs the service runs, `program`, are another release's:
-/// install it the way marfa was installed, then move the install to it with that release's
-/// `marfa server upgrade`, which asks it first whether it opens the database.
+/// Install `from` the way marfa was installed, then move the install to it with that release's `marfa server upgrade`, which asks it first whether it opens the database.
 fn put_back(from: Option<&str>, program: &Path, dir: &Path) -> String {
     let real = std::fs::canonicalize(program)
         .or_else(|_| std::env::current_exe().and_then(std::fs::canonicalize));
@@ -270,9 +254,7 @@ fn put_back_by(from: Option<&str>, program: &Path, homebrew: bool, dir: &Path) -
     )
 }
 
-/// What a native start's log says of the database update. A run after one whose wait ended
-/// early can find the update made by then, so its start, if it made one, logged nothing of it:
-/// the update is then looked for further back, among the lines of the release being installed.
+/// A run after one whose wait ended early can find the update already made, so the update is looked for further back, among the lines of the release being installed.
 fn native_update(watch: &Watch, service: &Service, target: &str) -> Update {
     let Some(log) = watch.log(2000) else {
         return Update::Unread;
@@ -410,7 +392,6 @@ fn upgrade_docker(
     })
 }
 
-/// Starts the release the install ran before an upgrade the new release refused.
 fn put_back_docker(
     docker: &Docker,
     folder: &Folder,
@@ -437,16 +418,12 @@ fn put_back_docker(
     )
 }
 
-/// What the server's log says of the update it made to the database.
 enum Update {
-    /// The server updated the database, on this start or, when `earlier`, on one before it.
     Made {
         update: DatabaseUpgrade,
         earlier: bool,
     },
-    /// The log was read and records no update.
     Unknown,
-    /// The log could not be read.
     Unread,
 }
 
@@ -463,14 +440,11 @@ impl Update {
         }
     }
 
-    /// Whether the log could be read: a `null` update from a log that was not read says nothing
-    /// of whether the database was updated.
+    /// A `null` update from a log that was not read says nothing of whether the database was updated.
     fn read(&self) -> bool {
         !matches!(self, Update::Unread)
     }
 
-    /// What the owner is told of the update the server made to the database. A Docker install
-    /// names its container, since the copy is in that container's volume.
     fn words(&self, container: Option<&str>) -> Option<String> {
         let (update, earlier) = match self {
             Update::Made { update, earlier } => (update, *earlier),
@@ -508,15 +482,11 @@ impl Update {
     }
 }
 
-/// A start of the new release that stopped before it changed the database.
 pub(super) enum Refusal {
-    /// The database is one this release will not run on.
     Database,
-    /// The server declined to update the database and says why.
     Upgrade(RefusedUpgrade),
 }
 
-/// The refusal a log, read from this start only, ends on.
 pub(super) fn refused_update(log: &str) -> Option<Refusal> {
     if log.contains(REFUSED_DATABASE) {
         return Some(Refusal::Database);
@@ -545,9 +515,7 @@ impl Refusal {
         }
     }
 
-    /// What to do after a native start of `target`, which the service now runs as `program`,
-    /// refused the database that `from` reads. The idle supervisor must stop before the earlier
-    /// release can start.
+    /// The idle supervisor must stop before the earlier release can start.
     fn note(&self, target: &str, from: Option<&str>, program: &Path, dir: &Path) -> String {
         let after = match self {
             Refusal::Database => "The service stays up and idle after a refusal".to_string(),
@@ -562,8 +530,6 @@ impl Refusal {
         )
     }
 }
-
-// ---- start and stop -----------------------------------------------------
 
 pub fn start(args: StartArgs, out: &Printer) -> Result<(), CliError> {
     let (json, text) = started(args, out)?;
@@ -675,12 +641,7 @@ fn stopped(args: DirArgs, out: &Printer) -> Result<(Value, String), CliError> {
     ))
 }
 
-/// The release a native install runs, when a start, restart or install by this `marfa` keeps it
-/// there: only `marfa server upgrade` moves an install, after asking the release it moves to
-/// whether it opens the database. A start names this `marfa` in the service, and a restart
-/// starts the programs the service names, which may have been replaced while the install was
-/// on an earlier release, running or stopped. An install trying an update runs either release
-/// of it.
+/// Only `marfa server upgrade` moves an install, after asking the release it moves to whether it opens the database. A start names this `marfa` in the service, and a restart starts the programs the service names, which may have been replaced while the install was on an earlier release.
 pub(super) fn keeps_release(
     folder: &Folder,
     service: &Service,
@@ -716,7 +677,7 @@ pub(super) fn keeps_release(
     Ok(serviced)
 }
 
-/// One document in JSON, `stopped` and `started`, so a strict parser reads it.
+/// One JSON document, `stopped` and `started`, so a strict parser reads it.
 pub fn restart(args: StartArgs, out: &Printer) -> Result<(), CliError> {
     let folder = Folder::new(&args.dir)?;
     let (state, _) = folder.require_state()?;
@@ -739,8 +700,6 @@ pub fn restart(args: StartArgs, out: &Printer) -> Result<(), CliError> {
     out.report(&json!({ "stopped": stopped, "started": started }), |_| text)
 }
 
-// ---- status -------------------------------------------------------------
-
 fn autostart_word(state: &State, at_boot: Option<bool>, exists: bool) -> &'static str {
     match (state.autostart, exists, at_boot) {
         (true, true, Some(true) | None) => "on",
@@ -750,13 +709,10 @@ fn autostart_word(state: &State, at_boot: Option<bool>, exists: bool) -> &'stati
     }
 }
 
-/// What `GET /health` answered, whatever its status: a server that says it is
-/// degraded or down has still answered.
+/// A server that says it is degraded or down has still answered.
 struct Health {
     http: u16,
-    /// `ok`, `degraded` or `down`, when the body names one.
     status: Option<String>,
-    /// Each component that is not `ok`, in words.
     problems: Vec<String>,
     backups: Option<backups::Said>,
 }
@@ -975,8 +931,6 @@ pub fn status(args: DirArgs, out: &Printer) -> Result<(), CliError> {
         style::labelled(Stream::Out, &text)
     })
 }
-
-// ---- uninstall ----------------------------------------------------------
 
 /// `data` must be a folder of its own, not a link to somewhere else.
 fn own_data(folder: &Folder, state: &State) -> Result<(), CliError> {

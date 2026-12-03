@@ -25,8 +25,6 @@ pub enum CredentialSource {
     Flag,
     Environment,
     Keychain,
-    /// A profile's key command, which runs the first time a request sends
-    /// the key.
     KeyCommand,
 }
 
@@ -48,25 +46,17 @@ pub struct Remote {
     credential: Option<CredentialSource>,
     held: Arc<Held>,
     local: bool,
-    /// The profile that named this server, if one did.
     profile: Option<Arc<Profile>>,
-    /// The transport that carries a key command's key, made when a request
-    /// first sends it.
     keyed: Mutex<Option<Http>>,
 }
 
-/// How long a command waits for a server to answer, and to send an answer
-/// whole. Some doors do their work before they answer: a restore, a bulk
-/// write, a housekeeping job run on the spot.
+/// Some doors do their work before they answer: a restore, a bulk write, a housekeeping job run on the spot.
 const ANSWER_BUDGET: Duration = Duration::from_secs(90);
 
-/// How long a streamed answer may stay silent before a read of it fails. The
-/// event stream's keepalive comes well inside it, so a connection that has
-/// dropped without a word ends the command instead of holding it.
+/// The event stream's keepalive comes well inside it, so a connection that has dropped without a word ends the command instead of holding it.
 const STREAM_IDLE: Duration = Duration::from_secs(45);
 
-/// The credential in hand, which a renewal replaces while a command runs, so
-/// what the command reports afterward is the credential that was sent last.
+/// A renewal replaces it while a command runs, so what the command reports afterward is the credential that was sent last.
 #[derive(Default)]
 struct Held {
     bearer: Mutex<Option<String>>,
@@ -106,8 +96,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Where a command's server and key come from. `profile` is set only where
-/// neither `--url` nor `--key` is, and then the other two are not read.
+/// `profile` is set only where neither `--url` nor `--key` is, and then the other two are not read.
 #[derive(Default, Clone)]
 pub struct Named {
     pub url: Option<String>,
@@ -127,9 +116,7 @@ impl std::fmt::Debug for Named {
 }
 
 impl Named {
-    /// Whether `--url`, `--key` or `--profile` is on the command line, for a
-    /// command that takes none of them. `MARFA_PROFILE` is not: such a
-    /// command does not read it.
+    /// `MARFA_PROFILE` is not counted: such a command does not read it.
     pub fn on_command_line(&self) -> bool {
         self.url.is_some()
             || self.key.is_some()
@@ -139,14 +126,10 @@ impl Named {
                 .is_some_and(|chosen| chosen.by == ChosenBy::Flag)
     }
 
-    /// The chosen profile, read from its file, for a command that refuses one
-    /// whose key comes from a key command.
     pub fn chosen_profile(&self) -> Result<Option<Arc<Profile>>, CliError> {
         self.profile.as_ref().map(Chosen::profile).transpose()
     }
 
-    /// The session for this command's own server and key, or for the key
-    /// file a watch was started with, read now.
     pub fn session(&self) -> Result<Session, CliError> {
         match crate::keyfile::active() {
             Some(held) => Named::of(held?).own_session(),
@@ -176,10 +159,7 @@ impl Named {
         })
     }
 
-    /// The session for a folder whose copy records the server `origin`: this
-    /// command's own where it names that server, and otherwise the credential
-    /// the keychain keeps for `origin`, so a key named for one server is never
-    /// sent to another. A copy that records none takes this command's.
+    /// A key named for one server is never sent to another: otherwise the credential is the keychain's for `origin`. A copy that records none takes this command's.
     pub fn session_for(&self, origin: Option<&str>) -> Result<Session, CliError> {
         match crate::keyfile::active() {
             Some(held) => Named::of(held?).own_session_for(origin),
@@ -220,10 +200,7 @@ impl Named {
         })
     }
 
-    /// The session, or none where no server is named and no key is in hand,
-    /// or where a keychain that cannot be read hides the server, for a
-    /// command that can run on held bytes alone. A key in hand with no server
-    /// is refused, so it is never dropped without a word.
+    /// A key in hand with no server is refused, so it is never dropped without a word.
     pub fn session_if_named(&self) -> Result<Option<Session>, CliError> {
         match self.session() {
             Ok(session) => Ok(Some(session)),
@@ -233,8 +210,7 @@ impl Named {
     }
 }
 
-/// A hydration, a push or a watch can outlive the signed-in token it started
-/// with, so a session carries the way to renew it.
+/// A hydration, a push or a watch can outlive the signed-in token it started with, so a session carries the way to renew it.
 pub struct Session {
     pub server: Server,
     pub renew: Option<Renew>,
@@ -255,9 +231,7 @@ pub fn renewing(core: &Core, renew: Option<Renew>) {
     }
 }
 
-/// Keyed by the bearer refused, so a token another process already rotated
-/// is taken as it is rather than refreshed again. The one renewal path: the
-/// command's own calls and a session's both go through it.
+/// Keyed by the bearer refused, so a token another process already rotated is taken as it is rather than refreshed again.
 fn renewal(remote: &Remote) -> Option<Renew> {
     if !remote.held.refreshable() {
         return None;
@@ -409,8 +383,6 @@ impl Remote {
         )))
     }
 
-    /// The server and the key `--key` or `MARFA_API_KEY` hand a command, chosen as `resolve` does:
-    /// none for a profile, whose credential is its own.
     pub fn handed_key(named: &Named) -> Result<Option<(String, String)>, CliError> {
         Self::handed_key_with(
             named,
@@ -518,17 +490,11 @@ impl Remote {
         self.local
     }
 
-    /// For a command that sends no key: a profile's server, or else `--url`,
-    /// then `MARFA_API_URL`, then the server a kept credential made current. A
-    /// keychain that is off has none to find, so the command is told to name a
-    /// server.
     pub fn url_named(named: &Named) -> Result<String, CliError> {
         Self::url_named_with(named, non_empty(std::env::var("MARFA_API_URL").ok()), false)
     }
 
-    /// For a command that sends the key it resolves: as `url_named`, except
-    /// that a key from `--key` or `MARFA_API_KEY` belongs to the server named
-    /// with it, so it is never sent to one found in the keychain.
+    /// A key from `--key` or `MARFA_API_KEY` belongs to the server named with it, so it is never sent to one found in the keychain.
     pub fn url_for_call(named: &Named) -> Result<String, CliError> {
         Self::url_named_with(
             named,
@@ -569,14 +535,11 @@ impl Remote {
         self.held.kept()
     }
 
-    /// The key a request would send, running a profile's key command if no
-    /// request has yet.
     pub fn key_now(&self) -> Result<Option<String>, CliError> {
         self.transport(true)?;
         Ok(self.bearer())
     }
 
-    /// The profile that named this server, if one did.
     pub fn profile(&self) -> Option<&Profile> {
         self.profile.as_deref()
     }
@@ -588,9 +551,7 @@ impl Remote {
         }
     }
 
-    /// The transport a request goes out on. A key command's key is fetched
-    /// the first time a request sends a key, and only then, so a command that
-    /// sends none never runs it.
+    /// A key command's key is fetched the first time a request sends a key, so a command that sends none never runs it.
     fn transport(&self, credential: bool) -> Result<Http, CliError> {
         let Some(profile) = self
             .profile
@@ -631,7 +592,6 @@ impl Remote {
         Remote::keeping(url, origin, None, None, None)
     }
 
-    /// A key named outright.
     pub fn keyed(url: &str, key: &str) -> Result<Remote, CliError> {
         let origin = marfa_core::http::origin_of(url)?;
         Remote::keeping(url, origin, None, Some(key.to_string()), None)
@@ -664,10 +624,7 @@ impl Remote {
         self.credential
     }
 
-    /// A refusal that names no contract is handed on, since a proxy in front
-    /// of the server answers without one. An answer on another contract, and a
-    /// redirect, are refused by the core's `Http`, as they are for the working
-    /// copy, and a `401` to a kept token is renewed there too.
+    /// A refusal that names no contract is handed on, since a proxy in front of the server answers without one.
     pub fn call(&self, request: &Request) -> Result<Reply, CliError> {
         if request.mints {
             self.hold_root()?;
@@ -675,8 +632,7 @@ impl Remote {
         self.send(request, true)
     }
 
-    /// For a write whose answer is the only copy of what it mints: an answer
-    /// on another contract is not read, so the root is checked first.
+    /// An answer on another contract is not read, so for a write whose answer is the only copy of what it mints the root is checked first.
     pub fn hold_root(&self) -> Result<(), CliError> {
         let instance = self.root()?;
         let served = instance.get("contract");
@@ -696,8 +652,7 @@ impl Remote {
         })
     }
 
-    /// A file is opened afresh for each send, so one refused for an expired
-    /// token is sent again once it has been renewed, as a JSON body is.
+    /// A file is opened afresh for each send, so one refused for an expired token is sent again once it has been renewed.
     fn send(&self, request: &Request, held: bool) -> Result<Reply, CliError> {
         let before = self.bearer();
         let reply = self.send_once(request, held)?;
@@ -799,10 +754,7 @@ impl Remote {
         self.read_json(self.call(request)?, request)
     }
 
-    /// For a caller that judges statuses itself: the status, the JSON body
-    /// (`null` where there is none or it is not JSON) and `Retry-After`. A
-    /// `401` or `403` is the refusal as an error, since no request after it
-    /// fares differently.
+    /// A `401` or `403` is the refusal as an error, since no request after it fares differently.
     pub fn answered(&self, request: &Request) -> Result<(u16, Value, Option<u64>), CliError> {
         let reply = self.call(request)?;
         let ReplyBody::Text(text) = reply.body else {
@@ -824,7 +776,6 @@ impl Remote {
         Ok((reply.status, body, reply.retry_after_seconds))
     }
 
-    /// A listing; with `all`, every page's `data` joined into the first page's answer.
     pub fn pages(&self, request: &Request, all: bool) -> Result<Value, CliError> {
         let first = self.json(request)?;
         if !all {
@@ -872,9 +823,7 @@ impl Remote {
         Ok((self.read_json(reply, request)?, served))
     }
 
-    /// The server's refusal as an error. Direct local authority carries no
-    /// key, so a `401` through the socket is not a spent or wrong key, and
-    /// signing in again would not help: the message says what is missing.
+    /// Direct local authority carries no key, so a `401` through the socket is not a spent or wrong key: the message says what is missing.
     fn refusal(
         &self,
         request: &Request,
@@ -962,10 +911,7 @@ impl Remote {
     }
 }
 
-/// A reader whose reads fail once the source has said nothing for `idle`. The
-/// HTTP client bounds a phase, not a silence, and a stream that is meant to
-/// outlast any phase has none. The source is read on a thread of its own, left
-/// behind when a read gives up on it.
+/// The HTTP client bounds a phase, not a silence, and a stream meant to outlast any phase has none. The source is read on a thread of its own, left behind when a read gives up on it.
 struct Watched {
     chunks: mpsc::Receiver<std::io::Result<Vec<u8>>>,
     idle: Duration,
@@ -1086,7 +1032,6 @@ pub fn refused(
     }
 }
 
-/// `first` with the `data` of every page after it joined on.
 pub fn join_pages(
     first: Value,
     mut read_after: impl FnMut(&str) -> Result<Value, CliError>,

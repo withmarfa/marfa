@@ -89,8 +89,6 @@ impl From<ItemState> for marfa_core::ItemState {
     }
 }
 
-/// A sort field as typed on the command line: `created-at`, `updated-at`,
-/// `occurred-at`, `last-activity-at` or `properties.<name>`, the name kept as written.
 pub fn parse_sort_field(text: &str) -> Result<marfa_rules::query::SortField, String> {
     use marfa_rules::query::SortField;
     match text {
@@ -108,7 +106,6 @@ pub fn parse_sort_field(text: &str) -> Result<marfa_rules::query::SortField, Str
     }
 }
 
-/// The edges of a create: edge type to the ids of the items they point to.
 pub fn edges(text: &str) -> Result<std::collections::BTreeMap<String, Vec<String>>, CliError> {
     serde_json::from_str(text).map_err(|error| {
         CliError::Invalid(format!(
@@ -126,16 +123,13 @@ impl From<SortDirection> for marfa_core::SortDirection {
     }
 }
 
-/// The properties of an item write: [`properties`], after the text is held to
-/// the whole numbers a float keeps as written, which the parse alone would
-/// round before the core could see them.
+/// The text is held to the whole numbers a float keeps as written before it is parsed, which would otherwise round them before the core could see them.
 pub fn item_properties(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, CliError> {
     marfa_core::refuse_inexact_integers(text)?;
     properties(text)
 }
 
-/// Refused here rather than deeper, so the caller hears about their argument
-/// rather than about a field a queue could not build.
+/// Refused here rather than deeper, so the caller hears about their argument rather than about a field a queue could not build.
 pub fn properties(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, CliError> {
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(serde_json::Value::Object(map)) => Ok(map),

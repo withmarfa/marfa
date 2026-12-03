@@ -78,7 +78,6 @@ fn sign_out(origin: &str, out: &Printer) -> Result<(), CliError> {
     }
 }
 
-/// Revokes the token passed with `--key` or `MARFA_API_KEY`, as the keychain is off.
 fn without_keychain(
     args: &LogoutArgs,
     named: &Named,

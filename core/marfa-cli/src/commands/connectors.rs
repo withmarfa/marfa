@@ -572,7 +572,6 @@ pub fn run(command: ConnectorsCommand, remote: &Remote, out: &Printer) -> Result
     }
 }
 
-/// What the command did, for the line that says so.
 enum Wrote {
     Heartbeat,
     Report,

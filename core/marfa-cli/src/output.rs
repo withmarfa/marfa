@@ -25,14 +25,12 @@ pub fn stderr() -> Terminal<io::Stderr> {
     Terminal { to, text: true }
 }
 
-/// Standard error carrying a command's JSON error, which passes unchanged.
 pub fn stderr_json() -> Terminal<io::Stderr> {
     #[allow(clippy::disallowed_methods)]
     let to = io::stderr();
     Terminal { to, text: false }
 }
 
-/// Raw output for a requested file or document.
 pub fn stdout_bytes() -> io::StdoutLock<'static> {
     #[allow(clippy::disallowed_methods)]
     let lock = io::stdout().lock();
@@ -51,12 +49,10 @@ pub fn stderr_is_terminal() -> bool {
     io::stderr().is_terminal()
 }
 
-/// One line of standard output for a person.
 pub fn say(text: std::fmt::Arguments<'_>) {
     let _ = writeln!(stdout(false), "{text}");
 }
 
-/// `eprintln!` through [`stderr`].
 #[macro_export]
 macro_rules! errln {
     ($($arg:tt)*) => {
@@ -108,7 +104,6 @@ pub(crate) fn needs_escape(c: char) -> bool {
         )
 }
 
-/// `text` as a terminal may be given it: see [`Terminal`].
 fn safe(text: &str) -> Cow<'_, str> {
     if !text
         .chars()
@@ -163,9 +158,6 @@ pub fn line_of<T: Serialize>(
     Ok(())
 }
 
-/// A list read from this machine, as every list prints under `--json`:
-/// `{"data": [...], "next_cursor": null}`, and the copy's `completeness` where
-/// the core reports one. A local list has no further page to name.
 pub fn list_report<T: Serialize>(
     rows: &[T],
     completeness: Option<Completeness>,
@@ -179,8 +171,6 @@ pub fn list_report<T: Serialize>(
     report(&answer, json, human)
 }
 
-/// A local list, `{"data": [...], "next_cursor": null, "completeness": ...}` in
-/// JSON. As text, a partial answer says so after its lines.
 pub fn listing(listed: Rows<(Item, Shown)>, json: bool) -> Result<(), CliError> {
     let (items, shown): (Vec<_>, Vec<_>) = listed.rows.into_iter().unzip();
     if json {
@@ -191,7 +181,6 @@ pub fn listing(listed: Rows<(Item, Shown)>, json: bool) -> Result<(), CliError> 
     Ok(())
 }
 
-/// `shown` holds what each item shows, in the same order.
 pub fn item_lines(items: &[Item], shown: &[Shown]) -> Result<(), CliError> {
     let mut out = stdout(false);
     for (item, shown) in items.iter().zip(shown) {
@@ -281,12 +270,7 @@ pub fn nothing_queued(json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `writes` are printed against `queue`, the whole queue, so a write they
-/// depend on is read where it stands even when it is not among them. `landing`
-/// names the refused creates whose item no read has found yet, which still hold
-/// the writes that depend on them, each with the item its natural key names.
-/// The queue as a list: under `--json` the shape every list has, and as text
-/// the lines `queued` writes.
+/// `writes` are printed against `queue`, the whole queue, so a write they depend on is read where it stands even when it is not among them. `landing` names the refused creates whose item no read has found yet.
 pub fn queue_listing(
     queue: &[QueuedWrite],
     landing: &std::collections::HashMap<String, String>,
@@ -390,8 +374,6 @@ pub fn queued(
     Ok(())
 }
 
-/// A local search, `{"data": [...], "next_cursor": null, "completeness": ...}`
-/// in JSON. As text, a partial answer says so after its lines.
 pub fn found(found: Rows<(SearchHit, Shown)>, json: bool) -> Result<(), CliError> {
     let (hits, shown): (Vec<_>, Vec<_>) = found.rows.into_iter().unzip();
     if json {
@@ -402,7 +384,6 @@ pub fn found(found: Rows<(SearchHit, Shown)>, json: bool) -> Result<(), CliError
     Ok(())
 }
 
-/// `shown` holds what each hit's item shows, in the same order.
 fn hit_lines(hits: &[SearchHit], shown: &[Shown]) -> Result<(), CliError> {
     let mut out = stdout(false);
     for (hit, shown) in hits.iter().zip(shown) {
@@ -421,9 +402,7 @@ fn hit_lines(hits: &[SearchHit], shown: &[Shown]) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The excerpt as the text it was cut from: the marks dropped and the
-/// escapes the core writes read back, `&amp;` last so that escaped text stays
-/// text.
+/// `&amp;` is read back last so that escaped text stays text.
 fn snippet_text(html: &str) -> String {
     html.replace("<mark>", "")
         .replace("</mark>", "")
@@ -498,9 +477,6 @@ pub fn drained(drain: &DrainReport, json: bool) -> Result<(), CliError> {
     })
 }
 
-/// One write's answer, as `device drain` prints it. A folder names the file
-/// the write was for as `subject`, and the file a conflicted copy was made
-/// into as `copy`, in place of their ids.
 pub fn verdict_line(
     verdict: &marfa_core::DrainVerdict,
     subject: Option<&str>,
@@ -545,8 +521,6 @@ pub fn verdict_line(
     line
 }
 
-/// What a refusal says beyond its code: the item in the bin, the grant the key
-/// lacks, and each field the server would not take.
 fn refused(refusal: &marfa_core::Refusal) -> String {
     let mut said = String::new();
     if refusal.trashed {
@@ -577,11 +551,7 @@ fn refused(refusal: &marfa_core::Refusal) -> String {
     said
 }
 
-/// What the server answered in a pass, in words that say what is counted: a
-/// write it answered, whatever it said, and of those the items it created. A
-/// first sync queues its creates when the folder is added or confirmed, so
-/// the scan that runs with the push counts none of them; this is where they
-/// show.
+/// A first sync queues its creates when the folder is added or confirmed, so the scan that runs with the push counts none of them; this is where they show.
 pub fn answered_words(drain: &DrainReport) -> String {
     let created = created_count(drain);
     let mut line = format!("the server answered {} write(s)", drain.answered);
@@ -605,8 +575,6 @@ fn created_count(drain: &DrainReport) -> usize {
         .count()
 }
 
-/// Writes the pass left unsent because each follows a write that has no
-/// answer yet, so a later pass sends them.
 pub fn held_words(drain: &DrainReport) -> Option<String> {
     (drain.held > 0).then(|| {
         format!(
@@ -616,7 +584,6 @@ pub fn held_words(drain: &DrainReport) -> Option<String> {
     })
 }
 
-/// What the server answered in a pass, then the writes it left held back.
 pub fn answered_and_held(drain: &DrainReport) -> String {
     let mut line = answered_words(drain);
     if let Some(held) = held_words(drain) {
@@ -625,8 +592,6 @@ pub fn answered_and_held(drain: &DrainReport) -> String {
     line
 }
 
-/// Every write the pass came to, but those `stopped` names, which says how
-/// many a refused credential parked.
 pub fn counts(drain: &DrainReport) -> String {
     let mut line = answered_and_held(drain);
     if drain.unsent > 0 {
@@ -641,8 +606,7 @@ pub fn counts(drain: &DrainReport) -> String {
     line
 }
 
-/// Said apart from the answered count, so writes that went nowhere never
-/// read as sent.
+/// Said apart from the answered count, so writes that went nowhere never read as sent.
 pub fn undelivered(drain: &DrainReport) -> Option<String> {
     match (drain.undelivered, &drain.unavailable) {
         (0, None) => None,
@@ -672,7 +636,6 @@ pub fn unclaimed(drain: &DrainReport) -> Vec<String> {
         .collect()
 }
 
-/// What the server answered in a pass, with a change where `marfa device` says write.
 pub fn folder_counts(drain: &DrainReport) -> String {
     let created = created_count(drain);
     let mut line = format!("the server answered {} change(s)", drain.answered);
@@ -697,8 +660,6 @@ pub fn folder_counts(drain: &DrainReport) -> String {
     line
 }
 
-/// Changes the pass could not deliver, and when they go: `next` names the
-/// run that sends them, such as "the next push".
 pub fn folder_undelivered(drain: &DrainReport, next: &str) -> Option<String> {
     match (drain.undelivered, &drain.unavailable) {
         (0, None) => None,
@@ -712,15 +673,12 @@ pub fn folder_undelivered(drain: &DrainReport, next: &str) -> Option<String> {
     }
 }
 
-/// Why a folder's sending stopped, in a folder's words. The only cause is a
-/// credential the server refused.
 pub fn folder_stopped(drain: &DrainReport) -> Option<String> {
     drain.stopped.as_ref().map(|_| {
         "sending stopped: the server refused the credential, so the changes waiting are held until a working credential is kept".to_string()
     })
 }
 
-/// The key's claim on a source, in a folder's words.
 pub fn folder_unclaimed(drain: &DrainReport) -> Vec<String> {
     drain
         .unclaimed_sources
@@ -781,7 +739,6 @@ impl Printer {
         }
     }
 
-    /// As [`Printer::report`], one line of JSON.
     pub fn record(
         &self,
         value: &Value,
@@ -857,7 +814,6 @@ fn describe(value: &Value) -> Result<String, CliError> {
                     .collect();
                 return lines(&all, map);
             }
-            // `{counts, results}`.
             if map.len() <= 2
                 && let Some((_, Value::Array(rows))) =
                     map.iter().find(|(_, value)| value.is_array())
@@ -878,7 +834,6 @@ fn describe(value: &Value) -> Result<String, CliError> {
     }
 }
 
-/// One listed row: what each of its cells is called, and the cells.
 struct Cols {
     head: Vec<String>,
     cells: Vec<String>,
@@ -998,8 +953,6 @@ fn finish(text: &mut Vec<String>, page: &serde_json::Map<String, Value>) {
     }
 }
 
-/// The rows with `head` above them, each cell padded to its column. A column
-/// no row fills is left out, head and all.
 pub(crate) fn table_with_head(head: &[String], rows: &[Vec<String>]) -> Vec<String> {
     if rows.is_empty() {
         return Vec::new();
@@ -1070,8 +1023,6 @@ fn field<'a>(record: &'a Value, name: &str) -> &'a str {
     record.get(name).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Who an audit entry names: the sign-in's name, its kind and ID where it
-/// kept no name, and `no sign-in` for a request that had none.
 fn audit_actor(actor: &Value) -> String {
     if actor.is_null() {
         return "no sign-in".to_string();
@@ -1110,7 +1061,6 @@ fn record_line(record: &Value) -> String {
     table(&[record_columns(record).cells]).remove(0)
 }
 
-/// How long a job waits between runs, in the biggest whole unit that holds it.
 fn every(seconds: u64) -> String {
     match seconds {
         s if s % 86_400 == 0 => format!("{} d", s / 86_400),
@@ -1475,7 +1425,6 @@ fn record_columns(record: &Value) -> Cols {
     )
 }
 
-/// A flat record with no known shape: one column for each of its fields.
 fn flat_columns(record: &Value) -> Cols {
     let Some(fields) = record.as_object() else {
         return Cols::new(&[], Vec::new());
@@ -1486,8 +1435,6 @@ fn flat_columns(record: &Value) -> Cols {
     }
 }
 
-/// A value as one line: text as it is, except that a control or bidirectional
-/// character is escaped, and anything else as the JSON that names it.
 fn scalar_text(value: &Value) -> String {
     match value {
         Value::Null => "-".into(),
@@ -1513,8 +1460,6 @@ fn scalar_text(value: &Value) -> String {
     }
 }
 
-/// A document as `name  value` lines, a nested name written with dots and a
-/// listed one with its place in brackets.
 fn key_values(document: &Value) -> String {
     let mut pairs = Vec::new();
     flatten("", document, &mut pairs);
@@ -1559,8 +1504,6 @@ fn flatten(prefix: &str, value: &Value, pairs: &mut Vec<(String, String)>) {
     }
 }
 
-/// What the receiver last said, for a delivery: its HTTP status, why the
-/// attempt failed, or that no attempt has recorded an answer.
 fn delivery_answer(delivery: &Value) -> String {
     let status = delivery
         .get("status_code")
@@ -1578,7 +1521,6 @@ fn delivery_answer(delivery: &Value) -> String {
     }
 }
 
-/// A connector's saved problems as `key: message` pairs in key order, empty when it has none.
 fn current_problems(record: &Value) -> String {
     record
         .get("problems")
@@ -1651,7 +1593,6 @@ pub fn titles(answer: &Value) -> impl Iterator<Item = (String, String)> + '_ {
         })
 }
 
-/// One line per link and embed: what the body carries, then what it names.
 pub fn body_links(links: &marfa_core::BodyLinks) -> String {
     let named = |target: &marfa_core::BodyTarget| match target {
         marfa_core::BodyTarget::Item { id } => id.clone(),
@@ -2616,9 +2557,7 @@ pub(crate) mod tests {
     }
 }
 
-/// `text` with each control character and bidirectional formatting character
-/// escaped as `\u{..}`, so text a server holds, such as a name an app chose,
-/// cannot move the cursor, erase a line or reorder what follows it.
+/// Escapes each control and bidirectional formatting character as `\u{..}`, so text a server holds cannot move the cursor, erase a line or reorder what follows it.
 pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -2636,7 +2575,6 @@ fn printable_key(name: &str) -> String {
     printable(&name.replace('\\', "\\\\"))
 }
 
-/// `value` with every string, and every name in an object, escaped for a line.
 pub fn printable_value(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(printable(text)),
@@ -2650,7 +2588,6 @@ pub fn printable_value(value: &Value) -> Value {
     }
 }
 
-/// `printable` for each line of `text`, keeping the line breaks between them.
 pub fn printable_lines(text: &str) -> String {
     text.lines().map(printable).collect::<Vec<_>>().join("\n")
 }

@@ -36,8 +36,6 @@ pub struct Request {
     /// Set where the request sends a secret the server judges, so a `401` is
     /// that secret's refusal and no renewal sends it again.
     pub proving: bool,
-    /// Whether the request can change data, which every method but `GET`
-    /// can unless it is marked `reading`.
     pub writes: bool,
 }
 
@@ -146,8 +144,6 @@ impl Request {
         self
     }
 
-    /// A `POST` that changes no data: a question asked in its body, or a step
-    /// of signing in.
     pub fn reading(mut self) -> Request {
         self.writes = false;
         self

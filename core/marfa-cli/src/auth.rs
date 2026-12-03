@@ -22,10 +22,7 @@ use crate::remote::request::Request;
 
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// The `software_id` (RFC 7591 section 2) every copy of this binary registers
-/// under, which is how the server tells the command line from another program
-/// that signs in with the device grant. The server's
-/// `keys-and-oauth/grants-kind` names the same value.
+/// The `software_id` (RFC 7591 section 2) that tells the server the command line from another device-grant program; `keys-and-oauth/grants-kind` names the same value.
 const SOFTWARE_ID: &str = "so.marfa.cli";
 
 const OWNER_SCOPES: [&str; 24] = [
@@ -64,7 +61,6 @@ pub struct Discovery {
     pub device_authorization_endpoint: String,
     pub registration_endpoint: String,
     pub revocation_endpoint: Option<String>,
-    /// Optional in RFC 8414.
     #[serde(default)]
     pub scopes_supported: Vec<String>,
 }
@@ -121,8 +117,7 @@ pub fn now_seconds() -> u64 {
         .unwrap_or(0)
 }
 
-/// The document is held to the origin it was read from (RFC 8414 section
-/// 3.3): the binary is about to post a person's credential to what it names.
+/// Holds the document to the origin it was read from (RFC 8414 section 3.3), since a credential is posted to what it names.
 pub fn discover(remote: &Remote) -> Result<Discovery, CliError> {
     let value =
         remote.json(&Request::get(&[".well-known", "oauth-authorization-server"]).public())?;
@@ -175,9 +170,7 @@ pub fn pages_on_issuer(discovery: &Discovery, code: &DeviceCode) -> Result<(), C
     Ok(())
 }
 
-/// Asks for every scope an owner signs in with (`OWNER_SCOPES`): the consent
-/// screen narrows it, and asking for less here would hide a toggle the person
-/// may want.
+/// Asks for every owner scope: the consent screen narrows it, and asking for less would hide a toggle.
 pub fn default_scope(discovery: &Discovery) -> Result<String, CliError> {
     let scopes: Vec<&str> = OWNER_SCOPES
         .iter()
@@ -199,9 +192,6 @@ pub fn default_scope(discovery: &Discovery) -> Result<String, CliError> {
     Ok(scopes.join(" "))
 }
 
-/// The name a registration gives: the binary, and the machine it runs on
-/// where the machine has a name, so the owner can tell one install's sign-in
-/// from another's.
 pub fn client_name(machine: Option<&str>) -> String {
     match machine {
         // A server holds a registered name to 100 characters.
@@ -210,8 +200,6 @@ pub fn client_name(machine: Option<&str>) -> String {
     }
 }
 
-/// This machine's host name, without the domain after it, such as the
-/// `.local` a Mac adds.
 pub fn machine_name() -> Option<String> {
     let mut buffer = [0u8; 256];
     // SAFETY: the buffer is writable for the length passed.
@@ -224,7 +212,6 @@ pub fn machine_name() -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
 }
 
-/// Register this binary, under `name` where the person gave one.
 pub fn register(discovery: &Discovery, name: Option<&str>) -> Result<String, CliError> {
     let name = match name {
         Some(name) => name.to_string(),
@@ -251,7 +238,6 @@ pub fn register(discovery: &Discovery, name: Option<&str>) -> Result<String, Cli
         .ok_or_else(|| CliError::Invalid("the registration answered no client_id".to_string()))
 }
 
-/// `fresh_sign_in` sends `max_age=0`, so the approval page asks the owner to sign in again.
 pub fn device_code(
     discovery: &Discovery,
     client_id: &str,
@@ -275,16 +261,12 @@ pub fn device_code(
 pub enum Poll {
     Pending,
     SlowDown,
-    /// The token door's own limiter answered; the code is still good.
     RateLimited(Option<u64>),
-    /// The server could not be reached or answered 5xx: RFC 8628 section 3.5
-    /// asks the client to poll on, more slowly, until the code expires.
+    /// Unreachable or 5xx: RFC 8628 section 3.5 asks the client to poll on, more slowly, until the code expires.
     Unavailable(CliError),
     Token(TokenSet),
 }
 
-/// A failure that asking again can clear, as far as a device poll is
-/// concerned: no connection, or a server error.
 fn is_blip(error: &CliError) -> bool {
     match error {
         CliError::Core(CoreError::Network(_) | CoreError::ConnectionRefused { .. }) => true,
@@ -330,14 +312,11 @@ pub fn wait_for_decision(
     wait_with(discovery, client_id, code, sleep)
 }
 
-/// What a code that ran out ends the sign-in with: the failure the last poll
-/// met where it was one, since the code may have been approved unseen, and
-/// otherwise the expiry.
+/// Reports the last poll's failure where there was one, since the code may have been approved unseen.
 fn code_ended(last_blip: Option<CliError>) -> CliError {
     last_blip.unwrap_or(CliError::DeviceCodeEnded)
 }
 
-/// `wait_for_decision` with the pause between polls made by `pause_for`.
 fn wait_with(
     discovery: &Discovery,
     client_id: &str,
@@ -406,12 +385,8 @@ pub fn is_stale(kept: &Kept) -> bool {
     }
 }
 
-/// The server revokes a chain whose rotated refresh token is replayed, so a
-/// refresh is taken under a lock and the keychain re-read inside it: another
-/// process may already have rotated the set, which is then the live one.
-///
-/// `refused` is the bearer a call was just answered `401` with: the refresh
-/// happens only while it is still the kept one.
+/// The server revokes a chain whose rotated refresh token is replayed, so a refresh is taken under a lock and the keychain re-read inside it: another process may already have rotated the set.
+/// `refused` is the bearer a call was just answered `401` with; the refresh happens only while it is still the kept one.
 pub fn refresh(origin: &str, refused: Option<&str>) -> Result<Kept, CliError> {
     with_credential_lock(origin, || refresh_locked(origin, refused))
 }
@@ -510,9 +485,7 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
     Ok(next)
 }
 
-/// The operation must not acquire this lock again, including by resolving a
-/// credential that might need a refresh. With the keychain off there is no
-/// store to guard, so none is taken.
+/// The operation must not acquire this lock again, including by resolving a credential that might need a refresh.
 pub fn with_credential_lock<T>(
     origin: &str,
     operation: impl FnOnce() -> Result<T, CliError>,
@@ -530,9 +503,7 @@ fn credential_lock_file(origin: &str) -> Result<File, CliError> {
     lock_file_in(&credential_lock_directory()?, origin)
 }
 
-/// A lock guards one store's entries, so it lives with that store: every
-/// process that reads or writes a store finds the same lock, whatever its
-/// `HOME`, and a store made for a run takes its locks away with it.
+/// A lock lives with the store it guards: every process that uses a store finds the same lock, whatever its `HOME`.
 #[cfg(unix)]
 fn credential_lock_directory() -> Result<PathBuf, CliError> {
     let home = user_home()?;
@@ -556,8 +527,6 @@ fn lock_directory_for(store: &std::path::Path, home: &std::path::Path) -> PathBu
     PathBuf::from(beside)
 }
 
-/// A link to a store, or a path relative to another directory, names the
-/// same store and so must find the same lock.
 #[cfg(unix)]
 fn resolved(store: &std::path::Path) -> Result<PathBuf, CliError> {
     let store = std::path::absolute(store)?;
@@ -580,7 +549,6 @@ fn resolved(store: &std::path::Path) -> Result<PathBuf, CliError> {
 
 #[cfg(unix)]
 fn user_home() -> Result<PathBuf, CliError> {
-    // A failed lookup is an I/O error; a record with no usable home is invalid.
     marfa_core::folder::user_home().map_err(|error| match error.raw_os_error() {
         Some(_) => error.into(),
         None => CliError::Invalid(error.to_string()),
@@ -650,8 +618,7 @@ fn credential_lock_file(_: &str) -> Result<File, CliError> {
     ))
 }
 
-/// Revokes the refresh token where there is one, since that ends the whole
-/// chain.
+/// Revokes the refresh token where there is one, since that ends the whole chain.
 pub fn revoke(kept: &Kept) -> Result<bool, CliError> {
     if let Kept::Token {
         refresh_token,
@@ -674,7 +641,6 @@ pub fn revoke(kept: &Kept) -> Result<bool, CliError> {
 pub const ACCESS_TOKEN: &str = "access_token";
 pub const REFRESH_TOKEN: &str = "refresh_token";
 
-/// Which kind of token this is, by the prefix the server gives each.
 pub fn token_kind(token: &str) -> Option<&'static str> {
     if token.starts_with("marfa_at_") {
         Some(ACCESS_TOKEN)
@@ -685,7 +651,6 @@ pub fn token_kind(token: &str) -> Option<&'static str> {
     }
 }
 
-/// Asks the server's revocation door to end `token`, which was issued to `client_id`.
 /// The door answers the same for a token it does not know or that belongs to another client.
 pub fn revoke_token(
     endpoint: &str,

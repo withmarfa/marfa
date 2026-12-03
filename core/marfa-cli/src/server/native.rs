@@ -1,6 +1,3 @@
-//! A server run without Docker: where its files are, the environment it is
-//! started in, and the path a service names for `marfa`.
-
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -10,11 +7,8 @@ use crate::error::CliError;
 use crate::server::envfile::EnvFile;
 use crate::server::names;
 
-/// The proxy on the same machine reaches the server over the loopback.
 pub const LOOPBACK_PROXIES: &str = "127.0.0.0/8,::1/128";
 
-/// What the range above must contain for a settings file that something else
-/// owns.
 pub const LOOPBACK_NETWORK: &str = "127.0.0.1/32";
 
 /// The longest path a Unix socket can be bound at on a Mac, less a margin.
@@ -45,7 +39,6 @@ impl<'a> Layout<'a> {
         self.data().join("control").join("marfa.sock")
     }
 
-    /// A socket path the system can bind.
     pub fn check_socket(&self) -> Result<(), CliError> {
         let socket = self.socket();
         if socket.as_os_str().len() > SOCKET_PATH_LIMIT {
@@ -58,7 +51,6 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// The settings file cannot set what the folder decides: its paths, the port and the listen host.
 pub fn environment(dir: &Path, port: u16, settings: &EnvFile) -> Vec<(String, String)> {
     let layout = Layout::new(dir);
     let path = |path: PathBuf| path.to_string_lossy().into_owned();
@@ -133,7 +125,6 @@ pub fn stable_binary(real: &Path, invoked: PathBuf) -> PathBuf {
     }
 }
 
-/// The path a service names for the `marfa` that is running.
 pub fn stable_binary_of_this() -> Result<PathBuf, CliError> {
     let invoked = std::env::current_exe()?;
     let real = std::fs::canonicalize(&invoked)?;

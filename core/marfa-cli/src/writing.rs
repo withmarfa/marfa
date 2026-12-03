@@ -1,7 +1,4 @@
-//! Before a command first sends a server a request that can change data, it
-//! says which server on stderr, and which profile named it, so a write meant
-//! for a test server is not made to another unseen. Under `--json` it says so
-//! too, as one plain line: a refusal is still the last line of stderr.
+//! Before a command first sends a request that can change data, it says on stderr which server, and which profile named it, so a write meant for a test server is not made to another unseen.
 
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -14,12 +11,10 @@ thread_local! {
     static ANNOUNCED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The profile this run's server came from, by origin and name.
 pub fn chosen(origin: &str, name: &str) {
     let _ = PROFILE.set((origin.to_string(), name.to_string()));
 }
 
-/// Says, once for each server in a run, that the command writes to it.
 pub fn announce(origin: &str) {
     #[cfg(test)]
     ANNOUNCED.with(|announced| announced.borrow_mut().push(origin.to_string()));
@@ -44,7 +39,6 @@ fn line(origin: &str, profile: Option<&str>) -> String {
     }
 }
 
-/// The origins `announce` was called with on this thread, oldest first.
 #[cfg(test)]
 pub fn announced() -> Vec<String> {
     ANNOUNCED.with(|announced| announced.borrow().clone())

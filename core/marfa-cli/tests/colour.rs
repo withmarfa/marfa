@@ -1,9 +1,3 @@
-//! Color is drawn for a person at a terminal and for no one else: a stream
-//! that is piped, a `NO_COLOR` that is set, a `TERM` of `dumb` and `--json`
-//! each leave standard output and standard error free of the escape byte. A
-//! terminal is a pseudo-terminal, since a test run has none of its own, and
-//! the first case shows that the escape byte is drawn there at all.
-
 #[allow(dead_code)]
 #[path = "support/terminal.rs"]
 mod terminal;
@@ -18,8 +12,6 @@ use terminal::Ran;
 
 const ESCAPE: u8 = 0x1b;
 
-/// A way to ask for no color: its name, the environment, the leading
-/// arguments, and whether the streams are terminals.
 type Quiet<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<&'a str>, bool);
 
 fn marfa(args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -40,7 +32,6 @@ fn marfa(args: &[&str], env: &[(&str, &str)]) -> Command {
     command
 }
 
-/// A refusal that every platform gives: no install is in the folder.
 fn refusal(extra: &[&str], env: &[(&str, &str)]) -> Command {
     let nothing =
         std::env::temp_dir().join(format!("marfa-colour-no-install-{}", std::process::id()));
@@ -62,7 +53,6 @@ fn a_refusal_is_colored_on_a_terminal_and_the_witness_for_every_case_below() {
     assert_eq!(ran.code, 2, "{}", Ran::text(&ran.stderr));
     let said = Ran::text(&ran.stderr);
     assert!(said.contains("\u{1b}[1;31mmarfa:\u{1b}[0m"), "{said:?}");
-    // Colored words are still the words.
     assert!(said.contains("no install"), "{said:?}");
 }
 

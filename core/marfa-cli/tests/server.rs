@@ -1,8 +1,3 @@
-//! `marfa server`, run as a process against a stand-in for Docker, so the
-//! files it writes, the questions it does not ask, and what it refuses are
-//! held without an engine. The stand-in keeps its state in files; a thread
-//! plays the server's health endpoint once the stand-in has "started" it.
-
 #[allow(dead_code)]
 #[path = "support/terminal.rs"]
 mod terminal;
@@ -100,10 +95,7 @@ case "$1" in
 esac
 "#;
 
-/// macOS gives a socket its close-on-exec flag a moment after it makes it, so
-/// a child spawned in that moment by another test's thread keeps the socket
-/// open for as long as it lives, and the port stays taken. Every socket this
-/// file makes, and every spawn, is made under this lock.
+/// macOS gives a socket its close-on-exec flag a moment after it makes it, so a child spawned then by another test's thread keeps the port taken; every socket and spawn in this file is made under this lock.
 static SOCKETS: Mutex<()> = Mutex::new(());
 
 fn output_of(command: &mut Command) -> std::process::Output {
@@ -118,17 +110,9 @@ fn output_of(command: &mut Command) -> std::process::Output {
     child.wait_with_output().unwrap()
 }
 
-/// Ports this process has reserved, each held as a lock on a file in a folder
-/// every test process shares, until the process exits.
 static RESERVED: Mutex<Vec<fs::File>> = Mutex::new(Vec::new());
 
-/// A port nothing else holds and no other test process will pick. Test
-/// processes run side by side (nextest runs each test in its own), and a
-/// rig's health listener binds its port only once an install starts it, so
-/// looking for a bound socket cannot see the port another test has chosen:
-/// the reservation is the lock. The ports lie below the range the system
-/// gives to outgoing connections, which other tests' health checks would
-/// otherwise be holding.
+/// The reservation is a lock on a file every test process shares, since a bound socket cannot show a port another test chose; the ports lie below the range the system gives to outgoing connections.
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let folder = PathBuf::from("/tmp/marfa-cli-test-ports");
@@ -303,9 +287,6 @@ case "$1" in
 esac
 "#;
 
-/// The server's log as a journal: each line an entry, whose cursor is its number. A line logged
-/// after a cursor is read after it however little time has passed, and `journal-unreadable`
-/// makes every call fail.
 const FAKE_JOURNALCTL: &str = r#"#!/bin/sh
 J="$FAKE_DOCKER_STATE/server-log"
 [ -e "$FAKE_DOCKER_STATE/journal-unreadable" ] && { echo "Failed to open journal" >&2; exit 1; }
@@ -330,7 +311,6 @@ else cat "$J"; fi
 exit 0
 "#;
 
-/// What `marfa-server --version` prints and a server that does nothing.
 const FAKE_SERVER: &str = r#"#!/bin/sh
 case "$1" in
   --version)
@@ -369,7 +349,6 @@ fi
 exit "${FAKE_SERVER_EXIT:-0}"
 "#;
 
-/// Answers the `marfa` commands the installer sends to the server's socket.
 const FAKE_CONTROL: &str = r#"#!/bin/sh
 S="$FAKE_DOCKER_STATE"
 echo "$*" >> "$S/control.log"
@@ -395,7 +374,6 @@ struct Rig {
     stop: Arc<AtomicBool>,
     health: Vec<JoinHandle<()>>,
     isolated: std::cell::Cell<bool>,
-    /// The umask `marfa` runs under, where a test sets one.
     umask: std::cell::Cell<Option<libc::mode_t>>,
 }
 
@@ -443,8 +421,7 @@ impl Rig {
         self.marfa_with(args, &[])
     }
 
-    /// Runs `marfa` from a copy beside the stand-in `marfa-server`, so that a
-    /// real `marfa-server` built next to the test binary is never the one found.
+    /// A real `marfa-server` built next to the test binary must never be the one found.
     fn isolate(&self) {
         let copy = self.root.join("bin/marfa");
         if !copy.exists() {
@@ -499,8 +476,6 @@ impl Rig {
         )
     }
 
-    /// `install` with standard output and error on terminals, as a person sees
-    /// it.
     fn install_on_terminal(&self, extra: &[&str], env: &[(&str, &str)]) -> terminal::Ran {
         let port = self.port.to_string();
         let mut command = quiet::marfa();
@@ -551,14 +526,12 @@ impl Rig {
         self.marfa(&args)
     }
 
-    /// An install with exactly the options given, apart from not asking.
     fn install_as(&self, extra: &[&str]) -> (i32, String, String) {
         let mut args = vec!["install", "--docker", "--yes", "--wait-seconds", "5"];
         args.extend(extra);
         self.marfa(&args)
     }
 
-    /// An install that must work, whose refusal is said in full.
     fn installed(&self, extra: &[&str]) {
         let (code, stdout, stderr) = self.install(extra);
         assert_eq!(code, 0, "{stdout}\n{stderr}");
@@ -574,7 +547,6 @@ impl Rig {
             .find_map(|line| line.strip_prefix(&format!("{name}=")).map(str::to_string))
     }
 
-    /// Answers the health check on one more port, once a start names it.
     fn also_listen(&mut self, port: u16) {
         let (stop, state) = (self.stop.clone(), self.state.clone());
         self.health.push(std::thread::spawn(move || {
@@ -582,12 +554,10 @@ impl Rig {
         }));
     }
 
-    /// The tools a native install reaches: the stand-in server first.
     fn path(&self) -> String {
         format!("{}:/usr/bin:/bin", self.root.join("bin").display())
     }
 
-    /// The sign-in address the stand-in server holds.
     fn address(&self) -> Option<String> {
         fs::read_to_string(self.state.join("address"))
             .ok()
@@ -618,7 +588,6 @@ impl Drop for Rig {
     }
 }
 
-/// Answers `200` on the port once the stand-in has started a container.
 fn serve_health(port: u16, state: &Path, stop: &AtomicBool) {
     let go = state.join(format!("go-{port}"));
     while !stop.load(Ordering::Relaxed) {
@@ -645,11 +614,7 @@ fn serve_health(port: u16, state: &Path, stop: &AtomicBool) {
             };
             match accepted {
                 Ok((mut stream, _)) => {
-                    // macOS gives an accepted socket the listener's non-blocking
-                    // mode, so a single read can return before the request has
-                    // arrived. Closing with request bytes unread then resets the
-                    // connection, and the client reports the server as down. The
-                    // head is read whole before the answer goes.
+                    // macOS gives an accepted socket the listener's non-blocking mode; the head is read whole, since a close with request bytes unread resets the connection.
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let mut head = Vec::new();
@@ -660,7 +625,6 @@ fn serve_health(port: u16, state: &Path, stop: &AtomicBool) {
                             Ok(size) => head.extend_from_slice(&buffer[..size]),
                         }
                     }
-                    // The instance description names the release that answers.
                     if head.starts_with(b"GET / ") {
                         let reply = match fs::read_to_string(state.join(format!("version-{port}")))
                         {
@@ -766,8 +730,7 @@ fn a_first_install_writes_the_files_and_prints_the_link_and_no_secret() {
 
 const KEEP_WARNING: &str = "Keep a copy of";
 
-/// A first run whose image cannot be pulled, which is after the secrets are
-/// written. The failure is switched off for the next run.
+/// A first run whose image cannot be pulled, which is after the secrets are written.
 fn failed_first_install(rig: &Rig) {
     fs::write(rig.state.join("pull-fails"), "").unwrap();
     let (code, _, stderr) = rig.install(&["--access", "local"]);
@@ -1075,7 +1038,6 @@ fn the_install_draws_color_on_a_terminal_and_the_same_words_everywhere_else() {
         stderr.contains("\u{1b}[1mChecking Docker...\u{1b}[0m"),
         "{stderr:?}"
     );
-    // The words are the same without the escapes, and a later run has none.
     let plain = |text: &str| {
         let mut out = String::new();
         let mut chars = text.chars();
@@ -1222,7 +1184,6 @@ fn data_whose_secrets_are_gone_is_never_started_on_new_ones() {
     );
     assert!(!rig.dir.join("marfa.env").exists());
 
-    // The same with the folder gone altogether.
     fs::remove_dir_all(&rig.dir).unwrap();
     fs::remove_file(rig.state.join("c-marfa")).unwrap();
     let (code, _, stderr) = rig.install(&["--access", "local"]);
@@ -1348,7 +1309,6 @@ fn a_docker_upgrade_moves_newer_or_older_once_the_release_says_it_opens_the_data
     let started = lines.iter().rposition(|line| line.contains(" up "));
     assert!(asked.is_some() && asked < started, "asked first: {log}");
 
-    // Going back is the same move, asked the same way.
     let (code, stdout, stderr) =
         rig.marfa(&["upgrade", "--release", "0.0.91", "--wait-seconds", "5"]);
     assert_eq!(code, 0, "{stderr}");
@@ -1359,7 +1319,6 @@ fn a_docker_upgrade_moves_newer_or_older_once_the_release_says_it_opens_the_data
         "0.0.93\n0.0.91\n"
     );
 
-    // A release that is already running is not asked again.
     let (code, stdout, _) = rig.marfa(&["upgrade", "--release", "0.0.91", "--wait-seconds", "5"]);
     assert_eq!(code, 0);
     assert!(stdout.contains("Already on 0.0.91"), "{stdout}");
@@ -1410,7 +1369,6 @@ fn a_docker_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing
 fn a_docker_upgrade_to_a_release_that_refuses_the_database_puts_the_earlier_release_back() {
     let rig = Rig::new("upgrade-refused");
     rig.installed(&["--access", "local"]);
-    // A release whose question could not run judges the database at start.
     fs::write(rig.state.join("ask-fails-0.0.93"), "").unwrap();
     fs::write(rig.state.join("refuses-0.0.93"), "").unwrap();
 
@@ -1483,7 +1441,6 @@ fn a_docker_upgrade_to_an_image_too_old_to_be_asked_changes_nothing() {
     );
 }
 
-/// A line in the shape the server writes it, which the shared definition names.
 fn log_line(level: &str, message: &str, fields: serde_json::Value) -> String {
     let mut line = serde_json::json!({
         "timestamp": "2026-01-01T00:00:00.000000Z",
@@ -1496,7 +1453,6 @@ fn log_line(level: &str, message: &str, fields: serde_json::Value) -> String {
     line.to_string() + "\n"
 }
 
-/// What a server of this release logs once it has upgraded a database.
 fn upgraded_line(from: u64, to: u64, copy: Option<&str>) -> String {
     upgraded_line_by(env!("CARGO_PKG_VERSION"), from, to, copy)
 }
@@ -1618,7 +1574,6 @@ fn a_retried_upgrade_still_says_where_the_copy_of_the_database_is() {
     assert!(stderr.contains("did not become healthy"), "{stderr}");
     assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.93"));
 
-    // The update completed, and the operator runs the command again.
     fs::remove_file(rig.state.join("unhealthy")).unwrap();
     let (code, stdout, stderr) =
         rig.marfa(&["upgrade", "--release", "0.0.93", "--wait-seconds", "5"]);
@@ -1782,7 +1737,6 @@ fn status_says_what_the_health_answer_says() {
     assert!(!stdout.contains("not answering"), "{stdout}");
     assert_eq!(status_json(&rig)["health"]["status"], "down");
 
-    // An answer that is not the health report is still an answer, not silence.
     fs::remove_file(rig.state.join("health-body")).unwrap();
     fs::write(rig.state.join("unhealthy"), "").unwrap();
     let (code, stdout, _) = rig.marfa(&["status"]);
@@ -1802,7 +1756,6 @@ fn uninstall_keeps_the_data_unless_told_to_delete_it() {
     assert!(rig.state.join("vol-marfa-data").exists());
     assert!(!rig.state.join("c-marfa").exists());
 
-    // Nothing can ask, so deleting needs the flag that says it is meant.
     let (code, _, stderr) = rig.marfa(&["uninstall", "--delete-data"]);
     assert_eq!(code, 2, "{stderr}");
     assert!(rig.dir.join("marfa.env").exists());
@@ -1826,14 +1779,12 @@ fn the_server_is_set_to_start_at_login_unless_declined() {
     assert!(rig.home().join("loaded-marfa").exists());
     assert!(rig.file(".env").contains("MARFA_AUTOSTART=on"));
     assert!(!plist.contains(&secrets(&rig)[0]) && !plist.contains(&secrets(&rig)[1]));
-    // Loading the agent runs it, so it is loaded once the server is up.
     let docker = rig.log();
     let up = docker.find(" up -d").unwrap();
     assert!(up < docker.len());
     let launchctl = fs::read_to_string(rig.home().join("launchctl.log")).unwrap();
     assert_eq!(launchctl.matches("bootstrap").count(), 1, "{launchctl}");
 
-    // Run again, the agent is left alone.
     rig.installed(&[]);
     let launchctl = fs::read_to_string(rig.home().join("launchctl.log")).unwrap();
     assert_eq!(launchctl.matches("bootstrap").count(), 1, "{launchctl}");
@@ -1842,14 +1793,12 @@ fn the_server_is_set_to_start_at_login_unless_declined() {
     assert_eq!(code, 0);
     assert!(stdout.contains("Login     on"), "{stdout}");
 
-    // Declined, it is taken away.
     rig.installed(&["--no-autostart"]);
     assert!(!rig.agent("marfa").exists() && !rig.home().join("loaded-marfa").exists());
     assert!(rig.file(".env").contains("MARFA_AUTOSTART=off"));
     rig.installed(&[]);
     assert!(!rig.agent("marfa").exists(), "a later run put it back");
 
-    // Uninstall takes it away too.
     rig.installed(&["--autostart"]);
     assert!(rig.agent("marfa").exists());
     assert_eq!(rig.marfa(&["uninstall"]).0, 0);
@@ -1994,7 +1943,6 @@ fn a_settings_file_managed_elsewhere_is_used_as_it_is() {
         assert!(!text.contains("aaaaaaaaaaaaaaaa") && !text.contains("bbbbbbbbbbbbbbbb"));
     }
 
-    // It stays external without the flag, and a new rendering is picked up.
     let rendered = CLOUDFLARE_FILE.replace("CONNECTIONS=512", "CONNECTIONS=256");
     fs::write(rig.dir.join("marfa.env"), &rendered).unwrap();
     rig.installed(&[]);
@@ -2028,7 +1976,6 @@ fn a_settings_file_with_quoted_values_is_read_the_way_compose_reads_it() {
         "{stdout}"
     );
 
-    // The address is read back without its quotes for status and a second run.
     let (_, stdout, _) = rig.marfa(&["--json", "status"]);
     assert!(
         stdout.contains("\"address\": \"https://example.test\""),
@@ -2322,7 +2269,6 @@ fn an_edited_compose_file_is_kept_beside_the_new_one() {
         !rig.log().contains("--remove-orphans"),
         "a sidecar would be removed"
     );
-    // A second edit does not replace the first copy.
     fs::write(rig.dir.join("compose.yaml"), format!("{edited}# again\n")).unwrap();
     rig.installed(&[]);
     assert!(rig.dir.join("compose.yaml.bak.1").exists());
@@ -2348,7 +2294,6 @@ fn a_login_agent_that_fails_does_not_cost_the_setup_link() {
         "{stdout}"
     );
     assert!(rig.file(".env").contains("MARFA_AUTOSTART=off"));
-    // The next run does not fail the same way, and does not try again unasked.
     let (code, _, stderr) = rig.install(&[]);
     assert_eq!(code, 0, "{stderr}");
 }
@@ -2376,7 +2321,6 @@ fn uninstall_stops_the_container_even_when_the_compose_file_is_gone() {
     let rig = Rig::new("no-compose");
     rig.installed(&["--access", "local"]);
     fs::remove_file(rig.dir.join("compose.yaml")).unwrap();
-    // Without a Compose file, `down` has nothing to take down.
     fs::write(rig.state.join("down-needs-compose"), "").unwrap();
     let (code, stdout, stderr) = rig.marfa(&["uninstall"]);
     assert_eq!(code, 0, "{stderr}");
@@ -2436,7 +2380,6 @@ fn the_tailnet_address_follows_the_install() {
         Some("172.30.0.1/32")
     );
 
-    // Its own mapping is replaced, not mistaken for a stranger's, when the port changes.
     let moved_port = free_port();
     rig.also_listen(moved_port);
     let moved = moved_port.to_string();
@@ -2444,12 +2387,10 @@ fn the_tailnet_address_follows_the_install() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(map(), format!("443 http://127.0.0.1:{moved}\n"));
 
-    // A new Tailscale port takes the old one off the tailnet.
     let (code, _, stderr) = rig.install_as(&["--https-port", "8445"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(map(), format!("8445 http://127.0.0.1:{moved}\n"));
 
-    // Moving away from Tailscale takes the address off the tailnet.
     let (code, _, stderr) = rig.install_as(&["--access", "local"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(map(), "");
@@ -2501,7 +2442,6 @@ fn an_empty_secret_is_made_where_there_is_no_data() {
 fn a_tailnet_that_cannot_be_reached_does_not_cost_the_setup_link() {
     let rig = Rig::new("tailnet-down");
     rig.installed(&["--access", "tailscale"]);
-    // Tailscale stops answering, so the old address cannot be taken off.
     let broken = rig.root.join("tailscale-down");
     fs::write(&broken, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
@@ -2541,8 +2481,6 @@ fn an_uninstall_says_when_the_tailnet_address_stays() {
     );
 }
 
-// ---- a server run without Docker ----------------------------------------
-
 const MANAGER: &str = if cfg!(target_os = "macos") {
     "launchd"
 } else {
@@ -2550,7 +2488,6 @@ const MANAGER: &str = if cfg!(target_os = "macos") {
 };
 
 impl Rig {
-    /// A native `install` with the options given, apart from not asking.
     fn native(&self, extra: &[&str]) -> (i32, String, String) {
         let port = self.port.to_string();
         let mut args = vec!["install", "--yes", "--wait-seconds", "5", "--port", &port];
@@ -2563,7 +2500,6 @@ impl Rig {
         assert_eq!(code, 0, "{stdout}\n{stderr}");
     }
 
-    /// The file the service manager reads the service from.
     fn service_file(&self, name: &str) -> PathBuf {
         if cfg!(target_os = "macos") {
             self.agent(name)
@@ -2594,7 +2530,6 @@ impl Rig {
             .count()
     }
 
-    /// The number the stand-in manager gave the service's current process.
     fn service_pid(&self, name: &str) -> Option<String> {
         let key = if cfg!(target_os = "macos") {
             name.to_string()
@@ -2608,7 +2543,6 @@ impl Rig {
         fs::read_to_string(self.state.join("control.log")).unwrap_or_default()
     }
 
-    /// The folder as the command sees it, with links followed.
     fn real_dir(&self) -> PathBuf {
         fs::canonicalize(&self.root).unwrap().join("install")
     }
@@ -2691,7 +2625,6 @@ fn running_a_native_install_again_changes_nothing() {
     );
 }
 
-/// Whether anything answers on the port.
 fn answers(port: u16) -> bool {
     let _held = SOCKETS.lock().unwrap();
     std::net::TcpStream::connect_timeout(
@@ -2769,7 +2702,6 @@ fn a_native_run_that_finds_the_service_not_answering_on_its_port_restarts_it() {
     let rig = Rig::new("n-unanswered");
     rig.native_installed(&["--access", "local"]);
     let restarts = rig.restarts();
-    // The state an earlier run left when it wrote a setting and then failed.
     fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while answers(rig.port) && std::time::Instant::now() < until {
@@ -2872,7 +2804,6 @@ fn a_restart_that_failed_is_tried_again_by_running_install_again() {
     let (code, _, stderr) = rig.native(&proxy);
     assert_ne!(code, 0, "{stderr}");
     assert_eq!(rig.service_pid("marfa"), pid, "the failed restart ran");
-    // A failed restart leaves no record of what the server runs.
     assert!(
         !rig.file(".env").contains("MARFA_APPLIED="),
         "{}",
@@ -2999,7 +2930,6 @@ fn a_native_server_trusts_the_loopback_proxy_and_the_address_is_set_on_its_socke
         rig.setting("MARFA_TRUSTED_PROXY_HEADER").as_deref(),
         Some("CF-Connecting-IP")
     );
-    // The address was held already, so it is not written again.
     let writes = rig
         .control_log()
         .lines()
@@ -3207,7 +3137,6 @@ fn a_native_server_stops_starts_and_upgrades_with_its_service() {
     let (_, status, _) = rig.marfa(&["--json", "status"]);
     assert!(status.contains("\"running\": true"), "{status}");
 
-    // The release is the installed program, so it is not named.
     let (code, _, stderr) = rig.marfa(&["upgrade", "--release", "0.0.9"]);
     assert_eq!(code, 2, "{stderr}");
     assert!(stderr.contains("scripts/install.sh"), "{stderr}");
@@ -3226,7 +3155,6 @@ fn a_native_server_stops_starts_and_upgrades_with_its_service() {
 }
 
 impl Rig {
-    /// The calls to the service manager since `from` that start, stop or reload the service.
     fn service_moves_since(&self, from: usize) -> Vec<String> {
         let moves = [
             "bootstrap",
@@ -3255,7 +3183,6 @@ fn start_and_restart_keep_an_install_on_its_release_and_name_the_command_that_mo
         rig.real_dir().display()
     );
 
-    // The programs the service runs were replaced in place while an earlier release runs.
     rig.on_an_earlier_release();
     let service = fs::read_to_string(rig.service_file("marfa")).unwrap();
     let calls = rig.manager_log().lines().count();
@@ -3270,7 +3197,6 @@ fn start_and_restart_keep_an_install_on_its_release_and_name_the_command_that_mo
         );
     }
 
-    // The service runs another release's programs, newer than this marfa.
     rig.serve_from("0.0.5");
     let service_from = fs::read_to_string(rig.service_file("marfa")).unwrap();
     for command in ["start", "restart"] {
@@ -3325,7 +3251,6 @@ fn an_update_that_failed_after_one_that_succeeded_leaves_the_release_its_service
     use marfa_rules::update_record::{Folder, Outcome};
     let rig = Rig::new("u-recorded");
     rig.native_installed(&["--access", "local"]);
-    // A release written in `.env` is not what the service runs.
     rig.recorded_release("0.0.0-before");
     let record = Folder::beside(&rig.dir.join("data/marfa.db"));
     record
@@ -3337,7 +3262,6 @@ fn an_update_that_failed_after_one_that_succeeded_leaves_the_release_its_service
             Some(ATTEMPT),
         )
         .unwrap();
-    // The next update failed, and its server was put back in place.
     record
         .end(
             "2026-11-21T10:00:00Z",
@@ -3404,7 +3328,6 @@ fn a_native_upgrade_goes_back_to_an_earlier_release_once_it_says_it_opens_the_da
             && stderr.contains("while 0.0.5 runs"),
         "{stderr}"
     );
-    // The programs the service runs are still 0.0.5's, so nothing needs putting back.
     assert!(!stderr.contains("MARFA_VERSION"), "{stderr}");
     assert_eq!(rig.file(".env"), dotenv);
     assert_eq!(
@@ -3465,7 +3388,6 @@ fn install_never_moves_a_native_install_to_another_release_and_names_upgrade() {
 fn a_first_native_install_on_a_database_this_release_will_not_open_writes_nothing() {
     let rig = Rig::new("n-install-cannot-open");
     rig.isolate();
-    // Restored data and its settings, with no service to say which release ran on them.
     fs::create_dir_all(rig.dir.join("data")).unwrap();
     fs::write(rig.dir.join("data/marfa.db"), "").unwrap();
     fs::write(
@@ -3501,7 +3423,6 @@ fn start_and_restart_go_ahead_while_the_install_tries_the_new_server_of_an_updat
     rig.isolate();
     rig.native_installed(&["--access", "local"]);
     rig.keep_pending("0.0.0", "0.0.1", 0);
-    // The update swapped its server in beside the marfa the service runs.
     let new = [("FAKE_SERVER_VERSION", Path::new("0.0.1"))];
     for command in ["start", "restart"] {
         let (code, stdout, stderr) = rig.marfa_with(&[command, "--wait-seconds", "5"], &new);
@@ -3582,8 +3503,6 @@ fn a_native_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing
             && stderr.contains("marfa restore"),
         "{stderr}"
     );
-    // The programs were replaced in place, so the next start would meet the same refusal: the
-    // earlier release is put back where the service runs it.
     let programs = rig.root.join("bin");
     assert!(
         stderr.contains("To put 0.0.0-before back, install it the way you installed marfa")
@@ -3620,8 +3539,6 @@ fn a_native_upgrade_to_a_release_that_will_not_open_the_database_changes_nothing
     assert!(rig.file(".env").contains("MARFA_RELEASE=0.0.0\n"));
 }
 
-/// An install an earlier release served and stopped, whose programs were then replaced in
-/// place with this release's.
 fn stopped_and_replaced(name: &str) -> Rig {
     let rig = Rig::new(name);
     rig.isolate();
@@ -3677,7 +3594,6 @@ fn a_stopped_install_whose_programs_were_replaced_is_moved_only_by_upgrade() {
         stdout.contains("Started 0.0.0, which this install is on."),
         "{stdout}"
     );
-    // A release the install is on that refuses has nothing to go back to or move to.
     let (code, _, stderr) = rig.marfa(&["stop"]);
     assert_eq!(code, 0, "{stderr}");
     fs::write(rig.state.join("cannot-open"), "The settings do not read.").unwrap();
@@ -3732,8 +3648,6 @@ fn a_passing_upgrade_of_a_stopped_install_moves_it_from_the_release_it_is_on() {
     assert_eq!(rig.file("data/marfa.db.release"), "0.0.0\n");
 }
 
-/// An install whose database only releases up to 0.0.85 served, stopped, with `.env` naming
-/// `recorded`, which releases up to 0.0.85 do not keep up to date.
 fn served_before_the_record(name: &str, recorded: &str) -> Rig {
     let rig = Rig::new(name);
     rig.isolate();
@@ -3770,7 +3684,6 @@ fn an_install_whose_database_names_no_release_is_on_a_release_that_cannot_be_tol
     assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
     assert!(!answers(rig.port));
 
-    // Status says what `.env` records, and that it is not the release that ran.
     let (_, stdout, _) = rig.marfa(&["--json", "status"]);
     let status: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
     assert_eq!(status["release"], serde_json::Value::Null, "{stdout}");
@@ -3782,7 +3695,6 @@ fn an_install_whose_database_names_no_release_is_on_a_release_that_cannot_be_tol
         "{stdout}"
     );
 
-    // With no line at all, the release cannot be told either, and only upgrade moves the install.
     let dotenv: String = rig
         .file(".env")
         .lines()
@@ -3826,7 +3738,6 @@ fn a_refused_upgrade_of_an_install_that_only_env_names_puts_back_no_named_releas
     assert_eq!(rig.service_moves_since(calls), Vec::<String>::new());
     assert!(!answers(rig.port));
 
-    // The same install, once its release is known, is told which one to put back.
     fs::create_dir_all(rig.dir.join("data")).unwrap();
     rig.name_served("0.0.0-before");
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
@@ -3839,16 +3750,12 @@ fn a_refused_upgrade_of_an_install_that_only_env_names_puts_back_no_named_releas
 }
 
 impl Rig {
-    /// The server still running an earlier release, after the programs the service runs were
-    /// replaced in place by this one's, as Homebrew and the install script do, so that an
-    /// upgrade moves it.
     fn on_an_earlier_release(&self) {
         self.running("0.0.0-before");
         self.name_served("0.0.0-before");
         self.recorded_release("0.0.0-before");
     }
 
-    /// The release `.env` names, which earlier releases' `marfa` reads.
     fn recorded_release(&self, release: &str) {
         let mut dotenv: String = self
             .file(".env")
@@ -3860,12 +3767,10 @@ impl Rig {
         fs::write(self.dir.join(".env"), dotenv).unwrap();
     }
 
-    /// The release the server answering on the install's port says it is.
     fn running(&self, release: &str) {
         fs::write(self.state.join(format!("version-{}", self.port)), release).unwrap();
     }
 
-    /// The `marfa` the service definition names.
     fn service_program(&self) -> String {
         let text = fs::read_to_string(self.service_file("marfa")).unwrap();
         if cfg!(target_os = "macos") {
@@ -3889,8 +3794,6 @@ impl Rig {
         }
     }
 
-    /// The install as `release`'s `marfa`, kept in a folder of its own, made it: its service
-    /// runs that release's programs, and that release is the one running.
     fn serve_from(&self, release: &str) {
         let programs = self.root.join(format!("r-{release}"));
         fs::create_dir_all(&programs).unwrap();
@@ -3909,7 +3812,6 @@ impl Rig {
         self.name_served(release);
     }
 
-    /// What the server logs when the service starts it, and whether it then stays down.
     fn the_server_logs(&self, lines: &str, stays_down: bool) {
         fs::write(self.state.join("logs-with"), lines).unwrap();
         if stays_down {
@@ -3917,8 +3819,6 @@ impl Rig {
         }
     }
 
-    /// Adds lines to the log the service manager keeps for the server: launchd's file, or the
-    /// journal's stand-in.
     fn the_service_logged(&self, lines: &str) {
         use std::io::Write;
         let log = if cfg!(target_os = "macos") {
@@ -3982,7 +3882,6 @@ fn a_native_upgrade_the_server_declines_says_why_and_that_the_service_keeps_tryi
         rig.file(".env")
     );
 
-    // The unreadable-settings refusal is told apart from a copy that could not be made.
     let why = "was not upgraded, because its stored setting disk_reserve_bytes does not read as a number. Nothing was changed.";
     rig.the_server_logs(&refused_line(UpgradeRefusal::SettingsUnreadable, why), true);
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "30"]);
@@ -4012,7 +3911,6 @@ fn a_native_upgrade_reads_only_what_this_start_logged() {
     rig.on_an_earlier_release();
     let refused = refused_line(UpgradeRefusal::CopyNotMade, "no room. Nothing was changed.");
 
-    // An earlier start's refusal, and an upgrade an earlier release logged, are not this one's.
     rig.the_service_logged(
         &(refused.clone() + &upgraded_line_by("0.0.0-before", 1, 2, Some(COPY_PATH))),
     );
@@ -4024,7 +3922,6 @@ fn a_native_upgrade_reads_only_what_this_start_logged() {
     assert_ne!(code, 0, "{stderr}");
     assert!(!stderr.contains("did not update the database"), "{stderr}");
 
-    // The service now runs 0.0.0's programs, which never served, and this run starts its server.
     fs::remove_file(rig.state.join("stops")).unwrap();
     fs::remove_file(rig.state.join("logs-with")).unwrap();
     let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
@@ -4052,7 +3949,6 @@ fn a_retried_native_upgrade_still_names_the_copy_an_earlier_start_made() {
     rig.native_installed(&["--access", "local"]);
     rig.on_an_earlier_release();
 
-    // The wait ends while the server is still copying.
     rig.the_server_logs("", true);
     let (code, _, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "1"]);
     assert_ne!(code, 0, "{stderr}");
@@ -4072,8 +3968,6 @@ fn a_retried_native_upgrade_still_names_the_copy_an_earlier_start_made() {
         "{stdout}"
     );
 
-    // The first start finished the update after the wait ended, and the run again restarts the
-    // server, which finds nothing to update and logs nothing of one.
     rig.on_an_earlier_release();
     rig.the_service_logged(&upgraded_line(1, 2, Some(COPY_PATH)));
     let (code, stdout, stderr) = rig.marfa(&["upgrade", "--wait-seconds", "5"]);
@@ -4189,7 +4083,6 @@ fn uninstalling_a_native_server_keeps_its_data_unless_told_to_delete_it() {
         assert!(!rig.home().join("loaded-marfa").exists());
     }
 
-    // Data is never started on new secrets: with the settings gone, an install refuses.
     let secrets_copy = rig.file("marfa.env");
     fs::remove_file(rig.dir.join("marfa.env")).unwrap();
     fs::remove_file(rig.dir.join(".env")).unwrap();
@@ -4244,10 +4137,7 @@ fn a_user_service_asks_for_lingering_and_says_the_one_line_when_it_is_refused() 
     assert!(!none.dir.exists());
 }
 
-// ---- `marfa server run` -------------------------------------------------
-
 impl Rig {
-    /// `marfa server run` as a child process that outlives the call.
     fn run_server(&self, env: &[(&str, &str)]) -> Run {
         self.isolate();
         let mut command = self.command();
@@ -4273,9 +4163,7 @@ impl Rig {
     }
 }
 
-/// A `marfa server run` that leads its own process group. A test that fails
-/// before the run ends would otherwise leave the run and its stand-in server
-/// running after the test process exits.
+/// A test that fails before the run ends would otherwise leave the run and its stand-in server running after the test process exits.
 struct Run(std::process::Child);
 
 impl std::ops::Deref for Run {
@@ -4300,8 +4188,7 @@ impl Drop for Run {
     }
 }
 
-/// Kills the group a run leads. The run is not yet reaped, so its process ID
-/// still names that group and no other.
+/// The run is not yet reaped, so its process ID still names that group and no other.
 fn stop_group(child: &mut std::process::Child) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{}", child.id())])
@@ -4309,8 +4196,6 @@ fn stop_group(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// Waits for the child to end, and gives up (stopping its process group)
-/// after `seconds`.
 fn ended(child: &mut std::process::Child, seconds: u64) -> Option<std::process::ExitStatus> {
     let until = std::time::Instant::now() + Duration::from_secs(seconds);
     while std::time::Instant::now() < until {
@@ -4471,7 +4356,6 @@ fn a_stop_reaches_the_server_and_run_ends_with_what_it_ended_with() {
     assert_eq!(status.code(), Some(9));
 }
 
-/// Whether a process still exists, a zombie not counting.
 fn alive(pid: &str) -> bool {
     let output = Command::new("ps")
         .args(["-o", "stat=", "-p", pid])
@@ -4591,8 +4475,6 @@ fn run_refuses_a_server_of_another_release_and_a_missing_one() {
     );
 }
 
-// ---- when the address moves ----------------------------------------------
-
 #[test]
 fn a_rerun_leaves_an_address_the_server_holds_and_says_so() {
     let rig = Rig::new("n-left");
@@ -4602,7 +4484,6 @@ fn a_rerun_leaves_an_address_the_server_holds_and_says_so() {
         "--address",
         "https://marfa.example.com",
     ]);
-    // Someone moved it on the server since.
     fs::write(rig.state.join("address"), "https://moved.example.com\n").unwrap();
     let (code, stdout, stderr) = rig.native(&["--access", "proxy"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
@@ -4639,19 +4520,15 @@ fn asking_for_a_new_address_or_a_new_way_moves_the_server_and_a_first_install_se
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(rig.address().as_deref(), Some("https://other.example.com"));
 
-    // Another way of reaching it is asking to move too.
     fs::write(rig.state.join("address"), "https://moved.example.com\n").unwrap();
     let (code, _, stderr) = rig.native(&["--access", "cloudflare"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(rig.address().as_deref(), Some("https://other.example.com"));
 
-    // And asking for a local server clears the address that no longer fits.
     let (code, _, stderr) = rig.native(&["--access", "local"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(rig.address(), None);
 }
-
-// ---- the folder is the one this install made -----------------------------
 
 #[test]
 fn a_native_install_refuses_settings_that_move_what_the_folder_decides() {
@@ -4741,8 +4618,6 @@ fn deleting_data_refuses_a_data_folder_that_is_a_link() {
     );
 }
 
-// ---- the address on the socket ------------------------------------------
-
 #[test]
 fn the_address_for_setup_is_set_only_through_the_private_socket() {
     let rig = Rig::new("s-address");
@@ -4778,10 +4653,6 @@ fn the_address_for_setup_is_set_only_through_the_private_socket() {
     }
 }
 
-// ---- `marfa server run` trying the new server of an update --------------
-
-/// The release an update kept aside: it says whether it opens the database as `can_open` says,
-/// once it is asked about the database the server uses.
 fn old_server(can_open: &str) -> String {
     format!(
         r#"#!/bin/sh
@@ -4807,8 +4678,6 @@ impl Rig {
         self.dir.join("data/update")
     }
 
-    /// An installed server that swapped in release `to`'s server, with release `from`'s kept
-    /// aside and release `to`'s `marfa` waiting.
     fn swapped(&self, from: &str, to: &str, starts: u64, can_open: &str) {
         self.native_installed(&["--access", "local"]);
         self.isolate();
@@ -4835,7 +4704,6 @@ impl Rig {
         .unwrap();
     }
 
-    /// What the install names as the release last served on its database.
     fn served(&self) -> Option<String> {
         fs::read_to_string(self.dir.join("data/marfa.db.release")).ok()
     }
@@ -4853,7 +4721,6 @@ impl Rig {
         serde_json::from_slice::<serde_json::Value>(&text).unwrap()["starts"].as_u64()
     }
 
-    /// The outcome and the reason of the last update.
     fn last(&self) -> (String, String) {
         let text = fs::read_to_string(self.update_record().join("last.json")).unwrap();
         let last: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -4863,7 +4730,6 @@ impl Rig {
         )
     }
 
-    /// One start by the service manager, which ends within `seconds`.
     fn started_once(&self, env: &[(&str, &str)]) -> Option<i32> {
         let _ = fs::remove_file(self.state.join("server-env"));
         let mut child = self.run_server(env);
@@ -5034,7 +4900,6 @@ fn an_update_made_by_a_release_that_swapped_both_programs_is_put_back_whole() {
 
 #[test]
 fn an_update_left_unfinished_is_ended_by_the_next_start() {
-    // The old server is back but the record was not cleared.
     let rig = Rig::new("u-stale");
     rig.swapped("0.0.0", "0.0.1", 1, OPENS_SCHEMA_1);
     assert_eq!(rig.started_once(&[]), Some(0), "{}", rig.run_said());
@@ -5045,7 +4910,6 @@ fn an_update_left_unfinished_is_ended_by_the_next_start() {
     assert_eq!(outcome, "rolled_back");
     assert!(reason.contains("did not finish"), "{reason}");
 
-    // Putting back stopped between the two programs.
     let rig = Rig::new("u-between");
     rig.swapped("0.0.1", "0.0.0", 2, OPENS_SCHEMA_1);
     rig.name_served("0.0.0");
@@ -5061,7 +4925,6 @@ fn an_update_left_unfinished_is_ended_by_the_next_start() {
     assert_eq!(rig.starts(), None);
     assert_eq!(rig.last().0, "rolled_back");
 
-    // Replaced by hand with a third release.
     let rig = Rig::new("u-by-hand");
     rig.swapped("0.0.0", "0.0.1", 1, OPENS_SCHEMA_1);
     let code = rig.started_once(&[("FAKE_SERVER_VERSION", "0.0.2")]);
@@ -5111,7 +4974,6 @@ fn run_check_checks_the_install_and_starts_nothing() {
 
 const ATTEMPT: &str = "01990000-0000-7000-8000-000000000001";
 
-/// A trial limit short enough for a test; release builds read no such knob.
 const TRIAL_LIMIT: (&str, &str) = ("MARFA_TEST_TRIAL_LIMIT_MS", "1500");
 
 impl Rig {
@@ -5181,7 +5043,6 @@ fn a_new_release_that_settles_is_not_ended_by_the_limit() {
     assert_eq!(status.code(), Some(0), "{}", rig.run_said());
 }
 
-/// An upgrade limit short enough for a test; release builds read no such knob.
 const UPGRADE_LIMIT: (&str, &str) = ("MARFA_TEST_UPGRADE_LIMIT_MS", "3000");
 
 #[test]
@@ -5427,7 +5288,6 @@ fn a_second_try_of_a_release_put_back_before_gets_an_outcome_of_its_own() {
         "reason": "the first try",
         "attempt": "01990000-0000-7000-8000-000000000000",
     }));
-    // The old server is back in place, and the second try's record was never cleared.
     assert_eq!(rig.started_once(&[]), Some(0), "{}", rig.run_said());
     assert_eq!(rig.starts(), None);
     let (outcome, reason) = rig.last();
@@ -5467,8 +5327,6 @@ fn an_install_and_a_run_under_an_open_umask_keep_the_folders_on_the_way_private(
     assert_eq!(made, ["700", "700", "700", "600"]);
 }
 
-/// A Docker install under an open umask keeps its folder private, so that the next install
-/// admits it.
 #[test]
 fn a_docker_install_under_an_open_umask_makes_a_folder_the_next_install_admits() {
     let rig = Rig::new("u-umask-docker");
@@ -5480,9 +5338,7 @@ fn a_docker_install_under_an_open_umask_makes_a_folder_the_next_install_admits()
     assert_eq!(code, 0, "{stdout}\n{stderr}");
 }
 
-/// What `marfa server run` makes with a plain create call is private whatever umask it starts
-/// under: here the folder of the server's log, which an install makes before and a reinstall
-/// leaves. Only on a Mac does `run` make that folder; on Linux the log goes to the journal.
+/// Only on a Mac does `run` make that folder; on Linux the log goes to the journal.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_run_under_an_open_umask_makes_what_it_creates_private() {
@@ -5513,8 +5369,6 @@ fn a_run_under_an_open_umask_makes_what_it_creates_private() {
     );
 }
 
-/// The server refuses a folder on the way to its data that group or others can write, and needs
-/// no more of one above the install folder than that.
 #[test]
 fn folders_made_above_the_install_folder_are_not_writable_by_others_under_any_umask() {
     for mask in [0o002, 0o077] {

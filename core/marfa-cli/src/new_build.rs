@@ -1,8 +1,4 @@
-//! A running watch noticing that a new build of marfa is installed at the path
-//! it was started by: Homebrew moves its link to a new folder and later
-//! deletes the old one, while `cargo install` and a Linux package replace the
-//! file in place. A watch a service manager runs ends, so the manager starts
-//! the new build; one run by hand says so and goes on.
+//! Homebrew moves its link to a new folder and later deletes the old one, while `cargo install` and a Linux package replace the file in place. A watch a service manager runs ends, so the manager starts the new build; one run by hand says so and goes on.
 
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
@@ -20,37 +16,25 @@ use crate::autostart::{RecordFile, RecordUsage};
 use crate::interrupt;
 use crate::output;
 
-/// How often the watch looks at the path it was started by. A look is a
-/// `stat` while nothing changed. systemd waits 30 seconds before it starts the
-/// watch again, so the new build runs within a minute of its install.
+/// systemd waits 30 seconds before it starts the watch again, so the new build runs within a minute of its install.
 const CHECK: Duration = Duration::from_secs(10);
 
-/// How long the new binary gets to say its version. The first run of a
-/// binary just installed can wait on the system's scan of it.
+/// The first run of a binary just installed can wait on the system's scan of it.
 const VERSION_WAIT: Duration = Duration::from_secs(10);
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// Why a binary could not be run while something still holds it open for
-/// writing, as an install that has not finished does.
 const BUSY: &str = "it is still being written";
 
-/// The option of `folders watch` that `folders autostart` writes into the
-/// agent, so that the watch ends for a new build.
 pub const FLAG: &str = "--exit-on-new-build";
 
-/// Set before the stop is raised for a new build, so the command ends with
-/// the status that has the service manager start the watch again.
+/// Set before the stop is raised for a new build, so the command ends with the status that has the service manager start the watch again.
 static ENDED_FOR_NEW_BUILD: AtomicBool = AtomicBool::new(false);
 
-/// Whether the watch ended because a new build is installed.
 pub fn ended_for_it() -> bool {
     ENDED_FOR_NEW_BUILD.load(Ordering::SeqCst)
 }
 
-/// Starts looking at the path this binary was started by. With `ends`, the
-/// watch's stop is raised once a new build is there, and a pass under way
-/// finishes first.
 pub fn look_out(ends: bool, json: bool) {
     let path = crate::autostart::invoked(
         std::env::args_os().next().as_deref(),
@@ -105,24 +89,18 @@ fn check_every() -> Duration {
     CHECK
 }
 
-/// The version this binary reports.
 pub fn running() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// A current watch of a folder that runs a build other than this one.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct OtherBuild {
     pub pid: u32,
-    /// `None` when the entry has no version: a build written before the field
-    /// wrote it, or an earlier build rewrote the file without it.
     pub build_version: Option<String>,
     pub this_version: &'static str,
 }
 
 impl OtherBuild {
-    /// Says nothing of the watch moving by itself: an agent written before
-    /// `--exit-on-new-build` existed keeps running the build it started.
     pub fn describe(&self) -> String {
         let runs = match &self.build_version {
             Some(version) => format!("marfa {version}"),
@@ -137,8 +115,6 @@ impl OtherBuild {
     }
 }
 
-/// What a watch has used since it started: the whole process's figures, across
-/// the `folders` it holds.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WatchUsage {
     #[serde(flatten)]
@@ -152,8 +128,6 @@ impl WatchUsage {
     }
 }
 
-/// What the current watch that holds `dir` has used, where the record beside
-/// the folder registry lists one that records it.
 pub fn usage_watching(dir: &Path) -> Option<WatchUsage> {
     let record = WatchRecord::located()?;
     let file = RecordFile::read(record.path())?;
@@ -168,8 +142,6 @@ fn watch_usage_in(file: &RecordFile, dir: &Path, now: SystemTime) -> Option<Watc
     })
 }
 
-/// The watch of `dir` that the record beside the folder registry lists as
-/// current, if it runs another build.
 pub fn other_build_watching(dir: &Path) -> Option<OtherBuild> {
     let record = WatchRecord::located()?;
     let file = RecordFile::read(record.path())?;
@@ -225,9 +197,7 @@ fn tell(notice: &Notice, path: &Path, json: bool) {
     let _ = output::line_of(&value, json, || human);
 }
 
-/// What a binary is on disk: the file a path leads to, links followed, and
-/// that file's own identity, which an install that writes the file in place
-/// changes as one that moves a link does.
+/// The file's own identity changes when an install writes the file in place, as it does when one moves a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identity {
     target: PathBuf,
@@ -253,23 +223,12 @@ impl Identity {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Notice {
-    /// The watch ends for the new build.
-    Restarting {
-        version: String,
-    },
-    /// A watch run by hand goes on.
-    Installed {
-        version: String,
-    },
-    Gone {
-        reason: String,
-    },
-    Unusable {
-        reason: String,
-    },
+    Restarting { version: String },
+    Installed { version: String },
+    Gone { reason: String },
+    Unusable { reason: String },
 }
 
-/// The last thing said, so each is said once.
 #[derive(Debug, PartialEq, Eq)]
 enum Said {
     Gone,
@@ -292,9 +251,7 @@ impl Tracker {
         }
     }
 
-    /// What there is to say of the path now, given what it leads to and how
-    /// to ask the binary there its version. A binary that cannot say its
-    /// version, as one half written or broken, is asked again at each look.
+    /// A binary that cannot say its version, as one half written or broken, is asked again at each look.
     fn look(
         &mut self,
         now: std::io::Result<Identity>,
@@ -334,12 +291,8 @@ impl Tracker {
     }
 }
 
-/// What of a binary's answer to `--version` is kept; the rest is read and
-/// dropped.
 const SAID_KEPT: usize = 4096;
 
-/// The version the binary at `binary` reports for `--version`, as
-/// `marfa 0.0.56`, within `wait`. One that takes longer is stopped.
 fn version_of(binary: &Path, wait: Duration) -> Result<String, String> {
     let mut child = Command::new(binary)
         .arg("--version")
@@ -434,10 +387,7 @@ mod tests {
         path
     }
 
-    /// `version_of`, again while the file is busy: another test's process
-    /// started between the write of the script and its close keeps it open
-    /// for writing until that process runs its own program, and Linux will
-    /// not run a file open for writing.
+    /// Linux will not run a file open for writing, and another test's process started between the write of the script and its close keeps it open until that process runs its own program.
     fn asked(binary: &Path, wait: Duration) -> Result<String, String> {
         for _ in 0..100 {
             match version_of(binary, wait) {
@@ -554,7 +504,6 @@ mod tests {
             None
         );
         assert!(asked, "a binary that could not say is asked again");
-        // Once it can say, the watch ends for it.
         assert_eq!(
             tracker.look(Identity::of(&binary), says("0.0.56")),
             Some(Notice::Restarting {
@@ -577,7 +526,6 @@ mod tests {
         ));
         std::os::unix::fs::symlink(&old, &link).unwrap();
         assert_eq!(tracker.look(Identity::of(&link), never), None);
-        // Gone again after it came back is said again.
         std::fs::remove_file(&link).unwrap();
         assert!(matches!(
             tracker.look(Identity::of(&link), never),
@@ -615,7 +563,6 @@ mod tests {
         );
         assert_eq!(tracker.look(Identity::of(&binary), never), None);
         assert_eq!(tracker.look(Identity::of(&binary), never), None);
-        // A build after that one is said too.
         let staged = script(temp.path(), "staged", "echo marfa 0.0.57 # newer");
         std::fs::rename(&staged, &binary).unwrap();
         assert_eq!(

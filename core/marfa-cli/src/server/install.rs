@@ -1,5 +1,3 @@
-//! `marfa server install`.
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -218,7 +216,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         }
     }
 
-    // The port.
     let port = match (&existing, args.port) {
         (Some((state, _)), None) => state.port,
         (Some((state, _)), Some(port)) if port == state.port => port,
@@ -244,7 +241,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         )?;
     }
 
-    // How it is reached.
     let access = match (args.access, &existing) {
         (Some(access), _) => access,
         (None, Some((state, _))) => state.access,
@@ -389,7 +385,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         },
     };
 
-    // What a proxy on this machine reaches the server from.
     let source = match runtime {
         Runtime::Docker => {
             // The network keeps its gateway across a restart.
@@ -474,7 +469,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         }
     }
 
-    // What the commands read to find the install again.
     let mut dotenv = existing
         .as_ref()
         .map(|(_, dotenv)| dotenv.clone())
@@ -507,8 +501,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
     dotenv.set("MARFA_AUTOSTART", if autostart { "on" } else { "off" })?;
 
     let wrote_settings = if external {
-        // The server's account reads a settings file that something else
-        // writes, and nothing else changes in it.
         if root_install {
             files::settle_path(&settings_path, kept.settings)?;
         }
@@ -618,7 +610,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
         }
     }
 
-    // Claim.
     let control = match manager {
         Some(manager) => Control::native(&folder.dir, manager)?,
         None => Control::Container {
@@ -766,7 +757,6 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
     Ok(())
 }
 
-/// A native server runs the release installed beside this marfa.
 fn native_release(args: &InstallArgs) -> Result<String, CliError> {
     if args.release.is_some() {
         return Err(CliError::Usage(
@@ -776,9 +766,8 @@ fn native_release(args: &InstallArgs) -> Result<String, CliError> {
     Ok(run::OWN.to_string())
 }
 
-/// An install never moves a native install to another release, which only `upgrade` does. With
-/// no service to say which release the data is on, such as after `uninstall`, this release is
-/// asked whether it opens the database before it is started on it.
+/// An install never moves a native install to another release, which only `upgrade` does.
+/// With no service to say which release the data is on, this release is asked whether it opens the database before it is started on it.
 fn on_its_release(
     folder: &Folder,
     existing: Option<&State>,
@@ -815,8 +804,7 @@ fn on_its_release(
     }
 }
 
-/// The account a root install runs as can run the program the service names;
-/// a program in root's own home cannot be.
+/// A program in root's own home cannot be run by the account a root install runs as.
 fn check_account_runs(identity: account::Identity, binary: &Path) -> Result<(), CliError> {
     let ran = account::command_as(identity, binary)
         .arg("--version")
@@ -831,8 +819,7 @@ fn check_account_runs(identity: account::Identity, binary: &Path) -> Result<(), 
     )))
 }
 
-/// Writes the Compose file, after keeping a copy of one that differs, because
-/// a person may have added a service to it.
+/// Keeps a copy of a Compose file that differs, because a person may have added a service to it.
 pub(super) fn write_compose(folder: &Folder, steps: &Steps) -> Result<bool, CliError> {
     let path = folder.path(files::COMPOSE);
     if let Ok(existing) = std::fs::read_to_string(&path)
@@ -869,7 +856,6 @@ pub(super) fn start(
     docker.compose(dir, &["up", "-d"], false)
 }
 
-/// What a start waits on, and where it looks when the server does not answer.
 pub(super) enum Watch<'a> {
     Container {
         docker: &'a Docker,
@@ -877,18 +863,15 @@ pub(super) enum Watch<'a> {
     },
     Process {
         service: &'a Service<'a>,
-        /// The log as it was before this start.
         mark: Mark,
     },
 }
 
-/// What a log read gave, for a person: the log itself, or that it could not be read.
 fn shown(log: Option<&str>) -> &str {
     log.unwrap_or("the log could not be read")
 }
 
 impl Watch<'_> {
-    /// Why the server will not come up, when it has said so.
     fn failed(&self) -> Result<Option<String>, CliError> {
         Ok(match self {
             Watch::Container { docker, name } => {
@@ -913,9 +896,7 @@ impl Watch<'_> {
         })
     }
 
-    /// The last `lines` lines this start has logged: a container's current run, or a service's
-    /// log since the mark. A log from an earlier start is not this one. `None` when it could not
-    /// be read.
+    /// A log from an earlier start is not this one.
     pub(super) fn log(&self, lines: usize) -> Option<String> {
         match self {
             Watch::Container { docker, name } => docker.run_log(name, Some(lines)),
@@ -924,7 +905,6 @@ impl Watch<'_> {
     }
 }
 
-/// What a start's log says when the server stopped before it changed its database.
 fn refusal(log: Option<String>) -> Option<String> {
     let log = log?;
     let why = match refused_update(&log)? {
@@ -1013,7 +993,6 @@ fn claim_state(
     ))
 }
 
-/// What decides whether the server comes back after a restart of the machine.
 fn boot_notes(
     runtime: Runtime,
     manager: Option<Manager>,
@@ -1046,7 +1025,6 @@ fn boot_notes(
     }
 }
 
-/// Docker's restart policy brings the container back whenever the engine starts.
 fn docker_boot_notes(autostart: bool) -> Vec<String> {
     if autostart {
         return vec!["It starts when you log in, starting Docker first if it is not running, and again after a failure. `marfa server status` shows it.".into()];

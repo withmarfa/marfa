@@ -1,7 +1,4 @@
-//! Finished spans as an OTLP/HTTP JSON request, and the post that carries it.
-//!
-//! Not implemented: protobuf, gzip, gRPC, and a retry. A post that fails, or
-//! that the collector refuses, is dropped.
+//! Not implemented: protobuf, gzip, gRPC, and a retry. A post that fails is dropped.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,8 +7,7 @@ use serde_json::{Value, json};
 use super::settings::Settings;
 use marfa_telemetry::host::CONNECT_LIMIT;
 
-/// A span or an event attribute. The allowlist in `layer` decides which keys
-/// exist; nothing here accepts a key it was not given as a `&'static str`.
+/// Nothing here accepts a key it was not given as a `&'static str`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Attribute {
     Number(i64),
@@ -41,13 +37,11 @@ pub struct Finished {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
     pub service: String,
-    /// What `OTEL_RESOURCE_ATTRIBUTES` named, which replaces this binary's
-    /// own attribute of the same name, except the service's.
+    /// `OTEL_RESOURCE_ATTRIBUTES` replaces this binary's own attribute of the same name, except the service's.
     pub attributes: Vec<(String, String)>,
 }
 
 impl Resource {
-    /// Every attribute the run names itself by, the service first.
     pub fn attributes(&self) -> Vec<(String, String)> {
         let mut out = vec![
             ("service.name".to_string(), self.service.clone()),
@@ -134,12 +128,7 @@ pub fn request(resource: &Resource, spans: &[Finished]) -> Vec<u8> {
     serde_json::to_vec(&body).expect("a JSON value serializes")
 }
 
-/// An HTTP client for a post to `target` that must go to the address named
-/// and nowhere else, since it can carry a credential: it follows no
-/// redirect, and no post it makes takes longer than `total`. A proxy in the
-/// environment is used for an address on another host and not for one on
-/// this machine, which a proxy cannot reach and which the post must not
-/// leave in the clear on the way.
+/// Follows no redirect, and uses a proxy only for another host, since the post can carry a credential and must not leave this machine in the clear.
 pub fn agent(total: Duration, target: &str) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -174,8 +163,7 @@ impl Poster {
         }
     }
 
-    /// Whatever goes wrong, the run is over for this batch and nothing is
-    /// said: a collector's trouble is not the command's.
+    /// Nothing is said on failure: a collector's trouble is not the command's.
     pub fn post(&self, body: &[u8]) {
         let mut request = self
             .agent

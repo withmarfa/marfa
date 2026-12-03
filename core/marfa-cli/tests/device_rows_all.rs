@@ -1,5 +1,3 @@
-//! `marfa device rows list --all` for a table the copy does not hold.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -25,7 +23,6 @@ fn row(number: u32) -> Value {
     })
 }
 
-/// Seven rows in `lines`, three a page; returns the address and each rows query served.
 fn serving_seven_rows() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

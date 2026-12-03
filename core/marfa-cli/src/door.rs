@@ -1,5 +1,3 @@
-//! A scripted HTTP server on a local port for the tests.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
@@ -38,8 +36,7 @@ pub struct Answer {
 }
 
 impl Answer {
-    /// A connection that is read and then dropped, as a server that falls
-    /// over mid-request does. An empty status is how the door knows.
+    /// An empty status is how the door knows to drop the connection after reading the request.
     pub fn hung_up() -> Answer {
         Answer {
             status: "",

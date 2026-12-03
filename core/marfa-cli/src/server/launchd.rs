@@ -1,5 +1,4 @@
-//! The server as a launchd agent on a Mac. `MARFA_AUTOSTART_ROOT` stands in for the
-//! home directory, with the `launchctl` to run in its `bin`, as for `folders autostart`.
+//! `MARFA_AUTOSTART_ROOT` stands in for the home directory, with the `launchctl` to run in its `bin`, as for `folders autostart`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +12,6 @@ use crate::error::CliError;
 /// launchd starts an agent with almost no `PATH`, and Docker is in none of it.
 const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
-/// The most the Docker agent waits for the engine, in seconds.
 pub const ENGINE_WAIT: u64 = 600;
 
 const UNLOAD_WAIT: Duration = Duration::from_secs(10);
@@ -22,12 +20,9 @@ pub fn label(name: &str) -> String {
     format!("so.marfa.server.{name}")
 }
 
-/// What the agent runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
-    /// `marfa server run --dir`: the server itself.
     Server,
-    /// `marfa server start --dir`: Docker's engine, then the container.
     Container,
 }
 
@@ -43,7 +38,6 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The agent of a Docker install, which starts the engine and the container.
     pub fn for_docker(name: &str, dir: &Path) -> Result<Agent, CliError> {
         Ok(Agent {
             name: name.to_string(),
@@ -126,27 +120,22 @@ pub fn home() -> Result<PathBuf, CliError> {
     }
 }
 
-/// Whether this machine runs launchd agents: a Mac, or a test's stand-in.
 pub fn supported() -> bool {
     cfg!(target_os = "macos") || stand_in().is_some()
 }
 
-/// Where a native server's log is kept, beside the agent's own output.
 pub fn logs() -> Result<PathBuf, CliError> {
     Ok(home()?.join("Library/Logs/Marfa"))
 }
 
-/// The server's log, which `marfa server run` writes and rotates.
 pub fn server_log(name: &str) -> Result<PathBuf, CliError> {
     Ok(logs()?.join(format!("{name}.log")))
 }
 
-/// What launchd keeps of the agent's own output.
 pub fn agent_log(name: &str) -> Result<PathBuf, CliError> {
     Ok(logs()?.join(format!("{name}.launchd.log")))
 }
 
-/// Removes the server's log, the one rotated out of it and the agent's own.
 pub fn remove_logs(name: &str) {
     let Ok(server) = server_log(name) else {
         return;
@@ -216,7 +205,6 @@ pub fn loaded(name: &str) -> bool {
     run(&["print", &target(name)]).is_ok_and(|out| out.status.success())
 }
 
-/// Whether launchd holds the agent and has its process running.
 pub fn running(name: &str) -> bool {
     run(&["print", &target(name)])
         .ok()
@@ -229,7 +217,6 @@ pub fn running(name: &str) -> bool {
         })
 }
 
-/// The process launchd runs the agent as, while it runs one.
 pub fn process_id(name: &str) -> Option<u32> {
     let out = run(&["print", &target(name)])
         .ok()
@@ -240,7 +227,6 @@ pub fn process_id(name: &str) -> Option<u32> {
         .and_then(|pid| pid.trim().parse().ok())
 }
 
-/// The agent's file, where this install has one.
 pub fn installed(name: &str, dir: &Path) -> Option<PathBuf> {
     [at_login_file(name).ok()?, in_folder_file(name, dir)]
         .into_iter()
@@ -293,8 +279,6 @@ fn bootstrap(path: &Path, name: &str, trace: bool) -> Result<(), CliError> {
     )))
 }
 
-/// Writes the agent and loads it, which runs it. An agent already loaded and
-/// unchanged is left running. Whether it was started or changed.
 pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
     let path = file(agent)?;
     let plist = agent.plist()?;
@@ -330,7 +314,6 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
     Ok(true)
 }
 
-/// Starts an agent that is written and not running.
 pub fn start(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
     if !loaded(name) {
         let Some(path) = installed(name, dir) else {
@@ -358,12 +341,10 @@ pub fn start(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
     )))
 }
 
-/// Whether the agent is one launchd loads at every login.
 pub fn at_login(name: &str) -> bool {
     at_login_file(name).is_ok_and(|path| path.exists())
 }
 
-/// Restarts the agent's process, loading the agent first if it is not.
 pub fn restart(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
     if !loaded(name) {
         return start(name, dir, trace);
@@ -390,7 +371,6 @@ pub fn stop(name: &str, trace: bool) -> Result<bool, CliError> {
     Ok(was)
 }
 
-/// Unloads the agent and removes its file wherever it is.
 pub fn off(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
     let was_loaded = loaded(name);
     bootout(name, trace)?;

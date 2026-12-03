@@ -1,7 +1,3 @@
-//! Folder syncing from login: a launchd agent on macOS and a systemd user
-//! unit on Linux, in the person's own account, that run the one watch over
-//! every folder.
-
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -16,38 +12,25 @@ use crate::error::CliError;
 use crate::output;
 use crate::remote::Named;
 
-/// The launchd agent's label, and the name of its property list.
 pub const LABEL: &str = "so.marfa.folder-watch";
 
-/// The systemd user unit's name.
 pub const UNIT: &str = "marfa-folder-watch.service";
 
-/// Names a directory that stands in for the home directory: the agent is
-/// written below it, and the service manager is the `launchctl` or
-/// `systemctl` in its `bin`, never the system's.
+/// A directory that stands in for the home: the agent is written below it, and `launchctl` or `systemctl` come from its `bin`.
 pub const ROOT_ENV: &str = "MARFA_AUTOSTART_ROOT";
 
-/// The log's name, beside the folder registry.
 pub const LOG_NAME: &str = "folder-watch.log";
 
-/// The least time between two starts of a watch that keeps failing.
 pub const RESTART_SECONDS: u32 = 30;
 
-/// The reasons in the record of folder watches that say the watch has no
-/// credential it can use for a folder's server.
 const CREDENTIAL_REASONS: [&str; 4] =
     ["no_credential", "no_keychain", "unauthorized", "signed_out"];
 
-/// The watch's nice level, under launchd and systemd alike. An agent or a
-/// user unit may raise it without privilege, and the cpu controller that
-/// systemd's `CPUWeight=` needs is not always delegated to a user manager.
+/// An agent or user unit may raise nice without privilege; systemd's `CPUWeight=` needs the cpu controller, which is not always delegated to a user manager.
 const NICE: u8 = 10;
 
-/// The watch's I/O priority within the best-effort class: 7 is the lowest.
 const IO_PRIORITY: u8 = 7;
 
-/// How long `off`, or an `on` that replaces a loaded agent, waits for launchd
-/// to let go of the agent it unloaded.
 const UNLOAD_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Subcommand)]
@@ -150,25 +133,19 @@ impl Manager {
     }
 }
 
-/// What the agent runs: `on` writes it and `status` reads it back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Agent {
     binary: PathBuf,
     log: PathBuf,
     registry: PathBuf,
-    /// The file the watch takes its server and key from, in place of the
-    /// keychain. Its path only: the agent never holds what the file does.
+    /// Its path only: the agent never holds what the file does.
     key_file: Option<PathBuf>,
-    /// The file of telemetry settings the watch reads as it starts, which the
-    /// agent names and never holds: it is readable by others, and the file is
-    /// not.
+    /// Named, never held: the agent is readable by others and the file is not.
     telemetry_file: Option<PathBuf>,
 }
 
 impl Agent {
-    /// The registry is the one this command resolves, so the watch lists the
-    /// folders `folders list` lists from this shell, whatever environment the
-    /// service manager gives it.
+    /// The registry this command resolves, so the watch lists the folders `folders list` lists, whatever environment the service manager gives it.
     fn for_this_binary() -> Result<Agent, CliError> {
         let binary = invoked(
             std::env::args_os().next().as_deref(),
@@ -191,19 +168,15 @@ impl Agent {
         })
     }
 
-    /// Where the telemetry settings go, beside the registry.
     fn telemetry_path(&self) -> PathBuf {
         self.registry.with_file_name(crate::telemetry::FILE_NAME)
     }
 
-    /// The file launchd gives the watch for standard output and standard
-    /// error, which holds what the watch prints before it opens its log.
     fn launchd_log(&self) -> PathBuf {
         self.log.with_file_name(crate::logfile::LAUNCHD_NAME)
     }
 
-    /// Made before launchd starts the watch, which would make it readable by
-    /// others, in a directory launchd does not make.
+    /// Made before launchd starts the watch, which would make it readable by others.
     fn make_launchd_log(&self) -> Result<(), CliError> {
         let path = self.launchd_log();
         let failed = |error: std::io::Error| {
@@ -412,18 +385,13 @@ WantedBy=default.target
     }
 }
 
-/// Whether `written` is an agent this command wrote and would not write now,
-/// as one written by an earlier build is.
 fn outdated(manager: Manager, written: &str) -> bool {
     Agent::read(manager, written)
         .and_then(|agent| agent.render(manager).ok())
         .is_some_and(|wanted| wanted != written)
 }
 
-/// The one file an installed property list gives the watch's standard output
-/// and standard error, which an agent written before the output was named
-/// does not have. Not the file `on` would name now, so `status` does not
-/// promise output to a file the agent will not write.
+/// Not the file `on` would name now, so `status` does not promise output to a file the agent will not write.
 fn launchd_log_of(written: &str) -> Option<PathBuf> {
     let named = |key: &str| {
         let value = after(written, &format!("<key>{key}</key>"))?
@@ -435,9 +403,7 @@ fn launchd_log_of(written: &str) -> Option<PathBuf> {
     (named("StandardErrorPath")? == out).then_some(out)
 }
 
-/// The path the binary was run by, where it leads to the binary running:
-/// Linux gives `current_exe` with links resolved, and a link such as a
-/// package manager's survives an upgrade that replaces what it leads to.
+/// A link such as a package manager's survives an upgrade; Linux gives `current_exe` with links resolved.
 pub(crate) fn invoked(
     argv0: Option<&std::ffi::OsStr>,
     path: Option<&std::ffi::OsStr>,
@@ -461,8 +427,7 @@ pub(crate) fn invoked(
     }
 }
 
-/// A path the agent's file can carry: text with no control character, which
-/// neither a property list nor a unit file can hold.
+/// A property list and a unit file cannot hold a control character.
 pub(crate) fn text(path: &Path) -> Result<&str, CliError> {
     path.to_str()
         .filter(|text| !text.chars().any(char::is_control))
@@ -490,7 +455,6 @@ pub(crate) fn after<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
     text.find(marker).map(|at| &text[at + marker.len()..])
 }
 
-/// The `<string>` values from here to `end`.
 pub(crate) fn plist_strings(mut text: &str, end: &str) -> Option<Vec<String>> {
     let stop = text.find(end)?;
     text = &text[..stop];
@@ -507,8 +471,7 @@ pub(crate) fn line_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().find_map(|line| line.strip_prefix(key))
 }
 
-/// One word of a unit file, quoted so that systemd reads it back as written:
-/// `%` starts a specifier anywhere, and `$` a variable on a command line.
+/// `%` starts a specifier anywhere in a unit file, and `$` a variable on a command line.
 pub(crate) fn quoted(word: &str, command: bool) -> String {
     let mut out = String::from("\"");
     for character in word.chars() {
@@ -524,7 +487,6 @@ pub(crate) fn quoted(word: &str, command: bool) -> String {
     out
 }
 
-/// The words of a line written by [`quoted`], or `None` for any other.
 pub(crate) fn unquoted(line: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut characters = line.trim().chars().peekable();
@@ -549,7 +511,6 @@ pub(crate) fn unquoted(line: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
-/// Where the agent goes and the tool that loads it.
 struct Place {
     manager: Manager,
     file: PathBuf,
@@ -620,7 +581,6 @@ impl Place {
         })
     }
 
-    /// The launchd domain of the person's login session.
     fn domain() -> String {
         // SAFETY: `getuid` cannot fail.
         format!("gui/{}", unsafe { libc::getuid() })
@@ -639,7 +599,6 @@ impl Place {
         command
     }
 
-    /// Runs the tool and refuses on a failure, with what it said.
     fn must(&self, arguments: &[&str]) -> Result<(), CliError> {
         let ran = self.ran(arguments)?;
         if ran.status.success() {
@@ -671,7 +630,6 @@ impl Place {
         words.join(" ")
     }
 
-    /// What the service manager says of the agent now.
     fn state(&self) -> Result<State, String> {
         match self.manager {
             Manager::Launchd => {
@@ -728,9 +686,7 @@ impl Place {
     }
 }
 
-/// Starts the installed watch again where a credential kept for `origin` can
-/// reach it: the agent reads the keychain, and lists a folder that follows it.
-/// Whether it did is returned.
+/// The agent reads the keychain, so it is restarted only where it lists a folder that follows `origin`.
 fn resume(
     place: &Place,
     origin: &str,
@@ -758,8 +714,6 @@ fn resume(
     Ok(true)
 }
 
-/// Starts the installed watch again after a credential is kept for `origin`,
-/// and says on stderr that it did, or why it could not.
 pub fn resume_after_credential_kept(origin: &str) {
     let follows = |registry: &Path, origin: &str| {
         marfa_core::folder::follows(&Registry::at(registry), origin)
@@ -785,24 +739,19 @@ fn said(ran: &std::process::Output) -> String {
     }
 }
 
-/// What a service manager says of the agent.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 struct State {
     loaded: bool,
     running: bool,
     pid: Option<u32>,
-    /// The exit status the watch last ended with, where the manager keeps it.
     last_exit: Option<i32>,
-    /// Whether it starts at login: systemd says; launchd loads every agent in
-    /// the person's `LaunchAgents` at login.
+    /// systemd says; launchd loads every agent in `LaunchAgents` at login.
     enabled: Option<bool>,
-    /// Whether systemd runs the unit as it was before its file last changed.
     #[serde(skip)]
     reload: Option<bool>,
 }
 
-/// From `launchctl print`, whose first `state`, `pid` and `last exit code`
-/// lines are the service's own.
+/// `launchctl print`'s first `state`, `pid` and `last exit code` lines are the service's own.
 fn launchd_state(printed: &str) -> State {
     let value = |key: &str| {
         printed.lines().find_map(|line| {
@@ -819,7 +768,6 @@ fn launchd_state(printed: &str) -> State {
         pid: value("pid")
             .and_then(|pid| pid.parse().ok())
             .filter(|_| running),
-        // Such as `78: EX_CONFIG`.
         last_exit: value("last exit code")
             .and_then(|code| code.split(':').next()?.trim().parse().ok()),
         enabled: None,
@@ -827,7 +775,6 @@ fn launchd_state(printed: &str) -> State {
     }
 }
 
-/// From `systemctl show`'s `KEY=value` lines.
 fn systemd_state(shown: &str) -> State {
     let value = |key: &str| {
         shown
@@ -858,8 +805,7 @@ fn read_file(path: &Path) -> Result<Option<String>, CliError> {
     }
 }
 
-/// Written whole in one step, so the manager never reads half a file. Not
-/// writable by others, which launchd refuses.
+/// Written whole in one step, so the manager never reads half a file, and not writable by others, which launchd refuses.
 fn write_file(path: &Path, text: &str) -> Result<(), CliError> {
     let failed = |error: std::io::Error| {
         CliError::Io(std::io::Error::new(
@@ -891,8 +837,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), CliError> {
     written.map_err(failed)
 }
 
-/// The telemetry file, written whole in one step and for its owner alone from
-/// the moment it exists: it can hold a credential.
+/// Written whole in one step and for its owner alone from the moment it exists: it can hold a credential.
 fn write_private(path: &Path, text: &str) -> Result<(), CliError> {
     let failed = |error: std::io::Error| {
         CliError::Io(std::io::Error::new(
@@ -931,7 +876,6 @@ fn write_private(path: &Path, text: &str) -> Result<(), CliError> {
 #[derive(Serialize)]
 struct Switched {
     autostart: &'static str,
-    /// Whether this run changed anything.
     changed: bool,
     manager: Manager,
     name: &'static str,
@@ -940,19 +884,15 @@ struct Switched {
     binary: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     log: Option<PathBuf>,
-    /// Where launchd writes the watch's own output, which a systemd user unit
-    /// has none of: the journal keeps it.
     #[serde(skip_serializing_if = "Option::is_none")]
     launchd_log: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     registry: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     key_file: Option<PathBuf>,
-    /// The telemetry settings the watch carries, by name and never by value:
-    /// none for an empty list. Absent from `off`.
+    /// Setting names only, never values.
     #[serde(skip_serializing_if = "Option::is_none")]
     telemetry: Option<Vec<&'static str>>,
-    /// The file that holds their values, where any are carried.
     #[serde(skip_serializing_if = "Option::is_none")]
     telemetry_file: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1194,10 +1134,7 @@ fn off(place: &Place, json: bool) -> Result<(), CliError> {
     })
 }
 
-/// Whether the telemetry file is what `on` would make: absent where nothing is
-/// carried, and otherwise a regular file of the person's own that only they
-/// can access, holding the text. A link, another owner or a looser mode is
-/// not, so that `on` makes it right.
+/// A link, another owner or a looser mode is not current, so that `on` makes it right.
 fn telemetry_file_is(path: &Path, content: Option<&str>) -> Result<bool, CliError> {
     use std::os::unix::fs::MetadataExt as _;
     let meta = match std::fs::symlink_metadata(path) {
@@ -1241,27 +1178,17 @@ struct Status {
     manager: Manager,
     name: &'static str,
     file: PathBuf,
-    /// `None` where the service manager could not be asked.
     #[serde(flatten)]
     state: Option<State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     manager_error: Option<String>,
-    /// Whether the installed file is one `on` wrote but would not write now,
-    /// as one from an earlier build is.
     outdated: bool,
-    /// What the installed file runs; `None` where it is not one `on` writes.
     binary: Option<Binary>,
     log: Option<PathBuf>,
-    /// The file the installed launchd agent names for what the watch prints
-    /// before it opens its log; none for a systemd user unit, whose journal
-    /// keeps it, and for an agent written before the output was named.
     launchd_log: Option<PathBuf>,
     registry: Option<PathBuf>,
-    /// The file the watch takes its server and key from, or none where it
-    /// uses the keychain.
     key_file: Option<PathBuf>,
     record: Option<RecordView>,
-    /// The folders the watch has no credential it can use for.
     credential: Vec<String>,
 }
 
@@ -1269,18 +1196,14 @@ struct Status {
 struct Binary {
     path: PathBuf,
     exists: bool,
-    /// Whether it is the binary that runs this command, links followed.
     this_binary: bool,
 }
 
 #[derive(Serialize)]
 struct RecordView {
     path: PathBuf,
-    /// Whether the record holds a current entry for the running watch.
     current: bool,
-    /// The folders of that entry, or none.
     folders: Vec<Watched>,
-    /// What the running watch has used since it started, once it records it.
     usage: Option<RecordUsage>,
 }
 
@@ -1293,7 +1216,6 @@ pub(crate) struct Watched {
     pub(crate) reason: Option<String>,
 }
 
-/// The parts of `folder-watch.json` this program reads.
 #[derive(Deserialize)]
 pub(crate) struct RecordFile {
     pub(crate) processes: Vec<RecordProcess>,
@@ -1308,13 +1230,10 @@ pub(crate) struct RecordProcess {
     heartbeat_interval_seconds: u64,
     ended_at: Option<String>,
     pub(crate) folders: Vec<Watched>,
-    /// Absent in an entry a build wrote before the watch recorded its use.
     #[serde(default)]
     pub(crate) usage: Option<RecordUsage>,
 }
 
-/// What a watch process has used since it started, as its record entry holds
-/// it. A figure the system did not give is `None`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RecordUsage {
     #[serde(default)]
@@ -1332,13 +1251,10 @@ pub(crate) struct RecordUsage {
 }
 
 impl RecordUsage {
-    /// One line for a person: what the watch has used since it started.
     pub(crate) fn describe(&self) -> String {
         format!("since it started, the watch has used {}", self.figures())
     }
 
-    /// One line for a person asking about one folder, whose figures are the
-    /// watch's across the `folders` it was asked to hold.
     pub(crate) fn describe_for_folder(&self, folders: usize) -> String {
         format!(
             "since it started, the watch that holds this folder has used {}, across {folders} folder{}",
@@ -1384,7 +1300,6 @@ impl RecordFile {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
     }
 
-    /// The current entry that lists `dir` as watched.
     pub(crate) fn watching(&self, dir: &Path, now: SystemTime) -> Option<&RecordProcess> {
         let same = |listed: &str| {
             let listed = Path::new(listed);
@@ -1688,8 +1603,6 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// A service manager that keeps what it was asked in `asked`, and holds
-    /// the agent unless `held` is false.
     fn asked_manager(dir: &Path, manager: Manager, held: bool) -> (Place, PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;
         let asked = dir.join("asked");
@@ -2180,7 +2093,6 @@ mod tests {
             );
             serde_json::from_str::<RecordProcess>(&text).expect("an entry")
         };
-        // An entry an earlier build wrote has none.
         assert_eq!(entry("").usage, None);
         let used = entry(
             r#","usage":{"cpu_millis":12500,"resident_bytes":52428800,"peak_resident_bytes":78643200,"full_passes":3,"quick_passes":120,"files":1234}"#,

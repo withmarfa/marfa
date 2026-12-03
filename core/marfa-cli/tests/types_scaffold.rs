@@ -1,6 +1,3 @@
-//! `marfa types scaffold` as a process: it prints a definition from its
-//! arguments, and reaches for no server, store, key or keychain.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -22,7 +19,6 @@ struct Ran {
     stderr: String,
 }
 
-/// A server that answers every request and keeps what it was asked.
 struct Listener {
     url: String,
     asked: Arc<Mutex<Vec<String>>>,
@@ -64,8 +60,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// The binary with no server, key or working copy named, and a keychain that
-/// does not exist, so anything that reached for a credential would fail.
 fn marfa(args: &[&str], env: &[(&str, &str)]) -> Ran {
     let nowhere = std::env::temp_dir().join(format!(
         "marfa-types-scaffold-no-keychain-{}",

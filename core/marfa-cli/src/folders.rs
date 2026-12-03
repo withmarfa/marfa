@@ -385,9 +385,7 @@ pub enum FoldersCommand {
     },
 }
 
-/// A push that left a write undelivered, or could not catch up with the
-/// server, has not finished its work: the environment's exit says to try
-/// again. A refused credential is the credential's.
+/// A push that left a write undelivered or could not catch up has not finished, so the exit says to try again.
 fn sync_exit(drain: &marfa_core::DrainReport, caught_up: bool) -> Exit {
     match output::drain_exit(drain) {
         Exit::Done if !caught_up => Exit::Environment,
@@ -414,13 +412,10 @@ pub fn run(
             say_replaced(&folder);
             storage::warn(&folder);
             storage::warn_git(&folder);
-            // Told what the first sync will do before it can, unless the
-            // person said to go ahead.
             let (mut plan, mut confirmed, mut unread) = (None, true, None);
             if yes {
                 folder.confirm_first_sync()?;
             } else if folder.awaiting_confirmation()? {
-                // The folder is added whether or not it could be read now.
                 match folder.plan_first_sync() {
                     Ok(planned) => {
                         plan = planned;
@@ -895,10 +890,7 @@ pub fn run(
     done.map(|()| exit)
 }
 
-/// The command's own server and key, taken from a key file. The keychain is
-/// turned off, so that a folder of another server is reported without a
-/// credential rather than looked up where nobody can answer a prompt. The
-/// file is read again each time a folder is opened (see `keyfile::active`).
+/// The keychain is turned off, so a folder of another server is reported without a credential rather than looked up where nobody can answer a prompt.
 fn from_key_file(path: &Path, dir: Option<&Path>, named: &Named) -> Result<Named, CliError> {
     if named.on_command_line() {
         return Err(CliError::Usage(
@@ -1058,7 +1050,6 @@ fn held_files(
             "`folders held --trash` asks only at a terminal and without --json, and otherwise trashes nothing; pass --yes to confirm it".into(),
         ));
     }
-    // Writing a file item back fetches its bytes.
     let server = if write_back {
         named.session_if_named()?
     } else {
@@ -1145,13 +1136,11 @@ fn held_files(
     )
 }
 
-/// Answers whether a folder was left as it was, so the command exits 3.
 fn forget_remembered(dir: &Path, yes: bool, json: bool) -> Result<bool, CliError> {
     let shown = Folder::remembering(dir)?;
     let at_terminal =
         !json && std::io::stdin().is_terminal() && crate::output::stderr_is_terminal();
     let remembered = !shown.folders.is_empty();
-    // Forgetting a listed directory changes nothing, so there is no question.
     let asking = remembered && !shown.listed;
     let asked = asking && !yes && at_terminal;
     let agreed = remembered && (yes || asked && asks_to_forget(&shown)?);
@@ -1187,10 +1176,7 @@ fn forget_json(
     })
 }
 
-/// The human output of `folders forget`. Whether the registry lists the
-/// directory is as the confirm read it, not as the preview did, so the advice
-/// to remove it first is never given for a directory the confirm found
-/// unlisted.
+/// Whether the registry lists the directory is as the confirm read it, not as the preview did.
 fn forget_lines(
     shown: &marfa_core::Remembered,
     outcome: &ForgetOutcome,
@@ -1199,7 +1185,6 @@ fn forget_lines(
     agreed: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    // The question already showed what it would do.
     if !asked {
         lines.extend(describe_remembered(shown, outcome.listed));
     }
@@ -1246,7 +1231,6 @@ fn forget_lines(
                 );
             }
         }
-        // Those not read are named once, above.
         lines.extend(
             outcome
                 .not_changed
@@ -1270,7 +1254,6 @@ fn forget_lines(
     lines
 }
 
-/// What `folders forget` reports.
 #[derive(Debug, PartialEq)]
 struct ForgetOutcome {
     listed: bool,
@@ -1294,8 +1277,6 @@ impl ForgetOutcome {
         }
     }
 
-    /// Whether the command exits 3: a listed directory is never forgotten,
-    /// whether or not a folder remembers it.
     fn left(&self) -> bool {
         self.listed || !self.not_changed.is_empty()
     }
@@ -1387,7 +1368,6 @@ fn describe_remembered(shown: &marfa_core::Remembered, listed: bool) -> Vec<Stri
     lines
 }
 
-/// Asks at a terminal; the caller has already made sure there is one.
 fn asks_to_forget(shown: &marfa_core::Remembered) -> Result<bool, CliError> {
     use std::io::{BufRead, Write};
     let mut question = crate::output::stderr();
@@ -1417,7 +1397,6 @@ fn describe_held(files: &[marfa_core::HeldFile]) -> String {
     lines.join("\n")
 }
 
-/// Asks at a terminal; the caller has already made sure there is one.
 fn asks_to_trash(dir: &Path, going: &[String]) -> Result<bool, CliError> {
     use std::io::{BufRead, Write};
     let mut question = crate::output::stderr();
@@ -1453,7 +1432,6 @@ fn describe_kept(files: &[marfa_core::KeptFile]) -> String {
     lines.join("\n")
 }
 
-/// Asks at a terminal; the caller has already made sure there is one.
 fn asks_to_discard(dir: &Path, going: &[String]) -> Result<bool, CliError> {
     use std::io::{BufRead, Write};
     let mut question = crate::output::stderr();
@@ -1507,7 +1485,6 @@ fn describe_unmatched(files: &[marfa_core::Unmatched]) -> String {
     lines.join("\n")
 }
 
-/// Asks at a terminal; the caller has already made sure there is one.
 fn asks_to_remove(dir: &Path, going: &[String]) -> Result<bool, CliError> {
     use std::io::{BufRead, Write};
     let mut question = crate::output::stderr();
@@ -1527,7 +1504,6 @@ fn asks_to_remove(dir: &Path, going: &[String]) -> Result<bool, CliError> {
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
-/// Whether `text` is an ID as the server mints one: hyphenated, 36 characters.
 fn is_folder_id(text: &str) -> bool {
     text.len() == 36
         && text.char_indices().all(|(at, found)| match at {
@@ -1536,7 +1512,6 @@ fn is_folder_id(text: &str) -> bool {
         })
 }
 
-/// The ID of the folder `value` names: an ID as it is, any other value as an exact title.
 fn folder_id(
     value: &str,
     listing: impl FnOnce() -> Result<serde_json::Value, CliError>,
@@ -1596,7 +1571,6 @@ fn beneath_line(beneath: Option<&marfa_core::folder::BeneathReport>) -> Option<S
     })
 }
 
-/// What a push sent to the server and what came of it, said once.
 fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
     let mut lines = vec![output::folder_counts(&drained.report)];
     lines.extend(Conflicts::default().say(folder, &drained.report));
@@ -1758,8 +1732,6 @@ fn asked(dir: &Path) -> impl FnOnce(CoreError) -> CliError + '_ {
     }
 }
 
-/// Says on standard error that opening `folder` replaced the saved state
-/// another build made (`folder-setup/refused-store-replaced-told`).
 fn say_replaced(folder: &Folder) {
     if let Some(reason) = folder.replaced_store() {
         crate::errln!(
@@ -1770,8 +1742,7 @@ fn say_replaced(folder: &Folder) {
     }
 }
 
-/// The folder, for a watch: refused at once where another process holds it,
-/// since a watch that asked would take a folder from another watch.
+/// Refused at once where another process holds it, since a watch that asked would take a folder from another watch.
 pub fn opened(dir: &Path, session: Option<Session>) -> Result<Folder, CliError> {
     let (server, renew) = Session::split(session);
     let folder = Folder::open(dir, server).map_err(held(dir))?;
@@ -1780,18 +1751,14 @@ pub fn opened(dir: &Path, session: Option<Session>) -> Result<Folder, CliError> 
     Ok(folder)
 }
 
-/// A session's renewal, shared by every open of one folder a watch makes.
 pub type Renewal = std::sync::Arc<dyn Fn(&str) -> Result<String, CoreError> + Send + Sync>;
 
-/// The server and renewal of `session`, kept for a watch to open its folder
-/// again with, rather than reading the credential each time.
+/// Kept for a watch to open its folder again, rather than reading the credential each time.
 pub fn kept_session(session: Session) -> (marfa_core::Server, Option<Renewal>) {
     let Session { server, renew } = session;
     (server, renew.map(Renewal::from))
 }
 
-/// The folder, for a watch, opened with a kept server and renewal: refused
-/// at once where another process holds it.
 pub fn reopened(
     dir: &Path,
     server: &marfa_core::Server,
@@ -1800,7 +1767,6 @@ pub fn reopened(
     reopening(dir, server, renew).map_err(held(dir))
 }
 
-/// `reopened`, with the core's own error.
 pub fn reopening(
     dir: &Path,
     server: &marfa_core::Server,
@@ -1817,8 +1783,7 @@ pub fn reopening(
     Ok(folder)
 }
 
-/// The folder, for a command that works it: a watch holding it is asked to
-/// let it go, and takes it back once this command ends.
+/// A watch holding the folder is asked to let it go, and takes it back once this command ends.
 fn working(dir: &Path, session: Option<Session>) -> Result<Folder, CliError> {
     let (server, renew) = Session::split(session);
     let folder = Folder::open_asking(dir, server).map_err(asked(dir))?;
@@ -1928,8 +1893,6 @@ pub fn uncarried_line(uncarried: &[marfa_core::folder::Uncarried]) -> Option<Str
     })
 }
 
-/// What became of the settings file in a pass: its edit, sent first, and
-/// the pull's write of it, each said once.
 pub fn settings_lines(
     sent: &marfa_core::SettingsFileReport,
     pulled: Option<&marfa_core::SettingsFileReport>,
@@ -2066,9 +2029,7 @@ fn describe_pull(report: &marfa_core::PullReport) -> String {
     line
 }
 
-/// A status as a person reads it. `outside` is the name in the JSON for a file
-/// the folder does not take; a pull's `outside` count is another thing, a
-/// path the folder will not write to.
+/// A pull's `outside` count is another thing: a path the folder will not write to.
 fn status_words(status: &str) -> String {
     match status {
         "outside" => "not taken".to_string(),
@@ -2076,7 +2037,6 @@ fn status_words(status: &str) -> String {
     }
 }
 
-/// A directory the registry lists, and whether its sync is paused.
 #[derive(serde::Serialize)]
 struct ListedFolder<'a> {
     #[serde(flatten)]
@@ -2084,24 +2044,15 @@ struct ListedFolder<'a> {
     paused: bool,
 }
 
-/// `folders status` in JSON: the folder's own status, and the current watch
-/// of the folder where it runs another build of marfa.
 #[derive(serde::Serialize)]
 struct FolderStatus<'a> {
     #[serde(flatten)]
     report: &'a marfa_core::StatusReport,
     watch_other_build: Option<&'a new_build::OtherBuild>,
-    /// Why the watch stopped the folder, where another instance answers at
-    /// its server.
     watch_stopped: Option<&'a str>,
-    /// What the watch that holds the folder has used since it started, across
-    /// the `folders` it holds.
     watch_usage: Option<&'a new_build::WatchUsage>,
 }
 
-/// What `folders remove` says of a folder whose state went, and where
-/// another instance at its server never received changes the folder held,
-/// each file that holds one and how to send them to that instance.
 fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentChanges) -> String {
     use marfa_core::folder::UnsentChange;
     let shown = dir.display();
@@ -2172,8 +2123,6 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
     said.join("\n")
 }
 
-/// A copy the instance change expired is said by its cause; every other
-/// refusal stays its own.
 fn status_refused(error: CoreError, stopped: Option<String>) -> CliError {
     match (error, stopped) {
         (CoreError::CopyExpired { .. } | CoreError::HydrationIncomplete, Some(server)) => {
@@ -2283,8 +2232,6 @@ fn directories_words(count: u64) -> String {
     }
 }
 
-/// What `folders pause` and `folders resume` say: the directory's sync as it
-/// now stands, and whether the command changed it.
 fn paused_report(folder: &Folder, paused: bool, changed: bool, json: bool) -> Result<(), CliError> {
     output::report(
         &serde_json::json!({ "dir": folder.root(), "paused": paused, "changed": changed }),
@@ -2321,7 +2268,6 @@ fn plan_line(plan: &FirstSync) -> String {
     line
 }
 
-/// What the person is told while the first sync waits, and after.
 fn first_sync_lines(dir: &Path, plan: Option<&FirstSync>, confirmed: bool) -> Vec<String> {
     match (plan, confirmed) {
         (Some(plan), false) => vec![
@@ -2357,8 +2303,7 @@ fn first_sync_json(
     })
 }
 
-/// Asks at a terminal, and says no anywhere else: a script that has not said
-/// `--yes` has not agreed.
+/// Says no anywhere but a terminal: a script that has not said `--yes` has not agreed.
 fn asks_to_go_ahead(dir: &Path, plan: &FirstSync) -> Result<bool, CliError> {
     use std::io::{BufRead, IsTerminal, Write};
     if !std::io::stdin().is_terminal() || !crate::output::stderr_is_terminal() {
@@ -2551,17 +2496,12 @@ pub fn unsure_lines(report: &marfa_core::ScanReport) -> Vec<String> {
     registry.chain(unsure).collect()
 }
 
-/// What stands while the server does not answer the folder's title lookups.
-/// A watch says it when it changes, apart from the other standing lines, so a
-/// held file or an excluded secret does not say it again.
+/// A watch says it when it changes, apart from the other standing lines, so a held file or an excluded secret does not say it again.
 pub fn lookup_line(report: &marfa_core::ScanReport) -> Option<String> {
     report.lookup_refused.as_deref().map(printable)
 }
 
-/// Says each edit that conflicted once, as a file that changed in two places
-/// and the file the other edit went to. A conflicted copy reaches the
-/// directory with a change after the answer, so a watch can know its file
-/// only at a later pass; it keeps those and says them then.
+/// A conflicted copy reaches the directory after the answer, so a watch can know its file only at a later pass; it keeps those and says them then.
 #[derive(Default)]
 pub struct Conflicts {
     awaiting: Vec<(String, String)>,
@@ -2572,7 +2512,6 @@ impl Conflicts {
         self.say_with(|id| folder.file_of(id).ok().flatten(), drain)
     }
 
-    /// `file_of` answers the path of the file bound to an item, if any.
     fn say_with(
         &mut self,
         file_of: impl Fn(&str) -> Option<String>,
@@ -2658,8 +2597,6 @@ mod tests {
         assert!(outcome.left());
     }
 
-    /// The saved preview read `/gone` listed and one folder remembering it;
-    /// the confirm found it unlisted and occupied.
     fn listed_when_shown_occupied_when_confirmed() -> (marfa_core::Remembered, ForgetOutcome) {
         let shown = marfa_core::Remembered {
             dir: "/gone".into(),
@@ -3231,7 +3168,6 @@ mod tests {
             &drain(vec![answered(Verdict::Conflicted, "other", Some("copy"))]),
         );
         assert!(said.is_empty(), "{said:?}");
-        // Nor is it kept to be said when its copy becomes a file here.
         files.insert("copy", "other (2).md");
         let later = conflicts.say_with(
             |id| files.get(id).map(|path| path.to_string()),

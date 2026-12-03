@@ -1,18 +1,13 @@
-//! How access is read in the CLI's own words.
-//!
-//! The words are the ones every page of the server uses (`GLOSSARY.md`,
-//! "Access words"); `ci/access-words.test.ts` holds these tables to it.
+//! The words are the server's (`GLOSSARY.md`, "Access words"); `ci/access-words.test.ts` holds these tables to them.
 
 use serde_json::Value;
 
-/// The word for each level.
 pub const LEVELS: [(&str, &str); 3] = [
     ("none", "No Access"),
     ("read", "Read Only"),
     ("write", "Read and Edit"),
 ];
 
-/// The title of a row that is not one item type, by its pattern.
 pub const ROWS: [(&str, &str); 15] = [
     ("*", "Your items"),
     ("content", "Your content"),
@@ -31,7 +26,6 @@ pub const ROWS: [(&str, &str); 15] = [
     ("metadata.edge_types", "Custom relationship types"),
 ];
 
-/// The title of each named power, in the order a page lists them.
 pub const POWERS: [(&str, &str); 14] = [
     ("keys.mint", "Make keys"),
     ("keys.manage", "Manage every key"),
@@ -80,8 +74,6 @@ fn word<'a>(table: &'a [(&str, &str)], key: &str) -> Option<&'a str> {
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// What is held, row by row, in the order the pages list it: all data,
-/// item types, links, definitions, the profile, then extension namespaces.
 #[derive(Default)]
 struct Held {
     rows: Vec<(u8, String, Level)>,
@@ -137,7 +129,6 @@ impl Held {
     }
 }
 
-/// `first`, then each of `lines` beneath it indented two spaces.
 pub fn indented(first: &str, lines: &[String]) -> String {
     let mut text = first.to_string();
     for line in lines {
@@ -147,7 +138,6 @@ pub fn indented(first: &str, lines: &[String]) -> String {
     text
 }
 
-/// The group a pattern is listed in.
 fn group_of(pattern: &str) -> u8 {
     if pattern == "*" || pattern == "content" {
         0
@@ -162,11 +152,8 @@ fn group_of(pattern: &str) -> u8 {
     }
 }
 
-/// Where a map's entry sits: its group and its pattern as the pages name it.
 type PatternOf = fn(&str) -> (u8, String);
 
-/// What a key holds, as the lines the CLI prints under it: `key` is the
-/// record the server returns from `GET /keys` and `GET /keys/current`.
 pub fn lines_for_key(key: &Value) -> Vec<String> {
     let mut held = Held::default();
     let maps: [(&str, PatternOf); 5] = [
@@ -219,10 +206,7 @@ pub fn lines_for_key(key: &Value) -> Vec<String> {
     held.lines()
 }
 
-/// What an OAuth scope string holds, as the lines the CLI prints under it.
-/// A write literal is the level to edit, which includes reading;
-/// `offline_access` is how the sign-in works and is not access, so it is not
-/// printed.
+/// `offline_access` is not access, so it is not printed.
 pub fn lines_for_scope(scope: &str) -> Vec<String> {
     let mut held = Held::default();
     for literal in scope.split_whitespace() {
@@ -353,8 +337,7 @@ mod tests {
 
     #[test]
     fn the_mixed_key_the_pages_are_held_to_reads_the_same_here() {
-        // The key and the words the server's page says for it are in one file,
-        // which `access-view.test.tsx` holds the pages to.
+        // The key and the words the server's page says for it are in one file, which `access-view.test.tsx` holds the pages to.
         let fixture: Value =
             serde_json::from_str(include_str!("../../../ci/fixtures/access-mixed-key.json"))
                 .expect("the fixture is JSON");

@@ -1,6 +1,3 @@
-//! `marfa items link`: the link a server gives an item, printed on one line or
-//! handed to the system's opener, and what it says when the server gave none.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -62,8 +59,6 @@ fn run(url: &str, path: Option<&Path>, args: &[&str]) -> Ran {
     }
 }
 
-/// An opener that writes the address it was given into `witness`, then exits
-/// `status`.
 fn opener(folder: &Path, status: i32) -> PathBuf {
     let name = if cfg!(target_os = "macos") {
         "open"

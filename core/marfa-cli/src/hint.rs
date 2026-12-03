@@ -1,6 +1,4 @@
-//! What a refusal says to a person after its own words: the way on, where the
-//! cause is one the command line can tell. `--json` carries the code, status
-//! and details instead, so a hint is never part of it.
+//! Hints follow a refusal's own words on stderr; `--json` carries the code, status and details instead, so a hint is never part of it.
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +13,10 @@ use crate::server::PrivateCommand;
 
 static PROPS_AS_TEXT: AtomicBool = AtomicBool::new(false);
 
-/// Notes that `--prop` values went out as text, for the `--properties` hint.
 pub fn props_sent_as_text() {
     PROPS_AS_TEXT.store(true, Ordering::Relaxed);
 }
 
-/// What the command that failed was aimed at.
 pub struct Aim {
     command: String,
     args: Vec<OsString>,
@@ -176,8 +172,7 @@ fn confirm_address(aim: &Aim, details: Option<&Value>) -> String {
     text
 }
 
-/// The arguments again, without the ones that name a server, which
-/// `--socket` replaces, quoted for a shell.
+/// Leaves out the arguments that name a server, which `--socket` replaces.
 fn same_command(args: &[OsString]) -> String {
     let mut kept = Vec::new();
     let mut words = args.iter().skip(1);

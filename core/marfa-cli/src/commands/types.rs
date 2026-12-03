@@ -242,8 +242,6 @@ pub fn job_request(id: &str) -> Request {
     Request::get(&["items", "bulk-actions", "jobs", id])
 }
 
-/// `remote` resolves the server and the credential, for the commands that
-/// send: `scaffold` and `check` resolve neither.
 pub fn run(
     command: TypesCommand,
     remote: impl FnOnce() -> Result<Remote, CliError>,
@@ -392,7 +390,6 @@ fn type_line(verb: &str, answer: &Value) -> String {
     )
 }
 
-/// How often a move's job is asked how it stands.
 const JOB_POLL: Duration = Duration::from_millis(500);
 
 fn move_type(args: &MoveArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -418,8 +415,6 @@ fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Why a move's job left the settings naming `from` unchanged, or `None` when
-/// it rewrote them.
 pub fn move_shortfall(from: &str, job: &Value) -> Option<String> {
     let status = field(job, "status");
     if status != "completed" {
@@ -615,7 +610,7 @@ fn scaffold(args: &ScaffoldArgs, out: &Printer) -> Result<(), CliError> {
     out.raw(&format!("{}\n", serde_json::to_string_pretty(&definition)?))
 }
 
-/// The files of `folder` that `wanted` names, read as the folder check and `register --file` both read them: a link is followed, a folder or anything else that is not a regular file at a Markdown name is a file that cannot be read, and one at a definition's name is left alone.
+/// A link is followed; anything else that is not a regular file at a Markdown name cannot be read, and a file at a definition's name is left alone.
 fn folder_files(folder: &Path, wanted: impl Fn(&OsStr) -> bool) -> Result<Vec<TypeFile>, CliError> {
     let cannot = |error: std::io::Error| {
         CliError::Invalid(format!(

@@ -1,7 +1,3 @@
-//! `rows import`, `rows export`, `items import` and `items export`: files of
-//! rows and items, read and written by `marfa-transfer` and moved to and
-//! from the instance through the API.
-
 mod args;
 mod drive;
 mod export;
@@ -34,7 +30,6 @@ use show::{Finishing, Plan, Undoing, qualified};
 const STOPPED_BEFORE_SAVING: &str =
     "Stopped by Ctrl-C while Marfa was being read for the preview. Nothing was saved.";
 
-/// What an import writes to, for what it says and prints to undo it.
 enum Place {
     Rows { item: String, table: String },
     NewTable { title: String, kinds: Vec<String> },
@@ -50,21 +45,15 @@ impl Place {
     }
 }
 
-/// What the person gave an import to read, kept to print the command that
-/// finishes it.
 struct Given<'a> {
     file: &'a str,
     flags: &'a ImportArgs,
 }
 
-/// What the first run decided that a second run has to repeat.
 #[derive(Default)]
 struct Rerun {
-    /// Rows or items that were saved are found again by a key the person gave.
     keyed: bool,
-    /// A new table whose file's id column gave each row its id, so a second run into that table would refuse the rows not yet sent.
     id_keyed: bool,
-    /// For a new table, each header with the column the first run made for it, where a second run would not find the column by the header's own text.
     maps: Vec<(String, String)>,
 }
 
@@ -85,7 +74,7 @@ impl Rerun {
     }
 }
 
-/// The headers of a new table's file that the table's columns would not be found by in a second run, each with its column. A header the person mapped is always named, so the second run does not depend on how a name was fitted. The columns of a table are found by name, then by label, and a label holds only the first 100 characters of its header.
+/// A header the person mapped is always named; the rest only where the table's columns would not find them, since a label holds only the first 100 characters of its header.
 fn rerun_maps(import: &Import, flags: &ImportArgs) -> Vec<(String, String)> {
     let Some(columns) = import.new_columns() else {
         return Vec::new();
@@ -211,8 +200,7 @@ fn agrees(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-/// What the person answered, or `None` when Ctrl-C came first. The wait is in
-/// slices, since Ctrl-C raises a stop and does not interrupt a read.
+/// The wait is in slices, since Ctrl-C raises a stop and does not interrupt a read.
 fn ask(question: &str) -> Result<Option<bool>, CliError> {
     {
         let mut err = crate::output::stderr();
@@ -273,9 +261,6 @@ fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
     }
 }
 
-/// The options of the import that carry over to running it again: how the
-/// file is read and how its columns go, not what only the first run decided.
-/// `maps` are the `--map` values to repeat.
 fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
     use clap::ValueEnum;
     let word = crate::hint::shell_word;
@@ -320,8 +305,6 @@ fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
     words
 }
 
-/// How to finish an import that stopped or lost records, none where nothing
-/// is left to send.
 fn finishing(report: &Report, place: &Place, given: &Given, rerun: &Rerun) -> Option<Finishing> {
     let unfinished = report.stopped.is_some()
         || !report.failed.is_empty()
@@ -478,7 +461,6 @@ fn undoing(place: &Place, report: &Report) -> Undoing {
     }
 }
 
-/// Shows what the file would do, asks, and saves.
 fn import(
     sheet: Sheet,
     target: Target,
@@ -540,7 +522,6 @@ fn import(
         } else {
             out.line("Nothing was saved: --preview only shows what would change.")?;
         }
-        // A save refuses the same records, and exits the same way.
         return Ok(if counts.refused > 0 {
             Exit::Refused
         } else {

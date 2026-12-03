@@ -1,11 +1,3 @@
-//! `marfa server`: a Marfa server on this machine, run natively or in Docker.
-//!
-//! The install is a folder holding `.env` (name, port, runtime, how the server is
-//! reached, and the release) and `marfa.env` (the server's secrets and proxy trust). A Docker
-//! install runs the release `.env` names. A native install is on the release that last served
-//! its database, which that server names beside the database; a database that only releases up
-//! to 0.0.85 served has no such name, so its release cannot be told.
-
 mod account;
 pub(crate) mod address;
 mod backups;
@@ -196,7 +188,6 @@ impl Access {
     }
 }
 
-/// Where the server runs, which an install keeps for as long as it exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Runtime {
     Native,
@@ -334,34 +325,22 @@ pub fn run(command: ServerCommand, out: &Printer) -> Result<(), CliError> {
     }
 }
 
-// ---- the install on disk ------------------------------------------------
-
-/// What `.env` says about an install.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
     name: String,
-    /// The `MARFA_RELEASE` line. A Docker install runs this image, which only
-    /// `marfa server upgrade` changes. A native install is on the release that last served its
-    /// database. Releases up to 0.0.85 do not update this line when they update themselves, so
-    /// a native install's status shows it as recorded, and no decision reads it.
+    /// Releases up to 0.0.85 do not update this line when they update themselves, so for a native install no decision reads it.
     release: Option<String>,
     port: u16,
     access: Access,
     https_port: Option<u16>,
     runtime: Runtime,
-    /// What keeps a native server running.
     manager: Option<Manager>,
-    /// The sign-in address this install set on the server, for an install
-    /// that is not `local`.
     address: Option<String>,
-    /// `marfa.env` is written by something else.
     external: bool,
-    /// The server starts at login or at boot.
     autostart: bool,
 }
 
 impl State {
-    /// The release a Docker install's image is.
     fn image(&self) -> &str {
         self.release
             .as_deref()
@@ -373,11 +352,8 @@ struct Folder {
     dir: PathBuf,
 }
 
-/// How this machine reaches a server's private local command.
 pub enum PrivateCommand {
-    /// A native install: its socket is a path on this machine.
     Socket(PathBuf),
-    /// A Docker install: its socket is inside the container.
     Container(String),
 }
 
@@ -392,8 +368,6 @@ impl PrivateCommand {
         }
     }
 
-    /// The words that put `command` through the private local command, with
-    /// no call to Docker: the install record says which container it is.
     pub fn run_text(&self, command: &str) -> String {
         match self {
             Self::Socket(socket) => format!(
@@ -406,7 +380,6 @@ impl PrivateCommand {
         }
     }
 
-    /// The `marfa --socket` prefix, which a container has none of.
     pub fn prefix(&self) -> Option<String> {
         match self {
             Self::Socket(socket) => Some(format!(
@@ -427,24 +400,19 @@ impl PrivateCommand {
     }
 }
 
-/// The socket inside a Docker install's container.
 const CONTAINER_SOCKET: &str = "/data/control/marfa.sock";
 
-/// The install on this machine that serves a server address.
 pub struct Serving {
     folder: Folder,
     state: State,
-    /// Whether this is the folder a command without `--dir` means.
     default: bool,
 }
 
 impl Serving {
-    /// The private local command of the install, if it has one to run now.
     pub fn private(&self) -> Option<PrivateCommand> {
         PrivateCommand::of(&self.state, &self.folder)
     }
 
-    /// `command`, with `--dir` unless this is the default install.
     pub fn command(&self, command: &str) -> String {
         if self.default {
             format!("marfa server {command}")
@@ -461,7 +429,6 @@ impl Serving {
     }
 }
 
-/// The install on this machine that serves `origin`.
 pub fn serving(origin: &str) -> Option<Serving> {
     let asked = url::Url::parse(origin).ok()?;
     let default = Folder::new(&DirArgs { dir: None })
@@ -499,8 +466,7 @@ pub fn serving(origin: &str) -> Option<Serving> {
     None
 }
 
-/// The path with the part that exists made real, so that a link in it is
-/// followed: the server's socket is refused beyond a link.
+/// A link in the path is followed: the server's socket is refused beyond a link.
 fn resolved(path: PathBuf) -> PathBuf {
     let mut rest = Vec::new();
     let mut current = path.as_path();
@@ -539,7 +505,6 @@ impl Folder {
         self.dir.join(name)
     }
 
-    /// A settings file of the folder, read without following a link.
     fn read(&self, name: &str) -> Result<Option<EnvFile>, CliError> {
         Ok(self.read_text(name)?.map(|text| EnvFile::parse(&text)))
     }
@@ -557,14 +522,11 @@ impl Folder {
         }
     }
 
-    /// What a native server started now reads, as `MARFA_APPLIED` keeps it.
     fn applied(&self, port: u16, release: &str) -> Result<String, CliError> {
         let settings = self.read_text(files::SETTINGS)?.unwrap_or_default();
         Ok(native::applied(&self.dir, port, release, &settings))
     }
 
-    /// Keeps what the server now running was started with, once a start or
-    /// restart is confirmed. Written to `.env` as it stands on disk.
     fn keep_applied(
         &self,
         dotenv: &mut EnvFile,
@@ -576,15 +538,13 @@ impl Folder {
         Ok(())
     }
 
-    /// Forgets what the server was started with before a restart that may
-    /// not be confirmed, so that the next install restarts it again.
+    /// Forgets what the server was started with before a restart that may not be confirmed, so the next install restarts it again.
     fn forget_applied(&self, dotenv: &mut EnvFile, kept: files::Perms) -> Result<(), CliError> {
         dotenv.remove("MARFA_APPLIED");
         files::write_if_changed(&self.path(files::DOTENV), &dotenv.render(), kept)?;
         Ok(())
     }
 
-    /// The install in this folder, or `None` for a folder with none.
     fn state(&self) -> Result<Option<(State, EnvFile)>, CliError> {
         let Some(dotenv) = self.read(files::DOTENV)? else {
             // A settings file alone is a restored or a managed one, which an
@@ -663,8 +623,6 @@ impl Folder {
     }
 }
 
-// ---- pure decisions -----------------------------------------------------
-
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 40
@@ -691,9 +649,6 @@ fn parse_release(release: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// Only `marfa server upgrade` moves an install to another release, newer or older, because it
-/// first asks that release whether it opens the database. `runs` is the release the install
-/// runs, and `to` the one a command would have moved it to, which `asked` names.
 fn moved_only_by_upgrade(runs: &str, asked: &str, to: &str, upgrade: &str) -> CliError {
     CliError::Usage(format!(
         "this install runs {runs} and {asked} {to}: `{upgrade}` moves it to {to}, once {to} has said it opens the database"
@@ -718,7 +673,6 @@ fn checked_release(release: &str) -> Result<String, CliError> {
     })
 }
 
-/// Devices sign in over https only, so an `http` address, which the server takes for its own machine, is refused.
 fn public_address(raw: &str) -> Result<String, CliError> {
     if url::Url::parse(raw).is_ok_and(|url| url.scheme() != "https") {
         return Err(CliError::Usage(format!(
@@ -744,7 +698,6 @@ fn proxy_trust(
     }
 }
 
-/// Whether every range in `needed` lies inside one of `ranges`, each a comma-separated list.
 fn ranges_cover(ranges: &str, needed: &str) -> bool {
     let parse = |list: &str| -> Vec<Option<ipnet::IpNet>> {
         list.split(',')
@@ -801,7 +754,6 @@ fn port_is_free(port: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Where a tunnel or proxy on this machine reaches the server.
 fn local_address(port: u16) -> String {
     format!("http://localhost:{port}")
 }
@@ -814,7 +766,6 @@ fn health_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/health")
 }
 
-/// A client for the health of the server on `port` of this machine.
 fn http_agent(port: u16) -> ureq::Agent {
     marfa_core::http::direct_when_local(
         ureq::Agent::config_builder()
@@ -825,8 +776,6 @@ fn http_agent(port: u16) -> ureq::Agent {
     .build()
     .into()
 }
-
-// ---- progress -----------------------------------------------------------
 
 struct Steps {
     quiet: bool,

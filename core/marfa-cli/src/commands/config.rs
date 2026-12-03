@@ -124,8 +124,6 @@ pub fn check_address_request(body: serde_json::Value) -> Request {
     Request::post(&["config", "address-check"]).json(body)
 }
 
-/// Standard input, or a prompt with no echo at a terminal, for a value that
-/// no command line may carry.
 pub(crate) fn secret_value(name: &str) -> Result<String, CliError> {
     if std::io::stdin().is_terminal() {
         return Ok(rpassword::prompt_password(format!("Value for {name}: "))?);
@@ -147,8 +145,6 @@ pub(crate) fn secret_value(name: &str) -> Result<String, CliError> {
     Ok(value.to_string())
 }
 
-/// `text` as the kind of value `setting` holds, which its listed value shows:
-/// a number, a boolean or a list, and otherwise text, where nothing is set yet.
 fn typed(name: &str, setting: &Value, text: &str) -> Result<Value, CliError> {
     let wrong = |wanted: &str| {
         CliError::Usage(format!(
@@ -192,8 +188,6 @@ fn named<'a>(listing: &'a Value, name: &str) -> Result<&'a Value, CliError> {
         })
 }
 
-/// The body that changes one setting. A secret's value is asked for only once
-/// the listing says it is a secret, and a value given beside it is refused.
 fn one_setting(name: &str, value: Option<&str>, listing: &Value) -> Result<Value, CliError> {
     let setting = named(listing, name)?;
     let sent = if setting.get("secret").and_then(Value::as_bool) == Some(true) {

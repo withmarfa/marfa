@@ -1,6 +1,3 @@
-//! Runs a transfer machine against the instance: sends what it asks for, in
-//! the order it asks, and gives it each answer.
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -16,18 +13,12 @@ use crate::remote::request::Request as Call;
 const STOPPED: &str =
     "Stopped by Ctrl-C. What was saved before it stands, and the rest was not sent.";
 
-/// How a run ended.
 pub enum Ended {
-    /// The machine finished, however much it saved.
     Finished(Box<Report>),
-    /// Ctrl-C was pressed between two requests.
     Stopped(Box<Report>),
-    /// A request failed in a way that no other would fare better in: the
-    /// report is what had been saved by then.
     Failed(Box<Report>, CliError),
 }
 
-/// What a request the machine named becomes for the command line's client.
 pub fn call_of(request: &Request) -> Call {
     let segments: Vec<&str> = request.path.trim_start_matches('/').split('/').collect();
     let mut call = match request.method {
@@ -50,19 +41,13 @@ pub fn call_of(request: &Request) -> Call {
     call
 }
 
-/// What came of a request.
 enum Got {
     Answer(Answer),
-    /// Marfa refused the key: the machine is told what was said, and the run
-    /// ends with the error, since no request after it fares differently.
     Refusal(Answer, CliError),
-    /// The run ends with this error, and no answer is known.
     Failed(CliError),
 }
 
-/// What a request the machine named got. A connection that fails is an
-/// answer that did not come: the machine decides what that means for the
-/// records the request carried.
+/// A connection that fails is an answer that did not come; the machine decides what that means for the records.
 fn answer(remote: &Remote, request: &Request) -> Got {
     match remote.answered(&call_of(request)) {
         Ok((status, body, retry_after)) => Got::Answer(Answer::Reply {
@@ -125,7 +110,6 @@ fn wait(seconds: u64, watching: bool) -> bool {
     true
 }
 
-/// Records a batch of writes carries, for a line of progress.
 fn records_in(request: &Request) -> usize {
     let Some(body) = &request.body else { return 0 };
     for key in ["operations", "items"] {
@@ -136,9 +120,7 @@ fn records_in(request: &Request) -> usize {
     0
 }
 
-/// Runs the machine from `step` to its end. With `watching`, Ctrl-C is
-/// looked for before each request, so no request is cut off and none is
-/// left without its answer.
+/// With `watching`, Ctrl-C is looked for before each request, so none is cut off or left without its answer.
 pub fn run(
     machine: &mut Machine,
     first: Step,

@@ -1,5 +1,3 @@
-//! Duplicate prompts for `marfa items add` under a pseudo-terminal.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;

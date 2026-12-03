@@ -1,7 +1,3 @@
-//! `marfa export` with no `--output`, as a process: the
-//! archive is the whole of standard output and the progress remarks are
-//! standard error's alone.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -16,7 +12,6 @@ use isolated::Isolated;
 
 const TAR_BLOCK: usize = 512;
 
-/// A tar of a manifest, a list of files that names none, and one item file.
 fn archive() -> Vec<u8> {
     let manifest = br#"{"version":1,"format":"marfa-archive","file_count":0}"#;
     let files = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default())
@@ -40,8 +35,6 @@ fn archive() -> Vec<u8> {
     tar
 }
 
-/// A server that answers one request after `delay` with `sent` under a
-/// `Content-Length` of `claimed`, then closes. Returns its URL.
 fn server(delay: Duration, sent: Vec<u8>, claimed: usize) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

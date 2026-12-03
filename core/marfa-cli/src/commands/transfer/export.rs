@@ -1,6 +1,3 @@
-//! `rows export` and `items export`: one table's rows or one type's items,
-//! written to a file only once every record has been read.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -29,10 +26,8 @@ const ITEM_PAGE: &str = "500";
 /// Items a view page holds, which is also what one `bulk-get` takes.
 const VIEW_PAGE: &str = "100";
 
-/// Where the file is written while records are still being read.
 enum Sink {
     Beside(Partial),
-    /// A file no one else can open, copied to standard output at the end.
     Anonymous(File),
 }
 
@@ -99,7 +94,6 @@ impl Sink {
     }
 }
 
-/// Reads every page of a listing, handing each page's entries on.
 fn walk(
     remote: &Remote,
     first: &Request,
@@ -154,11 +148,8 @@ fn exporter_for(
     }
 }
 
-/// What an export says when it is done, for a person and as JSON.
 struct Summary {
-    /// What was written, in the plural: `rows` or `items`.
     noun: &'static str,
-    /// Where they come from, such as `of type note`.
     from: String,
     format: Format,
     output: Option<PathBuf>,
@@ -357,7 +348,6 @@ pub fn rows_export(args: RowsExportArgs, remote: &Remote, out: &Printer) -> Resu
     .say(out)
 }
 
-/// What an item export holds while it reads.
 struct Items {
     format: Format,
     guard: bool,

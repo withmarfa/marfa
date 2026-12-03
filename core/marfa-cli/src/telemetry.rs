@@ -1,17 +1,4 @@
-//! Traces of a command run, sent over OTLP when the standard
-//! `OTEL_EXPORTER_OTLP_*` variables name where to send them.
-//! `OTEL_SDK_DISABLED=true` turns them off. With no endpoint set nothing here
-//! starts: no subscriber, no thread, no request, and no output of its own.
-//!
-//! A run is one trace. Its root span is named for the command path
-//! (`marfa items create`), the core's spans hang beneath it, and a failure
-//! adds an `error` event with the CLI's error code and the exit code. What
-//! leaves the process is the allowlist in `layer`: the command path, exit and
-//! error codes, counts, outcomes and durations. Never an argument, a
-//! credential, an address, an item's content or an error's message.
-//!
-//! This module and its children are the only files in the binary that name
-//! `tracing`.
+//! Traces go out only when the `OTEL_EXPORTER_OTLP_*` variables name an endpoint; with none set nothing here starts. What leaves the process is the allowlist in `layer`, never an argument, credential, address, item content or error message. Only these files name `tracing`.
 
 mod carried;
 mod export;
@@ -32,7 +19,6 @@ use settings::{Identity, Reading, Settings};
 
 pub use carried::{FILE_ENV, FILE_NAME, carry, load as load_carried};
 
-/// One run of one command.
 pub struct Run {
     live: Option<Live>,
 }
@@ -43,11 +29,7 @@ struct Live {
     budget: Duration,
 }
 
-/// Starts telemetry for `command`, the path of a command's names as clap
-/// parsed them, if the environment asks for it.
-///
-/// A malformed endpoint turns traces off and is said on standard error
-/// unless `json` is set.
+/// A malformed endpoint turns traces off and is said on standard error unless `json` is set.
 pub fn start(command: &str, json: bool) -> Run {
     start_with(command, json, |name| std::env::var(name).ok())
 }
@@ -107,13 +89,7 @@ fn live(command: &str, settings: &Settings) -> Option<Live> {
     })
 }
 
-/// Whether a run that ends with `status` failed. A command the person
-/// stopped with Ctrl-C did not: it ended `canceled`, or, as a command that
-/// runs until it is stopped does, with the status of an interrupt. Whether
-/// Ctrl-C arrived does not decide it, so an error that comes in the same
-/// moment as an interrupt is still a failure. A watch that ended so the
-/// service manager starts a new build did not fail either, though its status
-/// says so to the manager.
+/// A command the person stopped with Ctrl-C did not fail, nor did a watch that ended for a new build, whatever its status says.
 fn failed(status: u8, error: Option<&CliError>, ended_for_new_build: bool) -> bool {
     status != 0
         && status != INTERRUPTED
@@ -121,7 +97,6 @@ fn failed(status: u8, error: Option<&CliError>, ended_for_new_build: bool) -> bo
         && !error.is_some_and(|error| error.code() == "canceled")
 }
 
-/// The status a process leaves with when a panic unwinds out of `main`.
 const PANICKED: u8 = 101;
 
 impl Run {
@@ -129,8 +104,6 @@ impl Run {
         Run { live: None }
     }
 
-    /// Runs the command inside the run's root span, so that the core's spans
-    /// on this thread are beneath it.
     pub fn within<T>(&self, command: impl FnOnce() -> T) -> T {
         match &self.live {
             Some(live) => live.root.in_scope(command),
@@ -138,24 +111,17 @@ impl Run {
         }
     }
 
-    /// Ends the run with the status the process is about to leave with, and
-    /// the error that caused it where there is one, then sends what is
-    /// pending. Waits no longer than the timeout, and changes nothing the
-    /// command has said or will exit with.
+    /// Waits no longer than the timeout and changes nothing the command has said or will exit with.
     pub fn finish(self, status: u8, error: Option<&CliError>) {
         let failure = failed(status, error, crate::new_build::ended_for_it());
         self.end(status, failure, error.map(CliError::code));
     }
 
-    /// Ends a run whose command panicked, which leaves the process with the
-    /// status Rust gives a panic. The panic's message and location are not
-    /// recorded: either can carry content.
+    /// The panic's message and location are not recorded: either can carry content.
     pub fn panicked(self) {
         self.end(PANICKED, true, Some("panic"));
     }
 
-    /// `code` names the error the trace records a failure by, where there is
-    /// one.
     fn end(self, status: u8, failure: bool, code: Option<&str>) {
         if let Some(live) = self.live {
             live.root.record("exit_code", u64::from(status));
@@ -235,8 +201,7 @@ mod tests {
         run.finish(3, None);
     }
 
-    /// The trace side is shown by the binary's own tests: starting one sets
-    /// the process's global subscriber, which a unit test must not.
+    /// A started trace sets the process's global subscriber, which a unit test must not; the binary's own tests show it.
     #[test]
     fn a_malformed_endpoint_and_a_disabled_sdk_start_no_trace() {
         assert!(
@@ -254,8 +219,7 @@ mod tests {
         );
     }
 
-    /// The privacy rule is kept by one place naming `tracing`, so a field can
-    /// only be added where a reviewer will look for it.
+    /// One place names `tracing`, so a field can only be added where a reviewer will look for it.
     #[test]
     fn only_the_telemetry_files_name_tracing() {
         fn rust_files(dir: &Path, found: &mut Vec<std::path::PathBuf>) {

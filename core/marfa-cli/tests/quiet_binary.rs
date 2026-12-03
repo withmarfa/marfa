@@ -1,6 +1,3 @@
-//! Every test that starts `marfa` goes through `support/quiet.rs`, so that a
-//! test which fails on purpose never reports to a developer's collector.
-
 #[allow(dead_code)]
 #[path = "support/quiet.rs"]
 mod quiet;

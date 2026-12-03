@@ -1,26 +1,17 @@
-//! What an import prints: the preview before anything is saved and the
-//! report after.
-
 use marfa_transfer::{Change, ColumnHint, Counts, Outcome, Preview, Report, Sample};
 use serde_json::{Value, json};
 
 use crate::output::printable;
 
-/// How many records of each kind the text lists. `--json` lists them all.
 const LISTED: usize = 25;
-/// How many ids of each kind the undo list names in text.
 const LISTED_IDS: usize = 50;
-/// How many values of a new record the preview text shows.
 const SAMPLE_VALUES: usize = 4;
-/// The most characters of a value the text shows.
 const VALUE_WIDTH: usize = 60;
 
-/// A count with its noun, the noun given in the plural: `1 row`, `2 rows`.
 pub fn counted(count: usize, plural: &str) -> String {
     qualified(count, "", plural)
 }
 
-/// As `counted`, with a word before the noun: `1 new row`, `2 new rows`.
 pub fn qualified(count: usize, before: &str, plural: &str) -> String {
     let before = if before.is_empty() {
         String::new()
@@ -38,14 +29,11 @@ fn were(count: usize) -> &'static str {
     if count == 1 { "was" } else { "were" }
 }
 
-/// How to finish an import that stopped or lost records: the command to run,
-/// where one finishes it, and what to know before running it.
 pub struct Finishing {
     pub command: Option<String>,
     pub note: String,
 }
 
-/// Where to undo what an import wrote.
 pub enum Undoing {
     Rows { item: String, table: String },
     Items { type_id: String, name: String },
@@ -63,15 +51,9 @@ fn shown(value: &Value) -> String {
     printable(&text)
 }
 
-/// How the file's columns go to the table's columns or the type's fields.
 pub struct Plan {
-    /// Each header of the file and where it goes, or none where it is left
-    /// out.
     pub routing: Vec<(String, Option<String>)>,
-    /// The title and columns of a table the import makes.
     pub new_table: Option<(String, Vec<String>)>,
-    /// Columns of a new table whose values read as dates but are proposed as
-    /// text.
     pub hints: Vec<ColumnHint>,
 }
 
@@ -79,7 +61,6 @@ fn flag_word(word: &str) -> String {
     crate::hint::shell_word(word)
 }
 
-/// What to say of a column proposed as text whose values read as dates.
 fn hint_text(hint: &ColumnHint) -> String {
     let name = printable(&hint.header);
     // An option names the header as it is, which a terminal cannot be shown raw.

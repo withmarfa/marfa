@@ -52,8 +52,6 @@ use serde_json::{Map, Value};
 
 use crate::error::CliError;
 
-/// Hands `link` to the system's opener and says whether it took it.
-/// The opener keeps its own output, so a message it prints is seen.
 pub(crate) fn open_link(link: &str) -> bool {
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -104,9 +102,6 @@ impl StateFilter {
     }
 }
 
-/// The server's `state` list for the states given, or none when `--state` was
-/// not. `any` already reaches every state, so beside another it is refused here
-/// as the server refuses it, before a request is made.
 pub fn state_list(states: &[StateFilter]) -> Result<Option<String>, CliError> {
     if states.len() > 1 && states.contains(&StateFilter::Any) {
         return Err(CliError::Usage(
@@ -156,7 +151,6 @@ impl BodySource {
         let text = match (&self.file, &self.body) {
             (Some(path), _) => read_text(path)?,
             (None, Some(body)) => body.clone(),
-            // clap refuses this; reached only if the argument rules drift.
             (None, None) => {
                 return Err(CliError::Invalid(
                     "a body is needed: --file PATH, --file - for stdin, or --body JSON".into(),
@@ -197,8 +191,6 @@ impl PropertyArgs {
         self.properties.is_none() && self.props.is_empty()
     }
 
-    /// The properties, each `--prop` value read as the kind its field has in
-    /// `fields`, a type's field definitions. Without them every value is text.
     pub fn read(
         &self,
         fields: Option<&Map<String, Value>>,
@@ -228,8 +220,6 @@ impl PropertyArgs {
     }
 }
 
-/// `text` as the kind of field `key` is. A kind that holds text, and one the
-/// type does not say, keep it as text, and the server decides.
 pub fn prop_value(key: &str, text: &str, kind: Option<&str>) -> Result<Value, CliError> {
     let refuse = |kind: &str, wanted: &str| {
         CliError::Invalid(format!(

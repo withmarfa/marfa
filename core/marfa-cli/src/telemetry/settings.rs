@@ -1,6 +1,4 @@
-//! What the standard `OTEL_*` variables say, read once and before anything
-//! else happens. Whether traces are asked for depends on the endpoint. How
-//! each variable reads is `marfa-telemetry`'s, which the server follows too.
+//! How each variable reads is `marfa-telemetry`'s, which the server follows too.
 
 use marfa_telemetry::environment::text;
 use marfa_telemetry::identity;
@@ -14,10 +12,8 @@ const DEFAULT_SERVICE: &str = "marfa-cli";
 
 #[derive(Debug, PartialEq)]
 pub enum Reading {
-    /// No endpoint: the run sends no trace.
     Off,
-    /// An endpoint that cannot be used. Names the variable and never its
-    /// value, which can carry a credential.
+    /// Names the variable, never its value, which can carry a credential.
     Ignored(&'static str),
     On(Settings),
 }
@@ -30,12 +26,10 @@ pub struct Settings {
     pub identity: Identity,
 }
 
-/// The timeout, service name and resource attributes.
 pub fn identity(get: &impl Fn(&str) -> Option<String>) -> Identity {
     identity::identity(get, DEFAULT_SERVICE, Signal::Traces)
 }
 
-/// What the run's traces are sent with, where an endpoint names a collector.
 pub fn read(get: &impl Fn(&str) -> Option<String>, identity: Identity) -> Reading {
     let url = match otlp::endpoint(get, Signal::Traces) {
         Endpoint::Off => return Reading::Off,
@@ -94,7 +88,6 @@ mod tests {
             ]),
             Reading::Off
         );
-        // The identity and the timeout need no endpoint.
         assert_eq!(with(&[("OTEL_SERVICE_NAME", "mine")]), Reading::Off);
     }
 

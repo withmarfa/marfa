@@ -1,12 +1,9 @@
-//! The install folders that launchd agents and systemd units hold a server for.
-
 use std::path::{Path, PathBuf};
 
 use crate::autostart::{after, line_value, plist_strings, unquoted};
 use crate::server::launchd;
 use crate::server::systemd::{self, Scope};
 
-/// The folder after `--dir` in the command a service runs, when it runs a server.
 fn folder_of(arguments: &[String]) -> Option<PathBuf> {
     if !arguments.iter().any(|argument| argument == "server") {
         return None;
@@ -29,7 +26,6 @@ fn from_unit(text: &str) -> Option<PathBuf> {
     folder_of(&unquoted(line_value(text, "ExecStart=")?)?)
 }
 
-/// The folders of the service files in `dir` named `<prefix>…<suffix>`, in name order.
 fn scan(
     dir: &Path,
     prefix: &str,
@@ -61,7 +57,6 @@ fn scan(
     }
 }
 
-/// Every install folder a launchd agent or a systemd unit of this account, or of the machine, runs.
 pub fn folders() -> Vec<PathBuf> {
     let mut found = Vec::new();
     if let Ok(home) = launchd::home() {

@@ -1,7 +1,3 @@
-//! The `marfa` binary as a process, reporting to a collector that this file
-//! runs. No keychain is read: every command is given
-//! both a server and a key, or needs neither.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -20,22 +16,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// Planted in every place a person's data could come from. None may reach a
-/// collector.
 const SECRET: &str = "s3cr3t-planted-value";
 
 #[derive(Clone, Copy)]
 enum Reply {
     Answer(u16),
-    /// Takes the connection and the request and says nothing.
     Silence,
     Redirect,
-    /// A Marfa server answering a status no request of the CLI's should meet,
-    /// a 405 on its own contract, saying this.
     Fault(&'static str),
 }
 
-/// What a Marfa server answers with `status`: its contract and an error.
 fn marfa_answer(status: u16, code: &str, message: &str) -> String {
     let body = format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"{message}\"}}}}");
     format!(
@@ -153,7 +143,6 @@ struct Ran {
     took: Duration,
 }
 
-/// A path in an empty folder of its own, which goes when this does.
 struct Scratch {
     path: PathBuf,
     _dir: tempfile::TempDir,
@@ -183,7 +172,6 @@ fn closed_port() -> String {
     format!("http://{}", listener.local_addr().unwrap())
 }
 
-/// A Marfa server that answers every request with a 405, for the whole run.
 fn faulty() -> &'static str {
     static SERVER: std::sync::OnceLock<Collector> = std::sync::OnceLock::new();
     &SERVER
@@ -191,12 +179,8 @@ fn faulty() -> &'static str {
         .url
 }
 
-/// The command a fault ends: it asks the server, and the answer is one the
-/// CLI should never meet.
 const FAULT: [&str; 4] = ["--json", "items", "get", "an-id"];
 
-/// A command with a server that fails and a key that is no one's, so that
-/// nothing reads a keychain.
 fn command(env: &[(&str, &str)], args: &[&str]) -> Command {
     let mut command = quiet::marfa();
     command
@@ -229,7 +213,6 @@ fn run(env: &[(&str, &str)], args: &[&str]) -> Ran {
     }
 }
 
-/// A working copy that exists and was never hydrated.
 fn store() -> Scratch {
     let path = scratch("store", "copy.sqlite");
     let made = run(&[], &["device", "--db", path.to_str().unwrap(), "status"]);
@@ -417,8 +400,6 @@ fn nothing_planted_in_the_command_line_the_environment_or_the_data_reaches_the_c
         ],
     );
 
-    // Untidy input: the secret in the address, the key, the store's path and
-    // an id, on a command the copy refuses by naming the id.
     let refused = run(
         &env,
         &[
@@ -440,7 +421,6 @@ fn nothing_planted_in_the_command_line_the_environment_or_the_data_reaches_the_c
     // exported message would have carried it.
     assert!(refused.stderr.contains(SECRET), "{}", refused.stderr);
 
-    // Content in a search, a request that goes out and fails, and a write.
     let search = run(
         &env,
         &[
@@ -510,7 +490,6 @@ fn nothing_planted_in_the_command_line_the_environment_or_the_data_reaches_the_c
             );
         }
     }
-    // The headers the person set go to the collector and nowhere else.
     assert!(
         posts
             .iter()
@@ -653,7 +632,6 @@ fn with_no_endpoint_nothing_is_attempted_and_the_output_is_the_same_as_with_one(
     // The witness: the same three runs did report when told where.
     assert_eq!(witness.received().len(), 3);
 
-    // Everything that leaves telemetry off, with the collector named too.
     let quiet = Collector::open(Reply::Answer(200));
     let args = [
         "--json",
@@ -678,7 +656,7 @@ fn with_no_endpoint_nothing_is_attempted_and_the_output_is_the_same_as_with_one(
         );
     }
     assert_eq!(quiet.connections.load(Ordering::SeqCst), 0);
-    // And the same collector is reached once the sampler keeps the trace.
+    // The witness: the same collector is reached once the sampler keeps the trace.
     let kept = run(
         &report_to(
             &quiet,
@@ -711,12 +689,10 @@ fn an_endpoint_that_cannot_be_used_is_ignored_with_one_line_that_does_not_show_i
             format!("ftp://user:{SECRET}@host/"),
         ),
     ] {
-        // With --json, the telemetry line is not printed.
         let ran = run(&[(variable, bad.as_str())], &args);
         assert_eq!(ran.code, plain.code);
         assert_eq!(ran.stdout, plain.stdout);
         assert_eq!(ran.stderr, plain.stderr);
-        // Without it, one line that names the variable and not its value.
         let words = ["items", "get", "an-id"];
         let plain_words = run(&[], &words);
         let said = run(&[(variable, bad.as_str())], &words);
@@ -731,7 +707,6 @@ fn an_endpoint_that_cannot_be_used_is_ignored_with_one_line_that_does_not_show_i
         );
         assert!(!said.stderr.contains(SECRET));
     }
-    // A header or a timeout that cannot be used is left out without a word.
     let collector = Collector::open(Reply::Answer(200));
     let odd = run(
         &report_to(
@@ -787,7 +762,6 @@ fn runs_at_the_same_time_each_export_a_trace_of_their_own() {
     assert_eq!(spans.len(), 12, "a search span below each root");
 }
 
-/// A server that answers `/events` with a stream that never ends.
 fn event_stream() -> (String, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -814,9 +788,6 @@ fn event_stream() -> (String, Arc<AtomicBool>) {
     (url, stop)
 }
 
-/// Starts `events` against a stream that never ends, waits for its first
-/// frame, runs `while_open`, and sends Ctrl-C. Returns how the command ended,
-/// which it does by itself; the stream's server is stopped when it has.
 fn events_until_interrupted(
     env: &[(&str, &str)],
     while_open: impl FnOnce(),
@@ -894,9 +865,6 @@ fn a_query_in_the_base_address_stays_a_query_and_the_path_gets_the_traces_path()
     assert_eq!(posts[0].path(), "/v1/traces?token=abc");
 }
 
-/// Starts `args` with a server that takes the connection and never answers,
-/// waits until it has, sends Ctrl-C and returns how the command ended and
-/// how long that took. The command is killed if it outlasts the wait.
 fn interrupted_while_the_server_is_silent(
     args: &[&str],
     env: &[(&str, &str)],
@@ -947,7 +915,6 @@ fn interrupted_while_the_server_is_silent(
 fn a_first_interrupt_ends_a_stream_still_being_asked_for_as_the_signal_does() {
     use std::os::unix::process::ExitStatusExt;
     let (status, took, stderr) = interrupted_while_the_server_is_silent(&["events"], &[]);
-    // Killed by the signal, as ever, not left waiting for the server.
     assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?} {stderr}");
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
@@ -977,7 +944,6 @@ fn a_first_interrupt_ends_a_hydration_waiting_on_the_server_and_it_is_not_a_fail
     let root = collector.root();
     assert_eq!(root["name"], "marfa device hydrate");
     assert_eq!(number(&root, "exit_code"), 3);
-    // A refused run carries both, as the first test shows.
     assert!(
         root.get("status").is_none(),
         "a stopped run has an error status"
@@ -987,8 +953,6 @@ fn a_first_interrupt_ends_a_hydration_waiting_on_the_server_and_it_is_not_a_fail
         "a stopped run has an error event"
     );
 }
-
-// ---- A failed run's trace ----
 
 #[test]
 fn resource_attributes_the_operator_names_reach_the_trace() {
@@ -1059,8 +1023,6 @@ fn posthog_settings_in_the_environment_send_nothing() {
     assert_eq!(receiver.root()["name"], "marfa items get");
 }
 
-/// A folder watch of an empty registry that stops after `seconds`, the registry in a
-/// folder whose name carries the planted secret.
 fn watch(env: &[(&str, &str)], seconds: &str) -> Ran {
     let registry = scratch(&format!("watch-{SECRET}"), "folders.json");
     let mut with = vec![("MARFA_FOLDER_REGISTRY", registry.to_str().unwrap())];
@@ -1095,10 +1057,8 @@ fn a_running_watch_reports_its_use_as_numbers_and_the_release_to_a_traces_endpoi
         .into_iter()
         .filter(|span| span["name"] == "watch_report")
         .collect();
-    // At the start, and not again before the day is out.
     assert_eq!(reports.len(), 1, "{:?}", collector.spans());
     let report = &reports[0];
-    // It is a span of the run's own trace, beneath the command's root.
     assert_eq!(report["parentSpanId"], collector.root()["spanId"]);
     let mut keys: Vec<&str> = report["attributes"]
         .as_array()
@@ -1123,20 +1083,15 @@ fn a_running_watch_reports_its_use_as_numbers_and_the_release_to_a_traces_endpoi
     for key in ["folders", "full_passes", "quick_passes", "uptime_seconds"] {
         assert!(keys.contains(&key), "{key} missing from {keys:?}");
     }
-    // No folder was counted, so there are no files to report, not none followed.
     assert!(!keys.contains(&"files"), "{keys:?}");
     assert_eq!(number(report, "folders"), 0);
     assert_eq!(word(report, "release"), env!("CARGO_PKG_VERSION"));
-    // No path, name or secret anywhere in what was sent.
     for post in collector.received() {
         assert!(!post.body.contains(SECRET), "{}", post.body);
         assert!(!post.body.contains("folders.json"), "{}", post.body);
     }
 }
 
-/// The names a shell could carry that are not the one the binary reads for where traces go:
-/// the stored settings of an older release, the vendor's, and the standard ones for the other
-/// two signals and for everything about an export but its destination.
 fn everything_but_a_traces_destination(collector: &Collector) -> Vec<(String, String)> {
     let url = collector.url.as_str();
     [
@@ -1167,7 +1122,6 @@ fn with_no_traces_endpoint_the_binary_opens_no_connection_but_the_one_its_comman
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
 
-    // A command that needs no server: any connection is the binary's own report.
     let offline = [
         "--json",
         "device",
@@ -1179,7 +1133,6 @@ fn with_no_traces_endpoint_the_binary_opens_no_connection_but_the_one_its_comman
     run(&planted, &["--json", "operations"]);
     assert_eq!(collector.connections.load(Ordering::SeqCst), 0);
 
-    // A command that fails at a server: the one connection is its request, never a report.
     let mut asking = planted.clone();
     asking.push(("MARFA_API_URL", collector.url.as_str()));
     let ran = run(&asking, &FAULT);
@@ -1228,7 +1181,6 @@ fn a_panic_ends_the_trace_as_failed_with_the_exit_status_and_message_unchanged()
     assert_eq!(ran.stdout, plain.stdout);
     assert_eq!(unnumbered(&ran.stderr), unnumbered(&plain.stderr));
 
-    // The trace is ended as failed, with the same code and no text.
     let root = collector.root();
     assert_eq!(root["name"], "marfa operations");
     assert_eq!(root["status"]["code"], 2);
@@ -1304,7 +1256,6 @@ fn a_proxy_in_the_environment_is_not_used_for_a_post_to_this_machine() {
     env.push(("MARFA_TEST_PANIC", "a fault with no request to send"));
     let ran = run(&env, &["--json", "operations"]);
     assert_eq!(ran.code, 101, "{}", ran.stderr);
-    // The post reached the local collector, in the clear to this machine only.
     assert_eq!(collector.root()["name"], "marfa operations");
     assert_eq!(
         proxy.connections.load(Ordering::SeqCst),
@@ -1345,12 +1296,7 @@ fn a_proxy_in_the_environment_is_still_used_for_a_post_to_another_host() {
     );
 }
 
-// ---- A test run in a shell that has telemetry settings ----
-
-/// The test runner (`.cargo/config.toml`) around a failing `marfa` command,
-/// started in a parent environment that names a collector the way a
-/// developer's shell would. `through_runner` false runs the same command with
-/// no runner, which is the witness that the settings do reach it.
+/// `through_runner` false runs the same command with no runner, which is the witness that the settings do reach it.
 #[cfg(unix)]
 fn failing_command_in_a_shell_with_telemetry(collector: &Collector, through_runner: bool) -> Ran {
     use std::os::unix::fs::PermissionsExt;
@@ -1410,7 +1356,6 @@ fn a_test_run_in_a_shell_with_telemetry_settings_sends_nothing_from_a_failing_co
     assert_eq!(bare.code, 1, "{}", bare.stderr);
     assert!(!collector.spans().is_empty(), "the trace was sent");
 
-    // Through the runner every test binary runs under, nothing reaches it.
     let collector = Collector::open(Reply::Answer(200));
     let ran = failing_command_in_a_shell_with_telemetry(&collector, true);
     assert_eq!(ran.code, 1, "{}", ran.stderr);

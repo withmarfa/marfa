@@ -1,6 +1,3 @@
-//! The options of `rows import`, `rows export`, `items import` and
-//! `items export`, and what each becomes for the transfer crate.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -204,7 +201,6 @@ pub struct ItemsExportArgs {
     pub options: ExportOptions,
 }
 
-/// The item id and table name go into a request's path.
 pub fn path_piece(name: &str, what: &str) -> Result<(), CliError> {
     let fits = !name.is_empty()
         && name
@@ -252,8 +248,6 @@ fn pairs(
 }
 
 impl ImportArgs {
-    /// The options the transfer crate takes, with `kinds` from a new table's
-    /// `--kind` and `name` from an items import's `--as`.
     pub fn options(&self, name: &str, kinds: &[String]) -> Result<Options, CliError> {
         // A header can hold an equals sign, a field name cannot.
         let map = pairs(&self.map, "--map", "HEADER=NAME", true)?;
@@ -276,8 +270,7 @@ impl ImportArgs {
         })
     }
 
-    /// Reads the file, refusing one past the limits before it is read into
-    /// memory.
+    /// Refuses a file past the limits before it is read into memory.
     pub fn sheet(&self, path: &Path) -> Result<Sheet, CliError> {
         let format = match self.format {
             Some(format) => format.format(),
@@ -326,7 +319,6 @@ impl ImportArgs {
     }
 }
 
-/// The format a file is written in.
 pub fn export_format(
     chosen: Option<ExportFormat>,
     output: Option<&Path>,
