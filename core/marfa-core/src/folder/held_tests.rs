@@ -1,7 +1,3 @@
-//! A missing file is moved only where one readable other folder holds it
-//! alone, deleted only where this computer has no other folder, and held for
-//! the person in every other case.
-
 use super::tests::{deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked};
 use super::*;
 
@@ -9,14 +5,12 @@ const A: &str = "01a00000-0000-7000-8000-0000000000d1";
 const B: &str = "01a00000-0000-7000-8000-0000000000d2";
 const C: &str = "01a00000-0000-7000-8000-0000000000d3";
 
-/// A folder at `id` that holds every item, scanned once.
 fn folder(id: &str) -> (tempfile::TempDir, Folder) {
     let (dir, folder) = folder_with(id, serde_json::json!({ "query": {} }), None);
     folder.scan().unwrap();
     (dir, folder)
 }
 
-/// A folder at `id` that pauses every removal for `folders confirm`.
 fn pausing(id: &str) -> (tempfile::TempDir, Folder) {
     let (dir, folder) = folder_with(
         id,
@@ -30,7 +24,6 @@ fn pausing(id: &str) -> (tempfile::TempDir, Folder) {
     (dir, folder)
 }
 
-/// The item of a note at `name` the folder made and the server took.
 fn note(dir: &tempfile::TempDir, folder: &Folder, name: &str) -> String {
     std::fs::write(dir.path().join(name), format!("{name} words\n")).unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);
@@ -45,7 +38,6 @@ fn note(dir: &tempfile::TempDir, folder: &Folder, name: &str) -> String {
     item
 }
 
-/// Deletes each of `names` and scans past the grace, answering the report.
 fn deleted(dir: &tempfile::TempDir, folder: &Folder, names: &[&str]) -> ScanReport {
     for name in names {
         std::fs::remove_file(dir.path().join(name)).unwrap();
@@ -220,7 +212,6 @@ fn a_missing_note_is_held_while_another_folder_is_only_remembered() {
         "{reason}"
     );
 
-    // The witness: with nothing remembered, the computer has no other folder.
     crate::store::meta_set(&a.core.conn().unwrap(), elsewhere::META_OTHERS, "[]").unwrap();
     std::fs::remove_file(a_dir.path().join("alone.md")).unwrap();
     a.scan().unwrap();
@@ -337,13 +328,11 @@ fn confirming_a_removal_within_the_rename_grace_deletes_nothing() {
             .any(|file| file.path == "note.md" && file.reason.contains("rename grace")),
         "{confirmed:?}"
     );
-    // Not confirmed, so its removal stays paused rather than ending.
     assert_eq!(
         state::paused(&a.core.conn().unwrap(), state::Removal::Disk).unwrap(),
         ["note.md"]
     );
 
-    // The witness: past the grace, the same confirmation deletes it.
     assert_eq!(a.scan().unwrap().paused, 1);
     past_the_grace(&a, "note.md");
     assert_eq!(a.scan().unwrap().paused, 1);
@@ -492,7 +481,6 @@ fn a_missing_file_item_is_held_while_another_folder_exists() {
     assert_eq!(a.scan().unwrap().created, 1);
     landed(&a, "photo.bin");
 
-    // The witness: with no other folder, its delete is sent.
     std::fs::remove_file(a_dir.path().join("photo.bin")).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "photo.bin");
@@ -560,7 +548,6 @@ fn a_hold_outlasts_a_scan_that_cannot_read_its_directory() {
     );
 }
 
-/// A note in A whose delete is held because B is on the computer.
 fn held_note() -> (
     registry::tests::OwnRegistry,
     tempfile::TempDir,
@@ -578,7 +565,6 @@ fn held_note() -> (
     (own, a_dir, a, b_dir, b, item)
 }
 
-/// Moves `other.md`, a note of its own, onto the held note's path.
 fn rebind_onto_the_held_path(a_dir: &tempfile::TempDir, a: &Folder) -> String {
     let other = note(a_dir, a, "other.md");
     std::fs::rename(a_dir.path().join("other.md"), a_dir.path().join("note.md")).unwrap();
@@ -972,9 +958,6 @@ fn a_missing_note_renamed_into_another_folder_beside_an_unreadable_note_is_held(
     assert!(reason.contains("other.md could not be read"), "{reason}");
 }
 
-/// The sweep's report on a note gone past the grace, where another folder,
-/// with `listed`, is listed and given the note while the sweep holds its
-/// decision to delete it.
 #[cfg(debug_assertions)]
 fn swept_while(listed: bool) -> ScanReport {
     let (listing, _own) = registry::tests::own_registry();

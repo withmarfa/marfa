@@ -21,12 +21,9 @@ pub const ATTACHMENT_EDGE: &str = "attached-to";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Target {
     At(String),
-    /// `![[name]]` as a pull reads it: placed by name once the files are known.
     Named(String),
     Outside,
-    /// A file's name that no file the folder sends answers to.
     Nothing,
-    /// A path a raw space runs through, which names no file.
     Spaced,
 }
 
@@ -54,8 +51,6 @@ impl Files {
         files
     }
 
-    /// Whether a file already stands at `path` or at a name a folder reads as
-    /// the same.
     pub fn holds_as(&self, path: &str) -> bool {
         self.by_path.contains_key(&folded(path))
     }
@@ -89,8 +84,6 @@ impl Files {
     }
 }
 
-/// Where an embed in the file at `host` points among the files the walk
-/// found; `None` for an embed of a note, which is text in the body.
 pub(super) fn on_disk(host: &str, embed: &Embed, files: &Files) -> Option<Target> {
     let Some((name, by_name)) = read_as(embed) else {
         let Embed::Spaced { path, .. } = embed else {
@@ -136,15 +129,12 @@ fn unattached(raw: &str) -> String {
     )
 }
 
-/// An embed in an item's body, and the attachment the copy reads it as.
 pub(super) struct Shown {
     pub raw: String,
     pub item: Option<String>,
     pub target: Target,
 }
 
-/// Where each file a document here embeds or has attached is written, and
-/// what was reported.
 #[derive(Default)]
 pub(super) struct Embedded {
     pub at: BTreeMap<String, String>,
@@ -167,16 +157,12 @@ impl Folder {
             .and_then(|edge| path_of(&edge).and_then(cleaned)))
     }
 
-    /// The paths an item already goes by here: its placement and its file.
     fn own_paths(&self, id: &str) -> Result<Vec<String>> {
         let mut paths: Vec<String> = self.placed_at(id)?.into_iter().collect();
         paths.extend(state::bound_to_item(&*self.core.conn()?, id)?.map(|bound| bound.path));
         Ok(paths)
     }
 
-    /// The files an embed in the host's body can name: those attached to it,
-    /// then those it references and has not attached, as an embed's own edge
-    /// is a reference.
     fn embeddable(
         &self,
         host: &str,
@@ -202,7 +188,6 @@ impl Folder {
         ))
     }
 
-    /// Each of `ids` that is a file, once, with the names it goes by here.
     fn candidates(&self, ids: Vec<String>, catalog: &Catalog) -> Result<Vec<Candidate>> {
         let mut found: Vec<Candidate> = Vec::new();
         for id in ids {
@@ -236,9 +221,6 @@ impl Folder {
         Ok(found)
     }
 
-    /// The embeds of files in an item's body, each read as the file its path
-    /// or name gives among the item's attachments, and only where none
-    /// answers among the files it references.
     pub(super) fn shown_in(
         &self,
         host: &Item,
@@ -298,11 +280,6 @@ impl Folder {
         Ok(shown)
     }
 
-    /// Where each file a document here embeds or has attached is written. An
-    /// embedded file goes where its link says, the first in path order where
-    /// its links name more than one path. A file attached to a document and
-    /// embedded by none goes beside the document, unless the query holds it
-    /// on its own and its own placement says where.
     pub(super) fn embedded(
         &self,
         hosts: &[(&Item, String)],
@@ -327,8 +304,6 @@ impl Folder {
             for shown in self.shown_in(host, host_path, body, catalog)? {
                 match (shown.item, shown.target) {
                     (Some(id), Target::At(path)) => {
-                        // A link differing from the file only in case or form
-                        // names it, and the file keeps its own name.
                         let path = self
                             .own_paths(&id)?
                             .into_iter()
@@ -356,8 +331,6 @@ impl Folder {
                 }
             }
         }
-        // In one order on every machine; a placement the name answers to is
-        // where the file already sits, and otherwise a file of that name here.
         by_name.sort();
         for (host, raw, id, name) in by_name {
             let placed = self.placed_at(&id)?.filter(|path| answers(path, &name));
@@ -414,11 +387,6 @@ impl Folder {
         Ok(embedded)
     }
 
-    /// Places each file attached to a document here that no embed shows and
-    /// the query does not hold on its own: where it already sits beside one
-    /// of its documents, else beside the first of them in path order, under
-    /// the name it has here or the one its title makes. Every other document
-    /// it is attached to in another directory is reported.
     fn beside_documents<T>(
         &self,
         hosts: &[(&Item, String)],

@@ -22,35 +22,23 @@ pub(super) const PATH_PROPERTY: &str = "path";
 
 pub(crate) const META_REFUSED: &str = "folder_placements_refused";
 
-/// Placements the server refused, by item: not sent again until the key or
-/// the settings change, or the item's placement moves on.
 pub(super) type Withheld = BTreeMap<String, Held>;
 
-/// A refused placement: the path it named, and the refused write's `edge_id`
-/// and `base_version`, none for a create.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Held {
     path: String,
     at: Option<(String, i64)>,
 }
 
-/// How long a key's answer stands before it is asked again: a running watch
-/// meets a restored grant within it.
 const KEY_REREAD: Duration = Duration::from_secs(60);
 
-/// How long a placement write whose give-way read failed waits before a
-/// watch reads for it again: a watch drains every second, and a read refused
-/// for good would otherwise spend the key's rate limit.
 const GIVE_WAY_REREAD: Duration = Duration::from_secs(60);
 
-/// The key as last asked, and when; `None` where the asking failed.
 pub(super) struct KeyRead {
     state: Option<KeyState>,
     at: Instant,
 }
 
-/// The key a credential is, as far as placing goes: its id and its
-/// `in-folder` grant, both `None` for a credential that is not a key.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct KeyState {
     id: Option<String>,
@@ -68,23 +56,14 @@ impl KeyState {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Refused {
-    /// The key they were refused to; `None` until it could be read.
     key: Option<KeyState>,
-    /// The version of the settings they were refused under.
     settings: i64,
     placements: Withheld,
 }
 
-/// How a pull ranks items: the earlier edge, then its id; an item with no
-/// placement after every one with, one already there first. A time is its
-/// instant; one that does not read ranks after every one that does, by its
-/// text.
 pub(super) type Rank = (bool, bool, bool, i64, String, String);
 
 impl Folder {
-    /// The item's placement in this folder. The server holds one per item;
-    /// of two held here while this machine's own waits, the older is taken
-    /// until the server answers it.
     pub(super) fn placement(&self, item_id: &str) -> Result<Option<Edge>> {
         Ok(self
             .core
@@ -113,13 +92,10 @@ impl Folder {
         Ok(placed)
     }
 
-    /// Records that the item's file sits at `path`, as an edge create or an
-    /// update of its `path` alone. Answers whether anything was queued.
     pub(super) fn place(&self, item_id: &str, path: &str, withheld: &Withheld) -> Result<bool> {
         self.place_with(item_id, path, None, withheld)
     }
 
-    /// `place`, keeping `form` on the placement it creates or moves.
     pub(super) fn place_with(
         &self,
         item_id: &str,
@@ -137,21 +113,12 @@ impl Folder {
             store::purge_item(&*self.core.conn()?, item_id)?;
         }
         let placed = self.queue_placement(item_id, path, form);
-        // A row purged since the pass read it can no longer be placed, and
-        // its file is the next pull's to take away.
         match placed {
             Err(_) if !crate::store::item_held(&*self.core.conn()?, item_id)? => Ok(false),
             placed => placed,
         }
     }
 
-    /// Ends this folder's placement of an item whose file at `leaving` is
-    /// leaving the folder for good, so the server stops listing the folder as
-    /// placing an item it no longer shows. Called before the file's binding
-    /// goes, so a failure leaves the binding for the next pass to try again.
-    /// Ends nothing while another file here is bound to the item. A restored
-    /// item is placed again, as a new one is. Answers how many placements it
-    /// ended.
     pub(super) fn end_placement(&self, item_id: &str, leaving: &str) -> Result<usize> {
         if state::bound_beside(&*self.core.conn()?, item_id, leaving)? {
             return Ok(0);
@@ -170,7 +137,6 @@ impl Folder {
         {
             match self.core.delete_edge(&edge.id) {
                 Ok(_) => ended += 1,
-                // Gone from the copy since it was listed, by another machine's end.
                 Err(CoreError::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
@@ -185,8 +151,6 @@ impl Folder {
             properties.insert(super::form::FORM_PROPERTY.into(), form);
         }
         match self.placement(item_id)? {
-            // A path differing only in case or form is the same place, so each
-            // machine keeps its file's own name.
             Some(edge)
                 if path_of(&edge).is_some_and(|held| marfa_rules::names::same(held, path)) =>
             {
@@ -215,8 +179,6 @@ impl Folder {
         Ok(true)
     }
 
-    /// The refused placements, while their key and settings stand; one whose
-    /// item's placement has moved since is let go, so the pull follows it.
     pub(super) fn withheld(&self) -> Result<Withheld> {
         let Some(mut refused) = self.refused()? else {
             return Ok(Withheld::new());
@@ -225,7 +187,6 @@ impl Folder {
         let mut kept = Withheld::new();
         let mut moved_on = Vec::new();
         for (item, held) in std::mem::take(&mut refused.placements) {
-            // A purged item has no file left to place.
             if store::item_held(&*self.core.conn()?, &item)? && self.placement_at(&item)? == held.at
             {
                 kept.insert(item, held);
@@ -241,9 +202,6 @@ impl Folder {
         Ok(refused.placements)
     }
 
-    /// Notes that these items are no longer withheld, so the next narrow pull
-    /// sends their placements: no change to the copy says that the key's
-    /// grant came back.
     fn release(&self, items: impl IntoIterator<Item = String>) -> Result<()> {
         self.released
             .lock()
@@ -252,14 +210,12 @@ impl Folder {
         Ok(())
     }
 
-    /// The items released since the last call.
     pub(super) fn take_released(&self) -> Result<BTreeSet<String>> {
         Ok(std::mem::take(&mut *self.released.lock().map_err(
             |_| CoreError::Store("the released placements were poisoned".into()),
         )?))
     }
 
-    /// A create not yet answered, at version 0, has landed nowhere.
     fn placement_at(&self, item_id: &str) -> Result<Option<(String, i64)>> {
         Ok(self
             .core
@@ -281,9 +237,6 @@ impl Folder {
         }
     }
 
-    /// The version of the settings the copy holds, read whether or not the
-    /// copy can be read: a drain that a changed reach ends remembers its
-    /// refusals before the copy is built again.
     fn settings_version(&self) -> Result<Option<i64>> {
         store::held_version(&*self.core.conn()?, &self.folder)
     }
@@ -303,8 +256,6 @@ impl Folder {
             self.release(refused.placements.into_keys())?;
             return Ok(None);
         }
-        // A key that cannot be read is unchanged; one unread at the refusal is
-        // the key it was refused to once it can be.
         match (&refused.key, self.key_state()) {
             (Some(recorded), Ok(current)) if *recorded != current => {
                 store::meta_delete(&*self.core.conn()?, META_REFUSED)?;
@@ -320,8 +271,6 @@ impl Folder {
         }
     }
 
-    /// The key this credential is, asked at most once a `KEY_REREAD`, a
-    /// failed asking included, so a watch spares the server's rate limit.
     fn key_state(&self) -> Result<KeyState> {
         let mut last = self
             .key
@@ -346,8 +295,6 @@ impl Folder {
         asked
     }
 
-    /// Makes the key read the refusal stands under `by` older, as a test
-    /// does to meet the minute that must pass before it is asked again.
     #[cfg(all(test, debug_assertions))]
     pub(super) fn age_key_read(&self, by: Duration) {
         if let Some(read) = self.key.lock().unwrap().as_mut() {
@@ -355,10 +302,6 @@ impl Folder {
         }
     }
 
-    /// When the key a standing refusal is held under is next asked, which is
-    /// when a restored grant can first be met, or `None` where no refusal
-    /// stands. No change to the copy or the folder tells that the grant came
-    /// back, so a watch at rest wakes then.
     pub(super) fn key_read_due(&self) -> Result<Option<Instant>> {
         if store::meta_get(&*self.core.conn()?, META_REFUSED)?.is_none() {
             return Ok(None);
@@ -372,11 +315,6 @@ impl Folder {
         })))
     }
 
-    /// Gives way where another machine placed or moved the item first,
-    /// whichever drain the server said so in, and remembers any other refusal
-    /// this drain reports. Reads nothing where the drain already found the
-    /// server unable to answer. Answers how many gave way and the writes
-    /// that left the queue.
     pub(super) fn settle_placements(
         &self,
         report: &mut DrainReport,
@@ -393,8 +331,6 @@ impl Folder {
         Ok((gave_way, withdrawn))
     }
 
-    /// Remembers each placement the server refused among the verdicts a
-    /// drain reports, and reads nothing.
     pub(super) fn remember_refusals(&self, report: &DrainReport) -> Result<()> {
         let mut refused: Vec<(String, Held)> = Vec::new();
         for verdict in &report.verdicts {
@@ -408,8 +344,6 @@ impl Folder {
             if gives_way(&row) || !self.places_by(&row)? {
                 continue;
             }
-            // Only the server's own answer to the placement: one refused with
-            // the create it waited on is that create's refusal.
             if row.verdict == Some(Verdict::Refused)
                 && row.answer.is_some()
                 && let Some(item) = row.item_id.clone()
@@ -423,8 +357,6 @@ impl Folder {
                             .map(str::to_string)
                     })
                     .unwrap_or_default();
-                // The placement the refused write was based on, which the
-                // copy may since have moved past.
                 let at = match row.kind {
                     WriteKind::UpdateEdge => row.edge_id.clone().zip(row.base_version),
                     _ => None,
@@ -438,11 +370,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Gives way from the latest of this folder's placement writes to each
-    /// edge that gives way. A read the server cannot answer now, or refuses,
-    /// leaves its write as it is for a later drain to read again; a watch
-    /// waits out `GIVE_WAY_REREAD` first. Answers how many gave way and the
-    /// writes that left the queue.
     fn give_way(&self, watched: bool) -> Result<(usize, HashSet<String>)> {
         let queue = give_way_candidates(&*self.core.conn()?)?;
         let mut latest: Vec<QueuedWrite> = Vec::new();
@@ -477,7 +404,6 @@ impl Folder {
                     if watched {
                         unread.insert(row.id, crate::clock::now());
                     }
-                    // Every read after it would wait on the same server.
                     if error.is_environmental() {
                         break;
                     }
@@ -487,8 +413,6 @@ impl Folder {
         Ok((gave_way, withdrawn))
     }
 
-    /// Whether a queued write is one of this folder's placements: an
-    /// `in-folder` edge to it, and not another edge to the same row.
     fn places_by(&self, row: &QueuedWrite) -> Result<bool> {
         if row.to_id.as_deref() != Some(self.folder.as_str()) {
             return Ok(false);
@@ -513,13 +437,6 @@ impl Folder {
         Ok(edge_type.as_deref() == Some(PLACEMENT_EDGE))
     }
 
-    /// Puts the placement the server holds for the item `answered` places
-    /// into the copy, in place of any this machine holds, as the queue puts
-    /// back any row it read again: never over a row the copy took while the
-    /// read was out. Withdraws the writes to the edge queued up to
-    /// `answered`, or every one where `answered` is a create, since none can
-    /// reach an edge the server never made. Answers the writes withdrawn, or
-    /// `None` where `answered` no longer gives way once the read is in.
     fn take_servers_placement(&self, answered: &QueuedWrite) -> Result<Option<Vec<String>>> {
         let (Some(source), Some(edge_id)) =
             (answered.item_id.as_deref(), answered.edge_id.as_deref())
@@ -545,8 +462,6 @@ impl Folder {
             id,
             held: held.map(Box::new),
             before,
-            // The item's placements are listed whole, and the copy gives way
-            // to them: one the list leaves out is not kept beside them.
             absent: false,
         };
         #[cfg(debug_assertions)]
@@ -599,7 +514,6 @@ impl Folder {
         })
     }
 
-    /// Remembers a refusal of the item's placement at `path`, as a drain does.
     #[cfg(all(test, debug_assertions))]
     pub(super) fn withhold(&self, item_id: &str, path: &str) -> Result<()> {
         self.remember_refused(vec![(
@@ -625,8 +539,6 @@ impl Folder {
     }
 }
 
-/// The writes that may give way, in queue order: every edge create refused,
-/// and every write blocked as a conflict left unresolved.
 fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> {
     store::read_writes(
         conn,
@@ -640,8 +552,6 @@ fn give_way_candidates(conn: &rusqlite::Connection) -> Result<Vec<QueuedWrite>> 
     )
 }
 
-/// A placement the server answered as made over another machine's: a move
-/// based on a placement it has moved on from, or a create where it holds one.
 fn gives_way(row: &QueuedWrite) -> bool {
     let duplicate = row.verdict == Some(Verdict::Refused)
         && row.kind == WriteKind::CreateEdge
@@ -649,9 +559,6 @@ fn gives_way(row: &QueuedWrite) -> bool {
     duplicate || row.blocked_reason() == Some(BlockedReason::ConflictUnresolved)
 }
 
-/// Whether a give-way read's failure is the server's answer about that one
-/// placement, failing now or refusing this read, after which the drain goes
-/// on. Anything else ends the drain, as it ends any read's.
 fn goes_on(error: &CoreError) -> bool {
     match error {
         CoreError::RenewalFailed(_) | CoreError::StorageFull(_) => false,
@@ -681,7 +588,6 @@ pub(super) fn unplaced_rank(settled: bool) -> Rank {
     )
 }
 
-/// Who gets a contested name: an unplaced item ranks by when it was made.
 pub(super) fn unplaced_claim(settled: bool, item: &Item) -> Rank {
     let (unread, instant, text) = made(&item.created_at);
     (true, !settled, unread, instant, text, item.id.clone())
@@ -717,8 +623,6 @@ fn grant(key: &Value) -> Option<String> {
     resolved(key, "edge_permissions", PLACEMENT_EDGE)
 }
 
-/// A key's grant on `name` in one of its maps, resolved as the server
-/// resolves one: the exact name, then the longest `x.*`, then `*`.
 fn resolved(key: &Value, map: &str, name: &str) -> Option<String> {
     let grants = key.get(map).and_then(Value::as_object)?;
     let resolved = grants.get(name).or_else(|| {
@@ -740,8 +644,6 @@ pub(super) fn path_of(edge: &Edge) -> Option<&str> {
     edge.properties.get(PATH_PROPERTY).and_then(Value::as_str)
 }
 
-/// A path with empty and `.` names taken out, or `None` where a name climbs
-/// out; whether the folder takes it is its lists' to say.
 pub(super) fn cleaned(path: &str) -> Option<String> {
     let names: Vec<&str> = path
         .split('/')
@@ -753,8 +655,6 @@ pub(super) fn cleaned(path: &str) -> Option<String> {
     Some(names.join("/"))
 }
 
-/// The first free path beside `path`, numbered from its name without any
-/// number it already carries: `Name (2).md`, then `(3)`.
 pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> String {
     let (dir, name) = match path.rsplit_once('/') {
         Some((dir, name)) => (format!("{dir}/"), name),
@@ -771,8 +671,6 @@ pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// Whether a path keeps the item its kind, or its next edit would send it as
-/// another: a document at a document's name, a file item at its MIME type's.
 pub(super) fn suited(item: &Item, path: &str, catalog: &Catalog) -> bool {
     match super::bytes_of(item, catalog) {
         None => super::is_document(Path::new(path)),
@@ -804,7 +702,6 @@ mod tests {
         assert_eq!(beside("Shared (2).md", free), "Shared (4).md");
         assert_eq!(beside("a/Plan (x).md", |_| false), "a/Plan (x) (2).md");
         assert_eq!(beside("README", |_| false), "README (2)");
-        // A name cut to the limit is cut again to take its number.
         let cut = format!("{}.md", "\u{65e5}".repeat(84));
         let numbered = beside(&format!("a/{cut}"), |_| false);
         assert_eq!(numbered, format!("a/{} (2).md", "\u{65e5}".repeat(82)));
@@ -818,9 +715,6 @@ mod tests {
         );
     }
 
-    /// A folder whose copy holds `note`, placed at `Plan.md` by the edge
-    /// `placed`, and a move of it this machine queued that the server
-    /// answered as stale.
     fn moved_and_refused_as_stale(url: String) -> (tempfile::TempDir, Folder) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let db = dir.path().join(super::super::STATE_DIR).join("core.sqlite");
@@ -869,7 +763,6 @@ mod tests {
         (dir, folder)
     }
 
-    /// The move `moved_and_refused_as_stale` queued.
     fn blocked(folder: &Folder) -> QueuedWrite {
         store::queued_writes(&folder.core.conn().unwrap())
             .unwrap()
@@ -991,8 +884,6 @@ mod tests {
         std::thread::scope(|scope| {
             let giving_way = scope.spawn(|| folder.take_servers_placement(&blocked(&folder)));
             server.wait_for(listing, 1, Duration::from_secs(10));
-            // What a follow applies for a third move, made after the server
-            // answered the read.
             {
                 let mut conn = folder.core.conn().unwrap();
                 let tx = conn.transaction().unwrap();
@@ -1087,7 +978,6 @@ mod tests {
         }
     }
 
-    /// What the drain reported for each write to `placed` the queue holds.
     fn reported(folder: &Folder) -> Vec<crate::drain::DrainVerdict> {
         store::queued_writes(&folder.core.conn().unwrap())
             .unwrap()
@@ -1157,7 +1047,6 @@ mod tests {
         ];
         for (status, code) in refusals {
             let server = crate::scripted::Scripted::start();
-            // A refusal of a read carries the reach it was asked in.
             let refused = || match status {
                 503 => crate::scripted::refusal(status, code),
                 _ => crate::scripted::certified(crate::scripted::refusal(status, code)),
@@ -1168,7 +1057,6 @@ mod tests {
             );
             let (_dir, folder) = moved_and_refused_as_stale(server.url());
             let before = blocked(&folder);
-            // Two drains of a watch, then one that is not.
             for (drain, watched, reads) in [(0, true, 1), (1, true, 1), (2, false, 2)] {
                 let mut report = drained(reported(&folder));
                 let gave_way = folder
@@ -1191,7 +1079,6 @@ mod tests {
                     "{status}: drain {drain} read the placement again within the minute of a watch, or a drain outside one did not"
                 );
             }
-            // The witness: the read answered, it gives way.
             assert_eq!(
                 folder
                     .settle_placements(&mut drained(Vec::new()), false)
@@ -1203,8 +1090,6 @@ mod tests {
         }
     }
 
-    /// A second item, `memo`, placed by `memo-placed` at `Memo.md` and moved
-    /// to `Elsewhere/Memo.md` by a move the server answered as stale.
     fn memo_moved_and_refused_as_stale(folder: &Folder) {
         {
             let conn = folder.core.conn().unwrap();
@@ -1270,7 +1155,6 @@ mod tests {
             server.seen("/items/memo/edges").is_empty(),
             "a drain went on reading a server that had just failed"
         );
-        // The witness: the next drain reads for both and gives way twice.
         let gave_way = folder
             .settle_placements(&mut drained(Vec::new()), false)
             .unwrap()
@@ -1342,7 +1226,6 @@ mod tests {
             assert_eq!(blocked(&folder), before);
             assert_eq!(report.verdicts.len(), 1);
         }
-        // The witness: a drain that reached the server gives way.
         assert_eq!(
             folder
                 .settle_placements(&mut drained(Vec::new()), false)
@@ -1361,7 +1244,6 @@ mod tests {
         );
         let (_dir, folder) = moved_and_refused_as_stale(server.url());
         let stale = blocked(&folder);
-        // A catch-up brought the other machine's move, under the stale one.
         {
             let conn = folder.core.conn().unwrap();
             store::put_server_edge(&conn, &placed_at(2, "First/Plan.md")).unwrap();

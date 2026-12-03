@@ -5,7 +5,6 @@ use crate::error::CoreError;
 use crate::model::{Verdict, WriteKind};
 use crate::{Result, store};
 
-/// Present from the add until the person confirms, holding the last plan.
 pub(super) const META_FIRST_SYNC: &str = "folder_first_sync";
 
 /// What a folder's first sync will do, read from the folder as it stands.
@@ -56,8 +55,6 @@ impl Folder {
             .flatten())
     }
 
-    /// Where the first sync waits, the folder is a copy that does not yet
-    /// answer for its directory, so every step that writes or sends refuses.
     pub(super) fn refuse_while_waiting(&self) -> Result<()> {
         if self.awaiting_confirmation()? {
             return Err(CoreError::FirstSyncWaiting);
@@ -82,26 +79,19 @@ impl Folder {
         Ok(waited)
     }
 
-    /// Reads the folder for what its first sync will do: hydrates a copy that
-    /// does not answer for its slice, catches it up, scans, and counts the
-    /// files a pull would write. It writes nothing into the directory and
-    /// sends nothing, and `None` says the plan holds nothing to ask about,
-    /// which confirms it.
+    /// Reads the folder for what its first sync will do, writing and sending
+    /// nothing. `None` says the plan holds nothing to ask about, which confirms it.
     pub fn plan_first_sync(&self) -> Result<Option<FirstSync>> {
         self.refuse_if_gone()?;
         self.refuse_while_paused()?;
         self.resume()?;
         self.check_beneath_file()?;
-        // Of the server's side as far as it can be had: the copy held stands
-        // where the server is out of reach.
         match self.catch_up() {
             Ok(_) => {}
             Err(error) if error.is_environmental() => {}
             Err(error) => return Err(error),
         }
         self.scan()?;
-        // From the queue, not the scan's counts, which a second look at the
-        // same files would find nothing new in.
         let send = self
             .core
             .queue()?
@@ -119,8 +109,6 @@ impl Folder {
         };
         if plan.nothing() {
             self.confirm_first_sync()?;
-            // Read now, the directory's files are not a drop the threshold
-            // has to ask about later.
             super::state::gate_additions(&*self.core.conn()?)?;
             return Ok(None);
         }
@@ -133,7 +121,6 @@ impl Folder {
     }
 }
 
-/// Whether the store of a folder whose first sync waits is this one.
 pub(crate) fn waiting(conn: &rusqlite::Connection) -> Result<bool> {
     Ok(store::meta_get(conn, META_FIRST_SYNC)?.is_some())
 }

@@ -11,10 +11,8 @@ use crate::{Core, Result, store};
 
 pub(super) const META_STORE: &str = "folder_store";
 const META_LISTED_IN: &str = "folder_listed_in";
-/// The other folders it last found, kept for a registry that loses them.
 pub(super) const META_OTHERS: &str = "folder_others";
 
-/// This folder's store id, made the first time it is asked for.
 pub(super) fn store_id(core: &Core) -> Result<String> {
     let conn = core.conn()?;
     if let Some(id) = store::meta_get(&conn, META_STORE)? {
@@ -25,7 +23,6 @@ pub(super) fn store_id(core: &Core) -> Result<String> {
     Ok(id)
 }
 
-/// This folder's store id where it has one, without making one.
 pub(super) fn listed_store(core: &Core) -> Option<String> {
     let conn = core.conn().ok()?;
     store::meta_get(&conn, META_STORE).ok()?
@@ -63,17 +60,12 @@ pub(super) fn remembered_dirs(folder: &Folder) -> Vec<PathBuf> {
 
 pub(super) struct Peer {
     root: PathBuf,
-    /// Found in an earlier pass, though the registry no longer lists it.
     remembered: bool,
-    /// Its store is at a version its own writer upgrades, so it is not
-    /// read until then.
     upgradable: bool,
     root_dir: Option<Directory>,
-    /// Its store, read only; `None` where it cannot be opened.
     folder: Option<Folder>,
     members: OnceCell<Option<HashSet<String>>>,
     walked: OnceCell<Walked>,
-    /// Its bindings by path; `None` where its store cannot be read.
     bound: OnceCell<Option<HashMap<String, Binding>>>,
     catalog: OnceCell<Option<Catalog>>,
 }
@@ -84,11 +76,9 @@ struct Binding {
     identity: Option<String>,
 }
 
-/// Another folder's directory, walked once a pass.
 struct Walked {
     files: Vec<OnDisk>,
     partial: Option<String>,
-    /// Why part of the folder holds files the walk never listed.
     hidden: Option<String>,
 }
 
@@ -98,7 +88,6 @@ struct OnDisk {
     captured: Option<super::Captured>,
     mark: Option<String>,
     id: Option<String>,
-    /// Listed, but not opened, or its id line not read.
     unread: bool,
     hash: OnceCell<Option<String>>,
 }
@@ -193,15 +182,12 @@ impl Peer {
         }
     }
 
-    /// Whether its store, read, follows a folder other than `own`; one of the
-    /// same folder holds the same query, perhaps not yet read.
     fn follows_another(&self, own: &str) -> bool {
         self.folder
             .as_ref()
             .is_some_and(|folder| folder.folder != own)
     }
 
-    /// Whether its query holds the item; `None` where its copy cannot say.
     fn holds(&self, item_id: &str) -> Option<bool> {
         self.members
             .get_or_init(|| {
@@ -215,7 +201,6 @@ impl Peer {
             .map(|members| members.contains(item_id))
     }
 
-    /// Whether its copy holds the item as bytes rather than as a document.
     fn file_item(&self, item_id: &str) -> bool {
         let Some(folder) = &self.folder else {
             return false;
@@ -234,7 +219,6 @@ impl Peer {
         self.bindings().unwrap_or(&NONE)
     }
 
-    /// Its bindings, or `None` where it has a store that cannot be read.
     fn bindings(&self) -> Option<&HashMap<String, Binding>> {
         self.bound
             .get_or_init(|| {
@@ -258,16 +242,10 @@ impl Peer {
             .as_ref()
     }
 
-    /// Whether its whole directory and its record were read, so what it
-    /// holds can be told.
     fn readable(&self) -> bool {
         self.bindings().is_some() && self.walked().partial.is_none()
     }
 
-    /// Whether its next scan takes `file`, which carries no id and which it
-    /// has not bound, as `item_id` by the missing file's binding: it holds no
-    /// file of the item already, and its lists take the file. Only that
-    /// binding names the item to it (`left_behind`).
     fn awaits(&self, file: &OnDisk, item_id: &str, file_item: bool) -> bool {
         let Some(folder) = &self.folder else {
             return false;
@@ -403,12 +381,6 @@ fn id_of_file(mut file: std::fs::File) -> Option<String> {
 
 type CodeUnit = fn([u8; 2]) -> u16;
 
-/// Read only the frontmatter, preserving an I/O failure as uncertainty. A
-/// line that is not UTF-8 is read as the folder's own scan reads it, with its
-/// ASCII id line intact, so bytes that are not text hold no id and are not
-/// an I/O failure. A file that opens with a UTF-16 byte-order mark, or with
-/// a frontmatter fence in UTF-16 and no mark, is read as UTF-16, so a moved
-/// file saved again that way still shows where it came from.
 pub(super) fn id_of_reader(reader: impl std::io::Read) -> std::io::Result<Option<String>> {
     let mut reader = BufReader::new(reader);
     let (wide, mark): (Option<CodeUnit>, usize) = match reader.fill_buf()? {
@@ -441,12 +413,8 @@ pub(super) fn id_of_reader(reader: impl std::io::Read) -> std::io::Result<Option
     Ok(None)
 }
 
-/// The most bytes (UTF-8) or code units (UTF-16) of a line kept. A longer line
-/// is neither a fence nor an id line, so the rest of it is read past, and a
-/// file that is not text is never held whole.
 const LINE_LIMIT: usize = 4096;
 
-/// A line, or an empty one in place of a line past `LINE_LIMIT`.
 fn narrow_line(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
     let mut line = Vec::new();
     if (&mut *reader)
@@ -464,9 +432,6 @@ fn narrow_line(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
     Ok(Some(line.trim_end_matches(['\n', '\r']).to_string()))
 }
 
-/// A line of UTF-16 code units, each read by `unit`, or an empty one in place
-/// of a line past `LINE_LIMIT`; a byte left over at the end is no code unit
-/// and is dropped.
 fn wide_line(
     reader: &mut impl BufRead,
     unit: fn([u8; 2]) -> u16,
@@ -503,12 +468,10 @@ fn wide_line(
     Ok(Some(line.trim_end_matches('\r').to_string()))
 }
 
-/// What a missing file left to be found by.
 pub(super) struct Lost<'a> {
     pub path: &'a str,
     pub item_id: &'a str,
     pub identity: Option<&'a str>,
-    /// `None` where neither its binding nor its journal row recorded bytes.
     pub content_hash: Option<&'a str>,
 }
 
@@ -534,25 +497,19 @@ impl<'a> From<&'a state::Bound> for Lost<'a> {
     }
 }
 
-/// Which other folders a look for a missing file reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Among {
-    /// Every one: one that cannot be read leaves the move untold.
     Every,
-    /// Only those read whole, for the person who asked for the delete.
     Readable,
 }
 
 pub(super) enum Look {
     Moved,
-    /// Moved to a folder whose next scan takes the file by the missing
-    /// file's binding, which that folder has not read yet.
     Arriving,
     Nowhere,
     Unsure(state::Unsure),
 }
 
-/// The other folders the registry lists, opened when first asked after.
 pub(super) struct Peers<'a> {
     of: &'a Folder,
     doubt: Option<String>,
@@ -562,15 +519,11 @@ pub(super) struct Peers<'a> {
 #[derive(Default)]
 struct Loaded {
     peers: Vec<Peer>,
-    /// Why the registry cannot be read.
     unreadable: Option<String>,
-    /// Why the folders found could not be added to those this folder
-    /// remembers.
     unrecorded: Option<String>,
 }
 
 impl<'a> Peers<'a> {
-    /// `doubt` is why this pass cannot tell a move, where it cannot.
     pub(super) fn of(folder: &'a Folder, doubt: Option<String>) -> Peers<'a> {
         Peers {
             of: folder,
@@ -579,10 +532,6 @@ impl<'a> Peers<'a> {
         }
     }
 
-    /// The listed folders and those this folder found before, so a registry
-    /// that lost them, or a folder taken off the computer while it still held
-    /// a moved file, does not hide them; an unreadable registry leaves none,
-    /// and says why.
     fn loaded(&self) -> &Loaded {
         self.loaded.get_or_init(|| {
             let Some(registry) = Registry::located() else {
@@ -615,8 +564,6 @@ impl<'a> Peers<'a> {
                 .filter(|entry| &entry.dir != own)
                 .collect();
             let listed = others.len();
-            // A store listed at another directory may be a copy, so only the
-            // person forgets the directory it was found at.
             for entry in known {
                 let listed = others.iter().any(|other| other.dir == entry.dir);
                 if !listed && &entry.dir != own {
@@ -647,9 +594,6 @@ impl<'a> Peers<'a> {
         &self.loaded().peers
     }
 
-    /// Adds the other folders there are now to those this folder remembers,
-    /// so one taken off the computer before the grace is over still counts;
-    /// says why where they could not be added.
     pub(super) fn remember(&self) -> std::result::Result<(), String> {
         match &self.loaded().unrecorded {
             Some(why) => Err(format!(
@@ -659,10 +603,6 @@ impl<'a> Peers<'a> {
         }
     }
 
-    /// Why a missing file no other folder is found to hold is not trashed,
-    /// or `None` where it is: this computer has no other folder, listed or
-    /// remembered (`folder-files/missing-file-trashed`,
-    /// `folder-files/missing-file-held`).
     pub(super) fn withheld(&self) -> Option<state::Unsure> {
         if let Some(why) = &self.doubt {
             return Some(state::Unsure::why(why.clone()));
@@ -676,10 +616,6 @@ impl<'a> Peers<'a> {
         others_withhold(&roots)
     }
 
-    /// Runs `delete` only while this computer still has no other folder,
-    /// listed or remembered, read again under the registry's lock so that no
-    /// folder is listed between the check and the delete; otherwise answers
-    /// why the delete is withheld.
     pub(super) fn while_alone<T>(
         &self,
         delete: impl FnOnce() -> Result<T>,
@@ -726,7 +662,6 @@ impl<'a> Peers<'a> {
         self.loaded().unreadable.as_deref()
     }
 
-    /// Directories following one folder can retain the same unmatched item.
     pub(super) fn carry(&self, item_id: &str) -> bool {
         self.other_folders().any(|peer| {
             peer.files()
@@ -735,8 +670,6 @@ impl<'a> Peers<'a> {
         })
     }
 
-    /// Whether another folder holds, unbound, a file carrying the id: a move
-    /// its next scan takes.
     pub(super) fn arriving(&self, item_id: &str) -> bool {
         self.all().iter().any(|peer| {
             peer.folder.is_some()
@@ -750,9 +683,6 @@ impl<'a> Peers<'a> {
         })
     }
 
-    /// Whether another folder's copy holds the item as a document. A copy
-    /// narrowed by its query still holds every item its folder's files name,
-    /// since each binding pins its item until the file is let go.
     pub(super) fn held_elsewhere(&self, item_id: &str) -> bool {
         self.all().iter().any(|peer| {
             peer.folder.as_ref().is_some_and(|folder| {
@@ -766,14 +696,6 @@ impl<'a> Peers<'a> {
         })
     }
 
-    /// Another folder's binding of an id-less file gone from it, by identity
-    /// or unique bytes, its path given whole. `markdown` is whether the
-    /// arriving file is at a Markdown name.
-    ///
-    /// A note's Markdown file carries its id line, so an arriving Markdown
-    /// file without one is a file item's or a new item, and a note's missing
-    /// Markdown file is not known by its bytes. A file item's file is its
-    /// bytes whatever its name.
     pub(super) fn left_behind(
         &self,
         mark: Option<&str>,
@@ -820,12 +742,6 @@ impl<'a> Peers<'a> {
         (same_bytes.len() == 1).then(|| same_bytes.remove(0))
     }
 
-    /// Where the lost file went: a move only where one file in one other
-    /// folder is it, and no other file of this folder could be that file
-    /// instead (`folder-files/moved-file-unique`). `file_item` is
-    /// whether this folder's copy holds the lost file's item as bytes: a
-    /// note's Markdown file is followed by its id line, and a file item's
-    /// file by its bytes whatever its name.
     pub(super) fn moved_to(
         &self,
         lost: &Lost<'_>,
@@ -868,8 +784,6 @@ impl<'a> Peers<'a> {
                 &[peer],
             );
         }
-        // Unread, part of a folder may hold the moved file or a second one,
-        // so the look waits on every folder not read whole.
         let hidden: Vec<&Peer> = peers
             .iter()
             .copied()
@@ -878,8 +792,6 @@ impl<'a> Peers<'a> {
         if let Some(why) = hidden.first().and_then(|peer| peer.walked().hidden.clone()) {
             return unsure(why, &hidden);
         }
-        // Where both folders hold the item, the other's file of it is its
-        // own, not this one moved.
         let theirs = |peer: &Peer, file: &OnDisk| {
             held_here
                 && peer.holds(item) == Some(true)
@@ -900,8 +812,6 @@ impl<'a> Peers<'a> {
                 .collect();
             match same.as_slice() {
                 [] => {}
-                // A file it bound before is its own, unless it took it in by
-                // this identity, as a move it read first.
                 [(peer, file)] => {
                     if let Some(bound) = peer.bound().get(&file.key)
                         && (bound.item != item || bound.identity.as_deref() != Some(identity))
@@ -914,7 +824,6 @@ impl<'a> Peers<'a> {
                             &[peer],
                         );
                     }
-                    // Another file with its id could be the one it became.
                     let also: Vec<&Peer> = peers
                         .iter()
                         .flat_map(|other| {
@@ -1013,7 +922,6 @@ impl<'a> Peers<'a> {
         let Some(lost_hash) = lost.content_hash else {
             return Look::Nowhere;
         };
-        // Bytes another folder knows as another item could be either's.
         if let Some(peer) = peers.iter().find(|peer| {
             peer.bound()
                 .values()
@@ -1033,8 +941,6 @@ impl<'a> Peers<'a> {
         for peer in peers.iter().copied() {
             let bound = peer.bound();
             for file in peer.files() {
-                // A Markdown file with an id line is that id's note, and the
-                // arriving side takes one without it only for a file item.
                 if carries_frontmatter(&file.path) && (!file_item || file.id.is_some())
                     || theirs(peer, file)
                 {
@@ -1064,8 +970,6 @@ impl<'a> Peers<'a> {
         }
         match (matches, last) {
             (1, Some((peer, file))) => {
-                // A file with bytes two of this folder's files had could be
-                // either; with no such file, those bytes tell nothing.
                 match self
                     .of
                     .core
@@ -1103,7 +1007,6 @@ impl<'a> Peers<'a> {
     }
 }
 
-/// Why the other folders at `roots` withhold a delete, `None` where there are none.
 fn others_withhold(roots: &[&Path]) -> Option<state::Unsure> {
     let reason = match roots {
         [] => return None,
@@ -1267,10 +1170,8 @@ mod tests {
             big_endian.extend(unit.to_be_bytes());
         }
         std::fs::write(root.join("utf16be.md"), &big_endian).unwrap();
-        // With no mark, the fence alone says the bytes are UTF-16.
         std::fs::write(root.join("bare.md"), &utf16[2..]).unwrap();
         std::fs::write(root.join("barebe.md"), &big_endian[2..]).unwrap();
-        // Cut off inside a code unit.
         std::fs::write(root.join("cut.md"), &utf16[..7]).unwrap();
         std::fs::write(
             root.join("latin1.md"),
@@ -1357,14 +1258,12 @@ mod tests {
             assert_eq!(id_of_reader(wide.as_slice()).unwrap(), narrow, "{text:.40}");
             narrow
         };
-        // The witness: the id line after a long line is still read.
         assert_eq!(
             id(format!("---\nnote: {long}\nmarfa_id: n1\n---\n")).as_deref(),
             Some("n1")
         );
         assert_eq!(id(format!("---{long}\nmarfa_id: n1\n---\n")), None);
         assert_eq!(id(format!("---\nmarfa_id: {long}\n---\n")), None);
-        // A value the folder's own scan takes for no id is none here either.
         let past = "a".repeat(300);
         assert_eq!(
             super::super::document::id_line(&format!("---\nmarfa_id: {past}\n---\n")),

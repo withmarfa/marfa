@@ -8,19 +8,14 @@ use super::{
     suited,
 };
 
-/// What a render of an item's file reads besides the item.
 pub(super) type Basis<'a> = (&'a Catalog, &'a EdgeTypes, &'a Names);
 
-/// Where `Folder::found_as_written` meets a found file.
 #[derive(Clone, Copy)]
 enum Found<'a> {
-    /// At its placement, with the hash of what the pull would write there.
     InPlace(&'a str),
-    /// Its item has left the folder.
     Departed,
 }
 
-/// The state a file's state line shows: active where it has none.
 fn shown_state(front: &serde_json::Map<String, Value>) -> Option<ItemState> {
     match front.get(fields::STATE_FIELD) {
         None | Some(Value::Null) => Some(ItemState::Active),
@@ -30,13 +25,8 @@ fn shown_state(front: &serde_json::Map<String, Value>) -> Option<ItemState> {
     }
 }
 
-/// Bounded, so a copy that keeps changing ends the pull with
-/// `local_copy_changed` rather than holding it for good.
 const PULL_ATTEMPTS: usize = 3;
 
-/// Called with the connection held until the bind, since a catch-up applies
-/// its events under the same lock: a row purged or gone from the slice since
-/// the pull read it is not given a file, and the pull reads again.
 fn refuse_unless_held(conn: &rusqlite::Connection, item_id: &str) -> Result<()> {
     if crate::store::item_held(conn, item_id)? {
         Ok(())
@@ -49,15 +39,10 @@ pub fn copy_changed(error: &CoreError) -> bool {
     matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == "local_copy_changed")
 }
 
-/// Whether a failed read of an edge's other end ends the pass instead of
-/// holding that one end: what ends a drain, a stopped run and a refused
-/// credential are no one item's.
 fn ends_the_folder_pass(error: &CoreError) -> bool {
     crate::drain::ends_the_drain(error) || matches!(error, CoreError::Canceled)
 }
 
-/// What a rename that follows a title may take: the paths other items are
-/// placed at, by folded name, and the lists the folder writes within.
 struct Renaming<'a> {
     reserved: HashMap<String, Vec<crate::model::Edge>>,
     lists: &'a Lists,
@@ -75,7 +60,6 @@ struct Rendering<'a> {
     lists: &'a Lists,
     peers: &'a Peers<'a>,
     members: &'a HashSet<String>,
-    /// A watch's choice of the files to render; `None` renders every one.
     pick: Option<&'a Pick>,
 }
 
@@ -96,7 +80,6 @@ impl Rendering<'_> {
 pub(super) enum Departing {
     No,
     Kept,
-    /// Why the file could not be read.
     Unread(String),
     Yes,
 }
@@ -111,13 +94,10 @@ struct Placing<'a> {
     item: &'a Item,
     bound: Option<state::Bound>,
     want: String,
-    // The order files are written in.
     rank: placement::Rank,
-    // The order contested names are given out in.
     claim: placement::Rank,
 }
 
-/// What a pull would write, counted without writing it.
 #[derive(Debug, Default)]
 pub(super) struct PullPlan {
     pub(super) write: usize,
@@ -171,7 +151,6 @@ pub struct PullReport {
     pub root_gone: Option<String>,
 }
 
-/// Why a pull did not write an item's file, each a count of its report.
 #[derive(Debug, Clone, Copy)]
 enum NotWritten {
     Unwritten,
@@ -219,17 +198,12 @@ fn beyond_a_link(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotADirectory || super::is_loop(error)
 }
 
-/// What recovery finds at the path of a removal a stop left.
 pub(super) enum TakenNow {
-    /// The recorded file is at its path again.
     Present,
-    /// Nothing, with no link on the path.
     Absent,
-    /// Why it cannot tell.
     Unsure(String),
 }
 
-/// The status flag for an unresolved removal.
 pub(super) const REMOVING: &str = "removing";
 
 fn held_removal(why: &str) -> String {
@@ -243,20 +217,13 @@ fn held_removal(why: &str) -> String {
     )
 }
 
-/// What became of a file a pull or a confirmation took away.
 pub(super) enum TakenAway {
-    /// The file is gone and its binding ended, with this many placements.
     Ended(usize),
-    /// The file changed as it went, so it stays.
     Kept,
-    /// The volume cannot remove it safely, so it stays, for this reason.
     Refused(String),
-    /// A program holds it open for writing, so it stays until a later pass,
-    /// for this reason.
     Busy(String),
 }
 
-/// The name a new file of `item` takes, from its title or else its id.
 pub(super) fn new_name(item: &Item, catalog: &Catalog) -> String {
     let title = item
         .properties
@@ -272,9 +239,6 @@ pub(super) fn new_name(item: &Item, catalog: &Catalog) -> String {
     }
 }
 
-/// The extension, dot included, a file item's name takes beyond its `title`:
-/// the one its `mime_type` needs where the title ends in none, and never one
-/// that would read as a document.
 fn needed_extension(title: &str, mime_type: Option<&str>) -> Option<String> {
     if !names::split_extension(&names::title_stem(title))
         .1
@@ -286,7 +250,6 @@ fn needed_extension(title: &str, mime_type: Option<&str>) -> Option<String> {
     (!is_document(Path::new(&format!("a.{extension}")))).then(|| format!(".{extension}"))
 }
 
-/// A file's name for a title, with `extension` where the title carries none.
 fn name_from_title(title: &str, extension: Option<&str>) -> String {
     let stem = names::title_stem(title);
     match extension {
@@ -299,9 +262,6 @@ fn name_from_title(title: &str, extension: Option<&str>) -> String {
 }
 
 impl Folder {
-    /// The path beside `path` named from `title`, numbered past a file there
-    /// or another item's placement; `None` where the folder does not write
-    /// there.
     fn title_path(
         &self,
         item_id: &str,
@@ -330,9 +290,6 @@ impl Folder {
         self.writes_at(renaming.lists, &renamed).then_some(renamed)
     }
 
-    /// Each file is bound before its bytes land, so the scan never reads it
-    /// back.
-    ///
     /// Pulls again from the start where the copy changed under it, such as a
     /// catch-up applying a purge, since what it read is then stale.
     pub fn pull(&self) -> Result<PullReport> {
@@ -340,8 +297,6 @@ impl Folder {
         self.pull_with(None)
     }
 
-    /// A watch's pull, which renders only the files a change since its last
-    /// pull reaches.
     pub(super) fn pull_selecting(&self, selection: &mut Selection) -> Result<PullReport> {
         self.pull_with(Some(selection))
     }
@@ -362,8 +317,6 @@ impl Folder {
         loop {
             let mut report = PullReport::default();
             match self.pull_into(None, &mut report, selection.as_deref_mut()) {
-                // A pull of only what a change reaches met a path that only
-                // a pull of every item settles; that pull is no new attempt.
                 Ok(false) => {
                     earlier.add_writes(&report);
                     if let Some(selection) = selection.as_deref_mut() {
@@ -371,8 +324,6 @@ impl Folder {
                     }
                 }
                 Ok(true) => {
-                    // A body rewritten for a retitled link reaches its file
-                    // in one more pass.
                     if std::mem::take(&mut relinking) && self.relink(&mut report)? {
                         earlier.add_writes(&report);
                         continue;
@@ -381,8 +332,6 @@ impl Folder {
                     report.root_gone = report.root_gone.or_else(|| self.root_gone());
                     return Ok(report);
                 }
-                // What an attempt wrote stays written, and the next attempt
-                // finds it unchanged, so its count is carried.
                 Err(error) if copy_changed(&error) && attempts < PULL_ATTEMPTS => {
                     earlier.add_writes(&report);
                     attempts += 1;
@@ -392,12 +341,6 @@ impl Folder {
         }
     }
 
-    /// With `planning`, stops where each file's path is chosen and counts the
-    /// files it would write, leaving the directory as it is.
-    ///
-    /// With `selection`, reads only the items a change since the last pull
-    /// reaches where it can, and answers false, having placed no file, where
-    /// one of them wants a path an item it did not read holds.
     pub(super) fn pull_into(
         &self,
         planning: Option<&mut PullPlan>,
@@ -406,14 +349,9 @@ impl Folder {
     ) -> Result<bool> {
         self.writers.fresh();
         let pulled = self.pull_into_ordered(planning, report, selection);
-        // Every return passes here, so files already landed are made durable
-        // before a pull reports them, whether it ends well or part way.
         let flushed = self.flush_landed();
         match (pulled, flushed) {
             (Ok(done), Ok(())) => {
-                // Lets go, at once, of the files this pull set aside that no
-                // program holds open, where that can be told only by a look
-                // taken after they moved.
                 self.settle_retained()?;
                 report.flagged.extend(self.take_kept()?);
                 Ok(done)
@@ -469,9 +407,6 @@ impl Folder {
                 (members.clone(), members, held.rows, held.completeness)
             }
         };
-        // A row a partial copy has not been given yet, or one a stale copy
-        // still holds, says nothing of what the server deleted, so the pass
-        // waits for a whole copy.
         if completeness != crate::model::Completeness::Complete {
             return Err(CoreError::HydrationIncomplete);
         }
@@ -490,9 +425,6 @@ impl Folder {
                 skipped.push(item.id);
             }
         }
-        // A bound file whose item left the query, but not by state or the
-        // bin, is kept current as a member's is and flagged; it never gets a
-        // new file.
         let outside: Vec<String> = bound_items
             .iter()
             .filter(|id| !members.contains(*id))
@@ -505,8 +437,6 @@ impl Folder {
             .collect();
         let held = crate::store::items_by_ids(&*self.core.conn()?, &outside)?;
         let peers = Peers::of(self, None);
-        // A folder that has never synced writes no file, so it keeps none
-        // unmatched either.
         let (files, documents): (Vec<Item>, Vec<Item>) = held
             .into_iter()
             .filter(|item| settings.holds_state(item.state) && planning.is_none())
@@ -514,8 +444,6 @@ impl Folder {
         work.extend(documents.into_iter().map(|item| (item, true)));
         let (unread, pinned) =
             self.hold_edge_ends(&work, &edge_types, &catalog, narrow.is_none())?;
-        // A narrow pull renders by the names it kept, which an end pinned
-        // just now is not among.
         if let (Some(selection), Some(pick), Some(_)) =
             (selection.as_deref_mut(), pick.as_ref(), &narrow)
         {
@@ -526,9 +454,6 @@ impl Folder {
             reserved: self.placed_here()?,
             lists: &lists,
         };
-        // After the pins, so an embed names an attachment the copy now holds;
-        // an item a file here embeds or has attached is that file's, never
-        // unmatched.
         let hosts = self.document_hosts(&work, &withheld, &settings, &catalog, &renaming)?;
         let mut embedded = self.embedded(&hosts, &members, &catalog, renaming.lists)?;
         self.report_unread(&hosts, &unread, &mut embedded)?;
@@ -544,8 +469,6 @@ impl Folder {
         for (item, unmatched) in &mut work {
             *unmatched &= !embedded.at.contains_key(&item.id);
         }
-        // A file here only as an attachment leaves with its documents, as
-        // `remove_departed` takes it away; it is not kept as unmatched.
         let mut gone_with = HashSet::new();
         for (item, unmatched) in &work {
             if *unmatched && self.left_with_its_documents(&item.id, &settings)? {
@@ -553,9 +476,6 @@ impl Folder {
             }
         }
         work.retain(|(item, _)| !gone_with.contains(&item.id));
-        // Held by the file embedding it or attached to it whatever state the
-        // query narrows to;
-        // a trashed one's file goes as any trashed item's does.
         work.extend(
             found
                 .into_iter()
@@ -568,8 +488,6 @@ impl Folder {
                 .map(|(item, _)| item.id.clone()),
         );
         report.skipped = match &narrow {
-            // Every item but the folder's own that no file here shows and the
-            // query does not hold, counted without reading them.
             Some(_) => {
                 let unbound: i64 = self.core.conn()?.query_row(
                     "SELECT COUNT(*) FROM items WHERE type != ?1
@@ -587,9 +505,6 @@ impl Folder {
             None => skipped.iter().filter(|id| !members.contains(*id)).count(),
         };
         let shown: HashSet<String> = members.difference(&query_members).cloned().collect();
-        // After the pins, so a line names a target the copy now holds. A
-        // narrow pull renders by the names the last pull kept, which it
-        // brought up to date for what it reads.
         let loaded = match &narrow {
             Some(_) => None,
             None => Some(Names::load(&*self.core.conn()?, &catalog, &BoundFiles)?),
@@ -619,8 +534,6 @@ impl Folder {
         );
         report.unmatched = unmatched_ids.len();
         state::set_unmatched(&*self.core.conn()?, &unmatched_ids)?;
-        // Read, not looked for in the other folders: one arriving there is
-        // counted, so a watch pulls again at its next pass.
         let journal = state::journaled(&*self.core.conn()?)?;
         let deleted: HashSet<(String, String)> = journal
             .iter()
@@ -636,13 +549,9 @@ impl Folder {
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
         for (item, unmatched) in &work {
-            // This device's own create, not yet landed: the id goes back
-            // only once it has.
             if item.version == 0 {
                 continue;
             }
-            // A new file's item made outside the query's states still has its
-            // state change to send, so the copy's active row is not its state.
             if self.new_outside_waits(&item.id)? {
                 continue;
             }
@@ -650,11 +559,6 @@ impl Folder {
                 let conn = self.core.conn()?;
                 state::bound_to_item(&conn, &item.id)?
             };
-            // Bytes the server or this copy did not take are the person's to
-            // mend, so the file stays as they wrote it. Once the person has
-            // deleted the file there is nothing left to mend: the delete
-            // stands or a change made elsewhere brings the file back, as for
-            // any other file.
             if bound.as_ref().is_some_and(|bound| {
                 (bound.held.is_some() || bound.holds_refusal())
                     && !(deleted.contains(&(bound.path.clone(), item.id.clone()))
@@ -662,7 +566,6 @@ impl Folder {
             }) {
                 continue;
             }
-            // The scan journals a missing unmatched file.
             if *unmatched
                 && bound
                     .as_ref()
@@ -690,20 +593,14 @@ impl Folder {
                 }
                 continue;
             }
-            // Another file took a held file's path, and only the person
-            // settles whether its item comes back
-            // (`folder-files/missing-file-held-stays`).
             if bound.is_none() && held.contains(&item.id) {
                 continue;
             }
-            // Let the receiving directory bind the moved file first.
             if bound.is_none() && peers.arriving(&item.id) {
                 report.elsewhere += 1;
                 continue;
             }
             let placed = self.placement(&item.id)?;
-            // An embedded file goes where its link says, any other attachment
-            // beside its document, and its placement follows.
             let Some(want) = embedded
                 .at
                 .get(&item.id)
@@ -719,8 +616,6 @@ impl Folder {
                         &renaming,
                     )
                 })
-                // A name its file already has in another case or form is that
-                // file's, which keeps its own name.
                 .map(|want| match &bound {
                     Some(bound) if marfa_rules::names::same(&bound.path, &want) => {
                         bound.path.clone()
@@ -769,15 +664,11 @@ impl Folder {
         if narrow.is_some() && self.wants_a_path_held_elsewhere(&placing)? {
             return Ok(false);
         }
-        // Compared as a folder compares names, so two items never get paths
-        // one disk holds as one file.
         let wanted: HashSet<String> = placing
             .iter()
             .map(|entry| marfa_rules::names::folded(&entry.want))
             .collect();
         let mut taken: HashSet<String> = HashSet::new();
-        // Ranked by what the server holds, so every machine gives a shared
-        // path to the same item.
         let mut claiming: Vec<usize> = (0..placing.len()).collect();
         claiming.sort_by(|&a, &b| placing[a].claim.cmp(&placing[b].claim));
         for index in claiming {
@@ -796,16 +687,8 @@ impl Folder {
             }
             taken.insert(marfa_rules::names::folded(&entry.want));
         }
-        // Written in this order, with the listing ordering the rest.
         placing.sort_by(|a, b| a.rank.cmp(&b.rank));
         if let Some(plan) = planning {
-            // Every entry still unbound is a file the pull will write, but
-            // where a file is at its path. A file the scan bound is sent
-            // before the pull, so the two are both kept and one takes a
-            // number. A file the scan did not bind is the person's to mend,
-            // and the pull writes nothing over it. Paths are compared as the
-            // pull compares them, so a name in another case or Unicode form
-            // is the same file.
             let bound: Vec<String> = state::bound_paths(&*self.core.conn()?)?
                 .into_iter()
                 .map(|(path, _)| path)
@@ -825,8 +708,6 @@ impl Folder {
             }
             return Ok(true);
         }
-        // Paths whose file moves away in this pass: an item wanting one waits
-        // until it has.
         let leaving: HashSet<String> = placing
             .iter()
             .filter_map(|entry| {
@@ -883,7 +764,6 @@ impl Folder {
             let conn = self.core.conn()?;
             state::bound_held_or_refused(&conn)?
                 .into_iter()
-                // A file held and refused both says both.
                 .flat_map(|bound| {
                     let held = bound
                         .held
@@ -934,9 +814,6 @@ impl Folder {
         Ok(true)
     }
 
-    /// Whether an item a narrow pull places wants the path of a file bound
-    /// to an item it did not read, which only a pull ranking every item
-    /// settles.
     fn wants_a_path_held_elsewhere(&self, placing: &[Placing<'_>]) -> Result<bool> {
         let placed: HashSet<&str> = placing.iter().map(|entry| entry.item.id.as_str()).collect();
         let held: HashMap<String, String> = state::bound_paths(&*self.core.conn()?)?
@@ -949,8 +826,6 @@ impl Folder {
             .any(|entry| held.contains_key(&marfa_rules::names::folded(&entry.want))))
     }
 
-    /// Leaves a file changed since the scan read it alone: the permission is
-    /// then the person's.
     fn keep_executable(
         &self,
         item: &Item,
@@ -986,8 +861,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Refusal protects the destination through this pull, including from
-    /// removal under an older binding restored by a failed landing.
     fn write_placed(
         &self,
         entry: &Placing<'_>,
@@ -1019,8 +892,6 @@ impl Folder {
         } = entry;
         let (item, want) = (*item, want.clone());
         let catalog = rendering.catalog;
-        // The file the last pull found or left as its item renders, which no
-        // change since reaches, renders as it is.
         if let Some(bound) = bound
             && bound.path == want
             && rendering.pick.is_some_and(|pick| pick.skips(&item.id))
@@ -1031,8 +902,6 @@ impl Folder {
         let path = self.root.join(&want);
         let (bytes, wrote, lines) = match bytes_of(item, catalog) {
             Some(blob) => {
-                // A file already holding these bytes needs no fetch, a
-                // file moving to its placement included.
                 let on_disk = bound
                     .as_ref()
                     .and_then(|bound| self.read(self.root.join(&bound.path)).ok())
@@ -1052,7 +921,6 @@ impl Folder {
                             | CoreError::RenewalFailed(_)
                             | CoreError::Redirected { .. }),
                         ) => return Err(error),
-                        // A held copy that cannot be read is one file's failure too.
                         Ok(Err(error)) => {
                             report.not_written(
                                 NotWritten::Absent,
@@ -1075,8 +943,6 @@ impl Folder {
                 }
             }
             None => {
-                // The lines the person typed, where they still name their
-                // items, are left as typed.
                 let typed = bound
                     .as_ref()
                     .filter(|bound| carries_frontmatter(Path::new(&bound.path)))
@@ -1129,8 +995,6 @@ impl Folder {
             None
         };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
-        // A file the person deleted whose item moved on in nothing it shows is
-        // the scan's, and its journaled delete stands.
         if let Some(bound) = &bound
             && bytes_of(item, catalog).is_none()
             && self.deleted_as_agreed(
@@ -1142,14 +1006,6 @@ impl Folder {
             return Ok(PlacementWrite::Done);
         }
 
-        // The bytes on the disk, not the mapping's memory of them: a file
-        // changed since the scan read it is the person's, and so is one that
-        // cannot be read to tell. A file gone since the scan was moved or
-        // deleted, and only the next scan can tell which: written back, a
-        // moved file would read as its copy. Once journaled, the change it
-        // shows may bring it back, as may a restore. No scan reaches a path
-        // the lists stopped taking, so a file gone from one is written where
-        // the item wants it.
         let changed = |bound: &state::Bound| -> Result<Option<&str>> {
             Ok(match self.read(self.root.join(&bound.path)) {
                 Ok(found) => (state::hash(&found) != bound.content_hash).then_some(
@@ -1167,8 +1023,6 @@ impl Folder {
                 }
             })
         };
-        // What this file's own-field lines say at this version, for an old
-        // buffer of it saved later.
         let own = carries_frontmatter(Path::new(&want)).then(|| {
             fields::OwnBase::written(
                 bound.as_ref().and_then(|bound| bound.own.as_ref()),
@@ -1176,8 +1030,6 @@ impl Folder {
                 fields::Own::of(item),
             )
         });
-        // A file the pull wrote itself renders as the scan read it, so only
-        // the disk tells whether it is still there.
         let in_place = match &bound {
             Some(bound) if ours && bound.content_hash == hash && self.exists(&path) => true,
             Some(bound) => {
@@ -1213,8 +1065,6 @@ impl Folder {
                 Look::Unsure(_) => return Ok(PlacementWrite::Done),
             }
         }
-        // Read before a move queues the placement, which is no edit the
-        // file holds.
         let waiting: HashSet<String> =
             crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
                 .into_iter()
@@ -1241,8 +1091,6 @@ impl Folder {
         };
         let bound = if moved.is_some() { &moved } else { bound };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
-        // Something at the destination that is not this item's own file,
-        // unless it is byte for byte this item's render.
         let occupied = !in_place && !ours && self.exists(&path);
         let rebound =
             occupied && bound.is_none() && self.read(&path).is_ok_and(|found| found == bytes);
@@ -1299,9 +1147,6 @@ impl Folder {
             );
         }
 
-        // Written over an edit still waiting, the line it writes is spent
-        // too, since the file holds that edit. A dead edit remains projected,
-        // but cannot spend a newer line until it is released.
         let mut writes = bound
             .as_ref()
             .map(|bound| bound.writes.clone())
@@ -1319,7 +1164,6 @@ impl Folder {
                 *line = (*line).max(item.version);
                 lifted = true;
             }
-            // An edit queued outside this file has no entry here to carry it.
             if !lifted {
                 edit_line = Some(edit_line.unwrap_or(0).max(item.version));
             }
@@ -1343,12 +1187,7 @@ impl Folder {
                 ..writes.clone()
             },
         };
-        // What the path was bound as before, put back where the bytes do not
-        // land, and kept beside the new binding until they do, so a crash in
-        // between leaves the old file the folder's own.
         let before = state::bound_at(&*self.core.conn()?, &want)?;
-        // What the file at the path was when this pull chose to write it: its
-        // own file as the scan last read it, or none.
         let over = bound
             .as_ref()
             .filter(|_| ours && self.exists(&path))
@@ -1388,7 +1227,6 @@ impl Folder {
                 if file_item {
                     executable::quarantine(file)?;
                     if self.keeps_permissions() {
-                        // The bytes are written whatever the permission does.
                         let _ = executable::set(file, executable::held(item));
                     }
                 }
@@ -1399,8 +1237,6 @@ impl Folder {
         let written = match written {
             Ok(written) => written,
             Err(error) => {
-                // The path keeps the binding it had, or a scan that can reach the
-                // file again would make it a new item.
                 match &before {
                     Some(before) => rendering.bind(&conn, before)?,
                     None => rendering.unbind(&conn, &want)?,
@@ -1422,7 +1258,6 @@ impl Folder {
                 return Ok(PlacementWrite::Refused);
             }
         };
-        // A person's save between the landing and the look at the file.
         #[cfg(debug_assertions)]
         if crate::fault::fails(|| "folder-pull-saved-after-landing") {
             use std::io::Write as _;
@@ -1431,7 +1266,6 @@ impl Folder {
                 .open(&path)
                 .and_then(|mut file| file.write_all(b"saved after landing\n"));
         }
-        // Landed: the old bytes are no longer the folder's own.
         rendering.bind(&conn, &binding(None))?;
         drop(conn);
         self.forget_read(&want);
@@ -1440,7 +1274,6 @@ impl Folder {
         }
         {
             let conn = self.core.conn()?;
-            // Only this item's row: another's is a delete this write does not answer.
             if journaled_for(&conn, &want, &item.id)? {
                 report.revived += 1;
                 state::journal_clear(&conn, &want, &item.id)?;
@@ -1449,9 +1282,6 @@ impl Folder {
         if let Some(bound) = &bound
             && bound.path != want
         {
-            // Unbound even where not removed: a bound path the walk cannot
-            // reach is journaled and deleted. One changed since the scan read
-            // it holds the person's edit, and stays for the next scan.
             let conn = self.core.conn()?;
             rendering.context.borrow().check(&conn)?;
             if plainly_inside(&self.root_dir, &bound.path) {
@@ -1475,14 +1305,9 @@ impl Folder {
             report.moved += 1;
         }
         report.placed += usize::from(self.place(&item.id, &want, withheld)?);
-        // Of the file this pull wrote, not of what is at the path now: a
-        // person's save since then has another size, time or identity, and
-        // the next scan must read it, not take it for these bytes.
         if let Some(found) = identity::of(&written) {
             let conn = self.core.conn()?;
             rendering.bind(&conn, &binding(Some(found.key())))?;
-            // The write is a read of the file, so the next quick scan has no
-            // reason to read it again.
             if let Some(stat) = stat_metadata(&written) {
                 state::set_stats(&conn, &[(want.to_string(), stat)], false)?;
             }
@@ -1501,7 +1326,6 @@ impl Folder {
         Ok(PlacementWrite::Done)
     }
 
-    /// Leaves a file that holds what its item renders where it is.
     fn stay(
         &self,
         item: &Item,
@@ -1534,12 +1358,6 @@ impl Folder {
         Ok(PlacementWrite::Done)
     }
 
-    /// Moves a bound file to `want` by a rename where it still holds the bytes
-    /// it is bound to, and its binding and placement with it, so a crash
-    /// before its new bytes land leaves it there. Answers the new binding and
-    /// whether a placement was queued; `None` where the file is not as bound,
-    /// or the rename is refused, which leaves the file and its binding as
-    /// they were.
     fn move_bound(
         &self,
         bound: &state::Bound,
@@ -1634,8 +1452,6 @@ impl Folder {
         Ok(Some((moved, placed)))
     }
 
-    /// The folder moved away between a write's binding and its landing, where
-    /// a debug fixture asks.
     fn move_folder_if_asked(&self) {
         if crate::fault::named("move-folder-before-write").is_some() {
             let _ = std::fs::rename(
@@ -1648,7 +1464,6 @@ impl Folder {
         }
     }
 
-    /// Each document of `work`, at the path a pull writes it.
     fn document_hosts<'a>(
         &self,
         work: &'a [(Item, bool)],
@@ -1679,8 +1494,6 @@ impl Folder {
         Ok(hosts)
     }
 
-    /// Reports each document an attachment that could not be read is
-    /// attached to; the file is not written until it can be.
     fn report_unread(
         &self,
         hosts: &[(&Item, String)],
@@ -1707,10 +1520,6 @@ impl Folder {
         Ok(())
     }
 
-    /// The files a pull writes as the embeds or attachments of documents
-    /// here: those of members, and of bound documents in a state the query
-    /// holds whose file is not among `missing`, since no pull writes back an
-    /// unmatched document.
     pub(super) fn written_with_documents(
         &self,
         settings: &Settings,
@@ -1728,8 +1537,6 @@ impl Folder {
                 .collect();
             (crate::catalog::load(&conn)?, bound)
         };
-        // Only a document something is attached to, or one that references
-        // something as an embed does, can place a file.
         let mut documents: Vec<String> = self
             .core
             .edges_of_type(ATTACHMENT_EDGE)?
@@ -1796,8 +1603,6 @@ impl Folder {
                 Departing::Yes => going.push(row),
             }
         }
-        // Many files taken away at once is more often a mistake made elsewhere
-        // than a wish, so they stay until confirmed.
         let paths: Vec<String> = going.iter().map(|row| row.path.clone()).collect();
         if settings.removal_threshold.exceeded(going.len(), of) {
             state::set_paused(&*self.core.conn()?, state::Removal::Pull, &paths)?;
@@ -1832,12 +1637,6 @@ impl Folder {
         Ok(())
     }
 
-    /// The items of files this folder's people made outside the query's states
-    /// that stay so, each still bound. The first pull to find one in a state
-    /// the query holds, with nothing left to send for it, ends it: from then
-    /// on it is a member, and leaves as one does. An item this copy does not
-    /// hold, as while a replaced store fills again, stays recorded unless it
-    /// was purged.
     fn new_outside_state(&self) -> Result<Vec<String>> {
         let settings = self.settings()?;
         let conn = self.core.conn()?;
@@ -1866,7 +1665,6 @@ impl Folder {
         Ok(kept)
     }
 
-    /// Whether the item is one of those and still has a write to send.
     fn new_outside_waits(&self, item_id: &str) -> Result<bool> {
         let conn = self.core.conn()?;
         Ok(state::new_outside_state(&conn)?
@@ -1882,7 +1680,6 @@ impl Folder {
         settings: &Settings,
         lists: &Lists,
     ) -> Result<Departing> {
-        // A file the lists no longer take is neither read nor written.
         if members.contains(&row.item_id) || !self.writes_at(lists, &row.path) {
             return Ok(Departing::No);
         }
@@ -1890,8 +1687,6 @@ impl Folder {
             let conn = self.core.conn()?;
             crate::store::items_by_ids(&conn, std::slice::from_ref(&row.item_id))?.pop()
         };
-        // A purged row's file goes as a trashed one's does; a row the copy
-        // lost otherwise is the scan's to report.
         match held {
             None if !crate::store::purged(&*self.core.conn()?, &row.item_id)? => {
                 return Ok(Departing::No);
@@ -1903,8 +1698,6 @@ impl Folder {
             {
                 return Ok(Departing::No);
             }
-            // A file made here for an item outside the query's states is the
-            // person's: the item never entered the folder, so it did not leave.
             Some(item)
                 if matches!(item.state, ItemState::Active | ItemState::Archived)
                     && state::new_outside_state(&*self.core.conn()?)?.contains(&item.id) =>
@@ -1918,20 +1711,11 @@ impl Folder {
                 Departing::Kept
             }
             Ok(_) => Departing::Yes,
-            // The person's delete is newer than the departure: the scan journals
-            // it, and sends it unless the item is in the bin.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Departing::No,
-            // Bytes it cannot read are not shown to be the folder's own.
             Err(error) => Departing::Unread(error.to_string()),
         })
     }
 
-    /// Whether an item the query does not hold is attached to documents
-    /// and every one of them left the folder by its state or was purged, so
-    /// its file, there only as their attachment, leaves with them. An item
-    /// attached to nothing, such as one whose edge was taken away, stays as
-    /// any unmatched file does, and so does one attached to a document still
-    /// in a state the query holds, wherever that document is.
     fn left_with_its_documents(&self, item_id: &str, settings: &Settings) -> Result<bool> {
         let documents: Vec<String> = self
             .core
@@ -1957,11 +1741,6 @@ impl Folder {
         Ok(true)
     }
 
-    /// A journal row here is a file put back since its scan, so it asks for
-    /// nothing now. Keeps the file bound where it changed since it was found
-    /// to be the folder's own, since the person's edit is theirs, where the
-    /// volume cannot remove it safely, or where its path is no longer plainly
-    /// inside the folder.
     pub(super) fn take_away(
         &self,
         row: &state::Bound,
@@ -1970,7 +1749,6 @@ impl Folder {
         if !plainly_inside(&self.root_dir, &row.path) {
             return Ok(TakenAway::Refused(NOT_INSIDE.into()));
         }
-        // Keep the binding until its placement can be ended.
         let ended = self.end_placement(&row.item_id, &row.path)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "folder-take-away-ended");
@@ -2053,7 +1831,6 @@ impl Folder {
     const UNTOLD: &str =
         "Marfa cannot tell whether the file at its path is the one it was removing";
 
-    /// Checks the path without following directory links.
     pub(super) fn taken_now(&self, path: &str, taken: Option<&state::Taken>) -> TakenNow {
         let Some(taken) = taken else {
             return TakenNow::Unsure("Marfa cannot read its record of the removal".into());
@@ -2120,7 +1897,6 @@ impl Folder {
         Ok(TakenNow::Present)
     }
 
-    /// Returns `None` for a nonregular entry.
     fn file_identity(&self, path: &Path) -> std::io::Result<Option<(u64, u64)>> {
         let (directory, name) = self.location(path, false)?;
         let name = Path::new(&name);
@@ -2130,7 +1906,6 @@ impl Folder {
         }
     }
 
-    /// An owner's delete after a stop is indistinguishable from a completed removal.
     pub(super) fn settle_taken(&self) -> Result<HashMap<String, String>> {
         let taken = state::taken(&*self.core.conn()?)?;
         let mut unsettled = HashMap::new();
@@ -2164,7 +1939,6 @@ impl Folder {
         Ok(unsettled)
     }
 
-    /// Status previews recovery without changing the binding.
     pub(super) fn taken_unsettled(&self) -> Result<HashMap<String, Option<String>>> {
         let taken = state::taken(&*self.core.conn()?)?;
         let gone = self.root_gone();
@@ -2183,11 +1957,6 @@ impl Folder {
             .collect())
     }
 
-    /// Whether another device changed a missing file's item in what the file
-    /// showed, so the file comes back rather than the item going to the bin
-    /// (`folder-files/missing-file-changed-revives`). Told from the copy alone,
-    /// with no server and no held bytes: a file item by the blob its binding
-    /// last agreed at, a document by its agreed presentation.
     pub(super) fn changed_while_missing(
         &self,
         item: &Item,
@@ -2195,7 +1964,6 @@ impl Folder {
         basis: Basis<'_>,
     ) -> Result<bool> {
         match bytes_of(item, basis.0) {
-            // A binding that names no blob cannot tell, so the file comes back.
             Some(blob) => Ok(bound.agreed_blob(blob) != Some(true)),
             None => Ok(!self.deleted_as_agreed(item, bound, basis)?),
         }
@@ -2212,8 +1980,6 @@ impl Folder {
         {
             return Ok(false);
         }
-        // A file found as its item rendered, by a copy that never wrote it,
-        // showed the line its bytes carry.
         let line = carries_frontmatter(Path::new(&bound.path))
             .then(|| {
                 bound.own.as_ref().map(|own| own.line).or_else(|| {
@@ -2247,8 +2013,6 @@ impl Folder {
         let Some(agreed) = &bound.presentation else {
             return Ok(false);
         };
-        // A file deleted before the folder first wrote its own lines into it
-        // never showed them.
         let presented = [
             fields::ID_FIELD,
             fields::VERSION_FIELD,
@@ -2264,11 +2028,6 @@ impl Folder {
         Ok(agreed.agrees(&presented, edge_types))
     }
 
-    /// The agreed presentation of a file showing bytes its item never took, a
-    /// held file's or one whose change was refused, with those bytes shown as
-    /// the item renders them (`folder-files/missing-held-line-unchanged`,
-    /// `folder-files/missing-refused-edit-unchanged`), so the person's delete of
-    /// it stands unless the item changed elsewhere.
     fn untaken_set_aside(
         &self,
         agreed: &document::Presentation,
@@ -2282,10 +2041,6 @@ impl Folder {
             return Ok(agreed.clone());
         }
         let mut set_aside = agreed.clone();
-        // Still at the version line the file showed, the item moved nowhere
-        // but in its tags, state and edges, which move without a version
-        // step, unless another write of this copy's waits: the copy holds it
-        // at the version it was based on.
         if line == Some(item.version) && !self.another_write_waits(item, bound)? {
             set_aside = set_aside.with_body(presented.body());
             let named: std::collections::BTreeSet<&String> = agreed
@@ -2302,7 +2057,6 @@ impl Folder {
                 }
             }
         }
-        // A refused state change shows in the file but never reached the item.
         let refused_state =
             bound
                 .writes
@@ -2320,7 +2074,6 @@ impl Folder {
                 .then(|| Value::String(ItemState::Archived.as_str().into()));
             set_aside = set_aside.with(fields::STATE_FIELD, undone);
         }
-        // A refused tag change shows in the file but never reached the item.
         let refused_tags: Vec<(&String, bool)> = bound
             .writes
             .refused
@@ -2349,8 +2102,6 @@ impl Folder {
         self.untaken_lines_set_aside(&set_aside, presented, item, bound, edge_types)
     }
 
-    /// Whether a write to `item` waits in the queue that is not one of the
-    /// file's own.
     fn another_write_waits(&self, item: &Item, bound: &state::Bound) -> Result<bool> {
         let waiting = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?;
         Ok(waiting.iter().any(|write| {
@@ -2362,12 +2113,6 @@ impl Folder {
         }))
     }
 
-    /// The agreed presentation of a file showing bytes its item never took,
-    /// with each edge line shown as the item renders it where the line
-    /// differs only by names the item never took:
-    /// the item shows no name the file did not, and still has every edge the
-    /// folder last recorded for the line. An item made since under a held
-    /// name does not count: the line never reached the item.
     fn untaken_lines_set_aside(
         &self,
         agreed: &document::Presentation,
@@ -2424,10 +2169,6 @@ impl Folder {
         Ok(set_aside)
     }
 
-    /// The binding of a departing file this folder never wrote but found as
-    /// its item renders, with those bytes recorded as its own, so the file
-    /// leaves with its item: an item put in the bin before a pull recorded
-    /// them, or before the folder recorded found bytes at all.
     fn found_departed(
         &self,
         row: &state::Bound,
@@ -2443,20 +2184,6 @@ impl Folder {
         }
     }
 
-    /// The binding of a file that this folder never wrote but found holding
-    /// byte for byte what it would write there at the version line the file
-    /// shows, and at the state it shows where the item has left the folder,
-    /// or at the item's own version where the file is in place and
-    /// holds what the pull would write now, as a folder added over files an
-    /// earlier copy wrote finds them, with those bytes recorded as its own.
-    /// `None` where the file is not such a file.
-    ///
-    /// A document this folder wrote has its own-field lines on record, and a
-    /// later change to it is the person's, even one a render would keep: a
-    /// render keeps the formatting of the file it renders over. For the same
-    /// reason a found document holding a comment, or an empty property its
-    /// item does not hold, is the person's: a render keeps both, and neither
-    /// is in the item, so removing the file would lose them.
     fn found_as_written(
         &self,
         item: &Item,
@@ -2502,7 +2229,6 @@ impl Folder {
             && let Some(line) = line_of(&typed.front).filter(|line| *line < item.version)
             && let Some(shown) = match found {
                 Found::InPlace(_) => Some(std::borrow::Cow::Borrowed(item)),
-                // Leaving the folder is no change the file shows.
                 Found::Departed => shown_state(&typed.front).map(|state| {
                     std::borrow::Cow::Owned(Item {
                         state,
@@ -2536,8 +2262,6 @@ impl Folder {
         Ok(Some(recorded))
     }
 
-    /// Whether a file differs from its item's render in its version line
-    /// alone, with no edit of its own landed since.
     fn behind_by_its_line_alone(
         &self,
         item: &Item,
@@ -2552,8 +2276,6 @@ impl Folder {
         };
         let document = document::read(&found);
         let line = line_of(&document.front);
-        // A line no newer than the one its own edit spent is rewritten once
-        // that edit lands.
         if bound
             .spent()
             .is_some_and(|spent| line.unwrap_or(0) <= spent)
@@ -2576,8 +2298,6 @@ impl Folder {
         }))
     }
 
-    /// The path a bound document's file moves to when its item's title
-    /// changed away from the name the file was in step with.
     fn retitled(
         &self,
         item: &Item,
@@ -2590,7 +2310,6 @@ impl Folder {
         }
         let field = fields::title_field(catalog, &item.r#type);
         let title = item.properties.get(field).and_then(Value::as_str)?;
-        // A title this copy has not heard the server take renames nothing yet.
         if self
             .core
             .conn()
@@ -2603,7 +2322,6 @@ impl Folder {
         let was = match was {
             Some(Value::String(was)) => Some(was.as_str()),
             Some(Value::Null) | None => None,
-            // A title no file name was made from.
             Some(_) => return None,
         };
         if !self.follows_title(&bound.path, was, title) {
@@ -2627,14 +2345,11 @@ impl Folder {
         catalog: &Catalog,
         renaming: &Renaming<'_>,
     ) -> Option<String> {
-        // A placement the server refused never moved the file away from it.
         if let Some(bound) = bound
             && withheld.contains_key(&item.id)
         {
             return Some(bound.path.clone());
         }
-        // Where its file stays, a document whose title changed takes the name
-        // the new title makes.
         let staying = |path: String| match bound {
             Some(bound) if marfa_rules::names::same(&bound.path, &path) => self
                 .retitled(item, bound, catalog, renaming)
@@ -2654,19 +2369,6 @@ impl Folder {
         }
     }
 
-    /// Pins the other end of every edge a file here writes, so its line has a
-    /// title to show, and every attachment of a document, so an embed can name
-    /// it; the record of them holds each such pin. Answers each end the
-    /// server refused to show for a reason other than that it is gone or
-    /// hidden, with why: it is neither pinned nor recorded, so the next pull
-    /// asks again. What ends a drain ends the pull instead. Answers, with
-    /// those, the ends wanted that the record did not hold before, whether
-    /// or not the pin took.
-    ///
-    /// Only with `release` does it let go of a recorded end no file here
-    /// wants: a pull that read some of the items cannot tell an end the others
-    /// still want from one nobody does, so a narrow pull releases none and the
-    /// next full pull does.
     fn hold_edge_ends(
         &self,
         work: &[(Item, bool)],
@@ -2716,13 +2418,6 @@ impl Folder {
         Ok((unread, pinned))
     }
 
-    /// Holds the attachments of `members` as `hold_edge_ends` would, for a
-    /// scan that runs before any pull has: one that has none of them would
-    /// send a file the directory has where a pull writes one as a new item.
-    /// Answers each the server could not be asked for or refused to show for
-    /// a reason other than that it is gone or hidden, with why. What ends a
-    /// drain, a changed copy among it, ends the scan instead, since it is no
-    /// one file's: the push after the scan would meet it too.
     pub(super) fn hold_attachments(
         &self,
         members: &HashSet<String>,
@@ -2745,9 +2440,6 @@ impl Folder {
         Ok(unread)
     }
 
-    /// Pins each of `wanted` the record does not hold yet and records it,
-    /// passing `unread` each pin that failed for a reason other than that the
-    /// item is gone or hidden. Answers the record as it stood before.
     fn hold_ends(
         &self,
         wanted: &std::collections::BTreeSet<String>,
@@ -2767,7 +2459,6 @@ impl Folder {
                     crate::store::pinned(&conn, id)?,
                 )
             };
-            // Another holder's pin is held, never taken as the folder's own.
             if pinned {
                 state::hold_edge_end(&*self.core.conn()?, id, false)?;
             } else if held {
@@ -2777,9 +2468,6 @@ impl Folder {
                 unheld.push(id.clone());
             }
         }
-        // Unreadable now, offline or gone: the line names it by id. A pin the
-        // server refuses lets go of the pin it took, which moves the copy
-        // revision, so a watch's next pass pulls and asks again.
         let answers = self.core.pin_many(&unheld);
         // Every pin taken is recorded before any failure is handled: one a
         // later `?` skipped would look like another holder's next pass and
@@ -3010,7 +2698,6 @@ mod tests {
     #[test]
     fn a_file_gone_from_a_path_no_scan_reaches_is_written_where_its_item_wants_it() {
         use crate::store;
-        // The lists stop taking `x/`; the witness takes it still.
         for ignored in [true, false] {
             let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
             let db = dir.path().join(STATE_DIR).join("core.sqlite");
@@ -3120,15 +2807,12 @@ mod tests {
         let named = name_from_title(&emoji, Some(".md"));
         assert_eq!(named, format!("x{}.md", "\u{1f600}".repeat(62)));
 
-        // A file item's title carries its extension, which the cut keeps.
         let photo = name_from_title(&format!("{}.jpeg", "p".repeat(300)), None);
         assert_eq!(photo, format!("{}.jpeg", "p".repeat(250)));
-        // Text after a dot too long to be an extension is cut as the name.
         let dotted = format!("Plan.{}", "q".repeat(300));
         let named = name_from_title(&dotted, None);
         assert_eq!(named.len(), 255);
         assert!(named.starts_with("Plan.q"));
-        // A name at the limit already is left whole.
         let exact = format!("{}.md", "e".repeat(252));
         assert_eq!(name_from_title(&"e".repeat(252), Some(".md")), exact);
     }
@@ -3148,19 +2832,15 @@ mod tests {
             "Holiday.jpg"
         );
         assert_eq!(file_named("a/b", Some("image/png")), "a-b.png");
-        // A title that ends in an extension is the name, whatever the bytes are.
         assert_eq!(file_named("scan.png", Some("application/pdf")), "scan.png");
         assert_eq!(
             file_named("v1.2 notes", Some("application/pdf")),
             "v1.2 notes"
         );
-        // No extension for a type none is known for, or where none is told.
         assert_eq!(file_named("Blob", Some("application/octet-stream")), "Blob");
         assert_eq!(file_named("Blob", None), "Blob");
-        // Never one that would read as a document.
         assert_eq!(file_named("Notes", Some("text/markdown")), "Notes");
         assert_eq!(file_named("Notes", Some("text/plain")), "Notes");
-        // The cut keeps the added extension, and a long ending stays stem.
         let long = file_named(&"p".repeat(300), Some("application/pdf"));
         assert_eq!(long, format!("{}.pdf", "p".repeat(251)));
         let dotted = file_named(

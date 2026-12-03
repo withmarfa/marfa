@@ -1,6 +1,3 @@
-//! How a file writes its frontmatter, apart from what it says: the keys in
-//! order, which are empty, and each value's style. A placement carries it, so
-//! a directory that never had the file writes it as the file was written.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -18,24 +15,16 @@ use crate::model::{EdgeEdit, WriteKind};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::number::same_value;
 
-/// The placement property that holds a file's form.
 pub(super) const FORM_PROPERTY: &str = "form";
 
-/// The items whose form waits on the server taking a change to the item.
 const META_FORMS_OWED: &str = "folder_forms_owed";
 
-/// The files whose form is the one a directory writes with no form, as the
-/// bytes each item's file held, so no later pass renders them to know it.
 const META_FORMS_UNFORMED: &str = "folder_forms_unformed";
 
-/// The most a form may take as JSON: a larger one is not kept.
 const FORM_LIMIT: usize = 8 * 1024;
 
-/// How far a block's lines sit under their key.
 const BLOCK_INDENT: usize = 2;
 
-/// The furthest right a form puts a block list's items; a form beyond it is
-/// not kept, nor followed when a placement holds it.
 const INDENT_LIMIT: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,10 +36,8 @@ pub(super) struct Form {
 pub(super) struct Key {
     pub key: String,
     pub style: Style,
-    /// The style of a list's first item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Style>,
-    /// How far a block list's items sit right of their key.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub indent: usize,
 }
@@ -64,7 +51,6 @@ pub(super) enum Style {
     Double,
     Literal,
     Folded,
-    /// A date alone, `2026-10-11`.
     Day,
     Flow,
     Block,
@@ -75,9 +61,6 @@ fn is_zero(value: &usize) -> bool {
 }
 
 impl Form {
-    /// The form of the document's frontmatter, keeping only the keys `keeps`
-    /// answers for, given each key's value. `None` where the frontmatter
-    /// cannot be read as one block of keys.
     pub(super) fn of(document: &Document, keeps: impl Fn(&str, &Value) -> bool) -> Option<Form> {
         if document.unreadable.is_some() {
             return None;
@@ -105,16 +88,12 @@ impl Form {
         Form { keys }.bounded()
     }
 
-    /// The form, where it is within the limits a device keeps one to.
     fn bounded(self) -> Option<Form> {
         (self.keys.iter().all(|key| key.indent <= INDENT_LIMIT)
             && serde_json::to_vec(&self).ok()?.len() <= FORM_LIMIT)
             .then_some(self)
     }
 
-    /// Whether this form is `held` with only the own lines a device writes
-    /// into a file that lacks them added after its last key, which a
-    /// directory writing the file adds in the same place.
     fn only_stamped_beyond(&self, held: &Form) -> bool {
         let stamped = self
             .keys
@@ -130,9 +109,6 @@ impl Form {
         self.keys[..self.keys.len() - stamped] == held.keys[..]
     }
 
-    /// The form a placement's property holds, where it is one within the
-    /// limits a device sends one within: any credential that writes the edge
-    /// can set it.
     pub(super) fn read(value: &Value) -> Option<Form> {
         serde_json::from_value::<Form>(value.clone())
             .ok()?
@@ -143,11 +119,6 @@ impl Form {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// A file's frontmatter in this form, showing `front`, the lines a file
-    /// written without a form shows: a key `front` lacks is written only where
-    /// it is empty, and the rest follow in `front`'s order. `occurred_at` is
-    /// the item's, for an `occurred_at` key `front` leaves out. `None` where
-    /// the result would not read back as one key a line.
     pub(super) fn stand_in(
         &self,
         front: &Map<String, Value>,
@@ -175,8 +146,6 @@ impl Form {
             });
             emitted.insert(&key.key);
         }
-        // A key the form does not hold is written as a file with no form
-        // writes it.
         for (name, value) in front {
             if emitted.insert(name) {
                 let mut one = Map::new();
@@ -194,10 +163,6 @@ impl Form {
 }
 
 impl Folder {
-    /// The form to keep on the item's placement for `document`: the keys of
-    /// its own fields but its id and version, its edges and the properties
-    /// the item holds, and every empty one. `None` where the server's
-    /// placement takes no form.
     pub(super) fn form_for(
         &self,
         item_id: &str,
@@ -216,8 +181,6 @@ impl Folder {
         let Some(item) = self.core.get(item_id)? else {
             return Ok(None);
         };
-        // The id and version lines are the device's own, and stamping them
-        // into a file the person wrote would change the form at once.
         Ok(Form::of(document, |key, value| {
             key != fields::ID_FIELD
                 && key != fields::VERSION_FIELD
@@ -228,12 +191,6 @@ impl Folder {
         .map(|form| form.value()))
     }
 
-    /// Sends the form of each document the pass read whose placement should
-    /// hold it: one a person changed since the pass before, one whose form
-    /// waited on the server taking the item's change, and one a person wrote
-    /// whose placement holds none. A file this directory wrote and nobody
-    /// changed since sends nothing, so the form follows the directory where a
-    /// person last wrote.
     pub(super) fn send_forms(
         &self,
         files: &[Scanned],
@@ -261,7 +218,6 @@ impl Folder {
             withheld,
             placements: &placements,
         };
-        // By item, so a move that leaves the bytes alone is no change.
         let before: HashMap<&str, &str> = snapshot
             .iter()
             .map(|bound| (bound.item_id.as_str(), bound.content_hash.as_str()))
@@ -295,7 +251,6 @@ impl Folder {
                 (&mut owed, &mut unformed),
             )?;
         }
-        // A form that waited, its file left unread by a quick pass.
         for item in was.difference(&judged) {
             let Some(bound) = state::bound_to_item(&*self.core.conn()?, item)? else {
                 owed.remove(item);
@@ -330,10 +285,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Sends the form of the file `bound` holds, `text`, where it is due,
-    /// noting in `owed` a form that waits on the server taking the item's
-    /// change, so a key the server refuses never reaches it, and in
-    /// `unformed` a file written as a directory writes it with no form.
     fn send_form(
         &self,
         bound: &state::Bound,
@@ -382,8 +333,6 @@ impl Folder {
         {
             return Ok(());
         }
-        // A file written as a directory writes the item with no form fills
-        // none: it stands for no person's way of writing it.
         if held.is_none()
             && self.written_unformed(bound, &form, (catalog, edge_types), names, unformed)?
         {
@@ -420,8 +369,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Whether `form`, the form of the file `bound` holds, is the one a
-    /// directory gives the item when it writes it with no form.
     fn written_unformed(
         &self,
         bound: &state::Bound,
@@ -505,13 +452,11 @@ impl Folder {
     }
 }
 
-/// What a pass judges each file's form by.
 #[derive(Clone, Copy)]
 struct Judging<'a> {
     catalog: &'a Catalog,
     edge_types: &'a EdgeTypes,
     withheld: &'a Withheld,
-    /// Each item's placement in this folder, read once for the pass.
     placements: &'a HashMap<String, crate::Edge>,
 }
 
@@ -525,8 +470,6 @@ impl Key {
         }
     }
 
-    /// The key's line, or lines, showing `value`: in the key's style where
-    /// that reads back as what is meant, else as a rewrite writes a value.
     fn line(&self, value: &Value) -> String {
         let key = preserve::emitted_key(&self.key);
         let plain = format!("{key}: {}\n", preserve::json(value));
@@ -560,7 +503,6 @@ impl Key {
                     scalar(self.style, &joined).unwrap_or_default(),
                 )
             }
-            // A list of one shown on its own, as a line naming one item is.
             (_, Value::Array(values)) if values.len() == 1 => (
                 values[0].clone(),
                 scalar(self.style, &values[0]).unwrap_or_default(),
@@ -608,7 +550,6 @@ impl Key {
     }
 }
 
-/// A list item in `style`, after its `-` or `[`, with the space before it.
 fn scalar_item(style: Style, value: &Value) -> Option<String> {
     let text = scalar(style, value)
         .filter(|text| {
@@ -619,8 +560,6 @@ fn scalar_item(style: Style, value: &Value) -> Option<String> {
     (!text.contains('\n')).then(|| text.to_string())
 }
 
-/// A scalar in `style`, with the space after its key's colon and its line
-/// end.
 fn scalar(style: Style, value: &Value) -> Option<String> {
     let Value::String(text) = value else {
         return Some(format!(" {}\n", preserve::json(value)));
@@ -640,7 +579,6 @@ fn scalar(style: Style, value: &Value) -> Option<String> {
     }
 }
 
-/// A block scalar of `text`, kept by `|` or folded by `>`.
 fn block(text: &str, indicator: char) -> Option<String> {
     let (lines, chomp) = match text.strip_suffix('\n') {
         Some(rest) if !rest.ends_with('\n') => (rest, ""),
@@ -664,13 +602,11 @@ fn block(text: &str, indicator: char) -> Option<String> {
     Some(format!(" {indicator}{chomp}\n{body}"))
 }
 
-/// Whether `line` reads back as `key` holding `meant`.
 fn reads_as(line: &str, key: &str, meant: &Value) -> bool {
     document::read_map(line)
         .is_ok_and(|map| map.len() == 1 && map.get(key).is_some_and(|held| same_value(held, meant)))
 }
 
-/// The date alone of a time that is exactly midnight in UTC.
 fn day_of(time: &str) -> Option<String> {
     let normalized = marfa_rules::time::normalize_bound(time, fields::OCCURRED_AT_FIELD).ok()?;
     let day = normalized.strip_suffix("T00:00:00.000Z")?;

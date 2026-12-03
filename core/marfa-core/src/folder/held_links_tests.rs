@@ -1,12 +1,7 @@
-//! A file held because a name it links matches no item, or more than one,
-//! is resolved again once the copy changes, and not before.
-
 use super::tests::{ScannedDir, scanned_folder_with};
 use super::*;
 use crate::scripted::{Scripted, refusal};
 
-/// A folder of notes with nothing in it yet, whose copy has synced, over a
-/// server that answers every title lookup with `lookup`.
 pub(super) fn online_folder(lookup: Answer) -> (ScannedDir, Folder, Scripted) {
     online_folder_with(serde_json::json!({ "query": {} }), lookup)
 }
@@ -89,7 +84,6 @@ fn a_link_written_before_its_target_resolves_once_the_target_is_made() {
     assert_eq!((flagged[0].0, flagged[0].1), ("A.md", "edges"), "{first:?}");
     assert!(flagged[0].2.contains("matches no item"), "{first:?}");
 
-    // Nothing in the copy changed, so nothing is asked again.
     let asked = lookups(&server);
     for _ in 0..3 {
         folder.scan().unwrap();
@@ -97,7 +91,6 @@ fn a_link_written_before_its_target_resolves_once_the_target_is_made() {
     }
     assert_eq!(lookups(&server), asked, "a quiet folder asked again");
 
-    // The target, written in a later pass, names the first as its parent.
     std::fs::write(
         dir.path().join("B.md"),
         "---\nchild-of: \"[[A]]\"\n---\nB\n",
@@ -111,7 +104,6 @@ fn a_link_written_before_its_target_resolves_once_the_target_is_made() {
     assert_eq!(edges_of(&folder, &a, crate::filter::PARENT_OF), [b]);
     assert_eq!(held(&folder, "A.md"), None);
 
-    // Resolved, the file is asked about no more.
     let asked = lookups(&server);
     let after = folder.scan().unwrap();
     assert!(after.flagged.is_empty(), "{after:?}");
@@ -156,8 +148,6 @@ fn a_name_two_items_have_stays_held_until_one_goes_to_the_bin() {
     let a = item_at(&folder, "A.md");
     assert_eq!(edges_of(&folder, &a, LINK_EDGE), Vec::<String>::new());
 
-    // The copy holds the name twice, so the server could not make it one
-    // and is not asked, then or when the copy changes; it is never guessed.
     assert_eq!(lookups(&server), 0, "an ambiguous name was asked");
     std::fs::write(dir.path().join("C.md"), "C\n").unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);
@@ -185,8 +175,6 @@ fn a_name_the_server_refused_to_look_up_is_not_asked_again_while_the_file_is_unc
     let asked = lookups(&server);
     assert!(asked > 0);
 
-    // The witness that the copy changed: a new note is made, and its own
-    // name is no lookup the held file makes.
     std::fs::write(dir.path().join("C.md"), "C\n").unwrap();
     let next = folder.scan().unwrap();
     assert_eq!(next.created, 1, "{next:?}");
@@ -196,8 +184,6 @@ fn a_name_the_server_refused_to_look_up_is_not_asked_again_while_the_file_is_unc
 
 #[test]
 fn names_a_lookup_refused_as_a_whole_carried_wait_and_resolve_at_the_next_scan_unedited() {
-    // A server older than the title lookup answers it 404; a refusal of
-    // several names names none of them.
     for (status, code, said, shown) in [
         (404, "not_found", "no title lookup", "not found"),
         (
@@ -231,7 +217,6 @@ fn names_a_lookup_refused_as_a_whole_carried_wait_and_resolve_at_the_next_scan_u
         );
         assert_eq!(lookups(&server), 1, "{status}");
 
-        // The server now answers; neither file has changed.
         server.on("/items/titles", vec![nothing_found()]);
         let second = folder.scan().unwrap();
         assert_eq!(second.lookup_refused, None, "{second:?}");
@@ -274,7 +259,6 @@ fn a_lookup_of_one_name_a_server_has_no_route_for_is_a_refusal_of_the_call_not_o
         assert_eq!(lookups(&server), 1, "{status}");
         assert!(!first.lookup_answered, "{status}: {first:?}");
 
-        // The server now has the lookup, and the file is as it was.
         server.on("/items/titles", vec![nothing_found()]);
         let second = folder.scan().unwrap();
         assert_eq!(second.lookup_refused, None, "{status}: {second:?}");
@@ -289,8 +273,6 @@ fn a_lookup_of_one_name_a_server_has_no_route_for_is_a_refusal_of_the_call_not_o
             "{status}: the name was not looked up again"
         );
     }
-    // The witness: a refusal of one name that is no missing route is said of
-    // that name, and is not the call's.
     let (dir, folder, _server) = online_folder(refusal(403, "forbidden"));
     std::fs::write(dir.path().join("A.md"), "See [[B]].\n").unwrap();
     let first = folder.scan().unwrap();
@@ -301,8 +283,6 @@ fn a_lookup_of_one_name_a_server_has_no_route_for_is_a_refusal_of_the_call_not_o
     assert_eq!(first.lookup_refused, None, "{first:?}");
 }
 
-/// Sets when the file at `path` is judged again, as a store written before
-/// that was recorded holds it with `None`.
 fn set_rejudge(folder: &Folder, path: &str, rejudge: Option<state::Rejudge>) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
@@ -318,8 +298,6 @@ fn a_hold_from_a_store_that_never_recorded_when_to_judge_it_again_is_judged_agai
     assert!(held(&folder, "A.md").is_some_and(|held| held.contains("matches no item")));
     let a = item_at(&folder, "A.md");
 
-    // The witness: held for nothing a change to the copy can fix, the file
-    // is not judged again, even once its target exists.
     set_rejudge(&folder, "A.md", Some(state::Rejudge::FileChanged));
     std::fs::write(dir.path().join("B.md"), "B\n").unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);
@@ -333,7 +311,6 @@ fn a_hold_from_a_store_that_never_recorded_when_to_judge_it_again_is_judged_agai
     assert_eq!(edges_of(&folder, &a, LINK_EDGE), [item_at(&folder, "B.md")]);
 }
 
-/// The write transactions `work` commits on the folder's store.
 fn commits_during(folder: &Folder, work: impl FnOnce()) -> usize {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static COMMITS: AtomicUsize = AtomicUsize::new(0);

@@ -1,7 +1,3 @@
-//! A folder clears the answered writes it has recorded what it needs from,
-//! so its queue, and what each drain reads, stay the size of what is still to
-//! be answered or kept, however many writes the folder has sent.
-
 use std::path::Path;
 
 use super::tests::watched_notes;
@@ -9,7 +5,6 @@ use super::*;
 use crate::model::{QueuedWrite, Verdict, WriteKind};
 use crate::store::{self, Answered, ROWS_READ};
 
-/// The queue rows this thread read since the last call.
 fn rows_read() -> usize {
     ROWS_READ.with(|read| read.replace(0))
 }
@@ -25,8 +20,6 @@ fn item_of(folder: &Folder, path: &str) -> String {
         .item_id
 }
 
-/// Writes the note's body as `body` below the frontmatter the folder wrote,
-/// and scans.
 fn edited(dir: &Path, folder: &Folder, name: &str, body: &str) {
     let path = dir.join(name);
     let text = std::fs::read_to_string(&path).unwrap();
@@ -39,8 +32,6 @@ fn edited(dir: &Path, folder: &Folder, name: &str, body: &str) {
     folder.scan().unwrap();
 }
 
-/// Gives the note the tag `tag` in the frontmatter the folder wrote, keeping
-/// its version line, and scans.
 fn tagged(dir: &Path, folder: &Folder, name: &str, tag: &str) {
     let path = dir.join(name);
     let text = std::fs::read_to_string(&path).unwrap();
@@ -55,8 +46,6 @@ fn tagged(dir: &Path, folder: &Folder, name: &str, tag: &str) {
     folder.scan().unwrap();
 }
 
-/// Sends each write still to be answered and records `verdict` for it, as a
-/// drain does before the folder reads the answers. Answers the writes.
 fn answered(folder: &Folder, verdict: Verdict, copy: Option<&str>) -> Vec<QueuedWrite> {
     let conn = folder.core.conn().unwrap();
     let waiting = store::read_writes(&conn, "WHERE verdict IS NULL", []).unwrap();
@@ -78,8 +67,6 @@ fn answered(folder: &Folder, verdict: Verdict, copy: Option<&str>) -> Vec<Queued
     waiting
 }
 
-/// Puts `count` writes to `item` in the queue, sent and taken, that no file
-/// waits on, as every edit an earlier build sent was left.
 fn sent_long_ago(folder: &Folder, item: &str, count: usize) -> Vec<String> {
     let conn = folder.core.conn().unwrap();
     (0..count)
@@ -161,7 +148,6 @@ fn the_rows_a_drain_reads_do_not_grow_with_the_writes_the_folder_sent() {
 #[test]
 fn a_drain_reads_the_writes_its_files_wait_on_by_id_not_the_whole_queue() {
     let (dir, folder, _server, _passes) = watched_notes(&["a.md", "b.md"]);
-    // As an earlier build left them, before a drain clears them.
     sent_long_ago(&folder, &item_of(&folder, "b.md"), 500);
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
@@ -171,7 +157,6 @@ fn a_drain_reads_the_writes_its_files_wait_on_by_id_not_the_whole_queue() {
     folder.rebase_thinned().unwrap();
     let read = rows_read();
     assert!(read <= edit.len(), "read {read} queue rows");
-    // The witness: the answer the file waited on was read, and recorded.
     let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
         .unwrap()
         .unwrap();
@@ -224,7 +209,6 @@ fn a_conflicted_copy_stays_with_its_original_once_the_conflicted_edit_is_cleared
     let (dir, folder, _server, _passes) = watched_notes(&["a.md", "b.md"]);
     let (original, copy) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     edited(dir.path(), &folder, "a.md", "kept on the copy");
-    // As a drain's read-back takes in the conflicted copy the server made.
     {
         let conn = folder.core.conn().unwrap();
         store::add_tags(&conn, &copy, &[crate::CONFLICTED_COPY_TAG.into()]).unwrap();
@@ -269,8 +253,6 @@ fn a_store_holding_thousands_of_answered_writes_is_cleared_on_its_first_pass_wit
  {
     let (dir, folder, _server, mut passes) = watched_notes(&["a.md", "b.md"]);
     sent_long_ago(&folder, &item_of(&folder, "a.md"), 3000);
-    // Refused, and not yet recorded against the file, as an earlier build
-    // that stopped between the two left it.
     edited(dir.path(), &folder, "b.md", "words the server refused");
     let refused = answered(&folder, Verdict::Refused, None);
     assert!(queue(&folder).len() > 3000);
@@ -295,8 +277,6 @@ fn a_store_holding_thousands_of_answered_writes_is_cleared_on_its_first_pass_wit
 fn an_answer_recorded_before_the_folder_read_it_stays_until_the_file_records_it() {
     let (dir, folder, _server, _passes) = watched_notes(&["a.md", "b.md"]);
     tagged(dir.path(), &folder, "a.md", "kept");
-    // A drain recorded the refusal and the process ended before the folder
-    // read it.
     let refused = answered(&folder, Verdict::Refused, None);
     let tag = refused
         .iter()
@@ -357,7 +337,6 @@ fn a_drain_with_nothing_to_send_clears_the_answers_and_leaves_the_copy_as_it_was
     let (dir, folder, _server, _passes) = watched_notes(&["a.md"]);
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
-    // The file's record waits on the answer, so this drain keeps it.
     folder.drain().unwrap();
     assert!(
         queue(&folder).iter().any(|row| row.id == edit[0].id),
@@ -383,8 +362,6 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
     let (a, b) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
-    // The pass reads the answer and renders the file its answer reached;
-    // the file's record waited on it, so the pass kept it in the queue.
     passes.run(&folder, false).unwrap();
     assert!(
         queue(&folder).iter().any(|row| row.id == edit[0].id),
@@ -434,7 +411,6 @@ fn the_body_write_a_waiting_link_edge_was_read_from_stays() {
     let ids = sent_long_ago(&folder, &host, 2);
     {
         let conn = folder.core.conn().unwrap();
-        // As `body::rule::derive` queues it: waiting on the body write.
         conn.execute(
             "INSERT INTO queue (id, kind, item_id, to_id, idempotency_key, payload, queued_at, depends_on)
              VALUES ('link', 'create_edge', ?1, ?2, 'link', '{\"edge_type\":\"references\"}',
@@ -459,14 +435,11 @@ fn a_folder_opened_at_an_origin_it_cannot_confirm_clears_nothing() {
     let (dir, folder, _server, _passes) = watched_notes(&["a.md", "b.md"]);
     let (a, b) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     let long_ago = sent_long_ago(&folder, &b, 3);
-    // A write still to be sent, so the drain asks the new origin who it is.
     edited(dir.path(), &folder, "a.md", "edited");
     {
         let conn = folder.core.conn().unwrap();
         store::meta_set(&conn, store::META_SERVER_ORIGIN, "http://127.0.0.1:8").unwrap();
         store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
-        // As the body rule pins a linked item until the write naming it is
-        // answered.
         store::pin(&conn, &a).unwrap();
         conn.execute("INSERT INTO body_pins (item_id) VALUES (?1)", [&a])
             .unwrap();
@@ -515,8 +488,6 @@ fn a_folder_opened_at_an_origin_it_cannot_confirm_clears_nothing() {
     );
     drop(conn);
 
-    // The witness: once the origin confirms the copy's instance, the
-    // answered writes clear.
     assert_eq!(folder.clear_answered().unwrap(), 0);
     moved.on("/", vec![crate::scripted::root(crate::scripted::INSTANCE)]);
     folder.core.http().unwrap().confirm_origin().unwrap();

@@ -1,7 +1,3 @@
-//! A folder remembers each other folder it found, so a registry that loses
-//! one does not hide a move into it. Nothing at a remembered path proves the
-//! folder gone, so only the person, naming the exact path, ends that memory.
-
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -101,18 +97,11 @@ pub struct StillHeld {
 
 impl Folder {
     /// Which listed folders remember `dir` or hold a delete that waits on it,
-    /// and for each such held delete, the other directories it still waits
-    /// on once `dir` is forgotten. Reads only, and asks no watch for a
-    /// folder. `dir` is matched as spelled, made absolute, and never through
-    /// the file system, so a link standing in a parent leads nowhere else. A
-    /// remembered path that differs from it only in case is pointed out, in
-    /// `alike`. Unless the registry lists `dir`, refused where anything but
-    /// an empty directory stands there.
+    /// and what each held delete still waits on once `dir` is forgotten. Reads
+    /// only. `dir` is matched as spelled, never through the file system.
     pub fn remembering(dir: impl AsRef<Path>) -> Result<Remembered> {
-        // Rebuilt from its parts, so a trailing slash is not shown.
         let dir: PathBuf = registry::absolute(dir.as_ref()).components().collect();
         let entries = listed()?;
-        // A listed folder's own files stand at its directory.
         let listed = entries.iter().any(|entry| entry.dir == dir);
         if !listed {
             nothing_stands(&dir)?;
@@ -125,8 +114,6 @@ impl Folder {
             alike: Vec::new(),
         };
         for entry in entries {
-            // Without a recorded root, an empty directory at its path may be
-            // a volume that is not mounted, so it is tried and named.
             if entry.dir == shown.dir || entry.root.is_some() && registry::gone(&entry) {
                 continue;
             }
@@ -148,30 +135,21 @@ impl Folder {
         Ok(shown)
     }
 
-    /// Forgets the directory in each folder `shown` names, and takes it off
-    /// each held delete it showed that still waits on it, unchanged,
-    /// releasing only a hold it showed as released, and rewriting the reason
-    /// of one it narrows. A watch holding a folder lets it go while this
-    /// runs. A folder is changed only while the registry lists it at its
-    /// path, its store is the one shown, the registry did not list the
-    /// directory when shown and does not now, and nothing stands there but an
-    /// empty directory, all read again as it is changed. Where something
-    /// stands there, each folder shown is named in `not_changed`; only a
-    /// `shown` that names no folder, read or not, is refused.
+    /// Forgets the directory in each folder `shown` names and releases the
+    /// held deletes it showed as released. A folder is changed only if what was
+    /// shown still holds when it is read again; otherwise it is named in
+    /// `not_changed`.
     pub fn forget_remembered(shown: &Remembered) -> Result<Forgotten> {
         Folder::forget_waiting(shown, handover::HANDOVER_WAIT)
     }
 
     pub(super) fn forget_waiting(shown: &Remembered, wait: Duration) -> Result<Forgotten> {
         let listed = listed()?.iter().any(|entry| entry.dir == shown.dir);
-        // Read once: every folder is decided on the same observation.
         let standing = if listed { None } else { occupied(&shown.dir) };
         if let Some(what) = &standing
             && shown.folders.is_empty()
             && shown.not_read.is_empty()
         {
-            // Nothing was shown to carry the reason, and an empty result
-            // would read as a forget that succeeded.
             return Err(refusal(&shown.dir, what));
         }
         let mut done = Forgotten {
@@ -211,8 +189,6 @@ impl Folder {
     }
 }
 
-/// Refuses a directory where something stands that may be the folder, or
-/// hold a file moved into it.
 fn nothing_stands(dir: &Path) -> Result<()> {
     match occupied(dir) {
         None => Ok(()),
@@ -220,7 +196,6 @@ fn nothing_stands(dir: &Path) -> Result<()> {
     }
 }
 
-/// The refusal of a whole forget, which says what the person can do.
 fn refusal(dir: &Path, what: &str) -> CoreError {
     CoreError::Invalid(format!(
         "{} {what}, so it may still be the folder or hold a file moved into it, and nothing was forgotten; unmount its volume, or remove what is there or make it readable, then forget it again",
@@ -228,7 +203,6 @@ fn refusal(dir: &Path, what: &str) -> CoreError {
     ))
 }
 
-/// Why a folder was left as it was while something stands at `dir`.
 fn occupied_reason(dir: &Path, what: &str) -> String {
     format!(
         "{} {what} now, so it may still be the folder or hold a file moved into it, and nothing in this folder was changed; unmount its volume, or remove what is there or make it readable, then forget it again",
@@ -236,10 +210,6 @@ fn occupied_reason(dir: &Path, what: &str) -> String {
     )
 }
 
-/// What stands at `dir`, if anything but nothing or an empty directory, such
-/// as an unmounted volume's mount point, does. A name a computer leaves by
-/// itself, such as `.DS_Store`, is never a file a folder takes, so it does
-/// not count.
 fn occupied(dir: &Path) -> Option<String> {
     use std::io::ErrorKind;
     match std::fs::symlink_metadata(dir) {
@@ -271,8 +241,6 @@ fn occupied(dir: &Path) -> Option<String> {
     }
 }
 
-/// The registry's folders, read without tidying it, since showing changes
-/// nothing.
 fn listed() -> Result<Vec<Registered>> {
     Ok(Registry::located()
         .map(|registry| registry.read())
@@ -301,7 +269,6 @@ fn opened_state(
         .map_err(|error| because("its saved state cannot be opened")(&error))
 }
 
-/// The folder and the store `core` holds, as `Remembering::store` names it.
 fn bound_store(
     core: &Core,
     state_dir: &Directory,
@@ -321,7 +288,6 @@ fn bound_store(
     Ok((folder, store_key(&place, mark, id.as_deref()), id))
 }
 
-/// A listed folder's memory of `target`, or why it cannot be read.
 fn read(
     entry: &Registered,
     target: &Path,
@@ -361,8 +327,6 @@ fn read(
             _ => None,
         })
         .collect();
-    // A hold outlives the memory it was made for, as an earlier forget of a
-    // listed directory could leave it.
     if waiting.is_empty() && !others.iter().any(|other| other.dir == target) {
         return Ok((None, alike));
     }
@@ -384,11 +348,8 @@ const MOVED: &str = "its saved state moved out of its directory while it was bei
 const NOT_LISTED: &str =
     "the registry no longer lists it as the folder that was shown, so nothing in it was changed";
 
-/// Why a folder was left as it was.
 enum Left {
-    /// The registry lists the directory being forgotten.
     Listed,
-    /// The registry listed it when shown, so no change was shown.
     ShownListed,
     Because(String),
 }
@@ -421,8 +382,6 @@ impl From<&str> for Left {
     }
 }
 
-/// The state directory of the folder the registry lists as `holder` now,
-/// refused unless it is `state_dir`, the one claimed.
 fn still_at_path(
     holder: &Remembering,
     listed: &[Registered],
@@ -442,7 +401,6 @@ fn still_at_path(
     }
 }
 
-/// What a forget changed in one folder.
 #[derive(Default)]
 struct Changed {
     released: Vec<String>,
@@ -450,8 +408,6 @@ struct Changed {
     not_released: Vec<String>,
 }
 
-/// Forgets `target` in the folder `holder` names, under its writer lock,
-/// and answers what it changed, or why nothing in it changed.
 fn forget_in(
     holder: &Remembering,
     target: &Path,
@@ -472,10 +428,7 @@ fn forget_in(
                 other => because("it could not be claimed")(&other),
             },
         )?;
-    // The folder may have moved while its watch held it, with another listed
-    // at its path.
     still_at_path(holder, &registry_read()?, &state_dir)?;
-    // Compared before any open that can write, which tidies the store.
     let read = Core::read_directory(&state_dir, &label)
         .and_then(|core| bound_store(&core, &state_dir))
         .map_err(|error| because("its saved state cannot be read")(&error))?;
@@ -490,8 +443,6 @@ fn forget_in(
             return Ok(Err(NOT_SHOWN.into()));
         }
         let conn = core.conn()?;
-        // Every entry as written: one `gone` drops, such as a rootless entry
-        // at an empty mount point, may be a folder whose volume is away.
         let commit = |written: &[Registered]| -> Result<std::result::Result<_, Left>> {
             if let Err(reason) = still_at_path(holder, written, &state_dir) {
                 return Ok(Err(reason.into()));
@@ -528,8 +479,6 @@ fn forget_in(
                 }
                 let rest = without(&unsure, target);
                 if rest.is_empty() && !shown_waits.is_empty() {
-                    // Shown as staying held, so the person did not agree to
-                    // its release.
                     if !changed.not_released.contains(&file.path) {
                         changed.not_released.push(file.path.clone());
                     }
@@ -580,12 +529,10 @@ fn remembered_in(conn: &Connection) -> Result<Vec<Registered>> {
     }
 }
 
-/// Which store was read: its state directory, its file and the id it holds.
 fn store_key(place: &str, mark: (u64, u64), id: Option<&str>) -> String {
     format!("{place}/{}:{}/{}", mark.0, mark.1, id.unwrap_or_default())
 }
 
-/// The directories `unsure` waits on but `target`.
 fn without(unsure: &state::Unsure, target: &Path) -> Vec<PathBuf> {
     unsure
         .waits_on
@@ -596,8 +543,6 @@ fn without(unsure: &state::Unsure, target: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Why a hold still waits on `rest`, the directories left once one is
-/// forgotten, with the step that settles it.
 fn narrowed_reason(rest: &[PathBuf], written: &[Registered]) -> String {
     let is_listed = |dir: &PathBuf| written.iter().any(|entry| &entry.dir == dir);
     match rest {

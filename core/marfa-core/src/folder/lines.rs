@@ -17,7 +17,6 @@ use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 
-/// A file's links and lines, read once every file in the scan is bound.
 pub(super) struct EdgeWork {
     pub path: String,
     pub item_id: String,
@@ -28,15 +27,10 @@ pub(super) struct EdgeWork {
     pub had_unattached: Vec<String>,
     pub had_lines: Vec<Line>,
     pub embeds: Vec<(String, Target)>,
-    /// Names whose lookup the server refused while the file was as it is
-    /// now, answered with that refusal rather than asked again.
     pub refused_lookups: BTreeMap<String, String>,
 }
 
 impl EdgeWork {
-    /// The names this file's links and lines may ask the server about, each
-    /// in the spellings `resolve_reference` tries, but for a name whose
-    /// lookup the server refused while the file was as it is.
     pub fn lookup_names(&self, types: &EdgeTypes) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         let mut take = |typed: Typed| {
@@ -66,35 +60,23 @@ impl EdgeWork {
 
 pub(super) struct Outcome {
     pub links: Vec<String>,
-    /// The file items the body's embeds name, kept apart from `links`.
     pub embedded: Vec<String>,
-    /// The embedded files left unattached while a `has-attachment` line is held.
     pub unattached: Vec<String>,
     pub lines: Vec<Line>,
     pub held: Option<String>,
-    /// The lines whose edge write the copy refused, as the server would have,
-    /// each with the reason; the record shows each as the file does.
     pub refused: Vec<(Line, String)>,
-    /// Embeds that name no file the folder sends, and why.
     pub embeds: Vec<String>,
-    /// The names whose lookup the server refused, folded, with the reason.
     pub refused_lookups: BTreeMap<String, String>,
-    /// Whether a name matched no item or more than one, which a change to
-    /// the copy can resolve.
     pub unmatched: bool,
 }
 
-/// What became of the lookups of a file's names that resolved nothing.
 struct Unresolved<'w> {
-    /// Refusals kept from an earlier judgment of the file as it is.
     known: &'w BTreeMap<String, String>,
-    /// A lookup could not be completed and can be retried.
     waiting: bool,
     unmatched: bool,
     refused: BTreeMap<String, String>,
 }
 
-/// The files on disk a folder has bound to items.
 pub(super) struct BoundFiles;
 
 impl Paths for BoundFiles {
@@ -110,11 +92,9 @@ impl Paths for BoundFiles {
     }
 }
 
-/// A file's lines by name, and the edges they name.
 type Written = (Vec<(String, Value)>, Vec<Line>);
 
 impl Resolved {
-    /// The item found, or `None` with the reason a line names nothing.
     fn settled(
         self,
         raw: &str,
@@ -152,9 +132,6 @@ struct Group<'t> {
     typed: Option<std::result::Result<Vec<Typed>, String>>,
 }
 
-/// The edge groups a file's frontmatter writes, one for each edge type and
-/// end, with the reason for each line that is not read. The real create and
-/// the dry run that judges a new file both read lines through it.
 fn front_groups<'t>(
     front: &Map<String, Value>,
     types: &'t EdgeTypes,
@@ -189,30 +166,23 @@ fn front_groups<'t>(
     groups
 }
 
-/// An edge write a file's lines ask for, and what its answer changes.
 struct Planned {
     op: EdgeOp,
     effect: Effect,
 }
 
 enum Effect {
-    /// A create; the line is refused if the copy refuses the edge.
     Created(Line),
-    /// A move of one end, which a refusal leaves where it was: `to` is the
-    /// end shown for the group `group`, `from` the end it stays at.
     Moved {
         refused: Line,
         group: usize,
         to: String,
         from: String,
     },
-    /// A delete, and the line a retype's removal reports once it is queued.
     Removed(Option<Line>),
 }
 
 impl Folder {
-    /// Whether the item can carry frontmatter, where the copy holds it: a
-    /// file item's file is its bytes.
     fn carries(&self, id: &str, catalog: &Catalog) -> Result<Option<bool>> {
         Ok(self
             .core
@@ -220,8 +190,6 @@ impl Folder {
             .map(|item| !catalog.matches(FILE_TYPE, &item.r#type)))
     }
 
-    /// The item whose file writes an edge, and its end; the other end writes
-    /// it only where the named end's file is its bytes.
     pub(super) fn writer_of(
         &self,
         edge: &Edge,
@@ -277,8 +245,6 @@ impl Folder {
         Ok(ends)
     }
 
-    /// The end an item's file writes `edge` at; a file keeps a line it typed
-    /// where the copy cannot tell the writer's kind, so it is never erased.
     fn writes(
         &self,
         item_id: &str,
@@ -304,11 +270,6 @@ impl Folder {
         Ok((typed_here && self.carries(&writer, catalog)?.is_none()).then_some(mine))
     }
 
-    /// The lines an item's file carries, a typed target kept as typed while
-    /// it still names its item, since a rewrite must not move a person's text.
-    /// `body_links` are the items the body links to or embeds;
-    /// `embedded_outside` the files it embeds that the query does not hold,
-    /// which the embed attaches.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lines_for(
         &self,
@@ -336,10 +297,6 @@ impl Folder {
             if edge.edge_type == LINK_EDGE && end == End::From && body_links.contains(&other) {
                 continue;
             }
-            // The body's embed attaches a file the query does not hold, so
-            // no line repeats it, and the record does not name it: taking the
-            // embed out leaves the attachment, which a line then shows. A file
-            // the query holds is attached only by its line.
             if edge.edge_type == ATTACHMENT_EDGE
                 && end == End::To
                 && embedded_outside.contains(&other)
@@ -368,8 +325,6 @@ impl Folder {
                 }
                 None => None,
             };
-            // Where the copy cannot tell who writes it, only the person's own
-            // line shows it; an embed's record alone never becomes a line.
             if as_typed.is_none()
                 && !self
                     .writer_of(&edge, types, catalog)?
@@ -426,8 +381,6 @@ impl Folder {
             .unwrap_or_else(|| id.to_string()))
     }
 
-    /// How a line names an item: its title where that names it alone in this
-    /// copy and can be written inside a link, and its id otherwise.
     fn shown_as(&self, id: &str, catalog: &Catalog, names: &Names) -> Result<String> {
         let Some(item) = self.core.get(id)? else {
             return Ok(id.to_string());
@@ -450,14 +403,6 @@ impl Folder {
         })
     }
 
-    /// A file's edge writes commit together. Only after they commit are their
-    /// IDs added to `queued`, so a failed batch leaves no partial record. A
-    /// line read no way it was written changes nothing of its type.
-    ///
-    /// With `removals`, only the edges the file's lines no longer name are
-    /// removed, each line added to it, and the outcome is not the file's: a
-    /// retype is queued after them, as the server holds it to every edge
-    /// still standing.
     pub(super) fn queue_edges(
         &self,
         work: &EdgeWork,
@@ -514,14 +459,10 @@ impl Folder {
                 Some((id, _)) if id == item_id => {}
                 Some((id, _)) if !named.contains(&id) => named.push(id),
                 Some(_) => {}
-                // A link naming nothing looks like a link removed.
                 None => links_resolved = false,
             }
         }
 
-        // An embed of a file is a `references` edge to its item, as a link
-        // is; one naming no file here stands removals down, as a link does,
-        // and says so.
         let mut embedded: Vec<String> = Vec::new();
         let mut embed_reasons: Vec<String> = Vec::new();
         for (raw, target) in &work.embeds {
@@ -540,12 +481,6 @@ impl Folder {
             }
         }
         embedded.retain(|id| id != item_id);
-        // A file the body newly embeds that the query does not hold is the
-        // document's own (`folder-documents/embedded-outside-search`), so the embed
-        // attaches it too. Only an embed new to the body does, whether or not
-        // a link already named the file: an attachment taken away elsewhere
-        // stays away while the embed stays. An embed whose attachment waits on
-        // a held `has-attachment` line still counts as new.
         let attach: Vec<String> = {
             let new: Vec<String> = embedded
                 .iter()
@@ -595,8 +530,6 @@ impl Folder {
 
         let mut unattached: Vec<String> = Vec::new();
         let mut lines: Vec<Line> = Vec::new();
-        // The file's edge writes are made together once every group is
-        // judged, in one transaction: all of them or none.
         let mut batch: Vec<Planned> = Vec::new();
         let mut shown_by_group: Vec<(String, End, Vec<String>)> = Vec::new();
         for ((edge_type, end), group) in &groups {
@@ -646,8 +579,6 @@ impl Folder {
                     other,
                 }));
                 if links_group {
-                    // Every change to this edge type stands down, the body's
-                    // links among them.
                     links_resolved = false;
                     named.retain(|id| work.had_links.contains(id));
                     embedded.retain(|id| work.had_embeds.contains(id));
@@ -664,8 +595,6 @@ impl Folder {
                 }
                 had.extend(work.had_links.iter().chain(&work.had_embeds).cloned());
             }
-            // An embed's attachment is made, never recorded as a line, so
-            // taking the embed out leaves it.
             let shown = desired;
             if embeds_group {
                 for id in &attach {
@@ -676,9 +605,6 @@ impl Folder {
             }
             let held: Vec<String> = current.iter().map(|edge| other_of(edge)).collect();
             let adds: Vec<&String> = wanted.iter().filter(|id| !held.contains(id)).collect();
-            // An edge the file never carried arrived from elsewhere and is
-            // not yet written; a link or an embed that names nothing looks
-            // like one gone.
             let may_remove = !links_group || links_resolved;
             let mut removes: Vec<&Edge> = current
                 .iter()
@@ -704,7 +630,6 @@ impl Folder {
             };
             let moves = group.edge_type.one_at(end) && adds.len() == 1 && !current.is_empty();
             if removals.is_some() {
-                // A move keeps its edge, and is the whole pass's to make.
                 if !moves {
                     for edge in removes {
                         batch.push(Planned {
@@ -716,8 +641,6 @@ impl Folder {
                 continue;
             }
             if moves && adds.len() == 1 && !current.is_empty() {
-                // Only an edge this file showed is its to replace; one it never
-                // showed would be dropped unseen.
                 let Some(old) = current
                     .iter()
                     .find(|edge| had.contains(&other_of(edge)) && !wanted.contains(&other_of(edge)))
@@ -735,18 +658,13 @@ impl Folder {
                     }));
                     continue;
                 };
-                // One write moves the other end, so the end is never without its edge.
                 let moved = draft(adds[0]);
                 let edit = EdgeEdit {
-                    // Unchanged on the version named, and what remakes the edge if another machine deleted it.
                     properties: old.properties.clone(),
                     base_version: Some(old.version),
                     from_id: (end == End::To).then_some(moved.from_id),
                     to_id: (end == End::From).then_some(moved.to_id),
                 };
-                // The end moved to differs from the one the edge holds, so
-                // the edit is always a write. Refused, the edge stays where it
-                // was, and the record names it there.
                 batch.push(Planned {
                     op: EdgeOp::Update {
                         id: old.id.clone(),
@@ -788,8 +706,6 @@ impl Folder {
                     (Effect::Created(line), Err(error)) => {
                         refused.push((line, local_refusal_reason(&error)));
                     }
-                    // Refused, the edge stays where it was, and the record
-                    // names it there.
                     (
                         Effect::Moved {
                             refused: line,
@@ -859,8 +775,6 @@ impl Folder {
         })
     }
 
-    /// The item of the file an embed names: `Some(None)` for one that is not
-    /// a file item, and `None` where no file here is bound at the path.
     fn embedded_item(&self, path: &str, catalog: &Catalog) -> Result<Option<Option<String>>> {
         let Some(bound) = state::bound_at(&*self.core.conn()?, path)? else {
             return Ok(None);
@@ -873,10 +787,6 @@ impl Folder {
         ))
     }
 
-    /// The edges a new document's own frontmatter lines would make, as the
-    /// create reads them, for the dry run that judges where it lands. A name
-    /// that resolves to no item, or a line the create would not act on,
-    /// contributes nothing.
     pub(super) fn own_edges(
         &self,
         front: &Map<String, Value>,
@@ -915,8 +825,6 @@ impl Folder {
         Ok(edges)
     }
 
-    /// The items a group's line names, or `None` where it changes nothing,
-    /// with the reason added.
     #[allow(clippy::too_many_arguments)]
     fn desired(
         &self,
@@ -970,8 +878,6 @@ impl Folder {
             ));
             return Ok(None);
         }
-        // At the end its type does not name, a line is the fallback for an
-        // item that cannot carry frontmatter, and nothing else.
         if let Some(written) = group.edge_type.written_from.end()
             && group.end != written
         {
@@ -1053,10 +959,6 @@ impl Folder {
         Ok(found)
     }
 
-    /// The item this device's link record says `raw` in `item_id`'s body
-    /// names, while the `references` edge to it stands and it is out of the
-    /// bin: a link to an item retitled since names it still, until the folder
-    /// rewrites the link (`folder-documents/body-link-retitled-unflagged`).
     fn recorded_link(
         &self,
         item_id: &str,
@@ -1086,9 +988,6 @@ impl Folder {
             .map(|held| held.id))
     }
 
-    /// A typed name as the edge it already names, or else as the resolver
-    /// reads it, but for a name whose lookup was refused while the file was
-    /// as it is (`folder-documents/edge-lookup-no-repeat`).
     fn resolve_typed(
         &self,
         text: &str,
