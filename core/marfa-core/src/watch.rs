@@ -490,6 +490,7 @@ impl Dispatcher<'_> {
                 panic!("a fault in the dispatcher");
             }
             while let Some(entry) = inbox.queue.pop_front() {
+                // A listener hears what was queued after it joined, and is told the state as the queue left it just before.
                 self.admit(entry.seq);
                 if entry.run.is_some() && entry.run != self.run.as_ref().map(|run| run.id) {
                     continue;
@@ -713,6 +714,7 @@ impl Dispatcher<'_> {
 
     fn change(&self, event: ChangeEvent) -> Change {
         let cursor = match self.source {
+            // Another process moves a reading handle's cursor, so it is read, not remembered.
             Source::Saves => self.held_cursor(),
             Source::Follow => self.cursor.clone(),
         };

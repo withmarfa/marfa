@@ -73,6 +73,7 @@ pub(crate) fn keep_receipts(
     Ok(())
 }
 
+/// An event naming no receipt may come before its answer, so it is kept as seen while a row write to the table awaits one.
 pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
     let (item, table, batch) = (event.item.id.as_str(), event.table.as_str(), &event.batch);
     let changes = conn

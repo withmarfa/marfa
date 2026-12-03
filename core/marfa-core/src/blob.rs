@@ -2526,6 +2526,7 @@ pub(crate) mod tests {
     fn a_partial_file_is_kept_out_of_backups_from_the_start_and_the_bytes_an_upload_names_are_not()
     {
         use crate::file_cache::tests::excluded;
+        // The system excludes its own temporary folders, so the test sits under the home folder.
         let home = std::env::var_os("HOME").expect("HOME");
         let area = tempfile::Builder::new()
             .prefix(".marfa-backup-test-")
@@ -2540,6 +2541,7 @@ pub(crate) mod tests {
         assert!(excluded(&label), "tmutil does not exclude the partial file");
         cache.leave_staging(staging);
 
+        // A mark cleared soon after it was set can come back a few milliseconds later, so the file is read again after a pause, over several rounds.
         let named = HashSet::from([hex_of(&hash).unwrap().to_string()]);
         for round in 0..20 {
             let area = tempfile::Builder::new()
@@ -2575,6 +2577,7 @@ pub(crate) mod tests {
         let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         let name = c"com.apple.metadata:com_apple_backup_excludeItem";
         // SAFETY: both names are NUL-terminated and a null buffer of size 0
+        // asks only for the attribute's size.
         unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) >= 0 }
     }
 
@@ -2594,6 +2597,7 @@ pub(crate) mod tests {
         label
     }
 
+    // A process another test thread starts holds a copy of every open descriptor until it executes, and an advisory lock lasts as long as any copy does.
     #[cfg(unix)]
     fn lock_when_free(cache: &Cache, label: &Path) -> File {
         let until = std::time::Instant::now() + Duration::from_secs(10);

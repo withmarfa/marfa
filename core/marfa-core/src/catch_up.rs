@@ -1702,6 +1702,7 @@ impl Look<'_, '_> {
         self.asked = Some(at);
         self.running = true;
         let (core, context) = (self.core, self.context);
+        // A look is an operation of its own, however long the stream has held, so it confirms the instance afresh.
         let http = self
             .http
             .confirming(&crate::http::Confirmation::new(&context.instance));
@@ -4004,6 +4005,7 @@ mod tests {
         let ended = || stream(vec![], Then::End);
         server.on("/events", vec![ended(), ended(), ended(), ended()]);
         let (_dir, core) = hydrated(&server);
+        // `follow_paced` reads the clock once when a stream opens and once after it ends, and not for a failed open, so the sixth read is the end of the third stream.
         let reads = AtomicUsize::new(0);
         let still = frozen();
         let most = QUICK.reconnect_most;

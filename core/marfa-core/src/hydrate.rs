@@ -269,7 +269,7 @@ fn attempt(
             },
         )
     };
-    // Before `expire_if_built_elsewhere`, which ends a stale copy built
+    // Before `expire_if_built_elsewhere`, which ends a stale copy built under another instance or reach.
     if let Some(reason) = refusal(&instance, &cursor, &fence)? {
         return Ok(Attempt::NotInPlace(reason));
     }
@@ -2266,7 +2266,7 @@ mod tests {
         );
     }
 
-    /// ureq's default body limit is 10 MiB.
+    /// ureq 3.5.2 limits `read_to_string` and `read_to_vec` to 10 MiB by default.
     #[test]
     fn a_hydration_takes_a_read_of_pinned_rows_over_ten_mib() {
         let server = Scripted::start();

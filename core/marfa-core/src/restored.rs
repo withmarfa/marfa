@@ -699,6 +699,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             }
         }
     }
+    // A write waiting on a row the server no longer holds is sent only once the create that puts the row back is answered.
     let kept_ids: HashSet<String> = kept.iter().cloned().collect();
     for row in store::queued_writes(tx)? {
         if kept_ids.contains(&row.id) {
@@ -847,11 +848,13 @@ fn keep_create(
         base_version: None,
     };
     let payload = draft.payload(&held.id)?;
+    // At version 0, as every row a waiting create shows (`Draft::wire`).
     let mut row = held.as_wire();
     row.version = 0;
     store::upsert_item(tx, &row, Some(&held.tags), &catalog.indexing(&held.r#type))?;
     crate::write::pin_unless_declared(tx, catalog, &held.r#type, held.tier, &held.id)?;
     let create = enqueue(tx, WriteKind::CreateItem, held, None, &payload, bytes)?;
+    // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
     store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());
     if !held.tags.is_empty() {

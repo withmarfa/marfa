@@ -72,7 +72,7 @@ impl Core {
         self.hydrate_with(types, tier, &[])
     }
 
-    /// Ended with `Canceled` soon after `stop` is raised, leaving the copy unfinished: lists and searches answer marked partial and writes are refused; the queue is untouched.
+    /// Ended with `Canceled` soon after `stop` is raised, leaving the copy unfinished: lists and searches answer marked partial and writes are refused; the queue is untouched. Stopped while it waits for a table fill, it leaves the copy as it was.
     pub fn hydrate_until(
         &self,
         types: &[String],
@@ -136,6 +136,7 @@ impl Core {
         Ok(report)
     }
 
+    /// Holds every edge of `edge_types` the key reads, whichever ends the copy holds.
     pub fn hydrate_with(
         &self,
         types: &[String],
