@@ -21,13 +21,7 @@ import {
   type Followed,
 } from "./binding.shared.js";
 
-/**
- * The queue through the binding: the rules that need two calls on one
- * working copy, one of them held where it reads the server, and the rule
- * about the typed value a binding hands an app. The command runs one call
- * in a process of its own, and prints the stored verdict and reason, so
- * none of them can be reached through it.
- */
+/** The command runs one call per process and prints the stored verdict and reason, so these rules need two calls on one copy, through the binding. */
 
 let harness: Followed | undefined;
 
@@ -52,7 +46,6 @@ function held() {
   };
 }
 
-/** An answer the fixture lets through when it chooses. */
 function gate(): { until: Promise<void>; open: () => void } {
   let open: () => void = () => {};
   const until = new Promise<void>((resolve) => {
@@ -69,7 +62,6 @@ async function queueOf(
   return queue.ok ? queue.value : [];
 }
 
-/** The item the server holds once another device has moved it on. */
 function movedOn(): Answer {
   return answers.updated(
     wireItem({
@@ -333,7 +325,6 @@ describe("two drains in one process", () => {
 });
 
 describe("a withdraw while the copy changes under it", () => {
-  /** A write blocked `ancestor_unavailable`, and an edit of another property still waiting behind it. */
   async function blocked(
     label: string,
     read: Answer[],
@@ -458,7 +449,6 @@ describe("a drain while another call changes the copy", () => {
           }),
         ),
       ],
-      // The item has gone from the server by the time it is read back.
       read: [
         {
           kind: "gated",
@@ -514,7 +504,6 @@ describe("a drain while another call changes the copy", () => {
     });
     harness = own;
     const { device, server } = own;
-    // A create the server will not take, blocked, with an edit held for it.
     const created = await device.createItem({
       type: "core.note",
       properties: { title: "mine", body: "mine" },
@@ -587,7 +576,6 @@ describe("a drain while another call changes the copy", () => {
 });
 
 describe("taking the answered writes", () => {
-  /** Two notes the server takes and a third it refuses, drained. */
   async function answered(label: string): Promise<{
     device: Followed["device"];
     taken: string[];
@@ -634,10 +622,6 @@ describe("taking the answered writes", () => {
     expect(again.ok && again.value, JSON.stringify(again)).toEqual([]);
   });
 
-  /**
-   * A refused tag (a write with no content), an accepted tag, drained, and a
-   * tag queued after it that no drain has answered.
-   */
   async function answeredTags(label: string): Promise<{
     harness: Followed;
     refused: string;

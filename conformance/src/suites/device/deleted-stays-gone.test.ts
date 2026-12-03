@@ -13,16 +13,7 @@ import type { SseFrame } from "../../device/scripted-server.js";
 import { scriptHydration, scriptWrites, startHarness } from "./harness.js";
 import type { Harness } from "./harness.js";
 
-/**
- * An item or an edge this device removed stays out of the copy until the copy
- * reads the event of that removal (`device/deleted-stays-gone`,
- * `device/deleted-edge-stays-gone`). An event older than the removal can
- * still be ahead of the cursor when the server accepts it, and applied as it
- * stands it puts the removed thing back.
- *
- * Every device command is a fresh process, so each catch-up here is also a
- * reopen of the copy.
- */
+/** An event older than the removal can still be ahead of the cursor when the server accepts it, and applied as it stands it puts the removed thing back. Every device command is a fresh process, so each catch-up is also a reopen. */
 
 let harness: Harness | undefined;
 
@@ -35,8 +26,6 @@ const GONE = "01900000-0000-7000-8000-0000000000b1";
 const STAYS = "01900000-0000-7000-8000-0000000000b2";
 const THIRD = "01900000-0000-7000-8000-0000000000b3";
 
-/** A copy following the log from event 10, which answers each catch-up with
- *  the frames `events` holds at the time. */
 async function following(
   label: string,
   rows: Array<{ id: string; state?: "active" | "trashed"; version?: number }>,
@@ -62,7 +51,6 @@ async function following(
   return started;
 }
 
-/** Whether the copy holds the item, in the bin or out of it. */
 async function holds(started: Harness, id: string): Promise<boolean> {
   if ((await started.device.get(id)).ok) return true;
   const trashed = await started.device.list({ state: "trashed" });
@@ -125,7 +113,6 @@ describe("an item this device purged stays gone until the purge's event", () => 
       copyItemEvent("11", "item.updated", gone(3, "before the purge")),
       copyItemEvent("12", "item.updated", stays(2)),
     ];
-    // A copy that lets the item back in reads it whole as it enters.
     harness.server.copyAnswer(
       "GET",
       `/items/${GONE}`,
@@ -143,7 +130,6 @@ describe("an item this device purged stays gone until the purge's event", () => 
       "an event older than the purge put the purged item back",
     ).toBe(false);
 
-    // A later command opens the copy again and still keeps it out.
     await caughtUp(harness);
     expect(await holds(harness, GONE)).toBe(false);
   });

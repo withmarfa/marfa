@@ -17,13 +17,7 @@ import {
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { queuedEdit, requireBinary } from "./harness.js";
 
-/**
- * A move of an edge's end made through a working copy, against a real
- * server (`queue-and-verdicts/edge-move-one-update`, `queue-and-verdicts/edge-move-shown` and `queue-and-verdicts/edge-move-waits-new-end`): one write, sent when the copy
- * comes back online, refused as a whole, and held for the create of the item
- * it moves to. Every call to the device is a process of its own, so each
- * step reads the queue and the copy a restart left.
- */
+/** Every call to the device is a process of its own, so each step reads the queue and the copy a restart left. */
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -45,10 +39,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/**
- * A proxy in front of the server that can be taken offline, and records
- * every write the device sends through it.
- */
 async function proxied(): Promise<{
   url: string;
   writes: string[];
@@ -149,7 +139,6 @@ async function parentOf(
   return made.data.edge;
 }
 
-/** The parents the server holds for `child`, read from its backrefs. */
 async function serverParents(child: string): Promise<string[]> {
   const read = await client.listItemBackrefs(child, { edge_type: "parent-of" });
   expect(read.ok, JSON.stringify(read.error)).toBe(true);
@@ -196,8 +185,7 @@ it("re-parents a note offline in one write a real server takes, never leaving it
 
     proxy.setOnline(true);
     await withStreamAtCursor(apiUrl, apiKey, { signal }, async (stream) => {
-      // A move of an edge's source changes the server's reach
-      // (`reach/moves-edge-from`): the move is answered, and the copy expires.
+      // A move of an edge's source changes the server's reach: the move is answered, and the copy expires.
       const drained = await device().drain();
       expect(drained.ok).toBe(false);
       if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
@@ -287,9 +275,7 @@ it("re-parents several notes in one drain a real server takes, and one hydration
       );
     }
 
-    // Each move changes the server's reach
-    // (`reach/moves-edge-from`), and the drain goes on to send
-    // the ones behind the first, ending once with the copy expired.
+    // Each move changes the server's reach, and the drain goes on to send the ones behind the first, ending once with the copy expired.
     const drained = await device.drain();
     expect(drained.ok).toBe(false);
     if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
@@ -327,8 +313,7 @@ it("puts the edge back at its old parent when the server refuses the move for a 
     const middle = await note("middle");
     const bottom = await note("bottom");
     const upper = await parentOf(top, middle);
-    // The cycle runs through a task outside the slice, and the copy holds no
-    // edge from it, so only the server can see it (`queue-and-verdicts/edge-judged-held`).
+    // The cycle runs through a task outside the slice and the copy holds no edge from it, so only the server can see it.
     const between = await client.createItem({
       type: "core.task",
       source: ctx.source,

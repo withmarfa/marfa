@@ -12,12 +12,7 @@ import {
 } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A folder whose directory git tracks: `folders add` warns and adds it all the
- * same. Each case makes its repository in a temporary directory, so the
- * person's own repositories are never read, and runs git with a home of its
- * own so no global setting of the machine reaches it.
- */
+/** Each case makes its repository in a temporary directory so the person's own repositories are never read, and runs git with a home of its own so no global setting of the machine reaches it. */
 
 const SETTINGS: FolderSettings = { query: { types: ["core.note"] } };
 const WARNING = "marfa: warning: ";
@@ -43,9 +38,7 @@ interface Placed {
 
 interface Machine {
   root: string;
-  /** Runs git in `dir`. */
   git: (dir: string, ...args: string[]) => void;
-  /** A directory at `below` the machine's root, made if it is not there. */
   place: (below: string) => Promise<Placed>;
 }
 
@@ -127,7 +120,6 @@ function warnings(stderr: string): string[] {
   return stderr.split("\n").filter((line) => line.startsWith(WARNING));
 }
 
-/** A repository at `repo` with a tracked `code/` and an ignored `marfa/`. */
 function repository(machined: Machine, repo: string): void {
   mkdirSync(repo, { recursive: true });
   machined.git(repo, "init", "-q");

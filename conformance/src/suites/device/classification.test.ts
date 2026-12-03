@@ -29,18 +29,8 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/**
- * "Which failures retry, and which do not."
- *
- * The split is the whole of the classification and it is closed. A device
- * that retries the wrong class either loops on a refusal it will always get
- * or strands a good write behind a network that came back — and both of those
- * are silent, because the queue looks the same either way.
- */
-
 const HELD = { id: "01a00000-0000-7000-8000-00000000000a", version: 3 };
 
-/** The nine, as the contract names them (`queue-and-verdicts/blocked-reasons-closed`). */
 const BLOCKED_REASONS = [
   "credential_refused",
   "key_spent",
@@ -67,7 +57,6 @@ function held() {
   };
 }
 
-/** The item the server holds, for a refusal to be reconciled against. */
 function serverRow(): ScriptedWrites["read"] {
   return [
     answers.updated(
@@ -80,18 +69,11 @@ function serverRow(): ScriptedWrites["read"] {
   ];
 }
 
-/**
- * The store's clock, moved to `minutes` ahead of the real one by the debug
- * build's `clock-offset` fault, for every command that follows. The server's
- * claim on a key lasts a minute, and a keyed write can stay on the wire five
- * minutes before the server claims it, so a claim can stand six minutes after
- * a send, which no fixture waits for.
- */
+/** The store's clock moved ahead by the debug build's `clock-offset` fault: the server's claim on a key lasts a minute and a keyed write can wait five on the wire, so a claim can stand six minutes after a send, which no fixture waits for. */
 function clockAt(minutes: number): void {
   process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
 }
 
-/** Queue one update to the held item, script the answers, and drain `times`. */
 async function drainAgainst(
   harness: Harness,
   writes: ScriptedWrites,
@@ -142,8 +124,7 @@ async function queueOf(harness: Harness): Promise<QueuedWrite[]> {
 describe("an environmental failure retries and is never counted", () => {
   it("retries an environmental failure past the ceiling without counting it", async () => {
     harness = await hydratedHarness("class-environmental", { items: held() });
-    // Six attempts, one past the ceiling. A device that counted them would
-    // have killed the write on the fifth.
+    // Six attempts, one past the ceiling: a device that counted them would have killed the write on the fifth.
     const reports = await drainAgainst(
       harness,
       { update: [{ kind: "drop" }] },
@@ -280,7 +261,6 @@ describe("an environmental failure retries and is never counted", () => {
         refusal(400, "invalid_properties", "no such property"),
         { kind: "drop" },
       ],
-      // A refused create is read back, and the server holds no such item.
       read: [refusal(404, "item_not_found", "no such item")],
     });
     const drained = await device.drain();
@@ -461,8 +441,6 @@ describe("an environmental failure retries and is never counted", () => {
       reports[1]?.retry_after_seconds,
       "the server said how long to wait and the device did not pass it on, so a caller draining in a loop ignores it",
     ).toBe(12);
-    // And the write lands once the server is back, which is the point of
-    // not counting: nothing had to release it.
     expect(
       reports[2]?.verdicts[0]?.verdict,
       "a write that waited out an outage was not taken when the server returned, so the outage cost the write",
@@ -667,11 +645,7 @@ describe("the class that is neither retries and is counted", () => {
     ).toBe("accepted");
   });
 
-  /**
-   * The store failing, or filling, between an answer and its verdict cannot
-   * be timed from outside, so a debug build injects it (`fault.rs` in the
-   * core) for the write the fault names.
-   */
+  /** The store failing or filling between an answer and its verdict cannot be timed from outside, so a debug build injects it for the write the fault names. */
   async function storeFaulted(label: string, fault: string) {
     harness = await hydratedHarness(label, { items: held() });
     const { server, device } = harness;
@@ -875,8 +849,6 @@ describe("the class that is neither retries and is counted", () => {
       reports.slice(0, 5).map((report) => report.verdicts[0]?.refusals),
       "an answer the server's claim could still stand behind was counted, so five drains inside one claim made the write dead",
     ).toEqual([0, 0, 0, 0, 0]);
-    // A 409 that is neither of the two blocking ones: the status alone does
-    // not decide, and this is the case that says so.
     expect(
       reports.slice(0, 5).map((report) => report.verdicts[0]?.verdict),
       "a key still in flight was blocked, refused or marked dead, and a further attempt clears it",
@@ -1317,8 +1289,7 @@ describe("the three refusals that park a write", () => {
 describe("the ceiling, and releasing what it stopped", () => {
   it("counts refusals rather than attempts, so a long outage does not exhaust the ceiling", async () => {
     harness = await hydratedHarness("class-outage", { items: held() });
-    // Ten attempts nobody answered, then one counted refusal. The count is
-    // one, not eleven: a device that could not ask has not been refused.
+    // Ten attempts nobody answered, then one counted refusal: the count is one, not eleven.
     const reports = await drainAgainst(
       harness,
       {
@@ -1350,7 +1321,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       reports[4]?.verdicts[0]?.verdict,
       "the fifth refusal did not reach the ceiling, so the ceiling is some number larger than the one the contract fixes",
     ).toBe("dead");
-    // The sixth drain does not send it at all, which is what terminal means.
     expect(
       reports[5]?.answered,
       "a dead write was sent again, so reaching the ceiling stopped nothing",
@@ -1358,10 +1328,7 @@ describe("the ceiling, and releasing what it stopped", () => {
   });
 
   it("reports one of the nine blocked reasons and no other", async () => {
-    // Every answer that blocks, each in its own store, and the set of
-    // reasons they produce compared against the nine. Both directions: a
-    // reason outside the nine is a store no later build reads, and a reason
-    // in the nine that nothing produces is a promise the device cannot keep.
+    // Every answer that blocks, each in its own store, compared both ways against the nine: a reason outside them is a store no later build reads, and one that nothing produces is a promise the device cannot keep.
     const reached = new Set<string>();
     const blocking: ScriptedWrites[] = [
       { update: [refusal(401, "unauthorized", "revoked")] },
@@ -1415,9 +1382,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       await waiting.stop();
     }
 
-    // The sixth comes from no one answer either: a create a gateway refuses
-    // in three drains running, the first five minutes ago, set aside once the
-    // create sent to test it is taken and it fails again.
     const failing = await hydratedHarness("class-reasons-failing-alone", {
       items: held(),
     });
@@ -1475,8 +1439,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       await failing.stop();
     }
 
-    // The seventh comes from a hydration: a write queued against one
-    // instance, and the copy built again from another now at the address.
     const moved = await startHarness("class-reasons-instance-changed");
     try {
       let instance = SCRIPTED_INSTANCE;
@@ -1509,8 +1471,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       await moved.stop();
     }
 
-    // The eighth comes from setting aside a damaged store: a carried write
-    // whose record of how it is sent does not read.
     const damaged = await hydratedHarness("class-reasons-record-unread", {
       items: held(),
     });
@@ -1531,8 +1491,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       await damaged.stop();
     }
 
-    // The ninth comes from a hydration as well: the copy held an item that a
-    // server restored to a point behind the copy's cursor no longer holds.
     const restored = await startHarness("class-reasons-server-restored");
     try {
       let head = "10";
@@ -1599,15 +1557,12 @@ describe("the ceiling, and releasing what it stopped", () => {
         answers.updated(wireItem({ id, version: 2 })),
       ],
     });
-    // The create fails to reach the server, so the update is held.
     expect((await harness.device.drain()).ok).toBe(true);
     expect(
       (await queueOf(harness)).find((row) => row.id === edit.value.id)?.reason,
       "the update was not held although the create it waits for never landed",
     ).toBe("awaiting_dependency");
 
-    // Now the create is answered. Nothing releases the update: it is
-    // released by the dependency being answered and by nothing a caller does.
     const drained = await harness.device.drain();
     expect(drained.ok).toBe(true);
     if (!drained.ok) return;
@@ -1615,8 +1570,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       drained.value.verdicts.map((verdict) => verdict.verdict),
       "the held write was not released when its create was answered, so it waits for a caller who was never told to release it",
     ).toEqual(["accepted", "accepted"]);
-    // And within one drain rather than needing a second, because the create
-    // that released it was answered in this same pass.
     expect(
       drained.value.answered,
       "the create and the write it released did not both go in one pass, so every dependency costs an extra drain",
@@ -1637,10 +1590,7 @@ describe("the ceiling, and releasing what it stopped", () => {
     ).toBe(true);
     if (!created.ok) return;
     const id = created.value.item_id ?? "a";
-    // The update names the create, so it carries a dependency — and is then
-    // refused by the server on its own merits. The two facts together are
-    // the case: a release that read the dependency alone would clear a
-    // terminal refusal and send the write a second time.
+    // The update names the create, so it carries a dependency, and is then refused on its own merits: a release that read the dependency alone would clear a terminal refusal and send the write a second time.
     const edit = await harness.device.update(id, {
       properties: { title: "child" },
       version: 0,
@@ -1654,7 +1604,6 @@ describe("the ceiling, and releasing what it stopped", () => {
     scriptWrites(harness.server, {
       create: [answers.created(wireItem({ id, version: 1 }))],
       update: [refusal(400, "invalid_properties", "not a title")],
-      // The refusal is reconciled, which reads the server's item back.
       read: [
         answers.updated(
           wireItem({
@@ -1771,8 +1720,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       });
       expect(edit.ok, JSON.stringify(edit)).toBe(true);
     }
-    // One write meets a spent key and is blocked on the first answer; the
-    // other is answered unreadably until the ceiling kills it.
     scriptWrites(server, {
       update: [
         (request) =>
@@ -1962,8 +1909,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       source: "notes",
       sourceId: "first.md",
     });
-    // Carries the natural key of the item the copy holds, so it is a write to
-    // that item, and the edit queued after it follows it.
     const keyed = await device.create({
       type: "core.note",
       properties: { title: "again", body: "kept" },
@@ -2013,8 +1958,7 @@ describe("the ceiling, and releasing what it stopped", () => {
       items: held(),
     });
     const { device, server } = harness;
-    // The key claims `notes` only once this flips, as an operator granting
-    // the claim would make it.
+    // The key claims `notes` only once this flips.
     let claimed = false;
     const minted = new Map<string, string>();
     const current = new Map<string, Record<string, unknown>>();
@@ -2049,8 +1993,7 @@ describe("the ceiling, and releasing what it stopped", () => {
               reason: "something else",
             });
           }
-          // The allow-list's refusal: the same status and code, naming the
-          // list beside the source (`types/source-allowlist`).
+          // The allow-list's refusal: the same status and code, naming the list beside the source.
           if (sent.source === "listed") {
             return refusal(
               403,
@@ -2196,8 +2139,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       ),
       "every create naming the unclaimed source went out, one refusal per create",
     ).toHaveLength(1);
-    // Only that source: the rest of the queue carries on, and the drain does
-    // not stop as it does for a refused credential.
     expect(verdictOf(own.value.id)?.verdict).toBe("accepted");
     expect(verdictOf(other.ok ? other.value.id : "")?.verdict).toBe("accepted");
     expect(drained.value.stopped).toBeNull();
@@ -2217,9 +2158,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       "the drain did not say which source the key does not claim, and `credential_refused` alone reads as a key that no longer works",
     ).toEqual(["notes"]);
 
-    // Nothing was reconciled away: the item the create was queued as is still
-    // held, and an edit of it waits for the create rather than going to an id
-    // the server does not hold.
     expect((await device.get(local)).ok).toBe(true);
     const edit = await device.update(local, {
       properties: { title: "a, edited" },
@@ -2231,7 +2169,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       edit.value.depends_on,
       "an edit of an item whose create is blocked did not wait for it, so it goes out to an id the server never held and is refused",
     ).toEqual([first.value.id]);
-    // An edge from that item waits for the create as well.
     const linked = await device.createEdge({
       source: local,
       target: HELD.id,
@@ -2241,7 +2178,6 @@ describe("the ceiling, and releasing what it stopped", () => {
     if (!linked.ok) return;
     expect(linked.value.depends_on).toEqual([first.value.id]);
 
-    // Still unclaimed: one create finds that out, and nothing else is sent.
     const before = server.requests.length;
     const again = await device.drain();
     expect(again.ok).toBe(true);
@@ -2252,8 +2188,6 @@ describe("the ceiling, and releasing what it stopped", () => {
         .map((request) => `${request.method} ${request.pathname}`)
         .filter((sent) => sent !== "GET /"),
     ).toEqual(["POST /items"]);
-    // The edge's create is held behind the item's now, and an edit of the edge
-    // waits for it in turn rather than going to an edge the server lacks.
     const reworded = queuedEdit(
       await device.updateEdge(linked.value.edge_id ?? "", {
         properties: { note: "reworded" },
@@ -2267,8 +2201,6 @@ describe("the ceiling, and releasing what it stopped", () => {
       "an edit of an edge whose create is held did not wait for it",
     ).toEqual([linked.value.id]);
 
-    // The key claims the source now. The next drain sends both creates and
-    // the edit, on the version the create was answered with, with no release.
     claimed = true;
     const granted = await device.drain();
     expect(granted.ok, JSON.stringify(granted)).toBe(true);
@@ -2414,7 +2346,6 @@ describe("a blocked write a later accepted edit covers", () => {
 });
 
 describe("withdrawing a write that can never be sent", () => {
-  /** The item the server holds once another device has moved it on. */
   function movedOn(): ScriptedWrites["read"] {
     return [
       answers.updated(
@@ -2723,7 +2654,6 @@ describe("withdrawing a write that can never be sent", () => {
     expect(created.ok, JSON.stringify(created)).toBe(true);
     if (!created.ok) return;
     const local = created.value.item_id ?? "";
-    // The first send landed: the server holds the item the create made.
     let landed = false;
     const made = (version: number, title: string) =>
       wireItem({
@@ -2805,13 +2735,6 @@ describe("withdrawing a write that can never be sent", () => {
     ).toEqual([[edit.value.id, "accepted"]]);
   });
 
-  /**
-   * A create whose first send landed, then blocked `key_spent` when it went
-   * again. The server holds `served(id)` under the id the device minted, and
-   * a read finds it only once `land` is called; before that a read finds no
-   * item, as for a create no send landed. A read of any other item finds
-   * none.
-   */
   async function keySpentCreate(
     label: string,
     draft: Draft,
@@ -2909,11 +2832,6 @@ describe("withdrawing a write that can never be sent", () => {
     ).toEqual([[`/items/${id}`, "1"]]);
   });
 
-  /**
-   * An edit of the title made on a create blocked `key_spent`, withdrawn
-   * once the server holds the item at version 2 as `served` draws it.
-   * Answers the version the edit was then sent on.
-   */
   async function editSentAfterLandedWithdraw(
     label: string,
     served: { title: string; body: string },
@@ -2992,14 +2910,6 @@ describe("withdrawing a write that can never be sent", () => {
     ).toBe(1);
   });
 
-  /**
-   * A delete made on a create blocked `key_spent`, withdrawn once the server
-   * holds the item at version 2 with `title`. A create that names its time
-   * and source finds them on the item. One that names neither finds what the
-   * server chose: its own source, a schema version past 1, and the creation
-   * time, or `occurredAt` where another writer has since set one. Answers
-   * the version each `DELETE` named, and the verdict the delete reached.
-   */
   async function deleteAfterLandedWithdraw(
     label: string,
     title: string,
@@ -3517,10 +3427,6 @@ describe("withdrawing a write that can never be sent", () => {
     expect((await device.get(local)).ok).toBe(false);
   });
 
-  /**
-   * An ordinary create blocked by a scripted ancestor refusal,
-   * with an edit of its item held for it.
-   */
   async function createHeldFor(label: string): Promise<{
     harness: Harness;
     create: QueuedWrite;
@@ -3538,8 +3444,7 @@ describe("withdrawing a write that can never be sent", () => {
     if (!created.ok) throw new Error("unreachable: the assertion above threw");
     const local = created.value.item_id ?? "";
     scriptWrites(own.server, {
-      // The server does not produce this refusal for an unkeyed create;
-      // device.md lists it as a classifier/withdraw fixture, not wire fidelity.
+      // The server does not produce this refusal for an unkeyed create; the fixture isolates the withdraw classification.
       create: [
         answers.ancestorUnavailable(
           {
@@ -3554,7 +3459,6 @@ describe("withdrawing a write that can never be sent", () => {
           0,
         ),
       ],
-      // The blocked local create has no server item.
       read: [refusal(404, "item_not_found", "Item not found")],
     });
     expect((await own.device.drain()).ok).toBe(true);
@@ -3666,7 +3570,7 @@ describe("withdrawing a write that can never be sent", () => {
           status,
         );
       scriptWrites(server, {
-        // An unkeyed create cannot receive this refusal from the server; this isolates withdrawal classification.
+        // The server does not produce this refusal for an unkeyed create; the fixture isolates the withdraw classification.
         create: [
           outcome === "withdrawn"
             ? refusal(
@@ -3828,8 +3732,6 @@ describe("withdrawing a write that can never be sent", () => {
       [tagged.value.id, "refused"],
     ]);
 
-    // An empty list names nothing, so nothing goes; the test below this one
-    // shows a clearing of every answered write taking the tag.
     const none = await device.forget([]);
     expect(none.ok && none.value, JSON.stringify(none)).toBe(0);
     expect((await queueOf(harness)).map((row) => row.id)).toEqual([
@@ -3860,14 +3762,11 @@ describe("withdrawing a write that can never be sent", () => {
     const kept = await device.forget();
     expect(kept.ok && kept.value, JSON.stringify(kept)).toBe(0);
     expect(await queueOf(harness)).toHaveLength(2);
-    // A tag carries nothing a person wrote.
     const tagged = await device.addTag(setup.local, "mine");
     expect(tagged.ok, JSON.stringify(tagged)).toBe(true);
 
     expect((await device.withdraw(setup.create.id)).ok).toBe(true);
-    // The edit held for the create carries what a person wrote, so it stays
-    // refused until it is discarded (`queue-and-verdicts/clear-keeps-content`);
-    // the tag held for it goes with the clearing.
+    // The edit held for the create carries what a person wrote, so it stays refused until discarded; the tag held for it goes with the clearing.
     const cleared = await device.forget();
     expect(cleared.ok, JSON.stringify(cleared)).toBe(true);
     expect(
@@ -3883,9 +3782,6 @@ describe("withdrawing a write that can never be sent", () => {
     );
     expect(await queueOf(harness)).toEqual([]);
 
-    // And an answered create kept only by an edit of its item that was
-    // blocked: clearing keeps it while the edit may be released, and clears
-    // it once the edit is withdrawn.
     const answered = await hydratedHarness("class-withdraw-forget-answered", {
       items: held(),
     });

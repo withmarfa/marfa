@@ -49,21 +49,7 @@ import { refusedCode } from "../../device/refusal.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * The control on the scripted server.
- *
- * Every other file here drives a device against answers this suite writes, and
- * a suite that writes its own answers can write wrong ones: the device would
- * then pass against a server nobody runs, and the contract would be describing
- * the fixtures rather than Marfa. So for every case the real server can be
- * made to produce, the scripted answer is held against the real one, field by
- * field, for the fields a device reads.
- *
- * What the real server cannot be made to produce is listed in `spec/device.md`
- * with a reason for each entry. Those are the cases this file cannot check,
- * and naming them is the whole of what makes the rest of the scripting
- * trustworthy.
- */
+/** The scripted server is held against the real one, field by field for the fields a device reads, for every case the real server can be made to produce; what it cannot produce is listed in `spec/device.md` with a reason. */
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -107,7 +93,6 @@ function at(value: unknown, path: string): unknown {
     );
 }
 
-/** `undefined` reads as absent; everything else reads as its JSON type. */
 function kindAt(value: unknown, path: string): string {
   const found = at(value, path);
   if (found === undefined) return "absent";
@@ -116,28 +101,12 @@ function kindAt(value: unknown, path: string): string {
 }
 
 interface Fields {
-  /** Paths whose value has to be the same on both sides. */
   same?: string[];
-  /** Paths where only the JSON kind can be compared, because a run determines the value. */
   shape?: string[];
-  /**
-   * Keys the two sides deliberately differ on, each one a decision rather
-   * than an oversight.
-   *
-   * Written as a list because the check below is otherwise total: every key
-   * one side returns must be one the other returns too. Without that, the
-   * control only ever compared the paths somebody remembered to list, and a
-   * field the server grew — or one nobody thought of — was invisible to it.
-   * A device reading such a field is green here and meets something else in
-   * production, which is the single thing this file exists to prevent.
-   *
-   * An entry covers the path and everything under it, so a subtree the
-   * scripted server has no reason to mirror is one line rather than sixty.
-   */
+  /** Keys the two sides deliberately differ on, each one a decision. An entry covers the path and everything under it. */
   absent?: string[];
 }
 
-/** Every key path in an object, depth-first, arrays counted as leaves. */
 function keyPaths(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return [];
@@ -151,17 +120,7 @@ function keyPaths(value: unknown, prefix = ""): string[] {
   return paths;
 }
 
-/**
- * The scripted answer and the real one have to agree on the status, on the
- * value of every field a device decides something by, and on the presence and
- * kind of every field a run mints for itself.
- *
- * Comparing kinds alone is not enough: a scripted `error.code` of "nope" is a
- * string, so is the server's, and the code is the one field the device
- * classifies a refusal by. Comparing values alone is not possible either,
- * because an id, a version and an instant differ every run — hence the two
- * lists.
- */
+/** Comparing kinds alone is not enough: a scripted `error.code` of "nope" is a string like the server's, and the code is the field a device classifies a refusal by. Comparing values alone is impossible, since an id, a version and an instant differ every run. */
 function expectFidelity(
   name: string,
   real: Observed,
@@ -185,13 +144,8 @@ function expectFidelity(
       `the scripted answer for ${name} and the server disagree about whether \`${path}\` is there and what kind of thing it is, so a device satisfying this suite would meet something else in production`,
     ).toBe(kindAt(real.body, path));
   }
-  // Total over the keys, in both directions, rather than over the ones this
-  // call listed. The two lists above say what has to agree; these say that
-  // nothing on either side went unnoticed, which is the failure the lists
-  // cannot catch, because a field nobody listed is a field nobody compared.
+  // Total over the keys, in both directions: a field nobody listed is a field nobody compared.
   const declared = fields.absent ?? [];
-  // A declared path covers its own subtree: `error.details` stands for
-  // `error.details` and everything below it.
   const isDeclared = (path: string): boolean =>
     declared.some((entry) => path === entry || path.startsWith(`${entry}.`));
   const scriptedKeys = new Set(keyPaths(body));
@@ -203,10 +157,7 @@ function expectFidelity(
     missing,
     `the server answers ${name} with ${missing.join(", ")}, and the scripted server does not. A device that reads one of those is green against this suite and meets something else in production. Model the field, or list it under \`absent\` with the reason it is not modeled.`,
   ).toEqual([]);
-  // The other direction, and it is the one the harness already worried about
-  // for the `state` parameter: a scripted server more generous than the real
-  // one lets a device depend on a field production never sends, and the
-  // suite stays green the whole time.
+  // A scripted server more generous than the real one lets a device depend on a field production never sends.
   const invented = [...scriptedKeys].filter(
     (path) => !realKeys.has(path) && !isDeclared(path),
   );
@@ -287,7 +238,6 @@ describe("the scripted answers match the server's", () => {
     });
     expect(created.ok).toBe(true);
     trackItem(ctx, created.data.item.id);
-    // The body the device sends (`queue.test.ts` asserts it goes out so).
     const moved = await client.rawRequest<Record<string, unknown>>(
       `/items/${created.data.item.id}?conflict=auto`,
       {
@@ -323,8 +273,6 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("matches a create onto a natural key an item holds: named by id, and not", async () => {
-    // What a device meets when a create it queued carries a key another
-    // device's create already landed under (`queue-and-verdicts/keyed-create-no-id`).
     const sourceId = `fidelity-${ctx.runId}.md`;
     const first = await client.createItem({
       type: "core.note",
@@ -335,7 +283,6 @@ describe("the scripted answers match the server's", () => {
     expect(first.status, JSON.stringify(first.error)).toBe(201);
     trackItem(ctx, first.data.item.id);
 
-    // A body naming an id that is not the item the key resolves.
     const named = "01a00000-0000-7000-8000-0000000000fd";
     const refused = await client.rawRequest("/items", {
       method: "POST",
@@ -368,7 +315,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // The same create naming no id lands on that item, under its id.
     const upserted = await client.rawRequest("/items", {
       method: "POST",
       body: {
@@ -447,8 +393,7 @@ describe("the scripted answers match the server's", () => {
     });
     for (const mode of ["merge", "replace"] as const) {
       const patch = {
-        // The merge stores nothing, so the replace names the version the
-        // item still holds.
+        // The merge stores nothing, so the replace names the version the item still holds.
         version: 1,
         properties_mode: mode,
         properties: {
@@ -483,11 +428,7 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("holds the scripted folder door's decisions to the server's", async () => {
-    // A folder fixture's server decides with `FolderDoor` (`folders.shared.ts`),
-    // and so does a queue fixture about an edit behind an edit
-    // (`queue.test.ts`), so each decision it makes is made here by both, on
-    // the same request, and has to come out the same: a door that decided
-    // differently would have a device passing against rules nobody runs.
+    // A folder fixture's server decides with `FolderDoor`, and so does a queue fixture about an edit behind an edit, so each decision is made here by both on the same request and has to come out the same.
     const door = new FolderDoor();
     const sourceId = `door-${ctx.runId}.md`;
     const decide = async (
@@ -515,7 +456,6 @@ describe("the scripted answers match the server's", () => {
       source_id: sourceId,
     };
 
-    // Nothing under the key: the create makes an item.
     const minted = await decide(
       "a create onto a natural key nothing holds",
       { ...keyed, version: 0, properties: { title: "door", body: "door" } },
@@ -533,9 +473,6 @@ describe("the scripted answers match the server's", () => {
     const doorId = String(at(minted.scripted, "item.id"));
     trackItem(ctx, realId);
 
-    // A create naming an id and no natural key makes that item. The same
-    // create again, once somebody has edited the item, is acknowledged with
-    // the item as it now stands.
     const ownId = {
       type: "core.note",
       id: uuidv7(),
@@ -560,8 +497,6 @@ describe("the scripted answers match the server's", () => {
       same: ["item.id", "item.version", "item.properties", "acknowledged"],
       shape: ["item.source"],
     });
-    // And again carrying a natural key nothing holds: the key resolves no
-    // item, so the id decides, and the create is still a repeat.
     await decide(
       "the same create again, carrying a natural key nothing holds",
       { ...ownId, source: ctx.source, source_id: `unkeyed-${ctx.runId}` },
@@ -577,7 +512,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // The version the item is at: the create lands on it.
     const upserted = await decide(
       "a create carrying the version its natural key's item is at",
       { ...keyed, version: 1, properties: { title: "door, again" } },
@@ -596,7 +530,6 @@ describe("the scripted answers match the server's", () => {
       "a create onto the key's item landed somewhere else on one side",
     ).toEqual([realId, doorId]);
 
-    // An id that is not the key's item: refused on both.
     const named = "01a00000-0000-7000-8000-0000000000fe";
     const refused = await decide(
       "a create naming an id that is not its natural key's item",
@@ -617,7 +550,6 @@ describe("the scripted answers match the server's", () => {
       at(refused.scripted, "error.details.existing_id"),
     ]).toEqual([realId, doorId]);
 
-    // Zero, which says nothing was read: refused, naming the item.
     const zero = await decide(
       "a create carrying version zero onto a natural key an item holds",
       { ...keyed, version: 0, properties: { title: "zero" } },
@@ -642,7 +574,6 @@ describe("the scripted answers match the server's", () => {
       "the refusal did not name the key's item on one side",
     ).toEqual([realId, doorId]);
 
-    // A version the item has moved past, colliding with what moved it.
     const stale = await decide(
       "a create carrying a version the item has moved past",
       { ...keyed, version: 1, properties: { title: "stale" } },
@@ -675,7 +606,6 @@ describe("the scripted answers match the server's", () => {
       at(stale.scripted, "current.id"),
     ]).toEqual([realId, doorId]);
 
-    // An update and a read, decided by both on the item each holds.
     const patch = async (
       name: string,
       ids: [string, string],
@@ -719,9 +649,6 @@ describe("the scripted answers match the server's", () => {
         shape: ["item.id"],
       },
     );
-    // Stale, at version 2 of an item since moved on: a change nobody else made
-    // is merged, a collision on a last-writer field is refused, and resolved
-    // where the caller asks.
     const merged = {
       same: ["item.version", "item.properties", "item.source_id"],
       shape: ["item.id"],
@@ -770,8 +697,6 @@ describe("the scripted answers match the server's", () => {
       },
       true,
     );
-    // A collision on a keep-both property, resolved: the item keeps its own
-    // value and the losing one goes to a sibling, which both sides then read.
     const keptBoth = { properties: { body: "stale body" }, version: 2 };
     const keptReal = await client.rawRequest<Record<string, unknown>>(
       `/items/${realId}?conflict=auto`,
@@ -835,9 +760,6 @@ describe("the scripted answers match the server's", () => {
         ],
       },
     );
-    // A create naming a version the item has moved past, changing only what
-    // nobody changed since: merged over the item as it stands, and answered
-    // as an upsert onto it.
     const beforeMerge = door.rows.get(doorId);
     const mergedCreate = await decide(
       "a create carrying a version the item has moved past, colliding with nothing",
@@ -856,10 +778,6 @@ describe("the scripted answers match the server's", () => {
       at(mergedCreate.real, "item.id"),
       at(mergedCreate.scripted, "item.id"),
     ]).toEqual([realId, doorId]);
-    // The same again on the version before that create, carrying the title
-    // as it stood there, which that create has changed since: the title is
-    // no change of this create's, so the item keeps the one written since,
-    // and only the body it changed is applied.
     const echoed = await decide(
       "a stale create carrying a property changed since at the value it named",
       {
@@ -899,8 +817,6 @@ describe("the scripted answers match the server's", () => {
       shape: ["error.message"],
     });
 
-    // The item in the bin: an update is refused, a read finds nothing, and a
-    // keyed create is acknowledged and not written.
     const binned = await client.deleteItem(realId);
     expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
     door.trash(doorId);
@@ -911,9 +827,6 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // The server says the item is in the bin (`errors/bin-trashed`). No
-        // device reads it yet; the device change that keeps a refused write
-        // where the person can get it back models it here when it starts to.
         absent: ["error.details"],
       },
     );
@@ -939,7 +852,6 @@ describe("the scripted answers match the server's", () => {
       at(acknowledged.scripted, "item.id"),
     ]).toEqual([realId, doorId]);
 
-    // A source the credential's key does not claim: refused, naming it.
     await decide(
       "a create naming a source its key does not claim",
       {
@@ -952,8 +864,6 @@ describe("the scripted answers match the server's", () => {
       new FolderDoor([], () => false),
     );
 
-    // An item of a type the key may not read, reached through a source it
-    // claims: refused without the item named, on both.
     const hidden = `door-hidden-${ctx.runId}`;
     const bookmark = await client.createItem({
       type: "core.bookmark",
@@ -1003,8 +913,7 @@ describe("the scripted answers match the server's", () => {
       "the server named an item its key may not read",
     ).not.toContain(bookmark.data.item.id);
 
-    // The same item in the bin: the type is asked of it before the bin is,
-    // so the key learns no more than it did of the live item.
+    // The same item in the bin: the type is asked of it before the bin is, so the key learns no more than it did of the live item.
     const hiddenBinned = await client.deleteItem(bookmark.data.item.id);
     expect(hiddenBinned.ok, JSON.stringify(hiddenBinned.error)).toBe(true);
     hiddenDoor.trash("01a00000-0000-7000-8000-0000000000bb");
@@ -1018,8 +927,6 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("holds the scripted folder door's whole-properties edits, moves and lifecycle to the server's", async () => {
-    // What a folder sends from a file's frontmatter (`folder-documents/current-replaces-properties`): its
-    // whole properties from a versioned file, a retype, and a state.
     const door = new FolderDoor();
     const id = uuidv7();
     const created: DoorCreate = {
@@ -1103,8 +1010,6 @@ describe("the scripted answers match the server's", () => {
       stale.scripted,
       whole,
     );
-    // Whole properties at a stale version leaving out a field another
-    // writer changed since: a clear that collides, resolved by the policy.
     const resolved = [
       ...whole,
       "conflict_resolution.fields",
@@ -1208,9 +1113,7 @@ describe("the scripted answers match the server's", () => {
           type: "core.note",
         },
         ["body", "title"],
-        // core.note declares both of its text fields keep-both
-        // (`types/merge-policy`); a policy naming one of them would send a device
-        // looking for a sibling it was never told to expect.
+        // core.note declares both of its text fields keep-both; a policy naming one of them would send a device looking for a sibling it was never told to expect.
         {
           fields: { body: "keep_both_copies", notes: "keep_both_copies" },
           default: "last_writer_wins",
@@ -1392,8 +1295,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // The other arm: a collision on a last-writer-wins field alone resolves
-    // with no sibling to name, and a device has to tell the two apart.
     const lww = await note({ title: "base", body: "untouched" });
     expect(
       (
@@ -1452,12 +1353,7 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // The server's diagnostics for a validation refusal, naming the
-        // field that failed. Not mirrored because a device classifies a
-        // refusal by its code (`queue-and-verdicts/refused-contract`) and reports the
-        // envelope whole (15), so nothing in the device reads inside it; a
-        // scripted `details` on the shared refusal builder would put it on
-        // every refusal, and the server puts it on this one.
+        // Not mirrored: the device reads `details.errors`, `trashed` and `grant`, none of which this refusal carries, and a scripted `details` on the shared refusal builder would put it on every refusal.
         absent: ["error.details"],
       },
     );
@@ -1489,9 +1385,6 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // The grant the key lacks (`errors/grant-type`). No device reads it
-        // yet; the device change that holds a write a narrowed key refused
-        // models it here when it starts to.
         absent: ["error.details"],
       },
     );
@@ -1546,15 +1439,7 @@ describe("the scripted answers match the server's", () => {
     );
   });
 
-  /**
-   * The doors that answer something other than an item.
-   *
-   * Every sendable write kind that does not answer with an item goes to one
-   * of these, and none of their answers carries an `item`. Scripting them
-   * with item-shaped bodies, which no server returns, would hide a device
-   * reading every one of them as an answer it could not understand —
-   * counting a refusal against a write the server had already taken.
-   */
+  /** Every sendable write kind that does not answer with an item goes to one of these doors; scripting them with item-shaped bodies, which no server returns, would hide a device reading each as an answer it could not understand. */
   it("matches the write doors that do not answer with an item", async () => {
     const seeded = await note({ title: "sidecar", body: "sidecar" });
     const other = await note({ title: "other end", body: "other end" });
@@ -1637,9 +1522,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // An edit of the edge on the version it is at, and one on the version it
-    // has since left: taken and moved on, then refused naming the edge as
-    // it stands.
     const edgeId = String(at(linked.data, "edge.id"));
     const edgeAt = (version: number, properties: Record<string, unknown>) => ({
       id: edgeId,
@@ -1702,8 +1584,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // The same edge again, under the id it was made with: a repeat,
-    // answered with the edge as it now stands.
     const repeatedEdge = await client.rawRequest(`/edges`, {
       method: "POST",
       body: {
@@ -1768,8 +1648,6 @@ describe("the scripted answers match the server's", () => {
       { same: ["hash", "mime_type", "size_bytes"] },
     );
 
-    // A link is answered for bytes an item names (`blobs/lend-item`), as a
-    // device asks for one only for an item it holds.
     const naming = await client.createItem({
       type: "core.note",
       source: ctx.source,
@@ -1791,8 +1669,6 @@ describe("the scripted answers match the server's", () => {
       writeAnswers.link("http://127.0.0.1/links/fidelity"),
       { same: ["ttl_seconds"], shape: ["url"] },
     );
-    // What the scripted link does, the real one does: it serves the bytes
-    // with no credential at all.
     const url = (linked.data as { url: string }).url;
     const fetched = await fetch(url);
     expect(fetched.status).toBe(200);
@@ -1854,9 +1730,7 @@ describe("the scripted answers match the server's", () => {
           "data.0.item.version",
           "data.0.item.schema_version",
           "data.0.item.source",
-          // Absent rather than null on an item that has neither, which is a
-          // difference `kindAt` can see and a device reads as two different
-          // things.
+          // Absent rather than null on an item that has neither: a difference `kindAt` can see and a device reads as two different things.
           "data.0.item.source_id",
           "data.0.item.occurred_at",
           "data.0.item.created_at",
@@ -1981,8 +1855,7 @@ describe("the scripted answers match the server's", () => {
       }
     ).data;
     expect((listed.data as { next_cursor: unknown }).next_cursor).toBeNull();
-    // Every field the device reads (`device/catalog-type-read`), the description apart:
-    // it is prose the device passes through and nothing here asserts.
+    // The description is prose the device passes through and nothing here asserts.
     const read = (row: Record<string, unknown> | WireEdgeType | undefined) => ({
       label: row?.label,
       reverse_label: row?.reverse_label,
@@ -2174,7 +2047,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // What a folder sends: the edge's other end moved, in one write.
     const edgeId = String(at(held.data, "edge.id"));
     const moved = await client.rawRequest(`/edges/${edgeId}`, {
       method: "PATCH",
@@ -2236,8 +2108,6 @@ describe("the scripted answers match the server's", () => {
       },
     );
 
-    // A child's end holds one parent-of and a parent's many, so only the
-    // parent moves.
     const wrongEnd = await client.rawRequest(`/edges/${edgeId}`, {
       method: "PATCH",
       body: { to_id: first.id, version: 2 },
@@ -2312,8 +2182,6 @@ describe("the scripted answers match the server's", () => {
           "error.details.edge_type",
           "error.details.required",
         ],
-        // The grant the key lacks (`errors/edge-denied-details`), for the
-        // reason the type refusal above gives.
         absent: ["error.details.grant"],
       },
     );
@@ -2328,8 +2196,7 @@ describe("the scripted answers match the server's", () => {
       answers.currentKey("fixture-key", { "*": "write" }),
       {
         shape: ["id", "permissions", "edge_permissions"],
-        // Grants differ by key, so each map is compared by its kind above,
-        // and its entries are not.
+        // Grants differ by key.
         absent: [
           "type_permissions",
           "edge_permissions",
@@ -2401,8 +2268,7 @@ describe("the scripted answers match the server's", () => {
         absent: ["row.guidance", "row.revision"],
       },
     );
-    // A folder writes a file's body and name to the properties these name
-    // (`folder-documents/body-property` and `folder-documents/title-property`), so the ones the fixtures lean on are held here.
+    // A folder writes a file's body and name to the properties these name, so the ones the fixtures lean on are held here.
     for (const id of ["core.event", "core.highlight", "core.bookmark"]) {
       expectFidelity(
         `the display hints of ${id}`,
@@ -2452,8 +2318,6 @@ describe("the scripted answers match the server's", () => {
               icon: "lucide:user",
               plural: "People",
             }),
-            // The list answers each type's hints as declared, so a child
-            // that sets only an icon carries no title field of its own.
             display_hints: { icon: "lucide:user" },
           },
         },
@@ -2469,15 +2333,8 @@ describe("the scripted answers match the server's", () => {
           "row.provenance.created_by",
           "row.creatable",
         ],
-        // `row.fields` by kind, so the two sides agree there is a field
-        // schema and not on what is in it.
         shape: ["row.label", "row.fields"],
-        // A type's own field schema is the deployment's rather than the
-        // protocol's: `core.entity.person` carries twenty fields here and
-        // would carry a different twenty elsewhere. A device reads a type
-        // for its parent, its title and body fields and the names it declares
-        // (`device/catch-up-catalog-first`, `folder-documents/body-property` and `folder-documents/title-property`), so mirroring the schema would be
-        // this file holding a copy of a seed that changes without it.
+        // A type's own field schema is the deployment's rather than the protocol's, so mirroring it would hold a copy of a seed that changes without this file.
         absent: [
           "row.fields",
           "row.merge_policy",
@@ -2513,7 +2370,6 @@ describe("the scripted answers match the server's", () => {
       { status: registry.status, body: { row } },
       { kind: "json", status: registry.status, body: { row: scripted } },
       {
-        // What a device reads from a type to find its thumbnail.
         same: [
           "row.id",
           "row.display_hints.title_field",
@@ -2814,7 +2670,6 @@ describe("the scripted answers match the server's", () => {
       expect(status.ok, JSON.stringify(status)).toBe(true);
       return status.ok ? status.value.catalog_version : undefined;
     };
-    // Installing or updating the plugin expires the working copy.
     const rebuildCatalog = async () => {
       const rebuilt = await device.hydrate(["core.note"], "library");
       expect(rebuilt.ok, JSON.stringify(rebuilt)).toBe(true);
@@ -2936,8 +2791,7 @@ describe("the scripted answers match the server's", () => {
       { status: 200, body: announced!.data },
       { kind: "json", status: 200, body: scripted.data },
       {
-        // The sidecar rides on every item frame. A scripted frame without it
-        // is a frame a device could never learn a cleared tag from.
+        // The sidecar rides on every item frame: a scripted frame without it is one a device could never learn a cleared tag from.
         same: ["event_type", "metadata.tags"],
         shape: [
           "item.id",
@@ -2993,7 +2847,6 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("matches the refusal of a write that names another instance", async () => {
-    // Well formed, and the id of no instance (`instance/id-per-instance`).
     const elsewhere = "019537a0-7b80-7000-8000-0000000000ff";
     const refused = await client.rawRequest("/items", {
       method: "POST",
@@ -3017,10 +2870,7 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("matches the replay a cursor of zero gets against a log that begins at one", async (context) => {
-    // Every device that hydrated an empty instance holds `0` (`device/cursor-zero`), so the scripted `replay` a cursor of zero is answered with has
-    // to be the real server's answer: the head, then the events, and no
-    // terminal frame. The run's server has written since its first event,
-    // so the replay is read until an item this case wrote arrives.
+    // Every device that hydrated an empty instance holds `0`, so the scripted replay a cursor of zero is answered with has to be the real answer: the head, then the events, and no terminal frame. The run's server has written since its first event, so the replay is read until an item this case wrote arrives.
     const marker = `fidelity-zero-${ctx.runId}`;
     const seeded = await note({ title: marker, body: marker });
     const frames = await withStream(
@@ -3077,9 +2927,7 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("matches the frame a cursor past the log's head gets", async (context) => {
-    // What a device holds after its server is restored behind it
-    // (`device/expire-log-behind`). Far enough past the head that no other file's
-    // writes reach it while this one runs.
+    // What a device holds after its server is restored behind it, far enough past the head that no other file's writes reach it while this one runs.
     const requested = "9000000000000000000";
     const frames = await withStream(
       apiUrl,
@@ -3112,8 +2960,7 @@ describe("the scripted answers match the server's", () => {
   });
 
   it("matches the marker that ends a replay whose items were withheld", async (context) => {
-    // A type filter withholds here in place of a credential, which the
-    // server's marker treats the same (`events/stream-live-cursor`).
+    // A type filter withholds here in place of a credential, which the server's marker treats the same.
     const marker = `fidelity-live-${ctx.runId}`;
     await note({ title: marker, body: marker });
     const frames = await withStream(
@@ -3154,12 +3001,7 @@ describe("the scripted answers match the server's", () => {
   });
 });
 
-/**
- * The listing grammar a device answers from its copy (`device/filter-grammar-refused` and `device/filter-as-server`), held against the server that defines it. A device hydrates a slice of
- * one type the run registers, so the server's answer and the device's are
- * about the same four items and no others, and each expression is asked of
- * both.
- */
+/** A device hydrates a slice of one type the run registers, so the server's answer and the device's are about the same four items and no others. */
 describe("a local read answers the listing grammar as the server does", () => {
   it("answers each filter expression with the ids the server answers", async () => {
     const type = `user.filtered-${ctx.runId}`;
@@ -3349,9 +3191,6 @@ describe("a local read answers the listing grammar as the server does", () => {
         selective.push(filter);
       }
     }
-    // A null literal matches nothing, so the server refuses it and names the
-    // test that asks for absence. The copy refuses with the same words, not
-    // as a filter that matched nothing.
     for (const filter of [
       "properties.status eq null",
       "properties.status neq null",
@@ -3381,7 +3220,6 @@ describe("a local read answers the listing grammar as the server does", () => {
       selective.length,
       "too few expressions select some items and not others for the agreement above to mean anything",
     ).toBeGreaterThanOrEqual(expressions.length - 3);
-    // And the items that tell a cast, a REAL and a number's text apart.
     for (const [filter, rows] of [
       ["properties.s gt 4", []],
       ["properties.t gt 4", ["grandchild"]],
@@ -3470,7 +3308,6 @@ describe("a local read answers the listing grammar as the server does", () => {
     const target = await seed("target");
     const linked = await seed("linked", { references: [target] });
 
-    // The key reads the type and `parent-of`, not `references`.
     const minted = await client.createKey({
       label: `${ctx.source}-edge-unread`,
       source: `${ctx.source}-edge-unread`,
@@ -3532,8 +3369,6 @@ describe("a local read answers the listing grammar as the server does", () => {
     const to = await device.list({ filter: `edge[references] eq "${target}"` });
     expect(to.ok ? to.value : to).toEqual([]);
 
-    // An edge of that type this device queued is held as any queued write
-    // is, so the term answers it.
     const queued = await device.createEdge({
       source: target,
       target: linked,
@@ -3686,8 +3521,6 @@ it("matches copy marker tuples and conditional listing proofs", async (context) 
   };
   expect(row.listed).toBe(true);
   expect(row.item.id).toBe(seeded.id);
-  // A hydration reads its pinned items this way: a bulk read by id under the
-  // reach, which leaves out an id that names nothing.
   const gone = uuidv7();
   const bulk = await fetch(`${apiUrl}/items/bulk-get`, {
     method: "POST",
@@ -3714,8 +3547,7 @@ it("matches copy marker tuples and conditional listing proofs", async (context) 
     ),
     { same: ["listed"], shape: ["items", "metadata"] },
   );
-  // A pinned folder item is a `system.*` item, which the bulk read answers
-  // only where `include` names `hidden` (`items/bulk-get-system`).
+  // A pinned folder item is a `system.*` item, which the bulk read answers only where `include` names `hidden`.
   const folder = await client.createFolder({
     title: `fidelity ${ctx.runId}`,
     query: { types: ["core.note"], filter: `source eq "${ctx.source}"` },

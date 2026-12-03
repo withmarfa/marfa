@@ -14,13 +14,6 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 
-/**
- * "A folder asks before taking in a large drop of new files": a scan that
- * would create more than `addition_threshold.files` items and more than
- * `addition_threshold.fraction` of the folder's files holds the new files
- * back until the person confirms them.
- */
-
 const made: FolderHarness[] = [];
 const held: HeldCommand[] = [];
 
@@ -40,7 +33,6 @@ const tight: FolderSettings = {
 const note = (n: number | string): string =>
   `---\ntitle: Note ${String(n)}\n---\nbody\n`;
 
-/** Six notes pushed, so the folder is past its first sync and holds six files. */
 async function six(
   label: string,
   settings?: FolderSettings,
@@ -54,7 +46,6 @@ async function six(
   return harness;
 }
 
-/** A drop of `count` new notes, named `drop-<n>.md`. */
 function drop(harness: FolderHarness, count: number, from = 0): void {
   for (let n = from; n < from + count; n += 1)
     put(harness, `drop-${String(n)}.md`, note(`drop ${String(n)}`));
@@ -64,7 +55,6 @@ const sent = (harness: FolderHarness): number => sentCreates(harness).length;
 
 describe("a large drop of new files", () => {
   it("is held past both default halves of the threshold and sent at them", async () => {
-    // At the threshold: fifty new files, not more than fifty, go.
     const at = await six("additions-default-at");
     drop(at, 50);
     const sentAtThreshold = await at.folder.push();
@@ -75,7 +65,6 @@ describe("a large drop of new files", () => {
       56,
     );
 
-    // One past it: fifty-one is more than fifty and more than a quarter of six.
     const past = await six("additions-default-past");
     drop(past, 51);
     const pushed = await past.folder.push();

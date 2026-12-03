@@ -11,11 +11,7 @@ import {
   type BindingHarness,
 } from "./harness.js";
 
-/**
- * An app signed in to one server, then to another, before its copy was ever
- * built. The command opens a store with no server for a local write, so only
- * a binding opened to reach a server can say which one a write was made for.
- */
+/** The command opens a store with no server for a local write, so only a binding opened to reach a server can say which one a write was made for. */
 
 let harness: BindingHarness | undefined;
 let elsewhere: ScriptedServer | undefined;

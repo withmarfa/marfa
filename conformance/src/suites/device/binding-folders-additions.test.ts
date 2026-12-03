@@ -7,12 +7,6 @@ import {
 } from "./binding-folders.shared.js";
 import { scriptFolderWrites } from "./folders.shared.js";
 
-/**
- * "A folder judges a drop of new files by how fast it arrives": the files sent
- * in the last ten minutes count with those a scan finds, on the clock the
- * device waits by.
- */
-
 const made: BindingFolderHarness[] = [];
 afterEach(async () => {
   for (const harness of made.splice(0).reverse()) await harness.stop();
@@ -22,7 +16,6 @@ const MINUTE = 60_000;
 
 const note = (name: string): string => `---\ntitle: ${name}\n---\nbody\n`;
 
-/** An empty folder past its first sync, at the default threshold. */
 async function prepared(label: string): Promise<BindingFolderHarness> {
   const harness = await bindingFolderHarness(label, {
     settings: {
@@ -38,7 +31,6 @@ async function prepared(label: string): Promise<BindingFolderHarness> {
   return harness;
 }
 
-/** `count` new notes, named `<prefix>-<n>.md`. */
 function copy(harness: BindingFolderHarness, prefix: string, count: number) {
   for (let n = 0; n < count; n += 1)
     writeFileSync(
@@ -74,7 +66,6 @@ describe("a drop of new files judged by its rate", () => {
     copy(harness, "first", 30);
     const first = await scanned(harness);
     expect([first.created, first.pausedAdditions]).toEqual([30, 0]);
-    // A scan that takes in no new file must not end the drop.
     writeFileSync(join(harness.dir, "first-0.md"), note("first 0 edited"));
     const edit = await scanned(harness);
     expect(edit.created).toBe(0);

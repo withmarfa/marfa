@@ -346,11 +346,7 @@ describe("CLI outcomes preserve the result", () => {
   });
 });
 
-/**
- * A drain under a token the binary renews when the server refuses it `401`.
- * The token is kept in the run's own keychain file, which exists only where
- * there are keychain files.
- */
+/** The token is kept in the run's own keychain file, which exists only where there are keychain files. */
 describe("a renewal a drain meets", ON_MACOS, () => {
   async function renewing(tokenAnswer: ReturnType<typeof refusal>) {
     const h = await prepared();

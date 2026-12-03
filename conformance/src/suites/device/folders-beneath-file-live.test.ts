@@ -21,12 +21,6 @@ import {
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A folder whose query narrows beneath a project that is a file of the folder
- * (`folder-setup/beneath-file-one-pass`), against the real server and the
- * real binary.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -54,7 +48,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A directory for a machine's folders, and the registry it keeps. */
 function machine(): { base: string; registry: string } {
   const base = tempFolder("marfa-beneath-file-");
   bases.push(base);
@@ -80,7 +73,6 @@ function folderAt(
   });
 }
 
-/** The query of a folder of this run's notes, beneath `beneath` where named. */
 function query(beneath?: string): Record<string, unknown> {
   return {
     types: ["core.note"],
@@ -118,14 +110,12 @@ async function beneathOf(parent: string, child: string): Promise<void> {
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
 }
 
-/** What the folder's query names for `beneath` on the server. */
 async function namedBeneath(folder: string): Promise<unknown> {
   const read = await client.getItem(folder);
   expect(read.ok, JSON.stringify(read.error)).toBe(true);
   return (read.data.item.properties.query as Record<string, unknown>).beneath;
 }
 
-/** The text of every file of the folder outside `.marfa`, by path. */
 function filesOf(dir: string): Record<string, string> {
   const found: Record<string, string> = {};
   const walk = (at: string, prefix: string): void => {
@@ -180,8 +170,6 @@ it("sets up a folder beneath a project its own file names in one pass, and write
   }
   expect(written).not.toContain(`Outside ${stamp}`);
 
-  // A second machine that adds the folder once it names the project's id
-  // has no file to name and holds the same items.
   const other = folderAt(machine(), "other");
   value(await other.add(id));
   value(await other.push());
@@ -210,7 +198,6 @@ it("sends a project file that has no item yet and names its item, holding nothin
     `Elsewhere ${stamp}`,
   );
 
-  // Something made beneath the project afterwards comes in at the next push.
   const child = await serverNote(`Later ${stamp}`);
   await beneathOf(named as string, child);
   value(await folder.push());

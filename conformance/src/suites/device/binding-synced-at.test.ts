@@ -10,11 +10,7 @@ import {
   untilOpen,
 } from "./binding.shared.js";
 
-/**
- * `synced_at` as an app reads it through the Node module, as `syncedAt`. The
- * follow's bound is read from the engine's manual clock, which moves its
- * wall time too, so no fixture waits thirty seconds.
- */
+/** The follow's bound is read from the engine's manual clock, which moves its wall time too, so no fixture waits thirty seconds. */
 
 let harness: BindingHarness | undefined;
 const reopened: BindingDevice[] = [];
@@ -30,7 +26,6 @@ const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 async function syncedAt(device: BindingDevice): Promise<string | undefined> {
   const status = await device.status();
   expect(status.ok, JSON.stringify(status)).toBe(true);
-  // Absent and null are the same to an app: no time to show.
   return status.ok ? (status.value.syncedAt ?? undefined) : undefined;
 }
 

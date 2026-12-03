@@ -8,11 +8,6 @@ import {
 } from "./binding-folders.shared.js";
 import { EdgeDoor, scriptFolderWrites, sentTitles } from "./folders.shared.js";
 
-/**
- * A watch's passes counted over a fixed time on the engine's manual clock,
- * where the server cannot be reached and where it answers.
- */
-
 const made: BindingFolderHarness[] = [];
 afterEach(async () => {
   for (const harness of made.splice(0).reverse()) await harness.stop();

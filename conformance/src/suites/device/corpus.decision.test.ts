@@ -10,18 +10,7 @@ import {
   statementText,
 } from "../../utils/spec-statements.js";
 
-/**
- * The corpus against the chapters, with no server and no device.
- *
- * `spec-citations.test.ts` checks that a citation resolves. It cannot check
- * the other direction, and the other direction is the one that matters here:
- * a device statement with no citation is a rule nothing asserts, and it would
- * read exactly like a rule everything asserts.
- *
- * A rule's explicitly labelled test metadata carries its citations too.
- * Every device statement is cited, every citation reaches a device
- * fixture, and every fixture of the device's behavior is cited.
- */
+/** `spec-citations.test.ts` checks that a citation resolves; this checks the other direction: a device statement with no citation is a rule nothing asserts. */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const specDir = resolve(here, "../../../spec");
@@ -136,8 +125,6 @@ describe("every device statement is asserted by something", () => {
   });
 
   it("cites a fixture for every statement", () => {
-    // A rule no fixture asserts names the issue instead, in a form
-    // `spec-form.test.ts` holds to the same pattern.
     const uncitedTests = (statement: Statement) =>
       statement.tests !== undefined && UNCITED_TESTS.test(statement.tests);
     // The witness: each form is read from an ID statement's Tests line.

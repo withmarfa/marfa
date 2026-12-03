@@ -18,7 +18,6 @@ export interface BindingFolderHarness extends FolderHarness {
   bound: BindingFolder;
 }
 
-/** Adds a binding host with its own registry and clock to a folder fixture. */
 export async function openBindingFolder(
   harness: FolderHarness,
 ): Promise<BindingFolderHarness> {

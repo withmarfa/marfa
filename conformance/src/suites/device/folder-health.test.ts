@@ -268,7 +268,6 @@ it("shows a held delete whose path another note's file took as held, and keeps t
     "Gone.md",
   ]);
 
-  // Another note's file takes the held path.
   writeFileSync(join(harness.dir, "Other.md"), "other words\n");
   expect((await harness.folder.push()).ok).toBe(true);
   renameSync(join(harness.dir, "Other.md"), join(harness.dir, "Gone.md"));
@@ -332,7 +331,6 @@ it("keeps a held delete when the note's file that took its path moves away, and 
     return held.value.held.map((file) => [file.path, file.item]).sort();
   };
 
-  // The other note's file moves on, and the hold stays with its own note.
   renameSync(join(harness.dir, "Gone.md"), join(harness.dir, "Again.md"));
   expect((await harness.folder.push()).ok).toBe(true);
   expect(
@@ -344,7 +342,6 @@ it("keeps a held delete when the note's file that took its path moves away, and 
     "a file of another note leaving the held path ended the hold",
   ).toEqual([["Gone.md", id]]);
 
-  // Back at the path, the other note's file goes missing there too.
   renameSync(join(harness.dir, "Again.md"), join(harness.dir, "Gone.md"));
   expect((await harness.folder.push()).ok).toBe(true);
   rmSync(join(harness.dir, "Gone.md"));
@@ -469,8 +466,6 @@ it("counts what the last pull could not write as pending downloads and held file
   });
 });
 
-/** Items for the conflict cases, which arrive as a copy's events: a pair of
- *  notes joined by a `derived-from` edge from the copy to the original. */
 function conflictPairs() {
   const id = (n: number) =>
     `01a00000-0000-7000-8000-${String(400 + n).padStart(12, "0")}`;
@@ -517,15 +512,10 @@ const activeNotes: FolderSettings = {
 it("counts a tagged copy derived from a bound file as a conflict, whichever end holds the file, and neither one in the bin nor one without the tag", async () => {
   const { id, pair, head } = conflictPairs();
   const frames = [
-    // Both ends have a file.
     ...pair([1, "Both copy", "active"], [2, "Both original", "active"]),
-    // Only the copy has a file: its original is archived, outside the query.
     ...pair([3, "Source copy", "active"], [4, "Source original", "archived"]),
-    // Only the original has a file: the copy's file cannot be written.
     ...pair([5, "Target copy", "active"], [6, "Target original", "active"]),
-    // Both ends have a file, but the copy is in the bin.
     ...pair([7, "Binned copy", "trashed"], [8, "Binned original", "active"]),
-    // Both ends have a file, but the copy has no tag.
     ...pair(
       [9, "Untagged copy", "active"],
       [10, "Untagged original", "active"],
@@ -555,8 +545,6 @@ it("counts a tagged copy derived from a bound file as a conflict, whichever end 
   expect(paths).not.toContain("Source original.md");
   expect(paths).not.toContain("Target copy.md");
   expect((await harness.folder.device().get(id(5))).ok).toBe(true);
-  // The copy of the item whose file cannot be written is held, not counted
-  // as a conflict twice.
   expect(lastReport(harness).problems).toEqual([
     { code: "conflict", count: 3 },
     { code: "held_file", count: 1 },
@@ -597,7 +585,6 @@ it("counts no conflict for a tagged copy derived from an item when neither has a
   const paths = (await statusOf(harness)).files.map((file) => file.path);
   expect(paths).toContain("Plain.md");
   expect(paths).not.toContain("Lone copy.md");
-  // The file that could not be written is held, and no conflict is counted.
   expect(lastReport(harness).problems).toEqual([
     { code: "held_file", count: 1 },
   ]);

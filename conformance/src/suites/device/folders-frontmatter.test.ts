@@ -75,7 +75,6 @@ afterEach(async () => {
   second = undefined;
 });
 
-/** An item the hydration serves, with the edges it draws hydrated onto it. */
 function edgeRows(
   items: WireItemOptions[],
   edges: WireEdgeOptions[],
@@ -103,7 +102,6 @@ function edgeRows(
   return rows;
 }
 
-/** A note titled `title`, its body the title. */
 function titled(
   id: string,
   title: string,
@@ -112,8 +110,6 @@ function titled(
   return { id, type, properties: { title, body: `${title}\n` } };
 }
 
-/** A folder whose server holds `items` and `edges` wherever the real one
- *  would serve them: on the source's item, listed whole, and at the edge door. */
 async function edgeHarness(
   label: string,
   items: WireItemOptions[],
@@ -122,17 +118,12 @@ async function edgeHarness(
     settings?: FolderSettings;
     events?: Responder[];
     lookup?: (text: string) => Answer | undefined;
-    /** Handed the item door, for a fixture that answers one of its writes. */
     door?: (door: FolderDoor) => void;
-    /** What `GET /edge-types` answers, the shipped types unless named. */
     edgeTypes?: Responder;
-    /** As `folderHarness` takes it, for a folder whose first sync waits. */
     confirm?: boolean;
     hydrate?: boolean;
     beforeAdd?: (server: ScriptedServer) => void;
-    /** The tags each item carries, by id. */
     tags?: Record<string, string[]>;
-    /** What `GET /types` answers, the scripted types unless named. */
     catalog?: Answer;
   } = {},
 ): Promise<{ harness: FolderHarness; door: EdgeDoor }> {
@@ -159,11 +150,6 @@ async function edgeHarness(
   return { harness: made, door };
 }
 
-/**
- * A registered type whose title is kept in a property other than `title`
- * and whose body is another, for the fixtures that follow a type's display
- * hints rather than the fixed names.
- */
 const PASSAGE_TYPE = wireType("user.passage", {
   titleField: "text",
   bodyField: "note",
@@ -211,7 +197,6 @@ describe("edges in frontmatter", () => {
       "the edge was written in its target's file too, so one edge is in two files",
     ).not.toContain("Alpha");
 
-    // Read back, both files change nothing.
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toEqual([]);
   });
@@ -250,7 +235,6 @@ describe("edges in frontmatter", () => {
       "the parent's file lists its child, so a parent-of edge is written at the end its type does not name",
     ).not.toMatch(/parent-of|\[\[Child\]\]/);
 
-    // A new child's file names its parent the same way.
     put(harness, "Second.md", '---\nchild-of: "[[Project]]"\n---\nanother\n');
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
@@ -323,8 +307,6 @@ describe("edges in frontmatter", () => {
   });
 
   it("resolves a to item written by id", async () => {
-    // A bookmark this folder of notes does not hold, so only its id, which
-    // the server answers for, names it.
     const made = await edgeHarness(
       "folder-edge-by-id",
       [titled(alpha, "Alpha"), titled(gamma, "Kept", "core.bookmark")],
@@ -363,7 +345,6 @@ describe("edges in frontmatter", () => {
       "a target whose title another item shares was written by that title, which names two items",
     ).toContain(`about:\n  - "[[${beta}]]"`);
 
-    // And it reads back as the item it names.
     edit(harness, "Alpha.md", /\nAlpha\n$/, "\nAlpha, edited\n");
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toEqual([]);
@@ -417,8 +398,6 @@ describe("edges in frontmatter", () => {
     );
     harness = made.harness;
     expect((await harness.folder.pull()).ok).toBe(true);
-    // Gamma taken out beside a name that matches nothing, and a line of
-    // another type that does resolve.
     edit(
       harness,
       "Alpha.md",
@@ -449,7 +428,6 @@ describe("edges in frontmatter", () => {
   });
 
   it("writes and reads back by title a link to an item with no file on this Mac", async () => {
-    // A bookmark a folder of notes does not hold: it has no file here.
     const made = await edgeHarness(
       "folder-edge-no-file",
       [
@@ -665,7 +643,6 @@ describe("edges in frontmatter", () => {
     );
     harness = made.harness;
     expect((await harness.folder.pull()).ok).toBe(true);
-    // An id resolves from the copy, so only the title waits on the server.
     edit(
       harness,
       "Alpha.md",
@@ -783,7 +760,6 @@ describe("edges in frontmatter", () => {
     expect(sentEdgeWrites(harness)).toEqual([]);
     expect(read(harness, "Child.md")).toBe(text);
 
-    // Once both resolve the line names two parents, and an item has one.
     put(harness, "Nowhere.md", "Now somewhere.\n");
     const two = await harness.folder.push();
     expect(two.ok, JSON.stringify(two)).toBe(true);
@@ -883,7 +859,6 @@ describe("edges in frontmatter", () => {
       '  - "[[Beta]]"',
       '  - "[[Beta]]"\n  - "[[Gamma]]"',
     );
-    // The same line in a file with no edge to Beta: there the name is held.
     edit(
       harness,
       "Other.md",
@@ -1055,7 +1030,6 @@ describe("edges in frontmatter", () => {
     expect((await harness.folder.pull()).ok).toBe(true);
     expect(frontOf(harness, "Alpha.md")).toContain('about:\n  - "[[Beta]]"');
 
-    // Another Beta arrives; then the person edits the file naming the first.
     appeared = wireItem(titled(newcomer, "Beta"));
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
@@ -1163,7 +1137,6 @@ describe("edges in frontmatter", () => {
     scriptFolderWrites(harness, { edges: door });
     expect((await harness.folder.pull()).ok).toBe(true);
 
-    // Registered after the folder read its list.
     registered = true;
     put(harness, "New.md", '---\ncites: "[[Beta]]"\n---\nciting\n');
     const pushed = await harness.folder.push();
@@ -1189,7 +1162,6 @@ describe("edges in frontmatter", () => {
       ),
     ).toBe(true);
 
-    // Registered with no file changed: the catch-up reads it, and holds it.
     later = true;
     const quiet = await harness.folder.push();
     expect(quiet.ok, JSON.stringify(quiet)).toBe(true);
@@ -1239,12 +1211,10 @@ describe("edges in frontmatter", () => {
     ]);
     expect(sentEdgeWrites(harness)).toEqual([]);
 
-    // Unchanged and still refused, the file is reported again and sends nothing.
     const again = await harness.folder.push();
     expect(refusedAlpha(again)).toHaveLength(1);
     expect(sentEdgeWrites(harness)).toEqual([]);
 
-    // The server widens the edge type; the file is left as it was.
     widened = true;
     expect((await harness.folder.device().catchUp()).ok).toBe(true);
     const taken = await harness.folder.push();
@@ -1258,7 +1228,6 @@ describe("edges in frontmatter", () => {
     ]);
     expect(heldEdges(door)).toEqual([`${alpha} shelved-in ${beta}`]);
 
-    // Taken, the line sends nothing more.
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toHaveLength(1);
   });
@@ -1342,7 +1311,6 @@ describe("edges in frontmatter", () => {
     const door = new EdgeDoor();
     scriptFolderWrites(harness, { edges: door });
     expect((await harness.folder.pull()).ok).toBe(true);
-    // Another machine gives the child a parent; no pull has shown it.
     door.hold(parentEdge);
     expect((await harness.folder.device().catchUp()).ok).toBe(true);
     edit(harness, "Child.md", /marfa_id:/, 'child-of: "[[Two]]"\nmarfa_id:');
@@ -1639,7 +1607,6 @@ describe("edges in frontmatter", () => {
       "[[Later]] in its child-of line matches no item",
     );
 
-    // Bbb, Aaa's child, takes the name, so the line would make a cycle.
     edit(harness, "Bbb.md", "title: Bbb", "title: Later");
     const refused = await harness.folder.push();
     expect(refused.ok, JSON.stringify(refused)).toBe(true);
@@ -2195,7 +2162,6 @@ describe("edges in frontmatter", () => {
     };
     expect(await pinned()).toEqual(expect.arrayContaining([kept, manual]));
 
-    // Beta leaves by state and its file goes: Alpha's line still holds it.
     archived = wireItem({ ...titled(beta, "Beta"), state: "archived" });
     expect((await harness.folder.push()).ok).toBe(true);
     expect(existsSync(join(harness.dir, "Beta.md"))).toBe(false);
@@ -2204,7 +2170,6 @@ describe("edges in frontmatter", () => {
       "the binding took a pin a line still holds",
     ).toContain(beta);
 
-    // Taking the lines out lets the folder's own pin go, and no other.
     edit(harness, "Alpha.md", '  - "[[Kept]]"\n', "");
     edit(harness, "Alpha.md", '  - "[[Manual]]"\n', "");
     expect((await harness.folder.push()).ok).toBe(true);
@@ -2278,7 +2243,6 @@ describe("edges in frontmatter", () => {
     );
     harness = made.harness;
     expect((await harness.folder.pull()).ok).toBe(true);
-    // Another machine took the same line out first.
     made.door.edges.delete(gone);
     edit(harness, "Alpha.md", '  - "[[Gamma]]"\n', "");
     const pushed = await harness.folder.push();
@@ -2323,9 +2287,7 @@ describe("edges in frontmatter", () => {
     expect((await harness.folder.pull()).ok).toBe(true);
     expect(frontOf(harness, "Child.md")).toContain('in-thread: "[[Alpha]]"');
 
-    // The child's end holds one parent, so its other end, the parent, moves.
     edit(harness, "Child.md", "[[One]]", "[[Two]]");
-    // The message's end holds one thread, so the thread moves.
     edit(harness, "Child.md", "[[Alpha]]", "[[Beta]]");
     const moved = await harness.folder.push();
     expect(moved.ok, JSON.stringify(moved)).toBe(true);
@@ -2398,7 +2360,6 @@ describe("edges in frontmatter", () => {
     const door = made.door;
     expect((await harness.folder.pull()).ok).toBe(true);
 
-    // The child's parent moves at the source end, its thread at the target end.
     door.placing = (edge) =>
       (edge.edge_type === "parent-of" && edge.from_id === other) ||
       (edge.edge_type === "in-thread" && edge.to_id === beta)
@@ -2500,7 +2461,6 @@ describe("edges in frontmatter", () => {
       "a move refused under a plain device drain never held its file",
     ).toEqual([["Child.md", "refused"]]);
 
-    // The record names the old edge again, so the next change moves it from there.
     door.placing = undefined;
     edit(harness, "Child.md", `[[${other}]]`, "[[Three]]");
     expect((await harness.folder.push()).ok).toBe(true);
@@ -2529,7 +2489,6 @@ describe("edges in frontmatter", () => {
     const door = made.door;
     expect((await harness.folder.pull()).ok).toBe(true);
 
-    // Another machine deletes the edge before this one's move reaches it.
     door.edges.delete(parentEdge);
     edit(harness, "Child.md", "[[One]]", "[[Two]]");
     const pushed = await harness.folder.push();
@@ -2575,7 +2534,6 @@ describe("edges in frontmatter", () => {
     const door = made.door;
     expect((await harness.folder.pull()).ok).toBe(true);
 
-    // Another machine deletes the edge; a plain device drain sends the move.
     door.edges.delete(parentEdge);
     edit(harness, "Child.md", "[[One]]", `[[${other}]]`);
     expect((await harness.folder.scan()).ok).toBe(true);
@@ -2584,7 +2542,6 @@ describe("edges in frontmatter", () => {
       `move ${parentEdge} source ${other}`,
     ]);
 
-    // The next folder drain stops at a credential the server refuses.
     door.placing = (edge) =>
       edge.edge_type === "in-thread"
         ? refusal(401, "unauthorized", "no credential")
@@ -2597,7 +2554,6 @@ describe("edges in frontmatter", () => {
     ).toBeTruthy();
     expect(heldEdges(door)).toEqual([]);
 
-    // The credential is back.
     door.placing = undefined;
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
@@ -2744,7 +2700,6 @@ describe("edges in frontmatter", () => {
   });
 });
 
-/** The tag writes the folder sent, as `add <id> <tag>` and `remove <id> <tag>`. */
 function sentTags(harness: FolderHarness): string[] {
   return harness.server.requests.flatMap((request) => {
     const [, items, id, tags, tag] = request.pathname.split("/");
@@ -2759,7 +2714,6 @@ function sentTags(harness: FolderHarness): string[] {
   });
 }
 
-/** The lifecycle moves the folder sent, as `<id> <state>`. */
 function sentTransitions(harness: FolderHarness): string[] {
   return harness.server.requests
     .filter(
@@ -2781,7 +2735,6 @@ describe("embedded files", () => {
   const png = (last: number): Buffer =>
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, last]);
 
-  /** A file item the server holds, named by its title. */
   function fileRow(id: string, title: string, bytes: Buffer): WireItemOptions {
     return {
       id,
@@ -2790,17 +2743,14 @@ describe("embedded files", () => {
     };
   }
 
-  /** An `attached-to` edge from a file to the note it is part of. */
   function attached(id: string, file: string, to: string): WireEdgeOptions {
     return { id, from_id: file, to_id: to, edge_type: "attached-to" };
   }
 
-  /** A `references` edge from a note to the file its body embeds. */
   function referenced(id: string, from: string, file: string): WireEdgeOptions {
     return { id, from_id: from, to_id: file, edge_type: "references" };
   }
 
-  /** The item the folder created for a file, by the title it sent. */
   function createdFor(harness: FolderHarness, title: string): string {
     const sent = sentCreates(harness).find(
       (create) =>
@@ -2809,11 +2759,6 @@ describe("embedded files", () => {
     return String(sent?.id);
   }
 
-  /**
-   * A folder whose server already places `items` where another machine put
-   * them, each item carrying its placement and the attachments and references
-   * it draws.
-   */
   async function placedEmbeds(
     label: string,
     items: WireItemOptions[],
@@ -2824,7 +2769,6 @@ describe("embedded files", () => {
     harness: FolderHarness;
     door: EdgeDoor;
     placements: Record<string, string>;
-    /** The answer a read of each item by id is given in place of the door's. */
     unread: Map<string, Answer>;
   }> {
     const door = new EdgeDoor();
@@ -2902,7 +2846,6 @@ describe("embedded files", () => {
   }
 
   it("sends an embedded file with its file", async () => {
-    // A folder of notes, whose query holds no file type.
     harness = await folderHarness("folder-embed-push");
     const edges = new EdgeDoor();
     scriptFolderWrites(harness, { edges });
@@ -2911,14 +2854,12 @@ describe("embedded files", () => {
     writeFileSync(join(harness.dir, "img", "pic.png"), png(1));
     mkdirSync(join(harness.dir, "charts"), { recursive: true });
     writeFileSync(join(harness.dir, "charts", "chart.png"), png(2));
-    // Beside them and embedded by nothing, so left alone as before.
     writeFileSync(join(harness.dir, "loose.png"), png(3));
     put(
       harness,
       "Note.md",
       "---\ntitle: Note\n---\na picture ![](img/pic.png) and a chart ![[chart.png|300]]\n",
     );
-    // Lists the picture without showing it, so a line is written here.
     put(
       harness,
       "Other.md",
@@ -2975,13 +2916,10 @@ describe("embedded files", () => {
       "the note repeats in a line an attachment its body already shows",
     ).not.toContain("has-attachment");
 
-    // Read back, the files change nothing.
     const writes = sentEdgeWrites(harness).length;
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toHaveLength(writes);
 
-    // Embedded no longer, the chart loses its reference and stays attached,
-    // so the note lists it.
     edit(harness, "Note.md", " and a chart ![[chart.png|300]]", "");
     const dropped = await harness.folder.push();
     expect(dropped.ok, JSON.stringify(dropped)).toBe(true);
@@ -3002,8 +2940,6 @@ describe("embedded files", () => {
       "an attachment the body no longer shows is not listed",
     ).toEqual(["[[chart.png]]"]);
 
-    // Its line taken out too, the chart's file is one the folder no longer
-    // holds.
     edit(harness, "Note.md", listed, "");
     const detached = await harness.folder.push();
     expect(detached.ok, JSON.stringify(detached)).toBe(true);
@@ -3086,7 +3022,6 @@ describe("embedded files", () => {
       "the pull dropped the line, so the next read of the file would take the attachment away",
     ).toContain("has-attachment");
 
-    // Read back, the file changes nothing.
     const writes = sentEdgeWrites(harness).length;
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toHaveLength(writes);
@@ -3113,9 +3048,6 @@ describe("embedded files", () => {
       expect((await made.folder.push()).ok).toBe(true);
       const note = createdFor(made, "Note");
       const pic = createdFor(made, "pic.png");
-      // As the earlier rule left the copy: the embed made the file's
-      // attached-to edge alone, the record names it as a line, and the
-      // folder has not read its files since.
       const db = new DatabaseSync(made.folder.store);
       try {
         const now = new Date().toISOString();
@@ -3165,7 +3097,6 @@ describe("embedded files", () => {
           ...(inside ? [`delete ${earlier}`] : []),
         ].sort(),
       );
-      // Once: the next scan reads no unchanged file again.
       const before = (await edgeWrites()).length;
       expect((await made.folder.scan()).ok).toBe(true);
       expect(await edgeWrites()).toHaveLength(before);
@@ -3199,7 +3130,6 @@ describe("embedded files", () => {
       [`${host} references ${pic}`, `${pic} attached-to ${host}`].sort(),
     );
 
-    // Once: the next push reads no unchanged document again.
     const writes = sentEdgeWrites(harness).length;
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toHaveLength(writes);
@@ -3267,7 +3197,6 @@ describe("embedded files", () => {
         ) as unknown,
       }),
     ]);
-    // The placements the pull wrote go at the next drain.
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
       made.door.placements(harness.settings.id),
@@ -3281,8 +3210,6 @@ describe("embedded files", () => {
       ]),
     );
 
-    // Moved where a name still finds it, a file embedded by name stays; one
-    // embedded by path goes back where its link says, its placement with it.
     mkdirSync(join(harness.dir, "charts"));
     renameSync(
       join(harness.dir, "notes", "chart.png"),
@@ -3356,8 +3283,6 @@ describe("embedded files", () => {
         reason: expect.stringContaining("![](../away.png)") as unknown,
       }),
     ]);
-    // It names no file here that could be one taken out, so it holds back
-    // no removal.
     const note = createdFor(harness, "Note");
     const near = createdFor(harness, "near.png");
     const far = createdFor(harness, "far.png");
@@ -3374,7 +3299,6 @@ describe("embedded files", () => {
       ].sort(),
     );
 
-    // Pulled on another machine, the file is not written out there either.
     const elsewhere = await edgeHarness(
       "folder-embed-outside-pull",
       [
@@ -3415,8 +3339,6 @@ describe("embedded files", () => {
         reason: expect.stringContaining("![](../away.png)") as unknown,
       }),
     ]);
-    // Still attached, it is written beside the note and listed there, as
-    // an attachment no embed shows, and reads back as the same edge.
     expect(readFileSync(join(elsewhere.dir, "away.png"))).toEqual(png(1));
     expect(frontOf(elsewhere, "Host.md")).toContain(
       'has-attachment:\n  - "[[away.png]]"',
@@ -3504,8 +3426,6 @@ describe("embedded files", () => {
       ].sort(),
     );
 
-    // The embed taken out of its line, and a line holding one taken out:
-    // each takes its reference, and the files stay attached.
     edit(harness, "Note.md", " ![](a.png)", "");
     const once = await harness.folder.push();
     expect(once.ok, JSON.stringify(once)).toBe(true);
@@ -3602,7 +3522,6 @@ describe("embedded files", () => {
         "an embed attached its file while the has-attachment line stood the type down",
       ).toEqual([`${note} references ${a}`]);
 
-      // The embed stays in the body when the held line resolves or is removed.
       if (resolve) {
         writeFileSync(join(harness.dir, "b.png"), png(2));
         put(harness, "Other.md", "---\ntitle: Other\n---\n![](b.png)\n");
@@ -3732,7 +3651,6 @@ describe("embedded files", () => {
       }),
     ]);
 
-    // Once it names a file again, the removal the file held back lands.
     edit(harness, "Note.md", "![](empty.png)", "![](b.png)");
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
@@ -3782,8 +3700,6 @@ describe("embedded files", () => {
       "an attachment nothing embeds was not written beside its document",
     ).toEqual(png(2));
 
-    // Read back, nothing changes; the line taken out removes only its edge,
-    // and its file stays as one the folder no longer holds.
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentEdgeWrites(harness)).toEqual([]);
     edit(
@@ -3809,7 +3725,6 @@ describe("embedded files", () => {
     writeFileSync(join(harness.dir, "a.png"), png(1));
     writeFileSync(join(harness.dir, "b.png"), png(2));
     put(harness, "Dr. Smith.md", "---\ntitle: Dr. Smith\n---\na person\n");
-    // A `.txt` file here is a document, so its embed is a note's too.
     put(harness, "plain.txt", "a text file\n");
     put(
       harness,
@@ -3833,7 +3748,6 @@ describe("embedded files", () => {
         ...attachments,
       ].sort(),
     );
-    // Only the embed leading out, which is reported, so the notes are not.
     const outside = [
       expect.objectContaining({
         path: "Note.md",
@@ -4011,12 +3925,9 @@ describe("embedded files", () => {
     put(harness, "notes/Near.md", "---\ntitle: Near\n---\n![[pic.png]]\n");
     put(harness, "x/Far.md", "---\ntitle: Far\n---\n![[pic.png]]\n");
     put(harness, "x/Deep.md", "---\ntitle: Deep\n---\n![[z/pic.png]]\n");
-    // The path from the root over the file beside the note.
     put(harness, "a/b/Rooted.md", "---\ntitle: Rooted\n---\n![[b/pic.png]]\n");
-    // A name matches at a directory's edge, and whatever its case.
     put(harness, "x/Edge.md", "---\ntitle: Edge\n---\n![[c.png]]\n");
     put(harness, "x/Case.md", "---\ntitle: Case\n---\n![[PIC.PNG]]\n");
-    // Two attachments of one name, each read by the path it is bound at.
     put(
       harness,
       "x/Both.md",
@@ -4066,8 +3977,6 @@ describe("embedded files", () => {
   });
 
   it("writes a file embedded by name where its placement already answers to the name", async () => {
-    // Placed by another machine: the note in notes/, its chart in charts/,
-    // and its logo under a name the embed does not answer to.
     const made = await placedEmbeds(
       "folder-embed-named-placed",
       [
@@ -4127,7 +4036,6 @@ describe("embedded files", () => {
   });
 
   it("writes a file embedded by name where another embed's path names it", async () => {
-    // A fresh machine: nothing placed, nothing bound.
     const made = await placedEmbeds(
       "folder-embed-named-path",
       [
@@ -4203,10 +4111,8 @@ describe("embedded files", () => {
       )["has-attachment"],
       "an attachment the body no longer shows is not listed",
     ).toEqual(["[[renamed.png]]"]);
-    // Still attached, it is held beside its note.
     expect(renamed.value.pull?.unmatched).toBe(0);
 
-    // The link mended, the body shows it again.
     edit(harness, "Note.md", "![](a.png)", "![](renamed.png)");
     const mended = await harness.folder.push();
     expect(mended.ok, JSON.stringify(mended)).toBe(true);
@@ -4437,7 +4343,6 @@ describe("embedded files", () => {
       "the pull wrote the file under the link's case beside its own",
     ).toEqual(["b.png", "t10.png"]);
 
-    // A fresh machine writes it under its own name too.
     const fresh = await placedEmbeds(
       "folder-embed-case-fresh",
       [
@@ -4488,8 +4393,6 @@ describe("embedded files", () => {
       readFileSync(join(harness.dir, "one.png")),
       "the pull wrote no embedded file at all, so the one below is absent for nothing",
     ).toEqual(png(3));
-    // Both are attached, so both are written beside the note, under two
-    // names, and neither where the embed alone would put it.
     expect(
       readdirSync(harness.dir)
         .filter((name) => name.startsWith("dup"))
@@ -4505,8 +4408,6 @@ describe("embedded files", () => {
         ) as unknown,
       }),
     ]);
-    // Read back from the disk, where one file holds the name, the embed
-    // references that file, and every other edge stays as it was.
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     const named =
@@ -4553,7 +4454,6 @@ describe("embedded files", () => {
       readFileSync(join(harness.dir, "y.png")),
       "a Markdown file's embed wrote nothing, so the absence below says nothing",
     ).toEqual(png(1));
-    // Attached, it is written beside the file, not where the text says.
     expect(readFileSync(join(harness.dir, "x.png"))).toEqual(png(2));
     expect(
       existsSync(join(harness.dir, "art", "x.png")),
@@ -4571,7 +4471,6 @@ describe("embedded files", () => {
     const edgeId = (n: number): string =>
       `01a00000-0000-7000-8000-00000000e4${String(n).padStart(2, "0")}`;
 
-    /** The item the folder holds each file as, by path. */
     async function boundIds(
       made: FolderHarness,
     ): Promise<Record<string, string | undefined>> {
@@ -4582,7 +4481,6 @@ describe("embedded files", () => {
       );
     }
 
-    /** The id of the one item created under `title`. */
     function idByTitle(
       created: Array<Record<string, unknown>>,
       title: string,
@@ -4594,8 +4492,6 @@ describe("embedded files", () => {
       return named[0]!.id;
     }
 
-    /** Writes the folder's files and sends what that leaves to send, then
-     *  takes the folder off the machine. */
     async function pulledAndRemoved(made: FolderHarness): Promise<void> {
       for (const pass of ["first", "second"]) {
         const pushed = await made.folder.push();
@@ -4619,7 +4515,6 @@ describe("embedded files", () => {
             },
           },
           fileRow(photo, "photo.png", png(5)),
-          // The same bytes at another path, as another item.
           fileRow(copy, "copy.png", png(5)),
           fileRow(large, "big.png", big),
         ],
@@ -4749,8 +4644,6 @@ describe("embedded files", () => {
       scriptBlob(harness.server, png(6));
       scriptBlob(harness.server, png(8));
       await pulledAndRemoved(harness);
-      // While the folder was off the machine: the chart was edited, and the
-      // logo copied to another place the note embeds it from.
       writeFileSync(join(harness.dir, "chart.png"), png(9));
       mkdirSync(join(harness.dir, "Other"));
       writeFileSync(join(harness.dir, "Other", "logo.png"), png(8));
@@ -4793,9 +4686,6 @@ describe("embedded files", () => {
       const bound = await boundIds(harness);
       expect(bound["logo.png"]).toBe(logo);
       expect(bound["Other/logo.png"]).toBe(idByTitle(created, "logo.png"));
-      // Nothing lost: the item placed at the path keeps it and its own bytes
-      // are written there, and the edited file is sent as a new item and
-      // takes a number in its name (`folder-files/placement-collision-order`).
       expect(bound["chart.png"]).toBe(chart);
       expect(readFileSync(join(harness.dir, "chart.png"))).toEqual(png(6));
       expect(bound["chart (2).png"]).toBe(idByTitle(created, "chart.png"));
@@ -4824,8 +4714,6 @@ describe("embedded files", () => {
       acceptUploads(harness.server);
       scriptBlob(harness.server, png(5));
       await pulledAndRemoved(harness);
-      // The server cannot be reached for the image while the folder is added
-      // again beside a new note.
       made.unread.set(photo, {
         kind: "json",
         status: 503,
@@ -4928,8 +4816,6 @@ describe("embedded files", () => {
         expect(held[0]?.reason).toContain(pic);
         expect(held[0]?.reason).toContain("cannot be read");
 
-        // Not marked done: the next pull asks again, and writes the file
-        // once the server shows it.
         made.unread.delete(pic);
         const again = await harness.folder.pull();
         expect(again.ok, JSON.stringify(again)).toBe(true);
@@ -4975,7 +4861,6 @@ describe("embedded files", () => {
     const edgeId = (n: number): string =>
       `01a00000-0000-7000-8000-00000000e3${String(n).padStart(2, "0")}`;
 
-    /** The image files in a directory of the folder, sorted. */
     function images(made: FolderHarness, dir = ""): string[] {
       return readdirSync(join(made.dir, dir))
         .filter((name) => name.endsWith(".png"))
@@ -5013,7 +4898,6 @@ describe("embedded files", () => {
         "an attachment the body does not show lost its line once its file was written",
       ).toContain('has-attachment:\n  - "[[scan.png]]"');
 
-      // Read back, and after an edit to the note, the edge stays as it was.
       expect((await harness.folder.push()).ok).toBe(true);
       edit(harness, "notes/Host.md", "no picture", "still no picture");
       const edited = await harness.folder.push();
@@ -5069,7 +4953,6 @@ describe("embedded files", () => {
         written.map((name) => readFileSync(join(harness!.dir, name))[8]).sort(),
       ).toEqual([1, 2, 3, 4]);
 
-      // Each line names its own file, so reading them back changes nothing.
       expect((await harness.folder.push()).ok).toBe(true);
       expect(
         sentEdgeWrites(harness),
@@ -5149,7 +5032,6 @@ describe("embedded files", () => {
       ).toEqual(png(2));
       expect(images(harness, "a")).toEqual([]);
 
-      // Moved away from its document, it goes back beside it.
       mkdirSync(join(harness.dir, "c"));
       renameSync(
         join(harness.dir, "b", "scan.png"),
@@ -5415,7 +5297,6 @@ describe("embedded files", () => {
       );
       harness = made.harness;
       scriptBlob(harness.server, png(1));
-      // Served bytes that are not the ones it names, so never written.
       scriptBlob(harness.server, png(2), png(9));
       const pulled = await harness.folder.pull();
       expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
@@ -5630,8 +5511,6 @@ describe("embedded files", () => {
         "the restore put back the attachment of a note whose deletion it kept",
       ).toEqual([]);
       expect(restored.value.put_back).toBe(0);
-      // Both deletions are the person's again, so the next push holds them
-      // together, and confirming sends both.
       const again = await harness.folder.push();
       expect(again.ok && again.value.scan.paused).toBe(2);
       // Past the rename grace, which the confirm waits out too.
@@ -5674,8 +5553,6 @@ describe("what frontmatter says", () => {
     const rows = scriptFolderWrites(harness);
     expect((await harness.folder.pull()).ok).toBe(true);
 
-    // A pull writes them as lines of their own, the type and tier always and
-    // the tags where there are any.
     const held = read(harness, "Held.md");
     expect(held).toMatch(/^type: core\.note$/m);
     expect(held).toMatch(/^tier: library$/m);
@@ -5684,14 +5561,12 @@ describe("what frontmatter says", () => {
       /^state:/m,
     );
 
-    // A new file names its own, and one naming none takes the defaults'.
     put(
       harness,
       "Saved.md",
       '---\ntype: core.bookmark\ntier: library\ntags: [read-later, web]\nstate: archived\nchild-of: "[[Held]]"\nurl: https://example.com\n---\nA page.\n',
     );
     put(harness, "Plain.md", "---\nurl: https://example.org\n---\nA note.\n");
-    // A file already bound trades one tag for another.
     writeFileSync(
       join(harness.dir, "Held.md"),
       held.replace("  - old\n", "  - new\n"),
@@ -5918,7 +5793,6 @@ describe("what frontmatter says", () => {
     });
     const rows = scriptFolderWrites(harness);
     expect((await harness.folder.pull()).ok).toBe(true);
-    // An editor that keeps no version line, and no status line either.
     writeFileSync(
       join(harness.dir, "Loose.md"),
       read(harness, "Loose.md")
@@ -6017,10 +5891,7 @@ describe("what frontmatter says", () => {
   });
 
   it("takes each display hint from the nearest type that sets it, as the server resolves them", async () => {
-    // A subtype naming only a body keeps its parent's title field: the
-    // server's read of the type takes each hint from the nearest type that
-    // sets it (`types/read-display-hint`), and so does the folder
-    // (`device/catalog-type-read`).
+    // A subtype naming only a body keeps its parent's title field: the server's read of the type takes each hint from the nearest type that sets it, and so does the folder.
     harness = await folderHarness("folder-partial-hints", {
       settings: { query: { types: ["user.quote", "user.passage"] } },
       catalog: {
@@ -6111,8 +5982,6 @@ describe("what frontmatter says", () => {
       "the property was written as a line the next read takes as the item's state",
     ).not.toMatch(/^state:/m);
 
-    // An edit of a versioned file leaves it on the item: no file carries it,
-    // so no line was taken out.
     writeFileSync(
       join(harness.dir, "Ticket.md"),
       written.replace("to do", "done"),
@@ -6206,7 +6075,6 @@ describe("what frontmatter says", () => {
       .replace("type: core.note", "type: core.bookmark")
       .replace("a page", "a page, bookmarked");
     writeFileSync(join(harness.dir, "Link.md"), retyped);
-    // Any other write from a file the server refuses holds it the same way.
     const tagging = read(harness, "Tagged.md").replace(
       "tier: library\n",
       "tier: library\ntags:\n  - secret\n",
@@ -6246,7 +6114,6 @@ describe("what frontmatter says", () => {
     expect(read(harness, "Tagged.md")).toBe(tagging);
     expect(read(harness, "Shelving.md")).toBe(shelved);
 
-    // Not sent again while the file stays as it is.
     const again = await harness.folder.push();
     expect(again.ok).toBe(true);
     expect(sentUpdates(harness).filter((sent) => sent.id === id).length).toBe(
@@ -6315,7 +6182,6 @@ describe("what frontmatter says", () => {
     expect(
       pushed.value.scan.flagged.find((file) => file.path === "Tier.md")?.reason,
     ).toContain("attic");
-    // Every pull says so while the file is held, with the reason.
     const pulled = await harness.folder.pull();
     expect(pulled.ok && pulled.value.flagged).toEqual([
       expect.objectContaining({
@@ -6340,7 +6206,6 @@ describe("what frontmatter says", () => {
     expect(moved.value.scan.missing).toBe(1);
     expect(sentUpdates(harness)).toEqual([]);
 
-    // Mended, it is sent.
     writeFileSync(
       join(harness.dir, "Moved.md"),
       broken.replace("title: [Held", "title: Held"),
@@ -6394,7 +6259,6 @@ describe("what frontmatter says", () => {
     });
     expect((await harness.folder.pull()).ok).toBe(true);
     const held = read(harness, "Link.md");
-    // Another machine retypes it and tags it meanwhile.
     door!.update(id, {
       properties: {},
       type: "core.bookmark",
@@ -6406,7 +6270,6 @@ describe("what frontmatter says", () => {
     expect(read(harness, "Link.md")).toMatch(/^type: core\.bookmark$/m);
     expect(read(harness, "Link.md")).toContain("  - b\n");
 
-    // An editor that never reloaded saves its old buffer, with an edit.
     put(harness, "Link.md", held.replace("as read", "my edit"));
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
@@ -6479,7 +6342,6 @@ describe("what frontmatter says", () => {
     ]);
     expect(read(harness, "Current.md")).not.toMatch(/^state:/m);
 
-    // Taking the line out restores it, and writing it archives the other.
     writeFileSync(
       join(harness.dir, "Shelved.md"),
       shelved.replace("state: archived\n", ""),
@@ -6515,7 +6377,6 @@ describe("what frontmatter says", () => {
     const rows = scriptFolderWrites(harness);
     expect((await harness.folder.pull()).ok).toBe(true);
     const written = read(harness, "Three.md");
-    // Each save scanned on its own, so three whole edits wait together.
     for (const text of [
       written.replace("one\n", "two\n"),
       written
@@ -6564,7 +6425,6 @@ describe("what frontmatter says", () => {
     });
     expect((await harness.folder.pull()).ok).toBe(true);
     const held = read(harness, "Kept.md");
-    // Another machine tags it and archives it, neither a version step.
     const row = door!.rows.get(id)!;
     door!.rows.set(id, { ...row, tags: ["a", "b"] });
     edges.logItem(
@@ -6703,14 +6563,11 @@ describe("what frontmatter says", () => {
       },
     });
     scriptFolderWrites(harness);
-    // A file written before its folder wrote own lines, with a version line
-    // and none of them.
     put(
       harness,
       "Older.md",
       `---\ntitle: Older\nmarfa_id: ${id}\nmarfa_version: 1\n---\nedited\n`,
     );
-    // One that names its own fields sends them, as a current file does.
     put(
       harness,
       "Named.md",
@@ -6814,7 +6671,6 @@ describe("what frontmatter says", () => {
   });
 
   describe("an occurred_at line", () => {
-    /** The creates a push sent, by title. */
     function createdBy(
       harness: FolderHarness,
     ): Map<string, Record<string, unknown>> {
@@ -6878,8 +6734,6 @@ describe("what frontmatter says", () => {
           "the line was also sent as a property, which no type declares",
         ).toBeUndefined();
       }
-      // Read back as the text the person wrote, comment and all, and none
-      // written into the file that carried none.
       expect(read(harness, "Day.md")).toContain(
         "occurred_at: 2026-10-06 # the day\n",
       );
@@ -7003,7 +6857,6 @@ describe("what frontmatter says", () => {
       });
       scriptFolderWrites(harness);
       expect((await harness.folder.pull()).ok).toBe(true);
-      // Typed in another spelling of the same time, then moved elsewhere.
       writeFileSync(
         join(harness.dir, "Moving.md"),
         read(harness, "Moving.md").replace(
@@ -7037,7 +6890,6 @@ describe("what frontmatter says", () => {
       expect((await harness.folder.push()).ok).toBe(true);
       expect(sentUpdates(harness)).toEqual([]);
 
-      // The same instant, written another way: a reformatting.
       writeFileSync(
         join(harness.dir, "Day.md"),
         read(harness, "Day.md").replace(
@@ -7071,8 +6923,6 @@ describe("what frontmatter says", () => {
       ).toBeUndefined();
       expect(read(harness, "Day.md")).toContain("occurred_at: 2026-10-07\n");
 
-      // A line taken out sets nothing and clears nothing: an item has no
-      // time to fall back to but the one it holds.
       writeFileSync(
         join(harness.dir, "Day.md"),
         read(harness, "Day.md").replace("occurred_at: 2026-10-07\n", ""),
@@ -7112,7 +6962,6 @@ describe("what frontmatter says", () => {
       expect((await harness.folder.pull()).ok).toBe(true);
       const old = read(harness, "Behind.md");
       expect((await harness.folder.device().catchUp()).ok).toBe(true);
-      // An old buffer, saved over the version another machine moved on.
       writeFileSync(
         join(harness.dir, "Behind.md"),
         old.replace(
@@ -7225,7 +7074,6 @@ describe("what frontmatter says", () => {
     expect(archivedBuffer).toMatch(/^state: archived$/m);
     edges.logItem("item.state_changed", door!.transition(id, "active"));
     expect((await harness.folder.push()).ok).toBe(true);
-    // A buffer of each write saved over the file, one after the other.
     put(harness, "T.md", oldest.replace("as read", "edit one"));
     expect((await harness.folder.push()).ok).toBe(true);
     put(harness, "T.md", archivedBuffer.replace("as read", "edit two"));
@@ -7485,7 +7333,6 @@ describe("what frontmatter says", () => {
         heldAs(pushed),
         "a rename cut the file off from its refused edit",
       ).toEqual([["Renamed.md", "refused"]]);
-      // The rename took the title line with it, and the refused edit stays.
       expect(read(harness!, "Renamed.md")).toBe(
         bad.replace("title: T\n", "title: Renamed\n"),
       );
@@ -7634,7 +7481,6 @@ describe("what frontmatter says", () => {
     put(harness, "T.md", one);
     expect((await harness.folder.scan()).ok).toBe(true);
     expect((await harness.folder.device().drain()).ok).toBe(true);
-    // Saved again before any pull has written the new line.
     put(harness, "T.md", one.replace("lang: en\n", ""));
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
@@ -7665,8 +7511,6 @@ describe("what frontmatter says", () => {
       },
     });
     expect((await harness.folder.pull()).ok).toBe(true);
-    // An edit whose values the file already shows: the version moves, and
-    // the file is not written again for its line alone (`folder-documents/version-only-pull`).
     edges.logItem(
       "item.updated",
       door!.update(id, { properties: { title: "T" }, version: 1 }),
@@ -7816,14 +7660,12 @@ describe("what frontmatter says", () => {
   });
 
   describe("a type line that names no type", () => {
-    /** Every type line a file's frontmatter holds, as written. */
     function typeLines(name: string): string[] {
       return frontOf(harness!, name)
         .split("\n")
         .filter((line) => /^type:/.test(line));
     }
 
-    /** The creates and updates sent after the first `skip` requests. */
     function sentAfter(skip: number): {
       creates: number;
       updates: Array<{ id: string; body: Record<string, unknown> }>;
@@ -7847,8 +7689,6 @@ describe("what frontmatter says", () => {
       };
     }
 
-    /** A folder of notes and bookmarks, after the push that made `Reference.md`
-     *  from a file whose type line is an Obsidian-style word. */
     async function madeFromForeign(
       label: string,
     ): Promise<{ id: string; rows: Map<string, DoorItem> }> {

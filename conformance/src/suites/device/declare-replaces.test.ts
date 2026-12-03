@@ -5,15 +5,7 @@ import { refusal, typeCatalog, wireType } from "../../device/marfa-answers.js";
 import type { Responder } from "../../device/scripted-server.js";
 import { scriptHydration, startHarness, type Harness } from "./harness.js";
 
-/**
- * "Declaring an app's types brings the instance's copy of them up to date."
- *
- * Run against a scripted server, which holds the app's types in the
- * definitions a fixture names and answers `POST /types/normalize` with the
- * declaration as it was sent beside the type it holds. The server's own
- * normalization, and its refusals, are asserted by
- * `declare-replaces-live.test.ts` against a real one.
- */
+/** A scripted server holds the app's types in the definitions a fixture names and answers `POST /types/normalize`; the server's own normalization is asserted in `declare-replaces-live.test.ts`. */
 
 function value<T>(answer: Outcome<T>): T {
   expect(answer.ok, JSON.stringify(answer)).toBe(true);
@@ -31,15 +23,9 @@ const SHARED = {
   fields: { title: { type: "string" } },
 };
 
-/** A held type that is not what the app declares: the declaration adds a field. */
 const OLDER = (id: string) =>
   wireType(id, { fields: { title: { type: "string" } } });
 
-/**
- * `POST /types/normalize` as a server whose registry holds `held` answers it:
- * the declaration as sent, and the held type, which is equal to the
- * declaration for a type named in `equal`.
- */
 function normalizing(
   held: readonly string[],
   equal: readonly string[],
@@ -244,7 +230,6 @@ describe("a hydration of a copy that declared types", () => {
       }),
     );
     value(await device.declareTypes([ENTRY]));
-    // What a build that let an app declare `user.*` left in the store.
     const store = new DatabaseSync(device.store);
     try {
       const insert = store.prepare(
@@ -298,7 +283,6 @@ describe("a hydration of a copy that declared types", () => {
         : { kind: "json", status: 201, body: { type: sent } };
     });
     value(await device.declareTypes([control]));
-    // What a build that took the declaration as it was written left in the store.
     const store = new DatabaseSync(device.store);
     try {
       store
@@ -335,8 +319,6 @@ describe("a hydration of a copy that declared types", () => {
       sentNaming(),
       "a declaration naming provenance was sent to the server",
     ).toEqual([]);
-    // The app declares the type again without the key: it replaces the stored
-    // declaration and registers.
     value(await device.declareTypes([control, { id: named.id, fields: {} }]));
     const third = value(await device.hydrate(["core.note"], "library"));
     expect([...third.registered_types].sort()).toEqual([control.id, named.id]);

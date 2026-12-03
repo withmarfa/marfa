@@ -11,13 +11,7 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * "Declaring an app's types brings the instance's copy of them up to date."
- *
- * Run against a real server and the real binary: the server's own
- * normalization decides whether a declaration differs from the type it
- * holds, and its own rules decide whether a replacement is taken.
- */
+/** The server's own normalization decides whether a declaration differs from the type it holds, and its own rules decide whether a replacement is taken. */
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -38,7 +32,6 @@ function value<T>(answer: Outcome<T>): T {
   return answer.value;
 }
 
-/** An app name no other run shares: `app.<name>.<type>`. */
 function appName(): string {
   return `a${ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
 }
@@ -132,7 +125,6 @@ it("replaces a type the app changed, and writes none the server already holds as
   expect(await written(changed)).toBe(1);
   expect(await written(untidy)).toBe(0);
 
-  // Once replaced it is held as declared, so the next hydration writes nothing.
   const again = value(await device.hydrate(["core.note"], "library"));
   expect(again.replaced_types).toEqual([]);
   expect(await written(changed)).toBe(1);
@@ -194,7 +186,6 @@ it("keeps what the server holds of a type it will not replace, says why, and fin
     [
       // Needs `schema.write`, which this key does not hold.
       { id: stricter, fields: { title: { type: "string", required: true } } },
-      // Outside the key's type map.
       {
         id: foreign,
         fields: { title: { type: "string" }, extra: { type: "string" } },
@@ -241,7 +232,6 @@ it("asks the server to replace each held type whose declared parents loop, and f
     key,
   );
   const report = value(await device.hydrate(["core.note"], "library"));
-  // A replaced half of the loop is now its other half's child.
   for (const id of [first, second]) {
     const tracked = ctx.trackedTypes.find((type) => type.id === id);
     if (tracked) tracked.parent = (await client.getType(id)).data.parent;

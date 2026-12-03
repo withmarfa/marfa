@@ -26,20 +26,12 @@ import {
   type BindingHarness,
 } from "./harness.js";
 
-/** What the binding fixtures share: a hydrated copy and the scripts around it. */
-
-/** A stream the server holds open and says nothing on. */
 export const HELD: Answer = { kind: "sse", frames: [connected], hold: true };
 
-/** A stream the server holds open once it has said the copy is live at the cursor asked from. */
 export const LIVE: Responder = (request) =>
   copyLiveReplay(request.headers["last-event-id"] ?? "10", []);
 
-/**
- * A stream the server holds open, saying what `feed` is given to say. It
- * names the cursor it was asked from as its own, as a server at that head
- * does.
- */
+/** A held stream that names the cursor it was asked from as its own, as a server at that head does. */
 export function heldBy(feed: StreamFeed, ...frames: SseFrame[]): Responder {
   return (request) => ({
     kind: "sse",
@@ -53,11 +45,7 @@ export function heldBy(feed: StreamFeed, ...frames: SseFrame[]): Responder {
   });
 }
 
-/**
- * `heldBy` at the head `head`. A copy that has taken an event asks from the
- * one before it (`device/stream-asks-before-last`), and a server that holds
- * that event names no head below it.
- */
+/** A copy that has taken an event asks from the one before it, and a server holding that event names no head below it. */
 export function heldAt(
   head: string,
   feed: StreamFeed,
@@ -71,7 +59,6 @@ export function heldAt(
   });
 }
 
-/** The frame that tells a note was made, at `cursor`. */
 export function noteMade(id: string, cursor: string): SseFrame {
   return copyItemEvent(
     cursor,
@@ -82,12 +69,7 @@ export function noteMade(id: string, cursor: string): SseFrame {
 
 export const BUSY = refusal(503, "unavailable", "busy");
 
-/**
- * The answers to the streams a follow asks for, taken in order with the last
- * repeating. They are set by the fixture as it goes, which the server's own
- * queue of answers does not allow: one set after a hydration has been through
- * the door queues behind the answer that is still repeating.
- */
+/** Set by the fixture as it goes: an answer set after a hydration has been through the door queues behind the one still repeating. */
 export interface Streams {
   set: (...next: Responder[]) => void;
 }
@@ -96,29 +78,17 @@ export interface Followed extends BindingHarness {
   events: Streams;
 }
 
-/**
- * A binding whose copy is hydrated at `head`, or is not hydrated at all where
- * `hydrate` is false, with its streams scripted to be held.
- */
 export async function bindingHarness(
   label: string,
   options: {
     head?: string;
     /** Scripted beside the hydration's, before it, for a door the fixture changes as it goes. */
     setup?: (harness: BindingHarness) => void;
-    /** Names the instance the copy's stream says it is from. */
     instance?: () => string;
-    /** The streams a follow is first given; held ones unless named. */
     streams?: Responder[];
-    /**
-     * The answers to the hydration's own reads of the log, its head and then
-     * its replay, in place of the scripted ones.
-     */
     log?: Responder[];
     hydrate?: boolean;
-    /** The items the hydration lists, by type. */
     items?: Parameters<typeof scriptHydration>[1]["items"];
-    /** The catalog every read of `/types` answers, the scripted one unless named. */
     catalog?: Answer;
   } = {},
 ): Promise<Followed> {
@@ -159,14 +129,12 @@ export async function bindingHarness(
   }
 }
 
-/** The streams the server has been asked for. */
 export function streamsAsked(
   server: BindingHarness["server"],
 ): RecordedRequest[] {
   return server.requests.filter((request) => request.pathname === "/events");
 }
 
-/** Waits for the kinds a follow has told to be these. */
 export async function untilTold(
   follow: Subscription,
   kinds: string[],
@@ -180,7 +148,6 @@ export async function untilTold(
   );
 }
 
-/** The one wait the engine has asked of the manual clock. */
 export async function nextWait(device: BindingDevice): Promise<number> {
   let asked = 0;
   await vi.waitFor(
@@ -194,7 +161,6 @@ export async function nextWait(device: BindingDevice): Promise<number> {
   return asked;
 }
 
-/** Waits for the engine to have reached `point` `count` times. */
 export async function untilReached(
   device: BindingDevice,
   point: string,
@@ -211,11 +177,6 @@ export async function untilReached(
   );
 }
 
-/**
- * Takes every create, answering with the item it was sent, and answers a read
- * of each item it took. The answers `ahead` makes from the taking answer go
- * first, one per create.
- */
 export function takeCreates(
   server: BindingHarness["server"],
   ahead: (take: (request: RecordedRequest) => Answer) => Responder[] = () => [],
@@ -244,7 +205,6 @@ export function takeCreates(
   return take;
 }
 
-/** The ids of the creates the server was sent, in the order they came. */
 export function createsSent(server: BindingHarness["server"]): string[] {
   return server.requests
     .filter(
@@ -253,7 +213,6 @@ export function createsSent(server: BindingHarness["server"]): string[] {
     .map((request) => (JSON.parse(request.body) as { id: string }).id);
 }
 
-/** Queues a note for each title, and answers the ids of the items made. */
 export async function queueNotes(
   device: BindingDevice,
   ...titles: string[]
@@ -270,7 +229,6 @@ export async function queueNotes(
   return ids;
 }
 
-/** Waits for a call of the engine to be held at `point`. */
 export async function untilHeld(
   device: BindingDevice,
   point: string,
@@ -286,7 +244,6 @@ export async function untilHeld(
   );
 }
 
-/** A stream as an instance other than the scripted one serves it. */
 export function servedBy(instance: string, answer: Answer): Answer {
   if (answer.kind !== "sse") return answer;
   return {
@@ -305,7 +262,6 @@ export function servedBy(instance: string, answer: Answer): Answer {
   };
 }
 
-/** Waits for `feed` to hold `open` streams. */
 export async function untilOpen(feed: StreamFeed, open = 1): Promise<void> {
   await vi.waitFor(
     () => {
@@ -320,7 +276,6 @@ export async function quietly(ms = 400): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Waits for `feed` to have been given `count` streams, open or not. */
 export async function untilOpened(
   feed: StreamFeed,
   count: number,

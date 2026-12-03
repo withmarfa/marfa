@@ -14,14 +14,6 @@ import {
 } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * "An app can remove downloaded files without changing the file budget."
- *
- * Removing fetched files through the Node module: every file a trim to a
- * budget of nothing would take goes, and the setting the person chose stays,
- * whatever else happens to the handle while it runs.
- */
-
 let harness: BindingHarness | undefined;
 const reopened: BindingDevice[] = [];
 
@@ -49,10 +41,6 @@ function heldAt(store: string, bytes: Buffer): string {
   return `${store}.blobs/${hashOf(bytes).slice("sha256:".length)}`;
 }
 
-/**
- * A device holding the bytes of an attachment, of a file it fetched and of
- * an upload it has queued, under the budget to keep every file.
- */
 async function holdingThree(label: string): Promise<BindingHarness> {
   const started = await startBindingHarness(label);
   harness = started;

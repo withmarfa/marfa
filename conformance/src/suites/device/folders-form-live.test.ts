@@ -21,13 +21,6 @@ import {
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A file's form, the keys of its frontmatter in order, which are empty and
- * each value's style, travels on its placement, so a directory that never had
- * the file writes it as the directory that made it did
- * (`folder-files/form-written`), against the real server and the real binary.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -68,7 +61,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A directory of its own for one folder, and the registry it keeps. */
 function directory(
   files: Record<string, string> = {},
   url: string = apiUrl,
@@ -100,7 +92,6 @@ async function serverFolder(): Promise<string> {
   return made.data.item.id;
 }
 
-/** A directory of `folder` that took in `files` and sent them. */
 async function made(
   folder: string,
   files: Record<string, string>,
@@ -112,7 +103,6 @@ async function made(
   return first;
 }
 
-/** A directory of `folder` that never had its files, filled by a pull. */
 async function followed(folder: string, url?: string): Promise<CliFolder> {
   const next = directory({}, url);
   value(await next.add(folder));
@@ -120,7 +110,6 @@ async function followed(folder: string, url?: string): Promise<CliFolder> {
   return next;
 }
 
-/** The text of every file of the folder outside `.marfa`, by path. */
 function filesOf(dir: string): Record<string, string> {
   const found: Record<string, string> = {};
   const walk = (at: string, prefix: string): void => {
@@ -143,7 +132,6 @@ interface Placement {
   properties: Record<string, unknown>;
 }
 
-/** The placement in `folder` whose path is `path`, as the server holds it. */
 async function placed(folder: string, path: string): Promise<Placement> {
   const edges = await client.listItemBackrefs(folder, {
     edge_type: "in-folder",
@@ -155,26 +143,20 @@ async function placed(folder: string, path: string): Promise<Placement> {
   return edge as unknown as Placement;
 }
 
-/** The style the form gives `key`, or undefined where it names none. */
 function styleOf(form: unknown, key: string): unknown {
   const keys = (form as { keys?: { key: string; style: string }[] }).keys;
   return keys?.find((held) => held.key === key)?.style;
 }
 
-/**
- * A title no other test's item holds: every folder here shows every note of
- * this file's source, and a link must name one item.
- */
+/** A title no other test's item holds: every folder here shows every note of this file's source, and a link must name one item. */
 function title(base: string): string {
   named += 1;
   return `${base} ${ctx.runId} ${named}`;
 }
 
-/** A decision with no line naming another item. */
 const plain = (title: string): string =>
   `---\ntitle: ${title}\noccurred_at: 2026-10-11\n---\nWhy it was decided.\n`;
 
-/** A project, a decision and a session that name each other, by file. */
 function linked(): {
   top: string;
   decision: string;
@@ -212,7 +194,6 @@ it("writes each file new to a second directory as the directory that made it wro
 
   const notes = linked();
   const styled = `${title("Styled")}.md`;
-  // A full time at midnight stays a full time, and each style shows again.
   notes.files[styled] =
     `---\ntitle: ${styled.replace(/\.md$/, "")}\nlanguage: 'en'\noccurred_at: 2026-10-11T00:00:00.000Z\ntags:\n  - alpha\n  - beta\nnotes: |\n  First line.\n  Second line.\n---\nThe body.\n`;
   const first = await made(folder, notes.files);
@@ -348,8 +329,6 @@ it("sends a changed form from the directory where the file changed, and rewrites
 
 it("fills the form of a placement that holds none once, from a directory where a person wrote the file", async () => {
   const folder = await serverFolder();
-  // A note made elsewhere, which a directory writes as it writes any item it
-  // never had, fills no form.
   const elsewhere = title("Elsewhere");
   const note = await client.createItem({
     type: "core.note",
@@ -397,10 +376,7 @@ it("fills the form of a placement that holds none once, from a directory where a
   expect((await placed(folder, path)).version).toBe(filled.version);
 });
 
-/**
- * A proxy in front of the server whose `in-folder` edge type declares no
- * `form`, as a server from before it did.
- */
+/** A proxy in front of the server whose `in-folder` edge type declares no `form`. */
 async function withoutForm(): Promise<string> {
   const proxy: Server = createServer(async (request, response) => {
     try {
@@ -482,7 +458,6 @@ it("writes a file as with no form where its placement holds a form beyond the li
     expect(changed.status, JSON.stringify(changed.data)).toBe(200);
     return filesOf((await followed(folder)).dir)[name];
   };
-  // What a directory writes with no key's form to follow.
   const unformed = await reform([]);
   expect(unformed).not.toBe(written);
 

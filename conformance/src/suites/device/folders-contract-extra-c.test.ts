@@ -497,7 +497,6 @@ describe("folder placement and file publication boundaries", () => {
           properties: { path: "New/Moved.md" },
         }),
       ),
-      // Changed as well as moved, so new bytes are written at the new path.
       copyItemEvent(
         "3",
         "item.updated",
@@ -513,7 +512,6 @@ describe("folder placement and file publication boundaries", () => {
     const failed = await pull();
     delete process.env.MARFA_TEST_FAULT;
     expect(failed.unwritten).toBe(1);
-    // Moved by a rename before its new bytes were to land, and whole.
     expect(read("New/Moved.md")).toBe(before);
     expect(statSync(join(folder!.dir, "New/Moved.md")).ino).toBe(identity);
     expect(existsSync(join(folder!.dir, "Old/Moved.md"))).toBe(false);
@@ -647,8 +645,6 @@ describe("body links and attachment presentation", () => {
     );
     scriptBlob(folder!.server, bytes);
     await pull();
-    // The embed only references a file the query holds, so the line is
-    // what attaches it, and the pull writes it beside the embed.
     expect(read("Host.md")).toContain('has-attachment:\n  - "[[pic.png]]"');
     await scan();
     frames.push(
@@ -885,12 +881,10 @@ describe("files moved out of their path", () => {
     expect(read("Kept.md")).toBe(before);
     expect(read("Witness.md")).toContain("changed elsewhere");
     expect(moved()).toEqual([]);
-    // Once the volume can, the next pull writes it.
     expect((await pull()).rewritten).toBe(1);
     expect(read("Kept.md")).toContain("changed elsewhere");
   });
 
-  /** Names a pull's move out of a path left in `dir`. */
   const movedIn = (dir: string) =>
     readdirSync(join(folder!.dir, dir)).filter((name) =>
       name.startsWith(".marfa-"),
@@ -1010,7 +1004,6 @@ describe("files moved out of their path", () => {
       "a save no longer in the folder was reported again",
     ).toEqual([]);
     expect(await listed()).toEqual([]);
-    // Its file stays where the directory went.
     expect(
       readdirSync(join(away, "Projects")).filter((name) =>
         name.startsWith(".marfa-kept-"),
@@ -1019,8 +1012,7 @@ describe("files moved out of their path", () => {
   });
 
   describe("a volume mounted again", ON_MACOS, () => {
-    /** Detaches the image at `mount` and attaches it there again, with
-     *  another image attached meanwhile so it comes back as another device. */
+    /** Detaches the image at `mount` and attaches it there again, with another image attached meanwhile so it comes back as another device. */
     function remount(mount: string) {
       const scratch = dirname(mount);
       detachImage(mount);

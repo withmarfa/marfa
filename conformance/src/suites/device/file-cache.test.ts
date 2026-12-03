@@ -35,7 +35,6 @@ const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
 const TB = 1_000_000_000_000;
 
-/** A harness whose device has its working copy made, as a first fetch needs. */
 async function started(label: string): Promise<Harness> {
   const made = await startHarness(label);
   const status = await made.device.status();
@@ -43,12 +42,10 @@ async function started(label: string): Promise<Harness> {
   return made;
 }
 
-/** Ten bytes that differ from every other name's. */
 function ten(name: string): Buffer {
   return Buffer.from(name.padEnd(10, "."));
 }
 
-/** Runs `call` with the debug build told `fault`, such as what its volume looks like. */
 async function withFault<T>(fault: string, call: () => Promise<T>): Promise<T> {
   process.env.MARFA_TEST_FAULT = fault;
   try {
@@ -58,16 +55,11 @@ async function withFault<T>(fault: string, call: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A volume of `size` bytes with `free` of them free. */
 function volume(size: number, free: number): string {
   return `volume=${String(size)}:${String(free)}`;
 }
 
-/**
- * A volume of `size` bytes with `free` of them free, where the default budget
- * may fall below its 256 MiB minimum, so a fixture can see the default trim
- * bytes it fetched without fetching 256 MiB.
- */
+/** A volume where the default budget may fall below its 256 MiB minimum, so a fixture can see the default trim bytes it fetched without fetching 256 MiB. */
 function unbounded(size: number, free: number): string {
   return `${volume(size, free)},budget-minimum=0`;
 }
@@ -82,7 +74,6 @@ function heldAt(device: CliDevice, hash: string): string {
   return `${device.store}.blobs/${hash.slice("sha256:".length)}`;
 }
 
-/** Fetches `bytes` as the server serves them, and answers where they are held. */
 async function fetched(
   { server, device }: Harness,
   bytes: Buffer,
@@ -135,7 +126,6 @@ describe("the file budget", () => {
     expect(unread.budget).toBe(2 * GIB);
     expect(unread.volume_unreadable).toBe(true);
 
-    // A volume that answers a size of zero says nothing about itself.
     const zero = await withFault(volume(0, 0), () => cacheOf(device));
     expect(zero.budget).toBe(2 * GIB);
     expect(zero.volume_unreadable).toBe(true);
@@ -176,7 +166,6 @@ describe("the file budget", () => {
   it("reports the bytes held as unknown, and trims nothing, where the cache cannot be read", async () => {
     harness = await started("budget-unreadable");
     const { device } = harness;
-    // A cache not made yet holds nothing, exactly.
     const none = await cacheOf(device);
     expect(none.held).toBe(0);
     expect(none.held_unreadable).toBeNull();
@@ -212,7 +201,6 @@ describe("the file budget", () => {
     for (const name of ["a", "b", "c"]) {
       hashes.push(await fetched(harness, ten(name)));
     }
-    // A volume that has filled since, which the default would empty the cache for.
     const tight = unbounded(TB, 1);
     for (const hash of hashes) {
       expect(existsSync(heldAt(device, hash))).toBe(true);
@@ -355,7 +343,6 @@ describe("a trim to the file budget", () => {
     ).toBe(true);
     expect(readFileSync(heldAt(device, hashOf(bytes)))).toEqual(bytes);
 
-    // Nor does a trim after a fetch.
     await fetched(harness, ten("b"));
     expect(readFileSync(heldAt(device, hashOf(bytes)))).toEqual(bytes);
   });
@@ -430,7 +417,6 @@ describe("backups of the file cache on a Mac", ON_MACOS, () => {
     expect((await cacheOf(device)).backup_mark_failure).toBeNull();
   });
 
-  /** Serves the first `cut` bytes of `bytes` of a link that then stops, and answers the blob's hash. */
   function scriptStoppedBlob(
     { server }: Harness,
     bytes: Buffer,
@@ -488,7 +474,6 @@ describe("backups of the file cache on a Mac", ON_MACOS, () => {
     expect(said).toEqual(expect.any(String));
     expect(said).not.toBe("");
 
-    // Until a file of fetched bytes is marked again.
     await fetched(harness, ten("again"));
     expect((await cacheOf(device)).backup_mark_failure).toBeNull();
   });
@@ -509,7 +494,6 @@ describe("backups of the file cache on a Mac", ON_MACOS, () => {
     expect(said).toEqual(expect.any(String));
     expect(said).not.toBe("");
 
-    // Until a fetch marks its file again.
     await fetched(harness, ten("again"));
     expect((await cacheOf(device)).backup_mark_failure).toBeNull();
   });

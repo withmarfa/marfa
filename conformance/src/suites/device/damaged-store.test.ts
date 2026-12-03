@@ -36,11 +36,7 @@ import {
 } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A store SQLite cannot read, damaged here by overwriting the page that
- * holds a table's rows, as a failing disk or a copy taken while it was
- * written leaves one. No door or fault damages a store.
- */
+/** No door or fault damages a store, so the fixture overwrites the page that holds a table's rows, as a failing disk or a copy taken while it was written leaves one. */
 
 let harness: Harness | undefined;
 
@@ -49,10 +45,7 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/**
- * Runs `sql` on the store so that what it wrote is in the store's log alone,
- * as a process that ended without closing the store leaves it.
- */
+/** Runs `sql` so that what it wrote is in the store's log alone, as a process that ended without closing the store leaves it. */
 function inLogOnly(store: string, sql: string): void {
   const db = new DatabaseSync(store);
   db.exec("PRAGMA wal_autocheckpoint = 0");
@@ -69,7 +62,6 @@ function digest(name: string): string {
   return createHash("sha256").update(readFileSync(name)).digest("hex");
 }
 
-/** What carries a write to the server and what it says, from its row. */
 function sent(write: QueuedWrite): unknown[] {
   return [
     write.id,
@@ -89,7 +81,6 @@ function bodies(store: string): unknown[] {
   }
 }
 
-/** A hydrated store holding `count` creates the server has not taken. */
 async function storeWith(
   label: string,
   count: number,
@@ -126,10 +117,7 @@ function verdicts(store: string, sql: string): void {
   }
 }
 
-/**
- * Puts back the page of `index` from `before`, as a copy taken while the
- * store was written leaves an index out of step with its rows.
- */
+/** Puts back the page of `index` from `before`, as a copy taken while the store was written leaves an index out of step with its rows. */
 function indexFrom(store: string, before: Buffer, index: string): void {
   const db = new DatabaseSync(store, { readOnly: true });
   let size: number;
@@ -442,7 +430,6 @@ describe("setting a damaged store aside", () => {
   it("holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it", async () => {
     const { harness, queued } = await storeWith("set-aside-record", 1);
     const { device } = harness;
-    // The record an edit's body is read against once it is answered.
     damageTable(device.store, "body_checks");
     const done = await device.setAside();
     expect(done.ok, JSON.stringify(done)).toBe(true);

@@ -32,10 +32,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 const run = promisify(execFile);
 
-/**
- * The lock the binary takes for `origin` under the keychain file `keychain`
- * names, which it keeps beside that file.
- */
 function lockFor(keychain: string, origin: string): string {
   return join(
     `${keychain}.locks`,
@@ -128,10 +124,7 @@ it("refuses an unsafe credential lock across environment overrides before contac
   }
 });
 
-/**
- * Runs the binary as the user it is, against `origin`, with the lock file for
- * that origin made readable by others, which is a lock no command may use.
- */
+/** With the lock file for that origin made readable by others, which is a lock no command may use. */
 async function withUnsafeLock(
   origin: string,
   args: string[],
@@ -220,12 +213,7 @@ it("refuses a sign-in under an unsafe credential lock before asking for a code",
   }
 });
 
-/**
- * Keeps `kept` for `origin` as a sign-in or `keys keep` would, readable by
- * any process. What the keychain holds is read back only through the
- * binary, which never asks a person: `security` reading the secret of an
- * item the binary wrote would.
- */
+/** What the keychain holds is read back only through the binary, which never asks a person: `security` reading the secret of an item the binary wrote would. */
 function keepInKeychain(
   keychain: string,
   origin: string,
@@ -251,7 +239,6 @@ interface Running {
   stdout: () => string;
 }
 
-/** Starts the binary against `origin` under `keychain`, with a home of its own. */
 function marfaAt(
   keychain: string,
   origin: string,
@@ -288,10 +275,6 @@ function marfaAt(
   return { exited: () => exited, done, stdout: () => stdout };
 }
 
-/**
- * Holds the credential lock for `origin` from another process, as a refresh,
- * `logout` or `keys forget` holds it while it changes the kept credential.
- */
 async function holdCredentialLock(
   keychain: string,
   origin: string,
@@ -646,10 +629,8 @@ describe("a kept credential", ON_MACOS, () => {
     server.requests
       .filter((request) => request.pathname.startsWith(prefix))
       .map((request) => request.pathname.slice(prefix.length));
-  /** The keychain file's bytes, which change when anything is kept. */
   const keychainFile = () =>
     createHash("sha256").update(readFileSync(keychain.path)).digest("hex");
-  /** The credential the binary finds kept for `origin`, as `whoami` reports it. */
   async function keptFor(
     origin: string,
   ): Promise<{ kind: string; from: string } | null> {
@@ -841,7 +822,6 @@ describe("a kept credential", ON_MACOS, () => {
     expect(await keptFor(origin)).toMatchObject({ from: "keychain" });
   });
 
-  /** A key holding permissions and no type, as `GET /keys/current` answers it. */
   const keyReachingNoType = (): Answer => ({
     kind: "json",
     status: 200,
@@ -861,7 +841,6 @@ describe("a kept credential", ON_MACOS, () => {
       last_used_at: null,
     },
   });
-  /** What a key reaching no type is told by every item route. */
   const itemsRefused = (): Answer => ({
     kind: "json",
     status: 403,

@@ -39,8 +39,6 @@ function titled(
   return { id, type, properties: { title, body: `${title}\n` } };
 }
 
-/** A folder of notes and files whose defaults draw `shelved-in` to Beta, a
- *  note, which the edge type refuses until it is widened. */
 async function defaultsHarness(
   label: string,
   options: { constraint?: () => string[]; edges?: EdgeDoor } = {},
@@ -103,7 +101,6 @@ describe("folders: a refused default edge", () => {
       constraint: () => (widened ? ["*"] : ["core.collection"]),
     });
     harness = built.made;
-    // A file that writes its own line is no blank, so it is refused nothing.
     put(
       harness,
       "Own.md",
@@ -130,7 +127,6 @@ describe("folders: a refused default edge", () => {
       expect(file.reason).toContain("edge_constraint_violation");
       expect(file.reason).toContain("shelved-in");
       expect(file.reason).toContain(beta);
-      // A document's file can write the line; a file item has no lines.
       expect(file.reason).toContain(
         path === BINARY
           ? "make that edge in an app"
@@ -140,7 +136,6 @@ describe("folders: a refused default edge", () => {
     }
     // The witness: the file that wrote its own line is held for nothing.
     expect((await statusOf(harness, "Own.md")).flag).toBeUndefined();
-    // Asked again each scan, still refused, and sent nothing.
     expect((await harness.folder.push()).ok).toBe(true);
     expect((await statusOf(harness, "Plain.md")).flag).toBe(
       "default_edge_refused",
@@ -160,7 +155,6 @@ describe("folders: a refused default edge", () => {
       ).toBeUndefined();
     }
     expect(shelvedWrites(harness)).toBe(3);
-    // The folder writes the edge as a line, and nothing else of either file moves.
     expect(bytes("Plain.md")).toBe(
       before[0]?.replace("---\nplain", `shelved-in: ["[[Beta]]"]\n---\nplain`),
     );
@@ -254,7 +248,6 @@ describe("folders: a refused default edge", () => {
       expect(file.reason).toContain("shelved-in");
     }
 
-    // Nothing changed: the refusal is not sent again.
     for (let pass = 0; pass < 3; pass += 1) {
       expect((await harness.folder.push()).ok).toBe(true);
     }

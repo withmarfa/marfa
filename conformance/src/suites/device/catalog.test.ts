@@ -17,16 +17,6 @@ import type {
   TypeField,
 } from "../../device/protocol.js";
 
-/**
- * "A working copy holds the catalog it reads its items by."
- *
- * An app shows an item by its type's fields and an edge by its type's names,
- * and a copy that can only answer that with the server reachable is a copy
- * that cannot show an item offline. So the copy keeps both catalogs, reads them
- * locally, says plainly when it has none, and lets a caller learn that they
- * changed.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -34,9 +24,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** A type an instance registered, as the listing answers it: declared, with
- *  no display hints of its own, so everything but its own fields is
- *  inherited. */
 const RECIPE = {
   id: "acme.recipe",
   parent: "core.note",
@@ -304,9 +291,6 @@ describe("The type catalog a working copy holds", () => {
   });
 
   it("reads a type's icon from the nearest type that sets it, from the copy alone", async () => {
-    // The server lists each type's hints as declared, with the owner's icon
-    // laid over the type it was chosen for (`types/icon-read`). A parent that
-    // sets only a title and a child that sets only an icon both show.
     const stamp = wireType("acme.stamp", {
       parent: "core.note",
       icon: "lucide:stamp",
@@ -370,7 +354,6 @@ describe("The type catalog a working copy holds", () => {
       "acme.stamp.loud": "lucide:megaphone",
     });
 
-    // A device that missed the change takes it with the next catch-up.
     ownerChose = true;
     value(await device.hydrate(["core.note"], "library"), "the hydration");
     const refreshed = device.reopen({ url: undefined, key: undefined });
@@ -389,7 +372,6 @@ describe("The type catalog a working copy holds", () => {
   it("answers every catalog read on a copy that has never reached a server with the types Marfa ships", async () => {
     harness = await startHarness("catalog-never");
     const { server, device } = harness;
-    // The state report makes the store without hydrating it (45).
     const status = value(await device.status(), "the state report");
     expect(status.hydration).toBe("never");
     expect(
@@ -409,7 +391,6 @@ describe("The type catalog a working copy holds", () => {
     expect(value(await device.edgeType("parent-of"), "parent-of").shipped).toBe(
       true,
     );
-    // A type nobody told the copy of is not one it knows.
     const absent = await device.itemType("acme.recipe");
     expect(absent.ok ? "answered" : absent.refusal.code).toBe("not_found");
 
@@ -614,7 +595,6 @@ describe("The type catalog a working copy holds", () => {
     harness = await startHarness("catalog-creatable");
     const { server, device } = harness;
     let creatable = false;
-    // A catalog that says nothing, and hidden types a catalog calls creatable.
     const { creatable: _silent, ...silent } = wireType("acme.silent");
     const types = () =>
       typeCatalog([
@@ -709,7 +689,6 @@ describe("The type catalog a working copy holds", () => {
     server.copyAnswer("GET", "/events", copyLiveReplay("1", []));
     value(await device.hydrate(["core.note"], "library"), "the hydration");
     const held = value(await device.status(), "the state report");
-    // A copy made before the device left the creator out holds it in every row.
     const store = new DatabaseSync(device.store);
     try {
       store.exec(

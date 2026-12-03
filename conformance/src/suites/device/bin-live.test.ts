@@ -11,13 +11,7 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * The bin through a working copy (`device/bin-read`, `device/bin-read-order`, `device/bin-unheld`, `device/bin-offline`, `device/pin-trashed`,
- * `device/read-back-trashed-held`, `device/read-back-trashed-pin`, `queue-and-verdicts/refused-item-absent` and
- * `queue-and-verdicts/restore-by-id`), against a real server and the real binary.
- * Each device command is a process of its own, so every step here is also a
- * device started again.
- */
+/** Each device command is a process of its own, so every step is also a device started again. */
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -71,7 +65,6 @@ async function trashedNote(title: string) {
   return created.data.item;
 }
 
-/** Every page of the bin until each of `ids` is found, or the bin ends. */
 async function findInBin(
   from: CliDevice,
   ids: string[],
@@ -99,7 +92,6 @@ it("reads the server's bin a page at a time, holding nothing", async () => {
     await trashedNote("bin two"),
     await trashedNote("bin three"),
   ];
-  // A copy of the other tier holds none of them.
   const copy = await device("read", "feed");
   const before = value(await copy.status());
   const { found, pages } = await findInBin(
@@ -242,7 +234,6 @@ async function heldNote(title: string) {
   return created.data.item;
 }
 
-/** The item of `id` the copy holds in the bin, if it holds one. */
 async function heldInBin(copy: CliDevice, id: string): Promise<Item[]> {
   return value(
     await copy.list({
@@ -305,7 +296,6 @@ it("keeps an item it trashed itself, held only by its pin, at the server's versi
   expect(held[0]!.updated_at).toBe(server!.updated_at);
   expect(value(await copy.status()).pinned).toContain(note.id);
 
-  // Named with no version, a purge goes only to an item the copy holds.
   expect(value(await copy.purgeItem(note.id)).purged).toBe(true);
   expect((await findInBin(copy, [note.id])).found.has(note.id)).toBe(false);
 });
@@ -332,7 +322,6 @@ it("keeps an item neither a read by id nor the bin holds after its refused edit 
   expect(report.verdicts.map((verdict) => verdict.verdict)).toEqual([
     "refused",
   ]);
-  // A server restored to before the item answers the same reads.
   expect(
     value(
       await copy.list({ allStates: true, filter: `id eq "${note.id}"` }),

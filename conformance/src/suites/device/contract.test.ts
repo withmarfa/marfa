@@ -47,14 +47,7 @@ import {
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The binary holds a server to the contract it was built for.
- *
- * Scripted rather than real, because the real server answers the contract
- * the binary was built for and cannot be asked for another. The number the
- * binary was built for is read off the document it was generated from, so
- * the fixture moves with the document rather than with a literal.
- */
+/** Scripted rather than real, since the real server answers only the contract the binary was built for; that number is read off the document the binary was generated from, so the fixture moves with it. */
 
 const run = promisify(execFile);
 
@@ -74,7 +67,6 @@ afterEach(async () => {
 
 const builtFor = Number(BUILT_FOR);
 
-/** The binary against the scripted server, with nothing inherited. */
 async function marfa(
   args: string[],
   stdin?: string,
@@ -117,10 +109,6 @@ function listItems(url: string) {
   return marfa(["--json", "--url", url, "--key", KEY, "items", "list"]);
 }
 
-/**
- * `/items` scripted, on the given contract, or on the server's default one
- * when left out, which is the binary's.
- */
 async function scriptItems(
   contract?: string | null,
   status = 200,
@@ -159,11 +147,9 @@ function refusal(stderr: string): {
 const sent = (scripted: ScriptedServer) =>
   scripted.requests.map((r) => `${r.method} ${r.pathname}`);
 
-/** A read of the root or of `/health`, which say which contract a server speaks. */
 const readsDescription = (request: { method: string; pathname: string }) =>
   request.method === "GET" && ["/", "/health"].includes(request.pathname);
 
-/** A JSON answer naming `contract` rather than the server's. */
 function naming(answer: Answer, contract: string | string[] | null): Answer {
   if (answer.kind !== "json") {
     throw new Error("only a JSON answer names a contract of its own");
@@ -171,7 +157,6 @@ function naming(answer: Answer, contract: string | string[] | null): Answer {
   return { ...answer, contract };
 }
 
-/** The server's own `412 contract_mismatch`, which it answers before it acts. */
 function declined(contract: string): Answer {
   return {
     kind: "json",
@@ -429,7 +414,6 @@ describe("the contract the binary was built for", () => {
         built_for: builtFor,
       });
       if (command === "whoami") {
-        // The key goes only to a server on the built-for contract.
         expect(sent(server).includes("GET /keys/current"), label).toBe(
           header === builtFor,
         );
@@ -518,8 +502,6 @@ describe("the contract the binary was built for", () => {
       const refused = await marfa(["--json", ...args]);
       expect(refused.code, refused.stderr).toBe(1);
       expect(server.requests[0]!.headers["last-event-id"]).toBe("99");
-      // The frame the server sent is still printed, so a reader sees what
-      // the stream said.
       expect(JSON.parse(refused.stdout.trim())).toMatchObject({
         event: name,
       });
@@ -698,7 +680,6 @@ describe("the contract the binary was built for", () => {
     expect(report.health).toEqual({ status: "ok" });
     expect(report.stats).toBeNull();
     expect(report.stats_refused).toBe("type_not_permitted");
-    // The counts were asked for, so the null is the refusal's.
     expect(sent(started)).toEqual(["GET /", "GET /health", "GET /items/stats"]);
     const words = await marfa(["--url", started.url, "--key", KEY, "status"]);
     expect(words.code, words.stderr).toBe(0);
@@ -784,8 +765,7 @@ describe("the contract the binary was built for", () => {
     },
   );
 
-  // Only macOS has a keychain file that can fail to open; elsewhere one
-  // named reads as holding nothing.
+  // Only macOS has a keychain file that can fail to open; elsewhere one named reads as holding nothing.
   it(
     "runs a command on held bytes alone when the keychain cannot be read",
     ON_MACOS,
@@ -807,7 +787,6 @@ describe("the contract the binary was built for", () => {
         unreadable,
       );
       expect(pull.code, pull.stderr).toBe(0);
-      // A server named outright is not told it may go without a credential.
       const named = await marfa(
         [
           "--json",
@@ -857,7 +836,6 @@ describe("the contract the binary was built for", () => {
     expect(refusal(wrong.stderr).error.server?.code).toBe(
       "setup_proof_invalid",
     );
-    // The same status under the credential's own code is still exit 5.
     const credential = await claim();
     expect(credential.code, credential.stderr).toBe(5);
   });
@@ -958,12 +936,7 @@ const NEEDS_A_KEY =
 const WHAT_NEEDS_ONE =
   "Item properties, edges, tags, search, counts, events and exports need a key. `items summaries`, `items bin`, `items trash`, `items restore` and `items purge` of one item, the `blobs` commands, and `items bulk-action job` and `items bulk-action cancel` work through --socket without one";
 
-/**
- * A server on a Unix socket of its own. It serves a supplied JSON answer,
- * a blob download or a list of items, or `401` once `denies` is set, and
- * counts the requests. The directory is short because macOS caps a socket
- * path, and private because the binary refuses any other.
- */
+/** The directory is short because macOS caps a socket path, and private because the binary refuses any other. */
 class PrivateSocket {
   requests = 0;
   denies = false;
@@ -982,7 +955,6 @@ class PrivateSocket {
   static async start(): Promise<PrivateSocket> {
     const dir = tempFolder("m-");
     const path = join(dir, "s");
-    // Built below, once the server it counts for exists.
     const holder: { socket?: PrivateSocket } = {};
     const server = createServer((request, response) => {
       const socket = holder.socket!;
@@ -1046,17 +1018,11 @@ class PrivateSocket {
   }
 }
 
-/**
- * What each command in the binary's own table is run with: the arguments it
- * needs to reach the server, and no more. The values are placeholders, since
- * the scripted server answers every door alike.
- */
 const ID = "01JAAAAAAAAAAAAAAAAAAAAAAA";
 const ITEM_UUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
 /** A connector host named by its ID, which the CLI sends without looking a name up first. */
 const HOST_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const HASH = `sha256:${"a".repeat(64)}`;
-/** The digest of the bytes the private socket's `/blobs/` answer holds. */
 const STREAMED_HASH = `sha256:${createHash("sha256").update("streamed bytes").digest("hex")}`;
 const WHEN = "2026-01-01T00:00:00Z";
 const BACKUP = "20260101T000000.000Z.json";
@@ -1279,7 +1245,6 @@ const invocations: Record<string, () => string[]> = {
   "cloud status": () => [],
 };
 
-/** The refusal's code, or what stderr said when it is not a refusal. */
 function codeOf(stderr: string): string {
   try {
     return refusal(stderr).error.code;
@@ -1288,11 +1253,6 @@ function codeOf(stderr: string): string {
   }
 }
 
-/**
- * Commands outside the table that reach the server, driven the same way:
- * the table lists published operations, and these reach one without being
- * its entry.
- */
 const beyondTheTable: Record<string, () => string[]> = {
   "views get": () => [ID],
   // `items link` sends the read `items get` is the entry for, and refuses an
@@ -1311,11 +1271,6 @@ const beyondTheTable: Record<string, () => string[]> = {
   "rows delete": () => [ID, "lines", ID],
 };
 
-/**
- * Table commands each held to the contract by a case of its own below,
- * through the private socket, which reaches every one of them. Of these,
- * only `backups restore` takes nothing but that socket.
- */
 const PRIVATE_SOCKET_TABLE: Record<string, () => string[]> = {
   "apps narrow": () => [ID, "--scope", "core.note:read"],
   "items summaries": () => [],
@@ -1346,23 +1301,13 @@ const stdinFor: Record<string, string> = {
   }),
 };
 
-/**
- * Commands beyond the table driven only to their refusal, so their silence
- * there has no witness here: `keys keep` would make its origin current in
- * the keychain every file of the project shares, and `items attach` and
- * `items add` cannot succeed against a door whose `{}` is no upload's answer.
- */
+/** `keys keep` would make its origin current in the keychain every file of the project shares, and `items attach` and `items add` cannot succeed against a door whose `{}` is no upload's answer. */
 const refusedOnly: Record<string, () => string[]> = {
   "items attach": () => [ID, fileOf("attached.txt", "bytes")],
   "items add": () => [fileOf("added.txt", "bytes")],
   "keys keep": () => [],
 };
 
-/**
- * Commands outside the HTTP table walk, each with why and where it is
- * exercised. The completeness check below holds the binary's own command
- * tree to the driven set and this list.
- */
 const NOT_DRIVEN: Record<string, string> = {
   "setup status":
     "requires the private socket; exercised by packaged image smoke and socket refusal cases",
@@ -1419,22 +1364,11 @@ const NOT_DRIVEN: Record<string, string> = {
     "pages a type's, a filter's or a view's items and writes a file, each request held to the document by marfa-cli's driven.rs; held against a server by cli/items-transfer.test.ts",
 };
 
-/**
- * Group commands whose subcommands each send the one operation the table
- * names for the group, so the group's invocation speaks for them. Named, so
- * a subcommand added under any other command is its own to drive.
- */
+/** Named, so a subcommand added under any other command is its own to drive. */
 const GROUPS = ["items bulk-action"];
 
-/**
- * Roots whose commands go through the core's transport rather than the
- * binary's, which the working-copy block below holds to the contract; those
- * the table names (`folders create`, `change`, `revoke`, `health`) are driven above.
- * `folders push` requires the bound-copy contract cases below.
- */
 const THROUGH_THE_CORE = ["device", "folders"];
 
-/** Every leaf command the binary has, read off its own help. */
 async function commandTree(path: string[] = []): Promise<string[]> {
   const outcome = await marfa([...path, "--help"]);
   const section =
@@ -1458,25 +1392,13 @@ async function commandTree(path: string[] = []): Promise<string[]> {
   return leaves;
 }
 
-/** PUT health is best effort within content sync and requires a bound copy.
- * The bound-folder cases below prove both the content and receipt contract gates. */
 const BOUND_CORE_TABLE: Record<string, string> = {
   "folders push":
     "bound-folder content refusal and invalid-contract receipt cases",
 };
 
-/**
- * The table's rows, one to a command: a command that sends more than one
- * request, such as `profile update` with an avatar and a name, is the entry
- * of each operation it reaches, and is driven once.
- */
-/**
- * Commands the table names that send their operation only for a kept
- * sign-in, which needs a keychain of its own (`NOT_DRIVEN`).
- */
 const KEPT_SIGN_IN = ["logout"];
 
-/** Each command the table names, once, but `KEPT_SIGN_IN`. */
 function commandsOf<Row extends { command: string }>(rows: Row[]): Row[] {
   return rows.filter(
     (row, at) =>
@@ -1485,7 +1407,6 @@ function commandsOf<Row extends { command: string }>(rows: Row[]): Row[] {
   );
 }
 
-/** Every command driven here, as the table names it and beyond it. */
 async function driven(): Promise<{ command: string }[]> {
   const outcome = await marfa(["--json", "operations"]);
   const rows = commandsOf(
@@ -1501,7 +1422,6 @@ async function driven(): Promise<{ command: string }[]> {
   ];
 }
 
-/** The driven command that reads a server on another contract, as `whoami` does (not driven, `NOT_DRIVEN`): saying so is their job. */
 const DESCRIBES = "status";
 
 /**
@@ -1537,7 +1457,6 @@ describe("every command holds the server to the contract", () => {
     );
   }
 
-  /** A server that answers every door alike, on the given contract. */
   async function everyDoor(
     contract: string,
     root: string | null = BUILT_FOR,
@@ -2328,7 +2247,6 @@ describe("every command holds the server to the contract", () => {
     expect(refusal(down.stderr).error.code).toBe("docs_unreachable");
   });
 
-  /** A docs site's answer for a page: Markdown, as the real site serves it. */
   const markdownPage = (body: string | Buffer, status = 200): Answer => ({
     kind: "bytes",
     status,
@@ -2336,7 +2254,6 @@ describe("every command holds the server to the contract", () => {
     contentType: "text/markdown; charset=utf-8",
   });
 
-  /** The command against a docs site, with a Marfa server's address and key beside it. */
   const docs = (site: string, args: string[]) =>
     marfa(["--json", "docs", ...args], undefined, {
       MARFA_DOCS_URL: site,
@@ -2560,7 +2477,6 @@ describe("every command holds the server to the contract", () => {
     expect(JSON.parse(served.stdout).markdown).toBe("# Files\n");
   });
 
-  /** `/r0.md` redirects to `/r1.md` and so on, `hops` times, then serves the page. */
   async function redirecting(hops: number): Promise<ScriptedServer> {
     const started = await ScriptedServer.start();
     started.answer("GET", /^\/r\d+\.md$/, (request) => {
@@ -2821,9 +2737,6 @@ describe("every command holds the server to the contract", () => {
       ...Object.keys(refusedOnly),
       ...Object.keys(NOT_DRIVEN),
     ]);
-    // A command the table names may have subcommands that each send the
-    // same operation, as `items bulk-action` does, so one driven among them
-    // speaks for the rest.
     const accounted = (command: string) =>
       driven.has(command) ||
       GROUPS.some((group) => command.startsWith(`${group} `));
@@ -2933,10 +2846,6 @@ describe("every command holds the server to the contract", () => {
   });
 });
 
-/**
- * A server on the contract a device was built for may have added to what it
- * answers, and a device reads what it knows and ignores the rest.
- */
 describe("a server that has added to its answers", () => {
   const added = { added_member: { kind: "new", nested: [1, 2] } };
 
@@ -3042,10 +2951,6 @@ describe("a server that has added to its answers", () => {
   });
 });
 
-/**
- * The working copy holds the same server to the contract its core was built
- * for, which is the same document's (`device/contract-mismatch`).
- */
 describe("the contract the working copy was built for", () => {
   const other = String(builtFor + 1);
 
@@ -3105,7 +3010,6 @@ describe("the contract the working copy was built for", () => {
     scripted.copyAnswer("GET", "/", naming(answers.root(builtFor), BUILT_FOR));
     expect((await device.drain()).ok).toBe(true);
 
-    // A pinned item is read again in a bulk read, a read made with a body.
     const pinned = wireItem({ id: "pinned", type: "core.bookmark" });
     scripted.copyAnswer("GET", "/items/pinned", answers.updated(pinned));
     scripted.copyAnswer(
@@ -3429,7 +3333,6 @@ describe("the contract the working copy was built for", () => {
       ],
       lookup: [answers.lookup([]), answers.lookup([]), answers.lookup([])],
     });
-    // The first attempt reaches the server and its answer is lost.
     await device.drain();
     const refused = await device.drain();
     expect(refused.ok).toBe(false);
@@ -3468,7 +3371,6 @@ describe("the contract the working copy was built for", () => {
       update: [refused(400, "invalid_properties", "not a title")],
       read: [notFound(null), notFound()],
     });
-    // Each catch-up reaches the head and shows nothing of the item.
     scripted.copyAnswer("GET", "/events", copyReplay("1", []));
     const reads = () =>
       scripted.requests.filter(
@@ -3499,11 +3401,7 @@ describe("the contract the working copy was built for", () => {
     );
     expect((await device.get(held.id)).ok).toBe(true);
 
-    // The witness: the server's own 404 says the item is missing. A purge and
-    // a server restored to before the item both answer it, so the copy keeps
-    // the item until the stream says which (`device/read-back-missing-kept`),
-    // and a stream that reaches the head without its purge leaves a server
-    // that lost it (`device/expire-write-lost`).
+    // The witness: the server's own 404 says the item is missing. A purge and a server restored to before the item both answer it, so the copy keeps the item until the stream says which.
     expect((await edit()).ok).toBe(true);
     const second = await device.drain();
     expect(second.ok && second.value.verdicts[0]?.verdict).toBe("refused");
@@ -3553,8 +3451,6 @@ describe("the contract the working copy was built for", () => {
     if (!refused.ok) {
       expect(refused.refusal.code).toBe("contract_mismatch");
       expect(refused.refusal.raw).toContain("naming no contract");
-      // Where it asked and what it speaks, since nothing says the answer
-      // came from a Marfa server at all.
       expect(refused.refusal.raw).toContain(scripted.url);
       expect(refused.refusal.raw).toContain(`contract ${String(builtFor)}`);
     }
@@ -3680,7 +3576,6 @@ describe("the contract the working copy was built for", () => {
       "the catch-up went past a catalog read refused naming no contract",
     ).toBe(streamsBefore);
 
-    // A blob's link.
     const hash = hashOf(Buffer.from("bytes behind a gateway\n"));
     scripted.copyAnswer(
       "GET",
@@ -3696,7 +3591,6 @@ describe("the contract the working copy was built for", () => {
       ).toBe("unnamed_answer");
     }
 
-    // The read of the item a create landed on.
     const THEIRS = "01a00000-0000-7000-8000-0000000000ca";
     const current = {
       id: THEIRS,
@@ -3828,8 +3722,6 @@ describe("the contract the working copy was built for", () => {
     const refused = await device.hydrate(["core.note"], "library");
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
-      // Taken as from something in front of the server, whatever its
-      // status, and named by it (`device/unnamed-environmental`).
       expect(refused.refusal.code).toBe("unnamed_answer");
       expect(refused.refusal.raw).toContain("502");
       expect(refused.refusal.raw).toContain('"exit":3');
@@ -3917,11 +3809,7 @@ describe("the contract the working copy was built for", () => {
     expect((await device.get("n2")).ok).toBe(true);
   });
 
-  /**
-   * A body that never ends: the stream answer held open with keepalives.
-   * The core waits up to a minute on a body, so an answer refused on its
-   * headers is refused well inside this.
-   */
+  /** The core waits up to a minute on a body, so an answer refused on its headers is refused well inside this endless one. */
   const endless: Answer = { kind: "sse", frames: [], hold: true };
   const PROMPTLY_MS = 5_000;
 
@@ -4042,8 +3930,6 @@ describe("the contract the working copy was built for", () => {
     // The root on the core's own contract, so the instance is read and the
     // answer refused is the one this case is about.
     scripted.copyAnswer("GET", "/", naming(answers.root(builtFor), BUILT_FOR));
-    // The stream's head read, the catalog and the link door: one of each of
-    // the core's ways of reading an answer.
     const reads = {
       "the head read": await device.hydrate(["core.note"], "library"),
       "the catalog": await device.catchUp(),

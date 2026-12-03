@@ -28,11 +28,7 @@ import {
   settingsFile,
 } from "./folders.shared.js";
 
-/**
- * A folder whose query narrows beneath the path of a file it holds, on a
- * scripted server that can answer the folder door as it is not made to
- * answer a real one.
- */
+/** A scripted server that can answer the folder door as it is not made to answer a real one. */
 
 let harness: FolderHarness | undefined;
 let elsewhere: FolderHarness | undefined;
@@ -60,8 +56,7 @@ const parentOf = (n: number, from: number, to: number) => ({
 const PATH = "Projects/project.md";
 const CHILD = "Notes/child.md";
 
-/** An id a device once narrowed a copy beneath while the query named a path;
- *  an item may have it, as the server takes any id a client chooses. */
+/** An item may carry this id, as the server takes any id a client chooses. */
 const RESERVED = "00000000-0000-7000-8000-000000000000";
 
 function value<T>(outcome: Outcome<T>): T {
@@ -77,8 +72,6 @@ async function heldIds(folder: FolderHarness): Promise<string[]> {
   return held.map((item) => item.id).sort();
 }
 
-/** A folder narrowed beneath `PATH`, whose file carries the id of the
- *  project the server holds, with two notes beneath it and one outside. */
 async function beneathFile(
   label: string,
   named = PATH,
@@ -110,7 +103,6 @@ async function beneathFile(
   return made;
 }
 
-/** Answers the folder door's changes as the server does, counting them. */
 function changes(
   folder: FolderHarness,
   first?: () => Answer | undefined,
@@ -129,8 +121,6 @@ function changes(
   return sent;
 }
 
-/** Another device's change to the folder, and the changes a device sends
- *  after it. */
 const CHANGES: Array<[string, Partial<FolderSettings>, number]> = [
   [
     "the project was named by another device",
@@ -140,8 +130,6 @@ const CHANGES: Array<[string, Partial<FolderSettings>, number]> = [
   ["the folder was renamed by another device", { title: "renamed" }, 1],
 ];
 
-/** What stops a device between sending the file and changing the query: the
- *  folder door answers it is busy, or the connection drops. */
 const INTERRUPTIONS: Array<[string, Answer]> = [
   [
     "the folder door answered it was busy",
@@ -150,19 +138,16 @@ const INTERRUPTIONS: Array<[string, Answer]> = [
   ["the connection dropped", { kind: "drop" }],
 ];
 
-/** The requests that list items. */
 const listings = (folder: FolderHarness): RecordedRequest[] =>
   folder.server.requests.filter(
     (request) => request.method === "GET" && request.pathname === "/items",
   );
 
-/** The requests that name the id a device once made up. */
 const namingReserved = (folder: FolderHarness): string[] =>
   folder.server.requests
     .filter((request) => request.target.includes(RESERVED))
     .map((request) => `${request.method} ${request.target}`);
 
-/** The items the device asked the server to make. */
 const created = (folder: FolderHarness): number =>
   folder.server.requests.filter(
     (request) => request.method === "POST" && request.pathname === "/items",
@@ -228,8 +213,6 @@ describe("a folder narrowed beneath a file it holds", () => {
       expect(written(harness)).toEqual(["Projects"]);
       const status = value(await harness.folder.status());
       expect(status.beneath_waiting).toBe(PATH);
-      // No request asked the server for items beneath a path, or named an id
-      // the folder made up.
       expect(listings(harness)).toEqual([]);
       expect(namingReserved(harness)).toEqual([]);
 
@@ -258,8 +241,6 @@ describe("a folder narrowed beneath a file it holds", () => {
   );
 
   it("writes nothing from outside the project while its key cannot name it, keeps what lies beneath it in step, and says why the path waits", async () => {
-    // Another folder on the computer holds every note: an umbrella and the
-    // projects under it.
     elsewhere = await folderHarness("beneath-file-elsewhere", {
       items: {
         "core.note": [
@@ -284,8 +265,6 @@ describe("a folder narrowed beneath a file it holds", () => {
       "Umbrella.md",
     ]);
 
-    // This folder's project is new and names the umbrella as its parent, and
-    // its key reads `system.folder` but cannot write it.
     harness = await folderHarness("beneath-file-unnamed", {
       sharing: { server: elsewhere.server, key: KEY },
       registry: elsewhere.registry,
@@ -334,8 +313,6 @@ describe("a folder narrowed beneath a file it holds", () => {
       [PATH, "in_step"],
     ]);
 
-    // A note put beneath the project while the key still cannot name it is
-    // sent as beneath the project's item, and the pull holds it the same way.
     mkdirSync(join(harness.dir, "Notes"));
     writeFileSync(
       join(harness.dir, CHILD),
@@ -354,8 +331,6 @@ describe("a folder narrowed beneath a file it holds", () => {
       [PATH, "in_step"],
     ]);
 
-    // With a key that can write the folder, the path names the project, and
-    // the umbrella above it stays out.
     writable = true;
     const named = value(await harness.folder.push());
     const project = named.beneath?.resolved;
@@ -529,8 +504,6 @@ describe("a folder narrowed beneath a file it holds", () => {
         ? text.replace("Projects/gone.md", beneath)
         : `folder: ${held.settings.id}\nversion: ${held.settings.version}\nquery:\n  types:\n    - core.note\n  beneath: ${beneath}\n`;
 
-    // An edit naming a file that is not there is sent nowhere, and the
-    // folder's own path stays what the server holds.
     writeFileSync(file, edit("Projects/typo.md"));
     const typo = await harness.folder.push();
     expect(typo.ok, JSON.stringify(typo)).toBe(false);

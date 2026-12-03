@@ -27,12 +27,6 @@ import {
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * An extension write a device queues names the namespace's revision the
- * caller read (`queue-and-verdicts.md`, "The version a write carries"),
- * against the real server and the real binary.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -175,11 +169,9 @@ it("sends an extension write and delete naming the revision the caller read, and
   expect(await document(client, quiet, "app.gone")).toBeNull();
   expect(await document(client, moved, "app")).toEqual({ v: "theirs" });
   expect(await document(client, moved, "app.gone")).toEqual({ v: "theirs" });
-  // The queue keeps what the person wrote while the write is blocked.
   const held = value(await device.queue()).find((one) => one.id === write.id);
   expect(held?.body).toEqual({ v: "mine" });
 
-  // Released, the person chose to write over the namespace as it now stands.
   expect(value(await device.release({ id: write.id }))).toBe(1);
   expect(value(await device.release({ id: remove.id }))).toBe(1);
   const again = value(await device.drain());
@@ -194,6 +186,7 @@ it("sends an extension write and delete naming the revision the caller read, and
 it(
   "accepts a guarded extension write and delete sent again after a lost answer, once the server keeps no answer under the key, where the namespace holds what the write leaves",
   async () => {
+    // A server of its own: it sets the event log's retention and runs its cleanup, which are the instance's.
     fresh = await bootFreshServer("device-extension-revision", QUIET_SCHEDULE);
     const server = fresh;
     await quiet(server, ["event-log-cleanup"]);
@@ -327,8 +320,7 @@ it(
       (await writer.setItemExtension(id, "app.moved", { v: "theirs" })).ok,
     ).toBe(true);
 
-    // The server keeps the answers under an Idempotency-Key only as long as
-    // the event log.
+    // The server keeps the answers under an Idempotency-Key only as long as the event log.
     const set = await writer.patchConfig({ event_log_retention_days: 1 });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
     await movedClock(server).advance(2 * DAY_MS);

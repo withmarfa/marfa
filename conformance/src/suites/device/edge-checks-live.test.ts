@@ -15,13 +15,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * An edge write a working copy judges on its own, against a real server and
- * the catalog it lists: each refusal the device gives is the one the server
- * gives the same write, and a write that turns on something the copy does
- * not hold is queued for the server to judge.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -48,7 +41,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A device over a fresh store, hydrated with `types` at the library tier. */
 async function hydrated(label: string, types: string[]): Promise<CliDevice> {
   const store = newStore(`edge-checks-${label}`);
   stores.push(store);
@@ -116,7 +108,6 @@ async function edgeType(
   return id;
 }
 
-/** The class and the code a device refusal carries. */
 function refusedAs(
   outcome: Outcome<unknown>,
   refusal: [string, string],
@@ -130,7 +121,6 @@ function refusedAs(
   ).toEqual(refusal);
 }
 
-/** The `details` beside the code a device refusal carries, or null. */
 function detailsOf(outcome: Outcome<unknown>): unknown {
   if (outcome.ok) return undefined;
   return refusedDetails(outcome.refusal);
@@ -144,16 +134,11 @@ interface Served {
   } | null;
 }
 
-/** The server's code for a refused write. */
 function serverCode(answer: Served, what: string): string | undefined {
   expect(answer.ok, `the server took ${what}`).toBe(false);
   return answer.error?.error.code;
 }
 
-/**
- * Each device refusal in `outcomes` carries the `details` the server gave
- * the same write, which an app reads `details.constraint` from.
- */
 function detailsAlike(
   outcomes: Outcome<unknown>[],
   served: Served,
@@ -169,11 +154,6 @@ function detailsAlike(
   }
 }
 
-/**
- * The check and the create refuse `draft` as `refusal`, the create queues
- * nothing, and the server refuses the same edge with the same code, and for
- * a `validation` refusal with the same details.
- */
 async function refusedAlike(
   device: CliDevice,
   draft: EdgeDraft,
@@ -202,7 +182,6 @@ async function refusedAlike(
     detailsAlike([checked, created], served, what);
 }
 
-/** The check passes without queueing, and the create queues the edge. */
 async function queuedAfterCheck(
   device: CliDevice,
   draft: EdgeDraft,
@@ -227,11 +206,6 @@ const CONSTRAINT: [string, string] = [
   "edge_constraint_violation",
 ];
 
-/**
- * The server's details for a duplicate and for each full end, which share
- * the class and the code and differ by `details.constraint` and the end
- * named.
- */
 const DUPLICATE = (draft: EdgeDraft) => ({
   edge_type: draft.type,
   from_id: draft.source,
@@ -250,7 +224,6 @@ const TARGET_FULL = (draft: EdgeDraft) => ({
 });
 type Details = (draft: EdgeDraft) => Record<string, unknown>;
 
-/** A device refusal as `edge_constraint_violation` carrying `details`. */
 function refusedWith(
   outcome: Outcome<unknown>,
   details: Record<string, unknown>,
@@ -260,7 +233,6 @@ function refusedWith(
   expect(detailsOf(outcome), what).toEqual(details);
 }
 
-/** The server's code and details for a refused write. */
 function servedRefusal(
   answer: Served,
   what: string,
@@ -269,11 +241,6 @@ function servedRefusal(
   return [answer.error?.error.code, answer.error?.error.details];
 }
 
-/**
- * The check and the create refuse `draft` with the details `details` gives,
- * the create queues nothing, and the server refuses the same edge with the
- * same details.
- */
 async function constraintAlike(
   device: CliDevice,
   draft: EdgeDraft,
@@ -784,7 +751,6 @@ it("does not count an edge whose create the server refused", async () => {
   const queued = value(
     await device.createEdge({ source: a, target: b, type: "supersedes" }),
   );
-  // The server takes another edge from a first, so it refuses the queued one.
   await edge(a, c, "supersedes");
   const drained = value(await device.drain());
   expect(
@@ -850,7 +816,6 @@ it("refuses a move onto a full end, checked or made, and finds nothing against a
     ).toEqual([CONSTRAINT[1], details]);
   }
 
-  // The edge does not count against itself at the ends it holds.
   for (const ends of [{ to_id: b }, { from_id: a }]) {
     expect(
       value(await device.checkEdgeMove(link.id, ends)),

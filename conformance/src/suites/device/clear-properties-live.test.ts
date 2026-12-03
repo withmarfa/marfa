@@ -11,11 +11,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * Removing named properties from an item through the copy, before the drain
- * and after, against what the server does with the same write.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let device: CliDevice;
@@ -127,7 +122,6 @@ it("refuses a property both set and cleared, and a required field, queuing nothi
   expect(!required.ok && required.refusal.code).toBe("validation");
   expect(!required.ok && required.refusal.raw).toContain("invalid_properties");
   expect(value(await device.queue()).length).toBe(before);
-  // On a version read earlier, the field is still required.
   value(await device.update(id, { properties: { to: ["Second"] }, version }));
   value(await device.drain());
   const current = value(await device.get(id)).version;
@@ -144,8 +138,7 @@ it("refuses a property both set and cleared, and a required field, queuing nothi
   expect(value(await device.queue()).length).toBe(beforeEarlier);
   expect(await shown(id)).toEqual({ from: "Sender", to: ["Second"] });
 
-  // On a move, the type entered decides: a task requires a title. A move
-  // changes the reach once it lands, so it runs on a copy of its own.
+  // A move's type decides: a task requires a title. A move changes the reach once it lands, so it runs on a copy of its own.
   const mover = new CliDevice({
     binary: requireBinary(),
     store: newStore("clears-move"),
@@ -248,14 +241,11 @@ it("keeps another writer's change to the property a queued clear names", async (
 
   value(await device.drain());
   const server = await answered(id);
-  // The other writer's value is not lost to a removal made before it.
   expect(server.properties.notes).toBe("changed elsewhere");
   expect(await shown(id)).toEqual(server.properties);
   const [row] = value(await device.queue()).filter(
     (write) => write.item_id === id && write.kind === "update_item",
   );
-  // Settled under `conflict=auto`: the device's removal is set aside as a
-  // conflicted copy, not dropped.
   expect(row?.verdict, JSON.stringify(row)).toBe("conflicted");
   const copyId = row?.conflicted_copy_id ?? "";
   expect(copyId).not.toBe("");
@@ -310,7 +300,6 @@ it("drops from a moved clear a property it read no value for", async () => {
       clear: ["notes", "added"],
     }),
   );
-  // Another writer adds the property the second edit names but never saw.
   const elsewhere = await client.updateItem(id, {
     properties: { added: "since" },
     version,
