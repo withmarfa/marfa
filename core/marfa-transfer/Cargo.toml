@@ -18,7 +18,7 @@ marfa-rules.workspace = true
 csv = "1.4"
 # The same features `marfa-enrichment` asks for, so no second build of `zip`.
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
-calamine = "0.38"
+calamine = "0.39"
 encoding_rs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
