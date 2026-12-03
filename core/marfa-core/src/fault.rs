@@ -1,16 +1,6 @@
-//! Faults a debug build injects where `MARFA_TEST_FAULT` names them, so the
-//! device suite can stand a crash, a store that fails, or another process's
-//! change at the moment it matters, which no fixture can time from outside.
-//! A debug build also holds a call, or makes it fail, where a fixture in its
-//! own process says, which a fault in the environment cannot do. A release
-//! build has none.
-//!
-//! A fixture in its own process (the Node binding) makes a point fail for
-//! the whole process with `set_failing`. A unit test shares its process with
-//! every other test, so it makes a point fail for its own thread with
-//! `fail_on_this_thread`, which no test running beside it can see.
+//! Faults a debug build injects where `MARFA_TEST_FAULT` names them, for the device suite, and holds or fails a call where a fixture in its own process says. A release build has none.
+//! A fixture in its own process makes a point fail for the whole process with `set_failing`; a unit test uses `fail_on_this_thread`, which no test running beside it can see.
 
-/// The argument of the named fault, empty where it takes none.
 #[cfg(debug_assertions)]
 pub fn named(fault: &str) -> Option<String> {
     std::env::var("MARFA_TEST_FAULT")
@@ -68,8 +58,6 @@ pub fn gate(fault: &str) {
     }
 }
 
-/// Holds an armed point until `release`, counting it only while observing.
-/// The name is evaluated only while a fixture has enabled a hook.
 #[cfg(debug_assertions)]
 #[inline]
 pub fn hold<S: AsRef<str>>(point: impl FnOnce() -> S) {
@@ -78,9 +66,6 @@ pub fn hold<S: AsRef<str>>(point: impl FnOnce() -> S) {
     }
 }
 
-/// Whether the fixture, or the calling thread's own test, has made `point`
-/// fail, for the engine to answer with the error that point's failure is.
-/// Counts the call only while observing.
 #[cfg(debug_assertions)]
 #[inline]
 pub fn fails<S: AsRef<str>>(point: impl FnOnce() -> S) -> bool {
@@ -95,16 +80,13 @@ pub fn fails<S: AsRef<str>>(point: impl FnOnce() -> S) -> bool {
 #[cfg(debug_assertions)]
 pub use scoped::Failing;
 
-/// Makes `fails(point)` answer true on the calling thread alone, until the
-/// returned guard is dropped. A thread's other callers, and every other
-/// thread, see the point as it was. A debug build only.
+/// Makes `fails(point)` answer true on the calling thread alone, until the returned guard is dropped.
 #[cfg(debug_assertions)]
 #[must_use = "the point stops failing when the guard is dropped"]
 pub fn fail_on_this_thread(point: &str) -> Failing {
     scoped::fail(point)
 }
 
-/// Enables or disables reach counters without resetting their values.
 #[cfg(debug_assertions)]
 pub fn observe(on: bool) {
     holds::observe(on);
@@ -181,7 +163,6 @@ mod scoped {
         static FAILING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// A point made to fail on the thread that made it, until dropped.
     pub struct Failing {
         point: String,
         // The point lives in the creating thread's storage, so the guard
@@ -189,8 +170,7 @@ mod scoped {
         _thread: PhantomData<*const ()>,
     }
 
-    /// Whether this thread has a point made to fail. Another thread's guard
-    /// never makes a call here evaluate its name.
+    /// Another thread's guard never makes a call here evaluate its name.
     #[inline]
     pub(super) fn active() -> bool {
         FAILING.with(|failing| !failing.borrow().is_empty())
@@ -431,7 +411,6 @@ mod holds {
             observe(false);
             enabled.set(false);
             assert!(!super::active());
-            // Owning the registry also proves disabled hooks never lock it.
             let held = super::points();
             hold(name);
             assert!(!fails(name));
@@ -497,7 +476,6 @@ mod holds {
                 caller.join().unwrap();
             }
             assert_eq!(waiting("holds-test-armed"), 0);
-            // Released, it holds nothing until it is armed again.
             hold(|| "holds-test-armed");
             assert_eq!(reached("holds-test-armed"), 3);
         }

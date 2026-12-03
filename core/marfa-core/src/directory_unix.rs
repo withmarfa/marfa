@@ -9,14 +9,11 @@ use std::{
     sync::Arc,
 };
 
-/// Every traversal step retains its directory; a path is only an entry label.
 #[derive(Clone, Debug)]
 pub(crate) struct Directory {
     file: Arc<File>,
 }
 
-/// A directory a call made, held with the directory it was made in, so it
-/// can be taken back by its name without following a link.
 #[derive(Debug)]
 pub(crate) struct MadeDirectory {
     parent: Directory,
@@ -25,8 +22,6 @@ pub(crate) struct MadeDirectory {
 }
 
 impl MadeDirectory {
-    /// Removes the directory where it still stands, empty, at its name.
-    /// Answers whether it was removed.
     pub(crate) fn take_back(&self) -> io::Result<bool> {
         self.parent
             .remove_dir(Path::new(&self.name), &self.directory)
@@ -42,8 +37,6 @@ impl Directory {
         Self::open_with(path, Some(&mut Vec::new()))
     }
 
-    /// `create`, recording in `made` each directory this call made, first
-    /// made first.
     pub(crate) fn create_recorded(path: &Path, made: &mut Vec<MadeDirectory>) -> io::Result<Self> {
         Self::open_with(path, Some(made))
     }
@@ -83,7 +76,6 @@ impl Directory {
         Ok(directory)
     }
 
-    /// The directory this one sits in, whatever path reached it.
     pub(crate) fn up(&self) -> io::Result<Self> {
         Ok(Self::from_fd(fs::openat(
             self.file(),
@@ -112,8 +104,6 @@ impl Directory {
         self.reach(relative, create.then_some(&mut made))
     }
 
-    /// `child`, making each missing directory and recording in `made` the
-    /// ones this call made, first made first.
     pub(crate) fn child_recorded(
         &self,
         relative: &Path,
@@ -122,8 +112,6 @@ impl Directory {
         self.reach(relative, Some(made))
     }
 
-    /// Walks `relative`, making each missing directory where `made` is
-    /// given and recording there the ones made.
     fn reach(
         &self,
         relative: &Path,
@@ -184,8 +172,7 @@ impl Directory {
         Ok(file)
     }
 
-    /// Linux can retain an unreadable file without read access. Other systems
-    /// leave it unopened; the walk may observe its identity solely to hold it.
+    /// Linux can retain an unreadable file without read access; other systems leave it unopened.
     pub(crate) fn capture_file(&self, relative: &Path) -> io::Result<File> {
         match self.open_file(relative, OFlags::RDONLY, Mode::empty()) {
             #[cfg(target_os = "linux")]
@@ -232,8 +219,6 @@ impl Directory {
             .metadata()
     }
 
-    /// The kind, length and modification time of the entry at `relative`,
-    /// read without opening it or following a link.
     pub(crate) fn entry_stat(
         &self,
         relative: &Path,
@@ -259,8 +244,6 @@ impl Directory {
         Ok(fs::FileType::from_raw_mode(stat.st_mode))
     }
 
-    /// The device and inode of the symbolic link at `relative`, not of what
-    /// it leads to.
     pub(crate) fn link_identity(&self, relative: &Path) -> io::Result<(u64, u64)> {
         let (parent, name) = self.parent(relative, false)?;
         let stat = fs::statat(parent.file(), &name, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -315,9 +298,6 @@ impl Directory {
         fs::unlinkat(parent.file(), &name, AtFlags::empty()).map_err(Into::into)
     }
 
-    /// Removes the directory at `relative` where it is `expected` and empty,
-    /// following no link. Answers whether it was removed: a directory that
-    /// holds anything, or any other entry at that name, stays.
     pub(crate) fn remove_dir(&self, relative: &Path, expected: &Self) -> io::Result<bool> {
         let (parent, name) = self.parent(relative, false)?;
         let standing = match parent.child(Path::new(&name), false) {
@@ -531,7 +511,6 @@ mod tests {
             "a directory there before was recorded as made"
         );
 
-        // Holding a file, it stays.
         std::fs::write(path.join("before/one/two/kept"), b"kept").unwrap();
         assert!(!made[1].take_back().unwrap());
         assert_eq!(
@@ -540,8 +519,6 @@ mod tests {
         );
         std::fs::remove_file(path.join("before/one/two/kept")).unwrap();
 
-        // Another empty directory, or a link, at its name stays, and so does
-        // the directory the link leads to.
         std::fs::rename(path.join("before/one/two"), path.join("moved")).unwrap();
         std::fs::create_dir(path.join("before/one/two")).unwrap();
         assert!(!made[1].take_back().unwrap());
@@ -559,8 +536,6 @@ mod tests {
         std::fs::remove_file(path.join("before/one/two")).unwrap();
         std::fs::rename(path.join("moved"), path.join("before/one/two")).unwrap();
 
-        // The witness: standing empty where it was made, each is taken back,
-        // last made first, and the directory there before stays.
         assert!(
             !made[0].take_back().unwrap(),
             "a directory holding another was removed"

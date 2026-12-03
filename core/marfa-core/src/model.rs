@@ -45,8 +45,7 @@ impl fmt::Display for Tier {
     }
 }
 
-/// The tiers a slice holds. An item is in exactly one `Tier`; a slice may
-/// hold both, so a row moved between them stays in the copy.
+/// An item is in exactly one tier; a slice may hold both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SliceTier {
@@ -64,7 +63,6 @@ impl SliceTier {
         }
     }
 
-    /// A row with no tier is taken by no slice.
     pub fn takes(self, row: Option<Tier>) -> bool {
         match (self, row) {
             (_, None) => false,
@@ -73,10 +71,7 @@ impl SliceTier {
         }
     }
 
-    /// The tier a create naming none is sent at. A slice of both sends
-    /// `library`, the tier the server gives a row nothing names one for
-    /// (`items/tier-new`), since the create has to name one for the copy to
-    /// show it where the server will put it.
+    /// The tier a create naming none is sent at: `library` for a slice of both (`items/tier-new`).
     pub fn create_tier(self) -> Tier {
         match self {
             SliceTier::Library | SliceTier::All => Tier::Library,
@@ -170,25 +165,17 @@ pub struct Item {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
-    /// Where the item was captured, as its writer set it. Each is absent
-    /// where the writer set none.
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// When the item went to the bin, or a `system.*` item was revoked; absent
-    /// outside that state, and for a row an archive restored to the bin
-    /// without the time.
+    /// Absent outside the bin state, and for a row an archive restored to the bin without the time.
     pub trashed_at: Option<String>,
-    /// Whether a connector holds the item read only, as the server last
-    /// answered it. Advice for showing the item: a write to it is taken and
-    /// sent as any other is (`items/read-only-writable`). False for a row the
-    /// server has not answered, and in a row kept before the copy held this.
+    /// Advice for showing the item: a write to it is sent as any other is (`items/read-only-writable`).
     #[serde(default)]
     pub read_only: bool,
     pub tags: Vec<String>,
 }
 
 impl Item {
-    /// A row as the server answers it, with the tags its metadata carries.
     pub(crate) fn from_wire(item: WireItem, tags: Vec<String>) -> Result<Item, CoreError> {
         Ok(Item {
             state: item.state.parse()?,
@@ -211,9 +198,6 @@ impl Item {
         })
     }
 
-    /// Moves the item to `state`, made at `at`, as the server records it: a
-    /// move into the bin takes `at` as `trashed_at`, a move out of it clears
-    /// it, and a row already in the bin keeps the time it holds.
     pub(crate) fn move_to(&mut self, state: ItemState, at: &str) {
         if state == ItemState::Trashed {
             if self.state != ItemState::Trashed {
@@ -248,16 +232,12 @@ impl Item {
     }
 }
 
-/// What an item shows as its title and its body: the text under the
-/// properties its type's display hints name, by the rule a folder names a
-/// file and writes its body by.
+/// An item's title and body, by the display hints of its type.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Shown {
     pub title: Option<String>,
     pub body: Option<String>,
-    /// Why the item has no properties, where a read that keeps such rows
-    /// found its stored properties unreadable. Never set by a read that
-    /// refuses them.
+    /// Set where a read that keeps unreadable rows found the stored properties unreadable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable_properties: Option<String>,
 }
@@ -289,47 +269,33 @@ impl Edge {
     }
 }
 
-/// Leaving `states` unset answers the active state, as the server does;
-/// `all_states` lifts that.
+/// Leaving `states` unset answers the active state; `all_states` lifts that.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ListFilters {
-    /// Only the rows of these types, each with its subtree, as the server's
-    /// `type` list reads them. `None` narrows nothing; an empty list, a blank
-    /// entry or more than ten entries is refused `validation`.
+    /// Only these types, each with its subtree; an empty list, a blank entry or more than ten is refused `validation`.
     pub types: Option<Vec<String>>,
-    /// Only the rows in these states, as the server's `state` list reads
-    /// them. `None` is the active state unless `all_states` is set; an empty
-    /// list, or a list beside `all_states`, is refused `validation`.
+    /// `None` is the active state unless `all_states` is set; an empty list, or a list beside `all_states`, is refused `validation`.
     pub states: Option<Vec<ItemState>>,
     pub all_states: bool,
     pub tier: Option<Tier>,
-    /// Only the rows stamped with this source.
     pub source: Option<String>,
     pub tags: Vec<String>,
     /// Both ends of the own-time range are exclusive.
     pub occurred_after: Option<String>,
     pub occurred_before: Option<String>,
-    /// Only the rows changed at or after this time, inclusive, so a caller
-    /// resuming from the latest `updated_at` it holds misses none that share
-    /// the instant. It orders the list by `updated_at`, then id, ascending,
-    /// and a list that names another sort or direction is refused.
+    /// Inclusive, so a caller resuming from its latest `updated_at` misses none. Orders the list by `updated_at`, then id; another sort is refused.
     pub updated_after: Option<String>,
-    /// Only the rows changed before this time, exclusive. It leaves the order
-    /// as it is.
+    /// Exclusive; leaves the order as it is.
     pub updated_before: Option<String>,
-    /// A `backref` condition is refused `Invalid` unless the copy holds its
-    /// edge type whole: otherwise it lacks the edges drawn to its items from
-    /// outside the slice.
+    /// A `backref` condition is refused `Invalid` unless the copy holds its edge type whole.
     pub filter: Option<String>,
-    /// An item id: that item and every item it reaches along `parent-of`
-    /// edges the copy holds, at any depth.
+    /// An item id: that item and everything it reaches along `parent-of` edges the copy holds.
     pub beneath: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
 
 impl ListFilters {
-    /// Whether the list names the bin's state and no other, however often.
     pub(crate) fn bin_alone(&self) -> bool {
         !self.all_states
             && self.states.as_deref().is_some_and(|states| {
@@ -340,13 +306,9 @@ impl ListFilters {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchFilters {
-    /// Only the rows of these types, each with its subtree, as the server's
-    /// `type` list reads them. `None` narrows nothing; an empty list, a blank
-    /// entry or more than ten entries is refused `validation`.
+    /// Only these types, each with its subtree; an empty list, a blank entry or more than ten is refused `validation`.
     pub types: Option<Vec<String>>,
-    /// Only the rows in these states, as the server's `state` list reads
-    /// them. `None` is the active state unless `all_states` is set; an empty
-    /// list, or a list beside `all_states`, is refused `validation`.
+    /// `None` is the active state unless `all_states` is set; an empty list, or a list beside `all_states`, is refused `validation`.
     pub states: Option<Vec<ItemState>>,
     pub all_states: bool,
     pub tier: Option<Tier>,
@@ -374,23 +336,17 @@ impl Default for Sort {
 }
 
 impl Sort {
-    /// The order a list naming `updated_after` answers in, and the only one
-    /// it takes.
     pub(crate) const RESUMED: Sort = Sort {
         field: SortField::UpdatedAt,
         direction: SortDirection::Ascending,
     };
 
-    /// The order of a list of the bin alone that names no field.
     pub(crate) const BINNED: Sort = Sort {
         field: SortField::TrashedAt,
         direction: SortDirection::Descending,
     };
 
-    /// A list's order from the halves a caller named, as the server reads
-    /// `sort` and `direction`: a half left out is the half of the order
-    /// `filters` take when they name none, so only a half naming another is
-    /// refused beside `updated_after`. Nothing named is `None`, the list's own.
+    /// A half left out takes the order `filters` give when they name none; a half naming another order is refused beside `updated_after`.
     pub fn named(
         field: Option<SortField>,
         direction: Option<SortDirection>,
@@ -406,9 +362,7 @@ impl Sort {
         })
     }
 
-    /// The order a list answers in when it names none: by `updated_at`,
-    /// ascending, beside `updated_after`; when each row went to the bin,
-    /// newest first, for the bin alone; and otherwise the default.
+    /// By `updated_at` ascending beside `updated_after`; newest binned first for the bin alone; otherwise the default.
     pub(crate) fn unnamed(filters: &ListFilters) -> Sort {
         if filters.updated_after.is_some() {
             Sort::RESUMED
@@ -434,44 +388,32 @@ pub struct HydrateReport {
     pub types: Vec<String>,
     pub tier: SliceTier,
     pub edge_types: Vec<String>,
-    /// The slice's narrowing past its types and tier; `None` holds every row
-    /// of them.
+    /// `None` holds every row of the types and tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query: Option<crate::slice::SliceQuery>,
     pub items: u64,
     pub edges: u64,
-    /// The listing pages this call read, those of a walk it then started
-    /// again from the first page included.
+    /// Listing pages this call read, those of a walk restarted from the first page included.
     pub pages: u64,
-    /// The listing pages the hydration read in all, those of the interrupted
-    /// calls it resumed included.
+    /// Listing pages read in all, those of the interrupted calls it resumed included.
     pub pages_total: u64,
     /// Whether this call carried on from the page an interrupted hydration
     /// of the same slice had reached.
     pub resumed: bool,
-    /// Why an interrupted hydration was not resumed, and the copy was filled
-    /// again from the first page; `None` where it was resumed or there was
-    /// nothing to resume.
+    /// Why an interrupted hydration was not resumed; `None` where it was resumed or none was interrupted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted: Option<HydrateRestart>,
-    /// Whether the copy was filled again over the rows it held, which it
-    /// answered marked stale meanwhile, rather than cleared first: so it is
-    /// filled when the event log let its cursor go and the instance, the reach
-    /// and the slice are those it was built under.
+    /// Filled over the rows it held, marked stale meanwhile, rather than cleared first.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
     pub registered_types: Vec<String>,
-    /// Declared types the instance did not hold and would not take. Writes to
-    /// them wait for the server's verdict, which is a refusal until a key
-    /// that may registers them.
+    /// Declared types the instance would not take; writes to them wait for the server's verdict.
     pub unregistered_types: Vec<UnregisteredType>,
     /// Declared `app.*` types the instance held in another definition and now
     /// holds as declared.
     pub replaced_types: Vec<String>,
-    /// Declared `app.*` types the instance holds in another definition and
-    /// would not replace, which stay as the server holds them. A write to one
-    /// is judged by that definition.
+    /// Declared `app.*` types the instance would not replace; a write to one is judged by the server's definition.
     pub unreplaced_types: Vec<UnregisteredType>,
 }
 
@@ -489,8 +431,7 @@ pub enum HydrateRestart {
     SliceChanged,
     /// The server's catalog of item types or edge types changed.
     CatalogChanged,
-    /// The event log no longer holds the head the interrupted hydration
-    /// started from, so the writes made since cannot be replayed.
+    /// The event log no longer holds the head the interrupted hydration started from.
     HeadAgedOut,
     /// The event log ends behind the head the interrupted hydration started
     /// from, as a server restored from an earlier point does.
@@ -538,7 +479,6 @@ impl HydrateRestart {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UnregisteredType {
     pub id: String,
-    /// The server's code for the refusal.
     pub code: String,
     pub message: String,
 }
@@ -551,8 +491,7 @@ pub struct CatchUpReport {
     /// Rows a read of `read_only` changed, which no event brought.
     pub read_only_held: u64,
     pub cursor: String,
-    /// The catch-up replaced the catalog the copy holds with one that
-    /// differs from it.
+    /// The catch-up replaced the catalog with a different one.
     pub catalog_changed: bool,
     /// The fill of the tables the copy holds that were not whole.
     pub tables: crate::tables::FillReport,
@@ -560,14 +499,11 @@ pub struct CatchUpReport {
     pub changed_tables: Vec<crate::tables::ChangedTable>,
 }
 
-/// A catch-up that failed. A catch-up commits the catalog it reads before it
-/// applies an event, and keeps it when it then fails.
+/// A catch-up commits the catalog it reads before it applies an event, and keeps it when it then fails.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{error}")]
 pub struct CatchUpFailed {
     pub error: CoreError,
-    /// The catch-up had replaced the catalog the copy holds with one that
-    /// differs from it before it failed.
     pub catalog_changed: bool,
 }
 
@@ -586,27 +522,13 @@ pub enum Hydration {
     Never,
     InProgress,
     Complete,
-    /// A catch-up or a held stream learned that the server's log no longer
-    /// continues from the kept cursor in a way the copy cannot be filled
-    /// again over (`Stale`), or any call that reads the root (a catch-up, a
-    /// held stream, a drain, a pin or a folder's settings edit) found another
-    /// instance at the origin. Set only on that answer. Local reads and
-    /// writes are refused, where `Never` answers them.
+    /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Local reads and writes are refused, where `Never` answers them.
     Expired,
-    /// A catch-up or a held stream learned that the event log let the kept
-    /// cursor go. Set only on that answer: a store whose cursor aged out and
-    /// has not asked since still reports `Complete`. Local reads answer what
-    /// the copy holds marked `stale`, and writes but edge writes are queued,
-    /// from then until a hydration has filled it again in place, through that
-    /// hydration and an interrupted one.
+    /// The event log let the kept cursor go. Set only on that answer; local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
     Stale,
 }
 
-/// Whether a local list or search was read from a whole copy; from one a
-/// hydration has started and not completed, which holds only the rows that
-/// have arrived; or from one whose cursor the event log let go, which holds
-/// the rows it held then, some since changed or gone on the server, until a
-/// hydration has filled it again in place.
+/// Whether a local list or search was read from a whole copy, a partial hydration, or one whose cursor the event log let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Completeness {
@@ -615,8 +537,7 @@ pub enum Completeness {
     Stale,
 }
 
-/// The rows a local list or search answers, and whether the copy they were
-/// read from is whole.
+/// The rows a local list or search answers, and whether the copy was whole.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows<T> {
     pub rows: Vec<T>,
@@ -651,32 +572,20 @@ pub struct Edit {
     pub source_id: Option<String>,
     pub r#type: Option<String>,
     pub tier: Option<Tier>,
-    /// When the item's content happened, in any form the server reads as a
-    /// time.
+    /// In any form the server reads as a time.
     pub occurred_at: Option<String>,
-    /// Gives the item no time of its own again, so its own time is its
-    /// creation time as at first. The server holds no empty `occurred_at`,
-    /// so this sends the row's `created_at`; while the row's create is
-    /// unsent, it sends no time in that create or any edit behind it, and the
-    /// server takes its own creation time. Refused beside `occurred_at`.
+    /// Gives the item no time of its own again, by sending the row's `created_at`; refused beside `occurred_at`.
     pub clear_occurred_at: bool,
     /// A property left out is cleared; otherwise they merge over the row's.
     pub replace_properties: bool,
-    /// Properties removed from the item; every other stays as the row holds
-    /// it, those this copy cannot read included. Refused where a name is
-    /// also in `properties`.
+    /// Removed from the item; every other property stays as the row holds it. Refused where a name is also in `properties`.
     pub clear_properties: Vec<String>,
-    /// Sent with `version_match: exact`, so the server refuses the edit
-    /// `version_conflict`, merging nothing, once the item has moved past the
-    /// version the copy held when it was queued. `base_version` names that
-    /// version; one earlier is refused `version_conflict` before anything is
-    /// queued.
+    /// Sent with `version_match: exact`: the server refuses `version_conflict` once the item is past `base_version`; an earlier one is refused before queueing.
     pub exact: bool,
 }
 
 impl Edit {
-    /// `conflict=auto` rides on every update as a query parameter, so it is
-    /// not in this body.
+    /// `conflict=auto` rides on every update as a query parameter, not in this body.
     pub(crate) fn payload(&self, base_version: i64) -> std::result::Result<String, CoreError> {
         let mut body = Map::new();
         body.insert("properties".into(), Value::Object(self.properties.clone()));
@@ -716,26 +625,20 @@ pub struct Draft {
     pub properties: Map<String, Value>,
     pub tags: Vec<String>,
     pub tier: Option<Tier>,
-    /// The state the item starts in, one its type's lifecycle can reach.
     /// Unset, the server gives `active`.
     pub state: Option<ItemState>,
     pub source: Option<String>,
     pub source_id: Option<String>,
     pub occurred_at: Option<String>,
-    /// Where the item was captured. The server stores each number as sent.
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// Edge type to the ids of the items the new item points to. They go in
-    /// the create's own request, so the server makes the item and every edge
-    /// or none.
+    /// Sent in the create's own request, so the server makes the item and every edge or none.
     pub edges: BTreeMap<String, Vec<String>>,
     pub base_version: Option<i64>,
 }
 
 impl Draft {
-    /// A minted id goes only on a create with no natural key: the server
-    /// resolves a `source_id` itself and refuses a body `id` that is not the
-    /// row the key resolves. An id the caller named goes as named.
+    /// A minted id goes only on a create with no natural key: the server refuses a body `id` that is not the row the key resolves.
     pub(crate) fn payload(&self, id: &str) -> std::result::Result<String, CoreError> {
         let mut body = Map::new();
         if self.id.is_some() || self.source_id.is_none() {
@@ -743,8 +646,7 @@ impl Draft {
         }
         body.insert("type".into(), Value::String(self.r#type.clone()));
         body.insert("properties".into(), Value::Object(self.properties.clone()));
-        // Tags go as their own writes, so a verdict on the create is not a
-        // verdict on the tags.
+        // Tags go as their own writes, so a verdict on the create is not a verdict on the tags.
         if let Some(tier) = self.tier {
             body.insert("tier".into(), Value::String(tier.as_str().into()));
         }
@@ -779,8 +681,7 @@ impl Draft {
         Ok(serde_json::to_string(&Value::Object(body))?)
     }
 
-    /// The id is not read from the body, because a create carrying a natural
-    /// key sends none; the caller takes it from the queue row.
+    /// The id is not read from the body: a create with a natural key sends none.
     pub(crate) fn from_payload(body: &str) -> std::result::Result<Draft, CoreError> {
         let body: Value = serde_json::from_str(body)?;
         let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_string);
@@ -815,8 +716,6 @@ impl Draft {
             .collect()
     }
 
-    /// Each (edge type, target) pair the create names; a type with an empty
-    /// list makes no edge.
     pub(crate) fn edge_pairs(&self) -> Vec<(String, String)> {
         self.edges
             .iter()
@@ -828,10 +727,7 @@ impl Draft {
             .collect()
     }
 
-    /// The edges the copy shows from a create that waits, under ids of the
-    /// device's own, since the server gives the ones it makes ids of its own.
-    /// The same create always shows the same ids, so a copy laid over its
-    /// queue again finds them.
+    /// Ids of the device's own, the same for the same create, so a copy laid over its queue again finds them.
     pub(crate) fn projected_edges(&self, id: &str, at: &str) -> Vec<crate::wire::WireEdge> {
         self.edge_pairs()
             .into_iter()
@@ -848,9 +744,7 @@ impl Draft {
             .collect()
     }
 
-    /// Version 0: the server's versions start at 1, so a local row is never
-    /// mistaken for one it has seen, and the first event for this id
-    /// replaces it.
+    /// Version 0, so a local row is never mistaken for one seen, and the first event for the id replaces it.
     pub(crate) fn wire(&self, id: &str) -> WireItem {
         let at = self
             .occurred_at
@@ -879,7 +773,6 @@ impl Draft {
     }
 }
 
-/// A UUID made from the three names alone.
 pub(crate) fn projected_edge_id(source: &str, edge_type: &str, target: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -936,7 +829,6 @@ impl WriteKind {
         WriteKind::UndoRows,
     ];
 
-    /// Creates and updates can advance the version a later edit names.
     pub fn edit(self) -> Option<WriteKind> {
         match self {
             WriteKind::CreateItem | WriteKind::UpdateItem => Some(WriteKind::UpdateItem),
@@ -945,8 +837,7 @@ impl WriteKind {
         }
     }
 
-    /// A write whose refusal would lose what a person wrote, were it cleared
-    /// with the answered rows: it leaves the queue only when discarded.
+    /// A write whose refusal would lose what a person wrote: it leaves the queue only when discarded.
     pub fn carries_content(self) -> bool {
         matches!(
             self,
@@ -1046,8 +937,7 @@ impl fmt::Display for WriteKind {
     }
 }
 
-/// Closed: an answer a device cannot classify is a defect in the device, not
-/// a seventh verdict.
+/// Closed: an answer a device cannot classify is a defect, not another verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
@@ -1102,7 +992,6 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// What became of a write, read once from what the queue stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Accepted,
@@ -1120,9 +1009,7 @@ pub enum Outcome {
         reason: BlockedReason,
         refusal: Option<Refusal>,
     },
-    /// Held behind a write that has no answer yet. The queue stores it as
-    /// `blocked` `AWAITING_DEPENDENCY`; nothing outside the queue has to
-    /// change for it to go, so it is not presented as a stop.
+    /// Held behind a write with no answer yet; stored as `blocked` `AWAITING_DEPENDENCY`, and not a stop.
     Waiting,
     Dead,
 }
@@ -1162,23 +1049,17 @@ impl Outcome {
     }
 }
 
-/// A refusal read into its parts from the server's envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refusal {
     /// The server's code verbatim, or, for a write the drain refused without
     /// sending, the sentence naming the write it waited for.
     pub reason: String,
-    /// `error.code`, where the server's envelope carries one.
     pub code: Option<String>,
     pub message: Option<String>,
-    /// `details.errors`: each property the server would not take, and why.
     pub fields: Vec<FieldRefusal>,
-    /// The row the write named is in the bin: a `404 item_not_found` saying
-    /// so in `details.trashed`, or a create acknowledged onto a trashed row.
+    /// The row is in the bin (`details.trashed`, or a create acknowledged onto a trashed row).
     pub trashed: bool,
-    /// `details.grant`: the permission the credential's key lacks.
     pub grant: Option<MissingGrant>,
-    /// An unsent write exceeded the server's request limit.
     pub request_limit: Option<RequestLimit>,
 }
 
@@ -1191,7 +1072,6 @@ pub struct FieldRefusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MissingGrant {
     pub kind: GrantKind,
-    /// The type or edge type id, or the extension namespace.
     pub name: String,
     pub level: GrantLevel,
 }
@@ -1224,9 +1104,7 @@ impl Refusal {
         .then(|| Self::read(reason.unwrap_or_default(), answer))
     }
 
-    /// `answer` is the stored answer, which for a create acknowledged onto a
-    /// trashed row is the row and not an error. A part the envelope does
-    /// not carry, or carries in another shape, reads as absent.
+    /// `answer` is the stored answer; for a create acknowledged onto a trashed row it is the row, not an error.
     pub fn read(reason: &str, answer: Option<&str>) -> Refusal {
         let body = answer
             .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
@@ -1275,8 +1153,7 @@ impl Refusal {
     }
 }
 
-/// Why a write has stopped until something outside the queue changes: what
-/// a `blocked` verdict carries and what a release by reason names.
+/// Why a write has stopped until something outside the queue changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockedReason {
@@ -1285,34 +1162,22 @@ pub enum BlockedReason {
     AncestorUnavailable,
     ConflictUnresolved,
     FailingAlone,
-    /// Queued against an instance other than the one the copy was built from
-    /// since: sent only once a caller releases it.
+    /// Queued against another instance than the copy was built from; sent only once released.
     InstanceChanged,
-    /// Carried from a store set aside where a record that decides how it is
-    /// sent could not be read: sent only once a caller releases it.
+    /// Carried from a store set aside where a record that decides how it is sent was unreadable; sent only once released.
     RecordUnread,
-    /// Queued by the device to put back what it held that a server restored
-    /// to an earlier point no longer holds: sent only once a caller releases
-    /// it, since the owner may have restored the server to undo that work.
+    /// Queued to put back what a restored server no longer holds; sent only once released, as the owner may have restored it to undo that work.
     ServerRestored,
 }
 
-/// The reason the queue stores under `blocked` for a write held behind
-/// another that has no answer yet (`queue-and-verdicts/held-reason`). It is
-/// no `BlockedReason`: only the answer to the write it waits for releases it
-/// (`queue-and-verdicts/held-released-same-pass`), and a binding shows it as
-/// waiting (`queue-and-verdicts/binding-shows-waiting`).
+/// Stored under `blocked` for a write behind another with no answer; no `BlockedReason` (`queue-and-verdicts/held-reason`, `held-released-same-pass`, `binding-shows-waiting`).
 pub(crate) const AWAITING_DEPENDENCY: &str = "awaiting_dependency";
 
-/// What a device calls a write it will not send because its body is larger
-/// than the server said it takes. The device's decision, never the server's
-/// answer, so it is no `request_too_large`.
+/// The device's own decision for a body larger than the server takes, never the server's answer, so no `request_too_large`.
 pub(crate) const OVER_REQUEST_LIMIT: &str = "over_request_limit";
 
-/// How the reason for such a write starts, ahead of `over_request_limit`'s words.
 pub(crate) const OVER_REQUEST_LIMIT_WRITE: &str = "This write is ";
 
-/// An unsent write's request size and the server's limit, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLimit {
     pub size: u64,
@@ -1329,7 +1194,6 @@ impl RequestLimit {
         })
     }
 
-    /// The words for a person, after `OVER_REQUEST_LIMIT_WRITE`.
     pub(crate) fn words(self) -> String {
         format!(
             "{} bytes as a request, and this server takes {}. Make it smaller to send it.",
@@ -1338,7 +1202,6 @@ impl RequestLimit {
         )
     }
 
-    /// What the queue stores as the answer to a write refused for its size.
     pub(crate) fn stored(self) -> String {
         serde_json::json!({
             "error": {
@@ -1411,8 +1274,7 @@ impl fmt::Display for BlockedReason {
     }
 }
 
-/// What a write met that was no answer to it: the HTTP status, or none where
-/// nothing answered, and the start of the body when it was text.
+/// What a write met that was no answer to it: the HTTP status, or none, and the start of a text body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastFailure {
     pub status: Option<u16>,
@@ -1420,14 +1282,10 @@ pub struct LastFailure {
 }
 
 impl LastFailure {
-    /// The longest text kept, in characters.
     pub const TEXT_LIMIT: usize = 200;
 
-    /// Keeps the start of a body that is text, with its whitespace collapsed,
-    /// and nothing of one that is not.
     pub fn of(status: Option<u16>, body: &[u8]) -> LastFailure {
-        // Only the start is read: a cut through the middle of a character at
-        // the end is not a body that is not text.
+        // Only the start is read: a cut through the last character is not a body that is not text.
         let head = &body[..body.len().min(Self::TEXT_LIMIT * 8)];
         let text = match std::str::from_utf8(head) {
             Ok(text) => Some(text),
@@ -1450,7 +1308,6 @@ impl LastFailure {
         LastFailure { status, text }
     }
 
-    /// One line for a person: `HTTP 413: <start of body>` or `no answer`.
     pub fn describe(&self) -> String {
         match (self.status, self.text.as_deref()) {
             (Some(status), Some(text)) => format!("HTTP {status}: {text}"),
@@ -1460,20 +1317,17 @@ impl LastFailure {
     }
 }
 
-/// An unsent write with the kind and verdict recorded by the store's build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsentWrite {
     pub id: String,
     pub kind: String,
     pub item_id: Option<String>,
-    /// The body it sends, as the store holds it.
     pub body: String,
     /// The stored verdict, including values this build does not recognize.
     pub verdict: Option<String>,
 }
 
-/// The writes a store holds that the server has not taken, in queue order,
-/// and the confirmation `Core::remove_store` takes to lose exactly these.
+/// The confirmation `Core::remove_store` takes to lose exactly these writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnsentWrites {
     pub writes: Vec<UnsentWrite>,
@@ -1491,53 +1345,35 @@ pub struct QueuedWrite {
     pub edge_id: Option<String>,
     pub namespace: Option<String>,
     pub tag: Option<String>,
-    /// The hash of the blob an upload carries.
     pub blob: Option<String>,
     pub base_version: Option<i64>,
     pub idempotency_key: String,
     /// Queue ids. A refusal of one refuses this one too.
     pub depends_on: Vec<String>,
-    /// The queue id of the earlier write to the same item or edge. Any answer
-    /// to it releases this one; unlike `depends_on`, its refusal refuses
-    /// nothing.
+    /// The earlier write to the same item or edge. Any answer releases this one; unlike `depends_on`, its refusal refuses nothing.
     pub follows: Option<String>,
     pub verdict: Option<Verdict>,
     /// A blocked reason under `blocked`; under `refused`, the server's code
     /// verbatim or a sentence naming the refused write this one was held behind.
     pub reason: Option<String>,
-    /// The server's answer, kept whole.
     pub answer: Option<String>,
     /// The drains in a row in which this write met an environmental failure.
     pub environmental_streak: i64,
-    /// The last answer the server gave the write that was no answer to it, a
-    /// `429` included, which adds nothing to the streak. A failure that was not
-    /// the write's own leaves it as it was. Kept until the write is answered,
-    /// and shown for a write set aside as `failing_alone`.
+    /// The last answer that was no answer to the write (a `429` included, which adds nothing to the streak); kept until it is answered.
     pub last_failure: Option<LastFailure>,
-    /// The refusal for a terminal answer or a credential-blocked write.
     pub refusal: Option<Refusal>,
-    /// What the write sends, or sent: kept so a refused write's content can
-    /// be read back from the queue until it is discarded.
     pub body: Value,
     pub conflicted_copy_id: Option<String>,
     pub refusals: i64,
-    /// The table a row write or an undo names.
     pub table: Option<String>,
     /// The row write whose batch this one was sent in, where it was not the first.
     pub batched_with: Option<String>,
-    /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
-    /// The write's queue number, given when it was queued: higher than that of
-    /// every write the store queued before it, those since cleared included,
-    /// never given twice and never changed. Not the order writes are sent in,
-    /// which a hydration changes when it puts kept row writes first.
+    /// The queue number given when queued: higher than every earlier write's, never reused or changed. Not the send order, which a hydration changes.
     pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
-    /// The highest `seq` the store had given when the answer was stored, so a
-    /// write with a `seq` at or below it was queued before the answer,
-    /// whatever the clock said. `None` while unanswered and for an answer
-    /// stored before the store kept it.
+    /// The highest `seq` given when the answer was stored; `None` while unanswered.
     pub answered_after_seq: Option<i64>,
 }
 
@@ -1627,9 +1463,7 @@ impl QueuedWrite {
     }
 }
 
-/// Finds, for writes of one queue read, the write each ultimately waits on.
-/// The queue is indexed once and each chain is walked once, so any number of
-/// lookups costs about one pass over the queue.
+/// Finds the write each of a queue read's writes ultimately waits on, in one pass.
 pub struct Blockers<'a> {
     by_id: HashMap<&'a str, &'a QueuedWrite>,
     ends: HashMap<&'a str, &'a QueuedWrite>,
@@ -1656,9 +1490,7 @@ impl<'a> Blockers<'a> {
             .find(|ahead| matches!(ahead.verdict, None | Some(Verdict::Blocked)))
     }
 
-    /// The last unanswered write in the chain `write` waits behind, or `None`
-    /// where it waits on nothing. Where the chain loops, the last write before
-    /// it comes back round.
+    /// The last unanswered write in the chain `write` waits behind; where the chain loops, the last before it comes back round.
     pub fn of(&mut self, write: &QueuedWrite) -> Option<&'a QueuedWrite> {
         let mut at = self.holding(write)?;
         let mut seen: HashMap<&str, usize> = HashMap::from([(write.id.as_str(), usize::MAX)]);
@@ -1685,8 +1517,7 @@ impl<'a> Blockers<'a> {
     }
 }
 
-/// A page of the server's bin, newest binned first, read online and never
-/// held in the copy.
+/// A page of the server's bin, read online and never held in the copy.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BinPage {
     pub items: Vec<(Item, Shown)>,
@@ -1711,24 +1542,18 @@ pub struct Status {
     pub event_cursor: Option<String>,
     pub hydration: Hydration,
     pub items: u64,
-    /// While a hydration fills the copy, how many items its slice held on the
-    /// server when it started; `None` where the server did not count them.
+    /// While a hydration fills the copy, how many items its slice held on the server when it started.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_expected: Option<u64>,
-    /// While a hydration fills the copy, how many rows its listings have
-    /// brought: the figure to set against `items_expected`, which `items`
-    /// is not, since `items` also counts pinned rows and queued creates.
+    /// Rows the listings have brought: the figure to set against `items_expected`; `items` also counts pinned rows and queued creates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_listed: Option<u64>,
     pub edges: u64,
     /// Moves each time a refresh changes the catalog; `None` where the copy
     /// has never held one.
     pub catalog_version: Option<u64>,
-    /// When the copy last finished a pull from the server without error, an
-    /// RFC 3339 UTC timestamp from the device's clock; `None` where it has not
-    /// since the store was made or a hydration last cleared it.
+    /// When the copy last finished a pull without error, an RFC 3339 UTC timestamp from the device's clock.
     pub synced_at: Option<String>,
-    /// The file cache's budget and what it holds.
     pub file_cache: crate::file_cache::FileCache,
 }
 
@@ -1780,7 +1605,6 @@ impl EdgeDraft {
         Ok((id, draft))
     }
 
-    /// Version 0, for the reason `Draft::wire` gives.
     pub(crate) fn wire(&self, id: &str) -> crate::wire::WireEdge {
         let at = crate::store::now_iso();
         crate::wire::WireEdge {
@@ -1796,9 +1620,7 @@ impl EdgeDraft {
     }
 }
 
-/// Each field left unset is worked out: the MIME type from the file's
-/// extension, the title from its name, the type from the MIME type, the
-/// tier by the server.
+/// Unset fields are worked out: MIME type from the extension, title from the name, type from the MIME type.
 #[derive(Debug, Clone, Default)]
 pub struct Attachment {
     pub mime_type: Option<String>,
@@ -1807,7 +1629,6 @@ pub struct Attachment {
     pub tier: Option<Tier>,
 }
 
-/// In the order they go out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Attached {
     pub upload: QueuedWrite,
@@ -1818,14 +1639,12 @@ pub struct Attached {
     pub embed: Option<String>,
 }
 
-/// In the order they go out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Added {
     pub upload: QueuedWrite,
     pub item: QueuedWrite,
 }
 
-/// One edge write of a batch (`Core::queue_edge_ops`).
 #[derive(Debug, Clone)]
 pub enum EdgeOp {
     Create(EdgeDraft),
@@ -1842,7 +1661,6 @@ pub struct EdgeEdit {
 }
 
 impl EdgeEdit {
-    /// Whether the edit names no property and no end to move to.
     pub(crate) fn is_empty(&self) -> bool {
         self.properties.is_empty() && self.from_id.is_none() && self.to_id.is_none()
     }
@@ -1860,8 +1678,7 @@ impl EdgeEdit {
     }
 }
 
-/// Extension namespaces are not here: the working copy does not hold them,
-/// and they travel as their own writes.
+/// Extension namespaces are not here: the copy does not hold them.
 #[derive(Debug, Clone, Default)]
 pub struct TagsWrite {
     pub tags: Vec<String>,
@@ -2039,15 +1856,12 @@ mod tests {
         assert!(cut.ends_with("..."));
         assert_eq!(cut.chars().count(), LastFailure::TEXT_LIMIT + 3);
 
-        // A cut through the last character of the part read is not a body
-        // that is not text.
         let wide = "\u{e9}".repeat(LastFailure::TEXT_LIMIT * 8);
         assert!(LastFailure::of(Some(502), wide.as_bytes()).text.is_some());
 
         for body in [&b"\xff\xfe\x00 not text"[..], b"\x00\x01 page", b"  \r\n "] {
             assert_eq!(LastFailure::of(Some(500), body).text, None, "{body:?}");
         }
-        // Witness: the same words without the control characters are kept.
         assert!(LastFailure::of(Some(500), b"page").text.is_some());
     }
 
@@ -2100,7 +1914,6 @@ mod tests {
                 .map(BlockedReason::as_str)
                 .contains(&AWAITING_DEPENDENCY)
         );
-        // The witness: each reason that stops a write is one a caller names.
         for reason in BlockedReason::ALL {
             assert_eq!(reason.as_str().parse::<BlockedReason>().unwrap(), reason);
         }
@@ -2228,8 +2041,6 @@ mod tests {
             })
         );
 
-        // A grant naming a kind or a level outside the sets reads as none,
-        // and `trashed` only as the boolean.
         let odd = Refusal::read(
             "forbidden",
             Some(&envelope(serde_json::json!({

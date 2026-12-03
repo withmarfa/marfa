@@ -1,13 +1,9 @@
-//! What the unit tests make that a plain `TempDir` does not remove.
-
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// A path held at a mode a test chose. Dropping it gives the owner access
-/// back, so the folder that holds it is removed even when the test fails
-/// while it is locked. Declare it after the `TempDir`, so it drops first.
+/// Dropping it gives the owner access back, so a failing test does not leave the folder behind.
 #[cfg(unix)]
 pub(crate) struct Locked(PathBuf);
 
@@ -28,8 +24,6 @@ impl Drop for Locked {
 
 static PROCESS_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
-/// A folder that lasts as long as the test process and is removed when it
-/// exits.
 pub(crate) fn process_folder() -> PathBuf {
     PROCESS_FOLDER
         .get_or_init(|| {

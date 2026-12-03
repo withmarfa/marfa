@@ -1,6 +1,3 @@
-//! Attachments, files taken in and the file cache: bytes held, fetched, kept and
-//! trimmed.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,22 +15,15 @@ use crate::{
     file_cache, http, lock, store,
 };
 
-/// The longest wait a server asks for that a fetch of attachments waits out,
-/// and how many such waits it makes in a row, so a server that keeps asking
-/// does not hold it for good.
+/// The longest wait a server asks for that a fetch of attachments waits out, and how many such waits in a row, so a server that keeps asking does not hold it for good.
 const RATE_LIMIT_WAITED: Duration = Duration::from_secs(60);
 
 const RATE_LIMIT_WAITS: u32 = 3;
-/// A fetch of many files reads the root again after this many files or
-/// bytes, so a long fetch does not send hashes for its whole length on one
-/// confirmation of the instance.
+/// A long fetch reads the root again after this many files or bytes, so hashes are not sent on one confirmation of the instance for its whole length.
 const CONFIRMED_FILES: usize = 25;
 const CONFIRMED_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Why a fetch that failed with `error` leaves an attachment's bytes unheld,
-/// and whether a fetch of other bytes from the same server would fare the
-/// same; `None` where the failure is not one file's, such as a key the
-/// server refuses, which ends a fetch of attachments.
+/// Why a failed fetch leaves an attachment's bytes unheld, and whether another file from the same server would fare the same; `None` where the failure is not one file's.
 fn kept_miss(error: &CoreError) -> Option<(file_cache::NotHeldReason, bool)> {
     use file_cache::NotHeldReason as Why;
     Some(match error {
@@ -59,7 +49,6 @@ fn kept_miss(error: &CoreError) -> Option<(file_cache::NotHeldReason, bool)> {
     })
 }
 
-/// Sleeps for `wait`, or until `stop` is raised, which ends it `Canceled`.
 fn wait_unless_stopped(wait: Duration, stop: &AtomicBool) -> Result<()> {
     let until = std::time::Instant::now() + wait;
     loop {
@@ -72,9 +61,7 @@ fn wait_unless_stopped(wait: Duration, stop: &AtomicBool) -> Result<()> {
     }
 }
 
-/// A renewal changes the bearer, not the credential, so each write
-/// recorded as sent with the replaced header is now recorded as sent with
-/// the new one (`store::move_sent_as`).
+/// A renewal changes the bearer, not the credential: each write recorded as sent with the replaced header is recorded as sent with the new one.
 pub(crate) fn write_down_renewals(
     conn: &Connection,
     pending: &Mutex<Vec<(String, String)>>,
@@ -136,7 +123,6 @@ pub(crate) fn keep_relocated_origin(
     Ok(())
 }
 
-/// Lets go of a pin, and of the row where the slice does not take it.
 pub(crate) fn unpin_held(tx: &Connection, id: &str) -> Result<bool> {
     let pinned = store::unpin(tx, id)?;
     if pinned && store::slice(tx)?.is_some() && store::item_held(tx, id)? {
@@ -164,9 +150,7 @@ fn file_draft(path: &Path, attachment: &Attachment, tags: &[String]) -> (String,
     (mime_type, draft)
 }
 
-/// The length goes only on a file, the one family that declares it. The
-/// server sets it from the bytes it holds, so this is what the copy shows
-/// until the server answers.
+/// The length goes only on a file, the one family that declares it; the server sets it from the bytes it holds.
 pub(crate) fn name_bytes(
     properties: &mut serde_json::Map<String, Value>,
     catalog: &marfa_rules::catalog::Catalog,
@@ -201,9 +185,7 @@ pub(crate) fn queue_upload(conn: &Connection, hash: &str, mime_type: &str) -> Re
 }
 
 impl Core {
-    /// The bytes are copied beside the working copy under their hash, and
-    /// the queue holds only the hash: every write reads the queue whole to
-    /// find what it depends on.
+    /// The bytes are copied beside the copy under their hash and the queue holds only the hash: every write reads the queue whole.
     pub fn put_blob(&self, path: &Path, mime_type: Option<&str>) -> Result<QueuedWrite> {
         self.with_upload(
             path,
@@ -314,8 +296,7 @@ impl Core {
         })
     }
 
-    /// Checked before any bytes are taken in, so a refused create leaves no
-    /// bytes behind that nothing names.
+    /// Checked before any bytes are taken in, so a refused create leaves no bytes behind.
     fn refuse_unwritable_type(&self, r#type: &str) -> Result<()> {
         refuse_system_type(r#type)?;
         let conn = self.conn()?;
@@ -328,8 +309,7 @@ impl Core {
         })
     }
 
-    /// One transaction: a write queued without the upload it names would
-    /// name bytes the server is never sent.
+    /// One transaction: a write queued without the upload it names would name bytes the server is never sent.
     fn with_upload<T>(
         &self,
         path: &Path,
@@ -381,11 +361,7 @@ impl Core {
         Ok(queued)
     }
 
-    /// Three writes, each with its own verdict, each waiting on the one
-    /// before it: the upload, a file item naming the bytes, and an
-    /// `attached-to` edge from the file to the item. Answers the text that
-    /// embeds the file in the item's body, which reads back as the item's
-    /// `references` edge to the file beside that edge.
+    /// Three writes, each waiting on the one before: the upload, a file item naming the bytes, and an `attached-to` edge from the file to the item. Answers the text that embeds the file in the item's body.
     pub fn attach(&self, target: &str, path: &Path, attachment: &Attachment) -> Result<Attached> {
         self.lock.refuse_unless_writer()?;
         {
@@ -479,16 +455,8 @@ impl Core {
         })
     }
 
-    /// Fetched and held when not held already. With no way to fetch, the
-    /// refusal is `BytesAbsent`.
-    ///
-    /// No trim in this process, through any handle on the store or on any
-    /// thread, takes the bytes from when this is called until the answer is
-    /// dropped, so a binding that hands the path on later holds the answer
-    /// until it has. After that, or for a trim in another process, the bytes
-    /// are the ones read most recently, so they are the last a trim takes
-    /// unless they are larger than the file budget, when they are the first. A caller opens the path at once and reads
-    /// through the handle.
+    /// Fetched and held when not held already; with no way to fetch, the refusal is `BytesAbsent`.
+    /// No trim in this process takes the bytes until the answer is dropped, so a binding that hands the path on later holds the answer until it has.
     pub fn blob(&self, hash: &str) -> Result<BlobPath> {
         let hash = blob::named(hash)?;
         let cache = self.cache()?;
@@ -533,9 +501,7 @@ impl Core {
         })
     }
 
-    /// No trim in this process, through any handle on the store or on any
-    /// thread, takes the bytes from when this is called until the handle is
-    /// answered; an open handle reads them after that whatever takes them.
+    /// No trim in this process takes the bytes until the handle is answered; an open handle reads them whatever takes them.
     pub(crate) fn blob_file(&self, hash: &str) -> Result<std::fs::File> {
         let hash = blob::named(hash)?;
         let cache = self.cache()?;
@@ -570,8 +536,6 @@ impl Core {
         Ok(file)
     }
 
-    /// Fetches the bytes, and writes down how the partial file and the file
-    /// kept were marked out of backups, whether or not the fetch finished.
     fn fetch_blob(
         &self,
         cache: &blob::Cache,
@@ -605,10 +569,7 @@ impl Core {
         Ok(fetched)
     }
 
-    /// Keeps in the store why the last bytes fetched could not be kept out
-    /// of backups, or clears it once they could, so every process's state
-    /// report says so. Best effort: a store that cannot be written loses the
-    /// note, never the bytes.
+    /// Best effort: a store that cannot be written loses the note, never the bytes.
     fn write_down_backup_mark(&self, mark: &blob::Mark) {
         let unmarked = match mark {
             blob::Mark::Excluded => None,
@@ -630,11 +591,7 @@ impl Core {
         };
     }
 
-    /// Takes bytes larger than the budget, then the bytes read longest ago,
-    /// until the cache fits its budget, and
-    /// answers how many it took. Bytes an upload still names are never
-    /// taken, nor bytes a caller is reading. A trim that cannot read the
-    /// queue or the setting takes nothing.
+    /// Takes bytes larger than the budget, then the longest unread, until the cache fits. Never bytes an upload still names or a caller is reading.
     fn trim_blobs(&self) -> u64 {
         if self.handle() != Handle::Writer {
             return 0;
@@ -649,8 +606,6 @@ impl Core {
         self.trim_blobs_under(cache, setting)
     }
 
-    /// `trim_blobs` to a setting the caller has just stored under the
-    /// settling lock, which it still holds.
     fn trim_blobs_to(&self, setting: FileBudget) -> u64 {
         if self.handle() != Handle::Writer {
             return 0;
@@ -670,7 +625,6 @@ impl Core {
         })
     }
 
-    /// `blob::Cache::trim` to `budget`, called under `hold`.
     fn take_blobs_under(
         &self,
         cache: &blob::Cache,
@@ -687,8 +641,6 @@ impl Core {
         cache.trim(&kept, &attachments, budget)
     }
 
-    /// The bytes the queue keeps and the bytes attachments keep, by the hex
-    /// of their hash, both read on `conn`.
     fn keep_sets(&self, conn: &Connection) -> Result<(HashSet<String>, HashSet<String>)> {
         let kept = self.queue_keeps(conn)?;
         #[cfg(debug_assertions)]
@@ -723,8 +675,6 @@ impl Core {
         self.queue_keeps(&*self.conn().ok()?).ok()
     }
 
-    /// The bytes the queue keeps, and those a set-aside keeps for writes it
-    /// could not read, by the hex of their hash.
     fn queue_keeps(&self, conn: &Connection) -> Result<HashSet<String>> {
         let mut kept: HashSet<String> = store::kept_uploads(conn)?
             .iter()
@@ -737,24 +687,14 @@ impl Core {
         Ok(kept)
     }
 
-    /// The bytes attachments keep, by the hex of their hash, with the
-    /// connection that read them, which no attachment is made or ended
-    /// through while it is held. `None` where the copy cannot be read.
+    /// Returns the connection that read them: no attachment is made or ended while it is held.
     fn attachments_held(&self) -> Option<(MutexGuard<'_, Connection>, HashSet<String>)> {
         let conn = self.conn().ok()?;
         let kept = store::kept_attachments(&conn).ok()?;
         Some((conn, kept))
     }
 
-    /// Fetches the bytes of every file attached to an item the copy holds
-    /// that the cache does not hold whole, smallest first, resuming any a
-    /// fetch left part way. Stops at the first the volume has no room for,
-    /// once the server cannot be reached, and once it asks for a wait longer
-    /// than `RATE_LIMIT_WAITED`; a shorter one is waited out. A file that
-    /// fails otherwise is passed over. Writes down why each not fetched is
-    /// not held, which the state report gives. Ended with `Canceled` soon
-    /// after `stop` is raised, between two files or during a wait. Refused
-    /// to a reading handle and with no server.
+    /// Fetches the bytes of every attached file the cache does not hold whole, smallest first, resuming any left part way. Stops at the first the volume has no room for, once the server cannot be reached, and at a wait longer than `RATE_LIMIT_WAITED`. Ends `Canceled` after `stop`. Refused to a reading handle and with no server.
     pub fn fetch_kept_until(&self, stop: &AtomicBool) -> Result<KeptFetch> {
         use file_cache::NotHeldReason as Why;
         self.lock.refuse_unless_writer()?;
@@ -804,8 +744,6 @@ impl Core {
         Ok(report)
     }
 
-    /// The loop of `fetch_kept_until`, which adds to `notes` the files a
-    /// stop leaves unfetched.
     fn fetch_wanted(
         &self,
         cache: &blob::Cache,
@@ -864,15 +802,13 @@ impl Core {
         Ok(self.cache()?.held(&blob::named(hash)?)?.is_some())
     }
 
-    /// How the file cache's budget is chosen. A reading handle sees the
-    /// writer's choice, since it lives in the store.
+    /// A reading handle sees the writer's choice, since it lives in the store.
     pub fn file_budget(&self) -> Result<FileBudget> {
         Ok(FileBudget::stored(
             store::meta_get(&*self.conn()?, file_cache::META_BUDGET)?.as_deref(),
         ))
     }
 
-    /// The cache's budget in force and the bytes it holds.
     pub fn file_cache(&self) -> Result<FileCache> {
         self.file_cache_with(&*self.conn()?)
     }
@@ -931,9 +867,7 @@ impl Core {
         })
     }
 
-    /// Chooses how the cache's budget is set, and trims to it at once, so a
-    /// lowered budget gives the space back without waiting for a fetch.
-    /// Answers how many bytes the trim took. Refused to a reading handle.
+    /// Trims to the setting at once, so a lowered budget gives the space back without waiting for a fetch. Refused to a reading handle.
     pub fn set_file_budget(&self, setting: FileBudget) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         // The setting and the trim to it are one step: under the cache's
@@ -951,21 +885,12 @@ impl Core {
         Ok(self.trim_blobs_to(setting))
     }
 
-    /// Trims the cache to its budget now, and answers how many bytes it
-    /// took. Refused to a reading handle.
     pub fn trim_files(&self) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         Ok(self.trim_blobs())
     }
 
-    /// Takes every file the cache holds that a device can fetch again, and
-    /// answers how many bytes it took. Keeps the bytes of attachments, of
-    /// queued uploads, of a set-aside's unread writes and of reads in
-    /// progress, and the partial files a fetch holds, and leaves the file
-    /// budget as it was. Where the store or
-    /// the cache cannot be read, takes nothing and answers the error. An
-    /// attachment made while the files go can lose its bytes, which the next
-    /// fetch of kept files brings back. Refused to a reading handle.
+    /// Takes every cached file a device can fetch again, keeping attachments, queued uploads, a set-aside's unread writes, reads in progress and partial files. An attachment made meanwhile can lose its bytes, which the next fetch of kept files brings back.
     pub fn remove_fetched_files(&self) -> Result<u64> {
         self.lock.refuse_unless_writer()?;
         let Some(cache) = &self.cache else {

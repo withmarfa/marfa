@@ -81,7 +81,6 @@ mod tests {
                 assert!(!request.contains("authorization:"), "{request}");
             }
         }
-        // The same transport carries its key when the call asks for it.
         let (url, serving) = answer(200, "{}");
         Http::new(&url, "marfa_k1_test")
             .unwrap()
@@ -145,7 +144,6 @@ mod tests {
     fn reports_connection_failure() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        // Keep the port reserved, but close each connection before it answers.
         let serving = thread::spawn(move || {
             drop(listener.accept().unwrap());
         });

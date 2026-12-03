@@ -57,7 +57,6 @@ pub(crate) fn search(
     search_where(conn, query, &clauses, values, limit, unreadable)
 }
 
-/// Ranked as `search` ranks, narrowed by `clauses` on `items`.
 pub(crate) fn search_where(
     conn: &Connection,
     query: &str,
@@ -180,8 +179,6 @@ mod tests {
         )
         .unwrap();
         let ids: Vec<&str> = hits.iter().map(|hit| hit.item.id.as_str()).collect();
-        // The title and the tag hold one match in three words each, but a word
-        // in the title counts for more; the body's is one in four.
         assert_eq!(ids, vec!["title", "tag", "body"]);
         assert_eq!(
             search(
@@ -317,7 +314,6 @@ mod tests {
         };
         assert_eq!(found(at(None, None, None)), ["one", "three", "two"]);
         assert_eq!(found(at(Some(Tier::Feed), None, None)), ["three"]);
-        // Both ends are left out of the range, and one end works alone.
         assert_eq!(
             found(at(None, Some("2026-01-01T00:00:00Z"), None)),
             ["three", "two"]

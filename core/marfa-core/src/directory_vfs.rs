@@ -44,8 +44,6 @@ impl DirectoryVfs {
         admitted(unsafe { marfa_directory_vfs_supported(directory.as_raw_fd()) })
     }
 
-    /// The admission of a store reached by a plain path, which refuses only
-    /// the file systems known not to lock.
     pub(crate) fn plain_path_supported(directory: &File) -> Result<()> {
         // SAFETY: the descriptor belongs to `directory`, which is open for the call.
         admitted(unsafe { marfa_plain_path_supported(directory.as_raw_fd()) })
@@ -73,17 +71,14 @@ impl DirectoryVfs {
         &self.directory
     }
 
-    /// Looks `name` up in the folder without opening it, so no lock of this
-    /// process on the file is dropped.
+    /// So no lock of this process on the file is dropped.
     pub(crate) fn stat(&self, name: &str) -> std::io::Result<()> {
         rustix::fs::statat(&self.directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
             .map(drop)
             .map_err(std::io::Error::from)
     }
 
-    /// An open that cannot make the file is a full volume only where it was
-    /// to make one: a read-only open of a name that is not there fails in
-    /// ordinary use and is no sign of the volume.
+    /// An open that cannot make the file is a full volume only where it was to make one: a read-only open of a name that is not there fails in ordinary use.
     pub(crate) fn open(&self, name: &str, flags: OpenFlags) -> Result<Connection> {
         let conn = Connection::open_with_flags_and_vfs(name, flags, self.name.to_str().unwrap())
             .map_err(|error| {
@@ -151,7 +146,6 @@ mod tests {
         for name in ["apfs", "hfs", "macfuse", "osxfuse", "fuse-t", "exfat"] {
             assert!(admitted(name), "{name} was refused");
         }
-        // The witness: the same check refuses what does not lock.
         for name in ["nfs", "smbfs", "afpfs", "webdav"] {
             assert!(!admitted(name), "{name} was admitted");
         }

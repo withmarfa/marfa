@@ -1,5 +1,3 @@
-//! Previewing and trashing several items at once.
-
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +9,6 @@ use crate::{Core, CoreError, NEVER_STOPPED, Result, catch_up, store};
 /// The most items one preview or trash names.
 pub const TRASH_MOST: usize = 20;
 
-/// The code a trash is refused with while a write waits for one of its items.
 pub(crate) const WRITES_WAITING: &str = "writes_waiting";
 
 /// A server preview whose digest binds the trash to the previewed state.
@@ -27,9 +24,7 @@ pub struct TrashPreview {
 /// A trash the server accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrashReport {
-    /// The copy has taken the server's events through the trash, so every
-    /// item it holds that the trash took, listed or not, is in the bin, or
-    /// as a later event left it.
+    /// The copy has taken the server events through the trash, so every held item it took is in the bin, or as a later event left it.
     pub settled: bool,
     /// Why the copy has not taken them yet, where `settled` is false.
     pub behind: Option<String>,
@@ -76,11 +71,7 @@ impl Core {
         catch_up::write_naming_instance(self, http, |http| http.preview_item_trash(&ids))
     }
 
-    /// Never queued: the digest binds the request to the previewed state.
-    /// The items it names and lists, or every item where a `takes` was cut,
-    /// refuse new writes until it returns. Once the server accepts, the copy
-    /// takes the server's events through the trash; where it cannot yet, the
-    /// report says why, and the follow or the next catch-up takes them.
+    /// Never queued: the digest binds the request to the previewed state. The items it names and lists, or every item where a `takes` was cut, refuse new writes until it returns. Where the copy cannot yet take the events through the trash, the report says why.
     pub fn trash_items(&self, preview: &TrashPreview) -> Result<TrashReport> {
         self.lock.refuse_unless_writer()?;
         let named: Vec<String> = preview.items.iter().map(|item| item.id.clone()).collect();

@@ -1,5 +1,3 @@
-//! Evaluates saved views in the same snapshot that proves their query complete.
-
 use std::collections::HashMap;
 
 use rusqlite::Connection;
@@ -323,7 +321,6 @@ fn not_held_whole(field: &str, edge_type: &str) -> CoreError {
     ))
 }
 
-/// `true` where `<field> exists` selects the item, compiled by the filter's own rules.
 fn presence_sql(
     conn: &Connection,
     field: &str,
@@ -658,7 +655,6 @@ mod tests {
             &core,
             json!({"sort":[{"by":"created_at","direction":"asc"}]}),
         );
-        // The witness: the same view with another timestamp answers.
         assert_eq!(ids(&core), ["a"]);
         view(
             &core,
@@ -1097,8 +1093,6 @@ mod tests {
         }
     }
 
-    /// As on the server: a hidden item is never listed, and the walk beneath an item still passes
-    /// through one to a visible item below it.
     #[test]
     fn a_view_lists_a_visible_item_beneath_a_hidden_one_and_never_the_hidden_one() {
         const ROOT: &str = "01a00000-0000-7000-8000-0000000000a1";
@@ -1224,8 +1218,6 @@ mod tests {
             crate::Completeness::Partial
         );
 
-        // A copy whose cursor aged out answers its rows as stale, and a view
-        // over them is refused all the same.
         {
             let conn = core.conn().unwrap();
             conn.execute(

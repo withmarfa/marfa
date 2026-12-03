@@ -216,9 +216,7 @@ pub(crate) use write::{Based, Body, check_create, queue_create, queue_update};
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// Made readable by its owner alone where it is absent: a store holds what a
-/// key reads, and the process umask would let every account on the machine
-/// read it. SQLite gives its journal files the store's own mode.
+/// Created mode 0600 where absent: the process umask would let other accounts read the key.
 pub(crate) fn owner_only(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -239,8 +237,6 @@ pub(crate) fn owner_only(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A file that cannot be made is a full volume where the volume has no room
-/// for it, and a store failure otherwise.
 #[cfg(unix)]
 fn not_made(path: &Path, error: &std::io::Error) -> CoreError {
     let message = format!("{} cannot be made: {error}", path.display());
@@ -254,8 +250,6 @@ fn not_made(path: &Path, error: &std::io::Error) -> CoreError {
     }
 }
 
-/// Removes the file, folder or symbolic link at `name`, following no link,
-/// so nothing outside `name` goes. A name already absent is removed.
 pub(crate) fn remove_name(name: &Path) -> Result<()> {
     let removed = match name.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -275,11 +269,9 @@ pub(crate) fn remove_name(name: &Path) -> Result<()> {
     }
 }
 
-/// For the calls that cannot be stopped.
 pub(crate) static NEVER_STOPPED: AtomicBool = AtomicBool::new(false);
 
-/// Where a blob's bytes are held. No trim in this process, through any
-/// handle on the store or on any thread, takes them while this is held.
+/// Where a blob's bytes are held; no trim takes them while this is held.
 #[derive(Debug)]
 pub struct BlobPath {
     path: PathBuf,
@@ -313,34 +305,17 @@ pub struct Core {
     http: Option<Arc<http::Http>>,
     cache: Option<blob::Cache>,
     catch_up_idle: Duration,
-    /// A relocation callback holds the claim while it commits, so it cannot
-    /// record an origin after another process becomes the writer. A transport
-    /// made to be let go does not keep it, so dropping the core frees it.
+    /// Held by a relocation callback while it commits; a transport let go must not keep it.
     lock: Arc<lock::WriterLock>,
-    /// Hydration, catch-up and follow each move the one cursor, so two at
-    /// once could move it backwards, apply an event twice, or apply one to a
-    /// copy a hydration has replaced. A table fill holds it so that no event
-    /// lands between a page's read and its write, and they wait for it.
+    /// The one cursor: hydration, catch-up, follow and table fills take it in turn.
     streaming: Stream,
-    /// Two drains at once would each send every unanswered write, so a
-    /// second waits for the one under way.
+    /// Two drains at once would each send every unanswered write.
     draining: Mutex<()>,
-    /// What each trash or purge out at the server holds, read by the
-    /// connection's writes to the queue.
     removing: Arc<store::Removals>,
-    /// The one source this store's listeners share (`watch`).
     watch: Arc<watch::Watch>,
-    /// Each renewal not yet written down, as the digests of the header it
-    /// replaced and of the one that replaced it.
     renewals: Arc<Mutex<Vec<(String, String)>>>,
-    /// Before when a `VACUUM` that was refused or failed is not tried again.
     reclaim_held_until: Mutex<Option<std::time::Instant>>,
-    /// Raised by a hold or a fill that left its tables owed, as another call
-    /// held the stream or the copy was not hydrated; a follow looks at it
-    /// each time it waits for a frame.
     tables_owed: AtomicBool,
-    /// `damage::seen` as the core opened, so its close keeps the
-    /// write-ahead log of a store found damaged since.
     damage_seen: u64,
 }
 
@@ -354,13 +329,9 @@ impl Drop for Core {
 
 const DEFAULT_CATCH_UP_IDLE: Duration = Duration::from_secs(3);
 
-/// Well past any fetch or copy of a blob's bytes still running.
 const INCOMING_GRACE: Duration = Duration::from_secs(3600);
 
-/// The deepest a queued write's body may nest, counting each array or object
-/// inside another and no bracket inside a string: the server refuses a request
-/// body nested deeper (`items/json-depth`), so the core refuses it first. A
-/// row whose stored properties nest deeper reads as unreadable.
+/// The deepest a queued write's body may nest (`items/json-depth`); the server refuses deeper.
 pub const MAX_JSON_DEPTH: usize = 64;
 
 /// The tag the server gives a conflicted copy (`versions/copy-written`).
@@ -370,10 +341,7 @@ pub const CONFLICTED_COPY_TAG: &str = "conflicted-copy";
 /// (`versions/copy-link`).
 pub const CONFLICTED_COPY_EDGE: &str = "derived-from";
 
-/// An item and the edges at it as the copy held them when a decision about
-/// the item was made. Two reads are the same where neither the item's
-/// content, state, tags nor edges differ; the times the copy stamps on its
-/// rows say nothing about what a file shows.
+/// Compared without the timestamps the copy stamps on its rows.
 #[derive(Debug, Clone)]
 pub(crate) struct Seen {
     item: Item,
@@ -422,7 +390,6 @@ impl PartialEq for Seen {
 }
 
 impl Core {
-    /// A digest of the credential this copy sends with, where it has one.
     fn credential(&self) -> Option<String> {
         self.http()
             .ok()
@@ -439,7 +406,6 @@ impl Core {
         })
     }
 
-    /// Frees the connection's page cache, which a pass over a large folder fills.
     pub(crate) fn release_cache(&self) {
         if let Ok(conn) = self.conn.lock() {
             let _ = conn.release_memory();

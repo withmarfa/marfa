@@ -1,8 +1,5 @@
-//! The scheduling class of the threads a folder watch runs on.
-
 use std::marker::PhantomData;
 
-/// The quality of service class of one thread and its relative priority.
 #[cfg(target_vendor = "apple")]
 #[derive(Clone, Copy)]
 struct Class {
@@ -12,7 +9,6 @@ struct Class {
 
 #[cfg(target_vendor = "apple")]
 impl Class {
-    /// The calling thread's, or `None` where the system will not say.
     fn of_caller() -> Option<Class> {
         let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
         let mut relative = 0;
@@ -32,13 +28,7 @@ impl Class {
     }
 }
 
-/// Runs `work` at the quality of service class of the thread that calls
-/// `inheriting`, which a new thread does not take from its creator.
-///
-/// Every thread the core starts for work a watch may do goes through this, so
-/// a watch's helpers run at its class and an operation in the foreground keeps
-/// its helpers in the foreground, with no operation lowered by another. Off
-/// Apple platforms it changes nothing.
+/// Every thread the core starts for work a watch may do goes through this, so a watch's helpers run at its class and an operation in the foreground keeps its helpers in the foreground.
 pub(crate) fn inheriting<T, F: FnOnce() -> T>(work: F) -> impl FnOnce() -> T {
     #[cfg(target_vendor = "apple")]
     let class = Class::of_caller();
@@ -51,14 +41,7 @@ pub(crate) fn inheriting<T, F: FnOnce() -> T>(work: F) -> impl FnOnce() -> T {
     }
 }
 
-/// Puts the calling thread at utility quality of service until the guard is
-/// dropped, on Apple platforms, where the scheduler gives such a thread
-/// efficiency cores and defers it under load. A watch is work the person did
-/// not ask for at that moment. Utility, not background: inside an app the
-/// person has open, a background thread can be deferred for far longer than
-/// the few seconds an edit may wait, as in Low Power Mode. A thread already at
-/// utility or lower is left as it is. Off Apple platforms it changes nothing;
-/// the service manager's own settings cover the agent.
+/// Utility, not background: inside an app the person has open, a background thread can be deferred for far longer than the few seconds an edit may wait, as in Low Power Mode. A thread already at utility or lower is left as it is.
 pub fn lowered() -> Lowered {
     #[cfg(target_vendor = "apple")]
     let before = Class::of_caller()
@@ -78,8 +61,6 @@ pub fn lowered() -> Lowered {
     }
 }
 
-/// Puts the class the thread had when [`lowered`] was called back, where it
-/// ends or unwinds. It belongs to the thread that made it.
 pub struct Lowered {
     #[cfg(target_vendor = "apple")]
     before: Option<Class>,
@@ -95,7 +76,6 @@ impl Drop for Lowered {
     }
 }
 
-/// The quality of service class of the calling thread, as the system numbers it.
 #[cfg(all(test, target_vendor = "apple"))]
 pub(crate) fn current_class() -> u32 {
     let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
@@ -121,8 +101,6 @@ mod tests {
         assert_eq!(unsafe { libc::pthread_set_qos_class_self_np(class, 0) }, 0);
     }
 
-    /// The class a thread started from a thread at `parent` reads, by a plain
-    /// spawn and by `inheriting`.
     fn children_of(parent: libc::qos_class_t) -> (u32, u32) {
         std::thread::spawn(move || {
             set(parent);
@@ -139,7 +117,6 @@ mod tests {
     #[test]
     fn a_thread_started_under_utility_work_runs_at_utility_and_under_default_work_at_default() {
         let (plain, inherited) = children_of(QOS_CLASS_UTILITY);
-        // The witness: a plain spawn does not take its creator's class.
         assert_eq!(plain, DEFAULT);
         assert_eq!(inherited, UTILITY);
         let (_, inherited) = children_of(QOS_CLASS_DEFAULT);

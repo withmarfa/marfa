@@ -48,7 +48,10 @@ impl Mode {
 }
 
 #[derive(PartialEq)]
-#[allow(dead_code)] // No entry can be opened on an unsupported platform.
+#[allow(
+    dead_code,
+    reason = "no entry can be opened on an unsupported platform"
+)]
 pub(crate) enum FileType {
     Directory,
     RegularFile,

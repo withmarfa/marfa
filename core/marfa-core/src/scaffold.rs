@@ -1,12 +1,7 @@
-//! The starting definition `marfa types scaffold` prints: a type's
-//! identifier and fields, held to what a registration and a declaration take,
-//! with no copy, server or key.
-
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
 
-/// One field of the type to scaffold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScaffoldField {
     pub name: String,
@@ -155,10 +150,7 @@ pub fn scaffold_type(
     Ok(Value::Object(row))
 }
 
-/// What a subtype may not change of a field it inherits
-/// (`types/child-shape`), for a parent Marfa ships, whose fields are known
-/// here. A parent the instance or the declaration holds is judged by the
-/// server.
+/// What a subtype may not change of a field it inherits (`types/child-shape`), for a parent Marfa ships.
 const SHAPE: [&str; 7] = [
     "type",
     "format",
@@ -320,7 +312,6 @@ mod tests {
                 { "value": "closed", "group": "completed" }
             ] })
         );
-        // A subtype of a type Marfa ships adds words to the field it inherits.
         let chore = scaffold_type(
             "app.acme.chore",
             Some("core.task"),
@@ -469,7 +460,6 @@ mod tests {
         }
         let too_long = format!("user.{}", "a".repeat(124));
         assert!(refusal(&too_long, None, &[]).contains("128"));
-        // Witness: ids at the edges of those rules are taken.
         for id in [
             "user.recipe",
             "app.notes.entry",
@@ -507,8 +497,6 @@ mod tests {
             let message = refusal("user.recipe", None, &fields);
             assert!(message.contains(reason), "{fields:?}: {message}");
         }
-        // Witness: the same names and kinds, written so the rule is met, are taken,
-        // and so is any name the registry takes, however it is spelled.
         scaffold_type(
             "user.recipe",
             None,
@@ -542,7 +530,6 @@ mod tests {
                 "{parent}"
             );
         }
-        // Witness: a parent the grammar takes, shipped or not, is.
         for parent in ["core.note", "user.base", "acme.base.thing"] {
             scaffold_type("user.child", Some(parent), None, &[]).unwrap();
         }
@@ -588,7 +575,6 @@ mod tests {
             retyped_items.contains("different items_type"),
             "{retyped_items}"
         );
-        // Witness: the same fields, restated as the parent has them or left out, are taken.
         scaffold_type(
             "user.child",
             Some("core.task"),
@@ -632,7 +618,6 @@ mod tests {
             &[field("title", "string")],
         )
         .unwrap();
-        // A parent that is not shipped is not judged here.
         scaffold_type(
             "user.child",
             Some("user.base"),

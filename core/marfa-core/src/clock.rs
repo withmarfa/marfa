@@ -1,15 +1,8 @@
-//! The clock the engine waits by.
-//!
-//! A release build reads the system clock and sleeps. A debug build can be
-//! given a manual clock, which moves only where `advance` moves it and
-//! reports the waits that are pending, so the device suite can read a retry
-//! wait without spending it. Where no manual clock is set, a debug build
-//! behaves as a release build does.
+//! A release build reads the system clock and sleeps; a debug build can be given a manual clock that moves only where `advance` moves it, so the device suite can read a retry wait without spending it.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// The time on the clock the engine waits by.
 pub(crate) fn now() -> Instant {
     #[cfg(debug_assertions)]
     if let Some(manual) = manual::set() {
@@ -18,7 +11,6 @@ pub(crate) fn now() -> Instant {
     Instant::now()
 }
 
-/// The wall timestamp on the same clock, for persistent folder deadlines.
 pub(crate) fn system_time() -> std::time::SystemTime {
     #[cfg(debug_assertions)]
     if let Some(manual) = manual::set() {
@@ -27,9 +19,7 @@ pub(crate) fn system_time() -> std::time::SystemTime {
     std::time::SystemTime::now()
 }
 
-/// Waits for a channel event or a deadline on the engine clock. The manual
-/// clock polls only for external I/O and stop signals; elapsed wall time
-/// never reaches its deadline.
+/// The manual clock polls only for external I/O and stop signals; elapsed wall time never reaches its deadline.
 pub(crate) fn recv_timeout<T>(
     receiver: &std::sync::mpsc::Receiver<T>,
     stop: &AtomicBool,
@@ -43,8 +33,7 @@ pub(crate) fn recv_timeout<T>(
     receiver.recv_timeout(timeout)
 }
 
-/// Waits for `wait`, looking at `stop` every `poll`, and returns once `stop`
-/// is set. A wait too long to add to the clock lasts until `stop` is set.
+/// A wait too long to add to the clock lasts until `stop` is set.
 pub(crate) fn wait(stop: &AtomicBool, wait: Duration, poll: Duration) {
     #[cfg(debug_assertions)]
     if let Some(manual) = manual::set() {
@@ -69,8 +58,7 @@ pub use manual::{Waiting, advance, set_manual, waits};
 #[cfg(test)]
 static GLOBAL_CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Held by a test that sets the process-wide manual clock, or that needs the
-/// system clock left as it is.
+/// Held by a test that sets the process-wide manual clock, or needs the system clock left as it is.
 #[cfg(test)]
 pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
     GLOBAL_CLOCK
@@ -78,8 +66,6 @@ pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The manual clock, set while [`alone`]'s guard is held. Dropped, it restores
-/// the system clock and then lets the next test in.
 #[cfg(all(test, debug_assertions))]
 pub(crate) struct ManualClock {
     _alone: std::sync::MutexGuard<'static, ()>,
@@ -100,7 +86,6 @@ impl Drop for ManualClock {
     }
 }
 
-/// Whether `thread` has a wait on the manual clock that it has not reached.
 #[cfg(all(test, debug_assertions))]
 pub(crate) fn waiting_on(thread: std::thread::ThreadId) -> bool {
     manual::set().is_some_and(|manual| manual.waiting_on(thread))
@@ -132,7 +117,6 @@ mod tests {
         done.recv_timeout(Duration::from_secs(2))
             .expect("the wait outlasted its stop, or panicked");
         assert!(started.elapsed() < Duration::from_secs(1));
-        // Witness: unstopped, a wait lasts as long as it was asked to.
         let started = Instant::now();
         wait(&AtomicBool::new(false), MS(60), MS(10));
         assert!(started.elapsed() >= MS(60));
@@ -178,7 +162,6 @@ mod manual {
         moved: Condvar,
     }
 
-    /// The manual clock, while one is set.
     static SET: RwLock<Option<Arc<Manual>>> = RwLock::new(None);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -192,10 +175,7 @@ mod manual {
             .clone()
     }
 
-    /// Sets the manual clock, at no time elapsed, or goes back to the system
-    /// clock and ends every wait the manual clock held. Set it before the
-    /// calls whose waits it is to read: a wait asked of one clock is not
-    /// moved to the other.
+    /// Set it before the calls whose waits it is to read: a wait asked of one clock is not moved to the other.
     pub fn set_manual(on: bool) {
         let next = on.then(|| Arc::new(Manual::new()));
         let before = {
@@ -276,8 +256,6 @@ mod manual {
                 .collect()
         }
 
-        /// A wait the last `advance` reached is no longer pending, though its
-        /// thread has yet to notice.
         #[cfg(test)]
         pub(super) fn waiting_on(&self, thread: std::thread::ThreadId) -> bool {
             let state = held(&self.state);
@@ -334,8 +312,6 @@ mod manual {
             result
         }
 
-        /// Returns once the clock has been advanced by `wait`, `stop` is set
-        /// (looked at every `poll`), or the clock is unset.
         pub(super) fn wait(&self, stop: &AtomicBool, wait: Duration, poll: Duration) {
             if wait.is_zero() {
                 return;
@@ -438,7 +414,6 @@ mod manual {
                     left: Some(MS(1_000))
                 }]
             );
-            // Real time passing does not end it.
             thread::sleep(MS(60));
             assert!(!waiting.is_finished(), "the wait ended with no advance");
             clock.advance(MS(400));
@@ -537,9 +512,7 @@ mod manual {
             waiting.join().unwrap();
         }
 
-        /// The free functions, which every wait of the engine goes through.
-        /// It sets the clock for the whole process, as the folder watch's
-        /// backoff tests do; the others here hold a clock of their own.
+        /// Sets the clock for the whole process, as the folder watch's backoff tests do; the others here hold a clock of their own.
         #[test]
         fn the_engine_waits_by_the_manual_clock_while_one_is_set_and_by_the_system_clock_after() {
             let _clock = crate::clock::ManualClock::set(crate::clock::alone());

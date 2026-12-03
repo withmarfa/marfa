@@ -40,14 +40,12 @@ pub enum CoreError {
     Unauthorized {
         code: String,
         message: String,
-        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("forbidden", Some(code), message))]
     Forbidden {
         code: String,
         message: String,
-        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("validation", Some(code), message))]
@@ -56,13 +54,11 @@ pub enum CoreError {
         message: String,
         /// The copy's own details; a server's details belong in `server`.
         details: Option<Box<serde_json::Value>>,
-        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("unknown type", None, message))]
     UnknownType {
         message: String,
-        /// `None` means no server answered: the device refused on its own.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("{}", classified("rate limited", Some(code), message))]
@@ -83,17 +79,13 @@ pub enum CoreError {
     },
     #[error("{0}")]
     Io(String),
-    /// The words are the whole message and do not repeat the code `network`,
-    /// which a surface that prints a code beside a message would show twice.
+    /// The words are the whole message: a surface that prints the code `network` beside it would show it twice.
     #[error("{0}")]
     Network(String),
     /// Nothing was listening at the origin.
     #[error("request to {origin} failed: the connection was refused")]
     ConnectionRefused { origin: String },
-    /// The server names its contract on every answer, so one naming none is
-    /// taken as from something in front of it. Environmental, whatever its
-    /// status: a gateway's `401` is not the server's word on the key, nor a
-    /// proxy's `404` on a row.
+    /// The server names its contract on every answer, so one naming none is from something in front of it; environmental whatever its status.
     #[error(
         "{origin} answered {status} naming no contract, taken as from something in front of the server; if it repeats while the server otherwise answers, its refusals are losing the contract header on the way"
     )]
@@ -105,12 +97,9 @@ pub enum CoreError {
     #[error("decoding: {0}")]
     Decoding(String),
     /// A failed credential callback says nothing about the queued request.
-    /// Client boundaries expose the cause; drain preserves this provenance.
     #[error("{0}")]
     RenewalFailed(Box<CoreError>),
-    /// The app's renewer could not renew and said why, which is neither the
-    /// sign-in ending nor the network failing. Not environmental, not signed
-    /// out, and the queued writes stay queued.
+    /// The renewer could not renew and said why; not environmental, not signed out, and the queued writes stay queued.
     #[error("{message}")]
     RenewalRefused {
         reason: RenewalFailure,
@@ -154,51 +143,30 @@ pub enum CoreError {
     WrongSchema {
         path: String,
         reason: String,
-        /// Writes in the store the server has not taken, waiting, blocked,
-        /// refused or dead. In a folder's store, the writes still to be sent,
-        /// each dead write, each refused write but one of a change the folder
-        /// records against a file to an item a file is bound to, and each
-        /// answered write a file's state still waits on. `None` where they
-        /// cannot be read.
+        /// Writes the server has not taken; in a folder's store, including the changes a file's state still waits on. `None` where they cannot be read.
         unsent: Option<u64>,
-        /// Where the store is a folder's, what this build's folder commands
-        /// can do with it.
+        /// For a folder's store, what this build's folder commands can do with it.
         folder: Option<FolderStore>,
-        /// The release that last opened the store as its writer; `None` where
-        /// the store records none.
+        /// The release that last opened the store as its writer; `None` where the store records none.
         release: Option<String>,
     },
-    /// A store SQLite cannot read, whole or in part, or one whose set-aside
-    /// stopped part way.
     #[error("{}", store_damaged(path, reason, *unsent))]
     StoreDamaged {
-        /// Empty where the damage was met part way through a read, which
-        /// does not know the store's path: `Core::check_store` names it.
+        /// Empty where the damage was met part way through a read: `Core::check_store` names it.
         path: String,
         reason: String,
-        /// Writes in its queue the server has not taken, as `WrongSchema`
-        /// counts them; `None` where the queue cannot be read whole.
+        /// Writes the server has not taken; `None` where the queue cannot be read whole.
         unsent: Option<u64>,
-        /// True while a file stands at the set-aside's name, which blocks
-        /// removal and replacement whether a set-aside left it or not.
+        /// True while a file stands at the set-aside's name, which blocks removal and replacement.
         set_aside_stopped: bool,
     },
-    /// A removal of a store was refused, leaving it as it was, because the
-    /// writes it holds that the server has not taken are not those the
-    /// confirmation was given with.
+    /// A store removal was refused because its unsent writes are not those the confirmation was given with.
     #[error("{}", unsent_differs(path, *unsent))]
-    UnsentDiffers {
-        path: String,
-        /// How many writes the store holds that the server has not taken;
-        /// `None` where they cannot be read.
-        unsent: Option<u64>,
-    },
-    /// The cursor is dropped, so the copy reports itself expired until a
-    /// hydration, which keeps the queue.
+    UnsentDiffers { path: String, unsent: Option<u64> },
+    /// The cursor is dropped, so the copy reports itself expired until a hydration, which keeps the queue.
     #[error("{}", copy_expired(reason))]
     CopyExpired {
         reason: String,
-        /// The server's answer, where one ended the copy.
         server: Option<Box<ServerAnswer>>,
     },
     #[error("the event stream ended early: {reason}")]
@@ -221,8 +189,7 @@ pub enum CoreError {
         served: Option<String>,
         expected: u64,
         status: Option<u16>,
-        /// The server acted on a write before its answer could say it speaks
-        /// another contract.
+        /// The server acted on a write before its answer could say it speaks another contract.
         write_sent: bool,
         /// Whether the server itself refused the request for its contract.
         refusal: ContractRefusal,
@@ -232,11 +199,7 @@ pub enum CoreError {
         "This server runs Marfa {served}. Update the server to Marfa {oldest} or later to use this app."
     )]
     ServerTooOld { served: String, oldest: String },
-    /// The caller's stop was raised. What had been taken is consistent: a
-    /// hydration left unfinished answers lists and searches marked partial,
-    /// and takes writes only to the rows it holds and new ones, and no edge writes, until a hydration completes (the next one of the same slice carries on from the page it reached where it can), a catch-up keeps the cursor it reached, and a drain leaves what it had not sent queued, and an
-    /// upload or keyed write it had in flight queued as sent, under its key,
-    /// for the next drain to send again.
+    /// The caller's stop was raised. A hydration left unfinished answers marked partial; an upload or keyed write in flight is queued as sent, under its key, for the next drain.
     #[error("the operation was stopped before it finished")]
     Canceled,
     #[error(
@@ -252,9 +215,7 @@ pub enum CoreError {
     /// The working copy lacks the edges or items needed for a link count.
     #[error("{0}")]
     NotAnswerable(String),
-    /// The core, or a caller's code it ran, panicked, and the core caught it
-    /// so that its caller is told the work ended. Never the caller's input
-    /// or the server's answer: the core itself went wrong.
+    /// The core, or a caller's code it ran, panicked and the core caught it; never the caller's input or the server's answer.
     #[error("{0}")]
     Fault(String),
 }
@@ -272,16 +233,13 @@ pub enum RenewalFailure {
     Unreadable,
 }
 
-/// One list drives the match and the set of codes, so a variant added to
-/// `CoreError` fails to compile until it has a code, and the code then joins
-/// `CODES`, which the command line's help is held to list.
+/// One list drives the match and the set of codes, so a new `CoreError` variant fails to compile until it has a code.
 macro_rules! codes {
     ($($kind:ident: $pattern:pat => $code:literal,)*) => {
         /// Every code `CoreError::code` answers, each once.
         pub const CODES: &[&str] = &[$($code),*];
 
-        /// The classification a binding retains when it carries different
-        /// fields from `CoreError`. Its code comes from the core's one list.
+        /// The classification a binding retains when it carries different fields from `CoreError`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum CoreErrorKind {
             $($kind,)*
@@ -303,10 +261,7 @@ macro_rules! codes {
                 }
             }
 
-            /// What a surface names the error by: the same word in the command
-            /// line's envelope, in a Node error and anywhere else one is named.
-            /// A failed renewal answers the code of its cause, as it carries
-            /// the cause's refusal.
+            /// What a surface names the error by; a failed renewal answers the code of its cause.
             pub fn code(&self) -> &'static str {
                 self.kind().code()
             }
@@ -375,8 +330,7 @@ fn classified(kind: &str, code: Option<&str>, message: &str) -> String {
 }
 
 impl CoreError {
-    /// A call that panicked held the connection's lock, so the core itself
-    /// went wrong and every later call on it is a fault.
+    /// A call that panicked held the connection's lock: every later call is a fault.
     pub(crate) fn poisoned() -> Self {
         CoreError::Fault("the connection was poisoned by an earlier panic".into())
     }
@@ -410,7 +364,6 @@ impl CoreError {
         }
     }
 
-    /// This error, naming the answer of the server that caused it.
     pub(crate) fn told_by(mut self, answer: Option<Box<ServerAnswer>>) -> Self {
         if let CoreError::CopyExpired { server, .. } | CoreError::StreamIncomplete { server, .. } =
             &mut self
@@ -506,8 +459,6 @@ impl CoreError {
         }
     }
 
-    /// Whether the sign-in this call used has ended, so only a new one lets it
-    /// through.
     pub fn is_signed_out(&self) -> bool {
         match self {
             CoreError::RenewalFailed(cause) => cause.is_signed_out(),
@@ -516,10 +467,7 @@ impl CoreError {
         }
     }
 
-    /// Whether the server could not be reached or answered with its own
-    /// trouble: the network, a timeout, a rate limit or a `5xx`. A full disk
-    /// or a local read or write that failed is environmental but is not the
-    /// server being unavailable.
+    /// Whether the server could not be reached or answered with its own trouble: network, timeout, rate limit or `5xx`.
     pub fn is_unreachable(&self) -> bool {
         match self {
             CoreError::RenewalFailed(cause) => cause.is_unreachable(),
@@ -572,15 +520,12 @@ impl CoreError {
     }
 }
 
-/// A status the same request may be answered past: `408` says a body did not
-/// arrive in time, which is about the network, `425` asks for the same request again, and a `5xx` is
-/// the server's own trouble, which the server reports itself.
+/// A status the same request may be answered past: `408` and `425` ask for the same request again, and a `5xx` is the server's own trouble.
 pub fn environmental_status(status: u16) -> bool {
     matches!(status, 408 | 425 | 500..=599)
 }
 
-/// Past this a server could park the client indefinitely. The server's webhook
-/// delivery honors the same bound.
+/// Past this a server could park the client indefinitely.
 pub(crate) const RETRY_AFTER_MOST: Duration = Duration::from_secs(300);
 
 /// What the server said of a request that named another contract than its own.
@@ -629,17 +574,12 @@ fn contract_mismatch(
     }
 }
 
-/// What this build's folder commands can do with a folder's store that
-/// another build of the core made, once it holds nothing unsent.
+/// What this build's folder commands can do with a folder's store another build made, once it holds nothing unsent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderStore {
-    /// It names the folder and is at a version this build's writer upgrades
-    /// in place, so the folder's next push, pull, scan or watch upgrades it,
-    /// keeping everything it holds.
+    /// It names the folder at a version this build's writer upgrades in place on the next push, pull, scan or watch.
     Upgradable,
-    /// It names the folder and every table of the folder's own is of this
-    /// build's shape, so the folder's next push, pull, scan or watch replaces
-    /// it, carrying them.
+    /// It names the folder and its own tables are of this build's shape, so the next push, pull, scan or watch replaces it, carrying them.
     Replaceable,
     /// It names no folder, so only `folders add` replaces it.
     Unnamed,
@@ -648,9 +588,7 @@ pub enum FolderStore {
     Uncarried(String),
 }
 
-/// How a refusal names the build that last saved a store, from the release
-/// the store records. A build no release stamped records `0.0.0`, which is
-/// nothing to install.
+/// A build no release stamped records `0.0.0`, which is nothing to install.
 enum SavedBy<'a> {
     Release(&'a str),
     Development,
@@ -658,8 +596,7 @@ enum SavedBy<'a> {
 }
 
 impl<'a> SavedBy<'a> {
-    /// A text that is not a release as the stamp writes one is not known: the
-    /// store holds any text, and a message puts it in a command to run.
+    /// A text that is not a release as the stamp writes one is not known: a message puts it in a command to run.
     fn of(release: Option<&'a str>) -> Self {
         match release.filter(|release| crate::store::is_release(release)) {
             Some(crate::store::DEVELOPMENT_RELEASE) => SavedBy::Development,
@@ -676,8 +613,6 @@ impl<'a> SavedBy<'a> {
         }
     }
 
-    /// The first mention of the build that made a folder's saved state, where
-    /// a person is sent to it.
     fn build(&self) -> String {
         match self {
             SavedBy::Release(release) => format!(
@@ -688,8 +623,6 @@ impl<'a> SavedBy<'a> {
     }
 }
 
-/// Whether release `recorded` is earlier than release `this`, both as the
-/// stamp writes them.
 fn is_earlier(recorded: &str, this: &str) -> bool {
     let numbers = |release: &str| -> Option<Vec<u64>> {
         release.split('.').map(|part| part.parse().ok()).collect()
@@ -709,7 +642,6 @@ fn wrong_schema(
     wrong_schema_from(crate::store::RELEASE, path, reason, unsent, folder, release)
 }
 
-/// `wrong_schema` for a build made as release `this`.
 fn wrong_schema_from(
     this: &str,
     path: &str,
@@ -835,10 +767,7 @@ fn unsent_differs(path: &str, unsent: Option<u64>) -> String {
     }
 }
 
-/// What an expired copy says, with the advice that fits why it expired. The
-/// reason is a code for the causes the core names and a sentence for the
-/// rest, so a person is never shown a bare code, nor the name of an internal
-/// step. A rebuild keeps the writes not yet sent.
+/// The reason is a code for causes the core names and a sentence for the rest, so a person is never shown a bare code.
 fn copy_expired(reason: &str) -> String {
     let cause_and_advice = match reason {
         "credential_ended" => {
@@ -891,10 +820,7 @@ impl From<serde_json::Error> for CoreError {
     }
 }
 
-/// An answer that does not read, named by where it came from. Serde's text
-/// for a value of the wrong type quotes the value, so only a syntax error or
-/// a missing field is repeated; another is named by what it fails to be. A
-/// position is given where serde knows one: a value already parsed has none.
+/// Serde's text for a value of the wrong type quotes the value, so only a syntax error or a missing field is repeated.
 pub(crate) fn unreadable(what: &str, error: &serde_json::Error) -> CoreError {
     use serde_json::error::Category;
     let why = match error.classify() {
@@ -1009,7 +935,6 @@ mod tests {
                 assert!(!said.contains(advice), "{advice}: {said}");
             }
         }
-        // The witness: a store that is no folder's keeps the device's words.
         let device = CoreError::WrongSchema {
             path: "/notes/.marfa/core.sqlite".into(),
             reason: "r".into(),
@@ -1037,7 +962,6 @@ mod tests {
         for unsent in [Some(2), None] {
             let said = refused_device(unsent, Some("0.0.80"));
             assert!(said.contains("last saved by release 0.0.80"), "{said}");
-            // The original clause stays, and the install text follows it.
             if unsent.is_some() {
                 assert!(
                     said.contains("list them (`marfa device unsent`, or `readUnsent` in a binding), and open it with that build to drain or discard them before hydrating a new store"),
@@ -1055,18 +979,15 @@ mod tests {
                 ),
                 "{said}"
             );
-            // A development build is older than no release, so 0.0.80 is later: a downgrade.
             assert!(
                 said.contains("use that release until it holds none"),
                 "{said}"
             );
             assert!(!said.contains("upgrade again"), "{said}");
         }
-        // Nothing waits, so there is nothing to send: the release is named, no install is asked.
         let none = refused_device(Some(0), Some("0.0.80"));
         assert!(none.contains("last saved by release 0.0.80"), "{none}");
         assert!(!none.contains("MARFA_VERSION"), "{none}");
-        // The witness: with no release, the writes it holds name none to install.
         let unknown = refused_device(Some(2), None);
         assert!(
             unknown.contains("the release that last saved it is not known"),
@@ -1075,7 +996,6 @@ mod tests {
         assert!(!unknown.contains("MARFA_VERSION"), "{unknown}");
         assert!(!unknown.contains("upgrade again"), "{unknown}");
         assert!(!unknown.contains("until it holds none"), "{unknown}");
-        // A build no release stamped is no release to install.
         let development = refused_device(Some(2), Some("0.0.0"));
         assert!(
             development.contains("last saved by a development build"),
@@ -1098,7 +1018,6 @@ mod tests {
                 "{older}"
             );
             assert!(!older.contains("use that release"), "{older}");
-            // The witness: a later release is a downgrade, and numbers compare as numbers.
             for newer in [
                 said("0.0.79", "0.0.80", unsent),
                 said("0.0.9", "0.0.10", unsent),
@@ -1213,7 +1132,6 @@ mod tests {
         );
         let aged = said("catchup_too_old");
         assert!(aged.contains("keeps what it holds"), "{aged}");
-        // The reason is named, so a caller can tell why the copy expired.
         for reason in [
             "credential_ended",
             "reach_changed",
@@ -1223,7 +1141,6 @@ mod tests {
         ] {
             assert!(said(reason).contains(&format!("({reason})")), "{reason}");
         }
-        // A reason that is a sentence is shown as it is.
         let sentence = said("the server's event log ends at 5");
         assert!(
             sentence
@@ -1269,7 +1186,6 @@ mod tests {
                 "{code} is not snake case"
             );
         }
-        // The witness: a code a variant answers is in the list.
         assert!(
             CODES.contains(
                 &CoreError::BytesAbsent {
@@ -1406,7 +1322,6 @@ mod tests {
         let quoted = message(r#"{"count":"private words"}"#);
         assert!(quoted.starts_with("/rows: "), "{quoted}");
         assert!(!quoted.contains("private words"), "{quoted}");
-        // The witness: serde's own text for this does quote the value.
         let own = serde_json::from_str::<Row>(r#"{"count":"private words"}"#)
             .unwrap_err()
             .to_string();
@@ -1415,7 +1330,6 @@ mod tests {
         assert!(message("{}").contains("missing field `count`"));
         assert!(message(r#"{"count":"#).contains("EOF"));
 
-        // A value parsed already has no position, and none is made up.
         let parsed = serde_json::from_value::<Row>(serde_json::json!({"count": "private words"}))
             .unwrap_err();
         let CoreError::Decoding(text) = unreadable("edge type 2", &parsed) else {

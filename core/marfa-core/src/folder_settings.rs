@@ -1,7 +1,4 @@
-//! A folder's settings read from the copy, its query answered from the copy,
-//! and its settings written through the folder door. The door is the only one
-//! that writes a `system.folder` (`items/folder-create` and
-//! `items/system-types`), so a write here is sent at once and never queued.
+//! The door is the only one that writes a `system.folder` (`items/folder-create`, `items/system-types`), so a write here is sent at once and never queued.
 
 use std::collections::HashMap;
 
@@ -46,23 +43,12 @@ impl FolderRow {
 }
 
 impl Core {
-    /// `None` where a whole copy does not hold the row; part way through a
-    /// hydration, one that has not arrived is refused `HydrationIncomplete`.
-    /// A row that is not a folder, or whose settings name something no folder
-    /// follows, is refused `Invalid`.
+    /// `None` where a whole copy does not hold the row. A row that is not a folder, or whose settings name something no folder follows, is refused `Invalid`.
     pub fn folder(&self, id: &str) -> Result<Option<FolderRow>> {
         self.get(id)?.as_ref().map(FolderRow::of).transpose()
     }
 
-    /// The listed items that match the folder's query. A
-    /// query the slice cannot answer whole is refused `Invalid`, never
-    /// answered in part: a type or tier outside the slice, `beneath` without
-    /// `parent-of` held whole, and a `backref` condition, whatever edge
-    /// types the copy holds whole: a folder's pass on disk cannot follow it,
-    /// and `Settings::of` refuses it before the copy is read. Part way
-    /// through a hydration it answers from the rows that have arrived, marked
-    /// `Partial`, and a folder row that has not arrived is refused
-    /// `HydrationIncomplete`.
+    /// A query the slice cannot answer whole is refused `Invalid`, never answered in part: a type or tier outside the slice, `beneath` without `parent-of` held whole, and a `backref` condition (a folder's pass on disk cannot follow it; `Settings::of` refuses it before the copy is read). Part way through a hydration it answers from the rows that have arrived, marked `Partial`.
     pub fn list_in_folder(
         &self,
         id: &str,
@@ -73,8 +59,6 @@ impl Core {
         self.list_in_folder_with(id, sort, limit, offset, &mut Unreadable::Refuse)
     }
 
-    /// `list_in_folder`, but an item whose stored properties cannot be read
-    /// stays in the answer with no properties, and its `Shown` says why.
     pub fn list_in_folder_kept(
         &self,
         id: &str,
@@ -110,8 +94,7 @@ impl Core {
         })
     }
 
-    /// A local search narrowed to what the folder holds, refused as
-    /// `list_in_folder` refuses.
+    /// A local search narrowed to what the folder holds, refused as `list_in_folder` refuses.
     pub fn search_in_folder(
         &self,
         text: &str,
@@ -121,8 +104,6 @@ impl Core {
         self.search_in_folder_with(text, id, limit, &mut Unreadable::Refuse)
     }
 
-    /// `search_in_folder`, keeping a hit whose item's stored properties
-    /// cannot be read as `list_in_folder_kept` does.
     pub fn search_in_folder_kept(
         &self,
         text: &str,
@@ -149,8 +130,7 @@ impl Core {
         })
     }
 
-    /// What a folder's own pass holds; its slice is made from the settings,
-    /// so it is not asked whether the slice answers them.
+    /// What a folder's own pass holds; its slice is made from the settings, so it is not asked whether the slice answers them.
     pub(crate) fn held_by(&self, settings: &Settings) -> Result<Vec<Item>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
@@ -160,14 +140,7 @@ impl Core {
         query::list_where(&conn, &clauses, &values, Sort::default(), None, None)
     }
 
-    /// Whether the folder's query would hold an item made from `draft` in
-    /// `made`, answered by the query itself on a row made in a transaction
-    /// that is rolled back, so a type, tier, tag, state, filter or `beneath`
-    /// is judged as the copy judges every item. The item is given the folder's
-    /// `defaults` edges (`edges`, as end, edge type and the other item), each
-    /// one `tolerated` refusing as the folder tolerates it when it makes the
-    /// item for real: that edge is left out. An error means the answer is not
-    /// known.
+    /// Answered by the query itself on a row made in a transaction that is rolled back, so every property is judged as the copy judges every item. Each `defaults` edge `tolerated` is left out, as the folder tolerates it when it makes the item for real. An error means the answer is not known.
     pub(crate) fn would_be_held_by(
         &self,
         settings: &Settings,
@@ -234,7 +207,6 @@ impl Core {
         Ok(held.unwrap_or(true))
     }
 
-    /// Which of `ids` the folder's query holds, as `held_by` answers.
     pub(crate) fn held_among(
         &self,
         settings: &Settings,
@@ -257,9 +229,7 @@ impl Core {
         )
     }
 
-    /// `settings` must carry a `title`. Settings no folder could follow are
-    /// refused before anything is sent. The same `idempotency_key` sent
-    /// again is answered with the first folder, never a second.
+    /// Settings no folder could follow are refused before anything is sent. The same `idempotency_key` sent again is answered with the first folder.
     pub fn create_folder(
         &self,
         settings: &Map<String, Value>,
@@ -314,8 +284,7 @@ impl Core {
         )
     }
 
-    /// A revoked folder is final: it changes no more, and a second revoke
-    /// is refused `400 invalid_transition`.
+    /// A revoked folder is final: a second revoke is refused `400 invalid_transition`.
     pub fn revoke_folder(&self, id: &str, idempotency_key: Option<&str>) -> Result<FolderRow> {
         self.refuse_removing(id)?;
         self.send_to_folder_door(
@@ -366,9 +335,7 @@ impl Core {
         FolderRow::of_wire(&answered.item)
     }
 
-    /// The write is done whatever this finds: a row it cannot read again now
-    /// reaches the copy at its next catch-up, so a failure here is not the
-    /// write's. `confirmed` is the transport the write was sent on.
+    /// The write is done whatever this finds: a row it cannot read again now reaches the copy at its next catch-up. `confirmed` is the transport the write was sent on.
     pub(crate) fn hold_answered(&self, id: &str, confirmed: &crate::http::Http) {
         let Ok(http) = self.http() else { return };
         let (context, purges) = match self.conn().and_then(|conn| {
@@ -635,7 +602,6 @@ mod tests {
         let notes = copy(None, &["core.note", FOLDER_TYPE], "library", &[]);
         put(&notes, "note", "core.note", "active", "library", &[]);
         put(&notes, "parent", "core.note", "active", "library", &[]);
-        // The witness: a query the slice answers is listed.
         folder(
             &notes,
             "active",
@@ -715,7 +681,6 @@ mod tests {
             "a wildcard opened a hidden type"
         );
         assert!(!takes(&["*"], Tier::Library, FOLDER_TYPE, Tier::Library));
-        // The witness that the tier still holds for every other type.
         assert!(!takes(
             &["core.note"],
             Tier::Feed,
@@ -856,8 +821,6 @@ mod tests {
         );
         let core = copy(Some(&server), &["core.note", FOLDER_TYPE], "library", &[]);
         folder(&core, "active", backref);
-        // A folder whose query no copy answers is still read, and refused
-        // only where its query would be answered.
         assert!(core.folder(FOLDER).unwrap().is_some());
         assert!(matches!(listed(&core), Err(CoreError::Invalid(_))));
         let answered_row = core.revoke_folder(FOLDER, None).unwrap();

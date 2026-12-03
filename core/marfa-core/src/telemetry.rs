@@ -1,30 +1,16 @@
-//! Spans and events for a host that wants them, through the `tracing` crate.
-//!
-//! The core owns no exporter and installs no subscriber: a host that wants
-//! the records installs one, and until it does `tracing` drops them. Without
-//! the `telemetry` feature every macro here expands to nothing, and the crate
-//! is not built, so no other source file outside the tests names it.
-//!
-//! What may be recorded is a closed list: the operation's name, a count, an
-//! outcome word, the kind of a queued write, an HTTP status, and a Marfa
-//! error code (`CoreError::code`). Never an item's content, title, tag, key,
-//! natural key or id, a credential, an address, a header, a path, a query, or
-//! an error's message, which can echo any of them.
+//! Spans and events through `tracing`; the core installs no subscriber, and without the `telemetry` feature every macro here expands to nothing.
+//! Only an operation's name, a count, an outcome word, a queued write's kind, an HTTP status and an error code (`CoreError::code`) may be recorded: never content, an id, a credential, an address, a path, a query or an error's message, which can echo any of them.
 
 #[cfg(feature = "telemetry")]
 pub(crate) mod live {
     use crate::error::CoreError;
 
-    /// Only a value of a `'static` type that is `Copy` gets through, so a
-    /// count, a status or a word fixed in the source can be recorded and a
-    /// borrowed string, which is where content would come from, does not
-    /// compile.
+    /// Only a `'static` `Copy` value gets through, so a borrowed string, which is where content would come from, does not compile.
     pub(crate) fn fixed<V: tracing::field::Value + Copy + 'static>(value: V) -> V {
         value
     }
 
-    /// Ends an operation that returned an error. A stop the caller raised is
-    /// not a failure, so it leaves a word on the span and no event.
+    /// A stop the caller raised is not a failure: it leaves a word on the span and no event.
     pub(crate) fn failed(span: &tracing::Span, error: &CoreError) {
         if matches!(error, CoreError::Canceled) {
             span.record("outcome", "canceled");
@@ -34,14 +20,10 @@ pub(crate) mod live {
         tracing::error!(code = error.code(), "the operation failed");
     }
 
-    /// A request to the server that failed and was left for the next pass
-    /// instead of ending the operation.
     pub(crate) fn degraded(error: &CoreError) {
         tracing::warn!(code = error.code(), "a request to the server failed");
     }
 
-    /// A folder holding fetched bytes that could not be synced, which the
-    /// fetch carried on past.
     pub(crate) fn unsynced(error: &CoreError) {
         tracing::warn!(
             code = error.code(),
@@ -49,8 +31,6 @@ pub(crate) mod live {
         );
     }
 
-    /// A document whose links to a retitled item a pull could not rewrite,
-    /// which the pull carried on past.
     pub(crate) fn unrelinked(error: &CoreError) {
         tracing::warn!(
             code = error.code(),
@@ -58,8 +38,6 @@ pub(crate) mod live {
         );
     }
 
-    /// A log that could not be emptied into the store after a hydration, which
-    /// only leaves it larger than it need be.
     pub(crate) fn unemptied(error: &CoreError) {
         tracing::warn!(
             code = error.code(),
@@ -67,9 +45,7 @@ pub(crate) mod live {
         );
     }
 
-    /// Ends the span of one request that got no answer. An error that ends
-    /// the operation is recorded by the operation, once; one it carries on
-    /// past is a warning here.
+    /// An error that ends the operation is recorded by the operation, once; one it carries on past is a warning here.
     pub(crate) fn unanswered(span: &tracing::Span, error: &CoreError, ends_operation: bool) {
         if matches!(error, CoreError::Canceled) {
             span.record("outcome", "canceled");
@@ -82,9 +58,6 @@ pub(crate) mod live {
     }
 }
 
-/// Opens a span named `$name` for the rest of the enclosing scope. `outcome`
-/// is always declared; the other fields are named here and filled by
-/// `record!` or `ended!`.
 #[cfg(feature = "telemetry")]
 macro_rules! operation {
     ($name:literal $(, $field:ident)* $(,)?) => {
@@ -104,11 +77,9 @@ macro_rules! operation {
     };
 }
 
-/// The stand-in for a span when the feature is off.
 #[cfg(not(feature = "telemetry"))]
 pub(crate) struct Idle;
 
-/// Sets fields the span declared.
 #[cfg(feature = "telemetry")]
 macro_rules! record {
     ($span:expr, $($field:ident = $value:expr),+ $(,)?) => {
@@ -125,12 +96,7 @@ macro_rules! record {
     }};
 }
 
-/// Closes out an operation from its result, a `Result<&T, &CoreError>`: on
-/// success the fields given. On failure the error's code goes out as an error
-/// event, or, with `unanswered` and a predicate on the error, as a warning for
-/// one request that got no answer and left the operation going. The predicate
-/// says whether the error ends the operation, and is the one the operation
-/// itself decides by.
+/// On failure the error's code goes out as an error event, or, with `unanswered` and a predicate on the error, as a warning for one request that got no answer; the predicate is the one the operation decides by.
 #[cfg(feature = "telemetry")]
 macro_rules! ended {
     ($span:expr, $result:expr, |$ok:ident| { $($field:ident = $value:expr),+ $(,)? }) => {
@@ -158,8 +124,6 @@ macro_rules! ended {
     }};
 }
 
-/// A request to the server that failed and was left for the next pass, given
-/// as a `&CoreError`.
 #[cfg(feature = "telemetry")]
 macro_rules! degraded {
     ($error:expr) => {
@@ -174,8 +138,6 @@ macro_rules! degraded {
     }};
 }
 
-/// A folder holding fetched bytes that could not be synced, given as a
-/// `&CoreError`.
 #[cfg(feature = "telemetry")]
 macro_rules! unsynced {
     ($error:expr) => {
@@ -190,8 +152,6 @@ macro_rules! unsynced {
     }};
 }
 
-/// A document whose links to a retitled item could not be rewritten, given
-/// as a `&CoreError`.
 #[cfg(feature = "telemetry")]
 macro_rules! unrelinked {
     ($error:expr) => {
@@ -206,7 +166,6 @@ macro_rules! unrelinked {
     }};
 }
 
-/// A log that could not be emptied into the store, given as a `&CoreError`.
 #[cfg(feature = "telemetry")]
 macro_rules! unemptied {
     ($error:expr) => {
@@ -223,24 +182,19 @@ macro_rules! unemptied {
 
 pub(crate) use {degraded, ended, operation, record, unemptied, unrelinked, unsynced};
 
-/// What a folder watch reports about itself: numbers only, and the release.
-/// This list is the whole of what the report carries.
+/// Numbers only, and the release: this list is the whole of what the report carries.
 #[derive(Debug)]
 #[cfg_attr(
     not(feature = "telemetry"),
     allow(dead_code, reason = "nothing reads the figures without the feature")
 )]
 pub(crate) struct WatchReport {
-    /// CPU time since the last report, in milliseconds.
     pub(crate) cpu_millis: Option<u64>,
     pub(crate) resident_bytes: Option<u64>,
     pub(crate) peak_resident_bytes: Option<u64>,
     pub(crate) uptime_seconds: u64,
-    /// The folders the watch holds, and the files they follow: `None` until a
-    /// folder has been counted.
     pub(crate) folders: u64,
     pub(crate) files: Option<u64>,
-    /// Passes since the last report.
     pub(crate) full_passes: u64,
     pub(crate) quick_passes: u64,
     pub(crate) release: &'static str,
@@ -285,9 +239,7 @@ pub(crate) fn watch_report(report: &WatchReport) {
 #[cfg(not(feature = "telemetry"))]
 pub(crate) fn watch_report(_: &WatchReport) {}
 
-/// The subscriber of the thread that made it, for work it hands to a thread
-/// of its own: a host that installed one for that thread alone would
-/// otherwise hear nothing of the work.
+/// For work handed to a thread of its own: a host that installed a subscriber for one thread alone would otherwise hear nothing of it.
 #[cfg(feature = "telemetry")]
 pub(crate) struct Carried(tracing::Dispatch);
 
@@ -320,9 +272,7 @@ impl Carried {
 mod tests {
     use std::path::Path;
 
-    /// The privacy rule is kept by one file naming `tracing`, so a field can
-    /// only be added where a reviewer will look for it. A default
-    /// `#[instrument]` would record every argument, content included.
+    /// One file names `tracing`, so a field can only be added where a reviewer will look; a default `#[instrument]` would record every argument, content included.
     #[test]
     fn only_this_file_names_tracing() {
         fn rust_files(dir: &Path, found: &mut Vec<std::path::PathBuf>) {

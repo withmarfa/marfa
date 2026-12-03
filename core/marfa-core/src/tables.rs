@@ -1,5 +1,3 @@
-//! Table choices, fills, events, and reads in a working copy.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -87,9 +85,7 @@ pub struct TableHold {
     pub type_id: String,
     pub table: String,
     pub was_held: bool,
-    /// `None` where another call held the stream or the copy was not
-    /// hydrated: the table is left owed for the next follow or catch-up, or
-    /// `fill_tables`.
+    /// `None` where another call held the stream or the copy was not hydrated: the table is left owed.
     pub fill: Option<FillReport>,
 }
 
@@ -135,8 +131,6 @@ fn names(pattern: &str, type_id: &str, catalog: &Catalog) -> bool {
     }
 }
 
-/// The tables every item of the type has: those it declares and, from
-/// `core.table` down, the one each item keeps.
 fn type_tables(conn: &Connection, catalog: &Catalog, type_id: &str) -> Result<Vec<String>> {
     let mut names: Vec<String> = match crate::catalog::item_type(conn, type_id) {
         Ok(resolved) => resolved.tables.into_iter().map(|(name, _)| name).collect(),
@@ -149,8 +143,6 @@ fn type_tables(conn: &Connection, catalog: &Catalog, type_id: &str) -> Result<Ve
     Ok(names)
 }
 
-/// An item's tables, with their columns: its type's and, from `core.table`
-/// down, its own from its `columns`.
 pub(crate) fn of_item(conn: &Connection, item: &str) -> Result<Map<String, Value>> {
     let (type_id, properties): (String, String) = conn.query_row(
         "SELECT type, properties FROM items WHERE id = ?1",
@@ -265,7 +257,6 @@ pub(crate) fn drop_item(conn: &Connection, item: &str) -> Result<()> {
     Ok(())
 }
 
-/// Owes every table again, for a copy that missed events.
 pub(crate) fn owe_again(conn: &Connection) -> Result<()> {
     crate::restored_rows::hold_named(conn, None)?;
     crate::row_writes::forget_all(conn)?;
@@ -565,7 +556,6 @@ fn hold_answered(conn: &Connection, item: &str, table: &str, row: &Value) -> Res
     crate::row_writes::take_server_row(conn, item, table, id, Some((values, &withheld, updated_at)))
 }
 
-/// A row a read found gone.
 fn read_gone(conn: &Connection, item: &str, table: &str, id: &str) -> Result<bool> {
     crate::row_writes::unjudge(conn, item, table, Some(id))?;
     crate::row_writes::take_server_row(conn, item, table, id, None)
@@ -596,7 +586,6 @@ pub(crate) fn past_cap(conn: &Connection, item: &str, table: &str) -> Result<boo
     Ok(false)
 }
 
-/// A table the copy holds whole, with the row writes still laid over it.
 fn become_whole(conn: &Connection, item: &str, table: &str) -> Result<()> {
     set_state(conn, item, table, WHOLE, None)?;
     crate::row_writes::unjudge(conn, item, table, None)?;
@@ -610,7 +599,6 @@ fn is_refused_cursor(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, .. } if code == "validation_error")
 }
 
-/// The server's certified answer that the item or the table is not there to read.
 fn is_gone(error: &CoreError) -> bool {
     matches!(error, CoreError::NotFound { code, .. }
         if code == "item_not_found" || code == "table_not_found")
@@ -648,7 +636,6 @@ fn next_owed(
     Ok(None)
 }
 
-/// An answer about the one table, which leaves the others to fill.
 fn fails_one_table(error: &CoreError) -> bool {
     matches!(
         error,
@@ -664,11 +651,7 @@ fn fails_one_table(error: &CoreError) -> bool {
 pub(crate) enum Step {
     Done,
     Moved,
-    /// The step left this item's table whole, or found it past the cap.
-    Settled {
-        item: String,
-        table: String,
-    },
+    Settled { item: String, table: String },
     Failed(String),
 }
 
@@ -682,20 +665,15 @@ struct Retry {
     due: Instant,
 }
 
-/// One pass over the tables not yet whole, in which a table whose read fails
-/// is not asked for again until its wait has passed.
 #[derive(Default)]
 pub(crate) struct Pass {
     failed: HashMap<(String, String), Retry>,
     report: FillReport,
-    /// The table a step was filling when it ended in an error that is not
-    /// one table's.
     reading: Option<(String, String)>,
 }
 
 impl Pass {
-    /// Whether a table is owed that may be read now. Forgets the failures
-    /// whose wait has passed when none of them is still owed.
+    /// Forgets the failures whose wait has passed when none is still owed.
     pub(crate) fn owes(&mut self, conn: &Connection, now: Instant) -> Result<bool> {
         let owes = next_owed(conn, &|key| self.waiting(key, now))?.is_some();
         if !owes {
@@ -922,11 +900,7 @@ pub(crate) fn fill(core: &Core, context: &Context, stop: &AtomicBool) -> Result<
         .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }
 
-/// `fill` for the catch-up that has committed its events: a failure that says
-/// only that the server is out of reach is the fill's own, named in the report
-/// with the tables it left owed, and the catch-up still succeeded. Any other
-/// failure, such as a refused credential, a changed contract, a server that is
-/// not this copy's or a store that fails, is the catch-up's own.
+/// For the catch-up that has committed its events: a failure that says only that the server is out of reach is the fill's own, named in the report, and the catch-up still succeeded; any other failure is the catch-up's own.
 pub(crate) fn fill_after_events(
     core: &Core,
     context: &Context,
@@ -986,11 +960,9 @@ fn unfilled(core: &Core) -> Result<u64> {
         .max(0) as u64)
 }
 
-/// What the server holds of rows the device asked for by id.
 pub(crate) enum Named {
     Rows(HashMap<String, Value>),
     Gone,
-    /// The server answered the read with an error about this table.
     Failed,
 }
 
@@ -1000,8 +972,6 @@ enum Read {
     Ids(Vec<String>),
 }
 
-/// Reads ids close together in the copy as one id range, and the rest by id,
-/// so the cost follows the ids asked, not the rows between them.
 fn plan(ids: &[String], gap: &mut dyn FnMut(&str, &str) -> Result<i64>) -> Result<Vec<Read>> {
     let mut reads = Vec::new();
     let mut singles = Vec::new();
@@ -1035,8 +1005,6 @@ fn filter_of(read: &Read) -> Result<String> {
     })
 }
 
-/// Hands `found` each asked row the server holds; false where the server
-/// certifies the item or the table gone.
 fn read_named(
     core: &Core,
     http: &Http,
@@ -1048,8 +1016,6 @@ fn read_named(
     read_named_or(core, http, item, table, ids, invalid, found)
 }
 
-/// `read_named`, failing with `off_shape` on a page that does not read as
-/// rows.
 pub(crate) fn read_named_or(
     core: &Core,
     http: &Http,
@@ -1115,7 +1081,6 @@ fn holds_rows(conn: &Connection, item: &str, table: &str) -> Result<bool> {
         Some((state, _)) if state == FILLING || state == WHOLE))
 }
 
-/// Returns None when the event needs no row read.
 pub(crate) fn rows_to_read(
     core: &Core,
     context: &Context,
@@ -1149,16 +1114,12 @@ pub(crate) fn rows_to_read(
     }))
 }
 
-/// The tables a purge's re-read found gone or could not read; the rows it
-/// read wait in `rows_reread`.
 pub(crate) struct Reread {
     gone: Vec<(String, String)>,
     failed: Vec<(String, String)>,
 }
 
-/// The server withholds a purged item's id from a key that may not read every
-/// type, so the held rows naming `target` are read again, a page at a time,
-/// into `rows_reread`.
+/// The server withholds a purged item's id from a key that may not read every type, so the held rows naming `target` are read again into `rows_reread`.
 pub(crate) fn reread_naming(
     core: &Core,
     context: &Context,
@@ -1240,8 +1201,6 @@ pub(crate) fn reread_naming(
     Ok(Reread { gone, failed })
 }
 
-/// Applies a purge's re-read in the purge event's transaction, answering the
-/// tables it changed.
 pub(crate) fn take_reread(conn: &Connection, reread: &Reread) -> Result<Vec<(String, String)>> {
     let mut changed: Vec<(String, String)> = Vec::new();
     for (item, table) in &reread.gone {
@@ -1290,14 +1249,10 @@ pub(crate) fn take_reread(conn: &Connection, reread: &Reread) -> Result<Vec<(Str
     Ok(changed)
 }
 
-/// What `apply` did to the copy.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Applied {
-    /// Nothing in the copy changed.
     Nothing,
-    /// A table's state moved, with no row or caller-visible change.
     Moved,
-    /// Rows or a table changed.
     Changed,
 }
 
@@ -1354,7 +1309,6 @@ pub(crate) fn apply(conn: &Connection, event: &RowsEvent, read: Option<&Named>) 
             continue;
         }
         let Some(read) = read else {
-            // Owed or online when the rows were read, so they were not.
             owe_table(conn, item, table)?;
             return Ok(Applied::Changed);
         };
@@ -1392,9 +1346,6 @@ pub(crate) fn local_table(
     Ok(tables.get(table).and_then(Value::as_object).cloned())
 }
 
-/// For each id, the rows the copy holds in `table`, or `None` where it does
-/// not hold the table whole. The count is the one stored with the table, and
-/// the type registry is built once for all the ids.
 pub(crate) fn held_row_counts(
     conn: &Connection,
     ids: &[String],
@@ -1494,16 +1445,8 @@ fn json_of(bound: &Bound) -> Value {
 enum Key {
     Id,
     Updated,
-    /// A column named in `sort`, with the type the table declares for it.
-    Column {
-        name: String,
-        kind: String,
-    },
-    /// The table's `order` column, read by the key the server keeps for it.
-    Order {
-        column: String,
-        kind: String,
-    },
+    Column { name: String, kind: String },
+    Order { column: String, kind: String },
 }
 
 impl Key {
@@ -1551,7 +1494,6 @@ impl Key {
         }
     }
 
-    /// What the key is called in a `sort`, which a cursor is tied to.
     fn label(&self) -> String {
         match self {
             Key::Id => "id".to_string(),
@@ -1655,7 +1597,6 @@ fn opened(scope: &[u8; SCOPE_BYTES], cursor: &str) -> Result<(Value, String)> {
     Ok((key, id))
 }
 
-/// The columns a read names, each once, or a refusal naming `columns`.
 fn chosen(named: Option<&[String]>, columns: &Map<String, Value>) -> Result<Option<Vec<String>>> {
     named
         .map(|named| {
@@ -2391,9 +2332,7 @@ mod tests {
                 &asked(Some("values.at"), 2, Some(cursor)),
             )
         };
-        // The witness: a cursor in the current scope is taken.
         resumed(&current).expect("a cursor in the current scope");
-        // A cursor sorted by id keeps the scope it had.
         let by_id = asked(Some("id"), 2, None);
         let named = json!([
             "i",

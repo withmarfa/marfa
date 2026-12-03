@@ -1,5 +1,3 @@
-//! Counts of linked items and of table rows, answered as the server's `POST /items/counts`.
-
 use std::collections::HashMap;
 
 use marfa_rules::catalog::{Catalog, STATUS_GROUPS};
@@ -14,7 +12,6 @@ use crate::{Core, Result, filter, query, store, tables};
 /// The most ids one count takes.
 pub const MOST_IDS: usize = 100;
 
-/// What a count counts for each item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Counted {
     /// The items an edge of the type leaves the item for: `backref[<type>]`.
@@ -25,7 +22,6 @@ pub enum Counted {
     Table(String),
 }
 
-/// The counted items in each status group.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct StatusGroups {
     pub not_started: i64,
@@ -66,7 +62,6 @@ fn refused(message: impl Into<String>) -> CoreError {
     }
 }
 
-/// The distinct ids in the order they first appear, refused as the server refuses them.
 fn distinct(ids: &[String]) -> Result<Vec<String>> {
     if ids.len() > MOST_IDS {
         return Err(refused(format!("Maximum {MOST_IDS} ids per call")));
@@ -82,7 +77,6 @@ fn distinct(ids: &[String]) -> Result<Vec<String>> {
     Ok(distinct)
 }
 
-/// Refuses an edge type or a table name the server would refuse.
 fn refuse_unnamed(counted: &Counted) -> Result<()> {
     match counted {
         Counted::Backref(edge_type) | Counted::Edge(edge_type)
@@ -273,7 +267,6 @@ impl Core {
         }
     }
 
-    /// Requests every count from the copy's server using its current credential.
     pub fn served_counts(&self, ids: &[String], counted: &Counted) -> Result<Vec<ItemCount>> {
         let ids = distinct(ids)?;
         refuse_unnamed(counted)?;
@@ -324,7 +317,6 @@ mod tests {
         store::upsert_item(conn, &item, None, &Indexing::default()).unwrap();
     }
 
-    /// A task with a child in every group and each kind of child that is not counted.
     fn tasks() -> Connection {
         let conn = conn();
         let catalog = marfa_rules::wire::WireCatalog {
@@ -380,7 +372,6 @@ mod tests {
             )
             .unwrap();
         }
-        // The child of `todo`, so a count has more than one anchor with children.
         put(
             &conn,
             "grandchild",
@@ -446,8 +437,6 @@ mod tests {
                 }
             }
         }
-        // The witness: the fixture has something in every group and
-        // something the rule leaves out, so the equality is not zero equals zero.
         let counts = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap();
         assert_eq!(counts[0].total, 8);
         assert_eq!(
@@ -487,30 +476,25 @@ mod tests {
         let conn = tasks();
         let catalog = crate::catalog::load(&conn).unwrap();
         let anchors = named(&[PARENT]);
-        // The witness: the same count is answered while the copy holds every item.
         assert_eq!(
             linked(&conn, &catalog, &anchors, "parent-of", true).unwrap()[0].total,
             8
         );
-        // A child outside the slice, held as an edge only.
         store::upsert_edge(&conn, &wire_edge("far", PARENT, "elsewhere", "parent-of")).unwrap();
         let refusal = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap_err();
         assert!(
             matches!(refusal, CoreError::NotAnswerable(_)),
             "{refusal:?}"
         );
-        // An anchor with no edge is not a gap.
         assert_eq!(
             linked(&conn, &catalog, &named(&["lone"]), "parent-of", true).unwrap()[0].total,
             0
         );
-        // An anchor the copy lacks is no gap: an edge the copy holds is one the server reads from.
         store::upsert_edge(&conn, &wire_edge("up", "unheld", "lone", "parent-of")).unwrap();
         assert_eq!(
             linked(&conn, &catalog, &named(&["unheld"]), "parent-of", true).unwrap()[0].total,
             1
         );
-        // From the other end the counted item is the one that links to the anchor, which the copy lacks.
         let refusal = linked(&conn, &catalog, &named(&["lone"]), "parent-of", false).unwrap_err();
         assert!(
             matches!(refusal, CoreError::NotAnswerable(_)),
@@ -579,7 +563,6 @@ mod tests {
         put(&conn, "hidden", "acme.task", "active", json!({}));
         store::upsert_edge(&conn, &wire_edge("h", "lone", "hidden", "parent-of")).unwrap();
         store::pin(&conn, "hidden").unwrap();
-        // The witness: the same pin, listed, is counted in both directions.
         crate::reach::set_listed(&conn, "hidden", true).unwrap();
         let counted = |anchor: &str, backref| {
             linked(&conn, &catalog, &named(&[anchor]), "parent-of", backref).unwrap()[0].total
@@ -603,7 +586,6 @@ mod tests {
         let counted =
             || linked(&conn, &catalog, &named(&["lone"]), "parent-of", true).unwrap()[0].total;
         let listing = || listed(&conn, "id eq \"hidden\"");
-        // The witness: listed before the refill, the child is counted and listed after it too.
         crate::reach::set_listed(&conn, "hidden", true).unwrap();
         store::start_refill(&conn).unwrap();
         assert_eq!((counted(), listing()), (1, 1));
@@ -626,7 +608,6 @@ mod tests {
             linked(&conn, &catalog, &anchors, "parent-of", true).unwrap()[0].total,
             1
         );
-        // The witness: a counted item the narrow slice lacks is still refused.
         store::upsert_edge(&conn, &wire_edge("b", "outside", "elsewhere", "parent-of")).unwrap();
         let refusal = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap_err();
         assert!(
@@ -640,7 +621,6 @@ mod tests {
      {
         let conn = tasks();
         let catalog = crate::catalog::load(&conn).unwrap();
-        // The source filter leaves the child out, so the copy never held it.
         store::upsert_edge(&conn, &wire_edge("far", PARENT, "filtered", "parent-of")).unwrap();
         let anchors = named(&[PARENT]);
         let refusal = linked(&conn, &catalog, &anchors, "parent-of", true).unwrap_err();
@@ -653,7 +633,6 @@ mod tests {
             linked(&conn, &catalog, &anchors, "parent-of", true).unwrap()[0].total,
             8
         );
-        // A slice that leaves out a tier, a state or a type may lack a child the server counts.
         for (types, tier, query) in [
             ("[\"*\"]", "library", None),
             ("[\"acme.task\"]", "all", None),
@@ -711,7 +690,6 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
-        // The witness: the asked ids once each, in order, are answered.
         let server = Scripted::start();
         let core = copy(&server);
         holding_a_catalog(&core);
@@ -881,7 +859,6 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
-        // The witness: each kind is answered when its answer is whole.
         for (counted, answer) in [
             (&link, vec![grouped(one), grouped(two)]),
             (&rows, vec![bare(one), bare(two)]),
@@ -964,7 +941,6 @@ mod tests {
                 "{what}: {refusal:?}"
             );
         }
-        // The witness: groups below the total, and members the device does not know, are answered.
         for (counted, count) in [
             (
                 &link,
@@ -1003,7 +979,6 @@ mod tests {
             "{refusal:?}"
         );
         assert!(server.seen("/items/counts").is_empty());
-        // The witness: the same copy whose server answers as its own instance asks it.
         let server = Scripted::start();
         server.on("/", vec![scripted::root(scripted::INSTANCE)]);
         server.on(
@@ -1055,7 +1030,6 @@ mod tests {
             _ => core.served_counts(std::slice::from_ref(&id), counted),
         };
         for counted in [&link, &rows] {
-            // The witness: the copy's own instance is asked, and named on the request.
             let (server, core) = at_its_own_address(scripted::INSTANCE);
             server.on("/items/counts", vec![answer(counted)]);
             ask(&core, counted).unwrap();
@@ -1069,7 +1043,6 @@ mod tests {
             assert_eq!(refusal.code(), "copy_expired", "{counted:?}: {refusal:?}");
             assert!(server.seen("/items/counts").is_empty(), "{counted:?}");
 
-            // Another instance that takes the address after the root was read refuses the named request.
             let (server, core) = at_its_own_address(scripted::INSTANCE);
             server.on(
                 "/items/counts",
@@ -1083,7 +1056,6 @@ mod tests {
         }
     }
 
-    /// A writer on disk whose server limits requests, and a reading handle on the same store.
     fn writer_and_reader(server: &Scripted) -> (tempfile::TempDir, std::sync::Arc<Core>, Core) {
         server.on(
             "/",
@@ -1110,7 +1082,6 @@ mod tests {
         (dir, writer, reader)
     }
 
-    /// Every byte of the store's database and its write-ahead log.
     fn store_bytes(dir: &tempfile::TempDir) -> Vec<Vec<u8>> {
         ["core.sqlite", "core.sqlite-wal"]
             .iter()
@@ -1148,7 +1119,6 @@ mod tests {
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
         assert_eq!(store::request_limit(&writer.conn().unwrap()).unwrap(), None);
 
-        // The witness: the writer's own count stores the limit its server's root names.
         writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap();
@@ -1165,7 +1135,6 @@ mod tests {
         let link = Counted::Backref("parent-of".into());
         let other = scripted::root("00000000-0000-7000-8000-000000000001");
 
-        // Another instance answers the root.
         let server = Scripted::start();
         server.on("/items/counts", vec![link_answer(&id)]);
         let (dir, writer, reader) = writer_and_reader(&server);
@@ -1178,14 +1147,12 @@ mod tests {
         assert!(server.seen("/items/counts").is_empty());
         assert!(!crate::reach::expired(&writer.conn().unwrap()).unwrap());
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
-        // The witness: the writer's count expires the copy.
         let refusal = writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap_err();
         assert_eq!(refusal.code(), "copy_expired", "{refusal:?}");
         assert!(crate::reach::expired(&writer.conn().unwrap()).unwrap());
 
-        // Another instance takes the address after the root was read and refuses the named request.
         let server = Scripted::start();
         server.on(
             "/items/counts",
@@ -1202,7 +1169,6 @@ mod tests {
         );
         assert!(!crate::reach::expired(&writer.conn().unwrap()).unwrap());
         assert!(store_bytes(&dir) == before, "the store's bytes changed");
-        // The witness: the writer's count expires the copy.
         writer
             .served_counts(std::slice::from_ref(&id), &link)
             .unwrap_err();

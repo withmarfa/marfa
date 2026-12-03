@@ -37,8 +37,6 @@ pub(crate) fn retrying<T>(
     }
 }
 
-/// One transaction on the copy `context` names, made again from its first
-/// read where another program's commit refuses it.
 pub(crate) fn transaction<T>(
     core: &crate::Core,
     context: &crate::reach::Context,

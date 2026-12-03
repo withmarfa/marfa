@@ -1,5 +1,3 @@
--- Runs once, in the transaction that makes an empty store; a store at
--- another `user_version` is refused (`store::SCHEMA_VERSION`).
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -13,7 +11,6 @@ CREATE TABLE IF NOT EXISTS types (
   json TEXT NOT NULL
 );
 
--- Each row as `GET /edge-types` lists it.
 CREATE TABLE IF NOT EXISTS edge_types (
   id TEXT PRIMARY KEY,
   json TEXT NOT NULL
@@ -48,9 +45,6 @@ CREATE INDEX IF NOT EXISTS items_type_occurred_at ON items (type, occurred_at);
 CREATE INDEX IF NOT EXISTS items_created ON items (created_at, id);
 CREATE INDEX IF NOT EXISTS items_state_created ON items (state, created_at, id);
 CREATE INDEX IF NOT EXISTS items_tier ON items (tier);
--- What `read_only::refresh` asks of the whole copy: which sources and types it
--- holds, and whether any row of one differs from the server's, answered from
--- the index without reading the rows.
 CREATE INDEX IF NOT EXISTS items_read_only ON items (source, type, read_only);
 
 CREATE TABLE IF NOT EXISTS edges (
@@ -63,8 +57,6 @@ CREATE TABLE IF NOT EXISTS edges (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
--- Ends with the to item so the duplicate check finds a triple without reading
--- the from item's other edges of the type.
 CREATE INDEX IF NOT EXISTS edges_from ON edges (from_id, edge_type, to_id);
 CREATE INDEX IF NOT EXISTS edges_to ON edges (to_id, edge_type);
 
@@ -99,37 +91,19 @@ CREATE TABLE IF NOT EXISTS beneath_reach (
 CREATE TABLE IF NOT EXISTS read_backs (
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
-  -- An edge is read through its source's listing of its type.
   from_id TEXT,
   edge_type TEXT,
-  -- Whether a refused write owed here was a move, which lets the row go
-  -- where the read lands outside the slice.
   moved INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
--- What the server answered it holds after a write it took, so a server
--- restored to an earlier point is found by what it no longer holds. A change
--- is kept until the stream carries the subject at that version and time or
--- later, and a removal, which a restored server may have undone, is kept
--- whatever the stream carries. A move into the bin is kept as a removal, and
--- a later move out of it lets the removal go. A row the server gave that a
--- read after a refusal found missing is kept as a change with no version.
--- None is kept or read 30 days after its answer, nor once a read of its row
--- says nothing of it.
 CREATE TABLE IF NOT EXISTS answer_receipts (
   write_id TEXT PRIMARY KEY,
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
-  -- Null for an edge removed, which the answer names no version for, and
-  -- for a row found missing.
   version INTEGER,
-  -- The server's time on the row the answer named, or for a removal on the
-  -- row the read after it found in the bin, then on the event that showed
-  -- it. Null where none has been seen.
   updated_at TEXT,
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
-  -- Milliseconds on the store's clock.
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
 ) WITHOUT ROWID;
@@ -137,18 +111,12 @@ CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, 
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
 
--- The last event the copy took and what it named, which a stream asked from
--- the event before it carries again: a server restored to an earlier point
--- holds another event at that id.
 CREATE TABLE IF NOT EXISTS event_anchor (
   only INTEGER PRIMARY KEY CHECK (only = 1),
   id INTEGER NOT NULL,
   print TEXT NOT NULL
 );
 
--- What the copy held, as the server last answered it, when the server was
--- found restored to an earlier point: kept across an interrupted hydration
--- until one has compared it with what the server holds now.
 CREATE TABLE IF NOT EXISTS held_back (
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
@@ -156,10 +124,6 @@ CREATE TABLE IF NOT EXISTS held_back (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
--- `answer_receipts` for each row a row write changed or removed, at the
--- server's time on its batch. A change is kept until the batch's event shows
--- it, and a removal is kept whatever the stream carries, until a later change
--- to the row from this device lets it go.
 CREATE TABLE IF NOT EXISTS row_receipts (
   write_id TEXT NOT NULL,
   item_id TEXT NOT NULL,
@@ -168,7 +132,6 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   batch TEXT NOT NULL,
   at TEXT NOT NULL,
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
-  -- Milliseconds on the store's clock.
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
   PRIMARY KEY (write_id, id)
@@ -178,9 +141,6 @@ CREATE INDEX IF NOT EXISTS row_receipts_row ON row_receipts (item_id, name, id);
 CREATE INDEX IF NOT EXISTS row_receipts_unseen ON row_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS row_receipts_answered ON row_receipts (answered_at);
 
--- `held_back` for table rows: each row as the server last answered it, kept
--- until its table is filled whole again and compared with what the server
--- holds.
 CREATE TABLE IF NOT EXISTS held_rows (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -205,14 +165,12 @@ CREATE TABLE IF NOT EXISTS pins (
   item_id TEXT PRIMARY KEY
 ) WITHOUT ROWID;
 
--- The tables an app holds, by a type as a slice names one and the table's name.
 CREATE TABLE IF NOT EXISTS table_choices (
   type TEXT NOT NULL,
   name TEXT NOT NULL,
   PRIMARY KEY (type, name)
 ) WITHOUT ROWID;
 
--- Only `filling` and `whole` tables hold rows.
 CREATE TABLE IF NOT EXISTS item_tables (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -221,13 +179,11 @@ CREATE TABLE IF NOT EXISTS item_tables (
   -- What `table_rows` holds of it, so the cap is judged without a scan.
   rows INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0,
-  -- Detects row changes that leave the row count and byte size unchanged.
   revision INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (item_id, name)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS item_tables_state ON item_tables (state);
 
--- Retains each table's latest change after removal so callers learn it is gone.
 CREATE TABLE IF NOT EXISTS table_changes (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -254,7 +210,6 @@ CREATE TRIGGER IF NOT EXISTS item_tables_change_delete AFTER DELETE ON item_tabl
     ON CONFLICT (item_id, name) DO UPDATE SET seq = excluded.seq;
 END;
 
--- `withheld` names columns the server omitted for this key.
 CREATE TABLE IF NOT EXISTS table_rows (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -280,8 +235,6 @@ CREATE TRIGGER IF NOT EXISTS table_rows_refs_gone AFTER DELETE ON table_rows BEG
    WHERE item_id = OLD.item_id AND name = OLD.name AND row_id = OLD.id;
 END;
 
--- The rows a purge reads again, kept on disk until the purge event applies
--- them. `answer` is NULL where the server no longer holds the row.
 CREATE TABLE IF NOT EXISTS rows_reread (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -306,7 +259,6 @@ CREATE TABLE IF NOT EXISTS rows_laid (
 CREATE INDEX IF NOT EXISTS rows_laid_row ON rows_laid (item_id, name, id);
 CREATE INDEX IF NOT EXISTS rows_laid_batch ON rows_laid (batch) WHERE batch IS NOT NULL;
 
--- The server's row beneath laid writes; `body` is NULL where it holds none.
 CREATE TABLE IF NOT EXISTS rows_beneath (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -317,7 +269,6 @@ CREATE TABLE IF NOT EXISTS rows_beneath (
   PRIMARY KEY (item_id, name, id)
 ) WITHOUT ROWID;
 
--- Laid again by `row_writes::flush`.
 CREATE TABLE IF NOT EXISTS rows_dirty (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -325,7 +276,6 @@ CREATE TABLE IF NOT EXISTS rows_dirty (
   PRIMARY KEY (item_id, name, id)
 ) WITHOUT ROWID;
 
--- Events applied while a sent row write was unanswered, so its answer waits for none.
 CREATE TABLE IF NOT EXISTS rows_seen (
   batch TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
@@ -333,7 +283,6 @@ CREATE TABLE IF NOT EXISTS rows_seen (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_seen_table ON rows_seen (item_id, name);
 
--- Before-event rows for judging a write whose event precedes its answer.
 CREATE TABLE IF NOT EXISTS rows_seen_beneath (
   batch TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -342,7 +291,6 @@ CREATE TABLE IF NOT EXISTS rows_seen_beneath (
   body TEXT,
   withheld TEXT,
   updated_at TEXT,
-  -- Counts up per row, so the oldest goes first past the bound.
   seq INTEGER NOT NULL,
   PRIMARY KEY (batch, id)
 ) WITHOUT ROWID;
@@ -405,14 +353,10 @@ CREATE TABLE IF NOT EXISTS queue (
   item_id TEXT,
   to_id TEXT,
   edge_id TEXT,
-  -- Also in `payload`; columns so outstanding writes can be looked up by them.
   namespace TEXT,
   tag TEXT,
   blob TEXT,
-  -- The table a row write or an undo names.
   row_table TEXT,
-  -- The write whose batch this one went in, while the queue holds that write;
-  -- cleared only where the server is known to have taken none of the batch.
   batched_with TEXT,
   base_version INTEGER,
   -- `UNIQUE` because the server answers a reused key from the first write's
@@ -447,7 +391,6 @@ CREATE TABLE IF NOT EXISTS queue (
   reason TEXT,
   answer TEXT,
   conflicted_copy_id TEXT,
-  -- A JSON array of `{"row", "column"}`: what a `conflicted` row write replaced unseen.
   conflicts TEXT,
   -- A release must reset this to zero: a released row refused again would
   -- break the `CHECK` and abort its transaction rather than go `dead`.
@@ -457,9 +400,6 @@ CREATE TABLE IF NOT EXISTS queue (
   -- not an environmental failure, and every release, set it back to zero; a
   -- `429` leaves it as it was.
   environmental_streak INTEGER NOT NULL DEFAULT 0 CHECK (environmental_streak >= 0),
-  -- When the current streak began, in milliseconds on the store's clock: the
-  -- first failure of the run. Null while the streak is zero. A write is asked
-  -- about only when this is five minutes back or more.
   environmental_since INTEGER,
   -- When the latest failure of the streak was met, on the same clock. A
   -- failure more than fifteen minutes after it, or after a time the clock has
@@ -483,36 +423,15 @@ CREATE TABLE IF NOT EXISTS queue (
   -- which the next hydration's instance takes, and empty where it cannot be
   -- told.
   made_for TEXT,
-  -- The origin the writer was opened to reach when the write was made, null
-  -- where it was opened with no server. A copy that names no instance holds
-  -- the write for another origin's hydration. These four last, as the
-  -- upgrade that adds them leaves them.
   made_for_origin TEXT,
   -- The queue number, given once by `queue_seq_given` and never changed or
   -- given again. Nullable only because the upgrade adds it.
   queued_seq INTEGER,
-  -- `queue_seq` when the answer was stored: a write numbered at or below it
-  -- was queued before the answer. Null while unanswered and for an answer
-  -- stored before the store kept it.
   answered_after_seq INTEGER,
-  -- When the latest send of this write's key went out, in milliseconds on the
-  -- store's clock, written in the transaction that marks the write sent. Null
-  -- once the answer to it is recorded; one still set at the next send is a send
-  -- whose answer was lost.
   unanswered_sent_at INTEGER,
-  -- The time of the latest send of this write's key whose answer was not
-  -- `409 idempotency_key_in_flight`, which includes one with no answer
-  -- recorded; with none, the first send answered in flight. A claim that send
-  -- took can stand a claim's length (`marfa_rules::idempotency`) and the
-  -- longest a keyed write stays on the wire after it, so an in-flight answer
-  -- counts against the write only from then on. Null until the key is answered
-  -- in flight.
   claim_anchor INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
--- Numbers a write queued without one above every number the store has
--- given, and keeps `queue_seq` in `meta` at the highest, which a cleared
--- write takes with it. A carried write keeps its own number.
 CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
   UPDATE queue SET queued_seq = 1 + max(
       ifnull((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq'), 0),
@@ -526,10 +445,7 @@ CREATE INDEX IF NOT EXISTS queue_verdict_seq ON queue (verdict, seq);
 CREATE INDEX IF NOT EXISTS queue_batched_with ON queue (batched_with);
 CREATE INDEX IF NOT EXISTS queue_item ON queue (item_id);
 CREATE INDEX IF NOT EXISTS queue_edge ON queue (edge_id);
--- Numbering a send takes one past the highest `last_sent_seq`, which this
--- index reads from its end instead of reading the whole queue.
 CREATE INDEX IF NOT EXISTS queue_sent_seq ON queue (last_sent_seq);
--- A row write's verdict or key changing, or the write leaving, lays its rows again.
 CREATE TRIGGER IF NOT EXISTS queue_rows_answered AFTER UPDATE ON queue
   WHEN NEW.kind = 'write_rows'
    AND (OLD.verdict IS NOT NEW.verdict OR OLD.idempotency_key IS NOT NEW.idempotency_key)
@@ -537,7 +453,6 @@ BEGIN
   INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
     SELECT item_id, name, id FROM rows_laid WHERE write_id = NEW.id;
 END;
--- `rows_seen` and `rows_seen_beneath` go once no sent, unanswered write needs them.
 CREATE TRIGGER IF NOT EXISTS queue_rows_seen_answered AFTER UPDATE OF verdict, sent ON queue
   WHEN NEW.kind = 'write_rows' AND (OLD.verdict IS NOT NEW.verdict OR OLD.sent IS NOT NEW.sent)
 BEGIN
@@ -591,9 +506,6 @@ CREATE TABLE IF NOT EXISTS folder_files (
   identity TEXT,
   content_hash TEXT NOT NULL,
   presentation TEXT,
-  -- A file item's blob, as its item named it when the file was last written
-  -- or sent: `content_hash` is no blob hash, and once the file is gone only
-  -- this tells whether another device changed its bytes. Null for a document.
   blob TEXT,
   written_hash TEXT,
   links TEXT NOT NULL,
@@ -624,8 +536,6 @@ CREATE TABLE IF NOT EXISTS folder_unheld (
   content_hash TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- One row for each item that went missing at a path, so another item bound
--- at the path, or missing there too, leaves the row as it is.
 CREATE TABLE IF NOT EXISTS folder_journal (
   path TEXT NOT NULL,
   item_id TEXT NOT NULL,
@@ -637,8 +547,6 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   -- any of them.
   kept TEXT CHECK (kept IN ('arriving', 'unsure', 'carried')),
   reason TEXT,
-  -- The missing file's identity and bytes, as its binding last recorded
-  -- them, which a later look for it reads once the binding is gone.
   identity TEXT,
   content_hash TEXT,
   -- The directories an `unsure` row still waits on. NULL means the hold
@@ -647,54 +555,34 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   PRIMARY KEY (path, item_id)
 ) WITHOUT ROWID;
 
--- What each link and embed in a body written through this copy names: the
--- item it resolved to, by which its edge is still known as the body's once
--- that item is renamed, or why it names none yet, so it is reported and
--- asked again. For a body written elsewhere, the item each link names is
--- recorded just before something it is read by changes. A folder keeps its
--- own record of what each file showed, in `folder_files`.
 CREATE TABLE IF NOT EXISTS body_names (
   item_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('link', 'embed')),
-  -- As the body carries it: a link's text inside `[[ ]]`, or a whole embed.
   text TEXT NOT NULL,
   state TEXT NOT NULL CHECK (
     state IN ('resolved', 'pending', 'missing', 'ambiguous', 'unanswered', 'refused')
   ),
   other_id TEXT,
   reason TEXT,
-  -- How many items the copy held that the name names when the server last
-  -- answered it, so it is asked again only once that changes.
   held INTEGER,
-  -- The write that left the body carrying it, which an edge made from it
-  -- waits on while it is unanswered; none for a body written elsewhere.
   write_id TEXT,
   PRIMARY KEY (item_id, kind, text)
 ) WITHOUT ROWID;
 
--- The edge writes a body made, so their answer is read back onto the body:
--- a duplicate is the edge standing already, any other refusal is reported.
 CREATE TABLE IF NOT EXISTS body_edges (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('link', 'embed')),
   other_id TEXT NOT NULL,
-  -- The body's write it was read from, whose answer says whether that body
-  -- is the item's.
   body_write TEXT
 ) WITHOUT ROWID;
 
--- An edit based on an earlier version, whose body is read once it is
--- answered, against the body the copy held when it was made.
 CREATE TABLE IF NOT EXISTS body_checks (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
   body TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- The rows the body rule pinned to hold what a link or an embed names, let
--- go once no `references` edge reaches them and no `attached-to` edge leaves
--- them. A pin asked for again leaves this.
 CREATE TABLE IF NOT EXISTS body_pins (
   item_id TEXT PRIMARY KEY
 ) WITHOUT ROWID;
@@ -726,13 +614,6 @@ CREATE TRIGGER IF NOT EXISTS types_stamp_delete AFTER DELETE ON types BEGIN
     ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 END;
 
--- `copy_revision` in `meta` moves with every change to a row a folder's pull
--- reads, whoever made it: a catch-up, a hydration, a write laid over the copy
--- before the server answers, a drain's answer or its rollback. A folder watch
--- skips the pull of a pass that finds it where the last pull began. Triggers,
--- because neither the event cursor nor `PRAGMA data_version` sees a change
--- made on the reader's own connection. None on a folder's own tables, which
--- the watch compares by their content.
 CREATE TRIGGER IF NOT EXISTS types_revise_insert AFTER INSERT ON types BEGIN
   INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
@@ -856,22 +737,12 @@ CREATE TRIGGER IF NOT EXISTS queue_revise_update AFTER UPDATE ON queue
   INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
 END;
--- A write the server answered is laid over no row, so its leaving the queue
--- changes nothing a pull reads; the update that recorded its answer moved
--- the revision already.
 CREATE TRIGGER IF NOT EXISTS queue_revise_delete AFTER DELETE ON queue
   WHEN OLD.verdict IS NULL OR OLD.verdict IN ('blocked', 'dead') BEGIN
   INSERT INTO meta (key, value) VALUES ('copy_revision', '1')
     ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
 END;
 
--- Each item a change to the copy touched, numbered by its latest change, so a
--- folder watch renders only the files a change since its last pull reaches.
--- The triggers on the tables `copy_revision` follows write it, for the same
--- reason. `''` stands for every item, for a change to the types that every
--- file is rendered by. One row an item, so it holds no more rows than the
--- copy has held items; a watch reads past its own number and deletes nothing,
--- since every folder's watch reads it.
 CREATE TABLE IF NOT EXISTS copy_changes (
   item_id TEXT PRIMARY KEY,
   seq INTEGER NOT NULL
@@ -1017,8 +888,6 @@ CREATE TRIGGER IF NOT EXISTS queue_change_update AFTER UPDATE ON queue
     FROM (SELECT OLD.item_id AS id UNION SELECT OLD.to_id UNION SELECT NEW.item_id UNION SELECT NEW.to_id) WHERE id IS NOT NULL
     ON CONFLICT (item_id) DO UPDATE SET seq = excluded.seq;
 END;
--- As for `queue_revise_delete`: an answered write leaving the queue renders
--- no file again.
 CREATE TRIGGER IF NOT EXISTS queue_change_delete AFTER DELETE ON queue
   WHEN OLD.verdict IS NULL OR OLD.verdict IN ('blocked', 'dead') BEGIN
   INSERT INTO copy_changes (item_id, seq)
@@ -1027,13 +896,6 @@ CREATE TRIGGER IF NOT EXISTS queue_change_delete AFTER DELETE ON queue
     ON CONFLICT (item_id) DO UPDATE SET seq = excluded.seq;
 END;
 
--- Each edge a change to the copy touched, numbered by its latest change, so
--- an app rereads only the edges changed since it last read
--- (`Core::changes_since`). `copy_changes` names an edge's ends, not the edge,
--- and so cannot name an edge that has gone. One row an edge;
--- the writer, as it opens the store, deletes the rows of edges it no longer
--- holds past the latest changes it keeps once there are twice that many, and
--- records where (`store::prune_edge_changes`).
 CREATE TABLE IF NOT EXISTS edge_changes (
   edge_id TEXT PRIMARY KEY,
   seq INTEGER NOT NULL

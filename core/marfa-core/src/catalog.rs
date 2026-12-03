@@ -69,7 +69,6 @@ fn held_types(conn: &Connection) -> Result<HashMap<String, Map<String, Value>>, 
         .collect()
 }
 
-/// `None` for a type the copy does not hold, or where it holds no catalog.
 pub(crate) fn lineage(conn: &Connection, id: &str) -> Result<Option<Lineage>, CoreError> {
     if !store::catalog_held(conn)? {
         return Ok(None);
@@ -85,7 +84,6 @@ fn resolved(
     resolve_item_type(id, held, hints)?.ok_or_else(|| type_not_found(id))
 }
 
-/// By id.
 pub fn item_types(conn: &Connection) -> Result<Vec<ItemType>, CoreError> {
     store::catalog_scope(conn, |conn| {
         let held = held_types(conn)?;
@@ -102,7 +100,6 @@ pub fn item_type(conn: &Connection, id: &str) -> Result<ItemType, CoreError> {
     store::catalog_scope(conn, |conn| resolved(id, &held_types(conn)?, &load(conn)?))
 }
 
-/// An item's tables: its type chain's and, from `core.table` down, its own.
 pub(crate) fn item_tables(
     conn: &Connection,
     type_id: &str,
@@ -115,9 +112,6 @@ pub(crate) fn item_tables(
     })
 }
 
-/// For each host, as `(type, properties)`, whether it declares `table`: the
-/// type registry is built once for all of them. A host of a type the copy
-/// does not hold, or a copy with no catalog, declares none.
 pub(crate) fn declare_table(
     conn: &Connection,
     hosts: &[(String, Map<String, Value>)],
@@ -146,7 +140,6 @@ fn edge_type_of(id: &str, json: &str) -> Result<EdgeType, CoreError> {
     Ok(EdgeType::from_wire(wire)?)
 }
 
-/// By id.
 pub fn edge_types(conn: &Connection) -> Result<Vec<EdgeType>, CoreError> {
     store::catalog_scope(conn, |conn| {
         refuse_unless_held(conn)?;
@@ -199,7 +192,6 @@ pub(crate) fn uncached() -> impl Drop {
     Reads
 }
 
-/// The catalog the copy holds, with the request limit the server last said.
 pub fn load(conn: &Connection) -> Result<Catalog, CoreError> {
     let limit = crate::store::request_limit(conn)?;
     #[cfg(test)]
@@ -276,23 +268,14 @@ fn read_entries(conn: &Connection) -> Result<HashMap<String, CatalogEntry>, Core
     Ok(entries)
 }
 
-/// What only a working copy can say of a catalog: its words as an item shows
-/// them, read from the copy's own rows, and the request limit a write is held
-/// to.
 pub trait CatalogExt {
     /// The text an item holds under its type's title and body properties; a
     /// value that is not a string shows as none.
     fn shown(&self, item: &Item) -> Shown;
 
-    /// `shown`, naming why the properties are empty where the read kept a
-    /// row whose stored properties it could not read.
     fn shown_unreadable(&self, item: &Item, unreadable: &Unreadable) -> Shown;
 
-    /// The name and preview of the item `id`, a part or an excerpt named
-    /// after its host where `types/item-name-part` names it: the copy holds a host out of
-    /// the bin, which it takes as readable, and the item's own title-like
-    /// fields hold no text. A host with no name is `Untitled`, as the
-    /// server names it (`types/item-name-empty`).
+    /// A part or an excerpt is named after its host where `types/item-name-part` names it; a host with no name is `Untitled` (`types/item-name-empty`).
     fn display_held(
         &self,
         conn: &Connection,
@@ -301,8 +284,6 @@ pub trait CatalogExt {
         properties: &Map<String, Value>,
     ) -> Result<ItemDisplay, CoreError>;
 
-    /// Refuses a write whose request body, `payload`, is larger than the
-    /// server said it takes (`queue-and-verdicts/request-over-limit-unsent`).
     fn refuse_over_request_limit(&self, payload: &str) -> Result<(), CoreError>;
 }
 
@@ -364,7 +345,6 @@ impl CatalogExt for Catalog {
     }
 }
 
-/// An edge type as the held rows read, built without a store.
 #[cfg(test)]
 pub(crate) fn edge_type_for_tests(
     id: &str,
@@ -781,7 +761,6 @@ mod tests {
                 .conn()
                 .unwrap()
                 .authorizer(Some(move |ctx: AuthContext<'_>| {
-                    // The fields have been read; hints are a separate statement.
                     if matches!(
                         ctx.action,
                         AuthAction::Read {
@@ -1322,7 +1301,6 @@ mod tests {
             edge_types: Vec::new(),
         };
         store::replace_catalog(&conn, &catalog).unwrap();
-        // A copy written before the creator was left out holds it.
         conn.execute(
             "UPDATE types SET json = json_set(json, '$.provenance.created_by',
                  json('{\"kind\":\"key\",\"id\":\"a\"}'))",
@@ -1394,7 +1372,6 @@ mod tests {
         assert_eq!(item_types(&conn), Err(CoreError::NoCatalog));
         assert_eq!(edge_types(&conn), Err(CoreError::NoCatalog));
         assert_eq!(store::catalog_version(&conn).unwrap(), None);
-        // The witness: an instance with no edge types is a catalog, and answers.
         let conn = held(serde_json::json!([]), serde_json::json!([]));
         assert_eq!(edge_types(&conn), Ok(Vec::new()));
         assert!(matches!(
@@ -1641,7 +1618,6 @@ mod tests {
             store::replace_types(&writing, &types_of(&["acme.a"])).unwrap();
         }
 
-        // `behind` keeps the snapshot from before the commit below.
         behind.execute_batch("BEGIN").unwrap();
         behind
             .query_row("SELECT count(*) FROM meta", [], |_| Ok(()))

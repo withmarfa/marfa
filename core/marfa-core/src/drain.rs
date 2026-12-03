@@ -1,6 +1,4 @@
-//! One pass per call: each sendable row is attempted once, and the pass ends
-//! at the first failure of the environment. Going on would ask a server that
-//! cannot answer once for every row, a connection timeout each.
+//! The pass ends at the first failure of the environment: going on would ask a server that cannot answer once for every row, a connection timeout each.
 
 use std::sync::atomic::AtomicBool;
 
@@ -30,7 +28,6 @@ pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
 use send::send_queue;
 
-/// Judging needs the original read and a table that is still held whole.
 fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     let (WriteKind::WriteRows, Some(item), Some(table)) =
         (row.kind, row.item_id.as_deref(), row.table.as_deref())
@@ -41,10 +38,7 @@ fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
         && crate::tables::state(conn, item, table)?.as_deref() == Some(crate::tables::WHOLE))
 }
 
-/// Whether a drain now has work: a write with no verdict, one blocked for a
-/// reason a drain clears itself, a read-back owed, a body whose names wait,
-/// or a body's answers still to apply. A dead write, or one blocked until
-/// something outside the queue changes, is no reason to drain.
+/// A dead write, or one blocked until something outside the queue changes, is no reason to drain.
 pub(crate) fn would_send(core: &Core) -> Result<bool> {
     let conn = core.conn()?;
     let sendable = store::waiting_writes(&conn)?
@@ -67,7 +61,6 @@ pub fn drain(core: &Core, stop: &AtomicBool) -> Result<DrainReport> {
     drain_keeping(core, stop).map_err(|cut| cut.error)
 }
 
-/// `drain`, keeping what a drain that ends in an error settled before it.
 pub(crate) fn drain_keeping(
     core: &Core,
     stop: &AtomicBool,
@@ -199,9 +192,7 @@ fn expire_for_another_instance(core: &Core, generation: u64) -> Result<()> {
     Ok(())
 }
 
-/// Reads the root where a write was refused for its size, so a limit raised
-/// since is seen with nothing to send. Nothing waits on this read, so a server
-/// that does not answer fails nothing, and the next drain asks again.
+/// Nothing waits on this read, so a server that does not answer fails nothing, and the next drain asks again.
 fn read_limit_refused(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
     if !store::limit_refused(&*core.conn()?)? {
         return Ok(());

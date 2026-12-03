@@ -1,5 +1,3 @@
-//! Storage expressions for the working copy's shared filter compiler.
-
 use marfa_rules::catalog::Catalog;
 use marfa_rules::filter::sql::{self, Bind, Items, Relation, Sink};
 use marfa_rules::filter::{Expression, parse};
@@ -18,12 +16,7 @@ pub use marfa_rules::filter::{
 /// to item the child.
 pub(crate) const PARENT_OF: &str = "parent-of";
 
-/// An expression the copy cannot answer as the server would is refused,
-/// never dropped, but for an edge type the key may not read, which the copy
-/// cannot know. `whole` is the edge types the copy holds whole
-/// (`store::whole_edge_types`): a `backref` term is answered only on one of
-/// them, since a copy holds the other edge types only as its own items draw
-/// them. A `status_group` term reads each type's status field from `catalog`.
+/// An expression the copy cannot answer as the server would is refused, never dropped, but for an edge type the key may not read. A `backref` term is answered only on an edge type the copy holds whole (`store::whole_edge_types`).
 pub(crate) fn narrow(
     filter: Option<&str>,
     beneath: Option<&str>,
@@ -43,10 +36,7 @@ pub(crate) fn narrow(
     Ok(())
 }
 
-/// The ids under the item bound to its one `?`, and that id, by the
-/// `parent-of` edges held, whether or not the copy holds the rows they
-/// join. `UNION`, not `UNION ALL`: a copy can hold a cycle the server would
-/// refuse, from edges queued locally, and only a set ends the walk.
+/// `UNION`, not `UNION ALL`: a copy can hold a cycle the server would refuse, from edges queued locally, and only a set ends the walk.
 pub(crate) fn beneath_walk() -> String {
     format!(
         "WITH RECURSIVE beneath(id) AS (
@@ -58,13 +48,10 @@ pub(crate) fn beneath_walk() -> String {
     )
 }
 
-/// Refuses, before any read, what `narrow` would refuse for this expression
-/// on a copy that holds no edge type whole.
 pub(crate) fn check(filter: &str) -> Result<()> {
     expression_clause(&parse(filter)?, &mut Vec::new(), &[], &Catalog::empty()).map(|_| ())
 }
 
-/// SQL as text with a `?` for each value, the values as the driver is handed them.
 #[derive(Default)]
 pub(crate) struct Compiled {
     pub(crate) text: String,
@@ -154,8 +141,6 @@ pub(crate) fn expression_clause(
     Ok(out.text)
 }
 
-/// A row filter of `marfa_rules::filter::parse_rows` over `table_rows r`, as
-/// the server compiles it over its own rows.
 pub(crate) fn row_clause(expression: &Expression, values: &mut Vec<Value>) -> Result<String> {
     let column = |out: &mut Compiled, function: &str, name: &str| {
         out.push(&format!("{function}(r.body, "));
@@ -174,10 +159,7 @@ pub(crate) fn row_clause(expression: &Expression, values: &mut Vec<Value>) -> Re
     Ok(out.text)
 }
 
-/// An item out of the bin that draws an edge of a `with-hosts` type, read
-/// from the held catalog so a registered type counts, to a host out of the
-/// bin. A host the copy does not hold counts as out of the bin: the copy
-/// cannot know its state (`device/filter-part-unheld-host`).
+/// A host the copy does not hold counts as out of the bin: the copy cannot know its state (`device/filter-part-unheld-host`).
 const PART_SQL: &str = "(items.state <> 'trashed' AND EXISTS (
     SELECT 1 FROM edges e LEFT JOIN items h ON h.id = e.to_id
     WHERE e.from_id = items.id
@@ -245,9 +227,6 @@ mod tests {
         conn
     }
 
-    /// Tasks with status words, a subtype that adds one, a type with no
-    /// status field holding a property of the same name, and a stored word
-    /// the type does not declare.
     fn statuses() -> Connection {
         let conn = conn();
         let catalog = marfa_rules::wire::WireCatalog {
@@ -334,7 +313,6 @@ mod tests {
             );
             store::upsert_item(&conn, &item, None, &Indexing::default()).unwrap();
         }
-        // A series' own `status` enum is not a status word, so it joins no group.
         let series = wire_item(
             "ongoing",
             "core.media.series",
@@ -369,9 +347,6 @@ mod tests {
         assert!(written("reading").is_err());
     }
 
-    /// Hosts in and out of the bin, archived and not held, and parts on
-    /// them by shipped and registered `with-hosts` types, beside an
-    /// `orphan` edge that makes no part.
     fn parts() -> Connection {
         let conn = conn();
         let edge_type = |id: &str, mode: &str| {
@@ -441,8 +416,6 @@ mod tests {
             ids(&conn, Some("part eq false AND state eq \"active\""), None),
             ["host", "mention", "on-binned"]
         );
-        // The witness for `on-binned`: its host back out of the bin makes it
-        // a part again.
         conn.execute("UPDATE items SET state = 'active' WHERE id = 'binned'", [])
             .unwrap();
         assert!(ids(&conn, Some("part eq true"), None).contains(&"on-binned".to_string()));
@@ -477,7 +450,6 @@ mod tests {
             assert_eq!(code, "validation_error");
             assert!(message.contains(said), "{input}: {message}");
         }
-        // A copy that holds no status field answers every group with no row.
         let conn = family();
         assert!(ids(&conn, Some("status_group eq \"completed\""), None).is_empty());
         assert_eq!(ids(&conn, Some("status_group not_exists"), None).len(), 4);
@@ -627,8 +599,6 @@ mod tests {
             [],
         )
         .unwrap();
-        // The witness: before the guard SQLite raised `malformed JSON` for the
-        // whole query, whatever the other rows held.
         let unguarded = conn.query_row(
             "SELECT json_extract(properties, '$.rating') FROM items WHERE id = 'stranger'",
             [],
@@ -800,7 +770,6 @@ mod tests {
             filtered("properties.marks eq 5"),
             ["both", "five", "scalar-five", "whole"]
         );
-        // The scalar 15 is the witness that contains still searches text there.
         assert_eq!(
             filtered("properties.marks contains 5"),
             [
@@ -882,14 +851,12 @@ mod tests {
             held("backref[parent-of] exists AND backref[parent-of] neq \"root\""),
             ["grandchild", "root"]
         );
-        // The outbound side of the same type reads the other end of each edge.
         assert_eq!(held("edge[parent-of] eq \"child\""), ["root"]);
     }
 
     #[test]
     fn refuses_a_backref_the_copy_cannot_answer_whole() {
         let conn = family();
-        // The witness: the same expression is answered once the type is held.
         assert_eq!(
             ids_whole(
                 &conn,
@@ -921,7 +888,6 @@ mod tests {
             };
             assert!(message.contains("backref"), "{message}");
         }
-        // The grammar's own refusal comes first, as the server's does.
         assert!(matches!(
             narrow(
                 Some("backref[x] exists AND title eq 1"),

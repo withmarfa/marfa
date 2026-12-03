@@ -1,5 +1,3 @@
-//! Totals by group over a table the copy holds, as `POST /items/{id}/tables/{table}/groups` answers them.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -34,7 +32,6 @@ fn held(value: ValueRef<'_>) -> Held<'_> {
     }
 }
 
-/// Numbers each row's key through [`Keys`] for as long as the read lasts.
 struct Serving<'a> {
     conn: &'a Connection,
     past_limit: Arc<AtomicBool>,
@@ -74,7 +71,6 @@ impl<'a> Serving<'a> {
         Ok(Serving { conn, past_limit })
     }
 
-    /// Every group a query counts, or the refusal of the group past the limit.
     fn counted(&self, query: &Compiled, adding: &[Adding]) -> Result<Vec<Counted>> {
         let bound: Vec<Bound> = query.values.iter().map(bound_json).collect();
         let found: rusqlite::Result<Vec<Vec<Bound>>> =
@@ -117,7 +113,6 @@ impl Drop for Serving<'_> {
     }
 }
 
-/// The row count and each column's total, read in the order [`totals_sql`] writes them.
 pub(super) fn totals_of(
     found: &mut impl Iterator<Item = Bound>,
     adding: &[Adding],
@@ -133,7 +128,6 @@ pub(super) fn totals_of(
     (total_value("integer", "count", &row_count), totals)
 }
 
-/// `COUNT(*)` and each column's total, after `head`.
 pub(super) fn totals_sql(out: &mut Compiled, head: &str, adding: &[Adding]) {
     out.push(head);
     out.push("COUNT(*)");
@@ -175,7 +169,6 @@ fn key_sql(out: &mut Compiled, grouping: &Grouping, level: usize) {
     );
 }
 
-/// The rows of `table` that `filter` selects, as a `FROM` clause.
 pub(super) fn selection(
     out: &mut Compiled,
     item: &str,
@@ -272,7 +265,6 @@ pub(super) fn groups_from_copy(
     Ok(row_groups::answer(&keys, row_count, totals, &outer, &inner))
 }
 
-/// The zone a device is in, by its IANA name, where the system names one.
 fn device_zone_name() -> Option<String> {
     jiff::tz::reset_system_time_zone_cache();
     jiff::tz::TimeZone::try_system()

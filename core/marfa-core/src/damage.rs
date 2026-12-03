@@ -1,5 +1,3 @@
-//! Recovery of readable writes from a damaged store.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read as _, Seek, SeekFrom};
@@ -24,28 +22,16 @@ pub struct SetAside {
     pub unread: u64,
     /// The id of each unread write whose id could be read.
     pub unread_ids: Vec<String>,
-    /// Whether every write the old queue holds was found, and every record
-    /// that decides how a carried write is sent, and of the bytes an earlier
-    /// set-aside keeps, was read. Where not, or where a write did not read,
-    /// the store set aside may hold writes or records the new store lacks,
-    /// and every byte the cache held as it was set aside stays until that
-    /// store is removed or moved from where the set-aside put it.
+    /// Whether every write in the old queue, and every record that decides how a carried write is sent, was read. Where not, the store set aside may hold what the new one lacks, and its cached bytes stay until it is removed or moved.
     pub whole: bool,
-    /// The carried writes held `blocked` with the reason `record_unread`,
-    /// because a record that decides how each is sent could not be read. A
-    /// caller releases one to send it without that record. Where the store
-    /// is built from another instance than the one the write was made for,
-    /// or that one cannot be told, a release holds it `instance_changed`
-    /// instead.
+    /// Carried writes held `blocked` with `record_unread` because a record that decides how each is sent could not be read; a caller releases one to send it without that record.
     pub record_unread: u64,
 }
 
-/// Where a set-aside makes the new store before it takes the old one's name.
 fn carrying(path: &Path) -> PathBuf {
     store::suffixed(path, ".carrying")
 }
 
-/// Where the new store is made and marked before it takes `carrying`.
 fn making(path: &Path) -> PathBuf {
     store::suffixed(path, ".making")
 }
@@ -55,7 +41,6 @@ const META_SET_ASIDE_TO: &str = "set_aside_to";
 const META_SET_ASIDE: &str = "set_aside";
 const META_SET_ASIDE_MAKING: &str = "set_aside_making";
 
-/// `<prefix><set-aside name>/<hex>`: bytes kept while that store stands.
 const META_KEEPS: &str = "set_aside_keeps/";
 
 // Unread records block only the write kinds whose sending they govern.
@@ -71,7 +56,6 @@ const BY_WRITE: [(&str, &[WriteKind]); 9] = [
     ("refused_when_moved/", &[]),
 ];
 
-/// The kinds a send under another credential guards with a version.
 const VERSION_NAMED: &[WriteKind] = &[
     WriteKind::CreateItem,
     WriteKind::AddTag,
@@ -152,9 +136,7 @@ fn emptied_refusal(path: &Path) -> CoreError {
     }
 }
 
-/// The flag every `StoreDamaged` carries. True while anything stands at the
-/// set-aside's name, because a removal or replacement is refused there,
-/// whether a set-aside left it or not.
+/// True while anything stands at the set-aside's name: a removal or replacement is refused there.
 pub(crate) fn stopped(path: &Path) -> bool {
     carrying(path).symlink_metadata().is_ok()
 }
@@ -222,9 +204,7 @@ pub(crate) fn refuse_unfinished(path: &Path) -> Result<(), CoreError> {
 
 enum Markers {
     Done(String),
-    /// Made by a set-aside that stopped before it carried anything.
     Making,
-    /// Not shown to be a set-aside's.
     Unknown,
 }
 
@@ -347,7 +327,6 @@ fn clear_left(path: &Path, making: &Path) -> Result<(), CoreError> {
     store::remove(making)
 }
 
-/// Whether `making` holds a set-aside's mark, or nothing at all.
 fn left_part_made(making: &Path) -> bool {
     let Ok(held) = making.symlink_metadata() else {
         return false;
@@ -370,9 +349,7 @@ fn left_part_made(making: &Path) -> bool {
     })
 }
 
-/// Whether the write-ahead log `log` holds a committed frame, or cannot be
-/// shown not to. SQLite reads no log beside an empty file. Only the headers
-/// are read, so a log of any size costs no more memory.
+/// Whether the log holds a committed frame, or cannot be shown not to; SQLite reads no log beside an empty file.
 fn commits(log: std::io::Result<File>) -> bool {
     let mut log = match log {
         Ok(log) => log,
@@ -476,7 +453,6 @@ impl Old {
     }
 }
 
-/// The first of `store`'s file and logs that stands.
 fn present(store: &Path) -> Option<PathBuf> {
     store::STORE_FILES
         .iter()
@@ -642,8 +618,6 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Records every byte the cache beside `path` holds, kept while the store
-/// set aside at `aside` stands, since its unread writes may name them.
 fn keep_bytes(tx: &Connection, path: &Path, aside: &Path) -> Result<(), CoreError> {
     let cache = crate::blob::Cache::beside(path);
     let held = cache.sizes().map_err(|error| {
@@ -659,8 +633,6 @@ fn keep_bytes(tx: &Connection, path: &Path, aside: &Path) -> Result<(), CoreErro
     Ok(())
 }
 
-/// The bytes each set-aside that could not read every write keeps, by hex,
-/// while the store it set aside stands where `beside` names it.
 pub(crate) fn kept_bytes(
     conn: &Connection,
     beside: impl Fn(&str) -> PathBuf,
@@ -668,8 +640,6 @@ pub(crate) fn kept_bytes(
     Ok(keeps(conn, beside)?.0)
 }
 
-/// Forgets the bytes kept for each store set aside that is gone, since a
-/// later set-aside can take its name.
 pub(crate) fn forget_gone_keeps(
     conn: &Connection,
     beside: impl Fn(&str) -> PathBuf,
@@ -680,7 +650,6 @@ pub(crate) fn forget_gone_keeps(
     Ok(())
 }
 
-/// The bytes kept, and the stores set aside shown gone.
 fn keeps(
     conn: &Connection,
     beside: impl Fn(&str) -> PathBuf,
@@ -703,7 +672,6 @@ fn keeps(
     Ok((kept, gone))
 }
 
-/// Unless shown gone, as a store a person moved or removed is.
 fn stands(path: &Path) -> bool {
     !matches!(
         path.symlink_metadata(),
@@ -801,8 +769,7 @@ fn finish(path: &Path) -> Result<Option<SetAside>, CoreError> {
     })
 }
 
-/// The answer the new store at `path` holds, given once: its markers go
-/// as it is read.
+/// Given once: the new store's markers go as it is read.
 fn answer(path: &Path) -> Result<Option<SetAside>, CoreError> {
     let conn = store::open(path)?;
     let (Some(_), Some(done)) = (
@@ -835,10 +802,7 @@ fn stop_if_asked(named: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Fills the queue columns an older store lacked, as an upgrade from it
-/// would, from what its `meta` says. Where that does not read, a write is
-/// made for an instance that cannot be told, as is a write held
-/// `record_unread` where the instance its set-aside recorded does not read.
+/// Fills the queue columns an older store lacked, as an upgrade would, from its `meta`.
 fn fill_columns(
     tx: &Connection,
     old: Option<&Connection>,
@@ -865,12 +829,9 @@ fn fill_columns(
     Ok(())
 }
 
-/// What could be read of a damaged queue.
 struct Read {
-    /// The columns of this build's queue that the rows hold, in order.
     columns: Vec<String>,
     rows: Vec<Vec<Value>>,
-    /// Each write found but not read, with its id where an index names it.
     unread: Vec<Option<String>>,
     whole: bool,
     /// The highest `seq` or queue number found, read or not. No `seq` is
@@ -994,7 +955,6 @@ fn walk(old: &Connection, sql: &str, found: &mut BTreeMap<i64, Option<String>>) 
     })
 }
 
-/// What the old store's meta says of a key.
 enum Said {
     Known(Option<String>),
     Unknown,
@@ -1081,7 +1041,6 @@ fn scan(
     }
 }
 
-/// The whole indexes of `table` on `column` alone.
 fn by_key_index(old: &Connection, table: &str, column: &str) -> Vec<String> {
     let listed = (|| -> rusqlite::Result<Vec<(String, bool)>> {
         let mut query = old.prepare("SELECT name, partial FROM pragma_index_list(?1)")?;

@@ -127,7 +127,6 @@ pub(crate) struct Context {
     pub(crate) instance: String,
     declaration: [Option<String>; 3],
     building: bool,
-    /// Shared by every request of the operation that captured it.
     confirmation: Arc<Confirmation>,
 }
 
@@ -159,19 +158,15 @@ impl Context {
         })
     }
 
-    /// Sends each request only once the server's root names the copy's
-    /// instance, confirmed once for the operation and again after a renewal.
+    /// Confirmed once for the operation and again after a renewal.
     pub(crate) fn http(&self, http: &Http) -> Http {
         http.for_reach(&self.fence).confirming(&self.confirmation)
     }
 
-    /// Whether the copy was still being filled when this was captured.
     pub(crate) fn building(&self) -> bool {
         self.building
     }
 
-    /// Takes `confirmation` where it is for this copy's instance, for a read
-    /// that follows a write the same call confirmed.
     pub(crate) fn sharing(mut self, confirmation: Option<&Arc<Confirmation>>) -> Self {
         if let Some(confirmation) = confirmation
             && confirmation.instance() == self.instance
@@ -285,10 +280,7 @@ impl Context {
     }
 }
 
-/// What the copy was as a hydration's attempt began, so a refusal of the
-/// credential or the reach before the attempt holds a context of its own still
-/// ends what the copy answers. A stale copy holds no reach to capture a
-/// context under, so its generation alone says it is the same copy.
+/// A stale copy holds no reach to capture a context under, so its generation alone says it is the same copy.
 pub(crate) struct Before {
     generation: u64,
     context: Option<Context>,
@@ -330,14 +322,11 @@ impl Before {
     }
 }
 
-/// `expire`, recording that a server at the copy's origin answered as
-/// another instance (`store::another_instance_answered`).
 pub(crate) fn expire_for_another_instance(conn: &Connection) -> Result<()> {
     expire(conn)?;
     store::meta_set(conn, store::META_ANOTHER_INSTANCE, "1")
 }
 
-/// `expire`, for the `copy_expired` reason `reason`.
 fn expire_for(conn: &Connection, reason: &str) -> Result<()> {
     if reason == crate::http::INSTANCE_CHANGED {
         expire_for_another_instance(conn)
@@ -362,12 +351,8 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     store::meta_delete(conn, FENCE)
 }
 
-/// The reach the copy was last built under, which an expiry keeps until a
-/// hydration names its own.
 const BUILT_UNDER: &str = "reach_built_under";
 
-/// The reach the rows the copy holds were read under: the one it holds, the
-/// one a refill under way began under, or the one it held before it expired.
 pub(crate) fn built_under(conn: &Connection) -> Result<Option<String>> {
     if let Some(fence) = store::meta_get(conn, FENCE)? {
         return Ok(Some(fence));
@@ -378,13 +363,11 @@ pub(crate) fn built_under(conn: &Connection) -> Result<Option<String>> {
     store::meta_get(conn, BUILT_UNDER)
 }
 
-/// Names `fence` as the reach the copy is built under.
 pub(crate) fn build_under(conn: &Connection, fence: &str) -> Result<()> {
     store::meta_set(conn, FENCE, fence)?;
     store::meta_delete(conn, BUILT_UNDER)
 }
 
-/// Holds nothing `expire` would drop.
 pub(crate) fn expired(conn: &Connection) -> Result<bool> {
     for key in [store::META_EVENT_CURSOR, store::META_HYDRATE_STATE, FENCE] {
         if store::meta_get(conn, key)?.is_some() {
@@ -401,8 +384,6 @@ pub(crate) fn listed(conn: &Connection, id: &str) -> Result<bool> {
     Ok(store::meta_get(conn, &format!("item_listed/{id}"))?.as_deref() == Some("true"))
 }
 
-/// Whether the server answered the row since the slice was last cleared: a
-/// row the queue alone holds carries no mark.
 pub(crate) fn answered(conn: &Connection, id: &str) -> Result<bool> {
     Ok(store::meta_get(conn, &format!("item_listed/{id}"))?.is_some())
 }
@@ -416,8 +397,6 @@ pub(crate) fn set_listed(conn: &Connection, id: &str, listed: bool) -> Result<()
     )
 }
 
-/// A pin the hydration's early read answered, whose answer the listings have
-/// not yet counted as theirs.
 pub(crate) fn early(conn: &Connection, id: &str) -> Result<bool> {
     Ok(store::meta_get(conn, &format!("item_early/{id}"))?.is_some())
 }
@@ -444,14 +423,11 @@ mod tests {
             Err(CoreError::Decoding(message)) => message,
             other => panic!("{data}: {other:?}"),
         };
-        // A field of the wrong type stands before the place the data stops.
         let cut = message(r#"{"listed":"yes","event_type":"item.created","item":{"id""#);
         assert!(cut.starts_with("an event the stream sent"), "{cut}");
         assert!(!cut.contains("yes"), "{cut}");
         message(r#"{"event_type":"item.created","item":{"id""#);
 
-        // The witness: the same field of the wrong type, with the data whole,
-        // is a frame the copy cannot accept.
         for data in [
             r#"{"listed":"yes","event_type":"item.created"}"#,
             r#"{"listed":1,"event_type":"item.created"}"#,
@@ -484,7 +460,6 @@ mod tests {
             event_payload(Some("stream_cursor"), None, &marker).unwrap_err(),
             invalid()
         );
-        // The witness: the same marker naming its cursor once is accepted.
         let once = format!(
             r#"{{"event_type":"stream_cursor","cursor":"2","instance_id":"i","reach":"{fence}"}}"#
         );
@@ -973,7 +948,6 @@ mod tests {
                 server.paths()
             );
             if !replaced {
-                // The witness: the walk goes on under the new credential.
                 hydrated.unwrap();
                 assert_eq!(server.seen("/items").len(), 2);
                 continue;
@@ -1055,7 +1029,6 @@ mod tests {
         );
         assert!(!store::hydrated(&core.conn().unwrap()).unwrap());
         assert!(matches!(core.get("x"), Err(CoreError::HydrationIncomplete)));
-        // The witness: the same copy hydrates whole when it is not stopped.
         let report = core
             .hydrate_until(
                 &types,
@@ -1099,7 +1072,6 @@ mod tests {
         );
         assert_eq!(server.asked(), 0, "a stopped hydration went to the server");
         assert_eq!(core.status().unwrap().hydration, crate::Hydration::Never);
-        // The copy still saves and still reads what it saved.
         assert!(
             core.get(saved.item_id.as_deref().unwrap())
                 .unwrap()
@@ -1176,7 +1148,6 @@ mod tests {
             assert!(matches!(ended, Err(CoreError::Canceled)), "{ended:?}");
             assert!(raised.elapsed() < std::time::Duration::from_secs(3));
         });
-        // The cursor is where it was, and the copy is still whole.
         assert!(store::hydrated(&core.conn().unwrap()).unwrap());
         assert_eq!(
             store::meta_get(&core.conn().unwrap(), store::META_EVENT_CURSOR)
@@ -1503,7 +1474,6 @@ mod tests {
         let (_dir, core) = core(&server);
         ready(&core);
         let answered = || store::another_instance_answered(&core.conn().unwrap()).unwrap();
-        // The witness: an expiry for another reason records nothing.
         let context = Context::capture(&core.conn().unwrap()).unwrap();
         context.expire(&core, "reach_changed").unwrap();
         assert!(!answered());

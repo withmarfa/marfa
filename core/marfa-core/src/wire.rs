@@ -73,7 +73,6 @@ pub struct WireEdge {
     pub updated_at: String,
 }
 
-/// The first page of one edge type's edges, inline on an item.
 pub type WireEdgeBlock = WirePage<WireEdge>;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -133,7 +132,6 @@ pub struct EventPayload {
     pub cursor: Option<String>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub min_retained_id: Option<String>,
-    /// The log's head, which a `cursor_ahead` frame names.
     #[serde(default, deserialize_with = "lenient_string")]
     pub head: Option<String>,
     #[serde(default)]
@@ -178,7 +176,6 @@ pub struct RowChange {
 pub struct WireConflictResolution {
     #[serde(default)]
     pub fields: Vec<String>,
-    /// Each field to the strategy that settled it.
     #[serde(default)]
     pub strategy: Map<String, Value>,
     #[serde(default)]

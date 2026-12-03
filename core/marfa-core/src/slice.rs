@@ -1,7 +1,4 @@
-//! What a slice holds beyond its types and tier: the states, filter and
-//! `beneath` of the query a folder shows, compiled once to SQL on `items`, so
-//! that the rows a copy holds and the files a folder writes cannot drift
-//! apart.
+//! The slice's query (states, filter, `beneath`) compiled once to SQL on `items`, so the copy's rows and a folder's files cannot drift apart.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,31 +9,25 @@ use crate::model::ItemState;
 use marfa_rules::catalog::Catalog;
 use marfa_rules::query::{StateFault, check_states};
 
-/// A slice with a query also takes the conflicted copies of the types and
-/// tier it takes, whatever the filter says, so a conflict made by a write
-/// to a member stays in reach of the copy that made it.
+/// A slice with a query also takes the conflicted copies of its types and tier, whatever the filter says, so a conflict made by a write to a member stays in reach.
 pub(crate) const CONFLICTED_COPY_LISTING: &str = "tags=conflicted-copy";
 
 /// The events that move a row between states and change nothing else of
 /// it a query reads but its state, `updated_at` and `version`.
 const MOVES: [&str; 3] = ["item.trashed", "item.restored", "item.state_changed"];
 
-/// The member states of a query that names none.
 const DEFAULT_STATES: [ItemState; 2] = [ItemState::Active, ItemState::Archived];
 
-/// The order states are kept and sent in, so two queries naming the same
-/// states compare equal.
+/// So two queries naming the same states compare equal.
 const STATE_ORDER: [ItemState; 3] = [ItemState::Active, ItemState::Archived, ItemState::Trashed];
 
-/// A narrowing of a slice past its types and tier. A slice with none holds
-/// every row of its types and tier, in every state.
+/// A narrowing past types and tier; none holds every row in every state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliceQuery {
     /// The member states: `active`, `archived` or both. `None` is both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub states: Option<Vec<String>>,
-    /// The listing grammar's filter expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
     /// An item id whose `parent-of` descendants, and itself, are the members.
@@ -47,10 +38,8 @@ pub struct SliceQuery {
     pub nothing: bool,
 }
 
-/// The keys a server listing narrowed by a query sends.
 #[derive(Clone)]
 pub(crate) struct Listing {
-    /// Comma-separated, as `GET /items` takes it.
     pub state: String,
     pub filter: Option<String>,
     pub beneath: Option<String>,
@@ -100,10 +89,7 @@ impl SliceQuery {
         states
     }
 
-    /// Whether a filter term needs edges or another row, which a copy is
-    /// not narrowed by: a row's place under `beneath` follows `parent-of`
-    /// alone, which the copy holds whole, but an `edge`, `backref` or `part`
-    /// term reads edges and rows it may not hold.
+    /// A filter term that needs edges or another row, which a copy is not narrowed by: `beneath` follows `parent-of` alone, which the copy holds whole, but `edge`, `backref` and `part` read edges and rows it may not hold.
     pub(crate) fn relational(&self) -> Result<bool> {
         Ok(match &self.filter {
             Some(filter) => crate::filter::reads(filter)?.relational,
@@ -118,13 +104,7 @@ impl SliceQuery {
         })
     }
 
-    /// Whether an event of `kind` that leaves a row in `state` can bring
-    /// into a copy narrowed by this query a row the copy did not hold, where
-    /// the copy held every row it took before the event. A move between
-    /// states leaves the row's properties and tags as they were, so it can
-    /// only where the row is now in a state the copy holds and either the
-    /// copy leaves out a state the row may have moved from or the filter
-    /// reads what a move writes. Any other event can.
+    /// Whether an event that leaves a row in `state` can bring into the copy a row it did not hold. A move between states leaves properties and tags as they were, so it can only where the row is now in a held state and either the copy leaves out a state the row may have come from or the filter reads what a move writes. Any other event can.
     pub(crate) fn move_may_take(&self, kind: &str, state: &str) -> Result<bool> {
         if !MOVES.contains(&kind) {
             return Ok(true);
@@ -143,11 +123,7 @@ impl SliceQuery {
             })
     }
 
-    /// The narrowing a copy holds for this query: its states always named,
-    /// in one order, its `beneath`, and its filter only where it needs no
-    /// edges or another row, since a copy cannot yet be narrowed by them.
-    /// `None` where that narrows nothing, so a copy of the query holds what
-    /// a copy of its types and tier always has.
+    /// States always named, in one order, `beneath`, and the filter only where it needs no edges or other rows. `None` where that narrows nothing.
     pub(crate) fn for_copy(&self) -> Result<Option<SliceQuery>> {
         let member = self.member_states();
         let filter = if self.relational()? {
@@ -170,8 +146,6 @@ impl SliceQuery {
         }))
     }
 
-    /// What the query shows, as clauses on `items`: its member states,
-    /// filter and `beneath`.
     pub(crate) fn narrow(
         &self,
         catalog: &Catalog,
@@ -193,14 +167,7 @@ impl SliceQuery {
         )
     }
 
-    /// What a copy narrowed by this query takes of the rows its types and
-    /// tier take, as clauses on `items`: a member, in the bin or not, and a
-    /// conflicted copy in one of those states.
-    ///
-    /// The query's `beneath` is answered by the reach the last settle wrote
-    /// (`beneath_reach`), not by the edges held now, so a row is held by the
-    /// same answer from one settle to the next whatever order the edges
-    /// between them arrive in.
+    /// The query's `beneath` is answered by the reach the last settle wrote (`beneath_reach`), not the edges held now, so a row is held by the same answer from one settle to the next whatever order edges arrive in.
     pub(crate) fn takes(
         &self,
         catalog: &Catalog,
@@ -235,9 +202,7 @@ impl SliceQuery {
         Ok(())
     }
 
-    /// Whether a copy narrowed by this query holds every member of `asked`:
-    /// where it narrows by states alone and holds each state `asked` names,
-    /// or where it holds the narrowing a copy of `asked` would.
+    /// Whether a copy narrowed by this query holds every member of `asked`.
     pub(crate) fn covers(&self, asked: &SliceQuery) -> Result<bool> {
         if self.nothing {
             return Ok(false);
@@ -252,8 +217,7 @@ impl SliceQuery {
         Ok(asked.for_copy()?.as_ref() == Some(self))
     }
 
-    /// Whether the copy lists its conflicted copies apart: only a filter or
-    /// `beneath` leaves them out of the main listing.
+    /// Only a filter or `beneath` leaves conflicted copies out of the main listing.
     pub(crate) fn lists_conflicted_apart(&self) -> bool {
         self.filter.is_some() || self.beneath.is_some()
     }
@@ -268,7 +232,6 @@ impl SliceQuery {
     }
 }
 
-/// A clause no row meets.
 const NO_ROW: &str = "0";
 
 fn push_states(states: &[&str], clauses: &mut Vec<String>, values: &mut Vec<Value>) {
@@ -279,7 +242,6 @@ fn push_states(states: &[&str], clauses: &mut Vec<String>, values: &mut Vec<Valu
     values.extend(states.iter().map(|state| Value::String((*state).into())));
 }
 
-/// How a query is read of one row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reading {
     /// Whether the folder shows the row (`SliceQuery::narrow`).
@@ -289,14 +251,9 @@ pub(crate) enum Reading {
     Holds,
 }
 
-/// Clauses on `items` and the values they bind, judged before the query:
-/// a folder's types and tier, or nothing where the slice judges them.
 pub(crate) type Scope = (Vec<String>, Vec<Value>);
 
-/// Whether the row held under `id` meets `scope` and `query`, read as
-/// `reading`. `false` where the copy holds no such row. Edge terms are
-/// answered on the edge types the copy holds whole, as every other read of
-/// the copy answers them.
+/// Edge terms are answered on the edge types the copy holds whole, as every other read of the copy answers them.
 pub(crate) fn judge_held(
     conn: &rusqlite::Connection,
     catalog: &Catalog,
@@ -321,10 +278,7 @@ pub(crate) fn judge_held(
     Ok(conn.query_row(&sql, rusqlite::params_from_iter(bound), |row| row.get(0))?)
 }
 
-/// `judge_held` on the row `stage` writes, in a transaction that is rolled
-/// back whatever happens, so the copy is as it was. `stage` answers the id
-/// of the row it wrote; `None` where it wrote none, and nothing is judged.
-/// `conn` must not be in a transaction.
+/// Runs in a transaction rolled back whatever happens, so the copy is as it was; `conn` must not be in a transaction.
 pub(crate) fn judge_staged(
     conn: &rusqlite::Connection,
     catalog: &Catalog,
@@ -342,9 +296,7 @@ pub(crate) fn judge_staged(
     Ok(Some(judged))
 }
 
-/// The ids a settle of `beneath` reaches under `root` by the edges held now
-/// (`store::beneath_edges`): `root` and every id under it, held as a row or
-/// not. `UNION` ends the walk on a cycle, as `filter::beneath_walk` does.
+/// `root` and every id under it, held as a row or not. `UNION` ends the walk on a cycle, as `filter::beneath_walk` does.
 pub(crate) fn beneath_ids(
     conn: &rusqlite::Connection,
     root: &str,
