@@ -871,6 +871,7 @@ jobs:
           name: release-${{ needs.version.outputs.version }}
           path: artifacts
 
+      # A re-run rebuilds the files, and a registry may already hold the earlier ones, so a draft is given only the files it lacks.
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -901,6 +902,7 @@ jobs:
             exit 1
           fi
 
+      # Read from the release, not this run: a draft keeps files from an earlier run's build.
       - name: Check the release's archives against its checksums
         env:
           GH_TOKEN: ${{ github.token }}

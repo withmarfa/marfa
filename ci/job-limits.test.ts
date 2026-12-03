@@ -26,35 +26,47 @@ const LIMITS: Record<string, number> = {
   "ci.yml:stop-after-typecheck": 3,
   "ci.yml:stop-after-lint": 3,
   "ci.yml:workspace-tests": 5,
+  // Room for a cold Rust cache.
   "ci.yml:core-checks": 60,
   "ci.yml:core-checks-linux": 40,
   "ci.yml:core-deny": 10,
+  // Room for a cold build of the one crate.
   "ci.yml:core-fault-injection": 10,
+  // Room for a cold native build: a change to what the readers are built from builds PDFium and Tesseract again.
   "ci.yml:core-native": 50,
+  // The same cold native build, then 5 minutes of fuzzing.
   "ci.yml:core-fuzz": 50,
   "ci.yml:conformance-offline": 10,
   "ci.yml:mcp-conformance": 5,
   "ci.yml:conformance": 3,
+  // The same cold native build.
   "ci.yml:rust-contract": 45,
   "ci.yml:rust-contract-release": 45,
   "ci.yml:rust-contract-shards": 25,
   "ci.yml:rust-contract-release-check": 10,
   "ci.yml:rust-contract-score": 10,
+  // Room for installing the object store and Litestream from outside archives.
   "ci.yml:restore-drill": 30,
   "ci.yml:rust-contract-macos": 40,
   "ci.yml:rust-contract-macos-shards": 50,
   "ci.yml:rust-contract-macos-score": 5,
+  // The cold native build again, then the image.
   "ci.yml:image": 60,
+  // Room for a cold build of the rules crate and its tests.
   "ci.yml:types-freshness": 15,
   "ci.yml:version-fields": 5,
+  // The same cold build of the rules crate.
   "ci.yml:clients-freshness": 15,
   "ci.yml:gate": 3,
   "ci.yml:report-failure": 5,
+  // Room for a slow Mac, with the Swift package built and the Node module tests still to run.
   "core-live.yml:live": 75,
   "core.yml:report-failure": 5,
+  // The Rust analysis takes 11 to 17 minutes; the others a few.
   "codeql.yml:analyze": 30,
   "benchmarks.yml:server": 30,
   "benchmarks.yml:benchmarks": 105,
+  // The seed alone takes 15 to 45 minutes; each step has a budget of its own, and the test below holds the job to their sum.
   "benchmarks.yml:scale": 180,
   "benchmarks.yml:report-failure": 5,
   "cloudflared-upkeep.yml:check": 5,
@@ -68,12 +80,15 @@ const LIMITS: Record<string, number> = {
   "release.yml:require-green-core": 5,
   "release.yml:version": 5,
   "release.yml:programs-macos": 90,
+  // `sign-binary.sh` waits up to 30 minutes for Apple's notary, for each of three programs.
   "release.yml:sign": 105,
   "release.yml:programs-linux": 70,
   "release.yml:run-linux": 5,
   "release.yml:collect": 5,
   "release.yml:image": 15,
+  // Pulls from the package registries and the image registry, which can stall.
   "release.yml:install-proof": 10,
+  // Uploads to GitHub, npm and the image registry, which can stall.
   "release.yml:publish": 15,
   "release.yml:tap": 5,
 };
@@ -93,16 +108,20 @@ const jobsOf = (file: string): [string, Job][] =>
   );
 
 const KEPT_ON_SUCCESS = new Set([
+  // The score job reads every shard's report, and each shard downloads the server the build made: inputs, not diagnostics.
   "ci.yml:rust-contract:Keep the server",
   "ci.yml:rust-contract-release:Keep the server without test hooks",
   "ci.yml:rust-contract-shards:Keep the report",
   "ci.yml:rust-contract-release-check:Keep the report",
   "ci.yml:rust-contract-macos:Keep what is under test",
   "ci.yml:rust-contract-macos-shards:Keep the report",
+  // A shard passes when a test fails, which only the score reports, so its log is kept for that failure.
   "ci.yml:rust-contract-shards:Keep the server log",
   "ci.yml:rust-contract-release-check:Keep the server log",
+  // Both nightly jobs download it, so it is an input and not a diagnostic.
   "benchmarks.yml:server:Keep the server",
   "benchmarks.yml:benchmarks:Keep the load reports",
+  // The next night reads it to show a change, so a passing night keeps it too.
   "benchmarks.yml:scale:Keep the scale figures",
 ]);
 

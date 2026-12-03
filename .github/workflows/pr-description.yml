@@ -15,6 +15,7 @@ permissions:
 jobs:
   description:
     name: Pull request description
+    # A skipped job satisfies a required check, so a bot's pull request (Dependabot and the like) passes without a description.
     if: ${{ github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

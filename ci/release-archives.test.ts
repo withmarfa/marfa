@@ -201,6 +201,7 @@ describe("the workflow builds the programs for every platform", () => {
     );
     expect(notices).toBeGreaterThanOrEqual(0);
     expect(fetched).toBeGreaterThan(notices);
+    // After the Linux build that runs inside the image and exits early, so it runs outside it.
     expect(fetched).toBeGreaterThan(script.indexOf("exit 0"));
   });
 });
@@ -1180,6 +1181,7 @@ echo '${details}' >&2
         env: {
           ...process.env,
           PATH: `${bin}:${process.env.PATH ?? ""}`,
+          // A runner may have go in a system folder, so a name nothing provides stands for none.
           MARFA_CLOUDFLARED_GO:
             setup.go === null ? "marfa-test-no-go" : join(bin, "go"),
           MARFA_CLOUDFLARED_PINS: join(directory, "pins.txt"),

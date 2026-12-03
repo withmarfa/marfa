@@ -1,5 +1,6 @@
 name: CodeQL
 
+# CodeQL is not a required check, so a path filter that starts no run leaves no check pending.
 on:
   push:
     branches: [main]

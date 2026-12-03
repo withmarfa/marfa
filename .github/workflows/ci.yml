@@ -880,6 +880,7 @@ jobs:
           echo "Vitest exited with status $status."
           test -s "$report"
 
+      # Reads the server's log, so it runs before the stop that clears the state directory.
       - name: Hold every status observed to its declaration
         if: ${{ !cancelled() && matrix.statuses }}
         working-directory: conformance

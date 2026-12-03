@@ -1,6 +1,6 @@
 name: PDFium upkeep
 
-# It opens no pull request: GitHub Actions may not create pull requests in this
+# This workflow opens no pull request: GitHub Actions may not create pull requests in this
 # repository, and one opened with the workflow's token would start no CI. A
 # person or agent opens it from the issue, adds the hashes of the new libraries
 # to `native/pdfium-libraries.txt`, and its `Core native` job decides.
