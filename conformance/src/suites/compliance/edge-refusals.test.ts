@@ -249,7 +249,6 @@ describe("POST /edges refusals", () => {
       to_id: b,
     });
 
-    // A fresh id names no held edge, so it is not a repeat of the first.
     const otherId = await client.createEdge({
       id: uuidv7(),
       from_id: a,
@@ -295,8 +294,6 @@ describe("POST /edges refusals", () => {
     const all = await client.listItemEdges(a);
     expect(all.data.data.map((e) => e.edge_type)).toEqual([registered]);
 
-    // A key whose edge map does not reach the name is refused for its map
-    // before the name is looked up.
     const narrow = await keyClient("unreg-narrow", {
       type_permissions: { "*": "write" },
       edge_permissions: { about: "write" },
@@ -325,8 +322,6 @@ describe("POST /edges refusals", () => {
       expect(r.error?.error.code, JSON.stringify(body)).toBe("invalid_id");
     }
 
-    // The same bodies with well-formed ids are accepted, so the refusals
-    // above are the ids.
     const ok = await makeEdge(a, b);
     expect(ok.from_id).toBe(a);
     const held = await client.listItemEdges(a);
@@ -508,8 +503,6 @@ describe("PATCH /edges/{id} versions and grants", () => {
       type_permissions: { "*": "write" },
       edge_permissions: { references: "read" },
     });
-    // Reads the edge, so the refusals below are for its write and not an
-    // edge the key cannot see.
     const seen = await reader.getEdge(edge.id);
     expect(seen.status).toBe(200);
 

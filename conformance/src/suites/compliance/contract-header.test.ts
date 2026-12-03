@@ -6,15 +6,8 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The contract version on the answers that need a setting to be reached
- * (`instance/contract-header`): a request the limiter refuses and a
- * cross-origin preflight the CORS layer answers. The shared server runs with
- * the limiter off and no origin allowed, so both are made on a server of the
- * fixture's own.
- */
+// Runs on a server of its own: the shared one has the limiter off and no origin allowed.
 const ORIGIN = "https://app.example.test";
-/** Low enough to reach in a handful of reads: a read is allowed twice it. */
 const LIMIT = 3;
 
 let server: FreshServer | undefined;

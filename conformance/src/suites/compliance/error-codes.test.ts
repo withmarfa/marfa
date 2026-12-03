@@ -53,8 +53,6 @@ describe("error codes", () => {
       });
       expect(response.status).toBe(400);
       expect(response.error?.error.code).toBe("validation_error");
-      // The field, which is what a generic code has to carry to be useful:
-      // without it a caller cannot tell this from a body wrong elsewhere.
       const errors = response.error?.error.details?.errors as
         { path: string }[] | undefined;
       expect(errors?.[0]?.path).toBe("type");
@@ -68,10 +66,6 @@ describe("error codes", () => {
       expect(response.error?.error.code).toBe("invalid_id");
     });
   });
-
-  // A duplicate (source, source_id) pair on POST /items is a natural-key
-  // upsert, so there is no duplicate-source refusal to pin; the upsert is
-  // asserted in correctness/dedup.test.ts.
 
   describe("item_not_found", () => {
     it("returns 404 for non-existent item", async () => {
@@ -90,8 +84,6 @@ describe("error codes", () => {
       expect(r.ok).toBe(true);
       trackItem(ctx, r.data.item.id);
 
-      // No snapshot exists for version 999, so there is no ancestor to merge
-      // against and the write cannot be a version conflict.
       const updated = await client.updateItem(r.data.item.id, {
         properties: { title: "Conflict test" },
         version: 999,
@@ -188,13 +180,7 @@ describe("error codes", () => {
 
   describe("provenance_collision", () => {
     it("is declared by no door, because nothing raises it", async () => {
-      // The code was mapped to 409 and declared on five doors while no code
-      // path ever threw it, so three published refusals described a gesture
-      // the server never refuses. Nothing over the wire can produce it, so
-      // the only assertable claim is its absence from the document, and the
-      // whole document is searched rather than the five doors it sat on:
-      // the defect was a declaration nobody could reach, and a new one would
-      // be just as unreachable wherever it landed.
+      // Nothing over the wire can produce it, so the only assertable claim is its absence from the whole document.
       const response = await fetch(`${apiUrl}/openapi.json`);
       expect(response.status).toBe(200);
       const document = await response.text();
@@ -226,17 +212,12 @@ describe("error codes", () => {
 
 type Fill = "unknown" | "well-formed" | "malformed";
 
-/**
- * Bodies a published door takes whatever they hold, so the refusal this test
- * looks for never comes and the request would write.
- */
 const TAKES_ANY_BODY: Record<string, string> = {
   "POST /blobs": "the bytes of a blob",
   "PUT /config": "an empty object is an update that changes nothing",
   "PATCH /config": "an empty object is an update that changes nothing",
 };
 
-/** The codes in the table at the end of `spec/errors.md`. */
 function tableCodes(): Set<string> {
   const chapter = readFileSync(resolve(SPEC_DIR, "errors.md"), "utf8");
   const start = chapter.indexOf("<!-- errors-table:start -->");
@@ -250,14 +231,9 @@ function tableCodes(): Set<string> {
   );
 }
 
-/** POST operations that answer a question and write nothing. */
 const CHECKS_WITHOUT_WRITING = new Set(["POST /config/address-check"]);
 
-/**
- * Operations that take no body and act on the whole instance, sent here only
- * by credentials they refuse: the keys that hold their permission would
- * change what other files on the shared server rely on.
- */
+// Sent only by credentials they refuse: a key that holds their permission would change what other files on the shared server rely on.
 const WHOLE_INSTANCE_WRITES: Record<string, string> = {
   "POST /trash/empty":
     "empties the bin of every type the key reads, other files' items with it",
@@ -307,11 +283,6 @@ describe("every refusal's code", () => {
     }
     expect(doors.length).toBeGreaterThan(90);
 
-    /**
-     * A path with each parameter filled in with a value the instance holds
-     * nothing under: an unknown identifier, one in the shape the parameter
-     * takes, or one in no shape.
-     */
     const filled = (template: string, fill: Fill) =>
       template.replace(/\{([^}]+)\}/g, (_, name: string) => {
         if (fill === "malformed") return "not-a-valid-id";
@@ -365,8 +336,6 @@ describe("every refusal's code", () => {
         bodies: [0, 3, 4],
       },
       {
-        // This credential can manage the instance, so send only bodies
-        // that cannot be accepted as an object.
         name: "a key holding management grants",
         headers: { Authorization: `Bearer ${operator!}` },
         bodies: [0, 1, 2],

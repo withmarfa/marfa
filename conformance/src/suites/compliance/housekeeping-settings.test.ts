@@ -13,15 +13,8 @@ import {
 } from "../../utils/moved-clock.js";
 import { listened, settingLines } from "../../utils/refused-boot.js";
 
-/**
- * The settings that set how long the server keeps a kind of record: the one
- * rule each has for its value, at boot, and the cleanup job that reads it
- * running at the largest value it accepts.
- */
-
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Counted in days, 0 through 36500. */
 const DAYS = [
   "MARFA_AUDIT_RETENTION_DAYS",
   "MARFA_TRASH_RETENTION_DAYS",
@@ -31,7 +24,6 @@ const DAYS = [
   "MARFA_REVOKED_GRANT_RETENTION_DAYS",
   "MARFA_GRANT_INACTIVITY_DAYS",
 ] as const;
-/** Counted in hours, 0 through 876000. */
 const HOURS = ["MARFA_UNAPPROVED_APP_RETENTION_HOURS"] as const;
 
 const MAX_DAYS = 36_500;
@@ -39,14 +31,11 @@ const MAX_HOURS = 876_000;
 
 const ALL = [...DAYS, ...HOURS];
 
-/** The largest value each setting accepts. */
 const WIDEST: Record<string, string> = {
   ...Object.fromEntries(DAYS.map((name) => [name, String(MAX_DAYS)])),
   ...Object.fromEntries(HOURS.map((name) => [name, String(MAX_HOURS)])),
 };
 
-/** Each setting's way outside its range: past the largest value, below 0,
- *  not whole, and not a number. */
 const OUTSIDE = (max: number): string[] => [
   String(max + 1),
   "-1",
@@ -59,16 +48,10 @@ const RANGE: Record<string, string> = {
   ...Object.fromEntries(HOURS.map((name) => [name, "from 0 to 876000"])),
 };
 
-/** The largest value of each setting, to put one step past. */
 const LARGEST = (name: string): number =>
   (HOURS as readonly string[]).includes(name) ? MAX_HOURS : MAX_DAYS;
 
-/**
- * Four boots, each with every one of the eight settings outside its range at
- * once, the way outside rotating from one boot to the next so that each
- * setting is refused for each way. A refusal names every setting that is
- * outside its rule, so one boot answers for all eight.
- */
+// Four boots, each with every setting outside its range, the way outside rotating so that each is refused for each way; one boot answers for all eight.
 const refusals = new Map<string, string[]>();
 
 beforeAll(async () => {
@@ -90,7 +73,6 @@ beforeAll(async () => {
   }
 }, 8 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Asserts every boot refused each of `names` for the value it was given. */
 function expectRefused(names: readonly string[]): void {
   expect(refusals.size).toBe(4);
   for (const [given, lines] of refusals) {
@@ -101,7 +83,6 @@ function expectRefused(names: readonly string[]): void {
         `${name} must be a whole number, ${RANGE[name]} (got "${env[name]}")`,
       );
     }
-    // Nothing else was named.
     expect(lines.map((l) => l.split(" ")[0]).sort()).toEqual([...ALL].sort());
   }
 }
@@ -152,7 +133,6 @@ describe("a retention setting inside its range", () => {
           "event-log-cleanup",
           "inbound-delivery-cleanup",
         ];
-        // Listed, so each can be run.
         const listed = await jobs(server);
         for (const name of readers) {
           expect(Object.keys(listed), name).toContain(name);

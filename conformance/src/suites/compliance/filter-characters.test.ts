@@ -1,9 +1,3 @@
-/**
- * A filter's length is counted in characters, so a character outside the basic
- * plane counts once. Each door that takes a filter is asked with one that has
- * 2,048 characters and more than 2,048 UTF-16 units, and with one more
- * character.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -22,7 +16,6 @@ afterAll(async () => {
 
 const enc = encodeURIComponent;
 
-/** A filter of exactly `length` characters that holds an emoji. */
 const ofLength = (length: number): string => {
   const head = 'properties.body eq "😀';
   return `${head}${"x".repeat(length - [...head].length - 1)}"`;

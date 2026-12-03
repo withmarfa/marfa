@@ -1,7 +1,3 @@
-/**
- * `POST /edges/bulk` entries that match a held edge and name its version.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -37,7 +33,6 @@ async function note(): Promise<string> {
   return r.data.item.id;
 }
 
-/** An `about` edge edited once, so it stands at version 2 and 1 is stale. */
 async function editedEdge() {
   const source = await note();
   const target = await note();
@@ -89,7 +84,6 @@ describe("edges.bulk with a version on an entry that matches a held edge", () =>
       id: edge.id,
       error: { code: "version_conflict" },
     });
-    // Its neighbor in the page still lands.
     expect(res.data.results[1]?.outcome).toBe("created");
     trackEdge(ctx, res.data.results[1]!.id!);
 
@@ -122,7 +116,6 @@ describe("edges.bulk with a version on an entry that matches a held edge", () =>
       index: 1,
     });
 
-    // Nothing was written: the held edge stands and the entry before it was undone.
     const read = await client.getEdge(edge.id);
     expect(read.data.edge.properties).toEqual({ weight: 2 });
     expect(read.data.edge.version).toBe(edge.version);

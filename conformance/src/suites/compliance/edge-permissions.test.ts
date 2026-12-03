@@ -190,11 +190,7 @@ describe("per-edge-type permissions", () => {
     }
   });
 
-  // The type-permission gate on an edge write reads the from item whether
-  // it is live or trashed.
   it("trashed from item: PATCH/DELETE edge still gated on from item type", async () => {
-    // Register two custom types so we can gate a key strictly on the to item's
-    // type without granting core.note blanket access through wildcards.
     const fromType = `user.evaluator-edgefrom-${ctx.runId}`;
     const toType = `user.evaluator-edgeto-${ctx.runId}`;
     await client.registerType({
@@ -244,7 +240,6 @@ describe("per-edge-type permissions", () => {
       apiKey: targetOnly.key,
     });
 
-    // It may not read the source, so the edge answers as no edge at all.
     const patch = await targetOnlyClient.updateEdge(edge.data.edge.id, {
       properties: { note: "should not land" },
       version: edge.data.edge.version,
@@ -258,7 +253,6 @@ describe("per-edge-type permissions", () => {
     expect(del.status).toBe(404);
     expect(del.error?.error.code).toBe("edge_not_found");
 
-    // One that reads the source and does not write it is refused the write.
     const sourceReader = await makeKey("source-reader", {
       type_permissions: { [fromType]: "read", [toType]: "write" },
       edge_permissions: { about: "write" },
@@ -381,16 +375,6 @@ describe("per-edge-type permissions", () => {
   });
 });
 
-/**
- * What the plural door discloses, against what the singular one does.
- *
- * A listing must apply the same source and edge-type permissions as
- * `GET /edges/{id}`, omitting edges the caller cannot read.
- *
- * Each case names its own edge type and filters on it, so the assertions
- * are about the two edges the case made and not about whatever else the
- * run's shared instance holds.
- */
 describe("the edge listing answers only what the credential may read", () => {
   it("drops an edge whose from item is a type the credential cannot read", async () => {
     const edgeType = `mock.disclosure.src.${ctx.runId}`;
@@ -523,11 +507,7 @@ describe("the edge listing answers only what the credential may read", () => {
   });
 
   it("drops it still when the from item is trashed, which is when a null from item would read as none at all", async () => {
-    // The door resolves the source including trashed items on purpose. A
-    // plain read answers null for a trashed item, and a null source has
-    // no type to refuse — so trashing the source item would turn the
-    // refusal above into a disclosure, and nothing else here would say
-    // so. The single door reads the same way for the same reason.
+    // The door resolves the source including trashed items on purpose: a plain read answers null for a trashed item, and a null source has no type to refuse, so trashing it would turn the refusal into a disclosure.
     const edgeType = `mock.disclosure.trashed.${ctx.runId}`;
     const registered = await client.registerEdgeType({
       label: "Test edge type",
@@ -567,8 +547,6 @@ describe("the edge listing answers only what the credential may read", () => {
         .data,
       "trashing the source item turned the refusal into a disclosure",
     ).toEqual([]);
-    // And the door this one is meant to agree with answers it as no edge, so
-    // the two read a trashed source the same way.
     expect((await narrowClient.getEdge(edge.data.edge.id)).status).toBe(404);
   });
 
@@ -661,25 +639,7 @@ describe("the edge listing answers only what the credential may read", () => {
   });
 });
 
-/**
- * The doors under an item, against the same single read.
- *
- * Each checked the anchor item's type and stopped. On the outbound side
- * that settles the source, since the anchor is every edge's source, and leaves
- * the edge type unasked, so a credential holding read on one kind of
- * relationship was handed every kind the item has. On the inbound side it
- * settles neither: the anchor is the **target**, and an edge's
- * readability is its source item's, an item the door never read.
- *
- * Every case names its own edge types and filters on them, so what it
- * asserts is about the edges it made rather than about whatever else the
- * run's shared instance holds. And every case carries its witness in the
- * same answer: an edge the credential does see, so an absence is the gate
- * rather than an empty fixture.
- */
 describe("the doors under an item answer only what the credential may read", () => {
-  /** A registered edge type of this run's own, many-to-many so a case can
-   *  hang several edges off one item. */
   async function kind(label: string): Promise<string> {
     const id = `mock.underitem.${label}.${ctx.runId}`;
     const registered = await client.registerEdgeType({
@@ -692,7 +652,6 @@ describe("the doors under an item answer only what the credential may read", () 
     return id;
   }
 
-  /** A bookmark, which the narrow credentials below cannot read. */
   async function hiddenItem(label: string): Promise<string> {
     const r = await client.createItem(
       createBookmark({ properties: { title: `ep-${label}` } }),
@@ -835,10 +794,7 @@ describe("the doors under an item answer only what the credential may read", () 
       apiKey: narrow.key,
     });
 
-    // The blocks are keyed by edge type, so a block that emptied has to
-    // go rather than stand empty: an `unseen` key on the response says
-    // this item has edges of that kind, which is the disclosure in the
-    // shape of a map key.
+    // The blocks are keyed by edge type, so a block that emptied has to go: an `unseen` key says the item has edges of that kind.
     const read = await narrowClient.getItem(anchor);
     expect(read.ok, JSON.stringify(read.error)).toBe(true);
     const blocks = read.data.item.edges ?? {};
@@ -851,8 +807,6 @@ describe("the doors under an item answer only what the credential may read", () 
       "the item read named an edge type this credential may not read",
     ).not.toContain(unseen);
 
-    // The inbound half of the same read, whose anchor is the target and
-    // whose edges are therefore readable only through their sources.
     const withBackrefs = await narrowClient.getItemWithBackrefs(anchor);
     expect(withBackrefs.ok, JSON.stringify(withBackrefs.error)).toBe(true);
     const backIds = Object.values(withBackrefs.data.backrefs ?? {}).flatMap(
@@ -867,12 +821,7 @@ describe("the doors under an item answer only what the credential may read", () 
       "the item read disclosed a backref whose source is a type this credential may not read",
     ).not.toContain(hiddenSourceEdge);
 
-    // The item listing, through the same hydration the bulk read uses.
-    // Requested rather than argued for: two doors reading one function is
-    // not a reason to assert only one of them.
-    // Narrowed to this file's own items, because the page is capped and
-    // the run's instance is shared: a listing of every note would put the
-    // anchor's presence at the mercy of what else the run wrote.
+    // Narrowed to this file's own items, because the page is capped and the run's instance is shared.
     const listed = await narrowClient.listItems({
       source: ctx.source,
       type: "core.note",
@@ -891,7 +840,6 @@ describe("the doors under an item answer only what the credential may read", () 
       "the item listing named an edge type this credential may not read",
     ).not.toContain(unseen);
 
-    // The batched door through the same hydration.
     const bulk = await narrowClient.bulkGet([anchor], ["edges"]);
     expect(bulk.ok, JSON.stringify(bulk.error)).toBe(true);
     const bulkBlocks = bulk.data.data[0]?.edges ?? {};
@@ -924,9 +872,6 @@ describe("the doors under an item answer only what the credential may read", () 
     ).toEqual([hiddenSourceEdge, visibleBackref].sort());
   });
   it("fills each page of a per-item door with the edges it may read, though most are dropped, and pages to the end", async () => {
-    // The two per-item doors page as the edge listing does, so one of them
-    // asserts it: the backref door, whose edges are dropped by the type of
-    // their from item rather than by their own kind.
     const edgeType = await kind("paged");
     const target = await scopedItem(client, "paged-target");
     const readable: string[] = [];
@@ -1020,10 +965,7 @@ describe("the doors under an item answer only what the credential may read", () 
     expect(allowed.ok, JSON.stringify(allowed.error)).toBe(true);
     expect(allowed.data.data.map((i) => i.id)).toContain(source);
 
-    // `edge[X]=<target>` answers with the items that point at the target,
-    // so honoring it would say an edge of that kind exists between two
-    // items the caller named and the page named — the fact
-    // `GET /edges/{id}` refuses this credential one edge at a time.
+    // `edge[X]=<target>` answers with the items that point at the target, so honouring it would disclose an edge that `GET /edges/{id}` refuses this credential.
     const refusedKind = await narrowClient.listItems({
       edge: { [unseen]: target },
       limit: 100,
@@ -1034,8 +976,6 @@ describe("the doors under an item answer only what the credential may read", () 
     ).toBe(403);
     expect(refusedKind.error?.error.code).toBe("edge_type_not_permitted");
 
-    // The full form of the same term, which is the shorthand's twin and
-    // would otherwise be the way around it.
     const refusedFullForm = await narrowClient.listItems({
       filter: `edge[${unseen}] eq "${target}"`,
       limit: 100,
@@ -1046,8 +986,6 @@ describe("the doors under an item answer only what the credential may read", () 
     ).toBe(403);
     expect(refusedFullForm.error?.error.code).toBe("edge_type_not_permitted");
 
-    // An anchor it may not read is not refused: it matches as an anchor no
-    // item holds, so the page says nothing of the item or its edges.
     const hiddenAnchor = await narrowClient.listItems({
       backref: { [seen]: hiddenSource },
       limit: 100,
@@ -1069,11 +1007,6 @@ describe("the doors under an item answer only what the credential may read", () 
     expect(allowedSource.ok, JSON.stringify(allowedSource.error)).toBe(true);
     expect(allowedSource.data.data.map((i) => i.id)).toContain(target);
 
-    // `GET /search` takes the same grammar and compiles the same term, so
-    // it answers the same way. A door that refused the term while its
-    // sibling answered it would be the disclosure moved rather than
-    // closed, which is how the listing and the point check came to
-    // disagree in the first place.
     const searchWitness = await narrowClient.search("ep-filter-source", {
       filter: `edge[${seen}] eq "${target}"`,
     });
@@ -1092,7 +1025,6 @@ describe("the doors under an item answer only what the credential may read", () 
     ).toBe(403);
     expect(searchRefused.error?.error.code).toBe("edge_type_not_permitted");
 
-    // `POST /items/bulk-actions` takes the grammar too, and asks the same.
     const writerKey = await makeKey("underitem-filter-bulk", {
       type_permissions: { "core.note": "write" },
       edge_permissions: { [seen]: "read" },
@@ -1209,7 +1141,6 @@ describe("an edge write says nothing of a to item the credential cannot read", (
     trackItem(ctx, task.data.item.id);
     readable = task.data.item.id;
 
-    // The item the natural-key door below resolves and upserts.
     const keyed = await writer.createItem(
       createNote({
         source_id: UPSERT_SOURCE_ID,
@@ -1220,7 +1151,6 @@ describe("an edge write says nothing of a to item the credential cannot read", (
     trackItem(ctx, keyed.data.item.id);
   });
 
-  /** Every door that writes an edge, each naming one target. */
   const doors: {
     name: string;
     write: (edgeType: string, target: string) => Promise<ApiResponse<unknown>>;
@@ -1293,7 +1223,6 @@ describe("an edge write says nothing of a to item the credential cannot read", (
     },
   ];
 
-  /** Hands whatever an accepted write created to the cleanup. */
   function track(r: ApiResponse<unknown>, door: string): void {
     const data = r.data as {
       item?: { id: string };
@@ -1309,7 +1238,6 @@ describe("an edge write says nothing of a to item the credential cannot read", (
     }
   }
 
-  /** The whole answer, with the target's id the only thing taken out. */
   function answer(r: ApiResponse<unknown>, target: string): string {
     return JSON.stringify({ status: r.status, body: r.error ?? r.data })
       .split(target)

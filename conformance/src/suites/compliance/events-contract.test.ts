@@ -47,20 +47,9 @@ async function seed(body: string): Promise<string> {
   return r.data.item.id;
 }
 
-/**
- * How long one frame is waited for before the wait is called off.
- *
- * Well inside this project's 120s test budget, deliberately. Left to the
- * runner, a frame that never arrives reports as `Test timed out in
- * 120000ms` — which `vitest.shared.ts` names as the one failure shape that
- * gets investigated as real before anyone thinks to check the clock, and
- * which says nothing about what the stream did carry. Bounded here, the same
- * silence is an assertion that names the frame, the item and every event that
- * arrived instead.
- */
+// Bounded under the runner's budget: a frame that never arrives would otherwise report as an opaque `Test timed out`.
 const FRAME_BUDGET_MS = 15_000;
 
-/** Open a stream, run `act`, and collect until an event for `id` named `name` arrives. */
 async function deliver(
   name: string,
   id: string,
@@ -68,10 +57,7 @@ async function deliver(
   signal: AbortSignal,
   subscriber: string = apiKey,
 ) {
-  // One predicate for both the wait and the pick. Waiting on name-and-id and
-  // then returning the first frame of that name alone hands the caller a
-  // stranger's event whenever another item of the same kind is announced in
-  // the same window, and every assertion below reads as a server fault.
+  // One predicate for the wait and the pick: another item's event of the same name in the same window would read as a server fault.
   const matches = (e: SseEvent): boolean => {
     const data = e.data as { item?: { id?: string }; edge?: { id?: string } };
     return e.event === name && (data.item?.id === id || data.edge?.id === id);
@@ -112,10 +98,7 @@ function rowOf(event: SseEvent): string | undefined {
   return data.item?.id ?? data.edge?.id;
 }
 
-/**
- * The frames `act` causes, read up to the frame of a witness written after it.
- * Frames carry ascending ids, so a frame missing from these is absent, not late.
- */
+// Frames carry ascending ids, so a frame missing from these is absent, not late.
 async function announced(
   act: () => Promise<void>,
   signal: AbortSignal,
@@ -569,9 +552,6 @@ describe("event stream contract", () => {
           return ["original updated"];
         return [];
       });
-      // Every edge the copy was given is announced, the inbound parent edge
-      // among them and not only the link to its original, and none after the
-      // update of the item that gave its value up.
       expect(order[0]).toBe("copy created");
       expect(order.at(-1)).toBe("original updated");
       expect(order.slice(1, -1).sort()).toEqual([
@@ -620,12 +600,6 @@ describe("event stream contract", () => {
   it("announces metadata.changed on an extension write under any namespace", async ({
     signal,
   }) => {
-    // The extension doors published a carve-out: writes under a reserved
-    // `connection.` root "stay silent". No such root exists — the reserved
-    // set is `core`, `marfa` and `system`, matched exactly — and nothing
-    // anywhere tests a namespace prefix, so the write was announced like any
-    // other. The namespace here is the one the carve-out named, so
-    // implementing the silence the document described reddens this.
     const id = await seed("extension-announced");
     const event = await deliver(
       "metadata.changed",
@@ -911,7 +885,6 @@ describe("event stream contract", () => {
         requested: string;
         head: string;
       };
-      // A stream opens with where the log stands, whatever it ends with.
       expect(events.map((e) => e.event)).toEqual([
         "stream_cursor",
         "cursor_ahead",
@@ -936,8 +909,6 @@ describe("event stream contract", () => {
   });
 });
 
-/** What a refused `GET /events` answered. A request that opens a stream is
- *  an answer that never ends, so it is closed before it is judged. */
 interface Refusal {
   status: number;
   code: string | undefined;
@@ -981,7 +952,6 @@ async function askEvents(
   };
 }
 
-/** Each fault a plain stream request can carry, one request apiece. */
 const FAULTS: {
   name: string;
   query?: string;
@@ -1081,7 +1051,6 @@ describe("the answers of the plain stream and the order its checks run in", () =
   });
 
   it("reads the type, then the edges, then the cursor, and names the first fault it meets", async () => {
-    // Each fault alone is refused 400 validation_error, naming itself.
     const alone = {
       type: await askEvents(apiKey, { query: "type=*" }),
       edges: await askEvents(apiKey, { query: "edges=bogus" }),
@@ -1095,7 +1064,6 @@ describe("the answers of the plain stream and the order its checks run in", () =
     expect(alone.edges.message).toContain("edges");
     expect(alone.cursor.details.errors?.[0]?.path).toBe("Last-Event-ID");
 
-    // Together, the earlier one answers and the later one is not named.
     const typeAndEdgesAndCursor = await askEvents(apiKey, {
       query: "type=*&edges=bogus",
       cursor: "abc",
@@ -1130,7 +1098,6 @@ describe("the answers of the plain stream and the order its checks run in", () =
     expect(narrow.ok).toBe(true);
     trackKey(ctx, narrow.data.id);
     const key = narrow.data.key;
-    // The key reads user.*, so an unregistered user name is one it reads; core.note is one it does not.
 
     // The witness: the type the key reads opens a stream.
     expect((await askEvents(key, { query: "type=core.task" })).status).toBe(
@@ -1147,7 +1114,6 @@ describe("the answers of the plain stream and the order its checks run in", () =
     expect(unreadable.status).toBe(403);
     expect(unreadable.code).toBe("type_not_permitted");
 
-    // One request that meets both: the entry first in the list decides.
     const unknownFirst = await askEvents(key, {
       query: "type=user.nothing_registers_this,core.note",
     });
@@ -1159,7 +1125,6 @@ describe("the answers of the plain stream and the order its checks run in", () =
     expect(unreadableFirst.status).toBe(403);
     expect(unreadableFirst.code).toBe("type_not_permitted");
 
-    // And a malformed entry is read as it is reached, not ahead of the rest.
     const malformedLast = await askEvents(key, {
       query: "type=user.nothing_registers_this,Not-A-Type!",
     });

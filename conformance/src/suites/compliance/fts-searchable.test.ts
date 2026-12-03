@@ -4,16 +4,6 @@ import type { TestContext } from "../../client/types.js";
 import { createTestContext, trackItem, cleanup } from "../../utils/setup.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * Type schemas can mark string fields with `searchable: false` to keep them
- * out of the FTS index: content with the flag set must not surface in search
- * results, even when full-text matches.
- *
- * This is the only place the flag is observable as a black-box test —
- * register a custom type with one searchable and one non-searchable field,
- * write distinctive content into each, and assert the search visibility.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 
@@ -115,8 +105,6 @@ describe("FTS — searchable:false honoring", () => {
     });
     expect(reg.ok).toBe(true);
 
-    // Distinctive tokens unique to this run so we don't collide with
-    // anything else searching the index.
     const visibleToken = `fts-visible-${ctx.runId}`;
     const hiddenToken = `fts-hidden-${ctx.runId}`;
 
@@ -165,8 +153,6 @@ describe("FTS — searchable:false honoring", () => {
     expect(created.ok).toBe(true);
     trackItem(ctx, created.data.item.id);
 
-    // The flag is about FTS visibility, not about content access.
-    // getItem must still return the field exactly as written.
     const fetched = await client.getItem(created.data.item.id);
     expect(fetched.ok).toBe(true);
     expect(fetched.data.item.properties.secret).toBe(phrase);
@@ -220,7 +206,6 @@ describe("FTS — searchable:false honoring", () => {
     expect(await matches()).toBe(true);
   });
 
-  /** Whether a search for `token` answers the item `id`. */
   async function matches(token: string, id: string): Promise<boolean> {
     const result = await client.search(token, { limit: 50 });
     expect(result.status, JSON.stringify(result.error)).toBe(200);

@@ -17,11 +17,6 @@ import {
 } from "../../utils/registered-connector.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What the rate window counts and how long it runs, on an instance that
- * names both: three requests a window, and a window of three seconds.
- */
-
 const REQUESTS = 3;
 const WINDOW_MS = 3_000;
 const MAX_BYTES = 64;
@@ -58,7 +53,6 @@ async function liveEndpoint() {
 describe("the inbound rate window", () => {
   it("counts every request to a live address in its window, whatever answer it got", async () => {
     const { endpoint } = await liveEndpoint();
-    // Two requests refused for their declared length, and one received.
     for (let i = 0; i < 2; i++) {
       const refused = await answerToUnfinished(
         server.apiUrl,
@@ -91,7 +85,6 @@ describe("the inbound rate window", () => {
     }
     expect((await send(server.apiUrl, endpoint.path, "x")).status).toBe(429);
 
-    // And a retired address is one nothing holds, though its window is spent.
     expect(
       (await client.retireInboundEndpoint(connectorId, endpoint.id)).status,
     ).toBe(200);
@@ -107,12 +100,10 @@ describe("the inbound rate window", () => {
     }
     const spent = await send(server.apiUrl, endpoint.path, "x");
     expect(spent.status).toBe(429);
-    // Seconds to the end of a window of three, not of the default minute.
     const retryAfter = Number(spent.headers["retry-after"]);
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(Math.ceil(WINDOW_MS / 1000));
 
-    // A new window takes the full count again.
     await waitFor(
       "the window to end",
       async () =>
@@ -221,7 +212,6 @@ describe("the inbound rate window against the checks around it", () => {
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     idOf(await send(order.apiUrl, first.data.path, "x"));
-    // Refused receipts still consume the endpoint's window.
     const full = await send(order.apiUrl, first.data.path, "x");
     expect(full.status).toBe(503);
     expect(codeOf(full)).toBe("inbound_unavailable");
@@ -263,13 +253,11 @@ describe("the inbound rate window across a successor key", () => {
       idOf(await send(server.apiUrl, made.data.path, "x"));
     }
 
-    // The host's next mint revokes the first key.
     const successor = (await keys(source)).client;
     expect((await successor.registerConnector({ name: source })).status).toBe(
       201,
     );
 
-    // One place in the window is left, and the address is the same.
     idOf(await send(server.apiUrl, made.data.path, "x"));
     expect((await send(server.apiUrl, made.data.path, "x")).status).toBe(429);
   });

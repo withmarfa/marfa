@@ -1,9 +1,3 @@
-/**
- * The order `POST /edges` asks its refusals in. Each test sends one request
- * that meets two adjacent refusals and asserts the earlier answer, then
- * shows the later refusal fires when the request meets it alone.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -117,10 +111,6 @@ async function held(
   return r.data.edge.id;
 }
 
-/**
- * An edge the key returned cannot read, because it holds no grant on the type
- * of the edge's source, and two notes that key may write.
- */
 async function hiddenEdge(): Promise<{
   reader: MarfaClient;
   id: string;

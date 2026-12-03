@@ -8,16 +8,6 @@ import {
   createTask,
 } from "../../generators/items.js";
 
-/**
- * A `type` or `state` filter that names several values, on every door that
- * reads items by them: `GET /items`, `GET /items/stats`, `GET /search` and
- * `GET /export` (`search-and-filters/type-list`, `search-and-filters/state-list`).
- *
- * Every case asserts on which ids come back, and each seeds an item the list
- * leaves out, so a door that ignored the list and a door that read only its
- * first entry both fail.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 

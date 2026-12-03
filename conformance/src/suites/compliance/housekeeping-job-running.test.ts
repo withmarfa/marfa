@@ -12,26 +12,12 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A housekeeping job never overlaps itself: a run asked for while one is in
- * the middle of its work is refused `409 housekeeping_job_running`.
- *
- * **A run held open from outside.** The heartbeat job's whole work is one
- * request to a URL the operator names. The fixture names a receiver of its
- * own that takes the request and does not answer, so the run the scheduler
- * starts on its own at boot stays in the middle of its work for as long as
- * the fixture says. Nothing else on the instance holds a run open for a time
- * a fixture sets.
- *
- * A server of its own, because the receiver is a setting.
- */
+// A server of its own, because the receiver is a setting: it takes the heartbeat request and does not answer, so the run the scheduler starts at boot stays in the middle of its work.
 let server: FreshServer | undefined;
 let receiver: Server | undefined;
 
-/** Requests the receiver has taken and not yet answered. */
 const held: ServerResponse[] = [];
 let received = 0;
-/** Whether a request is answered at once, as it is once the file lets go. */
 let answerAtOnce = false;
 
 beforeAll(async () => {
@@ -108,7 +94,6 @@ describe("POST /housekeeping/{name}/run while the job is in the middle of a run"
       error: { code: string; message: string };
     };
     expect(body.error.code).toBe("housekeeping_job_running");
-    // The refused request started nothing: the receiver still holds the one.
     expect(received).toBe(1);
 
     // The witness: the same request is answered once the run has ended, so
@@ -148,8 +133,6 @@ describe("POST /housekeeping/{name}/run while the job is in the middle of a run"
     );
     expect(other.status).toBe(200);
 
-    // A job that falls due while the heartbeat is held runs too:
-    // `feed-expiry` is due every second.
     let dueRan = false;
     const dueBy = Date.now() + 15_000;
     while (!dueRan && Date.now() < dueBy) {

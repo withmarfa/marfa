@@ -21,14 +21,6 @@ import {
   everythingClient,
 } from "../../utils/own-blob-server.js";
 
-/**
- * What an archive carries of the instance beside its items: stored settings,
- * connector state and agreements, each only to a credential that manages it,
- * and never a webhook, a secret or an address the instance answers at; and
- * what a restore does with them: sets what the instance lacks, replacing
- * nothing it holds.
- */
-
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -224,8 +216,6 @@ describe("the instance lines of an archive", () => {
     ).exportArchive({ state: "any" });
     expect(archive.status).toBe(200);
 
-    // Since the export: one setting is cleared and one changed, the state is
-    // cleared and the agreement changed.
     expect(
       (await operator.patchConfig({ trash_retention_days: null })).status,
     ).toBe(200);
@@ -256,8 +246,6 @@ describe("the instance lines of an archive", () => {
     expect(restored.data.settings_added).toBe(1);
     expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(1);
     expect(restored.data.connector_states_added).toBe(1);
-    // Clearing the state cleared the source's agreements, so the one the
-    // first case wrote comes back beside the cleared one.
     expect(restored.data.connector_agreements_added).toBe(2);
     expect(restored.data.connector_agreements_skipped).toBeGreaterThanOrEqual(
       1,

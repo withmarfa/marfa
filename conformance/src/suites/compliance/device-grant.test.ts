@@ -16,13 +16,7 @@ import {
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * A device asking for a code and polling for its token, with a person
- * approving in between. The device holds no credential at any step; the
- * approval needs the owner signed in, and an instance has one owner, which
- * the run's shared server does not have, so this file boots a server of its
- * own and creates the owner there.
- */
+// Boots a server of its own: approval needs the owner signed in, and the shared server has none.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -33,8 +27,6 @@ afterAll(async () => {
   await server?.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A poller leaves the interval between polls; a sooner one is told to slow
- *  down rather than answered on the code's state. */
 function waitOut(seconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 250));
 }
@@ -294,7 +286,6 @@ describe("a device code", () => {
     const flow = await startDeviceFlow(server!, ["core.note:read"]);
     // The witness: the code is answered on its state before it ages.
     expect((await flow.poll()).body.error).toBe("authorization_pending");
-    // Past the ten minutes the code lives.
     await server!.advanceClock(11 * 60_000);
     await waitOut(flow.interval);
     const expired = await flow.poll();
@@ -370,7 +361,6 @@ describe("the device check step", () => {
     });
   }
 
-  /** Where a redirect sends the browser, read on the sign-in surface. */
   async function sentTo(answer: Response, flow: DeviceFlow): Promise<URL> {
     await answer.body?.cancel();
     expect(answer.status).toBe(302);
@@ -416,7 +406,6 @@ describe("the device check step", () => {
     );
     expect(text).toContain("It should match the code on your device.");
     expect(html).toMatch(/<form method="post" action="\/auth\/device\/check">/);
-    // Following the link decided nothing.
     expect((await flow.poll()).body.error).toBe("authorization_pending");
   });
 
@@ -459,7 +448,6 @@ describe("the device check step", () => {
     const here = await signIn(flow);
     const elsewhere = await signIn(flow);
 
-    // Nothing is confirmed: the page and a decision both go to the check step.
     await expectSentToCheck(
       await open(flow, "/auth/device/consent", here),
       flow,
@@ -473,8 +461,6 @@ describe("the device check step", () => {
     expect(confirmed.pathname).toBe("/auth/device/consent");
     expect([...confirmed.searchParams]).toEqual([["user_code", flow.userCode]]);
 
-    // The confirmation admits no other code, and no other browser session of
-    // the same owner.
     await expectSentToCheck(
       await open(other, "/auth/device/consent", here),
       other,
@@ -554,7 +540,6 @@ describe("the device check step", () => {
     const shown = await open(flow, "/auth/device/check", cookie);
     await shown.body?.cancel();
     expect(shown.status).toBe(200);
-    // Past the ten minutes the code lives.
     await server!.advanceClock(11 * 60_000);
     await expectEntryError(
       await open(flow, "/auth/device/check", cookie),

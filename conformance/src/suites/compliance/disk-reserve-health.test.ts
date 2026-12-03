@@ -6,12 +6,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 
-/**
- * `GET /health` calls the disk degraded below the greater of its fixed line
- * (64 MiB) and the instance's disk reserve. This server keeps a reserve above
- * the fixed line, so the two readings differ: 100 MiB is room enough for the
- * fixed line alone.
- */
+// The reserve is above the fixed line, so the two readings differ: 100 MiB is room enough for the fixed line alone.
 const MiB = 1024 * 1024;
 const RESERVE = 256 * MiB;
 
@@ -57,7 +52,6 @@ describe("GET /health with a disk reserve above the fixed line", () => {
     expect(await diskStatus(RESERVE)).toBe("ok");
     expect(await diskStatus(100 * MiB)).toBe("degraded");
     expect(await diskStatus(RESERVE - 1)).toBe("degraded");
-    // Under 1 MiB is down whatever the reserve is.
     expect(await diskStatus(MiB - 1)).toBe("down");
   });
 

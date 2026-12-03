@@ -12,14 +12,11 @@ import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 
 // Socket buffers can absorb the whole export before revocation, so hold it at a check.
 const NOTES = 800;
-/** Random bytes in each note, which come to about 40 KB as base64. */
 const NOTE_BYTES = 30 * 1024;
 const BLOB_BYTES = 24 * 1024 * 1024;
-/** How much the client takes before the credential changes. */
 const FIRST_PART = 256 * 1024;
 // Leave a readable prefix and unsent data on either side of the hold.
 const HELD_AT = { ndjson: 1, archive: 8, blob: 10 } as const;
-/** How long the first part may take to arrive once the export is held. */
 const FIRST_PART_MS = 10_000;
 const TEST_MS = 180_000;
 
@@ -83,7 +80,6 @@ async function mint(
   return { id: minted.data.id, key: minted.data.key };
 }
 
-/** An app the person approved for notes, and the means to disconnect it. */
 async function connectedApp(): Promise<{
   token: string;
   disconnect: () => Promise<void>;
@@ -118,7 +114,6 @@ function open(format: "ndjson" | "archive", type: string, key: string) {
 
 interface Taken {
   bytes: Buffer;
-  /** Whether the body ended with an error rather than cleanly. */
   failed: boolean;
 }
 

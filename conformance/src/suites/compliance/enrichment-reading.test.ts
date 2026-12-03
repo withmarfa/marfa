@@ -1,9 +1,4 @@
-/**
- * What became of a file item's bytes, as `include=reading` answers it.
- *
- * Enrichment is off on the run's own server, so this boots one of its own,
- * and restarts it to switch a limit, OCR or enrichment itself.
- */
+// Boots a server of its own and restarts it to switch a limit, OCR or enrichment.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -27,7 +22,6 @@ const MIB = 1024 * 1024;
 let server: FreshServer;
 let client: MarfaClient;
 let operator: MarfaClient;
-/** The types this build says it reads no text from; none on a release build. */
 let unread: string[];
 
 function clients(): void {
@@ -70,7 +64,6 @@ async function restart(env: Record<string, string>): Promise<void> {
   clients();
 }
 
-/** Spends what earlier tests left in line, so the next run takes only what follows. */
 async function drained(env: Record<string, string>): Promise<void> {
   await restart(env);
   let left: unknown[];
@@ -88,7 +81,6 @@ function chunk(name: string, data: Buffer): Buffer {
   return framed;
 }
 
-/** A white picture with nothing on it; its size also tells one's bytes apart. */
 function blankPicture(width: number, height = 100): Buffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
@@ -173,7 +165,6 @@ async function fill(
   expect(changed.status, JSON.stringify(changed.error)).toBe(200);
 }
 
-/** The item as `marfa_get` shows it to an agent. */
 async function asked(id: string): Promise<Record<string, unknown>> {
   const mcp = await connectMcp(server.apiUrl, server.workingKey);
   try {
@@ -213,7 +204,6 @@ describe("what a file item says became of its bytes", () => {
     await sweep();
     const text = (await answer(picture)).item.properties.extracted_text;
 
-    // A release build has every reader, and says so by naming nothing.
     if (unread.length === 0) {
       expect(String(text)).toMatch(/\w/);
       expect(await reading(picture)).toEqual(read);
@@ -255,7 +245,6 @@ describe("what a file item says became of its bytes", () => {
       "a quokka",
     );
     expect(await answer(text, "")).not.toHaveProperty("reading");
-    // A picture with nothing on it was read where the build reads pictures.
     expect(await reading(blank)).toEqual(
       unread.includes("image/png") ? notRead("ocr") : read,
     );
@@ -290,7 +279,6 @@ describe("what a file item says became of its bytes", () => {
       "application/pdf",
     );
     const inflates = await fileItem(docx(longParagraph(2 * MIB)), DOCX_MIME);
-    // Far more to decode than the memory limit above leaves room for.
     const huge = await fileItem(
       blankPicture(5000, 5000),
       "image/png",
@@ -306,19 +294,16 @@ describe("what a file item says became of its bytes", () => {
     const lost = await fileItem(lostBytes, "text/plain");
     const lostHash = (await answer(lost)).item.properties.blob_ref as string;
     await server.setFault(`lose:blob=${lostHash}`);
-    // The integrity check strikes the copy it does not find.
     expect((await runJob(server, "blob-integrity")).outcome).toBe("succeeded");
 
     await sweep();
 
     expect(await reading(archive)).toEqual(notRead("unsupported"));
-    // A build without a PDF reader refuses every PDF before it can be opened.
     expect(await reading(locked)).toEqual(
       notRead(unread.includes("application/pdf") ? "unsupported" : "encrypted"),
     );
     expect(await reading(inflates)).toEqual(notRead("over_limit", "inflated"));
     expect(await reading(large)).toEqual(notRead("over_limit", "blob"));
-    // No limit is named for a file the build has no reader for.
     expect(await reading(largePdf)).toEqual(
       unread.includes("application/pdf")
         ? notRead("unsupported")
@@ -330,7 +315,6 @@ describe("what a file item says became of its bytes", () => {
         : notRead("over_limit", "memory"),
     );
     expect(await reading(lost)).toEqual(notRead("missing"));
-    // One of its two attempts is used.
     expect(await reading(broken)).toEqual(waiting);
 
     await sweep();
@@ -340,7 +324,6 @@ describe("what a file item says became of its bytes", () => {
     await restart({
       MARFA_ENRICHMENT_MAX_INFLATED_BYTES: String(64 * MIB),
     });
-    // A raised limit puts the file back in line before the next run.
     expect(await reading(inflates)).toEqual(waiting);
     expect(await reading(locked)).not.toEqual(waiting);
     await sweep();
@@ -374,7 +357,6 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(locked)).toEqual(filled);
     expect(await reading(plain)).toEqual(filled);
 
-    // One failed attempt counts, then the client writes the text itself.
     expect(await reading(gaveUp)).toEqual(waiting);
     expect((await asked(gaveUp)).reading).toEqual(waiting);
     await fill(gaveUp, given);
@@ -415,7 +397,6 @@ describe("what a file item says became of its bytes", () => {
       "image/svg+xml",
     );
     await fill(filledDrawing, { extracted_text: "a drawing" });
-    // The item's mime_type is blank, so its blob's type stands.
     const unnamed = await client.createItem({
       type: "core.file",
       properties: {
@@ -459,7 +440,6 @@ describe("what a file item says became of its bytes", () => {
 
     expect(await sweep()).toEqual({ extracted: 1, skipped: 2, failed: 0 });
 
-    // No reader takes the text of an SVG, whatever OCR is set to.
     expect(await reading(drawing)).toEqual(notRead("unsupported"));
     expect(await reading(picture)).toEqual(notRead("ocr"));
     expect((await answer(picture)).item.properties.width).toBe(201);
@@ -488,8 +468,6 @@ describe("what a file item says became of its bytes", () => {
       baseUrl: server.apiUrl,
       apiKey: minted.data.key,
     });
-    // A file write naming bytes its writer never sent is refused, so the
-    // digest enters on a bookmark and a retype keeps it as it stood.
     const bookmark = await planter.createItem({
       type: "core.bookmark",
       properties: {

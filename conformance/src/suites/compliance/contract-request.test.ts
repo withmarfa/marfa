@@ -10,10 +10,6 @@ import { publishedOperations } from "../../utils/openapi.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { connectorFor } from "../../utils/registered-connector.js";
 
-/**
- * A request names the contract it was built for in `X-Marfa-Contract`, and a
- * server refuses one that names another (`instance/contract-request-other`).
- */
 const HEADER = "X-Marfa-Contract";
 const OTHER_INSTANCE = "019537a0-7b80-7000-8000-0000000000ff";
 
@@ -21,7 +17,6 @@ let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
 let apiKey: string;
-/** The number the root answers as `contract`, read at the start. */
 let own: string;
 
 beforeAll(async () => {
@@ -73,7 +68,6 @@ function note(body: string) {
   return { type: "core.note", source: ctx.source, properties: { body } };
 }
 
-/** The notes this file's source holds with `body`, read back by search. */
 async function held(body: string): Promise<number> {
   const listed = await client.listItems({
     type: "core.note",
@@ -92,7 +86,6 @@ async function created(res: Response): Promise<void> {
   trackItem(ctx, id);
 }
 
-/** A request that names `X-Marfa-Contract` once for each value, as separate lines. */
 function lines(values: string[]): Promise<number> {
   const url = new URL("/health", apiUrl);
   return new Promise((resolve, reject) => {
@@ -144,7 +137,6 @@ describe("a request that names a contract", () => {
       expect(res.status, path).toBe(200);
     }
 
-    // A sender and an app's token request are built for no contract.
     const sender = await connectorFor(ctx, "no-contract");
     const endpoint = await sender.client.createInboundEndpoint(sender.id);
     expect(endpoint.status).toBe(201);
@@ -406,7 +398,6 @@ describe("a request that names a contract", () => {
   it("answers 412 before it judges the credential, the instance and the body", async () => {
     const other = String(BigInt(own) + 1n);
 
-    // No credential: 401 without the header, 412 with it.
     expect((await send("/items", { credential: false })).status).toBe(401);
     const unnamed = await send("/items", {
       credential: false,
@@ -415,7 +406,6 @@ describe("a request that names a contract", () => {
     expect(unnamed.status).toBe(412);
     expect(await codeOf(unnamed)).toBe("contract_mismatch");
 
-    // Another instance: 409 without the header, 412 with it.
     const elsewhere = await send("/items", {
       method: "POST",
       body: note("elsewhere"),
@@ -431,7 +421,6 @@ describe("a request that names a contract", () => {
     expect(both.status).toBe(412);
     expect(await codeOf(both)).toBe("contract_mismatch");
 
-    // A body that is not JSON: 400 without the header, 412 with it.
     const text = (headers: Record<string, string>) =>
       fetch(`${apiUrl}/items`, {
         method: "POST",

@@ -20,13 +20,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { DAY_MS, QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 
-/**
- * What the server does when storing an inbound receipt, or removing what is
- * past its retention, fails in the database. The target fails the statement
- * through its `fail:inbound-receipt` and `fail:inbound-cleanup` faults
- * (`conformance/TARGET-INTERFACE.md`, "Faults"), so the failure is a statement's own,
- * with the receipt's content among the values it was bound to.
- */
+// The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the failure is a statement's own, with the receipt's content among the values it was bound to.
 let server: FreshServer;
 let sinks: FaultSinks;
 let serial = 0;
@@ -52,10 +46,8 @@ function operator(): MarfaClient {
   });
 }
 
-/** A value no other text in a report could be. */
 const sentinel = (kind: string) => `${kind}-${randomBytes(9).toString("hex")}`;
 
-/** A registration and an address of its own. */
 async function endpoint() {
   serial += 1;
   const label = `inbound-faults-${String(serial)}`;
@@ -84,7 +76,6 @@ describe("a run of inbound-delivery-cleanup that fails while it removes deliveri
       outcome: "processed",
     });
     expect(handled.status).toBe(200);
-    // Past the seven days a handled delivery is kept.
     await server.advanceClock(8 * DAY_MS);
 
     const kept = async () => {
@@ -125,10 +116,6 @@ describe("a run of inbound-delivery-cleanup that fails while it removes deliveri
 });
 
 describe("a receipt whose storing fails on a database fault", () => {
-  /**
-   * A receipt is stored by two statements, its metadata and then its body,
-   * and `reach` names the one that fails.
-   */
   async function receiptFails(
     which: "metadata" | "body",
     reach: "1" | "2",
@@ -140,7 +127,6 @@ describe("a receipt whose storing fails on a database fault", () => {
       body: sentinel("body"),
     };
     const token = path.split("/").at(-1)!;
-    // The request id and trace context a sender chooses are its content too.
     const callerId = sentinel(`receipt-${which}`);
     const trace = randomBytes(16).toString("hex");
     const state = sentinel("tracestate");
@@ -188,7 +174,6 @@ describe("a receipt whose storing fails on a database fault", () => {
       state: "any",
       limit: 200,
     });
-    // Only the receipt that landed; the refused one stored nothing.
     expect(listed.data.data.map((candidate) => candidate.id)).toEqual([landed]);
 
     const secrets = [

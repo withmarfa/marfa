@@ -38,10 +38,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-// Graph rules judge the whole graph, hidden edges included: each pins what
-// a key is told, which says something hidden exists and never its id or type.
 describe("a graph refusal owed to an edge the key cannot see", () => {
-  /** Writes notes and every edge type, and holds nothing on bookmarks. */
   let writer: MarfaClient;
 
   async function note(): Promise<string> {
@@ -100,7 +97,6 @@ describe("a graph refusal owed to an edge the key cannot see", () => {
     const child = await note();
     const secret = await hidden();
     await parentOf(secret, child);
-    // The key sees no parent: the edge is its hidden source's statement.
     const seen = await writer.listItemBackrefs(child);
     expect(seen.status).toBe(200);
     expect(seen.data.data).toEqual([]);
@@ -239,9 +235,6 @@ describe("what a key is told of an item it cannot read through a readable one", 
     expect(byId.data.edge.to_id).toBe(secret);
   });
 
-  /** A note and a bookmark joined by an edge of a type of its own, a key
-   *  that reads the note only and one that reads both, and the event cursor
-   *  from before the edge was written. */
   async function hiddenTargetEdge(label: string, signal: AbortSignal) {
     const edgeType = `mock.hidden-${label}.${ctx.runId}`;
     const registered = await client.registerEdgeType({
@@ -355,7 +348,6 @@ describe("what a key is told of an item it cannot read through a readable one", 
   }) => {
     const { blind, sighted, edge } = await hiddenTargetEdge("export", signal);
 
-    // An export holds the relationships among the items it carries.
     const exportedEdges = async (c: MarfaClient): Promise<string[]> => {
       const r = await c.exportItems({ source: ctx.source });
       expect(r.status).toBe(200);
@@ -410,7 +402,6 @@ describe("what a key is told of an item it cannot read through a readable one", 
     });
     expect(hiddenEdge.status).toBe(201);
     trackEdge(ctx, hiddenEdge.data.edge.id);
-    // And one the key could read, but whose far end it cannot.
     const beyond = await client.createItem(
       createBookmark({ source: ctx.source }),
     );
@@ -641,10 +632,7 @@ describe("a delete refused for a live grant it would take with it", () => {
   );
 });
 
-// A part goes with its hosts judged over every item, whatever the key reads,
-// and a key is told only of items it may read.
 describe("parts and hosts a key cannot read", () => {
-  /** Writes notes and every edge type, and holds nothing on bookmarks. */
   let writer: MarfaClient;
 
   beforeAll(async () => {
@@ -716,7 +704,6 @@ describe("parts and hosts a key cannot read", () => {
     expect(restored.status).toBe(200);
     expect(JSON.stringify(restored.data)).not.toContain(secret);
     expect(await stateOf(part)).toBe("active");
-    // The hidden host stays where its owner put it.
     expect(await stateOf(secret)).toBe("trashed");
   });
 

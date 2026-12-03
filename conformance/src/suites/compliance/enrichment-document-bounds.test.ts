@@ -1,20 +1,4 @@
-/**
- * A document that asks for more than text extraction may use never ends the
- * process or holds the server.
- *
- * Office documents are zip files, and a small one can inflate to far more
- * than it weighs, or hold so many small parts that reading it fills a heap.
- * The enrichment sweep's answer is a skip recorded for that item, with the
- * limit it met as the reason: the server goes on answering, the item goes on
- * reading with no text made up, and the sweep leaves it until a limit is
- * raised.
- *
- * Enrichment is off on the run's own server, so this boots one of its own
- * with the limits set low, and boots it again with the defaults to show the
- * same documents read. A document that is refused only because extraction is
- * broken on this server would show the same absence, so the second boot is
- * the witness.
- */
+// Boots its own server with the limits set low, and again with the defaults: the second boot is the witness that the documents read.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -93,12 +77,9 @@ describe("a document that asks for more than extraction may use", () => {
 
   it("is skipped, writes no text, and leaves the server answering, beside a document that reads", async () => {
     plain = await documentItem(docx(longParagraph(10)), "an ordinary document");
-    // Small on the wire and 62 MiB once inflated.
     const bomb = docx(longParagraph(62 * MIB));
     expect(bomb.length).toBeLessThan(200 * 1024);
     inflating = await documentItem(bomb, "inflates");
-    // Far inside any inflated limit, and more than the memory limit above
-    // can hold once the parser has built it.
     heavy = await documentItem(docx(manyParagraphs(50_000)), "needs memory");
 
     expect(await sweep()).toEqual({ extracted: 1, skipped: 2, failed: 0 });
@@ -109,7 +90,6 @@ describe("a document that asks for more than extraction may use", () => {
     expect((await fetch(`${server.apiUrl}/health`)).status).toBe(200);
     expect((await client.getItem(inflating)).status).toBe(200);
 
-    // Skipped is left: the next sweep finds nothing to do.
     expect(await sweep()).toEqual({ extracted: 0, skipped: 0, failed: 0 });
   }, 240_000);
 

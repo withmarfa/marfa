@@ -14,10 +14,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/**
- * Opens a request on the private socket whose body is only partly sent, so
- * the server holds it in flight, and answers a way to send the rest.
- */
 async function holdRequest(socketPath: string): Promise<() => Promise<number>> {
   const body = '{"setup_code":"held"}';
   const socket = connect(socketPath);

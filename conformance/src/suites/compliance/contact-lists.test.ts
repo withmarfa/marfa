@@ -1,8 +1,3 @@
-/**
- * The contact lists `core.entity` ships, and the filter term that finds an
- * item by a member of a list's entries.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";

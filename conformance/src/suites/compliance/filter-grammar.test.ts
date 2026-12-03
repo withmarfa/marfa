@@ -1,9 +1,3 @@
-/**
- * The grammar of a `filter`, stated from outside: what each kind of field takes
- * and selects, the forms a value is written in, what is refused, how a `state`
- * term meets a door's default state, and the limits at every door that takes
- * an expression.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -71,7 +65,6 @@ async function link(
   trackEdge(ctx, made.data.edge.id);
 }
 
-/** The ids `GET /items` selects from this file's items, in any state named. */
 async function listed(filter: string, state?: string): Promise<string[]> {
   const r = await client.listItems({
     source: ctx.source,
@@ -85,7 +78,6 @@ async function listed(filter: string, state?: string): Promise<string[]> {
 
 const sorted = (...ids: string[]): string[] => [...ids].sort();
 
-/** Each of a group of ids the listing selects, narrowed to that group. */
 async function among(filter: string, group: string[]): Promise<string[]> {
   return (await listed(filter)).filter((id) => group.includes(id));
 }
@@ -162,7 +154,6 @@ interface Door {
   }>;
 }
 
-/** Every door that takes a `filter`, with the expression as written. */
 function doors(): Door[] {
   const view = async (filter: string) => {
     const r = await client.createView({
@@ -233,7 +224,6 @@ describe("every door that takes a filter", () => {
       ['tier eq "feed" OR tier eq "library"', both],
     ] as const) {
       expect(await among(filter, both), filter).toEqual(sorted(...selected));
-      // Search takes the same term, as every door that takes an expression does.
       expect(
         (await searched(filter)).filter((id) => both.includes(id)),
         `search: ${filter}`,
@@ -728,7 +718,6 @@ describe("a property holding a list", () => {
       [],
     );
     expect(await among('properties.words eq "pantry"', group)).toEqual([mixed]);
-    // A range still selects no list. A number reads the member `3`.
     expect(await among('properties.words gt "a"', group)).toEqual([scalar]);
     expect(await among("properties.words eq 3", group)).toEqual([mixed]);
     expect(await among('properties.words contains "kit"', group)).toEqual(
@@ -740,7 +729,6 @@ describe("a property holding a list", () => {
     expect(await among('properties.words contains "KIT,"', group)).toEqual([
       split,
     ]);
-    // Each would match the JSON text of a list that holds "kitchen" or "kit,".
     expect(await among('properties.words contains "\\"kit"', group)).toEqual(
       [],
     );
@@ -774,7 +762,6 @@ describe("a property holding a list", () => {
 });
 
 describe("a property holding a list of numbers or booleans", () => {
-  /** One batch per call, so the witness is this group with the marks comparison removed. */
   async function marksGroup(): Promise<{
     batch: string;
     group: string[];
@@ -835,11 +822,9 @@ describe("a property holding a list of numbers or booleans", () => {
     expect(await picked(batch, "properties.marks eq 5", group)).toEqual(
       equalToFive,
     );
-    // 5.0 in a filter is the number 5. The server stores that value as 5.
     expect(await picked(batch, "properties.marks eq 5.0", group)).toEqual(
       equalToFive,
     );
-    // A scalar 15 still matches contains 5. The list [15] does not.
     expect(await picked(batch, "properties.marks contains 5", group)).toEqual(
       sorted(
         ids.five,
@@ -861,7 +846,6 @@ describe("a property holding a list of numbers or booleans", () => {
     expect(await picked(batch, "properties.marks eq 1", group)).toEqual(
       equalToTrue,
     );
-    // contains true matches the text "true", not the boolean true.
     expect(
       await picked(batch, "properties.marks contains true", group),
     ).toEqual(sorted(ids.flag, ids.one, ids.both, ids.textTrue));
@@ -968,7 +952,6 @@ describe("an edge term and a backref term", () => {
     noEdge = await seed({ role: "no edge" });
     await link(toAnchor, anchor, "about");
     await link(toOther, otherAnchor, "about");
-    // An edge of another type, which no term below reads.
     await link(noEdge, anchor, "references");
     group = [anchor, otherAnchor, toAnchor, toOther, noEdge];
   });

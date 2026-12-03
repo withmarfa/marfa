@@ -27,13 +27,7 @@ import {
   token,
 } from "../../utils/signed-in.js";
 
-/**
- * The audit record of a change to a credential, and of the security
- * observations the sign-in operations make, read the moment the answer
- * arrives: an answer that came before its record would leave a change no
- * one can account for. Sign-in and consent need the owner, so this file
- * boots a server of its own.
- */
+// Reads the audit record the moment each answer arrives. Runs on a server of its own: sign-in and consent need the owner.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -55,7 +49,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The audit entries of one action, optionally of one resource. */
 async function logged(action: string, resourceId?: string): Promise<number> {
   const page = await management.listAudit({
     action,
@@ -172,7 +165,6 @@ describe("a sign-in's audit entry", () => {
     expect(await count("auth.sign_in.failed", "owner")).toBe(failedBefore + 1);
     expect(await count("auth.sign_in.success", "owner")).toBe(signedBefore + 1);
     expect(await count("auth.sign_in.ended", "sign_in")).toBe(endedBefore + 1);
-    // The filter narrows: no sign-in entry is filed under another resource.
     expect(await count("auth.sign_in.ended", "owner")).toBe(0);
   });
 });
@@ -239,10 +231,7 @@ describe("a security observation", () => {
   });
 });
 
-/**
- * Last in the file, because moving the server's clock a year ends every
- * sign-in token and owner session made before it.
- */
+// Last in the file: moving the clock a year ends every earlier sign-in token and owner session.
 describe("a grant retired for inactivity", () => {
   it("is in the audit log when the inactivity retirement retires a grant", async () => {
     const app = await registerApp(server, NOTES);
@@ -259,8 +248,6 @@ describe("a grant retired for inactivity", () => {
     expect(await grantsOf()).toContain(app.clientId);
     expect(await logged("auth.grant.retired", app.clientId)).toBe(0);
 
-    // Earlier grants are also idle after the move, so identify this client's
-    // audit entry rather than counting every retirement.
     await movedClock(server).advance(366 * DAY_MS);
     // The scheduler finds the job due after the move and may be running it.
     expect((await runJob(server, "credential-cleanup")).outcome).toBe(
@@ -271,11 +258,7 @@ describe("a grant retired for inactivity", () => {
   });
 });
 
-/**
- * After the retirement above, which moved the clock a year and ended every
- * owner session: each purge moves it on again from there, so a case signs in
- * afresh and counts only what its own run added.
- */
+// Each purge moves the clock on again, so a case signs in afresh and counts only what its own run added.
 describe("a credential the clean-up removes", () => {
   it("is in the audit log as keys.purged when the clean-up removes a key revoked long ago", async () => {
     const minted = await management.createKey({
@@ -330,7 +313,6 @@ describe("a credential the clean-up removes", () => {
     expect(revoked.status).toBe(200);
     const before = await logged("auth.grants.purged");
 
-    // Inside the retention a revoked grant is kept.
     await movedClock(server).advance(30 * DAY_MS);
     expect((await runJob(server, "credential-cleanup")).outcome).toBe(
       "succeeded",

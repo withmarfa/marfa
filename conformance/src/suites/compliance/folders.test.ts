@@ -1,8 +1,3 @@
-/**
- * The folder door: `system.folder` is written through `/folders` alone,
- * gated on write to `system.folder` in the key's type map.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -41,7 +36,6 @@ interface Refusal {
   conflicting_fields?: string[];
 }
 
-/** Paths that name no file inside a folder, each a refused `query.beneath`. */
 const REFUSED_BENEATH_PATHS = [
   "../Alpha.md",
   "/Projects/Alpha.md",

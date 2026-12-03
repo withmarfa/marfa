@@ -9,24 +9,7 @@ import {
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-/**
- * What `GET /health` says when a component is not well, and to whom
- * (the instance chapter's `instance/health-*` rules).
- *
- * **Every fault is made on a server of the fixture's own.** The run's server
- * is healthy and shared, and no operation makes a component `down`. What
- * does is a `refuse:` fault, which makes the server refuse reads, writes or
- * its blob store, or hold a write as a lock held elsewhere would. Each is
- * cleared before the next case, and the server is the same one throughout.
- *
- * The write probe is committed at most once every ten seconds and its
- * outcome, a refusal included, answers the calls in between. So a fault that
- * touches only the write is seen by polling until the window ends, which is
- * a wait on a condition and not on a clock.
- *
- * The server's write wait is zero, so a write held by `refuse:write-lock`
- * is refused at once instead of waiting out a budget of its own.
- */
+// A server of its own, since no operation makes a component `down` on the shared one; a `refuse:` fault does. The write probe commits at most once every ten seconds, so a fault that touches only the write is polled for until the window ends.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -54,7 +37,6 @@ interface Answer {
   body: Health;
 }
 
-/** The window the write probe's outcome answers for, plus a margin. */
 const WINDOW_MS = 10_000;
 const POLL_BUDGET_MS = WINDOW_MS + 8_000;
 
@@ -71,7 +53,6 @@ async function health(credential?: string): Promise<Answer> {
   };
 }
 
-/** Asks until `wanted` holds of an answer, and returns that answer. */
 async function until(
   wanted: (answer: Answer) => boolean,
   credential?: string,
@@ -93,7 +74,6 @@ async function until(
 const isOk = (answer: Answer): boolean =>
   answer.httpStatus === 200 && answer.body.status === "ok";
 
-/** The statuses of every component other than `except`. */
 function othersOf(answer: Pick<Answer, "body">, except: string): string[] {
   return COMPONENTS.filter((name) => name !== except).map(
     (name) => answer.body.components[name]?.status ?? "missing",
@@ -188,8 +168,6 @@ describe("GET /health while another connection holds the write lock", () => {
     } finally {
       await server!.clearFault("refuse:write-lock");
     }
-    // `degraded` still serves, so it is not a failure to a gate that reads the
-    // status code.
     expect(degraded.httpStatus).toBe(200);
     expect(degraded.body.components.database_write?.status).toBe("degraded");
     expect(othersOf(degraded, "database_write")).toEqual(["ok", "ok", "ok"]);
@@ -203,8 +181,6 @@ describe("the write probe", () => {
   it("answers the calls within ten seconds of its last write with that write's outcome, and writes again after", async () => {
     expect((await until(isOk)).httpStatus).toBe(200);
 
-    // The first `degraded` after an `ok` is a write the probe attempted and
-    // was refused, since a cached `ok` cannot turn into one.
     await server!.setFault("refuse:write-lock");
     try {
       await until((answer) => answer.body.status === "degraded");
@@ -222,7 +198,6 @@ describe("the write probe", () => {
       ).toBe("degraded");
     }
 
-    // The window ends and the probe writes again.
     const after = await until(isOk);
     expect(after.body.components.database_write?.status).toBe("ok");
   }, 120_000);
@@ -324,8 +299,6 @@ describe("the error text of GET /health", () => {
         expect.any(String),
       );
 
-      // Reads go too. The write's refusal is the same one and the text is
-      // still there to give.
       await server!.setFault("refuse:read");
       try {
         for (const [who, credential] of callers) {
@@ -420,7 +393,6 @@ describe("GET /health while the write outlasts its two seconds", () => {
       /no write committed within 2000ms/,
     );
 
-    // The write that was waiting lands once the lock is gone.
     const deadline = Date.now() + POLL_BUDGET_MS;
     let after = await ask();
     while (after.body.status !== "ok") {
@@ -459,7 +431,6 @@ describe("GET /health when the free space cannot be read", () => {
     expect(before.body.components.disk?.status).toBe("ok");
     expect(before.body.components.blob_storage?.status).toBe("ok");
 
-    // Either volume alone, unreadable, leaves the instance serving.
     for (const volume of ["blobs", "database"]) {
       await own.setFault(`free:${volume}=unknown`);
       let alone: Answer;
@@ -518,7 +489,6 @@ describe("GET /health when the free space cannot be read", () => {
     try {
       const started = Date.now();
       const asking = ask();
-      // Calls that arrive while the probes are blocked are served and not queued behind them.
       meanwhile = await Promise.all(
         Array.from({ length: 64 }, () => fetch(`${own.apiUrl}/`)),
       );

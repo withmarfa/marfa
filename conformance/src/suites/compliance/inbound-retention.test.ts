@@ -18,15 +18,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-/**
- * How long a delivery is kept: a handled one for seven days after it was
- * handled and a pending one for thirty after it arrived, unless the instance
- * says otherwise, and the pass that removes what is past them. The age of a
- * delivery is a clock a fixture cannot wait out, so each case receives and
- * handles its deliveries as the server's clock moves forward through the
- * target interface, to the instant the pass is run through the operator
- * rather than waited for.
- */
+// The age of a delivery is a clock a fixture cannot wait out, so each case receives and handles deliveries as the server's clock moves, and runs the pass through the operator.
 
 /** Past every year of clock the cases below move, which `QUIET_SCHEDULE`'s year is not. */
 const BEYOND_THE_CLOCK_MS = "3153600000000";
@@ -70,19 +62,12 @@ interface World {
   readonly client: MarfaClient;
   id: string;
   path: string;
-  /** Sends one body and answers the delivery it made. */
   deliver(body: string, headers?: string[]): Promise<string>;
-  /** Sends a body of `size` bytes, kept under `label`, and answers the
-   *  delivery it made with the record as it is stored. */
   deliverSized(label: string, size: number): Promise<InboundDeliveryRow>;
-  /** For each delivery kept, by body, the body of the delivery it repeats and
-   *  how that one was handled. */
   repeats(): Promise<
     Record<string, { of: string; outcome: string | null } | null>
   >;
-  /** Marks a delivery handled. */
   handle(delivery: string): Promise<void>;
-  /** The deliveries kept, by body. */
   kept(): Promise<string[]>;
 }
 
@@ -218,7 +203,6 @@ describe("the pass that removes deliveries past their retention", () => {
       received("pending inside", 30 * DAY_MS - HOUR_MS),
       received("pending at", 30 * DAY_MS),
       received("pending past", 30 * DAY_MS + HOUR_MS),
-      // Past what a handled delivery is kept, inside what a pending one is.
       received("pending eight days", 8 * DAY_MS),
     ]);
     const handledAt = ids["handled at"]!;
@@ -234,14 +218,12 @@ describe("the pass that removes deliveries past their retention", () => {
       "pending eight days",
       "pending inside",
     ]);
-    // What is deleted goes with its body, and what is kept keeps it.
     const body = (id: string) => w.client.getInboundDeliveryBody(w.id, id);
     expect((await body(handledAt)).status).toBe(404);
     expect((await body(pendingOut)).status).toBe(404);
     expect((await body(handledIn)).status).toBe(200);
     expect((await body(pendingEight)).status).toBe(200);
 
-    // Nothing is left past its retention, so a second pass finds nothing.
     expect(await sweep()).toEqual({ deleted: 0, remaining: false });
     expect((await w.client.deleteConnector(w.id)).status).toBe(200);
   });
@@ -270,7 +252,6 @@ describe("the pass that removes deliveries past their retention", () => {
       expect(await sweep()).toEqual({ deleted: 1, remaining: false });
       expect(await w.kept()).toEqual(["handled long ago", "pending a day"]);
 
-      // Both zero keeps everything, a delivery of four hundred days among it.
       await clock.advance(400 * DAY_MS);
       expect(
         (
@@ -320,7 +301,6 @@ describe("the pass that removes deliveries past their retention", () => {
 
   it("removes at most 500 deliveries in a pass, the oldest first, and says that work remains", async () => {
     const w = await world();
-    // The first is the oldest, delivered before the next.
     for (let i = 0; i < 501; i++) await w.deliver(`past ${String(i)}`);
     await clock.advance(40 * DAY_MS);
     expect(await w.kept()).toHaveLength(501);
@@ -358,15 +338,11 @@ describe("the pass that removes deliveries, by the bytes they charge", () => {
     }
   }
 
-  /** Moves the clock past the pending retention, so the deliveries made so
-   *  far are past it, the first the oldest. */
   async function pastPendingRetention(): Promise<void> {
     await clock.advance(40 * DAY_MS);
   }
 
   it("removes in one pass no more of the oldest than 32 MiB of their charges, taking a set of exactly 32 MiB", async () => {
-    // Two that charge exactly 32 MiB together are removed, and the next, which
-    // would pass it, is left for the pass after.
     const exact = await world();
     const half = await sizeCharging(TARGET / 2);
     const a = await exact.deliverSized("a", half);
@@ -380,7 +356,6 @@ describe("the pass that removes deliveries, by the bytes they charge", () => {
     expect(await exact.kept()).toEqual([]);
     expect((await exact.client.deleteConnector(exact.id)).status).toBe(200);
 
-    // One byte more, and only the oldest of them goes.
     const over = await world();
     const overHalf = await sizeCharging(TARGET / 2);
     const c = await over.deliverSized("c", overHalf);

@@ -1,7 +1,4 @@
-/**
- * The enrichment sweep's write is announced, so this boots its own server:
- * enrichment is off on the shared one.
- */
+// Boots its own server: enrichment is off on the shared one.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {

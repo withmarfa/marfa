@@ -3,11 +3,6 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 
-/**
- * What a connector can count on when a vendor entry names a key a purge left
- * a tombstone for: the server takes the write whatever the tombstone's time,
- * and the decision to write is the connector's.
- */
 let client: MarfaClient;
 let ctx: TestContext;
 let linked: string;

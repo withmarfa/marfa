@@ -9,12 +9,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A signed-in app's idempotency key belongs to the app and the person, not to
- * the access token it sent the request with. A person has to be signed in to
- * approve an app, and an instance has one owner, so this file boots a server
- * of its own and creates the owner there.
- */
+// A server of its own: approving an app needs the owner signed in, and an instance has one owner.
 let server: FreshServer | undefined;
 let origin: string;
 let cookie: string;
@@ -83,7 +78,6 @@ function location(response: Response): URL {
   return new URL(response.headers.get("location") ?? "", origin);
 }
 
-/** The person approves the app at its registered scope; the app gets tokens. */
 async function approve(clientId: string): Promise<Tokens> {
   const verifier = randomBytes(32).toString("base64url");
   const params = new URLSearchParams({

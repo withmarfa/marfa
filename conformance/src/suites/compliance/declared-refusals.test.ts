@@ -34,14 +34,7 @@ const OAUTH_PROTOCOL = new Set([
   "POST /oauth/device-authorization",
 ]);
 
-/**
- * Refusals a door declares that no chapter's fixture otherwise draws.
- *
- * `check:statuses --complete` holds every declared status to a request that
- * drew it, so a declaration no code path answers shows up as a status no run
- * ever sees. These are the ones a request can draw; the ones it cannot are
- * listed with why in `utils/status-declarations.ts`.
- */
+// Refusals a door declares that no chapter's fixture otherwise draws; the ones a request cannot draw are listed with why in `utils/status-declarations.ts`.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -86,7 +79,6 @@ async function call(
   };
 }
 
-/** Assert the status and code, and hold the body to the declaration. */
 async function expectRefusal(
   method: string,
   template: string,
@@ -119,7 +111,6 @@ async function seedEdge(): Promise<{ id: string; version: number }> {
   return { id: r.data.edge.id, version: r.data.edge.version };
 }
 
-/** A credential, or the private local command, which no security scheme describes. */
 function takesAuthority(operation: object): boolean {
   const { security } = operation as { security?: unknown[] };
   return (
@@ -132,9 +123,6 @@ const MALFORMED = "not-an-id";
 const UNKNOWN = uuidv7();
 
 describe("a key names one request", () => {
-  // The same key sent on a second, different request is a caller bug, not a
-  // retry: every door that honors the header refuses it rather than serving
-  // the first request's answer to a request nobody made.
   it("is refused 422 on every idempotent write door when sent with another request", async () => {
     const edgeA = await seedEdge();
     const edgeB = await seedEdge();
@@ -525,7 +513,6 @@ describe("a credential without write on the type", () => {
       ["POST", "/items/{id}/tags", `/items/${id}/tags`, { tags: ["x"] }],
       ["DELETE", "/items/{id}/tags/{tag}", `/items/${id}/tags/x`, undefined],
     ];
-    // Blind to the type: the item answers as missing, on reads and writes.
     const blind = await mint("type-blind", { "core.bookmark": "read" });
     for (const [method, template, path, body] of [...reads, ...writes]) {
       await expectRefusal(
@@ -536,7 +523,6 @@ describe("a credential without write on the type", () => {
         "item_not_found",
       );
     }
-    // Reading the type and not writing it: the writes are refused.
     const reader = await mint("type-reader", { "core.note": "read" });
     for (const [method, template, path, body] of writes) {
       await expectRefusal(
@@ -547,7 +533,6 @@ describe("a credential without write on the type", () => {
         "type_not_permitted",
       );
     }
-    // Reaching no type: refused before the item is looked up.
     const nowhere = await mint("type-nowhere", { "*": "none" });
     for (const [method, template, path, body] of reads) {
       await expectRefusal(
@@ -559,7 +544,6 @@ describe("a credential without write on the type", () => {
       );
     }
 
-    // Write on the note, nothing on any edge type.
     const edgeless = await client.createKey({
       label: `${ctx.source}-edgeless`,
       source: `${ctx.source}-edgeless`,
@@ -714,10 +698,7 @@ describe("a deployment that caps live viewers", () => {
 });
 
 describe("a session token", () => {
-  // A registration keyed to a session token would be orphaned by its next
-  // refresh, so the door refuses one. A session token is what the device
-  // flow hands an app once a signed-in person approves it, so the flow runs
-  // here over HTTP on a server of this file's own, which has an owner.
+  // A session token is what the device flow hands an app, so the flow runs here on a server of this file's own, which has an owner.
   it(
     "cannot register a connector",
     async () => {
@@ -739,7 +720,6 @@ describe("a session token", () => {
         expect(body.error?.code).toBe("forbidden");
         await expectMatchesSchema("POST", "/connectors", 403, body);
 
-        // Nor is it a key, so it does not read itself as one.
         const self = await fetch(`${server.apiUrl}/keys/current`, {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -758,7 +738,6 @@ describe("a session token", () => {
 describe("a query key no door declares", () => {
   const STRAY = "definitely-not-a-filter";
 
-  /** One request to a published door, carrying the stray key. */
   async function stray(
     method: string,
     template: string,
@@ -842,7 +821,6 @@ describe("a query key no door declares", () => {
       expect(served.status, path).toBe(200);
       await served.body?.cancel();
     }
-    // And a key of the caller's own, which is ignored by contract.
     const own = await fetch(`${apiUrl}/items?_cache=1`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
@@ -867,9 +845,6 @@ describe("a query key no door declares", () => {
     const unrefused: string[] = [];
     for (const door of doors) {
       if (OAUTH_PROTOCOL.has(`${door.method} ${door.path}`)) continue;
-      // The owner-only doors use the owner session above. For the others, the
-      // per-test key holds every content permission and the management key
-      // holds the instance permissions it does not.
       let refused = false;
       for (const key of [apiKey, managementKey ?? ""]) {
         const { status, unknown, code } = await stray(
@@ -1003,8 +978,6 @@ describe("a query key no door declares", () => {
 
   it("names an undeclared key before it looks at the rest of the query", async () => {
     const cases: [string, string][] = [
-      // The door's own refusal of the query, and the same query with a key
-      // the door does not declare added.
       ["/items?limit=0", "validation_error"],
       ["/items?tier=nope", "validation_error"],
       ["/items?type=core.unregistered_before_stray", "unknown_type"],
@@ -1064,8 +1037,6 @@ describe("a query key no door declares", () => {
       await taken.body?.cancel();
     }
 
-    // The OAuth protocol endpoints answer a stray parameter as they answer
-    // the same request without it.
     for (const door of OAUTH_PROTOCOL) {
       const [method, path] = door.split(" ") as [string, string];
       const ask = (query: string) =>
@@ -1085,7 +1056,6 @@ describe("a query key no door declares", () => {
       await bare.body?.cancel();
     }
 
-    // A sender's query string belongs to the sender: it is recorded, not read.
     const owner = await connectorFor(ctx, "inbound-query");
     const endpoint = await owner.client.createInboundEndpoint(owner.id);
     expect(endpoint.status).toBe(201);
@@ -1131,7 +1101,6 @@ describe("a query key no door declares", () => {
         await taken.body?.cancel();
       }
     }
-    // The shorthand narrows, so it is read and not skipped.
     const narrowed = await client.listItems({ edge: { about } });
     expect(narrowed.data.data.map((row) => row.id)).toEqual([source]);
 

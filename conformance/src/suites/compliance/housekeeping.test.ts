@@ -21,7 +21,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** The sweeps the server runs whatever the configuration. */
 const ALWAYS_LISTED = [
   "audit-cleanup",
   "blob-integrity",
@@ -139,7 +138,6 @@ describe("the housekeeping the server runs on itself", () => {
   });
 
   it("keeps live-switchable jobs listed when their environment default is off", async () => {
-    // A later /config change can start the job without restarting the server.
     const operator = getManagementClient();
     const listed = await operator.listHousekeeping();
     expect(listed.status).toBe(200);

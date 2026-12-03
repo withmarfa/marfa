@@ -14,12 +14,6 @@ import {
 import { editLineFile, itemFields, itemsArchive } from "../../utils/archive.js";
 import { v7 as uuidv7 } from "uuid";
 
-/**
- * `blobs/file-size-set` and `blobs/file-size-none`: a file item's `size_bytes`
- * is the stored length of the bytes its `blob_ref` names where that reference
- * lends, whatever the write said, and absent where it does not.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -36,7 +30,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** This run's own bytes, `extra` long beyond their label. */
 function bytesOf(extra: number): Uint8Array {
   seq += 1;
   return new TextEncoder().encode(
@@ -237,7 +230,6 @@ describe("a file item carries the size of the bytes it names", () => {
     trackItem(ctx, unlentId);
 
     expect(await sizeOf(lentId)).toBe(lent.length);
-    // The instance holds these bytes, and the line did not say they lent.
     expect(
       (await getManagementClient().downloadBlob(sha256(unlent))).status,
     ).toBe(200);
@@ -315,8 +307,6 @@ describe("a file item carries its size through a move and a merge", () => {
 });
 
 describe("a stale write to a file item and its size", () => {
-  /** A file whose bytes moved on after the version a writer read, so that a
-   *  write based on `read` is stale and the size changed with the bytes. */
   async function moved(): Promise<{
     read: MarfaItem;
     first: { hash: string; size: number };
@@ -380,7 +370,6 @@ describe("a stale write to a file item and its size", () => {
     expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
     const after = await client.getItem(read.id);
     expect(after.data.item.properties.title).toBe("replaced while stale");
-    // Naming the bytes it read is no change, so the newer bytes stand.
     expect(after.data.item.properties.blob_ref).toBe(second.hash);
     expect(after.data.item.properties.size_bytes).toBe(second.size);
   });
@@ -429,12 +418,6 @@ describe("a stale write to a file item and its size", () => {
   });
 });
 
-/**
- * A file whose `blob_ref` does not lend. A file write naming bytes its writer
- * cannot prove is refused (`blobs/proof-file-refused`), so the digest enters
- * on a bookmark, where it lends nothing, and a retype into the file type keeps
- * it as it stood (`blobs/proof-retype-as-stood`).
- */
 async function planted(
   properties: Record<string, unknown>,
   as = client,
@@ -516,8 +499,6 @@ describe("a file item names no size its writer could not read", () => {
     const bare = blob.hash.slice("sha256:".length);
     const unheld = `sha256:${"0".repeat(63)}1`;
     for (const naming of [bare, unheld, "a name, not a digest"]) {
-      // A whole hash nothing holds is a file write's refusal, so it is
-      // planted; the others are no hash, and a file write takes them.
       const created =
         naming === unheld
           ? await planted({ blob_ref: naming, size_bytes: blob.size })

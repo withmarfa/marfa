@@ -25,13 +25,6 @@ import {
 import { uploadReferenced } from "../../utils/blobs.js";
 import { connectorBundle, fresh } from "../../utils/plugin-connector.js";
 
-/**
- * Every list and every search answers one envelope: the items under `data`
- * and the cursor that continues them under `next_cursor`, `null` on the
- * last page. Four doors carry a sibling about the answer rather than the
- * page. Nothing else stands beside the two keys.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -139,7 +132,6 @@ afterAll(async () => {
 
 let plugin: string | undefined;
 
-/** A request on the private local command, which holds every permission. */
 function owned(path: string, init: RequestInit = {}): Promise<Response> {
   return localFetch(
     process.env.MARFA_CONTROL_SOCKET!,
@@ -148,7 +140,6 @@ function owned(path: string, init: RequestInit = {}): Promise<Response> {
   );
 }
 
-/** Answers the owner's own doors, which no key opens: the private local command. */
 const LOCAL = "the private local command";
 
 async function read(path: string, key = apiKey): Promise<unknown> {
@@ -292,10 +283,7 @@ describe("one envelope for every list and search", () => {
           : apiKey;
 
   it("names forty doors, every one the document publishes as a page", async () => {
-    // The derived set holds the items to the document, so a door that starts
-    // answering a page without a row here turns this red. The count holds
-    // both to the number the specification states, so a new page added with
-    // an item beside it turns this red too.
+    // The derived set holds the items to the document, and the count holds both to the number the specification states.
     expect(doors).toHaveLength(40);
     expect(doors.map((door) => `GET ${door.template}`).sort()).toEqual(
       pageDoors(await servedDocument()).sort(),
@@ -303,10 +291,7 @@ describe("one envelope for every list and search", () => {
   });
 
   it("answers a null cursor from every door that takes none", async () => {
-    // A door that declares no cursor has no way to be asked for a second
-    // page, so it answers its whole set and says so. Derived from the
-    // document rather than listed, and counted, so a door that starts or
-    // stops taking a cursor turns this red.
+    // Derived from the document and counted, so a door that starts or stops taking a cursor turns this red.
     const document = await servedDocument();
     const whole = doors.filter(
       (door) =>
@@ -341,7 +326,6 @@ describe("one envelope for every list and search", () => {
     >;
     expect(Object.keys(body).sort()).toEqual(["data", "next_cursor"]);
     expect(Array.isArray(body.data)).toBe(true);
-    // The whole set in one answer: the door takes no cursor.
     expect(body.next_cursor).toBeNull();
   });
 
@@ -354,8 +338,6 @@ describe("one envelope for every list and search", () => {
         unknown
       >;
       await expectMatchesSchema("GET", door.template, 200, body);
-      // The occurrence door adds its diagnostics only when there are any,
-      // so on that door alone they are set aside from the key set.
       const diagnostics =
         door.template === "/occurrences"
           ? ["series_errors", "series_errors_truncated", "expansion_incomplete"]
@@ -426,10 +408,6 @@ describe("an item's neighbors stand outside the envelope", () => {
     expect(detail.neighbors_truncated).toBe(false);
   });
 
-  /**
-   * A hub with the given number of far ends under each edge type, all of
-   * them notes the fixture's own key reads, read back with its neighbors.
-   */
   async function hubWith(blocks: Record<string, number>) {
     const edgeTypes = Object.entries(blocks).flatMap(([type, count]) =>
       Array.from({ length: count }, () => type),
@@ -460,7 +438,6 @@ describe("an item's neighbors stand outside the envelope", () => {
       expect(detail.item.edges[type]?.data, type).toHaveLength(count);
       expect(detail.item.edges[type]?.next_cursor, type).toBeNull();
     }
-    // The blocks name every far end, whatever the list beside them holds.
     expect(
       Object.values(detail.item.edges)
         .flatMap((block) => block.data.map((edge) => edge.to_id))
@@ -487,12 +464,7 @@ describe("an item's neighbors stand outside the envelope", () => {
   });
 
   it("flags neighbors_truncated one past the cap, hydrating exactly the cap", async () => {
-    // 101 far ends across four edge types, so every block is whole, with no
-    // cursor to follow, and only their combined count passes the cap. That
-    // is the case the flag exists for, since no block's cursor can say it.
-    // One past the cap rather than more, so this and the case at the cap
-    // above pin it from both sides: a cap of 101 fails here, one of 99
-    // fails there.
+    // 101 far ends across four edge types: only the combined count passes the cap, and one past it pins the cap from both sides with the case at the cap.
     const { detail, farEnds } = await hubWith({
       about: 26,
       references: 25,

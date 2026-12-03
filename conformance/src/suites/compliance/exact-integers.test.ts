@@ -33,7 +33,6 @@ function send(method: string, path: string, body: string) {
   }>(path, { method, headers: { "Content-Type": "application/json" }, body });
 }
 
-/** The digits a float is served as, for each number a write is refused for. */
 const KEPT_AS: Record<string, string> = {
   "1500000000000000001": "1500000000000000000",
   "9223372036854775807": "9223372036854776000",

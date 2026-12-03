@@ -1,8 +1,4 @@
-/**
- * Enrichment is off on the run's own server, so this boots one of its own
- * with enrichment on and OCR off, which leaves the size as the only thing
- * the sweep reads from an image.
- */
+// Boots its own server with enrichment on and OCR off, which leaves the size as the only thing the sweep reads from an image.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -40,7 +36,6 @@ afterAll(async () => {
 const sample = (name: string): Buffer =>
   readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)));
 
-/** An image file item for `bytes`, answering its id. */
 async function imageItem(bytes: Buffer, mimeType: string): Promise<string> {
   const upload = await client.uploadBlob(bytes, mimeType);
   expect(upload.status).toBe(201);
@@ -93,7 +88,6 @@ describe("an image whose header is malformed", () => {
     const run = await operator.runHousekeeping("enrichment-sweep");
     expect(run.status).toBe(200);
     expect(run.data.outcome).toBe("succeeded");
-    // With OCR off every picture's text is skipped, whether or not it has a size.
     expect(run.data.result).toEqual({ extracted: 0, skipped: 6, failed: 0 });
 
     for (const item of items) {

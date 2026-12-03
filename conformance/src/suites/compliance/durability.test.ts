@@ -22,7 +22,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 const NOTE = "core.note";
 const SOURCE = "durability";
-/** Rounds of kills a run makes; a longer drill raises it. */
 const ROUNDS = Number(process.env.MARFA_DURABILITY_ROUNDS ?? "3");
 
 let server: FreshServer;
@@ -40,12 +39,10 @@ const clientOf = (): MarfaClient =>
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** The id of every write the server confirmed, as the clients saw it. */
 interface Confirmed {
   ids: Set<string>;
 }
 
-/** Writes until `running()` is false: one item at a time, a best-effort page and an atomic page. */
 function writers(confirmed: Confirmed, running: () => boolean) {
   const client = clientOf();
   const page = (kind: string, round: number, n: number) =>
@@ -93,7 +90,6 @@ function writers(confirmed: Confirmed, running: () => boolean) {
   ];
 }
 
-/** `PRAGMA integrity_check` of the files as a kill left them, read from a copy. */
 function integrityOfCopy(sqlitePath: string): string[] {
   const copy = tempFolder("marfa-durability-");
   try {
@@ -177,7 +173,6 @@ describe("a write the server confirmed survives a power cut", () => {
 });
 
 describe("an announcement of a write", () => {
-  /** The frames a stream resumed after `cursor` replays, up to `stream_live`. */
   async function replayAfter(cursor: string): Promise<SseEvent[]> {
     return withStream(
       server.apiUrl,
@@ -226,7 +221,6 @@ describe("an announcement of a write", () => {
     });
     try {
       await server.waitForHold("hold:bulk-page");
-      // The first entry is written and the page holds before its second.
       const held = await replayAfter(cursor);
       expect(held.filter((event) => bodyOf(event)?.startsWith(tag))).toEqual(
         [],
@@ -275,7 +269,6 @@ describe("a database file with damaged pages", () => {
         );
         const fd = openSync(server.sqlitePath, "r+");
         try {
-          // A page type SQLite does not know.
           const at = (root - 1) * pageSize;
           writeSync(fd, Buffer.from([0xff]), 0, 1, at);
         } finally {
@@ -293,7 +286,6 @@ describe("a database file with damaged pages", () => {
     };
     expect(health.status).toBe(503);
     expect(report.components.database.status).toBe("down");
-    // Still serving: a read that meets no damaged page answers as before.
     const types = await fetch(`${server.apiUrl}/types`, {
       headers: { Authorization: `Bearer ${server.workingKey}` },
     });

@@ -7,18 +7,11 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * What one key may ask of the server in a window, whatever it asks for.
- *
- * **A server of its own, because the claim is about a setting.** The run's
- * shared server boots with limiting off. The number is low on purpose, so a
- * server that ignored the setting would answer every request below alike.
- */
+// A server of its own: the shared one boots with limiting off.
 let server: FreshServer;
 let unset: FreshServer;
 
 const REQUESTS_LIMIT = 8;
-/** Written here, since the chapter names it and a reader takes it from there. */
 const DEFAULT_REQUESTS_LIMIT = 4000;
 
 beforeAll(async () => {
@@ -33,7 +26,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A key whose window nothing else has spent, minted by the working key. */
 async function freshKey(on: FreshServer, label: string): Promise<MarfaClient> {
   const minter = new MarfaClient({
     baseUrl: on.apiUrl,

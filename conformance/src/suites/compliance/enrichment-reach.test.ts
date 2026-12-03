@@ -1,8 +1,4 @@
-/**
- * The enrichment sweep reads bytes only for a file whose own reference
- * lends them, so this boots its own server: enrichment is off on the shared
- * one.
- */
+// Boots its own server: enrichment is off on the shared one.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -49,12 +45,6 @@ async function extracted(client: MarfaClient, id: string): Promise<unknown> {
   return read.data.item.properties.extracted_text;
 }
 
-/**
- * A file whose `blob_ref` names bytes its writer never sent. A file write
- * naming them is refused (`blobs/proof-file-refused`), so the digest enters
- * on a bookmark, where it is text that lends nothing, and a retype into the
- * file type keeps it as it stood (`blobs/proof-retype-as-stood`).
- */
 async function plantedFile(
   writer: MarfaClient,
   type: string,
@@ -89,7 +79,6 @@ describe("the enrichment sweep and a blob's reach", () => {
     const shownUpload = await owner.uploadBlob(shown, "text/plain");
     expect(hiddenUpload.status).toBe(201);
     expect(shownUpload.status).toBe(201);
-    // The owner's note lends the hidden bytes to note readers only.
     const linked = await owner.createItem({
       type: "core.note",
       properties: { body: `![it](${hiddenUpload.data.hash})` },
@@ -133,9 +122,6 @@ describe("the enrichment sweep and a blob's reach", () => {
     );
     expect(await extracted(fileWriter, named)).toBeUndefined();
 
-    // Once the file's writer has sent the bytes, a file it writes naming
-    // them lends them, and the next sweep reads them; the first file's
-    // reference lends nothing while it names the digest.
     expect((await fileWriter.uploadBlob(hidden, "text/plain")).status).toBe(
       201,
     );
@@ -196,7 +182,6 @@ describe("the enrichment sweep and a blob's reach", () => {
       404,
     );
 
-    // The owner, who reads every blob, rewrites the whole file.
     const rewritten = await owner.updateItem(file.data.item.id, {
       properties: swept.data.item.properties,
       properties_mode: "replace",
@@ -236,7 +221,6 @@ describe("the enrichment sweep and a blob's reach", () => {
     expect((await reader.downloadBlob(sent.data.hash)).status).toBe(200);
 
     await sweep();
-    // The sweep wrote, as no credential, and left a new version of the file.
     const swept = await owner.getItem(file.data.item.id);
     expect(swept.status).toBe(200);
     expect(swept.data.item.properties.extracted_text).toBe(
@@ -294,8 +278,6 @@ describe("the enrichment sweep and a blob's reach", () => {
     for (const { type, mime, bytes } of media) {
       const sent = await owner.uploadBlob(bytes, mime);
       expect(sent.status, type).toBe(201);
-      // The owner's note lends the bytes to note readers; the file writer
-      // names them without ever sending them.
       const linked = await owner.createItem({
         type: "core.note",
         properties: { body: `![it](${sent.data.hash})` },

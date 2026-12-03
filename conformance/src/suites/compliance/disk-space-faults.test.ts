@@ -12,19 +12,7 @@ import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { diskHolds, spooled, spooledBytes } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What the server does as the room on its volumes shrinks, on a server of the
- * fixture's own: `GET /health` reads the free space of the database's volume
- * and the disk store's, and an upload or a restore is held to the reserve of
- * free space the instance keeps. The fixtures give the server a volume with
- * the room they choose through the target interface's `free` fault
- * (`conformance/TARGET-INTERFACE.md`, "Faults"), and fill it as an upload streams by
- * setting the fault again while the body is on its way. A blob store that has
- * no room is made through `fail:blob-write`.
- *
- * The reserve is 1 MiB. Each file write admits its growth against the room
- * left after the reserve and the bytes other writers have reserved.
- */
+// A server of its own, with the volume room the fixtures choose through the target interface's `free` fault.
 const MiB = 1024 * 1024;
 const RESERVE = MiB;
 
@@ -58,7 +46,6 @@ function ownerClient(): MarfaClient {
   });
 }
 
-/** Gives the server this much room on each volume. */
 async function room(options: {
   database: number;
   blobs: number;
@@ -124,7 +111,6 @@ describe("GET /health as the room on the volumes shrinks", () => {
       expect(answer.body.status, wanted).toBe("degraded");
       expect(answer.httpStatus, wanted).toBe(200);
     }
-    // 64 MiB on both is room enough.
     await room({ database: 64 * MiB, blobs: 64 * MiB });
     expect((await health()).body.components.disk?.status).toBe("ok");
   });
@@ -162,7 +148,6 @@ describe("an upload whose body declares no length", () => {
       server.apiUrl,
       server.workingKey,
       async (write, signal) => {
-        // Enough to be looked at more than once, with the room there.
         for (let part = 0; part < 4; part++) await write(bytes(MiB / 2, 11));
         // Client writes only prove socket progress. Wait for the server to
         // admit this upload and spool its initial bytes before filling the volume.

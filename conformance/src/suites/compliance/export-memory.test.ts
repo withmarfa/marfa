@@ -10,14 +10,9 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
 
-/**
- * What an NDJSON export holds in the server's memory, on a server of the
- * fixture's own. Its bound is in bytes, not in items, so a store of large
- * items and a client that reads slowly cost a fixed amount.
- */
+// Bounded in bytes, not in items, on a server of its own.
 const BODY_BYTES = 768 * 1024;
 const NOTES = 300;
-/** Near the longest a note body may be. */
 const BIG_BYTES = 990_000;
 /** Well under the 390 MiB a count of items held for 300 notes this size. */
 const BOUND_MIB = 64;
@@ -30,7 +25,6 @@ const NO_BACKUPS = { MARFA_BACKUP_INTERVAL_SECONDS: "0" };
 let server: FreshServer | undefined;
 let working: MarfaClient;
 
-/** The resident memory of the server's processes, in MiB. */
 function serverRssMiB(state: string): number {
   const group = Number(readFileSync(join(state, "server.pid"), "utf8").trim());
   const table = execFileSync("ps", ["-axo", "pgid=,rss=,command="], {

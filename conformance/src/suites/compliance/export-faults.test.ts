@@ -10,19 +10,7 @@ import {
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What an archive export does when a read fails while it answers, on a server
- * of the fixture's own: a page of items it cannot read, which fails it before
- * it has sent a byte, and a blob it cannot read, which fails it with the body
- * under way. The reads are failed through the target interface's `fail`
- * faults (`conformance/TARGET-INTERFACE.md`, "Faults").
- *
- * The archive carries two blobs of bytes that cannot be compressed, so a
- * complete read is the witness that the archive is whole when nothing fails.
- * The server attaches only its disk: a blob whose read fails before its bytes
- * begin is read from another store that holds it, where there is one
- * (`archive/archive-blob-any-store`).
- */
+// Attaches only the disk store: a blob whose read fails before its bytes begin would be read from another store that holds it (`archive/archive-blob-any-store`).
 const BLOB_BYTES = 1024 * 1024;
 const ITEMS = 60;
 
@@ -44,7 +32,6 @@ beforeAll(async () => {
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
     hashes.push(upload.data.hash);
   }
-  // Two of the notes name the blobs.
   const created = await working.bulkItems(
     Array.from({ length: ITEMS }, (_, at) => ({
       type: "core.note",
@@ -64,7 +51,6 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** What the export holds in the spool under the disk store. */
 function spooled(): Promise<string[]> {
   return server.scratch();
 }
@@ -94,7 +80,6 @@ describe("an archive export that reads everything", () => {
 
 describe("an archive export whose read of a page of items fails", () => {
   it("is answered with an error, not an archive, and leaves nothing of the export on disk", async () => {
-    // The first page has been read and kept in the spool when the next read fails.
     await server.setFault("fail:export-read=2");
     const response = await exportArchive();
     expect(response.status).toBe(500);
@@ -108,10 +93,8 @@ describe("an archive export whose read of a page of items fails", () => {
 
 describe("an archive export whose read of a blob fails after the body has begun", () => {
   it("ends the response with an error, so the archive is cut short and cannot be taken for a whole one, and leaves nothing on disk", async () => {
-    // The first blob is read and written into the archive; the second fails.
     await server.setFault("fail:blob-read=2");
     const response = await exportArchive();
-    // The status and the headers are sent before the first byte.
     expect(response.status).toBe(200);
     // The connection is cut short, which a clean end of the body would not be:
     // the gzip stream without its end is how the cut shows in the bytes.

@@ -41,11 +41,6 @@ import {
 import { waitFor } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The backup destination, the object store and the notice addresses are
- * stored settings: a write to `/config` takes effect without a restart, and a
- * destination that cannot be used is reported while the server serves on.
- */
 const DISK = {
   MARFA_OBJECT_STORE_BUCKET: "",
   MARFA_BACKUP_INTERVAL_SECONDS: "0",
@@ -59,7 +54,6 @@ async function backups(server: FreshServer) {
   return answer.data.backups;
 }
 
-/** `a<c>b` for each printable ASCII character `allowed` does not hold. */
 function withEachOtherCharacter(allowed: RegExp): string[] {
   const names: string[] = [];
   for (let code = 0x20; code <= 0x7e; code += 1) {
@@ -78,7 +72,6 @@ function hyphenatedNames(): string[] {
   );
 }
 
-/** A port in front of the run's object store that can refuse every request. */
 async function storeDoor() {
   const store = new URL(process.env.MARFA_OBJECT_STORE_ENDPOINT!);
   const sockets = new Set<Socket>();
@@ -329,7 +322,6 @@ describe("a destination set through /config", () => {
         expect((await operator.getConfig()).data).toMatchObject({
           object_store_region: "a-",
         });
-        // The rule takes some of these and refuses others.
         const answers = new Set<number>();
         for (const name of hyphenatedNames()) {
           const answer = await local.patchConfig({
@@ -540,7 +532,6 @@ describe("a stored store setting that does not read", () => {
     );
   }
 
-  /** Boots a disk-only server holding one file no item names, already reported. */
   async function diskServerWithOrphan(
     label: string,
     env: Record<string, string> = {},
@@ -564,7 +555,6 @@ describe("a stored store setting that does not read", () => {
     };
   }
 
-  /** What holds while the disk store's folder is away and `backup_path` does not read. */
   async function expectHeldBack(
     server: FreshServer,
     hash: string,
@@ -581,7 +571,6 @@ describe("a stored store setting that does not read", () => {
     expect(told).toHaveLength(1);
     expect(told[0]!.description).toContain(unreadablePath.key);
     expect(told[0]!.description).not.toContain(unreadablePath.value);
-    // The blob folder being away makes this answer 503, with the same body.
     const health = await operator.rawRequest<{
       backups: Record<string, unknown>;
       components: Record<string, { status: string }>;
@@ -880,7 +869,6 @@ describe("a stored store setting that does not read", () => {
         await expectHeldBack(server, hash, diskId);
         expect(existsSync(folder)).toBe(false);
 
-        // A mount point left empty by a drive that did not mount.
         await server.restart(() => {
           mkdirSync(folder);
         });
@@ -1126,7 +1114,6 @@ describe("a stored store setting that does not read", () => {
         expect(told[0]!.description).not.toContain(
           new URL(process.env.MARFA_OBJECT_STORE_ENDPOINT!).hostname,
         );
-        // The blob folder is missing, so health answers 503 and still says why.
         const health = await operator.rawRequest<{
           backups: Record<string, unknown>;
         }>("/health");
@@ -1203,7 +1190,6 @@ describe("a stored store setting that does not read", () => {
             "object_store_path_style",
           );
         }
-        // Both names pass validation even though the store is unreachable.
         for (const endpoint of [`http://${longest}:9`, `http://${short}:9`]) {
           expect(await stored(endpoint), endpoint).not.toContain(
             "object_store_path_style",

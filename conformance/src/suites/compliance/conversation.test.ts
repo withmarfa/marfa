@@ -62,7 +62,6 @@ function message(
 
 const START_MS = Date.parse("2026-03-01T09:00:00Z");
 
-/** A message sent `minutes` after `START_MS`. */
 function sent(text: string, minutes: number, id?: string): RowOperation {
   return {
     op: "put",
@@ -75,7 +74,6 @@ function sent(text: string, minutes: number, id?: string): RowOperation {
   } as RowOperation;
 }
 
-/** A UUIDv7 whose time is `at`, as an importer makes one. */
 function idAt(at: string): string {
   const time = Date.parse(at).toString(16).padStart(12, "0");
   const random = Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) =>

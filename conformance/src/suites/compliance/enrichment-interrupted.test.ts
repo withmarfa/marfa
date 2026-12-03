@@ -1,20 +1,4 @@
-/**
- * An item that stops the server is not offered to the sweep for ever.
- *
- * A document can end the process that reads it, or the server's own, partway
- * through extraction. If the sweep recorded an attempt only when extraction
- * finished, nothing would remember the attempt, and the item would be offered
- * again at every start and stop the server each time. So the attempt is
- * recorded before extraction begins, and an item that has used the attempts
- * allowed is left.
- *
- * The server here is held at its first read of a blob's bytes (`hold:blob-read`),
- * which the sweep makes after it has recorded its attempt, and stopped there
- * with `SIGKILL`, with a single attempt allowed. A second item with the same
- * bytes, added after the restart, is the witness: it is read on the same
- * server, so the first item's absence of text is the sweep leaving it and not
- * a document or a server that cannot be read.
- */
+// The server is held at `hold:blob-read` after the sweep recorded its attempt, and killed; a second item with the same bytes is the witness.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {

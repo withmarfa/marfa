@@ -23,7 +23,6 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 
-/** The counts `GET /edge-types?include=counts` answers (`edges/types-counts`). */
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -81,8 +80,6 @@ beforeAll(async () => {
     expect(made.status, JSON.stringify(made.error)).toBe(201);
     trackEdge(ctx, made.data.edge.id);
   };
-  // From a note to a task the reader cannot read, between notes, from a note
-  // that goes to the bin, and from the task the reader cannot read.
   await edge(first.id, task.data.item.id, link);
   await edge(second.id, first.id, link);
   await edge(binned.id, first.id, link);
@@ -130,7 +127,6 @@ async function counted(
   return new Map(answer.data.data.map((entry) => [entry.id, entry]));
 }
 
-/** How many edges paging the listing to its end answers. */
 async function paged(by: MarfaClient, edgeType: string): Promise<number> {
   let total = 0;
   let cursor: string | undefined;
@@ -156,12 +152,9 @@ describe("GET /edge-types?include=counts", () => {
     expect(await paged(client, link)).toBe(4);
 
     const narrow = await counted(reader);
-    // The edge from the task is the one left out; the one from the binned
-    // note and the one to the task stay.
     expect(narrow.get(link)?.count).toBe(3);
     expect(await paged(reader, link)).toBe(3);
     expect(narrow.get(unused)?.count).toBe(0);
-    // Listed, since the registry is open, and not counted.
     expect(narrow.get(secret)).toBeDefined();
     expect(narrow.get(secret)).not.toHaveProperty("count");
   });
@@ -239,7 +232,6 @@ describe("A connector's key that reaches a type only through its mapping", () =>
       edge_type: "references",
     });
     expect(own.status, JSON.stringify(own.error)).toBe(201);
-    // From an item the key does not read: neither listed nor counted.
     const other = await owner.createEdge({
       from_id: theirs,
       to_id: first,

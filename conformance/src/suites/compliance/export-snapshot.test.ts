@@ -9,12 +9,6 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 
-/**
- * An archive reads its whole selection in one snapshot. Writes land while the
- * export holds its selection read open, and the archive carries none of them,
- * with counts that match its line files.
- */
-
 let server: FreshServer;
 let working: MarfaClient;
 let destination: FreshServer;

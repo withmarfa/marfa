@@ -176,15 +176,7 @@ describe("edge events", () => {
   });
 
   it("accepts writes while an event stream is open", async () => {
-    // Every Marfa client holds a subscription open and writes through it,
-    // so the two have to work together — testing them in isolation misses
-    // the combination that actually ships. The failure this guards is a
-    // deadlock in the calling HTTP client rather than a server stall: a
-    // client that multiplexes the open subscription and the write onto one
-    // connection can refuse to dispatch the write for as long as the
-    // subscription lives, and the write then never departs the process at
-    // all. Bound the wait explicitly so that failure reports as a slow
-    // write rather than as an opaque whole-file timeout.
+    // Bounds the wait so a client that multiplexes the open subscription and the write onto one connection reports as a slow write, not an opaque whole-file timeout.
     const stream = await openEventStream(apiUrl, apiKey);
     expect(stream.response.status).toBe(200);
     try {
@@ -219,9 +211,7 @@ describe("edge events", () => {
   });
 
   it("delivers edge.created and edge.deleted to a webhook with a valid signature", async () => {
-    // A subscription carries no source filter, and the shared server takes
-    // other files' edges. The subscriber reads only an edge type of this
-    // run's own, so the log it keeps is this test's edge and nothing else.
+    // The shared server takes other files' edges and a subscription carries no source filter, so the subscriber reads only an edge type of this run's own.
     const edgeType = `mock.edge-events.${ctx.runId}`;
     const registered = await client.registerEdgeType({
       label: "Test edge type",
@@ -380,7 +370,6 @@ describe("edge events", () => {
       expect(r.status).toBe(200);
       return r.data.data.map((row) => row.action);
     };
-    // One edge hidden by its type and one by its source's type.
     const hiddenKind = await place(note, other, "about");
     const hiddenSource = await place(bookmark.data.item.id, note, "references");
     const readable = await place(note, other, "references");
@@ -392,7 +381,6 @@ describe("edge events", () => {
       const refused = await narrowClient.deleteEdge(id);
       expect(refused.status, label).toBe(404);
       expect(refused.error?.error.code, label).toBe("edge_not_found");
-      // The edge is still there, and its audit trail is the create alone.
       expect((await client.getEdge(id)).status, label).toBe(200);
       expect(await actionsOn(id), label).toEqual(["edge.create"]);
     }
@@ -406,23 +394,8 @@ describe("edge events", () => {
   });
 });
 
-/**
- * What a subscription discloses, against what the single read does.
- *
- * Live and replayed edge frames disclose the same data as a single read.
- * Both paths must apply the subscriber's source and edge-type permissions.
- *
- * Each case writes three edges in one order and reads them back through
- * two credentials at once. The third is the sentinel and the witness in
- * one: edge frames reach a subscriber through a single pipeline, so a
- * later edge frame having arrived is proof that the two before it have
- * had their chance, and its presence is what makes their absence the gate
- * rather than an empty stream.
- */
+// The third edge is the sentinel and the witness: edge frames reach a subscriber through one pipeline, so its arrival shows the two before it had their chance.
 describe("the stream answers only the edges a subscriber may read", () => {
-  /** The three edges every case below is about, written in this order:
-   *  one refused on its source's type, one on its own kind, and one the
-   *  narrow credential may read. */
   async function writeTheThree(label: string): Promise<{
     seenKind: string;
     unseenKind: string;
@@ -468,7 +441,6 @@ describe("the stream answers only the edges a subscriber may read", () => {
     return { seenKind, unseenKind, hiddenSource, hiddenKind, readable };
   }
 
-  /** A credential reading notes and one kind of relationship. */
   async function narrowKey(label: string, seenKind: string): Promise<string> {
     const resp = await client.createKey({
       label,
@@ -553,9 +525,7 @@ describe("the stream answers only the edges a subscriber may read", () => {
     const seenKind = `mock.stream.replay.seen.${ctx.runId}`;
     const narrow = await narrowKey("stream-replay-narrow", seenKind);
 
-    // A point in the log before the writes. The marker is an ordinary
-    // item, so the cursor is one the server minted rather than one this
-    // file invented.
+    // A point in the log before the writes, minted by the server from an ordinary marker item.
     const eventId = await baselineEventId(apiUrl, apiKey, signal);
 
     const rows = await writeTheThree("replay");
@@ -597,8 +567,6 @@ describe("the stream answers only the edges a subscriber may read", () => {
       ).not.toContain(rows.hiddenKind);
     });
   });
-  /** A bookmark with an edge to a note, trashed and purged, then a note as
-   *  the sentinel. */
   async function purgeABookmarkWithAnEdge(
     label: string,
   ): Promise<{ edgeId: string; sentinel: string }> {
@@ -620,7 +588,6 @@ describe("the stream answers only the edges a subscriber may read", () => {
     return { edgeId: edge.data.edge.id, sentinel };
   }
 
-  /** A credential reading notes and every kind of relationship. */
   async function notesOnlyKey(label: string): Promise<string> {
     const resp = await client.createKey({
       label,

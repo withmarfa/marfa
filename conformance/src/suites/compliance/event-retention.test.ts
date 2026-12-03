@@ -15,25 +15,13 @@ import {
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-/**
- * What the retention jobs do to the event log and announce through it.
- *
- * Nothing a request does ages an event, and the retention windows are an hour
- * and a day at the least, so each case writes through the doors, moves the
- * server's clock past the window through the target interface, and runs the
- * job through the operator's door. That is the state a long-running instance
- * reaches, arranged rather than waited for.
- */
+// Nothing a request does ages an event, so each case writes, moves the server's clock past the window and runs the job through the operator's door.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Past the default window of both jobs, the event log's thirty days and the
- *  trash's sixty. */
 const PAST_BOTH_WINDOWS_MS = 61 * DAY_MS;
-/** Past the event log's window and inside the trash's. */
 const PAST_EVENT_WINDOW_MS = 31 * DAY_MS;
 
-/** The clients are made on each use, bound to the address a restart moves. */
 interface Instance {
   server: FreshServer;
   clock: ReturnType<typeof movedClock>;
@@ -41,10 +29,7 @@ interface Instance {
   operator: () => MarfaClient;
 }
 
-/**
- * A server of its own whose scheduler runs no job (`QUIET_SCHEDULE`), so the
- * run the fixture asks for is the only one however far the clock moves.
- */
+// A server of its own whose scheduler runs no job (`QUIET_SCHEDULE`), so the run the fixture asks for is the only one however far the clock moves.
 async function instance(label: string): Promise<Instance> {
   const server = await bootFreshServer(label, QUIET_SCHEDULE);
   await quiet(server, ["event-log-cleanup", "trash-purge"]);
@@ -92,7 +77,6 @@ function reach(instanceOf: Instance): {
 const tooOld = (events: SseEvent[]): boolean =>
   events.some((e) => e.event === "catchup_too_old");
 
-/** The event id of the frame for each of `items`, read from the whole log. */
 async function eventIds(
   instanceOf: Instance,
   items: readonly string[],
@@ -157,9 +141,6 @@ describe("the event log's retention job", () => {
       expect(run.data.outcome).toBe("succeeded");
       expect(run.data.result).toMatchObject({ deleted: 2 });
 
-      // The oldest event the log keeps is the third, so the largest cursor
-      // refused is the first event's and the smallest accepted is the
-      // second's.
       const refused = await read(String(ids[0]), tooOld, signal);
       expect(
         refused.find((e) => e.event === "catchup_too_old")?.data,
@@ -290,7 +271,6 @@ describe("the event log's retention job", () => {
         signal,
       );
       expect(tooOld(kept)).toBe(false);
-      // Every event from the oldest kept onward, the old fourth included.
       expect(
         kept
           .filter((e) => e.event === "item.created" && e.id !== undefined)
@@ -359,7 +339,6 @@ describe("the trash retention job", () => {
   }
   let purge: Promise<Purge> | undefined;
 
-  /** Arranged once for the two cases that read what the job announced. */
   function purged(signal: AbortSignal): Promise<Purge> {
     purge ??= (async () => {
       const bin = await instance("event-retention-trash");
@@ -378,8 +357,6 @@ describe("the trash retention job", () => {
       };
       const outbound = await edgeBetween(doomed!, other!);
       const inbound = await edgeBetween(pointing!, doomed!);
-      // An edge the purge does not touch, so a frame for every edge would
-      // show as a frame for this one.
       const kept = await edgeBetween(pointing!, other!);
       expect((await bin.writer().deleteItem(doomed!)).ok).toBe(true);
 

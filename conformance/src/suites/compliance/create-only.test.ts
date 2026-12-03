@@ -14,12 +14,6 @@ import {
   generateId,
 } from "../../generators/items.js";
 
-/**
- * A single create that asks never to overwrite (`items/create-only-source`,
- * `items/create-only-id`). The bulk door has had the mode since it was
- * written; this is the same name and the same values on `POST /items`.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -44,7 +38,6 @@ interface Refusal {
   };
 }
 
-/** A note written the ordinary way, tracked for clean-up. */
 async function seed(
   overrides: Parameters<typeof createNote>[0] = {},
 ): Promise<{ id: string; version: number }> {
@@ -54,7 +47,6 @@ async function seed(
   return { id: made.data.item.id, version: made.data.item.version };
 }
 
-/** The item as stored, to show a refusal left it as it was. */
 async function stored(id: string) {
   const read = await client.getItem(id);
   expect(read.ok).toBe(true);
@@ -132,8 +124,6 @@ describe("a single create with mode create_only", () => {
       source_id: sourceId,
     });
     expect((await client.deleteItem(first.id)).ok).toBe(true);
-    // A create without the mode acknowledges an item in the bin and writes
-    // nothing, which is how a key reads one.
     const inBin = async () => {
       const read = await client.createItem(
         createNote({ source: ctx.source, source_id: sourceId }),
@@ -229,8 +219,7 @@ describe("a single create with mode create_only", () => {
   });
 
   it("creates one item when sends of one natural key arrive together", async () => {
-    // Several rounds, because one round of a few sends can be served in
-    // order by chance.
+    // One round of a few sends can be served in order by chance, so several.
     const SENDS = 4;
     for (let round = 0; round < 10; round++) {
       const sourceId = `race-${generateId()}`;
@@ -351,7 +340,6 @@ describe("a single create with mode create_only", () => {
 });
 
 describe("a create with mode create_only meeting an item the key may not read", () => {
-  /** A key that writes notes alone, sharing a source with one that writes bookmarks. */
   async function keys(): Promise<{
     folder: string;
     writer: MarfaClient;
@@ -384,7 +372,6 @@ describe("a create with mode create_only meeting an item the key may not read", 
 
   const secret = { url: "https://example.com/hidden", title: "Hidden" };
 
-  /** What a refusal names of the item, which it must not. */
   const disclosed = (answer: unknown, named: string[]): string[] => {
     const text = JSON.stringify(answer);
     return named.filter((name) => text.includes(name));

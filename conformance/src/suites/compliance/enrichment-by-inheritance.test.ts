@@ -1,7 +1,4 @@
-/**
- * A connector's file type inherits a shipped one's ancestry under its own
- * name, so this boots its own server: enrichment is off on the shared one.
- */
+// Boots its own server: enrichment is off on the shared one.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -126,8 +123,6 @@ describe("the enrichment sweep", () => {
       "a type inheriting no file",
     ).toBeUndefined();
 
-    // Four taken, the pictures' text skipped with OCR off, and the fifth never
-    // offered rather than offered and skipped.
     expect(run.data.result).toEqual({ extracted: 2, skipped: 2, failed: 0 });
   }, 120_000);
 });

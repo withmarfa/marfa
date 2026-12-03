@@ -7,12 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-/**
- * A view saved before app items were hidden can name an app type, which a view
- * door now refuses. Arranged in the stored file, on a server of its own: the
- * view is saved naming a user type, the server stops, the stored query is
- * rewritten to name the app type as well, and the server boots on that file.
- */
+// Arranged in the stored file, on a server of its own: the server stops, the stored query is rewritten to name the app type as well, and the server boots on that file.
 
 const HIDDEN = "app.acme.setting";
 const SHOWN = "user.saved_view_witness";

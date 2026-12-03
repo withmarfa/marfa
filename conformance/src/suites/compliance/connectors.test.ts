@@ -38,15 +38,12 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // A fixture that failed before it removed its registration would hand
-  // the next one a `200` where it expects `201`: each starts from none.
+  // A fixture that failed before removing its registration would hand the next one a `200` where it expects `201`.
   await removeTrackedRegistrations(ctx);
 });
 
 afterAll(async () => {
-  // Revoking the keys leaves their registrations standing, as
-  // `connectors/revoked-registration-stays` says; `cleanup` removes them
-  // through the operator first.
+  // Revoking keys leaves registrations standing, so `cleanup` removes them through the operator first.
   await cleanup(ctx);
 });
 
@@ -148,7 +145,6 @@ describe("registration", () => {
     await expectMatchesSchema("GET", "/connectors", 200, listed.data);
     const ids = listed.data.data.map((row) => row.id);
     expect(ids).toContain(created.data.id);
-    // Newest first: the later registration is listed ahead of the earlier.
     expect(ids.indexOf(theirs.data.id)).toBeLessThan(
       ids.indexOf(created.data.id),
     );
@@ -367,8 +363,7 @@ describe("registration", () => {
     });
     const after = Date.now();
     expect(again.status).toBe(200);
-    // The fixture's clock and the server's are one machine's in a run, and a
-    // second either way allows for the stamp's rounding.
+    // The fixture's clock and the server's are one machine's; a second either way allows for the stamp's rounding.
     expect(again.data.updated_at).toMatch(ISO);
     expect(Date.parse(again.data.updated_at)).toBeGreaterThanOrEqual(
       before - 1000,
@@ -588,7 +583,6 @@ describe("registration", () => {
     expect(standing.status).toBe(200);
     expect(standing.data.key_id).toBe(mine.data.key_id);
     expect(standing.data.source).toBe(mine.data.source);
-    // The last the key stamped, not the first and not none.
     expect(standing.data.last_heartbeat_at).toBe(
       lastBeat.data.last_heartbeat_at,
     );
@@ -625,8 +619,6 @@ describe("heartbeats and runs", () => {
       beat.data,
     );
     expect(beat.data.last_heartbeat_at).toMatch(ISO);
-    // The server's clock: no later than now, no earlier than the
-    // registration, and moved by the next beat.
     expect(Date.parse(beat.data.last_heartbeat_at)).toBeGreaterThanOrEqual(
       Date.parse(mine.data.registered_at),
     );
@@ -763,7 +755,6 @@ describe("heartbeats and runs", () => {
       failed.data,
     );
     expect(failed.data.summary).toBeNull();
-    // An instant run, and a summary and an error at their caps, are fine.
     const capped = await client.reportConnectorRun({
       outcome: "succeeded",
       started_at: finishedAt,
@@ -899,8 +890,6 @@ describe("heartbeats and runs", () => {
     expect(ends.data.started_at).toBe("0000-01-01T00:00:00.000Z");
     expect(ends.data.finished_at).toBe("9999-12-31T23:59:59.999Z");
 
-    // An offset moves the instant a minute past either end of the range, and
-    // the same offsets in the middle of it are taken.
     const middle = await report(
       "2026-10-05T18:00:00+00:01",
       "2026-10-05T18:00:00.999-00:01",
@@ -938,9 +927,7 @@ describe("heartbeats and runs", () => {
       });
       expect(res.status).toBe(201);
     }
-    // Reported last with the earliest start: newest by report, the report
-    // stamped by the server's clock rather than by when the run says it
-    // started.
+    // The sleep orders the report stamps: newest by report time, not by the run's start.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const late = await client.reportConnectorRun({
       outcome: "succeeded",
@@ -969,7 +956,6 @@ describe("heartbeats and runs", () => {
       "reported late",
       "run 1",
     ]);
-    // A page the limit cut says so, and its cursor reaches the rest.
     expect(two.data.next_cursor).not.toBeNull();
     const rest = await getManagementClient().listConnectorRuns(mine.data.id, {
       limit: 2,
@@ -988,8 +974,6 @@ describe("heartbeats and runs", () => {
       )?.last_run?.summary,
     ).toBe("reported late");
 
-    // Each connector's runs are its own: another's listing and `last_run`
-    // see none of these.
     const theirs = await register(other, `${ctx.runId} theirs`);
     const theirRun = await other.reportConnectorRun({
       outcome: "failed",
@@ -1057,7 +1041,6 @@ describe("heartbeats and runs", () => {
     expect(summaries).toContain("run 101");
     expect(summaries).toContain("run 2");
     expect(summaries).not.toContain("run 1");
-    // The listing's bounds: 50 unless given, and nothing past 200.
     const unlimited = await client.listConnectorRuns(mine.data.id);
     expect(unlimited.status).toBe(200);
     expect(unlimited.data.data).toHaveLength(50);

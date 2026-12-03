@@ -19,26 +19,18 @@ import {
 } from "../../utils/inbound-sender.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What a receiving door holds a body to: the limit it names, the length it
- * refuses unread, the bytes it holds in flight across bodies, the endpoint or
- * key that goes while a body is on its way, and the exact byte at which what
- * it retains is full. Each fixture boots a server of its own for the settings
- * it names.
- */
+// Each fixture boots a server of its own for the settings it names.
 
 const MAX_BYTES = 64;
 const IN_FLIGHT_BYTES = 4096;
 
 interface Registration {
-  /** On the server's address as it is now, which a restart changes. */
   readonly client: MarfaClient;
   id: string;
   keyId: string;
   source: string;
 }
 
-/** A `Retry-After` in whole seconds, and not zero. */
 function expectRetryAfter(answer: RawAnswer, what: string): void {
   expect(answer.headers["retry-after"], what).toMatch(/^[1-9]\d*$/);
 }
@@ -115,7 +107,6 @@ describe("the limit on a body, named by the instance", () => {
     ]);
     expect(streamed.status).toBe(413);
     expect(codeOf(streamed)).toBe("request_too_large");
-    // Over the limit in two chunks, neither of which is over it alone.
     const split = await sendChunked(server.apiUrl, made.path, [
       Buffer.alloc(MAX_BYTES, 0x61),
       Buffer.alloc(1, 0x61),
@@ -164,22 +155,17 @@ describe("the bytes in flight, across bodies", () => {
     await server.stop();
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-  /** What a source may hold of the bytes in flight. */
   const PER_SOURCE = IN_FLIGHT_BYTES / 2;
-  /** More than the headers of any receipt here hold, so that a sum is judged
-   *  against a limit by a margin and not to the byte. */
+  // More than the headers of any receipt here hold, so a sum is judged against a limit by a margin and not to the byte.
   const MARGIN = 150;
 
   interface Held {
     owner: Registration;
     made: Awaited<ReturnType<typeof endpoint>>;
     body: ReturnType<typeof openBody>;
-    /** Sends the rest of the declared length. */
     end(): Promise<RawAnswer>;
   }
 
-  /** A source with a body declared at `declared` bytes, all but a hundred of
-   *  them sent, and its bytes counted. */
   async function hold(label: string, declared: number): Promise<Held> {
     const owner = await register(server, label);
     const made = await endpoint(owner);
@@ -207,14 +193,12 @@ describe("the bytes in flight, across bodies", () => {
       .sort((a, b) => a - b);
   }
 
-  /** A whole receipt of `size` bytes, sent as a held body is. */
   function receipt(path: string, size: number): Promise<RawAnswer> {
     const open = openBody(server.apiUrl, path, size, "z".repeat(size));
     open.finish("");
     return open.answer;
   }
 
-  /** What the headers and query of a stored receipt hold, as the server counts them. */
   function headOf(row: InboundDeliveryRow): number {
     return row.headers.reduce(
       (sum, [name, value]) =>
@@ -223,7 +207,6 @@ describe("the bytes in flight, across bodies", () => {
     );
   }
 
-  /** The head a receipt of `size` bytes holds, read back from one that was kept. */
   async function headFor(
     owner: Registration,
     path: string,
@@ -238,13 +221,9 @@ describe("the bytes in flight, across bodies", () => {
   it("refuses a body that would pass the bytes in flight summed across bodies, takes one that fills them, and gives back what a body held when it ended or broke off", async () => {
     const prober = await register(server, "in-flight-prober");
     const probe = await endpoint(prober);
-    // The head of a receipt grows with the digits of its length, so each
-    // width a charge below is made of is read back from a kept receipt.
     const head4 = await headFor(prober, probe.path, 1000);
     const head3 = await headFor(prober, probe.path, 100);
 
-    // Two sources hold bodies of 1800 and 1500 bytes, with 3300 and the
-    // headers counted of the 4096.
     const first = await hold("in-flight-first", 1800);
     const second = await hold("in-flight-second", 1500);
 
@@ -268,13 +247,10 @@ describe("the bytes in flight, across bodies", () => {
     expectRetryAfter(over, "bytes in flight");
     idOf(await send(server.apiUrl, probe.path, "p".repeat(300)));
 
-    // The second body ends, and what it held goes back with it: 1700 more
-    // pass now and did not while it was held.
     idOf(await second.end());
     idOf(await send(server.apiUrl, probe.path, "p".repeat(1700)));
     idOf(await first.end());
 
-    // A body that breaks off gives back what it had read.
     const broken = await openCounted(
       server,
       first.made.path,
@@ -315,7 +291,6 @@ describe("the bytes in flight, across bodies", () => {
     expect(codeOf(refused)).toBe("inbound_unavailable");
     expectRetryAfter(refused, "a source's half of the bytes in flight");
 
-    // The instance has room: another source holds as much as this one does.
     idOf(await send(server.apiUrl, elsewhere.path, "o".repeat(1900)));
     idOf(await held.end());
     expect(await sizes(held.owner)).toEqual([1900]);
@@ -343,7 +318,6 @@ describe("the bytes in flight, across bodies", () => {
     expect(codeOf(answer)).toBe("not_found");
     expect(await sizes(owner.owner)).toEqual([]);
 
-    // The bytes it held are given back: with both held, 1000 would not fit.
     idOf(await send(server.apiUrl, probe.path, "p".repeat(1000)));
     idOf(await filler.end());
   });
@@ -403,7 +377,6 @@ describe("the retained bytes of a registration, to the byte", () => {
     if (first === undefined) throw new Error("the first receipt was not kept");
     const each = charge(first, body);
 
-    // Two charges fit exactly, and one byte less does not take the second.
     await server.restart({
       env: { MARFA_INBOUND_RETAINED_BYTES: String(2 * each - 1) },
     });
@@ -423,7 +396,6 @@ describe("the retained bytes of a registration, to the byte", () => {
     if (second === undefined) throw new Error("the second was not kept");
     expect(charge(second, body)).toBe(each);
 
-    // Full: a third needs another charge.
     const third = await receipt(server.apiUrl);
     expect(third.status).toBe(503);
     expectRetryAfter(third, "retained bytes, full");

@@ -80,7 +80,6 @@ async function registerCascading(
   trackEdgeType(ctx, id);
 }
 
-/** The code and grant an answer of any door carries for the refusal. */
 function refusal(r: ApiResponse<unknown>): { code?: string; grant?: unknown } {
   const body = r.data as {
     results?: { error?: { code: string; details?: { grant?: unknown } } }[];
@@ -116,7 +115,6 @@ describe("an edge that cascades on delete takes write on its to item's type", ()
   let readOnlyTarget: string;
   const NATURAL_KEY = "cascade-to-upsert";
 
-  /** Every door that creates an edge from `from` or from a new item. */
   const doors: {
     name: string;
     write: (edgeType: string, to: string) => Promise<ApiResponse<unknown>>;
@@ -294,7 +292,6 @@ describe("an edge that cascades on delete takes write on its to item's type", ()
       writable,
     );
 
-    // The same move of an edge whose to item the key may write is accepted.
     const okTarget = await noteBy(writer);
     const own = await writer.createEdge({
       from_id: writable,
@@ -309,8 +306,6 @@ describe("an edge that cascades on delete takes write on its to item's type", ()
     });
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
 
-    // Moving the to item of a many-to-one type onto an item the key may not
-    // write is refused, and onto one it may write is accepted.
     const id = `mock.cascades-move.${ctx.runId}`;
     await registerCascading(id, { cardinality: "many-to-one" });
     const first = await noteBy(writer);

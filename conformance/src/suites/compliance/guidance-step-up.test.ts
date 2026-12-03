@@ -17,11 +17,7 @@ import {
   type App,
 } from "../../utils/signed-in.js";
 
-/**
- * Who writes a type's guidance: an app's access token while its owner signed
- * in recently, a key the owner made, never a key an app made. The server is the
- * fixture's own, since the tests move its clock.
- */
+// A server of its own, since the tests move its clock.
 let server: FreshServer;
 let issuer: string;
 let owner: MarfaClient;
@@ -29,7 +25,6 @@ let ownerKey: string;
 
 const MINUTE = 60 * 1000;
 const RECENT_MS = 15 * MINUTE;
-/** Long enough that a sign-in made before it is no longer recent. */
 const PAST_RECENT = RECENT_MS + MINUTE;
 const CHALLENGE =
   'Bearer error="insufficient_user_authentication", max_age="900"';
@@ -92,12 +87,10 @@ async function call(
   };
 }
 
-/** A part of a name that no earlier run of a test body on this server used. */
 function fresh(): string {
   return randomUUID().replaceAll("-", "").slice(0, 8);
 }
 
-/** A root the owner holds a type under, which an app may then be granted. */
 async function seeded(): Promise<string> {
   const root = `guide${fresh()}`;
   const made = await owner.registerType({
@@ -114,7 +107,6 @@ interface Signed {
   refresh: string;
 }
 
-/** An app holding `scope`, and the tokens of a sign-in made just now. */
 async function signedIn(scope: string, app?: App): Promise<Signed> {
   const held = app ?? (await registerApp(server, `${scope} offline_access`));
   const tokens = await connect(
@@ -241,7 +233,6 @@ describe("an app's token writing a type's guidance", () => {
     expect(read.data.guidance).toBe("Kept.");
     expect(read.data.fields).not.toHaveProperty("note");
 
-    // The same token still registers a type that carries no guidance.
     const plain = await call(access, "POST", "/types", typeBody(other));
     expect(plain.status, JSON.stringify(plain.body)).toBe(201);
   });
@@ -417,7 +408,6 @@ describe("an app's token writing a type's guidance", () => {
   });
 });
 
-/** A plugin of five guided types under `root`, an edge type and a connector, as Tickets is. */
 function guidedBundle(
   name: string,
   root: string,
@@ -481,7 +471,6 @@ describe("an app's token installing a plugin whose types carry guidance", () => 
     }
     expect(await edgeTypeIds()).not.toContain(`${name}-link`);
 
-    // The same app, after its owner signs in again, installs the whole bundle.
     const recent = await signedIn(pluginScope(root), stale.app);
     const installed = await call(recent.access, "POST", "/plugins", bundle);
     expect(installed.status, JSON.stringify(installed.body)).toBe(201);
@@ -555,7 +544,6 @@ describe("a key writing a type's guidance", () => {
       "/types",
       typeBody(`${root}.owned`, "Owner's."),
     );
-    // The working key is one the owner made, through the private local command.
     expect(owned.status, JSON.stringify(owned.body)).toBe(201);
     expect(await guidanceOf(`${root}.owned`)).toBe("Owner's.");
 

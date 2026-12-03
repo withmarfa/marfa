@@ -130,14 +130,10 @@ describe("a field the wire does not declare", () => {
     const after = await client.listItems({ tags: [tag], state: "any" });
     expect(after.data.data.map((i) => i.id)).toEqual([r.data.item.id]);
 
-    // The create answer and the read are built by different code, so these
-    // are two claims rather than one repeated.
     const read = await client.getItem(r.data.item.id);
     expect(read.ok).toBe(true);
     expect(read.data.item).not.toHaveProperty("device");
 
-    // The update door refuses it by name too, alongside a change it would
-    // otherwise accept.
     const refusedUpdate = await client.rawRequest<unknown>(
       `/items/${r.data.item.id}`,
       {
@@ -168,11 +164,7 @@ describe("a field the wire does not declare", () => {
   });
 
   it("device: the filter grammar does not know the name", async () => {
-    // A name the grammar does not hold is refused rather than resolved
-    // as a property, which is the half worth a case of its own: a filter
-    // that resolved to a property nothing carries would answer an empty
-    // page, and an empty page reads as a narrowing that matched nothing
-    // rather than as a question the door could not ask.
+    // A name the grammar does not hold is refused, not resolved as a property: an empty page would read as a narrowing that matched nothing.
     const refused = await client.listItems({ filter: 'device eq "anything"' });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
