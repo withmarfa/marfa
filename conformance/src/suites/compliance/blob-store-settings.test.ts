@@ -19,6 +19,7 @@ import {
   whenCopied,
 } from "../../utils/own-blob-server.js";
 
+// Own servers: the run's server has the defaults.
 const servers: FreshServer[] = [];
 
 async function boot(label: string, settings: Record<string, string>) {

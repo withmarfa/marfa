@@ -8,6 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Each case boots a server of its own: it asks for a bound no default names.
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 interface Answered {
@@ -55,6 +56,7 @@ function portOf(server: FreshServer): number {
   return Number(new URL(server.apiUrl).port);
 }
 
+// The harness's pooled connections close on their own, so this waits until the whole number can be held.
 async function holding(port: number, count: number): Promise<Socket[]> {
   return waitFor(
     `${String(count)} connections held`,

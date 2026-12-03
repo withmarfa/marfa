@@ -15,6 +15,7 @@ import {
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Boots a server of its own: the shared server's scheduler runs these jobs on its own clock, and a run between two steps would do the retry the case watches for. Each boot waits for the first scheduled runs.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;

@@ -16,6 +16,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Boots a server of its own: the grace is zero, so a sweep another file asked for between this file's report and its next step would purge or report the blob again. `beforeAll` waits for the sweep's first run, which sets the next one a day away.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let working: MarfaClient;

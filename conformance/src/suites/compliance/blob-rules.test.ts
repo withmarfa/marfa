@@ -332,6 +332,7 @@ describe("the rules that keep a blob's bytes", () => {
 
     await damageBlobs(blobFaults(), [hash]);
     await loseBlobs(blobFaults(), [missing]);
+    // Read off the audit rows: a strike wakes replication, so the struck copy can be back before a listing sees it gone.
     const struckRows = async (each: string) =>
       (
         await client.listAudit({

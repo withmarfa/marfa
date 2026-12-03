@@ -14,6 +14,7 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
+// Boots a server of its own, with error tracking pointed at a receiver the fixture runs.
 let server: FreshServer | undefined;
 let sinks: FaultSinks | undefined;
 

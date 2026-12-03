@@ -29,6 +29,7 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Every test boots a server and a fake Cloud of its own: a link moves the sign-in address and ends the server's sessions.
 const clouds: FakeCloud[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 

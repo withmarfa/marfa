@@ -17,6 +17,7 @@ import {
   type Receiver,
 } from "../../utils/webhook-receiver.js";
 
+// Boots a server of its own: the list is the instance's, and a fault fails writes for everyone.
 let server: FreshServer;
 let writer: string;
 let note: string;
@@ -482,6 +483,7 @@ it(
 
 it(
   "sends the health entry from memory while the database volume is full, and lists no fault for the refused write",
+  // It leaves the disk entry recorded and its faults listed.
   { retry: 0 },
   async () => {
     const refused = "database:DELETE /items/{id}";

@@ -383,6 +383,7 @@ describe("audit log", () => {
     expect(item.ok).toBe(true);
     trackItem(ctx, item.data.item.id);
     let row = await createdRow(item.data.item.id);
+    // An entry stamped at `.000` equals its second's start, so a bound at second precision could not tell a lexical door from one that reads instants.
     while (row.created_at.slice(19, 23) === ".000") {
       item = await client.createItem(createNote({ source: ctx.source }));
       expect(item.ok).toBe(true);

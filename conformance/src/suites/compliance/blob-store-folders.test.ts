@@ -29,6 +29,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { damageBlobs, diskHolds, loseBlobs } from "../../utils/store-faults.js";
 
+// Boots a server of its own: with an object store attached an upload wakes replication and other files' integrity checks stamp copies, so here the one disk store is the only place a copy can be. The tests read in order: each leaves the blobs the next counts.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let working: MarfaClient;

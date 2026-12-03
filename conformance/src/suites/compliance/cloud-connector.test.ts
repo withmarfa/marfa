@@ -44,6 +44,7 @@ import { TEST_OWNER } from "../../utils/target.js";
 import { isRunning, tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Every test boots a server, a fake Cloud and a fake connector of its own: a link changes what the server believes of its callers' addresses and starts a process.
 const clouds: FakeCloud[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -271,7 +272,7 @@ const ALLOWED_ENVIRONMENT = new Set([
   "TZ",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
-  // macOS adds this to every process it starts, with an empty environment too.
+  // CoreFoundation adds this to a macOS process's environment, an empty one too.
   "__CF_USER_TEXT_ENCODING",
 ]);
 

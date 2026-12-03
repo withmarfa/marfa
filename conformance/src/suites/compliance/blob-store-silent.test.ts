@@ -22,6 +22,7 @@ import {
 import { damageBlobs } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Boots a server of its own: a hold acts on every store of its server, and each boot waits for the first scheduled runs so that no run between two steps is one the case did not ask for.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -178,6 +179,7 @@ describe("a replication run while no store answers", () => {
 describe("health and attention while the object store does not answer", () => {
   it(
     "answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up",
+    // The claim is a latency bound: a pass on the second try would pass a slow answer.
     { retry: 0 },
     async () => {
       const [hash] = await leaveBacklog(operator, working, [

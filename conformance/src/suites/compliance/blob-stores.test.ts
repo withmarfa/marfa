@@ -84,6 +84,7 @@ describe("the stores an instance keeps bytes in", () => {
     await expectMatchesSchema("GET", "/blobs/{hash}/copies", 200, copies.data);
     const stores = await getManagementClient().listBlobStores();
     const disk = stores.data.data.find((store) => store.kind === "disk");
+    // Only the disk copy's presence is asserted: with an object store attached the integrity check can stamp it before this read (`blob-store-folders.test.ts` asserts it unverified).
     expect(copies.data.data).toContainEqual(
       expect.objectContaining({
         store_id: disk?.id,

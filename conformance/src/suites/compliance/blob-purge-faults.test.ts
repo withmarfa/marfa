@@ -14,6 +14,7 @@ import {
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
+// Boots a server of its own: the shared server's sweep runs on its own clock, and a run between two steps would purge what the file means to report. `beforeAll` waits for the sweep's first run, thirty seconds after boot.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;

@@ -9,6 +9,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
+// Boots a server of its own: signing in needs the instance's one owner, claimed through the production local command.
 let server: FreshServer | undefined;
 let origin: string;
 
