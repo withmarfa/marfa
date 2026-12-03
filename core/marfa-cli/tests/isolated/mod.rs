@@ -1,6 +1,4 @@
-//! A keychain file of the test's own, so no test touches the person's
-//! keychain. Prompts are refused before the first keychain call and the file
-//! is unlocked before every run, so nothing can wait on a person.
+//! Prompts are refused before the first keychain call and the file is unlocked before every run, so nothing can wait on a person.
 
 // Each test crate that includes this module uses its own part of it.
 #![allow(dead_code)]
@@ -20,9 +18,7 @@ pub struct Isolated {
 }
 
 impl Isolated {
-    /// Named anything but `login`: macOS adds a keychain file of that name
-    /// to the person's search list when it is made, and will not unlock it
-    /// with its own password.
+    /// Not named `login`: macOS adds a keychain file of that name to the person's search list and will not unlock it with its own password.
     pub fn new(name: &str) -> Isolated {
         let folder =
             std::env::temp_dir().join(format!("marfa-isolated-{}-{name}", std::process::id()));
@@ -136,8 +132,7 @@ fn refuse_prompts() {
     });
 }
 
-/// Searches the login keychain too: by attributes alone, with prompts
-/// refused, so no secret is read and no dialog can appear.
+/// By attributes alone, with prompts refused, so no secret is read and no dialog can appear.
 #[cfg(target_os = "macos")]
 pub fn the_users_keychains_hold(account: &str) -> bool {
     refuse_prompts();

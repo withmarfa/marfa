@@ -1,20 +1,11 @@
-//! The only way a CLI integration test starts the `marfa` binary. A test
-//! that fails on purpose ends a command in a failure, which a trace reports
-//! wherever `OTEL_EXPORTER_OTLP_*` points, so no test may inherit a
-//! developer's telemetry settings. `quiet_binary.rs` fails any test file that
-//! starts the binary another way. A test that wants telemetry sets its own
-//! environment on the command this returns. It also keeps the binary from
-//! asking the person's service manager to restart the folder watch.
+//! The only way a CLI test starts `marfa`: a test that fails on purpose would report to wherever a developer's `OTEL_EXPORTER_OTLP_*` points, and the binary must not ask the person's service manager to restart the folder watch. `quiet_binary.rs` fails any test file that starts the binary another way.
 
 use std::process::Command;
 
-/// Whether `name` is one of the settings that route telemetry.
 fn is_telemetry(name: &str) -> bool {
     name.starts_with("OTEL_") || name.starts_with("MARFA_OTEL_")
 }
 
-/// Takes the telemetry settings out of the command's environment, the
-/// inherited ones and any already set on it, and turns the SDK off.
 pub fn quiet(mut command: Command) -> Command {
     let inherited = std::env::vars_os().map(|(name, _)| name);
     let set = command
@@ -35,7 +26,6 @@ pub fn quiet(mut command: Command) -> Command {
     command
 }
 
-/// The `marfa` binary under test, with no telemetry.
 pub fn marfa() -> Command {
     quiet(Command::new(env!("CARGO_BIN_EXE_marfa")))
 }

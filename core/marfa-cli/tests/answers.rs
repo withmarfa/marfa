@@ -1,8 +1,3 @@
-//! What the command line tells a person is what the server answered: an upload
-//! refused before its body was read, a connection nothing answered, a refusal
-//! only the private local command can mend, and a sign-in address change that
-//! waits for a confirmation.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -54,8 +49,6 @@ fn run_with(home: &Path, url: &str, args: &[&str], more: &[(&str, &Path)]) -> Ra
     }
 }
 
-/// A server that reads a request's head, then answers `answer` (or nothing)
-/// and closes, as one does that refuses from the headers alone.
 fn answers_from_the_head(answer: Option<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -205,7 +198,6 @@ fn a_refused_connection_to_this_machine_asks_whether_the_server_runs() {
         ran.stderr
     );
 
-    // An install in the default folder that serves the address is the one to ask.
     let port = url.rsplit(':').next().unwrap();
     install_serving(&home, port);
     let ran = run(&home, &url, &["items", "list"]);
@@ -250,7 +242,6 @@ fn install_serving(home: &Path, port: &str) -> std::path::PathBuf {
     install_in(&home.join("marfa-server"), port, true)
 }
 
-/// An install in `folder`, with its socket where it is running.
 fn install_in(folder: &Path, port: &str, running: bool) -> std::path::PathBuf {
     let socket = folder.join("data").join("control").join("marfa.sock");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
@@ -307,7 +298,6 @@ fn a_refusal_no_key_can_mend_names_the_local_command_to_run() {
     );
     assert!(!ran.stderr.contains("--key"), "{}", ran.stderr);
 
-    // An install on another port is not the server that refused.
     let home = scratch("local-elsewhere");
     install_serving(&home, "1");
     let door = Door::open(vec![local_only()]);
@@ -318,7 +308,6 @@ fn a_refusal_no_key_can_mend_names_the_local_command_to_run() {
         ran.stderr
     );
 
-    // A 403 that does not say a person must act gets no such hint.
     let home = scratch("local-other");
     install_serving(&home, &port);
     let door = Door::open(vec![Answer::json(
@@ -332,7 +321,6 @@ fn a_refusal_no_key_can_mend_names_the_local_command_to_run() {
     let ran = run(&home, &door.url, &["--json", "backups", "list"]);
     assert!(!ran.stderr.contains("--socket"), "{}", ran.stderr);
 
-    // An app's sign-in too old for the act is told to sign in again.
     let door = Door::open(vec![Answer::json(
         "401 Unauthorized",
         r#"{"error":{"code":"insufficient_user_authentication","message":"Sign in again.","details":{"max_age":900}}}"#,
@@ -434,8 +422,6 @@ fn a_sign_in_address_change_names_its_consequences_and_the_flag_that_confirms_it
     assert!(ran.stderr.contains("JSON object"), "{}", ran.stderr);
 }
 
-/// A launchd agent for a server installed in `folder`, as the installer writes it, where the
-/// stand-in root's login agents are kept.
 fn register(root: &Path, name: &str, folder: &Path) {
     let agents = root.join("Library/LaunchAgents");
     std::fs::create_dir_all(&agents).unwrap();
@@ -458,7 +444,6 @@ fn an_install_in_another_folder_is_found_from_the_service_that_runs_it() {
     register(&root, "work", &folder);
     let more = [("MARFA_AUTOSTART_ROOT", root.as_path())];
 
-    // Stopped: the hint names the folder, and each command works as printed.
     let url = closed_port();
     let port = url.rsplit(':').next().unwrap().to_string();
     install_in(&folder, &port, false);
@@ -481,7 +466,6 @@ fn an_install_in_another_folder_is_found_from_the_service_that_runs_it() {
         ran.stderr
     );
 
-    // Running: the refused local command is printed with the real socket.
     let door = Door::open(vec![local_only()]);
     let port = door.url.rsplit(':').next().unwrap().to_string();
     let socket = install_in(&folder, &port, true);
@@ -498,7 +482,6 @@ fn an_install_in_another_folder_is_found_from_the_service_that_runs_it() {
     let ran = run(&home, &door.url, &["backups", "list"]);
     assert!(!ran.stderr.contains("--socket '"), "{}", ran.stderr);
 
-    // An install that serves the address with no socket yet says where to start it.
     let door = Door::open(vec![local_only()]);
     let port = door.url.rsplit(':').next().unwrap().to_string();
     install_in(&folder, &port, false);

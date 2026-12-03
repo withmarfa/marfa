@@ -1,6 +1,3 @@
-//! Runs the `marfa` binary with chosen standard streams attached to a
-//! pseudo-terminal, so a test can see what a person at a terminal would see.
-
 use std::fs::File;
 use std::io::Read as _;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -51,15 +48,10 @@ fn drain(mut master: File) -> Vec<u8> {
     bytes
 }
 
-/// Runs `command` with standard output on a terminal where `stdout_tty` is
-/// set, and standard error on one where `stderr_tty` is set; the other is a
-/// pipe. Standard input is empty. Each is read apart.
 pub fn run(command: &mut Command, stdout_tty: bool, stderr_tty: bool) -> Ran {
     run_holding(command, stdout_tty, stderr_tty, &std::sync::Mutex::new(()))
 }
 
-/// `run`, taking `lock` for the moment of the spawn alone, for a test file
-/// that must not spawn while another thread makes a socket.
 pub fn run_holding(
     command: &mut Command,
     stdout_tty: bool,
@@ -111,9 +103,6 @@ pub fn run_holding(
     }
 }
 
-/// Runs `command` with standard input and standard error on one terminal each
-/// and standard output a pipe, as at a person's keyboard, and types `typed`
-/// once it has started. Standard error is what the person saw.
 pub fn run_typed(command: &mut Command, typed: &str, lock: &std::sync::Mutex<()>) -> Ran {
     use std::io::Write as _;
     let (mut keyboard, keys) = terminal();

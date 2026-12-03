@@ -36,8 +36,7 @@ fn server() -> (String, Receiver<Option<String>>) {
     (url, bearers)
 }
 
-/// Writes nothing, so a binary that ignores `MARFA_KEYCHAIN` fails here
-/// before any test keeps a key in the person's keychain.
+/// Writes nothing, so a binary that ignores `MARFA_KEYCHAIN` fails here before any test keeps a key in the person's keychain.
 fn the_named_keychain_is_the_one_used(keychain: &Isolated, url: &str) {
     let forgot = keychain
         .marfa()
@@ -238,8 +237,6 @@ fn discovery(origin: &str) -> String {
     .to_string()
 }
 
-/// A sign-in from the first request to the approved token: discovery, a
-/// registration, a device code and the token the owner's approval releases.
 fn sign_in_door() -> Door {
     Door::open_at(|origin| {
         vec![
@@ -332,8 +329,6 @@ fn envelope(output: &std::process::Output) -> serde_json::Value {
         .unwrap_or_else(|error| panic!("stderr is not one JSON object: {error}\n{stderr}"))
 }
 
-/// A keychain that names a server and holds a key for it, so a command that
-/// reads it can be told from one that does not.
 fn keychain_holding(name: &str, url: &str) -> Isolated {
     let keychain = Isolated::new(name);
     keychain.put("current", url);
@@ -380,14 +375,12 @@ fn a_keychain_that_is_off_is_never_read_or_written() {
         },
     ];
     for flag in turned_off {
-        // No server is named, so the kept one is not found.
         let mut bare = keychain.marfa();
         flag(&mut bare);
         let bare = bare.args(["--json", "items", "list"]).output().unwrap();
         assert_eq!(bare.status.code(), Some(2), "{bare:?}");
         assert_eq!(envelope(&bare)["error"]["code"], "no_server");
 
-        // A named server has no credential to send, not the kept key.
         let mut named = keychain.marfa();
         flag(&mut named);
         let named = named
@@ -405,8 +398,6 @@ fn a_keychain_that_is_off_is_never_read_or_written() {
             "the kept key was read and sent"
         );
 
-        // Everything that would keep or remove something says how to pass a
-        // key instead, and leaves the keychain as it was.
         for (command, instead) in [
             (&["keys", "keep"][..], "MARFA_API_KEY"),
             (&["keys", "forget"], "MARFA_API_KEY"),
@@ -487,8 +478,6 @@ fn a_key_in_hand_does_not_send_the_command_to_the_keychains_server() {
 
 #[test]
 fn signing_out_and_forgetting_use_the_kept_server_though_a_key_is_exported() {
-    // Neither sends the key, so a key exported for other commands does not
-    // stop them finding the server the keychain made current.
     let url = "http://127.0.0.1:9";
     let keychain = keychain_holding("exported-logout", url);
     let output = keychain
@@ -518,7 +507,6 @@ fn signing_out_and_forgetting_use_the_kept_server_though_a_key_is_exported() {
     assert!(!keychain.holds(url));
 }
 
-/// `logout` with the keychain off, for the token it is handed.
 fn logout_off(keychain: &Isolated, url: &str, token: &str, extra: &[&str]) -> std::process::Output {
     keychain
         .marfa()
@@ -535,7 +523,6 @@ fn logging_out_with_the_keychain_off_revokes_the_token_it_is_handed() {
     let keychain = keychain_holding("logout-off", "https://elsewhere.example");
     let before = std::fs::read(keychain.keychain_path()).unwrap();
 
-    // An access token: discovery, the revocation, then the server refuses the token.
     let door = Door::open_at(|origin| {
         vec![
             Answer::json("200 OK", &discovery(origin)),
@@ -588,7 +575,6 @@ fn logging_out_with_the_keychain_off_revokes_the_token_it_is_handed() {
         "{ran:?}"
     );
 
-    // A refresh token has nothing to try it with, so it is only sent.
     let door = Door::open_at(|origin| {
         vec![
             Answer::json("200 OK", &discovery(origin)),
@@ -608,7 +594,6 @@ fn logging_out_with_the_keychain_off_revokes_the_token_it_is_handed() {
     assert_eq!(sent.len(), 2);
     assert!(sent[1].body.contains("token_type_hint=refresh_token"));
 
-    // Neither a key nor a token without its client is sent anywhere.
     let door = Door::open(vec![]);
     let ran = logout_off(&keychain, &door.url, "marfa_k1_key", &["--client-id", "x"]);
     assert_eq!(ran.status.code(), Some(1), "{ran:?}");
@@ -630,7 +615,6 @@ fn logging_out_with_the_keychain_off_sends_a_token_only_where_a_key_would_go() {
     let keychain = keychain_holding("logout-off-guards", "https://elsewhere.example");
     let door = Door::open(vec![]);
 
-    // A profile has a credential of its own, so the environment's token is not handed on.
     let home = keychain.directory().join("home");
     let profiles = home.join("Library/Application Support/Marfa/profiles.toml");
     std::fs::create_dir_all(profiles.parent().unwrap()).unwrap();
@@ -657,7 +641,6 @@ fn logging_out_with_the_keychain_off_sends_a_token_only_where_a_key_would_go() {
         "{ran:?}"
     );
 
-    // MARFA_API_KEY is the server MARFA_API_URL names, not the one --url does.
     let ran = keychain
         .marfa()
         .env("MARFA_NO_KEYCHAIN", "1")

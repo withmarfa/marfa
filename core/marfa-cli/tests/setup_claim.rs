@@ -1,7 +1,3 @@
-//! `marfa setup claim` and `setup open` against a stand-in for the server's
-//! private socket: the sign-in address moves only for an instance that is not
-//! claimed, and only once the claim has what it needs.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -180,7 +176,6 @@ fn a_claimed_instance_keeps_the_address_its_owner_signs_in_at() {
 #[test]
 fn input_that_cannot_claim_never_moves_the_address() {
     let socket = Socket::new("no-input", false);
-    // No terminal and no `--stdin`: nothing to claim with.
     let (code, stderr) = socket.run(&[
         "setup",
         "claim",
@@ -192,7 +187,6 @@ fn input_that_cannot_claim_never_moves_the_address() {
     assert_eq!(code, 2, "{stderr}");
     assert!(socket.requests().is_empty(), "{:?}", socket.requests());
 
-    // An address the server would refuse.
     let (code, stderr) = socket.run_with(
         &[
             "setup",

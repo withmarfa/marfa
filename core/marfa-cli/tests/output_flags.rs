@@ -1,7 +1,3 @@
-//! What a person types and reads: `--all` joining pages, the bin emptied by
-//! itself, `--prop` read as its field's kind, and the flags for an edge's two
-//! ends.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -177,8 +173,6 @@ fn emptying_the_bin_pages_itself_and_counts_as_it_goes() {
     assert_eq!(asked[1].path(), "/trash/empty?cursor=c1");
     assert_eq!(asked[2].path(), "/trash/empty?cursor=c2");
 
-    // An interrupted run keeps nothing: the next one starts from the first
-    // batch, with no cursor.
     let door = Door::open(vec![emptied(0, None)]);
     let ran = run(
         &home,
@@ -322,7 +316,6 @@ fn a_batch_that_fails_midway_says_how_many_were_deleted_before_it() {
     assert_eq!(said["exit"], 3);
     assert_eq!(said["error"]["server"]["status"], 500);
 
-    // Before any batch has gone, the failure is the plain one.
     let door = Door::open(vec![refused(
         "500 Internal Server Error",
         "internal_error",
@@ -625,7 +618,6 @@ fn an_edge_names_its_two_ends_by_from_id_and_to_id() {
     assert_eq!(sent["from_id"], "a");
     assert_eq!(sent["to_id"], "b");
 
-    // The old names are gone, and `--source` is the writer's alone.
     for words in [
         [
             "edges", "create", "--source", "a", "--to-id", "b", "--type", "about",
@@ -716,7 +708,6 @@ fn a_connector_reports_and_beats_without_naming_itself() {
         ("POST", "/connectors/c1/runs")
     );
 
-    // A heartbeat names its connector.
     let ran = run(&home, "http://127.0.0.1:9", &["connectors", "heartbeat"]);
     assert_eq!(ran.code, 2, "{}", ran.stderr);
 }

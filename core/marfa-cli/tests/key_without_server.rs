@@ -1,7 +1,3 @@
-//! A key from `--key` or `MARFA_API_KEY` belongs to the server named with it.
-//! A command that can run on held bytes alone must not run without a server
-//! and drop the key without a word.
-
 mod isolated;
 
 use isolated::Isolated;

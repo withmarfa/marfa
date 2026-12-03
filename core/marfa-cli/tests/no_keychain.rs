@@ -1,7 +1,3 @@
-//! A run with the keychain off, as a process. The keychain it would reach
-//! does not exist, so a command that looked in it would end with
-//! `no_keychain` and exit 4 rather than the answer these tests expect.
-
 mod isolated;
 
 use isolated::Isolated;

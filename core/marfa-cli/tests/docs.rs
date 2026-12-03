@@ -1,7 +1,3 @@
-//! `marfa docs` as a process: the built binary against a scripted site, with
-//! no server, no store and a keychain that does not exist, so anything that
-//! reached for a credential would fail.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -212,7 +208,6 @@ fn an_answer_that_is_not_the_json_expected_leaves_by_three() {
     door.received();
 }
 
-/// A site that records whether anything arrived.
 struct Silent {
     url: String,
     listener: std::net::TcpListener,
@@ -368,7 +363,6 @@ fn a_search_with_no_hit_offers_the_nearest_titles_and_says_where_every_page_is_l
         serde_json::from_str::<serde_json::Value>(&json.stdout).unwrap(),
         serde_json::json!({"hits": []})
     );
-    // A site that cannot list its pages still gets the plain miss.
     let down = marfa(&door.url, &["docs", "search", "keep files"]);
     assert_eq!(down.code, 0, "{}", down.stderr);
     assert_eq!(

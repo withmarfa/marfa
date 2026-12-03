@@ -1,6 +1,3 @@
-//! `marfa types check` as a process: it judges a folder of type definitions as
-//! a server judges a registration, and reaches for no server, key or keychain.
-
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
 mod door;
@@ -23,8 +20,6 @@ struct Ran {
     stderr: String,
 }
 
-/// The binary with no server, key or working copy named, and a keychain that
-/// does not exist, so anything that reached for a credential would fail.
 fn marfa(args: &[&str], env: &[(&str, &str)]) -> Ran {
     let nowhere = std::env::temp_dir().join(format!(
         "marfa-types-check-no-keychain-{}",
@@ -124,8 +119,6 @@ fn a_valid_folder_passes_with_a_parent_from_the_catalogue_and_a_child_of_it() {
     assert_eq!(problems(&verdict, "user.bug.json"), Vec::<Value>::new());
 }
 
-/// Each refusal: the broken folder exits 1 naming the file, the path and the
-/// server's code, and the same folder with the valid version exits 0.
 fn refused(valid: Value, broken: Value, file: &str, path: &str, code: &str, said: &str) {
     let witness = folder_of(&[(file, valid)]);
     let passed = check(witness.path());
