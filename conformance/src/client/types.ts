@@ -717,6 +717,11 @@ export interface TypeSetting {
   field: string;
   reason?: "not_permitted" | "filter_term" | "placement_conflict" | "subtypes";
   message?: string;
+  error?: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
 }
 
 export interface TypeMoveDryRun {

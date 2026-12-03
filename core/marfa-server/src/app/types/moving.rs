@@ -76,6 +76,7 @@ struct Named {
     shown: bool,
     field: &'static str,
     why: Option<Why>,
+    error: Option<Value>,
 }
 
 impl Named {
@@ -98,6 +99,9 @@ impl Named {
             out.insert("reason".into(), json!(why.word()));
             out.insert("message".into(), json!(why.message()));
         }
+        if let Some(error) = &self.error {
+            out.insert("error".into(), error.clone());
+        }
         Value::Object(out)
     }
 }
@@ -112,6 +116,14 @@ enum Rewrite {
     },
 }
 
+impl Rewrite {
+    fn id(&self) -> &str {
+        match self {
+            Rewrite::Settings { id, .. } | Rewrite::Webhook { id } => id,
+        }
+    }
+}
+
 struct Plan {
     subtypes: bool,
     named: Vec<Named>,
@@ -122,6 +134,21 @@ struct Plan {
 impl Plan {
     fn blocked(&self) -> bool {
         self.named.iter().any(|named| named.why.is_some())
+    }
+
+    fn blocks(&self, id: &str) -> bool {
+        self.named
+            .iter()
+            .any(|named| named.id == id && named.why.is_some())
+    }
+
+    fn leave(&mut self, id: &str, refusal: &Refusal) {
+        let error = refusal_entry(refusal);
+        let refused = self.named.extract_if(.., |named| named.id == id);
+        self.left.extend(refused.map(|named| Named {
+            error: Some(error.clone()),
+            ..named
+        }));
     }
 
     fn settings(&self) -> Value {
@@ -143,7 +170,7 @@ impl Plan {
             .collect()
     }
 
-    fn refusal(&self, from: &str) -> Refusal {
+    fn refusal(&self, from: &str, of: Option<&str>) -> Refusal {
         Refusal::new(
             Code::TypeMoveBlocked,
             format!(
@@ -155,7 +182,7 @@ impl Plan {
             Value::Array(
                 self.named
                     .iter()
-                    .filter(|named| named.why.is_some())
+                    .filter(|named| named.why.is_some() && of.is_none_or(|id| named.id == id))
                     .map(Named::to_json)
                     .collect(),
             ),
@@ -251,6 +278,7 @@ fn plan(
                 shown,
                 field: named.field,
                 why,
+                error: None,
             };
             if entry.is_among(only) {
                 taken.push(named.field);
@@ -281,6 +309,7 @@ fn plan(
             shown: caller.may_read_setting(setting),
             field: "type_filter",
             why,
+            error: None,
         };
         if entry.is_among(only) {
             plan.named.push(entry);
@@ -309,6 +338,7 @@ pub(super) fn naming(
                 shown,
                 field,
                 why: None,
+                error: None,
             });
         }
     }
@@ -322,6 +352,7 @@ pub(super) fn naming(
             id: hook.id,
             field: "type_filter",
             why: None,
+            error: None,
         });
     }
     Ok(Value::Array(named.iter().map(Named::to_json).collect()))
@@ -403,7 +434,7 @@ pub(crate) async fn dry_run(
         crate::app::tables::refuse_moving_type(tx, &read.catalog, &from, &to)?;
         let plan = plan(tx, caller, &from, &to, None)?;
         if plan.blocked() {
-            return Err(plan.refusal(&from));
+            return Err(plan.refusal(&from, None));
         }
         let ids = query::of_exact_type(tx, caller, &read.catalog, &from)?;
         let settings = plan.settings();
@@ -516,7 +547,7 @@ fn queue(
     crate::app::tables::refuse_moving_type(tx, &catalog, &from, &asked.to)?;
     let plan = plan(tx, &unit.caller, &from, &asked.to, None)?;
     if guard.is_none() && plan.blocked() {
-        return Err(plan.refusal(&from));
+        return Err(plan.refusal(&from, None));
     }
     let ids = query::of_exact_type(tx, &unit.caller, &catalog, &from)?;
     let settings = plan.settings();
@@ -579,11 +610,21 @@ pub(crate) fn finish_move(
     let catalog = catalog::current(cache, tx, Snapshot::Pending)?;
     let remaining = query::count_of_exact_type(tx, &unit.caller, &catalog, from)?;
     let hidden = items::count_of_type(tx, from)? > remaining;
-    let plan = plan(tx, &unit.caller, from, to, listed)?;
-    let mut rewritten = remaining == 0 && !hidden && !plan.blocked();
-    if rewritten && let Some(refusal) = rewrite(unit, cache, &catalog, &plan, to)? {
-        rewritten = false;
-        result.insert("settings_error".into(), refusal_entry(&refusal));
+    let mut plan = plan(tx, &unit.caller, from, to, listed)?;
+    let mut rewritten = false;
+    if remaining == 0 && !hidden && (listed.is_some() || !plan.blocked()) {
+        let stopped = if !catalog.holds(to) {
+            Some(unknown_type(to))
+        } else if listed.is_some() {
+            rewrite_each(unit, cache, &catalog, &mut plan, from, to)?;
+            None
+        } else {
+            rewrite(unit, cache, &catalog, &plan.rewrites, to)?
+        };
+        rewritten = stopped.is_none();
+        if let Some(refusal) = stopped {
+            result.insert("settings_error".into(), refusal_entry(&refusal));
+        }
     }
     result.insert("settings".into(), plan.settings());
     if listed.is_some() {
@@ -595,19 +636,39 @@ pub(crate) fn finish_move(
     Ok(())
 }
 
+// Each holder alone, so one that refuses holds back no other.
+fn rewrite_each(
+    unit: &Unit<'_, '_>,
+    cache: &ArcSwap<Catalog>,
+    catalog: &Catalog,
+    plan: &mut Plan,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    for one in std::mem::take(&mut plan.rewrites) {
+        let refused = if plan.blocks(one.id()) {
+            Some(plan.refusal(from, Some(one.id())))
+        } else {
+            rewrite(unit, cache, catalog, std::slice::from_ref(&one), to)?
+        };
+        if let Some(refusal) = refused {
+            plan.leave(one.id(), &refusal);
+        }
+    }
+    Ok(())
+}
+
+// All of `rewrites` or, with the refusal answered, none of them.
 fn rewrite(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
     catalog: &Catalog,
-    plan: &Plan,
+    rewrites: &[Rewrite],
     to: &str,
 ) -> Result<Option<Refusal>> {
-    if !catalog.holds(to) {
-        return Ok(Some(unknown_type(to)));
-    }
     let tx = unit.tx();
     tx.execute_batch("SAVEPOINT type_move_settings")?;
-    let applied = plan.rewrites.iter().try_for_each(|rewrite| match rewrite {
+    let applied = rewrites.iter().try_for_each(|rewrite| match rewrite {
         Rewrite::Settings { id, settings } => apply_server_own(
             unit,
             cache,

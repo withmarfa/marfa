@@ -1592,9 +1592,31 @@ Where a type move names a `confirm`, when its job finishes, the server MUST answ
 
 ### `types/move-confirm-left-blocks-none`
 
-Where a type move names a `confirm`, the server MUST NOT hold back the rewrite of a listed setting because of a setting the dry run did not list.
+Where a type move names a `confirm`, the server MUST NOT hold back the rewrite of a listed setting because of a setting the dry run did not list, unless the folder or view that holds both is refused as `types/move-confirm-refused` says.
 
-**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings its dry run listed, and answers each one made while it ran`.
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings its dry run listed, and answers each one made while it ran`, `› leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, by its own operation or as `types/move-blocked` says, then the server MUST NOT change that folder, view or webhook.
+
+**Reason:** a folder or view can change while the job runs so that rewriting only what the dry run showed would break its own checks.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused-left`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, as `types/move-confirm-refused` says, then the server MUST answer each of its listed settings in `result.settings_left`, with the refusal's `code`, `message` and `details` in that entry's `error`.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused-others`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, as `types/move-confirm-refused` says, then the server MUST rewrite the other listed settings and set `result.settings_rewritten` to `true`.
+
+**Reason:** the person agreed to each setting listed, and one that can't be rewritten says nothing against the rest.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
 
 ### `types/move-target`
 
@@ -1616,7 +1638,7 @@ If the key sending `POST /types/{id}/move` lacks write on the type or on `to` in
 
 ### `types/move-settings`
 
-When no item of the type remains once a type move's job has run, and neither `types/move-settings-refused` nor `types/move-confirm-listed` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
+When no item of the type remains once a type move's job has run, and none of `types/move-settings-refused`, `types/move-confirm-listed` and `types/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
 
 **Reason:** a folder, view or webhook naming a type no item holds anymore would hold nothing, and the person who made it meant the items, not the identifier.
 
@@ -1638,7 +1660,7 @@ When the last write of a type move's job fails and a later try of it lands, the 
 
 ### `types/move-settings-refused`
 
-If no item of the type remains once a type move's job has run, and `to` is no longer registered or a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
+If no item of the type remains once a type move's job has run, and `to` is no longer registered or, on a move that names no `confirm`, a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
 
 **Reason:** a setting rewritten past its own checks would name a type nothing can hold, or refuse the person's next edit of it.
 

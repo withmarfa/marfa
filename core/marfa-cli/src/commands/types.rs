@@ -106,7 +106,7 @@ pub struct MoveArgs {
     /// Properties to merge into every item as it moves, as a JSON object, such as a field the new type requires.
     #[arg(long, value_name = "JSON")]
     pub properties: Option<String>,
-    /// The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left.
+    /// The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left. A shown setting the move can't change by then is left too, with the reason, the others are changed, and the command exits with an error.
     #[arg(long, conflicts_with = "dry_run")]
     pub confirm: Option<String>,
 }
@@ -483,7 +483,8 @@ pub fn move_shortfall(from: &str, job: &Value) -> Option<String> {
         ));
     }
     let result = job.get("result").unwrap_or(&Value::Null);
-    if result.get("settings_rewritten") == Some(&Value::Bool(true)) {
+    let refused = refused_settings(result).len() as u64;
+    if refused == 0 && result.get("settings_rewritten") == Some(&Value::Bool(true)) {
         return None;
     }
     let mut why = Vec::new();
@@ -517,6 +518,12 @@ pub fn move_shortfall(from: &str, job: &Value) -> Option<String> {
             plural(blocked, "setting", "settings")
         ));
     }
+    if refused > 0 {
+        why.push(format!(
+            "{} the dry run showed couldn't be changed",
+            plural(refused, "setting", "settings")
+        ));
+    }
     Some(format!(
         "the move left {from} in use: {}. Deal with these, then run the move again.",
         why.join("; ")
@@ -539,6 +546,13 @@ fn list<'a>(value: &'a Value, name: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
+fn refused_settings(result: &Value) -> Vec<&Value> {
+    list(result, "settings_left")
+        .iter()
+        .filter(|setting| setting.get("error").is_some())
+        .collect()
+}
+
 pub fn setting_line(setting: &Value) -> String {
     let id = setting
         .get("id")
@@ -551,6 +565,20 @@ pub fn setting_line(setting: &Value) -> String {
     );
     if let Some(reason) = setting.get("reason").and_then(Value::as_str) {
         line.push_str(&format!(", {reason}: {}", field(setting, "message")));
+    } else if let Some(error) = setting.get("error") {
+        line.push_str(&format!(
+            ", {}: {}",
+            field(error, "code"),
+            crate::output::printable(field(error, "message"))
+        ));
+        let details = error.get("details").unwrap_or(&Value::Null);
+        for path in list(details, "errors")
+            .iter()
+            .map(|entry| field(entry, "path"))
+            .filter(|path| !path.is_empty())
+        {
+            line.push_str(&format!(" (at {})", crate::output::printable(path)));
+        }
     }
     line
 }
@@ -663,14 +691,30 @@ fn moved_words(args: &MoveArgs, job: &Value) -> String {
                 .map(|setting| format!("  {}", setting_line(setting))),
         );
     }
-    let left = list(result, "settings_left");
-    if !left.is_empty() {
+    let refused = refused_settings(result);
+    if !refused.is_empty() {
+        lines.push(format!(
+            "the move couldn't change these settings the dry run showed, so they still name {}:",
+            args.from
+        ));
+        lines.extend(
+            refused
+                .iter()
+                .map(|setting| format!("  {}", setting_line(setting))),
+        );
+    }
+    let unshown: Vec<&Value> = list(result, "settings_left")
+        .iter()
+        .filter(|setting| setting.get("error").is_none())
+        .collect();
+    if !unshown.is_empty() {
         lines.push(format!(
             "these settings name {} and the dry run didn't show them, so they are left as they are:",
             args.from
         ));
         lines.extend(
-            left.iter()
+            unshown
+                .iter()
                 .map(|setting| format!("  {}", setting_line(setting))),
         );
     }

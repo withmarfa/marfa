@@ -2842,6 +2842,56 @@ describe("every command holds the server to the contract", () => {
     });
   });
 
+  it("says why a confirmed move left a setting its dry run showed, and exits with an error", async () => {
+    server = await ScriptedServer.start();
+    server.answer("POST", "/types/user.t/move", {
+      kind: "json",
+      status: 202,
+      body: {
+        id: "job",
+        action: "type_move",
+        status: "completed",
+        matched: 1,
+        succeeded: 1,
+        result: {
+          settings_rewritten: true,
+          settings: [],
+          settings_left: [
+            {
+              kind: "folder",
+              id: "refused-folder",
+              field: "query.types",
+              error: {
+                code: "validation_error",
+                message: "refused by its own rules",
+                details: { errors: [{ path: "defaults.type" }] },
+              },
+            },
+          ],
+        },
+      },
+    });
+    const outcome = await marfa([
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      "types",
+      "move",
+      "user.t",
+      "user.u",
+      "--confirm",
+      "seen",
+    ]);
+    expect(outcome.code, outcome.stdout).not.toBe(0);
+    expect(outcome.stdout).toContain(
+      "folder refused-folder query.types, validation_error: refused by its own rules (at defaults.type)",
+    );
+    expect(outcome.stderr).toContain(
+      "1 setting the dry run showed couldn't be changed",
+    );
+  });
+
   it("sends no mint to a server whose root names another contract, or none", async () => {
     // The root's header decides, whatever its body says, so the only
     // request is the root's; the witness is the same mint sent on to a

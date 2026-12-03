@@ -493,6 +493,117 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect((await settingsOf(met)).query).toEqual({ types: [plain.contract] });
   });
 
+  const refusedOf = (settings: TypeSetting[] | undefined) =>
+    (settings ?? []).filter((one) => one.error !== undefined);
+
+  it("leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings", async () => {
+    // The folder gains a default of the old type while the move is held,
+    // which the folder refuses beside a query naming only the new one.
+    async function movedPastADefault(confirmed: boolean) {
+      const types = await oneDeal();
+      const view = await setting("view", { types: [types.deal] });
+      const folder = await setting("folder", { types: [types.deal] });
+      const hook = await hookOn(types.deal);
+      const confirm = confirmed
+        ? await confirmOf(types.deal, types.contract)
+        : undefined;
+      await server.setFault(HOLD.finishing);
+      const id = await start(types.deal, types.contract, confirm);
+      await server.waitForHold(HOLD.finishing);
+      const read = await working.getItem(folder);
+      const changed = await working.updateFolder(folder, {
+        defaults: { type: types.deal },
+        version: read.data.item.version,
+      });
+      expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+      await server.clearFault();
+      const ended = await working.pollBulkActionToTerminal(id);
+      expect(ended.status, ended.error).toBe("completed");
+      return { types, view, folder, hook, ended };
+    }
+
+    const held = await movedPastADefault(true);
+    expect(held.ended.result).toMatchObject({
+      succeeded: 1,
+      remaining: 0,
+      settings_rewritten: true,
+    });
+    expect(held.ended.result).not.toHaveProperty("settings_error");
+    expect(named(held.ended.result?.settings)).toEqual(
+      [`${held.view} query.types`, `${held.hook} type_filter`].sort(),
+    );
+    expect(named(held.ended.result?.settings_left)).toEqual(
+      [`${held.folder} defaults.type`, `${held.folder} query.types`].sort(),
+    );
+    const refused = refusedOf(held.ended.result?.settings_left);
+    expect(named(refused)).toEqual([`${held.folder} query.types`]);
+    expect(refused[0]?.error).toMatchObject({
+      code: "validation_error",
+      details: { errors: [{ path: "defaults.type" }] },
+    });
+    expect((await settingsOf(held.view)).query).toEqual({
+      types: [held.types.contract],
+    });
+    expect(await filterOf(held.hook)).toBe(held.types.contract);
+    expect(await settingsOf(held.folder)).toMatchObject({
+      query: { types: [held.types.deal] },
+      defaults: { type: held.types.deal },
+    });
+
+    // The witness: with no `confirm` the default moves with the query, so
+    // the same change refuses nothing.
+    const plain = await movedPastADefault(false);
+    expect(plain.ended.result).toMatchObject({ settings_rewritten: true });
+    expect(await settingsOf(plain.folder)).toMatchObject({
+      query: { types: [plain.types.contract] },
+      defaults: { type: plain.types.contract },
+    });
+  });
+
+  it("leaves a listed view a move can no longer rewrite, and rewrites the other listed settings", async () => {
+    const types = await oneDeal();
+    const shown = await setting("view", { types: [types.deal] });
+    const changed = await setting("view", {
+      filter: `type eq "${types.deal}"`,
+    });
+    const confirm = await confirmOf(types.deal, types.contract);
+
+    await server.setFault(HOLD.finishing);
+    const id = await start(types.deal, types.contract, confirm);
+    await server.waitForHold(HOLD.finishing);
+    const filter = `type starts_with "${types.deal.slice(0, -1)}"`;
+    const read = await working.getItem(changed);
+    const edited = await working.updateView(changed, {
+      query: { filter },
+      version: read.data.item.version,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    await server.clearFault();
+
+    const ended = await working.pollBulkActionToTerminal(id);
+    expect(ended.status, ended.error).toBe("completed");
+    expect(ended.result).toMatchObject({
+      remaining: 0,
+      settings_rewritten: true,
+    });
+    expect(named(ended.result?.settings)).toEqual([`${shown} query.types`]);
+    expect(ended.result?.settings_left).toMatchObject([
+      {
+        id: changed,
+        field: "query.filter",
+        reason: "filter_term",
+        error: {
+          code: "type_move_blocked",
+          details: { settings: [{ id: changed, reason: "filter_term" }] },
+        },
+      },
+    ]);
+    expect((await settingsOf(shown)).query).toEqual({
+      types: [types.contract],
+    });
+    expect((await settingsOf(changed)).query).toEqual({ filter });
+  });
+
   it("takes a second move naming the same confirm while nothing differs, and refuses one once something does", async () => {
     const types = await oneDeal();
     const shown = await setting("view", { types: [types.deal] });

@@ -2290,6 +2290,20 @@ When `marfa types move` prints as text a job that answers settings in `result.se
 
 **Tests:** `device/contract.test.ts › names each setting a confirmed move left as it was`.
 
+### `cli/types-move-refused-printed`
+
+When `marfa types move` prints as text a job that answers an `error` on a setting in `result.settings_left`, the CLI MUST print that `error`'s `code` beside the setting.
+
+**Tests:** `device/contract.test.ts › says why a confirmed move left a setting its dry run showed, and exits with an error`.
+
+### `cli/types-move-refused-exit`
+
+If a job `marfa types move` waited for answers an `error` on a setting in `result.settings_left`, then the CLI MUST exit with an error.
+
+**Reason:** the person agreed to that setting's rewrite, and it still names the old type.
+
+**Tests:** `device/contract.test.ts › says why a confirmed move left a setting its dry run showed, and exits with an error`.
+
 ## Normalizing a type definition
 
 ### `cli/normalize-cli`

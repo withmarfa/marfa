@@ -3747,17 +3747,17 @@ export interface components {
             errors?: components["schemas"]["BulkActionError"][];
             /** @description On a purge job, how many distinct blobs the purged items referenced, whether or not anything still references them. Absent otherwise. */
             blob_hashes_referenced?: number;
-            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed. Absent otherwise. */
+            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, without any Marfa tried to rewrite and left. Absent otherwise. */
             settings?: components["schemas"]["TypeSetting"][];
-            /** @description On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list. Marfa left each as it was. Absent otherwise. */
+            /** @description On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list, and each listed one Marfa couldn't rewrite, which has `error`. Marfa left each as it was. Absent otherwise. */
             settings_left?: components["schemas"]["TypeSetting"][];
             /** @description On a type move, how many items you can see are still of the old type when the job finished, in any state: those it left unchanged and any written since the move began. Absent otherwise. */
             remaining?: number;
             /** @description On a type move, `true` if items your source filter hides are still of the old type. A move takes only items you can see. Absent otherwise. */
             remaining_hidden?: boolean;
-            /** @description On a type move, `true` if Marfa rewrote `settings` to name the new type. `false` if an item of the old type remains, a setting has a `reason`, or `settings_error` names a refusal; then none was rewritten. Absent otherwise. */
+            /** @description On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains, `settings_error` names a refusal or, without `confirm`, a setting has a `reason`. Absent otherwise. */
             settings_rewritten?: boolean;
-            /** @description On a type move, why Marfa rewrote none of `settings` once no item of the old type remained: the new type is gone, or a folder or view would refuse its rewrite. Change the setting or register the type, then run the move again. Absent otherwise. */
+            /** @description On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise. */
             settings_error?: {
                 /** @description A machine-readable code for the refusal. Use it in your logic. */
                 code: string;
@@ -3806,6 +3806,17 @@ export interface components {
             reason?: "not_permitted" | "filter_term" | "placement_conflict" | "subtypes";
             /** @description What to change before moving, for a person to read. Present with `reason`. */
             message?: string;
+            /** @description Why Marfa left a setting the dry run listed: the refusal its own rewrite gave, or `type_move_blocked`. Present only in a job's `result.settings_left`, and absent there for a setting the dry run didn't list. */
+            error?: {
+                /** @description A machine-readable code for the refusal. Use it in your logic. */
+                code: string;
+                /** @description A description of the refusal for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the refusal, as the setting's own operation or the move gives it. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
         };
         /**
          * @description Field to sort by. Use an own field (`title`, `created_at`, `updated_at`, `occurred_at`, `type`, `state`, `tier`, `tags`, or `source`), `last_activity_at`, or `properties.<name>`.
@@ -28441,7 +28452,7 @@ export interface operations {
                     };
                     /** @description `true` returns the items and settings the move would change and writes nothing. Defaults to `false`. */
                     dry_run?: boolean;
-                    /** @description The `confirm` a dry run returned. The move then starts only if the items and settings are still what the dry run found, and rewrites only those settings. Not taken with `dry_run`. */
+                    /** @description The `confirm` a dry run returned. The move then starts only if the items and settings are still what the dry run found, and rewrites only those settings. One it can't rewrite by then is left, in `result.settings_left` with an `error`, and the others are still rewritten. Not taken with `dry_run`. */
                     confirm?: string;
                 };
             };
