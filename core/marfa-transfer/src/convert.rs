@@ -355,12 +355,34 @@ impl Convert {
         }
     }
 
+    /// The instant of a cell that is not blank, for an item's own time: read as a `datetime` is, and written as the server answers one, in UTC. A date alone is its midnight in the named zone, and a time with no seconds has none.
+    pub fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
+        let layout = header
+            .and_then(|header| self.columns.get(header))
+            .or(self.layout.as_ref());
+        if let (Cell::Text(source), None) = (cell, layout) {
+            let source = source.trim();
+            if marfa_rules::validation::of_kind("date", &Value::String(source.into())) {
+                let local = Layout::parse("YYYY-MM-DD")
+                    .ok()
+                    .and_then(|layout| layout.read(source).ok())
+                    .ok_or_else(|| format!("\"{source}\" is not a date that exists."))?;
+                if self.zone.is_none() {
+                    return Err(format!(
+                        "\"{source}\" is a date alone, which is read as midnight in a time zone, and none is named. Name the zone the dates are in, such as Europe/London, or UTC."
+                    ));
+                }
+                return self.instant(local.wall(), source).map(written_text);
+            }
+        }
+        let value = self.datetime(cell, layout)?;
+        let source = value.as_str().unwrap_or_default();
+        time::epoch_ms(source)
+            .map(time::written)
+            .ok_or_else(|| format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."))
+    }
+
     fn datetime(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
-        let need_zone = |what: &str| {
-            format!(
-                "{what} has no time zone. Name the zone the times are in, such as Europe/London, or UTC."
-            )
-        };
         match cell {
             Cell::Date(serial) => {
                 let (day, seconds) = serial_day(serial)?;
@@ -410,6 +432,16 @@ impl Convert {
         }
         Ok(Value::String(time::written(ms)))
     }
+}
+
+fn need_zone(what: &str) -> String {
+    format!(
+        "{what} has no time zone. Name the zone the times are in, such as Europe/London, or UTC."
+    )
+}
+
+fn written_text(value: Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
 }
 
 fn clock_text(seconds: i64) -> String {

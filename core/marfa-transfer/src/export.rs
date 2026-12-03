@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use crate::error::Refusal;
 use crate::read::Format;
-use crate::target::{ID, TAGS};
+use crate::target::{ID, OCCURRED_AT, TAGS};
 
 /// Writes rows or items one at a time, so a large export is never held whole.
 pub struct Exporter {
@@ -46,7 +46,7 @@ impl Exporter {
         Exporter::new(format, columns, false)
     }
 
-    /// For items of a type with these fields, each written with its id first and its tags last.
+    /// For items of a type with these fields, each written with its id first, then its tags and its own time.
     pub fn items(format: Format, fields: &Map<String, Value>) -> Result<Exporter, Refusal> {
         Exporter::new(format, fields, true)
     }
@@ -64,12 +64,20 @@ impl Exporter {
             .collect();
         if names
             .iter()
-            .any(|name| name == ID || (items && name == TAGS))
+            .any(|name| name == ID || (items && (name == TAGS || name == OCCURRED_AT)))
         {
             return Err(Refusal::Export(format!(
                 "A column named \"{ID}\"{} would collide with the {}. Rename it before exporting.",
-                if items { " or \"tags\"" } else { "" },
-                if items { "id or tags" } else { "row's id" }
+                if items {
+                    ", \"tags\" or \"occurred_at\""
+                } else {
+                    ""
+                },
+                if items {
+                    "id, tags or own time"
+                } else {
+                    "row's id"
+                }
             )));
         }
         Ok(Exporter {
@@ -121,6 +129,7 @@ impl Exporter {
         headers.extend(self.names.iter().map(String::as_str));
         if self.items {
             headers.push(TAGS);
+            headers.push(OCCURRED_AT);
         }
         headers
     }
@@ -174,21 +183,22 @@ impl Exporter {
         self.record(id, values, None)
     }
 
-    /// An item, with its properties and tags.
+    /// An item, with its properties, its tags and its own time as Marfa answers it.
     pub fn item(
         &mut self,
         id: &str,
         properties: &Map<String, Value>,
         tags: &[String],
+        occurred_at: &str,
     ) -> Result<Vec<u8>, Refusal> {
-        self.record(id, properties, Some(tags))
+        self.record(id, properties, Some((tags, occurred_at)))
     }
 
     fn record(
         &mut self,
         id: &str,
         values: &Map<String, Value>,
-        tags: Option<&[String]>,
+        item: Option<(&[String], &str)>,
     ) -> Result<Vec<u8>, Refusal> {
         if !self.started {
             return Err(Refusal::Export(
@@ -217,12 +227,13 @@ impl Exporter {
                     other => cells.push(cell_text(other)),
                 }
             }
-            if let Some(tags) = tags {
+            if let Some((tags, occurred_at)) = item {
                 cells.push(if tags.is_empty() {
                     String::new()
                 } else {
                     number::json(&Value::from(tags.to_vec()))
                 });
+                cells.push(occurred_at.to_string());
             }
             return self.line(&cells);
         }
@@ -236,8 +247,9 @@ impl Exporter {
                 object.insert(name.clone(), value.clone());
             }
         }
-        if let Some(tags) = tags {
+        if let Some((tags, occurred_at)) = item {
             object.insert(TAGS.into(), Value::from(tags.to_vec()));
+            object.insert(OCCURRED_AT.into(), Value::String(occurred_at.into()));
         }
         let text = number::object(&object);
         Ok(match self.format {

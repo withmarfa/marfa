@@ -669,3 +669,256 @@ fn a_preview_carries_the_values_of_its_first_five_new_records_only() {
         Some("Name")
     );
 }
+
+fn time_options(zone: Option<&str>, layout: Option<&str>) -> Options {
+    Options {
+        formats: Formats {
+            date_format: layout.map(Into::into),
+            time_zone: zone.map(Into::into),
+            ..Formats::default()
+        },
+        ..shelf_options("ISBN")
+    }
+}
+
+fn own_time(text: &str, options: Options) -> Result<Option<String>, String> {
+    let import = plan(text, shelf_books(), options).unwrap();
+    let record = &import.records[0];
+    match record.reasons.as_slice() {
+        [] => Ok(record.occurred_at.clone()),
+        reasons => Err(reasons
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")),
+    }
+}
+
+#[test]
+fn an_occurred_at_header_goes_to_the_items_own_time_and_not_to_a_property() {
+    let import = plan(
+        "ISBN,Title,occurred_at\n111,Dune,2026-10-03T09:30:00Z\n",
+        shelf_books(),
+        shelf_options("ISBN"),
+    )
+    .unwrap();
+    assert_eq!(import.routing()[2], ("occurred_at", Some("occurred_at")));
+    let record = &import.records[0];
+    assert_eq!(
+        record.occurred_at.as_deref(),
+        Some("2026-10-03T09:30:00.000Z")
+    );
+    assert!(!record.values.contains_key("occurred_at"));
+
+    let label = plan(
+        "ISBN,Title,Occurred At\n111,Dune,2026-10-03T09:30:00Z\n",
+        shelf_books(),
+        shelf_options("ISBN"),
+    )
+    .unwrap();
+    assert_eq!(label.routing()[2].1, Some("occurred_at"));
+
+    let rows = plan(
+        "Name,occurred_at\nRioja,2026-10-03T09:30:00Z\n",
+        cellar(),
+        Options::default(),
+    )
+    .unwrap_err();
+    assert!(rows.to_string().contains("\"occurred_at\""), "{rows}");
+}
+
+#[test]
+fn a_header_mapped_to_occurred_at_sets_the_items_own_time() {
+    let mapped = Options {
+        map: [("When".to_string(), "occurred_at".to_string())].into(),
+        ..shelf_options("ISBN")
+    };
+    let import = plan(
+        "ISBN,Title,When\n111,Dune,2026-10-03T09:30:00+01:00\n",
+        shelf_books(),
+        mapped,
+    )
+    .unwrap();
+    assert_eq!(import.routing()[2], ("When", Some("occurred_at")));
+    assert_eq!(
+        import.records[0].occurred_at.as_deref(),
+        Some("2026-10-03T08:30:00.000Z")
+    );
+    let unmapped = plan(
+        "ISBN,Title,When\n111,Dune,2026-10-03T09:30:00Z\n",
+        shelf_books(),
+        shelf_options("ISBN"),
+    )
+    .unwrap_err();
+    assert!(
+        unmapped.to_string().contains("\"When\"")
+            && unmapped.to_string().contains("\"occurred_at\""),
+        "{unmapped}"
+    );
+}
+
+#[test]
+fn the_columns_an_unmatched_header_is_told_include_occurred_at() {
+    let refused = plan(
+        "ISBN,Title,Region\n111,Dune,Spain\n",
+        shelf_books(),
+        shelf_options("ISBN"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused
+            .contains("The columns are: \"id\", \"isbn\", \"title\", \"tags\", \"occurred_at\"."),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_own_time_is_read_as_a_datetime_field_is_and_written_in_utc() {
+    let row = |cell: &str| format!("ISBN,occurred_at\n111,{cell}\n");
+    let zone = |name: &str| time_options(Some(name), None);
+    let utc = Some("2026-10-03T08:30:00.000Z".to_string());
+
+    for cell in [
+        "2026-10-03T08:30:00Z",
+        "2026-10-03T09:30:00+01:00",
+        "2026-10-03T08:30:00.000+00:00",
+        "2026-10-03T08:30Z",
+        "2026-10-03T08:30:00.0009Z",
+    ] {
+        assert_eq!(
+            own_time(&row(cell), time_options(None, None)),
+            Ok(utc.clone()),
+            "{cell}"
+        );
+    }
+    assert_eq!(
+        own_time(&row("2026-10-03 09:30:00"), zone("Europe/London")),
+        Ok(utc.clone())
+    );
+    assert_eq!(
+        own_time(&row("2026-10-03T09:30:00"), zone("Europe/London")),
+        Ok(utc)
+    );
+}
+
+#[test]
+fn a_zoneless_own_time_is_refused_until_a_zone_is_named() {
+    let text = "ISBN,occurred_at\n111,2026-10-03T09:30:00\n";
+    let why = own_time(text, time_options(None, None)).unwrap_err();
+    assert!(why.contains("no time zone"), "{why}");
+    assert_eq!(
+        own_time(text, time_options(Some("America/New_York"), None)),
+        Ok(Some("2026-10-03T13:30:00.000Z".into()))
+    );
+}
+
+#[test]
+fn a_date_alone_is_midnight_in_the_named_zone_and_otherwise_refused() {
+    let iso = "ISBN,occurred_at\n111,2026-10-03\n";
+    let why = own_time(iso, time_options(None, None)).unwrap_err();
+    assert!(
+        why.contains("date alone") && why.contains("time zone"),
+        "{why}"
+    );
+    assert_eq!(
+        own_time(iso, time_options(Some("Europe/London"), None)),
+        Ok(Some("2026-10-02T23:00:00.000Z".into()))
+    );
+    assert_eq!(
+        own_time(iso, time_options(Some("UTC"), None)),
+        Ok(Some("2026-10-03T00:00:00.000Z".into()))
+    );
+
+    let local = "ISBN,occurred_at\n111,03/10/2026\n";
+    assert_eq!(
+        own_time(
+            local,
+            time_options(Some("Europe/London"), Some("DD/MM/YYYY"))
+        ),
+        Ok(Some("2026-10-02T23:00:00.000Z".into()))
+    );
+    let why = own_time(local, time_options(None, Some("DD/MM/YYYY"))).unwrap_err();
+    assert!(why.contains("no time zone"), "{why}");
+}
+
+#[test]
+fn an_unclear_own_time_is_refused_with_its_column() {
+    for cell in [
+        "last Tuesday",
+        "03/10/2026",
+        "2026-10-03T25:00:00Z",
+        "2026-02-30T09:30:00Z",
+        "2026-10-03T09:30:00+0100",
+    ] {
+        let import = plan(
+            &format!("ISBN,occurred_at\n111,{cell}\n"),
+            shelf_books(),
+            time_options(Some("UTC"), None),
+        )
+        .unwrap();
+        let reasons = &import.records[0].reasons;
+        assert_eq!(reasons.len(), 1, "{cell}: {reasons:?}");
+        assert_eq!(reasons[0].header.as_deref(), Some("occurred_at"), "{cell}");
+        assert_eq!(reasons[0].column.as_deref(), Some("occurred_at"), "{cell}");
+        assert!(import.records[0].occurred_at.is_none(), "{cell}");
+    }
+    let refused = plan(
+        "ISBN,occurred_at\n111,\"[1]\"\n",
+        shelf_books(),
+        shelf_options("ISBN"),
+    )
+    .unwrap();
+    assert_eq!(refused.records[0].reasons.len(), 1);
+}
+
+#[test]
+fn a_blank_own_time_leaves_the_time_as_it_is_whether_blanks_skip_or_clear() {
+    for clear in [false, true] {
+        let import = plan(
+            "ISBN,Title,occurred_at\n111,Dune,\n",
+            shelf_books(),
+            Options {
+                clear,
+                ..shelf_options("ISBN")
+            },
+        )
+        .unwrap();
+        let record = &import.records[0];
+        assert!(record.reasons.is_empty(), "clear: {clear}");
+        assert_eq!(record.occurred_at, None, "clear: {clear}");
+        assert!(!record.values.contains_key("occurred_at"), "clear: {clear}");
+    }
+}
+
+#[test]
+fn a_workbook_date_cell_is_an_own_time_in_the_named_zone() {
+    let bytes = workbook(
+        &[(
+            "Shelf",
+            vec![
+                vec![X::T("ISBN"), X::T("occurred_at")],
+                vec![X::T("111"), X::D(45000.5)],
+            ],
+        )],
+        false,
+    );
+    let sheet = read(&bytes, Format::Xlsx, &ReadOptions::default()).unwrap();
+    let import = Import::new(
+        sheet.clone(),
+        shelf_books(),
+        time_options(Some("Europe/London"), None),
+    )
+    .unwrap();
+    assert_eq!(
+        import.records[0].occurred_at.as_deref(),
+        Some("2023-03-15T12:00:00.000Z")
+    );
+
+    let zoneless = Import::new(sheet, shelf_books(), time_options(None, None)).unwrap();
+    assert!(
+        zoneless.records[0].reasons[0]
+            .message
+            .contains("no time zone")
+    );
+}

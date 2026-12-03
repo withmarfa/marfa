@@ -1855,3 +1855,125 @@ fn a_write_whose_answer_was_lost_and_lands_after_the_read_is_one_write_and_its_b
     assert_eq!(report.undo.row_batches, ["batch-1"], "{report:?}");
     assert!(report.complete(), "{report:?}");
 }
+
+fn timed(server: &mut Server, isbn: &str, at: &str) {
+    let id = shelved(server, isbn, "Dune", &[], "active");
+    let item = server.items.remove(&id).unwrap().occurring(at);
+    server.items.insert(id, item);
+}
+
+#[test]
+fn a_created_item_carries_its_own_time_at_the_top_of_the_entry_and_not_as_a_property() {
+    let mut server = Server::new();
+    let report = run(
+        plan(
+            "ISBN,Title,occurred_at\n111,Dune,2026-10-03T09:30:00+01:00\n222,Emma,\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+    let dune = entry(&server, 0);
+    assert_eq!(dune["occurred_at"], json!("2026-10-03T08:30:00.000Z"));
+    assert!(dune["properties"].get("occurred_at").is_none());
+    assert!(entry(&server, 1).get("occurred_at").is_none());
+    assert_eq!(book(&server, "111").occurred_at, "2026-10-03T08:30:00.000Z");
+    assert_eq!(book(&server, "222").occurred_at, "2026-10-03T09:30:00.000Z");
+}
+
+#[test]
+fn an_item_whose_own_time_differs_is_changed_and_only_the_time_is_sent() {
+    let mut server = Server::new();
+    timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
+    let text = "ISBN,Title,occurred_at\n111,Dune,2026-10-04T09:30:00Z\n";
+    let shown = preview(plan(text, books(), shelf()).unwrap(), &mut server).counts();
+    assert_eq!((shown.changed, shown.unchanged), (1, 0));
+
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+    assert_eq!(report.updated, 1, "{report:?}");
+    let sent = entry(&server, 0);
+    assert_eq!(sent["occurred_at"], json!("2026-10-04T09:30:00.000Z"));
+    assert_eq!(sent["properties"], json!({}));
+    assert_eq!(book(&server, "111").occurred_at, "2026-10-04T09:30:00.000Z");
+}
+
+#[test]
+fn the_same_instant_written_another_way_is_unchanged_and_sends_nothing() {
+    for written in [
+        "2026-10-03T09:30:00Z",
+        "2026-10-03T09:30:00.000+00:00",
+        "2026-10-03T10:30:00+01:00",
+        "2026-10-03T09:30:00.0004Z",
+        "2026-10-03T09:30Z",
+    ] {
+        let mut server = Server::new();
+        timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
+        let text = format!("ISBN,Title,occurred_at\n111,Dune,{written}\n");
+        let shown = preview(plan(&text, books(), shelf()).unwrap(), &mut server).counts();
+        assert_eq!((shown.unchanged, shown.changed), (1, 0), "{written}");
+        let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 0);
+        assert_eq!(report.unchanged, 1, "{written}: {report:?}");
+        assert!(server.posts().is_empty(), "{written}");
+    }
+}
+
+#[test]
+fn a_blank_own_time_leaves_the_stored_time_under_skip_and_under_clear() {
+    for clear in [false, true] {
+        let mut server = Server::new();
+        timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
+        let item_id = server.items.keys().next().cloned().unwrap();
+        server
+            .items
+            .get_mut(&item_id)
+            .unwrap()
+            .edit("pages", json!(412));
+        let options = Options { clear, ..shelf() };
+        let report = run(
+            plan(
+                "ISBN,Title,Pages,occurred_at\n111,Dune,,\n",
+                books(),
+                options,
+            )
+            .unwrap(),
+            &mut server,
+            0,
+        );
+        let dune = book(&server, "111");
+        assert_eq!(
+            dune.occurred_at, "2026-10-03T09:30:00.000Z",
+            "clear: {clear}"
+        );
+        if clear {
+            assert_eq!(report.updated, 1, "{report:?}");
+            assert!(entry(&server, 0).get("occurred_at").is_none());
+            assert!(dune.properties.get("pages").is_none_or(Value::is_null));
+        } else {
+            assert_eq!(report.unchanged, 1, "{report:?}");
+            assert_eq!(dune.properties["pages"], json!(412));
+        }
+    }
+}
+
+#[test]
+fn a_change_to_a_property_and_to_the_own_time_goes_in_one_entry() {
+    let mut server = Server::new();
+    timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
+    let report = run(
+        plan(
+            "ISBN,Title,occurred_at\n111,Dune Messiah,2027-01-02T00:00:00Z\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(report.updated, 1, "{report:?}");
+    let sent = entry(&server, 0);
+    assert_eq!(sent["properties"], json!({ "title": "Dune Messiah" }));
+    assert_eq!(sent["occurred_at"], json!("2027-01-02T00:00:00.000Z"));
+}

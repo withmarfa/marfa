@@ -19,7 +19,7 @@ pub enum Target {
         table: String,
         columns: Map<String, Value>,
     },
-    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, guarded by the tags the preview read.
+    /// Items of a type, with the fields it declares. Tags from a file replace an item's tags, guarded by the tags the preview read. A time from a file replaces the item's own time.
     Items {
         type_id: String,
         fields: Map<String, Value>,
@@ -53,6 +53,8 @@ pub enum Role {
     Id,
     Value,
     Tags,
+    /// An item's own time, which is not one of its properties.
+    OccurredAt,
 }
 
 /// A place a cell can go.
@@ -66,6 +68,7 @@ pub struct Slot {
 
 pub const ID: &str = "id";
 pub const TAGS: &str = "tags";
+pub const OCCURRED_AT: &str = "occurred_at";
 
 /// The kinds a new column may have: those a cell holds in one piece, and that need nothing more declared.
 pub const NEW_COLUMN_KINDS: [&str; 8] = [
@@ -179,6 +182,12 @@ pub(crate) fn slots_of(target: &Target) -> Vec<Slot> {
                 label: "Tags".into(),
                 definition: json!({ "type": "array" }),
                 role: Role::Tags,
+            });
+            slots.push(Slot {
+                name: OCCURRED_AT.into(),
+                label: "Occurred At".into(),
+                definition: json!({ "type": "datetime" }),
+                role: Role::OccurredAt,
             });
         }
         Target::NewTable { .. } => {}

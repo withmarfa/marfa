@@ -24,6 +24,8 @@ pub struct Item {
     pub tags: Vec<String>,
     pub version: u64,
     pub state: String,
+    /// The item's own time, in UTC.
+    pub occurred_at: String,
     /// The properties each version held, which a stale write is merged against.
     history: BTreeMap<u64, Map<String, Value>>,
 }
@@ -48,7 +50,13 @@ impl Item {
             tags,
             version,
             state: "active".into(),
+            occurred_at: CREATED.into(),
         }
+    }
+
+    pub fn occurring(mut self, at: &str) -> Item {
+        self.occurred_at = at.into();
+        self
     }
 
     /// Another writer changes one property: the item moves to its next version.
@@ -57,6 +65,15 @@ impl Item {
         self.version += 1;
         self.history.insert(self.version, self.properties.clone());
     }
+}
+
+/// The own time of an item that names none.
+pub const CREATED: &str = "2026-10-03T09:30:00.000Z";
+
+/// An own time as the server stores it: in UTC to the millisecond.
+fn stored_time(entry: &Value) -> Option<String> {
+    let at = entry["occurred_at"].as_str()?;
+    Some(marfa_rules::time::epoch_ms(at).map_or_else(|| at.to_string(), marfa_rules::time::written))
 }
 
 pub enum Fault {
@@ -130,6 +147,7 @@ fn item_json(item: &Item) -> Value {
         "properties": item.properties,
         "version": item.version,
         "state": item.state,
+        "occurred_at": item.occurred_at,
     });
     if let Some(source) = &item.source {
         out["source"] = json!(source);
@@ -483,7 +501,8 @@ impl Server {
                         properties,
                         tags.unwrap_or_default(),
                         1,
-                    ),
+                    )
+                    .occurring(&stored_time(entry).unwrap_or_else(|| CREATED.into())),
                 );
             }
             return json!({ "index": index, "outcome": "created", "id": id });
@@ -528,12 +547,17 @@ impl Server {
         };
         next.extend(properties);
         let next_tags = tags.unwrap_or_else(|| item.tags.clone());
-        if same_object(&next, &item.properties) && next_tags == item.tags {
+        let next_time = stored_time(entry).unwrap_or_else(|| item.occurred_at.clone());
+        if same_object(&next, &item.properties)
+            && next_tags == item.tags
+            && next_time == item.occurred_at
+        {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
         }
         if write {
             item.properties = next;
             item.tags = next_tags;
+            item.occurred_at = next_time;
             item.version += 1;
             item.history.insert(item.version, item.properties.clone());
         }
