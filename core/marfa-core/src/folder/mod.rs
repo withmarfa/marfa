@@ -388,8 +388,11 @@ impl Flagged {
 }
 
 impl Folder {
-    /// Adds the folder at `dir`. A refused or failed add takes back what it made
-    /// and leaves what was there before.
+    /// Adds the folder at `dir`, which need not exist. A refused or failed add
+    /// takes back what it made and leaves what was there before, except that a
+    /// refusal after the settings file is written leaves the one found there
+    /// rewritten. Where another process holds the folder, asks it to let go and
+    /// waits up to `HANDOVER_WAIT`.
     pub fn add(
         root: impl AsRef<Path>,
         folder: &str,

@@ -79,8 +79,9 @@ impl Folder {
         Ok(waited)
     }
 
-    /// Reads the folder for what its first sync will do, writing and sending
-    /// nothing. `None` says the plan holds nothing to ask about, which confirms it.
+    /// Reads the folder for what its first sync will do, writing nothing into
+    /// the directory and sending nothing. `None` says the plan holds nothing to
+    /// ask about, which confirms it.
     pub fn plan_first_sync(&self) -> Result<Option<FirstSync>> {
         self.refuse_if_gone()?;
         self.refuse_while_paused()?;
