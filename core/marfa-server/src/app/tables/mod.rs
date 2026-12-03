@@ -24,6 +24,7 @@ use uuid::Uuid;
 use super::App;
 use super::access::Caller;
 use super::catalog::{self, Catalog, Snapshot};
+use super::housekeeping;
 use super::idempotency::{self, Claim};
 use super::items::write::Done;
 use super::items::{self, Host};
@@ -137,6 +138,8 @@ pub(crate) struct Kept {
     pub keyed: Keyed,
     /// The columns of type `item`.
     pub items: BTreeSet<String>,
+    /// Every declared column.
+    pub declared: BTreeSet<String>,
 }
 
 impl Kept {
@@ -144,6 +147,7 @@ impl Kept {
         let order = Sorted::of(table);
         Kept {
             items: item_column_names(columns).map(str::to_string).collect(),
+            declared: columns.keys().cloned().collect(),
             searched: Searched::of(columns),
             keyed: Keyed::of(columns, order.as_ref()),
             order,
@@ -359,6 +363,8 @@ struct Batch<'a, 'c> {
     referenced: HashMap<String, Option<String>>,
     sight: Sight,
     changed: Vec<(String, Changed)>,
+    /// The item columns the batch wrote text into with no reference, for cleanup to record.
+    unrecorded: BTreeSet<String>,
     count: i64,
     bytes: i64,
 }
@@ -599,6 +605,9 @@ impl Batch<'_, '_> {
                 self.bytes += printed;
             }
         }
+        let items = self.table.item_names();
+        self.unrecorded
+            .extend(unrecorded(&items, &values, &refs).map(str::to_string));
         self.note(id, Changed::Held { values, refs });
         Ok(())
     }
@@ -733,6 +742,10 @@ impl Batch<'_, '_> {
             }
         }
         let at = unit.at.as_str();
+        if !self.unrecorded.is_empty() {
+            store::record_later(tx, table, &self.unrecorded)?;
+            housekeeping::bring_forward(tx, lifecycle::CLEANUP_JOB, at)?;
+        }
         store::summarize(tx, table, self.count, self.bytes, &self.batch_id, at)?;
         // The item's own write moves the backup counter, once for the batch.
         items::mark_activity(tx, host.seq, at)?;
@@ -790,6 +803,7 @@ impl<'a, 'c> Batch<'a, 'c> {
             referenced: HashMap::new(),
             sight: Sight::of(&unit.caller),
             changed: Vec::new(),
+            unrecorded: BTreeSet::new(),
             count: 0,
             bytes: 0,
         })

@@ -266,15 +266,21 @@ impl Held {
 fn settle_recording(
     tx: &Transaction<'_>,
     held: &Ordering,
-    was: &BTreeSet<String>,
-    now: &BTreeSet<String>,
+    was: &Kept,
+    now: &Kept,
     at: &str,
 ) -> Result<()> {
-    store::record_never(tx, held.table_seq, was.difference(now))?;
-    if held.row_count == 0 || now.is_subset(was) {
+    store::record_never(tx, held.table_seq, was.items.difference(&now.items))?;
+    // A column new to the table holds no value, so only one declared under another kind has any.
+    let forced: Vec<&String> = now
+        .items
+        .difference(&was.items)
+        .filter(|column| was.declared.contains(*column))
+        .collect();
+    if held.row_count == 0 || forced.is_empty() {
         return Ok(());
     }
-    store::record_later(tx, held.table_seq, now.difference(was))?;
+    store::record_later(tx, held.table_seq, forced)?;
     housekeeping::bring_forward(tx, CLEANUP_JOB, at)
 }
 
@@ -290,7 +296,7 @@ fn settle(
     for ordering in held.orderings {
         let kept = declared.get(&ordering.table).unwrap_or(&none);
         let before = was.get(&ordering.table).unwrap_or(&none);
-        settle_recording(tx, &ordering, &before.items, &kept.items, at)?;
+        settle_recording(tx, &ordering, before, kept, at)?;
         settle_order(
             tx,
             &ordering,
@@ -620,4 +626,48 @@ pub fn constraining_columns(
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(items: &[&str], others: &[&str]) -> Kept {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| name.to_string()).collect()
+        };
+        Kept {
+            items: set(items),
+            declared: set(&[items, others].concat()),
+            ..Kept::default()
+        }
+    }
+
+    fn queued(was: &Kept, now: &Kept, rows: i64) -> i64 {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        let held = Ordering {
+            table_seq: 1,
+            table: "lines".into(),
+            row_count: rows,
+            ordered_by: None,
+            rebuilding: None,
+        };
+        settle_recording(&tx, &held, was, now, "then").unwrap();
+        tx.query_row("SELECT count(*) FROM table_rows_recording", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_column_forced_to_item_is_queued_and_a_new_item_column_is_not() {
+        let was = kept(&[], &["about"]);
+        assert_eq!(queued(&was, &kept(&["about"], &[]), 5), 1);
+        // The witnesses: a column the table never declared, and a table with no rows.
+        assert_eq!(queued(&was, &kept(&["about", "extra"], &[]), 5), 1);
+        assert_eq!(queued(&was, &kept(&["extra"], &["about"]), 5), 0);
+        assert_eq!(queued(&was, &kept(&["about"], &[]), 0), 0);
+    }
 }
