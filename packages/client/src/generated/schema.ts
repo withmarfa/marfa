@@ -2470,7 +2470,7 @@ export interface paths {
         get?: never;
         /**
          * Give a vendor to an app
-         * @description Gives an `app.<vendor>` namespace to the app of the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the browser session or an owner's `grants.manage` key.
+         * @description Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the owner's browser session or a `grants.manage` key the owner made.
          */
         put: operations["giveAppVendor"];
         post?: never;
