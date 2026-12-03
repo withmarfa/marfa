@@ -756,6 +756,9 @@ describe("the archive's contents", () => {
       );
       expect(carriedTypes).toContain(typeId);
       expect(carriedEdgeTypes).toContain(edgeTypeId);
+      // The build ships its own `core.` and `system.` types on every boot, so
+      // what the archive carries is what was registered beside them, and the shipped
+      // edge types likewise.
       for (const registered of types.data.data.filter(
         (t) => !/^(core|system)\./.test(t.id),
       )) {

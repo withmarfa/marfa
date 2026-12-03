@@ -210,6 +210,8 @@ describe("version thinning by the policy a type declares", () => {
         { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 7 },
       ]);
       expect(keeping).toEqual([1, 2, 3, 4, 5, 6]);
+      // Windows of 0 days keep nothing for being recent or daily: the one
+      // week within the weekly window keeps its latest snapshot.
       expect(weekly).toEqual([6]);
       // The witness: a recent window of a day keeps both of the last two.
       expect(recent).toEqual([5, 6]);

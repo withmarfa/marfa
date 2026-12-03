@@ -202,6 +202,8 @@ describe("search over extracted file text", () => {
     expect(child.status).toBe(400);
     expect(child.error?.error.code).toBe("inheritance_violation");
 
+    // The field's name is no reason to match it: where a type declares it
+    // unsearchable, the same text is left unmatched.
     for (const [id, searchable] of [
       ["acme.loud-scan", true],
       ["acme.quiet-scan", false],

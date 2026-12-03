@@ -148,6 +148,7 @@ describe("an upload whose body declares no length", () => {
       server.apiUrl,
       server.workingKey,
       async (write, signal) => {
+        // Enough to be looked at more than once, with the room there.
         for (let part = 0; part < 4; part++) await write(bytes(MiB / 2, 11));
         // Client writes only prove socket progress. Wait for the server to
         // admit this upload and spool its initial bytes before filling the volume.

@@ -53,6 +53,7 @@ async function liveEndpoint() {
 describe("the inbound rate window", () => {
   it("counts every request to a live address in its window, whatever answer it got", async () => {
     const { endpoint } = await liveEndpoint();
+    // Two requests refused for their declared length, and one received.
     for (let i = 0; i < 2; i++) {
       const refused = await answerToUnfinished(
         server.apiUrl,

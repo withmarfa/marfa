@@ -82,7 +82,9 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(1.5 * DAY_MS);
       await thin(server);
 
+      // Four snapshots from one day: the default keeps the latest of the day.
       expect(await history(writer, left)).toEqual([4]);
+      // A type that declares another field leaves this one to the default.
       expect(await history(writer, other)).toEqual([4]);
       // The witness: the same four snapshots, kept by the declared window.
       expect(await history(writer, kept)).toEqual([1, 2, 3, 4]);
@@ -120,6 +122,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(2.25 * DAY_MS);
       await thin(server);
 
+      // Past the daily window the week keeps one snapshot, the latest.
       expect(await history(writer, left)).toEqual([3]);
       expect(await history(writer, other)).toEqual([3]);
       // The witness: inside the declared window a day keeps one, so the
@@ -149,6 +152,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(0.5 * DAY_MS);
       await thin(server);
 
+      // Beyond the weekly window a snapshot is removed.
       expect(await history(writer, left)).toEqual([3]);
       expect(await history(writer, other)).toEqual([3]);
       // The witness: inside the declared year a week keeps one.
@@ -174,6 +178,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(1.5 * DAY_MS);
       await thin(server);
 
+      // The defaults keep the latest snapshot of the day.
       expect(await history(writer, orphan)).toEqual([4]);
       // The witness: the policy the removed type held, kept by a type that
       // still holds it.
@@ -219,7 +224,11 @@ describe("version thinning by the instance defaults", () => {
       }
       await thin(server);
 
+      // The default weekly window of twenty days removes the oldest, and the
+      // daily window removes the earlier of the two on one day.
       expect(await history(writer, ids[0])).toEqual([2, 4, 5]);
+      // A weekly window of 0 keeps the oldest, past every window, and the
+      // daily window of two days still keeps only the latest of a day.
       expect(await history(writer, ids[1])).toEqual([1, 2, 4, 5]);
       expect(await history(writer, ids[2])).toEqual([2, 3, 4, 5]);
     },
@@ -240,6 +249,9 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(1_000);
       await thin(server);
 
+      // The first three are twenty-five days old, past the default weekly
+      // window and inside the declared recent window: the type keeps all
+      // four, and the defaults keep only the newest.
       expect(await history(writer, ids[0])).toEqual([4]);
       expect(await history(writer, ids[1])).toEqual([1, 2, 3, 4]);
     },

@@ -859,6 +859,8 @@ describe("folder sync reports", () => {
         ...range(3, 17),
       ]);
 
+      // Another sign-in on this folder, and this sign-in on another folder,
+      // count separately.
       for (let n = 0; n < 16; n++) {
         await put(id, { ...report, folder_store_id: copy(n) }, neighbor.key);
         await put(

@@ -301,6 +301,7 @@ describe("the pass that removes deliveries past their retention", () => {
 
   it("removes at most 500 deliveries in a pass, the oldest first, and says that work remains", async () => {
     const w = await world();
+    // The first is the oldest, delivered before the next.
     for (let i = 0; i < 501; i++) await w.deliver(`past ${String(i)}`);
     await clock.advance(40 * DAY_MS);
     expect(await w.kept()).toHaveLength(501);

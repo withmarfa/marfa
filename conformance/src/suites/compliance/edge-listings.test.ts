@@ -254,6 +254,7 @@ describe("GET /edges with updated_after", () => {
       Date.parse(created[0]!.created_at) - 60_000,
     ).toISOString();
 
+    // Update the oldest edge until its change is later than every creation.
     let touched = created[0]!;
     for (let attempt = 0; attempt < 50; attempt++) {
       const updated = await client.updateEdge(touched.id, {

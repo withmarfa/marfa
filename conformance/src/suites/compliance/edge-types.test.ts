@@ -917,6 +917,9 @@ describe("custom edge-type registration", () => {
     trackEdge(ctx, placed.data.edge.id);
     const { id, version } = placed.data.edge;
 
+    // A move is judged on the properties as they would stand: the stored
+    // path survives a merge that names another property, and is replaced by
+    // one that names the path.
     for (const [properties, path] of [
       [{ weight: 1 }, "properties.weight"],
       [{ path: "../a.md" }, "properties.path"],

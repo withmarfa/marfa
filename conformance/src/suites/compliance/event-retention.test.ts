@@ -141,6 +141,9 @@ describe("the event log's retention job", () => {
       expect(run.data.outcome).toBe("succeeded");
       expect(run.data.result).toMatchObject({ deleted: 2 });
 
+      // The oldest event the log keeps is the third, so the largest cursor
+      // refused is the first event's and the smallest accepted is the
+      // second's.
       const refused = await read(String(ids[0]), tooOld, signal);
       expect(
         refused.find((e) => e.event === "catchup_too_old")?.data,

@@ -329,6 +329,7 @@ const seeds: Record<string, () => Promise<Read>> = {
   },
   "GET /items/{id}/versions": async () => {
     const [id] = await notes(1);
+    // Each update leaves one snapshot behind.
     for (let version = 1; version <= LIMIT; version++) {
       answered(
         await client.updateItem(id!, {

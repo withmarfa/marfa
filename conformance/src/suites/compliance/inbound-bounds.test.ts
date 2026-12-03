@@ -291,6 +291,7 @@ describe("the bytes in flight, across bodies", () => {
     expect(codeOf(refused)).toBe("inbound_unavailable");
     expectRetryAfter(refused, "a source's half of the bytes in flight");
 
+    // The instance has room: another source holds as much as this one does.
     idOf(await send(server.apiUrl, elsewhere.path, "o".repeat(1900)));
     idOf(await held.end());
     expect(await sizes(held.owner)).toEqual([1900]);
@@ -318,6 +319,7 @@ describe("the bytes in flight, across bodies", () => {
     expect(codeOf(answer)).toBe("not_found");
     expect(await sizes(owner.owner)).toEqual([]);
 
+    // The bytes it held are given back: with both held, 1000 would not fit.
     idOf(await send(server.apiUrl, probe.path, "p".repeat(1000)));
     idOf(await filler.end());
   });
