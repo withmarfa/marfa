@@ -143,6 +143,37 @@ pub fn stored_shape_conflicts(schema: &Obj, registry: &Registry) -> Vec<ShapeCon
     inherited_shape_conflicts(own, &registry.ancestry(parent))
 }
 
+pub fn stored_thumbnail_conflicts(schema: &Obj, registry: &Registry) -> Vec<ShapeConflict> {
+    let Some(parent) = text(schema, "parent") else {
+        return Vec::new();
+    };
+    let ancestry = registry.ancestry(parent);
+    let Some((first, held)) = ancestry
+        .iter()
+        .find(|(_, held)| text(&held.definition, "type") == Some("thumbnail"))
+    else {
+        return Vec::new();
+    };
+    as_obj(schema.get("fields"))
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, def)| Some((name.as_str(), def.as_object()?)))
+        .filter(|(name, definition)| {
+            *name != first
+                && ancestry.get(name).is_none()
+                && (text(definition, "type") == Some("thumbnail")
+                    || text(definition, "format") == Some("thumbnail"))
+        })
+        .map(|(name, _)| ShapeConflict {
+            field: name.to_string(),
+            attribute: "thumbnail",
+            owner: held.owner.clone(),
+            inherited: format!("the thumbnail \"{first}\""),
+            declared: format!("a second thumbnail \"{name}\""),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4912,7 +4912,7 @@
                 "items": {
                   "$ref": "#/components/schemas/TypeConflict"
                 },
-                "description": "The fields this type declares in another shape than a type above it. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable."
+                "description": "The fields this type declares in another shape than a type above it, and each thumbnail it declares under another name than the one a type above it declares. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable."
               },
               "own_roles": {
                 "type": "array",
@@ -5157,7 +5157,7 @@
           },
           "attribute": {
             "type": "string",
-            "description": "The first part of the field's shape that differs, such as `type`."
+            "description": "The first part of the field's shape that differs, such as `type`, or `thumbnail` for a second thumbnail."
           },
           "inherited_from": {
             "type": "string",
