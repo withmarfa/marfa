@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use marfa_rules::number;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::store::{self, Before, Change, Held};
 use super::{Batch, completed, table_of};
@@ -40,6 +40,24 @@ fn as_before(held: Option<&Held>, before: Option<&Before>) -> bool {
 }
 
 impl Batch<'_, '_> {
+    /// Gives each item column's text that names an item the reference the log did not keep, as
+    /// the cleanup job would, so the put-back never leaves a value for it to find.
+    fn record_named(
+        &self,
+        values: &Map<String, Value>,
+        mut refs: Map<String, Value>,
+    ) -> Result<Map<String, Value>> {
+        for column in self.table.item_names() {
+            let Some(id) = values.get(column).and_then(Value::as_str) else {
+                continue;
+            };
+            if !refs.contains_key(column) && items::type_of(self.unit.tx(), id)?.is_some() {
+                refs.insert(column.to_string(), Value::String(id.to_string()));
+            }
+        }
+        Ok(refs)
+    }
+
     /// Refuses before any comparison, so the answer never turns on a withheld value. A row the
     /// batch created is removed or left by whether it is there, which compares no value.
     fn refuse_withheld_undo(&mut self, change: &Change, held: Option<&Held>) -> Result<()> {
@@ -174,6 +192,7 @@ pub async fn undo(
                         values,
                         refs,
                     } = before;
+                    let refs = undoing.record_named(&values, refs)?;
                     undoing.store_row(&id, held, values, refs, Some(batch))?;
                     outcome
                 }
