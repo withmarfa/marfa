@@ -1,8 +1,10 @@
 //! A folder's sync and watch against a real server: `MARFA_TEST_URL` and
-//! `MARFA_TEST_KEY` name it, `scripts/server-up.sh` provides both. Ignored by
-//! default; run with `cargo nextest run -p marfa-core --run-ignored only`.
-//! Every folder lists itself in a registry under a temporary directory, never
-//! the machine's own.
+//! `MARFA_TEST_KEY` name it, `scripts/server-up.sh` provides both. Ignored
+//! by default; run with `cargo nextest run -p marfa-core --run-ignored
+//! only`.
+//!
+//! Every folder lists itself in a registry under a temporary directory,
+//! never the machine's own.
 
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};

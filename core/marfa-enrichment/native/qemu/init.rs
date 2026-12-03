@@ -2,12 +2,16 @@
 //! line as the user it names, and writes what each run did to the serial console. It
 //! is built apart from the crate, with plain `rustc` for x86_64-unknown-linux-musl.
 //!
-//! A plan line is tab-separated: user id, group id, the case's name, the program and
-//! its arguments. The first line, `timeout <seconds>`, is how long one case may take.
-//! Each answer is one line, `@@marfa-vm <name> <exit code> <milliseconds> <stdout> <stderr>`,
-//! with both streams in hex: the console would turn each newline into two bytes, and
-//! the host has to know the exact bytes the program wrote. An end by signal N is exit
-//! code 128 + N, as in a shell.
+//! A plan line is tab-separated: user id, group id, the case's name, the
+//! program and its arguments. The first line, `timeout <seconds>`, is how
+//! long one case may take.
+//!
+//! Each answer is one line, `@@marfa-vm <name> <exit code> <milliseconds>
+//! <stdout> <stderr>`, with both streams in hex: the console would turn
+//! each newline into two bytes, and the host has to know the exact bytes
+//! the program wrote.
+//!
+//! An end by signal N is exit code 128 + N, as in a shell.
 
 use std::ffi::CString;
 use std::io::{Read, Write};

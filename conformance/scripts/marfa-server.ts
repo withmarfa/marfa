@@ -4,13 +4,18 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 /**
  * Boot the server `MARFA_SERVER_BIN` names for the suite, mint its first key, and write the env file the run sources. The restore drill imports `bootServer` and `stopServer`.
- *   tsx scripts/marfa-server.ts up [--state <dir>] [--port <n>] [--env K=V ...]
- *   tsx scripts/marfa-server.ts down|status|log|scratch [--state <dir>]
- *   tsx scripts/marfa-server.ts refused [--state <dir>] [--env K=V ...]
- *   tsx scripts/marfa-server.ts restart [--state <dir>] [--signal TERM|INT|KILL] [--env K=V ...]
- *   tsx scripts/marfa-server.ts clock [--state <dir>] advance <ms>|pause|resume
- *   tsx scripts/marfa-server.ts fault [--state <dir>] set <name>[=<arg>] | clear [<name>] | list
+ *
+ * ```
+ * tsx scripts/marfa-server.ts up [--state <dir>] [--port <n>] [--env K=V ...]
+ * tsx scripts/marfa-server.ts down|status|log|scratch [--state <dir>]
+ * tsx scripts/marfa-server.ts refused [--state <dir>] [--env K=V ...]
+ * tsx scripts/marfa-server.ts restart [--state <dir>] [--signal TERM|INT|KILL] [--env K=V ...]
+ * tsx scripts/marfa-server.ts clock [--state <dir>] advance <ms>|pause|resume
+ * tsx scripts/marfa-server.ts fault [--state <dir>] set <name>[=<arg>] | clear [<name>] | list
+ * ```
+ *
  * On a port it picks, the server is reached at `http://localhost:<port>`, which is also its sign-in address: passkeys refuse an IP address.
+ *
  * `stopServer` stops and nothing more, because the restore drill reads the database of a server it has just stopped.
  */
 import { spawn, type ChildProcess } from "node:child_process";

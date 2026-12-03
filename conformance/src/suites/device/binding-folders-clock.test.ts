@@ -164,11 +164,12 @@ async function nextPass(harness: BindingFolderHarness) {
 /**
  * Moves the clock, then waits until the watch has taken the step: its own wait
  * is back on the clock, or it stands at `heldAt`, a point it stops at once a
- * pass has ended. The watch dates what it meets (a file's removal, a look at
- * the other folders) by the clock at the turn that meets it, so a clock moved
- * again before the watch took the last step gives it a later date than the
- * steps it was meant to see. The 200 ms wait that looks for a command asking
- * for the folder is always on the clock and says nothing of the watch.
+ * pass has ended.
+ *
+ * The watch dates what it meets by the clock at the turn that meets it, so a
+ * clock moved again before the watch took the last step gives it a later date
+ * than the steps it was meant to see. The 200 ms wait that looks for a command
+ * asking for the folder is always on the clock and says nothing of the watch.
  */
 async function advanceWithWatch(
   device: BindingFolderHarness["device"],

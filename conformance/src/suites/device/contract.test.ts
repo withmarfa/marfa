@@ -1426,14 +1426,14 @@ const DESCRIBES = "status";
 
 /**
  * Commands that print nothing against a door answering `{}` on their own
- * contract, so the answers here cannot witness their silence: `events`
- * reads a stream, and the stream test above reads one on its own contract;
- * `login` needs a sign-in the door cannot complete, so its refusal is held
- * by its code alone; `views get` refuses an item that is not a view, and
- * `{}` names no type; `config set` finds no setting in a listing of `{}`;
- * `apps vendors data delete` reads no count in `{}`, so it stops unprinted;
- * `items link` finds no `web_url` in `{}`, so it says the server gives no
- * links and prints nothing.
+ * contract, so the answers here cannot witness their silence:
+ *
+ * - `events` reads a stream, and the stream test above reads one on its own contract.
+ * - `login` needs a sign-in the door cannot complete, so its refusal is held by its code alone.
+ * - `views get` refuses an item that is not a view, and `{}` names no type.
+ * - `config set` finds no setting in a listing of `{}`.
+ * - `apps vendors data delete` reads no count in `{}`, so it stops unprinted.
+ * - `items link` finds no `web_url` in `{}`, so it says the server gives no links and prints nothing.
  */
 const SILENT_HERE = [
   "events",

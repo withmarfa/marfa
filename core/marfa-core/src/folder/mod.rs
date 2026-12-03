@@ -391,8 +391,10 @@ impl Folder {
     /// Adds the folder at `dir`, which need not exist. A refused or failed add
     /// takes back what it made and leaves what was there before, except that a
     /// refusal after the settings file is written leaves the one found there
-    /// rewritten. Where another process holds the folder, asks it to let go and
-    /// waits up to `HANDOVER_WAIT`.
+    /// rewritten.
+    ///
+    /// Where another process holds the folder, asks it to let go and waits up
+    /// to `HANDOVER_WAIT`.
     pub fn add(
         root: impl AsRef<Path>,
         folder: &str,
@@ -713,8 +715,10 @@ impl Folder {
     /// Leaves the folder's files; refused while writes wait, unless the first
     /// sync still waits to be confirmed, or another instance answered at its
     /// server, which no write from it can reach, and its server does not now
-    /// answer as the copy's own instance. Answers the writes that waited
-    /// unsent there, and the files that hold changes the server never received.
+    /// answer as the copy's own instance.
+    ///
+    /// Answers the writes that waited unsent there, and the files that hold
+    /// changes the server never received.
     pub fn remove(self) -> Result<UnsentChanges> {
         let waiting = if self.awaiting_confirmation()? {
             Vec::new()

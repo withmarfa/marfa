@@ -940,15 +940,20 @@ pub enum GrantLevel {
 
 /// A create, before it is queued.
 ///
-/// The tags are queued as writes of their own. Where `source_id` names a row
-/// the server already holds, the create lands on it, and `base_version` makes
-/// that conditional on the version it was read at. With no `tier`, the copy
-/// uses its slice's tier, `library` in a slice of both tiers, or `library`
-/// before its first hydration, and sends that tier explicitly, unless
-/// `source` and `source_id` name an item the copy holds, or the server's
-/// answer to a lookup of that natural key does not say that no row holds
-/// it. The create is then sent with no tier: a row keeps its own, and a new
-/// row takes the key's default. A create outside the slice is held as a pin.
+/// The tags are queued as writes of their own. Where `source_id` names a
+/// row the server already holds, the create lands on it, and `base_version`
+/// makes that conditional on the version it was read at.
+///
+/// With no `tier`, the copy uses its slice's tier, `library` in a slice of
+/// both tiers, or `library` before its first hydration, and sends that tier
+/// explicitly.
+///
+/// The create is sent with no tier, so that a row keeps its own and a new
+/// row takes the key's default, where `source` and `source_id` name an item
+/// the copy holds, or the server's answer to a lookup of that natural key
+/// does not say that no row holds it.
+///
+/// A create outside the slice is held as a pin.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Draft {
     pub r#type: String,
@@ -2489,22 +2494,28 @@ guarded! {
         /// Adds `listener` to this store's watch, and starts it if it was idle.
         /// However many listeners there are, one source runs: a writer with a
         /// server holds the event stream and tells what `follow` tells, and a
-        /// reading handle tells `Saved` each time another process saves. A
-        /// hydration or catch-up takes the stream for its duration and gives it
+        /// reading handle tells `Saved` each time another process saves.
+        ///
+        /// A hydration or catch-up takes the stream for its duration and gives it
         /// back, and no listener is told of the gap.
         ///
         /// A listener hears what changes after it joins, and is first told the
-        /// outage or failure that holds then. `told_unreachable` says the app was
-        /// last told `ServerUnreachable` by an earlier watch, so it is told
-        /// `ServerReachable` once the server is reached, and not
-        /// `ServerUnreachable` again before. A request that reaches the server
-        /// tells `ServerReachable` to a listener that was told it did not:
-        /// the follow's, a hydration's or catch-up's that succeeded, or a drain's
-        /// that answered a write. A follow that fails ends no listener: each is
-        /// told `WatchFailed` once, and no stream is held until the next
-        /// hydration or catch-up. The first stream the watch has after the server
-        /// was lost, or after a drain left a write undelivered, is drained to
-        /// once, and the drain is told as `follow` tells it.
+        /// outage or failure that holds then.
+        ///
+        /// `told_unreachable` says the app was last told `ServerUnreachable` by an
+        /// earlier watch, so it is told `ServerReachable` once the server is
+        /// reached, and not `ServerUnreachable` again before.
+        ///
+        /// A request that reaches the server tells `ServerReachable` to a listener
+        /// that was told it did not: the follow's, a hydration's or catch-up's that
+        /// succeeded, or a drain's that answered a write.
+        ///
+        /// A follow that fails ends no listener: each is told `WatchFailed` once,
+        /// and no stream is held until the next hydration or catch-up.
+        ///
+        /// The first stream the watch has after the server was lost, or after a
+        /// drain left a write undelivered, is drained to once, and the drain is
+        /// told as `follow` tells it.
         ///
         /// Throws `NoServer` for a writer with no server. `changed` must return
         /// promptly, and a hydration or catch-up called from inside it throws
@@ -2572,16 +2583,22 @@ guarded! {
         /// `["*"]` alone is every type but the hidden ones.
         ///
         /// With `in_place_only`, it fills only a copy whose cursor aged out, and
-        /// only in place: where the instance, the key's reach or the slice has
-        /// changed, the server was restored to an earlier point, or the copy is
-        /// not stale, it is refused `copy_expired` with the reason
-        /// (`instance_changed`, `reach_changed`, `slice_changed`,
-        /// `head_past_log` or `not_stale`) before it changes anything, and the
-        /// copy, its queue and its files stay as they were. Where the server
-        /// refuses the credential or the reach, the stale copy still ends,
-        /// keeping its queue, which can also carry `reach_changed`: read
-        /// `status().hydration` before offering to keep the copy stale, since a refused
-        /// fill leaves a stale copy `stale` and an ended copy is `expired`.
+        /// only in place.
+        ///
+        /// Where the instance, the key's reach or the slice has changed, the server
+        /// was restored to an earlier point, or the copy is not stale, it is
+        /// refused `copy_expired` before it changes anything, and the copy, its
+        /// queue and its files stay as they were.
+        ///
+        /// The reason is `instance_changed`, `reach_changed`, `slice_changed`,
+        /// `head_past_log` or `not_stale`.
+        ///
+        /// Where the server refuses the credential or the reach, the stale copy
+        /// still ends, keeping its queue, which can also carry `reach_changed`.
+        ///
+        /// Read `status().hydration` before offering to keep the copy stale, since
+        /// a refused fill leaves a stale copy `stale` and an ended copy is
+        /// `expired`.
         #[uniffi::method(default(in_place_only = false))]
         pub fn hydrate_with(
             &self,
@@ -3205,22 +3222,29 @@ guarded! {
 }
 
 guarded! {
-    /// Removes the store at `path`: the store, its log, the bytes it fetched and
-    /// its writer lock, and nothing else beside it, unlinking a symbolic link at
-    /// any of those names rather than what it leads to. A store of any schema is
-    /// removed, including one `open` refuses with `WrongSchema`. Drop every `Core`
-    /// on the store first.
+    /// Removes the store at `path`: the store, its log, the bytes it fetched
+    /// and its writer lock, and nothing else beside it, unlinking a symbolic
+    /// link at any of those names rather than what it leads to.
     ///
-    /// `confirmation` is the one `readUnsent` gave with the writes the person was
-    /// shown and agreed to lose. Throws `UnsentDiffers`, leaving the store as it
-    /// was, unless the writes it holds that the server has not taken are those,
-    /// with every field `readUnsent` shows unchanged; a store whose writes cannot
-    /// be read is never removed. Throws `ReadingHandle` while another process,
-    /// or another `Core` in this one, writes the store, and `Invalid` for a
-    /// folder's store. With nothing at `path`, `readUnsent` shows no writes, and
-    /// removing with its confirmation takes what a removal stopped part way left
-    /// there. A process that only reads the store does not stop the removal and
-    /// keeps showing the old copy until it reopens.
+    /// A store of any schema is removed, including one `open` refuses with
+    /// `WrongSchema`. Drop every `Core` on the store first.
+    ///
+    /// `confirmation` is the one `readUnsent` gave with the writes the person
+    /// was shown and agreed to lose.
+    ///
+    /// Throws `UnsentDiffers`, leaving the store as it was, unless the writes
+    /// it holds that the server has not taken are those, with every field
+    /// `readUnsent` shows unchanged.
+    ///
+    /// A store whose writes cannot be read is never removed.
+    ///
+    /// Throws `ReadingHandle` while another process, or another `Core` in this
+    /// one, writes the store, and `Invalid` for a folder's store.
+    ///
+    /// With nothing at `path`, `readUnsent` shows no writes, and removing with
+    /// its confirmation takes what a removal stopped part way left there. A
+    /// process that only reads the store does not stop the removal and keeps
+    /// showing the old copy until it reopens.
     pub fn remove_store(path: String, confirmation: String) -> Result<(), MarfaError> {
         Ok(marfa_core::Core::remove_store(path, &confirmation)?)
     }

@@ -3,9 +3,11 @@
 //!
 //! A store that meets damage makes every core in its process keep its log
 //! when it closes (`damage::note_met`), so these run with `cargo nextest`,
-//! one process per test (`core/AGENTS.md`). Beside another test in one
-//! process, a healthy store here keeps its log and a damaged header is read
-//! from the log, which fails a different test each run.
+//! one process per test (`core/AGENTS.md`).
+//!
+//! Beside another test in one process, a healthy store here keeps its log
+//! and a damaged header is read from the log, which fails a different test
+//! each run.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

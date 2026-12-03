@@ -524,11 +524,16 @@ enum Recorded {
 }
 
 impl Blobs {
-    /// The folder is changed only once nothing refuses the start; `held` is its lock if taken.
-    /// A store beside the disk that cannot be used is reported, not refused, unless the blob
-    /// folder is empty and a store whose settings read must refill it. An empty folder the record
-    /// names copies in that no store refills is left as it is, since the disk may yet be mounted
-    /// there, and the recorded store stays in use.
+    /// The folder is changed only once nothing refuses the start; `held` is its
+    /// lock if taken.
+    ///
+    /// A store beside the disk that cannot be used is reported, not refused,
+    /// unless the blob folder is empty and a store whose settings read must
+    /// refill it.
+    ///
+    /// An empty folder the record names copies in that no store refills is left
+    /// as it is, since the disk may yet be mounted there, and the recorded
+    /// store stays in use.
     pub async fn open(
         db: &Db,
         (root, held): (&Path, Option<disk::Taken>),

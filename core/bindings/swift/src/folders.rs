@@ -824,18 +824,21 @@ guarded! {
                 .map_err(asked(&dir))
         }
 
-        /// Keeps the folder in step on a thread of its own, as the command
-        /// line's watch does, until the subscription is stopped or let go. The
-        /// folder is held while it runs, so another process cannot work it
-        /// unasked; a watch does not ask for a folder another process holds, and
-        /// is refused at once with `ReadingHandle`.
+        /// Keeps the folder in step on a thread of its own, as the command line's
+        /// watch does, until the subscription is stopped or let go.
+        ///
+        /// The folder is held while it runs, so another process cannot work it
+        /// unasked; a watch does not ask for a folder another process holds, and is
+        /// refused at once with `ReadingHandle`.
         ///
         /// A call of `Folders`, or a command, that works the folder asks for it.
         /// The watch lets it go at the end of the step of its pass under way and
         /// tells `HandedOver`, then takes the folder back once the call ends and
-        /// tells `TakenBack`. A folder removed or taken off the registry meanwhile
-        /// ends the watch, after `Removed` or `Unlisted`. A pass under way when
-        /// it is stopped finishes before `ended` is called.
+        /// tells `TakenBack`.
+        ///
+        /// A folder removed or taken off the registry meanwhile ends the watch,
+        /// after `Removed` or `Unlisted`. A pass under way when it is stopped
+        /// finishes before `ended` is called.
         pub fn watch(
             &self,
             dir: String,

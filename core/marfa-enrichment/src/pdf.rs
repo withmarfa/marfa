@@ -14,12 +14,14 @@ pub(crate) fn read(
     Err(crate::Refusal::Unsupported)
 }
 
-/// PDFium writes `U+0002` for two things. Where a word is hyphenated at a line
-/// end it writes the mark in place of the hyphen, with or without a line break
-/// after it, and the two halves join. Where a font maps its space glyph to a
-/// character PDFium cannot name, it writes the mark between every two words, and
-/// a page of that has more marks than real spaces: each mark is then a space.
-/// Line endings become `\n`.
+/// PDFium writes `U+0002` for two things. Where a word is hyphenated at a
+/// line end it writes the mark in place of the hyphen, with or without a
+/// line break after it, and the two halves join.
+///
+/// Where a font maps its space glyph to a character PDFium cannot name, it
+/// writes the mark between every two words, and a page of that has more
+/// marks than real spaces: each mark is then a space. Line endings become
+/// `\n`.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn clean(text: &str) -> String {
     let marks = text.matches('\u{2}').count();

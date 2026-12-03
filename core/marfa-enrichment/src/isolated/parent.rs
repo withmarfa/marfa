@@ -504,11 +504,13 @@ fn wait_for(wanted: &[Option<(RawFd, libc::c_short)>; 2], wait: Duration) -> [bo
 
 /// The one result of a reading, from how it ended and what the child said.
 ///
-/// Before its first line a child has not read the file, so whatever ends it is no fault
-/// of the file. After that the child may be running code the file chose, and everything
-/// it says, its exit code included, is a claim. `ReaderUnavailable` stops a whole run,
-/// so a child that has had the file cannot earn it, and it cannot claim the deadline
-/// the parent has not seen pass.
+/// Before its first line a child has not read the file, so whatever ends it
+/// is no fault of the file. After that the child may be running code the
+/// file chose, and everything it says, its exit code included, is a claim.
+///
+/// `ReaderUnavailable` stops a whole run, so a child that has had the file
+/// cannot earn it, and it cannot claim the deadline the parent has not seen
+/// pass.
 fn conclude(
     end: End,
     status: Option<ExitStatus>,

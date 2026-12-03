@@ -174,11 +174,15 @@ impl Lock {
     }
 }
 
-/// The process of another Marfa server that has the database at `path` open, where one does.
-/// SQLite in WAL mode keeps a read lock on byte 128 of `<db>-shm` while a connection has the
-/// database open. The system reports one holder, which may be another program while a server also
-/// has it open. Closing the descriptor drops this process's own record locks on that file, so it
-/// runs before this process opens the database. It blocks.
+/// The process of another Marfa server that has the database at `path`
+/// open, where one does. SQLite in WAL mode keeps a read lock on byte 128
+/// of `<db>-shm` while a connection has the database open.
+///
+/// The system reports one holder, which may be another program while a
+/// server also has it open.
+///
+/// Closing the descriptor drops this process's own record locks on that
+/// file, so it runs before this process opens the database. It blocks.
 fn opened_by_another_server(path: &Path) -> Option<libc::pid_t> {
     use std::os::fd::AsRawFd as _;
     let shm = without_waiting(&sibling(path, "-shm")).ok()?;
