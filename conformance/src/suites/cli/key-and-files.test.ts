@@ -62,7 +62,6 @@ type Answer = (
   response: import("node:http").ServerResponse,
 ) => void;
 
-/** Records every request and CONNECT, and answers each as `answer` says. */
 async function listen(
   bind: string,
   answer: Answer,
@@ -155,7 +154,6 @@ describe("a key from MARFA_API_KEY", () => {
     expect(refused.envelope.error.message).toContain("MARFA_API_URL");
     expect(other.arrivals).toEqual([]);
 
-    // The same server named twice is the pair it was exported as.
     const same = await c.cli.run(["--json", "--url", c.apiUrl, "whoami"]);
     expect(same.code, same.stderr).toBe(0);
 
@@ -396,7 +394,6 @@ describe("the overview and a device's copy of the views", () => {
 // what follows it.
 const LAYOUT = "one\n  forged-row  forged view\tcolumn\u001b[1;31m";
 
-/** No line starts as a row of its own, and nothing but the binary's own layout is a tab or an escape. */
 function expectOneRow(text: string, id: string) {
   expect(text).not.toContain("\t");
   expect(text).not.toContain("\u001b");
@@ -416,7 +413,6 @@ describe("stored text that is layout or colour", () => {
       "--type",
       "core.note",
       "--prop",
-      // A list shows the first line of a title.
       `title=${LAYOUT.replaceAll("\n", " ")}`,
       "--tag",
       "layout-escape",

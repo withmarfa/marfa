@@ -177,6 +177,7 @@ fn an_exact_update_on_a_version_the_copy_has_moved_past_queues_nothing() {
             assert!(core.queue().unwrap().is_empty());
             assert_eq!(core.get(ITEM).unwrap().unwrap().tier, Some(Tier::Library));
         } else {
+            // The witness: the same edit, said to be read, merges.
             refused.unwrap();
             assert_eq!(core.queue().unwrap().len(), 1);
         }

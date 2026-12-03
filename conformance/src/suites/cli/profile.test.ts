@@ -92,7 +92,6 @@ it("uploads, fetches and removes the owner's avatar from a file", async () => {
     await local.json(["profile", "avatar", "--output", fetched]);
     expect((await readFile(fetched)).equals(sent)).toBe(true);
 
-    // The name says PNG and the bytes say GIF: the server's word is shown.
     const lie = join(dir, "lie.png");
     await writeFile(lie, gif());
     const refusedKind = await local.refused([

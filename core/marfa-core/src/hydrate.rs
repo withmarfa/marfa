@@ -1828,6 +1828,7 @@ mod tests {
                 "app.r.outside"
             ]
         );
+        // The witness: in the order they came, the first names the second.
         assert_eq!(
             super::registration_needs(
                 "app.r.areferring",
@@ -2353,6 +2354,7 @@ mod tests {
             assert!(crate::reach::expired(&conn).unwrap(), "{case}");
             assert_eq!(store::pins(&conn).unwrap(), pinned, "{case}");
         }
+        // The witness: the same copy hydrates on an answer it can trust.
         let server = Scripted::start();
         let (core, _) = pinned_copy(&server, 2);
         server.on(
@@ -2422,6 +2424,7 @@ mod tests {
             assert_eq!(store::pins(&conn).unwrap(), pinned, "{case}");
             drop(conn);
 
+            // The witness: the whole answer is read.
             let server = Scripted::start();
             let (core, _) = pinned_copy(&server, 1);
             server.on(path, vec![witness]);
@@ -3030,6 +3033,7 @@ mod tests {
             vec!["kept".to_string()],
             "the queue laid over the row more than once"
         );
+        // The witness for the refusal above: a whole copy answers a row it does not hold as absent.
         assert_eq!(core.get("fourth"), Ok(None));
         assert_eq!(core.status().unwrap().items_expected, None);
     }
@@ -3122,6 +3126,7 @@ mod tests {
 
         let status = core.status().unwrap();
         assert_eq!(status.hydration, Hydration::InProgress);
+        // The witness: `items` counts the pin and the waiting create, so set against the server's count it passes the whole.
         assert_eq!(status.items, 4);
         assert_eq!(
             (status.items_listed, status.items_expected),

@@ -10,13 +10,7 @@ import {
 import { Cli, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A file within a body field's length that encodes past what the real server
- * takes in one request. The server closes the connection on such a body with
- * the rest unread, so whether a client hears its `413` depends on timing. The
- * root names the limit, so a device holds the file itself, and only a real
- * server shows that nothing past the limit is ever sent.
- */
+// The server closes the connection on a body past its limit with the rest unread, so whether a client hears its `413` depends on timing; only a real server shows nothing past the limit is sent.
 
 const DEFAULT_LIMIT = 1_048_576;
 
@@ -77,7 +71,6 @@ async function folderNamed(name: string): Promise<string> {
 const note = (title: string, body: string) =>
   `---\ntitle: ${title}\n---\n${body}\n`;
 
-/** The file with `body` under the front matter a pull wrote, which it keeps. */
 function edit(path: string, body: string): void {
   const text = readFileSync(path, "utf8");
   writeFileSync(path, text.slice(0, text.indexOf("\n---\n", 4) + 5) + body);

@@ -854,6 +854,7 @@ fn a_listener_that_says_it_was_told_unreachable_is_told_reachable_when_it_joins_
         .watch(true, Arc::clone(&late) as Arc<dyn WatchListener>)
         .unwrap();
     late.wait_for_kind("server.reachable", 1);
+    // The witness: one that says nothing of an outage is told nothing.
     let quiet = listener();
     let _three = watch(&core, &quiet);
     thread::sleep(MS(150));

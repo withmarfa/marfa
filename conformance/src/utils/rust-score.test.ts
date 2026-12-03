@@ -303,6 +303,7 @@ describe("the excuses the contract makes", () => {
   it("skips a test for the platform only through ON_MACOS", () => {
     const raw = /runIf\(process\.platform|skip:\s*process\.platform/;
     const files = contractFiles(ROOT);
+    // The witness: the files read are the fixtures, and one uses ON_MACOS.
     expect(files.some((file) => text(file).includes("ON_MACOS"))).toBe(true);
     expect(files.filter((file) => raw.test(text(file)))).toEqual([]);
   });
@@ -409,6 +410,7 @@ describe("a run of some of the projects", () => {
     ]);
     expect(run.failures).toEqual([]);
     expect(run.files.map((file) => file.file)).toEqual([D1, D2, K1]);
+    // The witness: the same reports, scored as a whole run, fail for the server files that no report names.
     const whole = scoreRun(
       [
         {

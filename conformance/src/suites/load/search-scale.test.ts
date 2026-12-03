@@ -1,20 +1,4 @@
-/**
- * Full-text search against a seeded corpus.
- *
- * A bounded benchmark. It measures search latency across a handful of query
- * shapes and checks that the index returns exactly the items it should. It does
- * not seed a corpus large enough to characterize how search degrades with
- * dataset size — that would need a target that can absorb a six-figure import,
- * which is what the larger `MARFA_LOAD_PROFILE` values are for.
- *
- * `GET /search` has no `source` filter and the index covers the whole dataset,
- * so exact result-count assertions ride on a token unique to this run rather
- * than on credential scoping. Everything else about the suite is
- * source-scoped.
- *
- * Self-cleaning: the seeded corpus is tracked on the test context and removed
- * by `cleanup(ctx)` in `afterAll`.
- */
+// Search latency across a handful of query shapes, with exact result counts. `GET /search` has no `source` filter and the index covers the whole dataset, so exact counts ride on a token unique to this run; everything else is source-scoped.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -34,15 +18,7 @@ const SAMPLES_PER_SHAPE = Math.max(3, Math.round(readSamples / 6));
 /** Comfortably above the expected marked-item count so nothing is truncated. */
 const SEARCH_LIMIT = Math.max(50, corpusItems);
 
-/**
- * Newly written items can take a moment to become visible to full-text search.
- * Poll for the expected count before measuring so an indexing lag shows up as
- * a clear failure here rather than as noise in every latency sample. Throws
- * once the deadline passes without reaching `expected`, naming the query, the
- * count actually observed, and how long it waited: a plain returned number
- * that a caller then compares would report only "wrong count," and the
- * failure message alone could not distinguish that from a real indexing bug.
- */
+// Newly written items can take a moment to become visible to search, so this polls for the expected count before measuring, and throws naming the query, the count observed and the wait: a returned number a caller compares would report only a wrong count.
 async function waitForIndexedCount(
   client: MarfaClient,
   query: string,
@@ -203,7 +179,6 @@ describe("search at scale", () => {
       limit: SEARCH_LIMIT,
     });
     expect(response.ok).toBe(true);
-    // Every seeded item is active, so a state filter must not shrink the set.
     expect(response.data.data.length).toBe(markedCount);
     for (const hit of response.data.data) {
       expect(hit.item.state).toBe("active");

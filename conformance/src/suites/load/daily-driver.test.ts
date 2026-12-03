@@ -1,19 +1,5 @@
-/**
- * Daily driver simulation.
- *
- * A bounded mixed-workload benchmark: a few simulated clients run the request
- * mix a real Marfa client produces — mostly browsing and opening items, some
- * searching, occasional writes — for a fixed wall-clock budget from the
- * profile. The value is the shape of the result: how a read-dominant mix
- * behaves when writes are interleaved with it, per operation.
- *
- * The mix is a fixed rotation rather than a random draw, so two runs issue the
- * same proportions and are comparable. The run stops on the clock, not on an
- * error, and makes no claim about sustainable load beyond the window measured.
- *
- * Self-cleaning: the seeded corpus and every item the workload writes are
- * tracked on the test context and removed by `cleanup(ctx)` in `afterAll`.
- */
+// A few simulated clients run the request mix a real client produces for a fixed wall-clock budget from the profile.
+// The mix is a fixed rotation rather than a random draw, so two runs issue the same proportions and are comparable; the run stops on the clock, not on an error.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -42,12 +28,7 @@ const CLIENTS = Math.max(2, Math.round(concurrency / 2));
 
 type Operation = "browse" | "open" | "search" | "create" | "tag";
 
-/**
- * One rotation of twenty operations, weighted the way a note-taking client
- * behaves over a session: eight browses, five opens, four searches, two
- * creates, one tag edit. Reads dominate because that is what clients do; the
- * writes are here so the reads are measured against a moving dataset.
- */
+// One rotation of twenty operations, weighted as a note-taking client behaves: eight browses, five opens, four searches, two creates, one tag edit. The writes are here so the reads are measured against a moving dataset.
 const MIX: Operation[] = [
   "browse",
   "open",

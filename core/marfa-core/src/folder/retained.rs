@@ -645,6 +645,7 @@ mod tests {
         assert!(!holds(&root, "changed elsewhere"));
         assert!(reserved_in(&root.join("Notes")).is_empty());
 
+        // The witness: the same pull, with the program gone, writes it.
         drop(writer);
         let report = folder.pull().unwrap();
         assert_eq!(report.busy, 0, "{report:?}");
@@ -699,6 +700,7 @@ mod tests {
         let reserved = reserved_in(&root.join("Notes"));
         assert_eq!(reserved.len(), 1);
         let path = format!("Notes/{}", reserved[0]);
+        // The witness: while its record reads, it is listed.
         assert_eq!(folder.kept_files().unwrap()[0].path, path);
         folder
             .core

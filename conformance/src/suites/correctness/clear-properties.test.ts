@@ -70,7 +70,6 @@ describe("clearing named properties", () => {
       body: "Kept",
     });
 
-    // Clearing only what is already gone still answers as an update does.
     const again = await client.updateItem(item.id, {
       clear_properties: ["notes"],
       version: written.data.item.version,
@@ -159,7 +158,6 @@ describe("clearing named properties", () => {
       body: "Body",
     });
 
-    // On a move, the type entered decides: a task requires a title.
     const bookmark = await client.createItem({
       type: "core.bookmark",
       source: ctx.source,

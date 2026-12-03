@@ -12,34 +12,9 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { announces, tapStream } from "../../utils/stream-tap.js";
 import type { SseEvent } from "../../utils/sse.js";
 
-/**
- * "A client names its own items", on the half a queue depends on: a create the
- * server has already performed, arriving again, is acknowledged rather than
- * repeated.
- *
- * This is what makes an offline queue safe to drain. A client that sends a
- * create and loses the response cannot know whether the write landed, so it
- * resends — and because the id came from the client rather than the server,
- * the server can recognize its own work. Nothing is written, nothing is
- * published, and the stored item or edge comes back with `acknowledged: true`.
- *
- * **The silent event is the half that matters.** A server that answered the
- * repeat correctly and published a second time would satisfy every assertion
- * about the response body, while every other device on the instance applies an
- * event for a write that did not happen. On an item it already holds that is
- * harmless; on one it has since edited locally it is a rollback nobody asked
- * for. So each case here waits for a sentinel written *after* the repeat, and
- * of the same kind as the frame it is ruling out: a sentinel that has arrived
- * is proof that anything published ahead of it has arrived too, since the
- * stream delivers both kinds in id order, so an empty result is an observation
- * rather than a quiet moment. A like sentinel keeps each case to one kind of
- * frame, so what it rules out is named by the same event it is counting.
- *
- * The `Idempotency-Key` header in `idempotency.test.ts` is a different
- * mechanism for the same problem, and the two are easy to confuse: one
- * collapses a retry by a header the caller invents, this one by the item id the
- * caller already minted.
- */
+// Each case waits for a sentinel written after the repeat, of the same kind as the frame it rules out: the stream delivers both kinds in id order, so a sentinel that has arrived proves anything published ahead of it has too, and an empty result is an observation rather than a quiet moment.
+// The silent event is the half that matters: a server that answered the repeat correctly but published again would satisfy every assertion on the body.
+// The `Idempotency-Key` header in `idempotency.test.ts` is a different mechanism: this one collapses a retry by the item id the caller minted.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -57,14 +32,12 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Every frame naming this item, by event name. */
 function framesForItem(events: SseEvent[], id: string): string[] {
   return events
     .filter((e) => (e.data as { item?: { id?: string } })?.item?.id === id)
     .map((e) => e.event);
 }
 
-/** Every frame naming this edge, by event name. */
 function framesForEdge(events: SseEvent[], id: string): string[] {
   return events
     .filter((e) => (e.data as { edge?: { id?: string } })?.edge?.id === id)
@@ -95,10 +68,7 @@ describe("a repeated create is acknowledged", () => {
         expect(first.status).toBe(201);
         expect(first.data.acknowledged).toBeUndefined();
 
-        // The queue resending a create whose response it never saw. The body
-        // differs deliberately: a server that answered the repeat by performing
-        // the write again would return this one and step the version, which no
-        // assertion about the id alone could tell from a correct acknowledgment.
+        // The body differs deliberately: a server that performed the write again would return this one and step the version, which an assertion on the id alone could not tell from a correct acknowledgment.
         const repeat = await client.createItem({
           id,
           type: "core.note",
@@ -183,9 +153,6 @@ describe("a repeated create is acknowledged", () => {
     expect(first.ok).toBe(true);
     trackItem(ctx, id);
 
-    // A draining queue hits exactly this when a corpus has been re-typed
-    // under it. Answering 200 would hand back an item of a type the caller did
-    // not ask for, and the client would then hold it under the wrong schema.
     const mismatched = await client.createItem({
       id,
       type: "core.task",
@@ -196,10 +163,6 @@ describe("a repeated create is acknowledged", () => {
       mismatched.status,
       "a repeat naming a different type was not refused, so a write can silently re-type the item it lands on",
     ).toBe(409);
-    // One code for a reused id, wherever it happens — this door, the edge
-    // door, and a bulk entry the id fallback resolved — and `details`
-    // says what differed. A client sorts a refusal by its code, and one
-    // that depended on which door was asked would not sort.
     expect(mismatched.error?.error.code).toBe("id_reused");
     expect(mismatched.error?.error.details?.differs).toEqual(["type"]);
 
@@ -299,8 +262,6 @@ describe("a repeated create is acknowledged", () => {
       expect(repeat.data.item.version, String(version)).toBe(1);
     }
 
-    // Restored, the item is what the first create wrote: the bin kept it, and
-    // none of the three creates reached it.
     const restored = await client.restoreItem(id);
     expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
     expect(restored.data.item.version).toBe(1);
@@ -521,10 +482,6 @@ describe("a repeated create is acknowledged", () => {
     expect(first.ok).toBe(true);
     trackEdge(ctx, id);
 
-    // Same id, different target. Acknowledging this would hand the caller an
-    // edge pointing somewhere it never asked for, under an id it believes it
-    // owns — the one outcome worse than a refusal, because nothing later
-    // corrects it.
     const collision = await client.createEdge({
       id,
       from_id: a.data.item.id,
@@ -535,9 +492,6 @@ describe("a repeated create is acknowledged", () => {
       collision.status,
       "an id naming a different edge was treated as a repeat, so the caller now holds an edge pointing somewhere it did not ask for",
     ).toBe(409);
-    // The same code the item door answers for the same mistake, and
-    // `details` names the member of the triple that differed rather than
-    // leaving the caller to compare three.
     expect(collision.error?.error.code).toBe("id_reused");
     expect(collision.error?.error.details?.differs).toEqual(["to_id"]);
 

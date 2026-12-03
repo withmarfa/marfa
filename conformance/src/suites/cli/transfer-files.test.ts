@@ -9,12 +9,6 @@ import type { CliContext, ItemEnvelope } from "./harness.js";
 import { transferKit } from "./transfer-support.js";
 import type { Cell, Kit } from "./transfer-support.js";
 
-/**
- * What `marfa rows import` reads from a file and what it refuses, with
- * made-up data: the file's format, encoding, headers and size, how a value
- * becomes a column's value, and what a blank cell does.
- */
-
 interface Row {
   id: string;
   values: Record<string, unknown>;

@@ -10,10 +10,7 @@ import { DISK_ONLY, everythingClient } from "../../utils/own-blob-server.js";
 import { Cli, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * What `marfa restore` prints of what the archive left out, and of the
- * previous instance, after a restore into an instance of its own.
- */
+// Restores into an instance of its own.
 let origin: FreshServer | undefined;
 let target: FreshServer | undefined;
 let cli: Cli;

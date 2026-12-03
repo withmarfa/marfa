@@ -11,12 +11,7 @@ import { connectorBundle, fresh } from "../../utils/plugin-connector.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
 
-/**
- * An owner runs a plugin's connector from the terminal: makes a connector
- * host and its one-time link, installs a plugin onto it, moves its connector
- * and removes the plugin. Hosts are the instance's, so the server is this
- * file's own.
- */
+// A server of its own: hosts are the instance's.
 
 let server: FreshServer;
 let cli: Cli;
@@ -76,7 +71,6 @@ describe("connector hosts from the terminal", () => {
     };
     const id = hosts.data.find((host) => host.name === name)?.id;
     expect(id).toBeDefined();
-    // By name, as by ID.
     const read = await cli.run(["--json", "hosts", "get", name]);
     expect(read.code, read.stderr).toBe(0);
     expect(JSON.parse(read.stdout).id).toBe(id);
@@ -166,7 +160,6 @@ describe("connector hosts from the terminal", () => {
     expect((await owner.getPlugin(assigned)).data.connector_host).toBe(
       secondId,
     );
-    // With two hosts, it names none.
     const another = `another-${fresh()}`;
     const neither = await cli.run(["plugins", "install", bundleFile(another)]);
     expect(neither.code, neither.stderr).toBe(0);

@@ -19,13 +19,7 @@ import {
 } from "../../utils/plugin-connector.js";
 import { Cli, releaseHeld, requireBinary } from "./harness.js";
 
-/**
- * An owner signs a plugin's connector in from the terminal: the command
- * prints the address to open in a browser, and with `--wait` stays until the
- * browser finishes the sign-in or it ends. A `sign-in-provider` fault points
- * the provider at one this file runs. The server is this file's own, since
- * plugins are the instance's.
- */
+// A server of its own: plugins are the instance's.
 
 let server: FreshServer;
 let provider: Provider;
@@ -108,7 +102,6 @@ type Held = {
   done: Promise<{ code: number; stdout: string; stderr: string }>;
 };
 
-/** Follows a held command: its first line of output, and how it ended. */
 function follow(child: ChildProcess): Held {
   let stdout = "";
   let stderr = "";
@@ -153,7 +146,6 @@ describe("a connector's sign-in from the terminal", () => {
     const held = follow(cli.hold(["plugins", "sign-in", name, "--wait"]));
     const start = await held.first;
     const url = new URL(start.url as string);
-    // The earlier start is replaced, so only this state finishes.
     const back = await arriveAt(server.apiUrl, {
       state: new URL(shown).searchParams.get("state")!,
       code: "c",
@@ -193,7 +185,6 @@ describe("a connector's sign-in from the terminal", () => {
     await held.first;
     const later = await owner.startConnectorSignIn(name);
     expect(later.status, JSON.stringify(later.error)).toBe(201);
-    // The later sign-in finishes, which is not the one the command waits on.
     const finished = await arriveAt(server.apiUrl, {
       state: new URL(later.data.url as string).searchParams.get("state")!,
       code: "c",

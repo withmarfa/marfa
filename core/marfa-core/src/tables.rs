@@ -1530,7 +1530,7 @@ fn scope(
         json!(descending),
         json!(key.kind()),
     ];
-    // A column sort's cursor from before an item's id sorted as no value lacks this, and is refused.
+    // Removing this marker changes the scope hash and refuses live column-sort cursors.
     if matches!(key, Key::Column { .. }) {
         named.push(json!("item-ids-unkeyed"));
     }

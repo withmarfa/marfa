@@ -14,38 +14,9 @@ import type {
   SseEvent,
 } from "../../utils/sse.js";
 
-/**
- * Why these probes read behavior rather than a status code or a spec.
- *
- * The server drops query keys it does not declare and answers 200. Measured
- * against a fifty-item listing: a nonsense key returns the same fifty items as
- * no filter at all, and so does a filter parameter the server does not
- * implement, while a filter it does implement returns zero items for an
- * impossible bound. There is no status, no warning and no field in the
- * response that separates "this filter matched everything" from "this filter
- * does not exist".
- *
- * So a status probe is a false-positive machine for every rule that turns on a
- * query parameter: it reports `present` for a parameter that provably does
- * nothing, the suite runs the test, and the red that follows describes a
- * feature gap as though it were a regression. That is the expensive direction,
- * and it is why nobody should "simplify" these into status checks. If you are
- * reading this because you were about to: the check you want already exists
- * below as the control leg, and deleting the rest deletes the part that works.
- *
- * The document at `/openapi.json` is the tempting middle option and fails for
- * a different reason. It is generated from route shapes, so it is truthful
- * about shape and silent about behavior: the `state` parameter carries no enum
- * at all, so the spec cannot say whether `state=any` is accepted, and the item
- * listing declares `updated_after` whether or not the handler narrows anything
- * by it. Most of the rules here are behaviors.
- *
- * Every probe therefore makes an observation that differs between present and
- * absent, and carries a control that proves the probe itself discriminates. A
- * probe whose control fails does not guess: it throws, and the run goes red.
- * That is what keeps an `absent` honest — it can only ever mean "the probe ran
- * and answered absent", never "the probe broke".
- */
+// Why these probes read behavior rather than a status code or a spec: the server drops query keys it does not declare and answers 200, so a status probe reports `present` for a parameter that does nothing, and the red that follows describes a feature gap as a regression. Do not simplify these into status checks.
+// `/openapi.json` fails differently: it is generated from route shapes, so it says nothing of behavior (`state` carries no enum, and `updated_after` is declared whether or not the handler narrows by it).
+// Every probe carries a control that proves it discriminates; a probe whose control fails throws, so an `absent` only ever means the probe ran and answered absent.
 
 export type RuleKey =
   | "idempotencyKeys"
@@ -72,20 +43,12 @@ export const RULE_KEYS: RuleKey[] = [
 
 export interface RuleFinding {
   present: boolean;
-  /** What was observed, in enough detail to argue with. */
   evidence: string;
 }
 
 export type SyncCapabilities = Record<RuleKey, RuleFinding>;
 
-/**
- * A probe that could not tell present from absent.
- *
- * Thrown, never returned. An indeterminate probe that degraded to `absent`
- * would report a rule missing that it never managed to look for, and the test
- * that requires the rule would then fail naming the server rather than the
- * probe.
- */
+// Thrown, never returned: a probe that degraded to `absent` would report a rule missing that it never managed to look for.
 export class IndeterminateProbe extends Error {
   constructor(rule: RuleKey, detail: string) {
     super(
@@ -98,16 +61,7 @@ export class IndeterminateProbe extends Error {
 
 const STREAM_PROBE_BUDGET_MS = 30_000;
 
-/**
- * Open a stream for a probe, wait for its `stream_cursor`, and run `body`
- * with the stream and a signal that bounds the whole probe.
- *
- * These probes run before `probeAnnouncedCursor` has said whether the server
- * sends that frame at all. A server that sends none would leave them waiting
- * until the hook's budget, or fail them with an error that names no probe, so
- * a stream that opens without one is reported as an indeterminate probe, the
- * way a refused subscription is.
- */
+// These probes run before `probeAnnouncedCursor` says whether the server sends the cursor frame, so a stream that opens without one is reported as an indeterminate probe rather than left waiting.
 async function probeStreamAtCursor<T>(
   rule: RuleKey,
   apiUrl: string,
@@ -140,14 +94,7 @@ const NONSENSE_KEY = "zzz_not_a_parameter";
 
 let cached: Promise<SyncCapabilities> | undefined;
 
-/**
- * Probe every rule once per file and cache the answer.
- *
- * Cached because the probes write: three of them create items, and repeating
- * that per file would multiply a dozen requests by however many files the
- * project grows. The items belong to whichever file probed first and are torn
- * down with that file, which is fine — the answer outlives them.
- */
+// Cached because the probes write: three create items, and repeating that per file would multiply a dozen requests by the number of files. The items belong to the file that probed first.
 export function detectSyncCapabilities(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -176,17 +123,10 @@ async function runProbes(args: {
     serverSideMerge: await probeServerSideMerge(args),
   } satisfies SyncCapabilities;
 
-  // Printed so the run log carries every observation, not only the verdict.
   console.log(formatCapabilities(findings));
   return findings;
 }
 
-/**
- * A create under an idempotency key, with the two facts a repeat turns on.
- *
- * `Idempotency-Replayed` is read here for the evidence, not the verdict; see the
- * probe below for why it is evidence rather than a discriminator.
- */
 async function keyedCreate(
   client: MarfaClient,
   ctx: TestContext,
@@ -218,52 +158,11 @@ async function keyedCreate(
   };
 }
 
-/**
- * Does the server read `Idempotency-Key`, and is a repeat answered from a store?
- *
- * **The door has three answers, not two.** Reading it as two — two creates
- * under one key with different bodies, a repeated id taken as proof the key
- * was honored — leaves no room for the refusal a key naming two different
- * requests earns, so the probe throws against a server that implements the
- * rule. **Do not reduce it to a two-valued reading.** The three answers are:
- *
- *   - **honored** — the key is read and a true repeat gets the stored result;
- *   - **ignored** — the key is dropped and every send writes another item;
- *   - **reuse-refused** — the key is read, and it names a *different* request
- *     than the one it was minted for, which is a client error rather than a
- *     retry.
- *
- * The third is the discriminator, and that inversion is the point: the
- * refusal is not an obstacle to probing, it is the cleanest evidence
- * available. A key is minted per mutation, so one key naming two requests is
- * a caller bug the server has to refuse — and **only a server that read the
- * key and stored a digest of the request against it can produce that
- * refusal.** The confounders worth worrying about cannot reach it: a
- * natural-key match and a content dedupe both collapse writes that are *the
- * same*, and this refusal fires on writes that *differ*. There is nothing for
- * a keyless server to refuse.
- *
- * So the legs are:
- *
- *   1. **Reuse.** Two different bodies under one key. A refusal, or a replay
- *      of the first, means the key was read; two ids mean it was not, and
- *      that is `absent` with no control needed — neither an honoring server
- *      nor a dedupe writes two items for one key.
- *   2. **Replay.** Two byte-identical creates under a second key, which is
- *      what an offline queue actually resends. One id means no second write
- *      happened, since a re-run of a create with no caller-supplied id would
- *      mint a fresh one.
- *   3. **The control**, and it is leg 2 that needs it. The same content again
- *      under a *third* key has to produce a new item. If it does not, this
- *      door collapses on content and leg 2's single id says nothing about the
- *      key — so the probe throws rather than reporting a rule it could not
- *      see.
- *
- * **On `Idempotency-Replayed`.** The server sends it on a replayed response
- * and `idempotency.test.ts` asserts it. The probe still discriminates on the
- * reuse refusal, because that alone separates the three answers a door can
- * give; the header is recorded in the evidence beside the verdict.
- */
+// Three answers, not two; do not reduce this to a two-valued reading: a key naming two different requests earns a refusal, and only a server that read the key and stored a digest of the request can produce it, so it is the discriminator.
+// 1. Reuse: two different bodies under one key. A refusal or a replay of the first means the key was read; two ids mean absent.
+// 2. Replay: two identical creates under a second key, as an offline queue resends. One id means no second write.
+// 3. Control, which leg 2 needs: the same content under a third key must give a new item, or the door collapses on content and leg 2 says nothing about the key, and the probe throws.
+// `Idempotency-Replayed` is recorded in the evidence, not used to discriminate.
 async function probeIdempotencyKeys(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -284,10 +183,6 @@ async function probeIdempotencyKeys(args: {
   let readsTheKey: string;
   if (reuseSecond.ok) {
     if (reuseSecond.id !== reuseFirst.id) {
-      // Neither an honoring server nor a content dedupe produces this: one
-      // key naming two requests is either refused or replayed, and a dedupe
-      // has nothing to collapse because the bodies differ. Two items means
-      // the header was dropped.
       return {
         present: false,
         evidence: `two different creates under one Idempotency-Key returned two ids (${reuseFirst.id}, ${reuseSecond.id}), so the header is being dropped`,
@@ -356,19 +251,6 @@ async function probeIdempotencyKeys(args: {
   };
 }
 
-/**
- * Does `updated_after` narrow a listing, or is it being dropped?
- *
- * Three reads that differ only in the query string: none, an impossible future
- * bound, and a key the server certainly does not declare. Present means the
- * future bound returns strictly fewer items than no filter *and* the nonsense
- * key returns the same as no filter.
- *
- * The nonsense leg does double duty. It proves the probe discriminates, and it
- * detects a server that refuses unknown keys — at which point a status
- * genuinely does separate the two cases and the probe switches to reading one,
- * so a door that refuses more does not break the probe.
- */
 async function probeUpdatedAfter(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -398,12 +280,7 @@ async function probeUpdatedAfter(args: {
     `/items?${scope}&updated_after=${IMPOSSIBLE_FUTURE}`,
   );
 
-  // `<= 0` rather than `=== 0`, because a count of -1 means the page could not
-  // be read at all — a refusal, or a listing envelope this probe is reading
-  // the wrong key out of. Read as an item count, that arm reports "the filter
-  // changed nothing" against every server, which is the false negative this
-  // whole file is built to make impossible: the rule's tests would then fail
-  // naming the server for a probe that never looked.
+  // `<= 0` rather than `=== 0`: a count of -1 means the page could not be read at all, which read as an item count would report "the filter changed nothing" against every server, a false negative.
   if (bare.rows <= 0) {
     throw new IndeterminateProbe(
       "updatedAfter",
@@ -459,21 +336,8 @@ async function countRows(
   return { rows: response.data.data?.length ?? -1, status: response.status };
 }
 
-/**
- * The same question as `updatedAfter`, asked of the edge listing.
- *
- * Asked separately because the answer can differ. A catch-up that reads items
- * incrementally and edges not at all is the shape a server acquires by
- * implementing the obvious half: the items all arrive, the graph between them
- * does not, and a client reconnecting believes it is current while holding a
- * stale set of edges. Nothing distinguishes that from a dataset whose edges
- * genuinely did not change.
- *
- * The bound is impossible rather than merely narrow, so `present` means the
- * listing came back empty rather than merely smaller. `/edges` takes no
- * `source` filter, so it returns the items other files in the run wrote too,
- * and a "fewer than before" comparison would be reading their churn.
- */
+// Asked separately because the answer can differ: a catch-up that reads items incrementally and edges not at all leaves a reconnecting client with a stale set of edges.
+// The bound is impossible, so `present` means an empty listing: `/edges` takes no `source` filter, so a "fewer than before" comparison would read other files' churn.
 async function probeEdgeUpdatedAfter(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -564,12 +428,7 @@ async function probeEdgeUpdatedAfter(args: {
   };
 }
 
-/**
- * `GET /edges` pages under `data`, the same key `GET /items` uses. Named here
- * once rather than at each call site, because reading the wrong key returns
- * `undefined` and looks exactly like an empty page, which reports `absent`
- * against a server that implements the parameter.
- */
+// `GET /edges` pages under `data`, like `GET /items`; the wrong key returns `undefined`, which looks like an empty page and reports `absent` against a server that implements the parameter.
 async function countEdges(
   client: MarfaClient,
   path: string,
@@ -579,27 +438,8 @@ async function countEdges(
   return { rows: response.data.data?.length ?? -1, status: response.status };
 }
 
-/**
- * Does the server resolve a conflict inside its own transaction?
- *
- * The half that discriminates is `keep_both_copies`, not the merge. Two
- * clients editing *different* fields already merge, and that is covered in
- * the correctness suite, so probing it would report `present` against every
- * server ever shipped. Two clients editing a field the type says to keep both
- * copies of is what changes: without the rule the server answers 409 and the
- * client creates the sibling, and under it the server creates the sibling in
- * the same transaction as the write.
- *
- * `conflict=auto` is the parameter the rule turns on. An unknown query key is
- * dropped, so a server without the rule sees a plain stale update and answers
- * 409, which is exactly the `absent` reading — the silence costs nothing here.
- * A server that lands the rule under a different parameter name reports
- * `absent`, and the test that requires the rule then fails and names it.
- *
- * The control is the same request without the parameter. It has to be refused,
- * or the collision was not a collision and a 200 from the probe would mean
- * nothing.
- */
+// The half that discriminates is `keep_both_copies`, not the merge: different fields already merge on every server. `conflict=auto` is dropped by a server without the rule, so it answers 409, which is the `absent` reading.
+// The control is the same request without the parameter; it must be refused, or the collision was not one.
 async function probeServerSideMerge(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -659,11 +499,7 @@ async function probeServerSideMerge(args: {
     };
   }
   if (auto.ok) {
-    // The rule creates a sibling in the same transaction. Left untracked it
-    // outlives the run, and it would do so only on the servers that implement
-    // the rule — a leak that cannot appear until the day the feature ships,
-    // which is the worst time to discover one. The sweep by source owns it
-    // whether or not this server names it in the envelope.
+    // The sibling the rule creates outlives the run, and only on servers that implement the rule, so it is tracked by source whether or not the envelope names it.
     await trackSourceScopedItems(args);
     return {
       present: true,
@@ -676,18 +512,7 @@ async function probeServerSideMerge(args: {
   );
 }
 
-/**
- * Is `state=any` accepted?
- *
- * The one rule here a status genuinely settles, and it is worth saying why so
- * the exception does not get read as permission to status-probe the rest.
- * `state` is not an undeclared key the validator drops: it is a declared
- * parameter with a closed set of values, so an unsupported value is refused
- * rather than ignored — `state=bogus` answers 400 `validation_error` naming
- * the value. That refusal is the discriminator, and the nonsense value is the
- * control that proves the endpoint refuses at all rather than accepting
- * anything.
- */
+// The one rule here a status settles: `state` is a declared parameter with a closed set of values, so `state=bogus` is refused with 400 and that refusal is the discriminator. Do not read the exception as permission to status-probe the rest.
 async function probeStateAny(args: {
   client: MarfaClient;
 }): Promise<RuleFinding> {
@@ -720,13 +545,7 @@ async function probeStateAny(args: {
   );
 }
 
-/**
- * Does an edge carry a version?
- *
- * The control is that the response parsed as an edge at all: a create that
- * answered with something carrying no `id` would report "no version" for the
- * wrong reason.
- */
+// The control is that the response parsed as an edge at all: a create answered with something carrying no `id` would report "no version" for the wrong reason.
 async function probeEdgeVersion(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -785,14 +604,7 @@ async function probeEdgeVersion(args: {
   };
 }
 
-/**
- * Does purging an item announce itself?
- *
- * The control is the soft delete on the same stream. `item.trashed` arriving
- * and `item.purged` not arriving is a finding; neither arriving says only that
- * the subscription was not working, which is a different thing and must not be
- * recorded as an absent rule.
- */
+// The control is the soft delete on the same stream: `item.trashed` arriving and `item.purged` not is a finding; neither arriving means the subscription was not working, not an absent rule.
 async function probeItemPurgedEvent(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -838,14 +650,7 @@ async function probeItemPurgedEvent(args: {
             (e.data as { item?: { id?: string } })?.item?.id === id,
         );
 
-      // Waits for a sentinel written after the purge rather than for a quiet
-      // window, because `absent` here fails every test that requires the rule
-      // and a late frame would do that for the wrong reason. The sentinel is an
-      // item, like the frame it is ruling out: items reach a subscriber in
-      // publish order, so once the sentinel has arrived an `item.purged` that
-      // was going to come has come. It doubles as the control the window could
-      // not provide — a stream that never delivers it fails the probe rather
-      // than answering it.
+      // Waits for a sentinel item written after the purge rather than a quiet window: items reach a subscriber in publish order, so once it arrives an `item.purged` that was coming has come, and it doubles as the control the window could not provide.
       const sentinel = await client.createItem({
         type: "core.note",
         source: ctx.source,
@@ -890,13 +695,7 @@ async function probeItemPurgedEvent(args: {
   );
 }
 
-/**
- * Does a type-filtered stream carry edge events?
- *
- * The control is an item event for the same write on the same filtered
- * stream. A filter that admits the notes but drops the edge between them is
- * the finding; a stream that carries neither is a broken subscription.
- */
+// The control is an item event for the same write on the same filtered stream: a filter that admits the notes but drops the edge is the finding; a stream carrying neither is a broken subscription.
 async function probeEdgeEventsUnderFilter(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -942,11 +741,7 @@ async function probeEdgeEventsUnderFilter(args: {
       trackEdge(ctx, edge.data.edge.id);
       const edgeId = edge.data.edge.id;
 
-      // A sentinel note written after the edge: the stream delivers both
-      // kinds in id order, so its frame arriving settles whether the edge's
-      // frame came, and a note passes the filter on a server that withholds
-      // edges, so the probe reports `absent` rather than hanging on a
-      // sentinel edge the server would withhold too.
+      // A sentinel note written after the edge: both kinds arrive in id order, and a note passes the filter on a server that withholds edges, so the probe reports `absent` rather than hanging on a sentinel edge.
       const sentinel = await client.createItem({
         type: "core.note",
         source: ctx.source,
@@ -991,28 +786,8 @@ async function probeEdgeEventsUnderFilter(args: {
   );
 }
 
-/**
- * Does a fresh connection announce the cursor it is starting from?
- *
- * The question is whether a typed frame arrives that is not a mutation.
- * Mutation events are excluded by name rather than by hoping the target is
- * quiet: other files in the run write to the same server, and one of their
- * writes on an unfiltered stream would otherwise read as an announcement.
- *
- * **`absent` here fails every test that requires the rule, so it may not rest
- * on a quiet window.** The response's headers arrive as it opens, so they
- * separate a closed socket from an open one and nothing else. They cannot
- * tell "no announcement" from "not yet", and a late frame would fail every one
- * of those tests with an evidence line that reads as a finding about the
- * server.
- *
- * So the probe writes a marker and waits for the marker's own event. An
- * announcement names the point the stream starts from, so it can only precede
- * the first event that stream delivers; once the marker's frame has arrived,
- * an announcement that was going to come has come, and its absence is an
- * observation. The marker doubles as a control: a stream that never delivers
- * it fails the probe rather than answering it.
- */
+// Mutation events are excluded by name: other files write to the same server, and one of their writes on an unfiltered stream would otherwise read as an announcement.
+// `absent` fails every test that requires the rule, so it may not rest on a quiet window: headers cannot tell "no announcement" from "not yet". The probe writes a marker and waits for its own event, since an announcement can only precede the first event the stream delivers; the marker doubles as a control.
 async function probeAnnouncedCursor(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -1069,15 +844,7 @@ async function probeAnnouncedCursor(args: {
   });
 }
 
-/**
- * Track every item written under this file's credential.
- *
- * A write whose side effect is another item leaves the caller with no id to
- * record, and the `source` a credential stamps is the only handle on it. A
- * refused listing is a failure, not an empty answer: an empty list is the one
- * answer indistinguishable from a question never asked. The cursor is
- * followed to the end for the same reason.
- */
+// A write whose side effect is another item leaves no id to record, so the credential's `source` is the handle. A refused listing is a failure, not an empty answer, and the cursor is followed to the end for the same reason.
 export async function trackSourceScopedItems(args: {
   client: MarfaClient;
   ctx: TestContext;
@@ -1103,12 +870,6 @@ export async function trackSourceScopedItems(args: {
   throw new Error(`listing the items written under ${ctx.source} did not end`);
 }
 
-/**
- * Render the findings as a block the run log can carry.
- *
- * Printed once per run so a reader can see every answer and the observation
- * behind it, rather than only the verdict a failing test reports.
- */
 export function formatCapabilities(caps: SyncCapabilities): string {
   const lines = RULE_KEYS.map((key) => {
     const { present, evidence } = caps[key];
@@ -1117,12 +878,7 @@ export function formatCapabilities(caps: SyncCapabilities): string {
   return `sync contract capabilities:\n${lines.join("\n")}`;
 }
 
-/**
- * Fail this test unless the rule is present, saying what the probe observed.
- * The referee has one target, so an absent rule is a regression rather than
- * an optional capability, and a probe that could not decide threw before
- * reaching here.
- */
+// The referee has one target, so an absent rule is a regression rather than an optional capability.
 export function requireRule(caps: SyncCapabilities, key: RuleKey): void {
   const finding = caps[key];
   if (finding.present) return;

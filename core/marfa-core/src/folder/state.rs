@@ -1614,6 +1614,7 @@ mod tests {
             .unwrap();
         };
         let line = r#"[{"edge_type":"parent-of","end":"to","other":"shelf"}]"#;
+        // The witness: this build's records, and the column's default, read.
         row(line, "{}");
         let bound = super::bound_at(&conn, "a.md").unwrap().unwrap();
         assert_eq!(bound.lines.len(), 1);

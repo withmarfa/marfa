@@ -1,19 +1,5 @@
-/**
- * Concurrent client scaling.
- *
- * A bounded benchmark: several simulated clients issue the same operation in
- * parallel and the suite records how aggregate throughput and per-request
- * latency move as the client count rises. Concurrency stays in single digits
- * to low double digits, because the point is the shape of the curve over a
- * range a real deployment actually sees, not the point where the server gives
- * up.
- *
- * Reads and writes are measured separately and deliberately: they behave
- * differently under parallelism, and averaging them together would hide that.
- *
- * Self-cleaning: the seeded corpus and every item written during the run are
- * tracked on the test context and removed by `cleanup(ctx)` in `afterAll`.
- */
+// Several simulated clients issue the same operation in parallel; concurrency stays in single digits to low double digits, the range a real deployment sees, not the point where the server gives up.
+// Reads and writes are measured separately: averaging them would hide how they differ under parallelism.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";

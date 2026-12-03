@@ -10,12 +10,6 @@ import {
 import { cliContext, once, releaseHeld, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
-/**
- * The remaining doors, each driven once so the map is more than a table:
- * types and edge types, metadata and extensions, occurrences, the bulk
- * doors and their jobs, and the event stream.
- */
-
 let c: CliContext;
 
 beforeAll(async () => {
@@ -150,8 +144,6 @@ describe("types and edge types", () => {
       id,
     ]);
     expect(reread.description).toBe("Changed from the terminal.");
-    // With an item of the type still standing, the delete is refused with
-    // the server's own code, and `--force` is what carries it through.
     const standing = await c.cli.json<ItemEnvelope>([
       "items",
       "create",
@@ -348,8 +340,6 @@ describe("occurrences and the bulk doors", () => {
       c.ctx.source,
     ]);
     expect(job.id).toBeTruthy();
-    // The job runs on its own; its state is read until it has finished,
-    // and the effect is read off an item it matched.
     let read_job = { id: job.id, status: job.status };
     const started = Date.now();
     while (
@@ -372,8 +362,6 @@ describe("occurrences and the bulk doors", () => {
       ids[0]!,
     ]);
     expect(swept.metadata.tags).toContain("swept");
-    // A finished job answers its final state to a cancel rather than
-    // refusing, and the state it answers is the one just read.
     const canceled = await c.cli.json<{ id: string; status: string }>([
       "items",
       "bulk-action",
@@ -489,8 +477,6 @@ describe("the event stream", () => {
       "stream_cursor",
     );
     const id = await note(unique("cli-event"));
-    // A write of another type, made while the stream is open, is what the
-    // type filter has to keep out.
     const other = await c.cli.json<ItemEnvelope>([
       "items",
       "create",

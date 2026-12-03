@@ -20,44 +20,17 @@ import {
 } from "../../utils/perf.js";
 import { measure } from "../../utils/timing.js";
 
-/**
- * How read latency behaves as the working set grows.
- *
- * The property under test is that a bounded read stays bounded: fetching one
- * page, or one item by id, should cost the same whether the caller owns forty
- * items or six hundred. A query plan that scans instead of seeking shows up as
- * latency tracking the item count.
- *
- * The working set is scoped to this file's credential rather than to the whole
- * dataset, and the comparable signal is each step measured against the step
- * before it, in the same window, under the same conditions. Growth is
- * deliberately modest — sustained high-volume behavior belongs to the load
- * suites, which are built to run for far longer than a per-change check.
- */
+// A bounded read stays bounded: one page, or one item by id, should cost the same at forty items or six hundred; a scan shows as latency tracking the item count.
+// Growth is deliberately modest: sustained high-volume behavior belongs to the load suites.
 
-/** Same order-of-magnitude sanity bound the other read benchmarks use: a
- *  bounded page read is interactive on the database this suite targets. */
+// The same order-of-magnitude bound the other read benchmarks use.
 const READ_P50_CEILING_MS = 2_000;
 /** The tail absorbs request queueing. */
 const READ_P95_CEILING_MS = 5_000;
-/**
- * How much slower the largest working set is allowed to be than the smallest.
- * Four times absorbs ordinary noise while still failing a read whose cost
- * tracks the item count — a scan over fifteen times the items cannot hide under
- * this. The absolute floor stops a fast baseline from turning normal jitter
- * into a failure.
- */
+// Four times absorbs ordinary noise while still failing a read whose cost tracks the item count: a scan over fifteen times the items cannot hide under it.
 const GROWTH_FACTOR = 4;
-/**
- * Absolute floor, so a fast baseline does not turn ordinary jitter into a
- * failure.
- *
- * It must stay well below `READ_P50_CEILING_MS`. `assertHealthySeries` already
- * requires every recorded point to be under that ceiling, so a floor at or
- * above it would be a bound the last point had passed before the comparison
- * ran, and the growth assertion — the one question this file exists to answer
- * — could not fail.
- */
+// The floor must stay well below `READ_P50_CEILING_MS`: every recorded point is already under that ceiling, so a floor at or above it would leave the growth assertion, the one question this file answers, unable to fail.
+// It also stops a fast baseline turning ordinary jitter into a failure.
 const GROWTH_FLOOR_MS = 250;
 
 const scale = getClientFromEnv().perfScale;
@@ -95,8 +68,6 @@ function assertHealthySeries(series: PerfSeries, runs: number): void {
   expect(series.summary.p95).toBeLessThan(READ_P95_CEILING_MS);
 }
 
-/** One measurement point: a bounded page read and a point read, both scoped to
- *  this file's own items. */
 async function measurePoint(items: number): Promise<void> {
   const list = await measureSeries(
     `GET /items (${String(items)} in set)`,

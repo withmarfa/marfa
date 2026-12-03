@@ -286,6 +286,7 @@ fn a_folder_whose_directory_is_gone_is_taken_off_the_registry() {
     let dir = parent.path().join("gone");
     drop(added(&dir, server()));
     let resolved = std::fs::canonicalize(&dir).unwrap();
+    // The witness: the registry lists it before the directory goes.
     assert!(
         registry()
             .folders()
@@ -502,6 +503,7 @@ fn a_watch_of_a_quiet_folder_runs_no_pass_and_one_for_a_file_it_takes() {
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(passes(), before, "an ignored folder's files started a pass");
 
+        // The witness: a file the folder takes does.
         note(dir.path(), "After");
         let until = Instant::now() + Duration::from_secs(30);
         while passes() == before {

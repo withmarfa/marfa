@@ -572,6 +572,7 @@ fn declaring_one_type_twice_in_a_set_is_refused() {
             "{set:?}"
         );
     }
+    // The witness: the type declared once is taken.
     core.declare_types(&[task]).unwrap();
     assert_eq!(core.declared_types().unwrap().len(), 1);
 }
@@ -842,6 +843,7 @@ fn a_cursor_from_before_the_removed_edges_an_open_lets_go_answers_everything() {
     let old = core.changes_since(None, 100).unwrap().cursor;
     let made = 2 * store::EDGE_CHANGES_KEPT + 1;
     remove_edges(&core, made);
+    // The witness: before the open lets them go, each removal is named.
     let named = core.changes_since(Some(&old), u32::MAX).unwrap();
     assert_eq!(named.removed_edges.len(), made);
     let recent = named.cursor;
@@ -895,6 +897,7 @@ fn a_reading_open_lets_go_of_nothing() {
     drop(reader);
     drop(writer);
 
+    // The witness: the writer's open lets the same rows go.
     let reopened = Core::open(&path, None).unwrap();
     assert_eq!(edge_changes(&reopened).0, store::EDGE_CHANGES_KEPT);
 }
@@ -921,6 +924,7 @@ fn letting_go_of_removed_edges_keeps_the_held_ones_and_what_a_later_cursor_names
     assert_eq!(edge_changes(&core), (8, 0));
     remove("e4");
     remove("e5");
+    // The witness: before the copy lets go, the old cursor names each.
     assert_eq!(
         core.changes_since(Some(&old), 100).unwrap().removed_edges,
         ids(&["e0", "e1", "e2", "e3", "e4", "e5"])
@@ -1013,6 +1017,7 @@ fn changes_since_names_each_table_a_fill_or_a_later_row_changed_and_no_other() {
         "a fill was not named, or a table it left alone was"
     );
 
+    // The witness: nothing changed, or only the fill's place, names no table.
     held(
         &core,
         "UPDATE item_tables SET cursor = 'page' WHERE item_id = 'b'",

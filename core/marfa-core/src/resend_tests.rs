@@ -575,6 +575,7 @@ fn a_removal_whose_subject_reads_as_absent_is_never_accepted_and_never_sent() {
             "{kind}: a removal nothing could judge went out again"
         );
 
+        // The witness: released, and drained under the credential that sent it, it goes out again under its key.
         assert!(core.release(&queued.id).unwrap(), "{kind}");
         drop(core);
         let ok = || certified(scripted::json(200, "{\"ok\":true}"));
@@ -689,6 +690,7 @@ fn a_read_that_fails_leaves_the_write_owed_and_marks_nothing() {
         "a write that never went out under the new key was marked as sent under it"
     );
 
+    // The witness: once the read answers, the same drain settles it.
     server.on(&path(EDITED), vec![held(EDITED, "edited", 2)]);
     assert_eq!(core.drain().unwrap().undelivered, 0);
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
@@ -781,6 +783,7 @@ fn a_renewed_token_sends_a_lost_write_again_under_its_key_without_a_read() {
 
     assert_eq!(report.undelivered, 0, "{report:?}");
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
+    // The witness: the renewal happened, and the edit went out under it; the read is the replayed answer's own, once the edit is taken.
     assert_eq!(
         asked_under(&server, &path(EDITED), "fresh"),
         ["write", "write", "read"],
@@ -823,6 +826,7 @@ fn discarding_or_withdrawing_a_write_sent_before_forgets_what_it_was_sent_with()
                 })
                 .collect::<Vec<_>>()
         };
+        // The witness: the write kept what it was sent with until it left.
         assert!(kept(&core).contains(&"sent_as/"), "{discarded}");
 
         if discarded {
@@ -1421,6 +1425,7 @@ fn a_judging_read_renewed_partway_sends_no_item_id_to_another_instance_at_the_ad
         let drained = core.drain();
 
         if !replaced {
+            // The witness: the read goes on under the renewed credential.
             assert_eq!(drained.unwrap().undelivered, 0);
             assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
             assert_eq!(asked_under(&server, &path(EDITED), "fresh")[0], "read");

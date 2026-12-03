@@ -3,11 +3,6 @@ import { cleanup, trackFolder, trackKey } from "../../utils/setup.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
-/**
- * A folder's settings from the terminal: `folders create`, `change` and
- * `revoke` drive the folder door, and the local folder commands stay local.
- */
-
 let c: CliContext;
 
 beforeAll(async () => {

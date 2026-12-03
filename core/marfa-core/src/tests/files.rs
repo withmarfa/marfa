@@ -257,6 +257,7 @@ fn a_trim_on_another_thread_keeps_the_bytes_a_caller_is_reading() {
             "another thread's trim took the bytes a caller was about to read"
         );
     });
+    // The witness: once both are answered, the next trim takes them.
     assert_eq!(core.trim_files().unwrap(), 24 + 25);
     assert!(!core.blob_held(&first).unwrap());
     assert!(!core.blob_held(&second).unwrap());
@@ -303,6 +304,7 @@ fn a_trim_through_the_writer_keeps_the_bytes_a_reading_handle_is_reading() {
             "the writer's trim took the bytes a reading handle was about to read"
         );
     });
+    // The witness: once the reading handle is answered, a trim takes them.
     assert_eq!(core.trim_files().unwrap(), bytes.len() as u64);
     assert!(!core.blob_held(&hash).unwrap());
 }

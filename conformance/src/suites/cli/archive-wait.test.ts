@@ -10,14 +10,7 @@ import { notCarried } from "../../utils/archive.js";
 import { Cli, releaseHeld, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * An archive export whose server holds the first byte for longer than the
- * CLI's usual answer budget of 90 seconds, as a large instance does while
- * the server checks its whole selection.
- *
- * **Why a server of its own.** The hold is a fault, and a fault on the shared
- * server would stop every other file's exports.
- */
+// A server of its own, since the hold is a fault that would stop every other file's exports; 90 seconds is the CLI's usual answer budget.
 const USUAL_ANSWER_BUDGET_MS = 90_000;
 let server: FreshServer | undefined;
 let dir: string;

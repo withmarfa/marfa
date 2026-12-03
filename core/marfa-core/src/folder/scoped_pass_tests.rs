@@ -69,6 +69,7 @@ fn a_quick_pass_after_one_edit_looks_at_the_same_files_in_a_folder_of_any_size()
         "a folder ten times the size is looked at no more"
     );
 
+    // The witness: the same edit found by a walk takes a look at each file.
     let (dir, folder, _server, mut passes) = watched(&names(40));
     edit(dir.path(), "n001.md");
     counted();
@@ -531,6 +532,7 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
         "the next look is scheduled"
     );
 
+    // The witness: once the pass has judged what it read, a pass an unrelated event drives before the look is due leaves the directory be.
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
     }
@@ -562,6 +564,7 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
     );
     assert_eq!(telling.unwatched_due, None, "nothing is left to look at");
 
+    // The witness: with every directory watched, a quick pass stays scoped.
     let (captured, _) = pass(&mut passes, &mut listening, &mut telling, "n002.md");
     assert!(captured < 6, "took the metadata of {captured} files");
 }
@@ -662,6 +665,7 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
     assert_ne!(before, read_hash(&folder, "n002.md"), "the write was found");
     assert!(counted().0 >= 12, "a walk found it");
 
+    // The witness: a file with no other name is looked at only by an event.
     let (dir, folder, _server, mut passes) = watched(&names(12));
     let before = read_hash(&folder, "n002.md");
     edit(dir.path(), "n002.md");
@@ -719,6 +723,7 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     );
     assert!(counted().0 >= 12, "a walk found it");
 
+    // The witness: with every directory on the root's volume, only an event names a file.
     drop(volume);
     let (dir, folder, _server, mut passes) = watched(&all);
     let before = read_hash(&folder, "shared/plan.md");
@@ -776,6 +781,7 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         .item_id;
     std::fs::rename(dir.path().join("n001.md"), dir.path().join("n001.bin")).unwrap();
     std::fs::write(dir.path().join("n001.md"), "a different note altogether\n").unwrap();
+    // The witness: a file saved anew at a path whose file went is its edit.
     std::fs::remove_file(dir.path().join("n002.md")).unwrap();
     std::fs::write(dir.path().join("n002.md"), "words saved anew\n").unwrap();
     let created = |path: PathBuf| {
@@ -836,6 +842,7 @@ fn a_quick_pass_keeps_the_item_of_a_file_moved_to_a_name_the_folder_does_not_sen
         passes.touching(&folder, &[&dir.path().join(name)]).unwrap();
         past_every_grace(&folder);
     }
+    // The witness: the file gone under every name is let go by a quick pass.
     assert_eq!(item("b.md"), None);
     assert_eq!(deletes_queued(&folder).len(), 1);
     assert_eq!(item("a.md").as_ref(), Some(&kept_item));

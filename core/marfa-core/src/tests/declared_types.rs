@@ -77,6 +77,7 @@ fn a_copy_checks_what_it_queues_against_the_types_the_app_declares() {
             ..Default::default()
         })
     };
+    // The witness: the type is refused until it is declared.
     assert!(matches!(
         create(serde_json::json!({ "title": "Soup" })),
         Err(CoreError::UnknownType { .. })
@@ -238,6 +239,7 @@ fn a_declaration_refuses_a_list_of_entries_and_a_currency_the_server_refuses() {
             "{what} was declared"
         );
     }
+    // The witness: the same fields, mended, are declared and judge a write.
     declare(entries(serde_json::json!({
         "a": { "type": "string", "required": true },
         "b": { "type": "integer", "minimum": 1 },
@@ -289,6 +291,7 @@ fn a_declaration_holds_a_member_of_entries_to_the_checks_it_makes_of_a_field() {
             "{what} was declared on a member"
         );
     }
+    // The witness: the mended members are declared.
     declare(serde_json::json!({
         "type": "array", "items_type": "object", "items_fields": {
             "a": { "type": "string" },
@@ -362,6 +365,7 @@ fn a_declared_format_that_is_a_kind_is_judged_as_the_server_judges_that_kind() {
         };
         assert!(message.contains(named), "{message}");
     }
+    // The witness: the plain kinds judge the same.
     assert!(
         create(serde_json::json!({ "site": "https://example.com/" })).is_ok(),
         "a url was refused"

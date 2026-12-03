@@ -1079,6 +1079,7 @@ mod tests {
                     "{status}: drain {drain} read the placement again within the minute of a watch, or a drain outside one did not"
                 );
             }
+            // The witness: the read answered, it gives way.
             assert_eq!(
                 folder
                     .settle_placements(&mut drained(Vec::new()), false)
@@ -1155,6 +1156,7 @@ mod tests {
             server.seen("/items/memo/edges").is_empty(),
             "a drain went on reading a server that had just failed"
         );
+        // The witness: the next drain reads for both and gives way twice.
         let gave_way = folder
             .settle_placements(&mut drained(Vec::new()), false)
             .unwrap()
@@ -1226,6 +1228,7 @@ mod tests {
             assert_eq!(blocked(&folder), before);
             assert_eq!(report.verdicts.len(), 1);
         }
+        // The witness: a drain that reached the server gives way.
         assert_eq!(
             folder
                 .settle_placements(&mut drained(Vec::new()), false)

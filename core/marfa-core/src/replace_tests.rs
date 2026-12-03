@@ -99,6 +99,7 @@ fn no_set_aside_copy(path: &Path) {
 #[test]
 fn a_refused_store_holding_nothing_unsent_is_replaced_and_opened_as_the_writer() {
     let (_dir, path) = refused_store(false);
+    // The witness: the store is refused, holding nothing unsent.
     assert!(matches!(
         refusal(&path),
         CoreError::WrongSchema {
@@ -239,6 +240,7 @@ fn a_store_another_process_writes_is_refused_as_held_and_never_replaced() {
         "a store another process holds changed"
     );
 
+    // The witness: once let go, the same store is replaced.
     drop(held);
     let core = Core::replace_refused(&path, None).unwrap();
     assert_eq!(core.handle(), Handle::Writer);
@@ -349,6 +351,7 @@ fn a_store_that_cannot_be_made_leaves_the_refused_one_where_it_was() {
         }
     ));
 
+    // The witness: without the fault, the same call replaces it.
     assert_eq!(
         Core::replace_refused(&path, None).unwrap().handle(),
         Handle::Writer
@@ -384,6 +387,7 @@ fn a_copy_left_set_aside_does_not_block_a_replacement_and_is_never_overwritten()
     let (_dir, path) = refused_store(false);
     let left = leave_copies(&path);
 
+    // The witness: the store is refused, so the call has something to do.
     assert!(matches!(refusal(&path), CoreError::WrongSchema { .. }));
     let core = Core::replace_refused(&path, None).unwrap();
     assert_eq!(core.handle(), Handle::Writer);

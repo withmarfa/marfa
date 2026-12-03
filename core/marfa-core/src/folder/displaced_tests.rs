@@ -31,6 +31,7 @@ fn a_file_under_a_reserved_name_is_reported_and_never_swept() {
     std::fs::create_dir(root.join("Projects")).unwrap();
     let kept = root.join("Projects/.marfa-kept-0123abcd.tmp");
     std::fs::write(&kept, "a person's words").unwrap();
+    // The witness: a file a crashed write left, beside it, is swept.
     let mut ended = std::process::Command::new("true").spawn().unwrap();
     let gone = ended.id();
     ended.wait().unwrap();
@@ -405,6 +406,7 @@ fn a_save_whose_directory_moved_is_reported_only_where_the_walk_meets_it() {
     assert_eq!(status.len(), 1, "{status:?}");
     assert!(status[0].starts_with("Plans/.marfa-kept-"), "{status:?}");
 
+    // The witness: a pass that writes files settles it there.
     let report = folder.scan().unwrap();
     assert_eq!(std::fs::read(root.join("Plans/Roadmap.md")).unwrap(), SAVED);
     assert!(kept_flags(&report).is_empty(), "{:?}", report.flagged);
@@ -583,6 +585,7 @@ fn a_file_deleted_after_a_stopped_write_with_no_exchange_is_not_brought_back() {
                 report.flagged
             );
         } else {
+            // The witness: where the new file never landed, the old one goes back.
             assert_eq!(std::fs::read(&target).unwrap(), b"as last written");
             assert!(kept.is_empty(), "{kept:?}");
         }

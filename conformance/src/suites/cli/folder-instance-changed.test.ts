@@ -19,12 +19,6 @@ import { Cli, requireBinary } from "./harness.js";
 import type { ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A directory holding changes its server never received, after that server
- * was lost and a backup of it was restored into a new instance at the same
- * address.
- */
-
 let origin: FreshServer | undefined;
 let target: FreshServer | undefined;
 let root: string;
@@ -85,7 +79,6 @@ describe("a directory whose server is now another instance", () => {
     writeFileSync(join(dir, "Late.md"), note("Late", "sent after the backup"));
     expect((await first.run(["folders", "push", dir])).code).toBe(0);
 
-    // The server is lost before it hears of these changes.
     const port = new URL(origin!.apiUrl).port;
     await origin!.stop();
     origin = undefined;
@@ -155,7 +148,6 @@ describe("a directory whose server is now another instance", () => {
     expect(existsSync(join(dir, ".marfa", "core.sqlite"))).toBe(false);
     expect(files()).toEqual(before);
 
-    // The route the removal names.
     renameSync(dir, aside);
     await cli.json(["folders", "add", dir, "--folder", folder, "--yes"]);
     const written = await cli.run(["folders", "push", dir]);

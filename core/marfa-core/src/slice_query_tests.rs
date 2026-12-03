@@ -293,6 +293,7 @@ fn caught_up_under(query: Option<&SliceQuery>) -> Vec<&'static str> {
 
 #[test]
 fn catch_up_lets_go_of_a_row_leaving_the_query_and_takes_one_entering() {
+    // The witness: with no query, every row the stream names is held.
     assert_eq!(
         caught_up_under(None),
         ["left", "pinned", "waiting", "entering", "outside"]
@@ -493,6 +494,7 @@ fn a_change_to_a_status_field_the_query_reads_ends_the_copy() {
                 other => panic!("a changed status field ended {other:?}"),
             }
         } else {
+            // The witness: a query that reads no status field carries on.
             ended.unwrap();
         }
     }

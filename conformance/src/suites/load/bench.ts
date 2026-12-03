@@ -1,26 +1,6 @@
-/**
- * Shared machinery for the bounded load benchmarks.
- *
- * The ten `load/` suites are benchmarks, not stress tests. Each one seeds a
- * small corpus under its own credential, records latency and throughput for
- * one workload shape, asserts loosely, and deletes what it created. Nothing
- * here searches for a breaking point, and nothing here reports a number it
- * did not measure.
- *
- * Three constraints shape every helper below:
- *
- * - **The target may be cold.** A server's first requests carry start-up cost.
- *   `warmTarget()` absorbs that in `beforeAll` so no measured sample carries
- *   it.
- * - **Items belong to one file.** Suites scope their reads to their own
- *   credential `source` (or to a run-unique full-text marker) rather than
- *   reading whatever else lives in the dataset, and they keep concurrency low
- *   enough that one suite does not starve the rest of the run.
- * - **Writes are the expensive half.** Item creation costs the same per item
- *   however it is batched, and does not get faster with more parallel
- *   writers, so corpus sizes are chosen from the profile rather than grown
- *   until something breaks.
- */
+// Bounded benchmarks, not stress tests: nothing here searches for a breaking point.
+// The target may be cold, so `warmTarget()` absorbs start-up cost in `beforeAll`. Suites scope reads to their own credential `source` and keep concurrency low so one does not starve the rest.
+// Item creation costs the same however it is batched and does not speed up with parallel writers, so corpus sizes come from the profile.
 
 import type { MarfaClient } from "../../client/api.js";
 import type { BulkItemInput, TestContext } from "../../client/types.js";
@@ -37,22 +17,12 @@ import {
   type LoadThreshold,
 } from "./results.js";
 
-/**
- * Every item written by a load suite carries this tag. Suites delete their own
- * items via the tracked-resource path, so it is only a backstop: if a run is
- * killed mid-flight, `pnpm load:cleanup` sweeps whatever is left by this tag.
- */
+// A backstop: if a run is killed mid-flight, `pnpm load:cleanup` sweeps whatever is left by this tag.
 export const LOAD_TAG = "env:test";
 
-/**
- * Bulk request bodies are size-capped server-side, and the cap is well below
- * what a few hundred generated items serialize to. Batches are split to stay
- * under this budget regardless of what `batchSize` the profile asks for, so a
- * large profile can raise item counts without tripping a 400.
- */
+// Bulk bodies are size-capped server-side, below what a few hundred generated items serialize to, so batches split to stay under this budget whatever `batchSize` says.
 const MAX_BATCH_BYTES = 256_000;
 
-/** Types the bounded corpora use. All are registered on any Marfa server. */
 const DEFAULT_TYPES = [
   "core.note",
   "core.bookmark",
@@ -60,23 +30,11 @@ const DEFAULT_TYPES = [
   "core.highlight",
 ] as const;
 
-// --- Warm-up ---
-
-/**
- * A response this fast means the server is up and serving; anything slower on
- * a small payload is start-up, not steady state.
- */
+// A response this fast means the server is serving; anything slower on a small payload is start-up, not steady state.
 const WARM_THRESHOLD_MS = 2_000;
 const WARM_MAX_PROBES = 8;
 
-/**
- * Drive the target to a warm, serving state and report what it cost.
- *
- * Returns the total wall-clock time spent warming. Suites call this once in
- * `beforeAll` and never fold the result into a metric — start-up is a property
- * of how the server was brought up, not of the operation under test, and
- * recording it as a sample would make every first measurement a lie.
- */
+// Suites call this once in `beforeAll` and never fold the result into a metric: start-up is a property of how the server was brought up, not of the operation under test.
 export async function warmTarget(client: MarfaClient): Promise<number> {
   const start = performance.now();
   let previousMs = Number.POSITIVE_INFINITY;
@@ -90,46 +48,27 @@ export async function warmTarget(client: MarfaClient): Promise<number> {
   return performance.now() - start;
 }
 
-// --- Corpus seeding ---
-
 export interface SeedCorpusOptions {
-  /** How many items to write. */
   count: number;
-  /** Requested items per bulk call; trimmed further to respect the byte cap. */
   batchSize: number;
-  /** Full-text token embedded in a subset of items. */
   marker?: string;
-  /** One in every `markerEvery` items carries `marker`. Default 4. */
   markerEvery?: number;
-  /** PRNG seed, for reproducible content across runs. */
   seed?: number;
-  /** Tags applied to every item, on top of {@link LOAD_TAG}. */
   tags?: string[];
-  /** Type mix, cycled in order. Defaults to note/bookmark/task/highlight. */
   types?: readonly string[];
-  /** Approximate words in the body of a generated note. Default 25. */
   bodyWords?: number;
 }
 
 export interface SeededCorpus {
-  /** Every item id the server reported as created, in write order. */
   ids: string[];
-  /** Ids grouped by type, so a suite can narrow to one type's items. */
   idsByType: Record<string, string[]>;
-  /** Ids of the items whose searchable text carries the marker. */
   markedIds: string[];
-  /** Wall-clock time spent seeding. */
   durationMs: number;
-  /** Per-bulk-call durations, for a write-throughput breakdown. */
   batchDurationsMs: number[];
   /** Items the server rejected. Non-zero means a generator/schema mismatch. */
   errors: number;
 }
 
-/**
- * Split a list of items into bulk-call-sized chunks, honoring both the caller's
- * requested batch size and the body-size budget.
- */
 function chunkItems(
   items: BulkItemInput[],
   batchSize: number,
@@ -193,13 +132,7 @@ function propertiesFor(
   }
 }
 
-/**
- * Seed a bounded corpus into the calling credential's own `source` and track
- * every created id on `ctx`, so the standard `cleanup(ctx)` teardown removes
- * it. Bodies are deliberately short: item write cost on a small target is
- * dominated by the per-item price, not the payload, so long bodies would buy
- * seeding time without making the benchmark more representative.
- */
+// Bodies are deliberately short: item write cost on a small target is dominated by the per-item price, so long bodies would buy seeding time without making the benchmark more representative.
 export async function seedCorpus(
   client: MarfaClient,
   ctx: TestContext,
@@ -288,17 +221,12 @@ export async function seedCorpus(
   };
 }
 
-// --- Result emission ---
-
 export interface BuildResultInput {
   scenario: string;
   profile: LoadProfile;
-  /** Size of the dataset the scenario ran against. */
   itemCount: number;
-  /** Per-operation durations in ms. */
   durations: number[];
   errors?: number;
-  /** Operations per second, where the scenario has a meaningful rate. */
   throughput?: number;
   threshold?: LoadThreshold;
   breakdown?: Record<string, LoadMetrics>;
@@ -320,35 +248,23 @@ export function buildResult(input: BuildResultInput): LoadResult {
   };
 }
 
-/** Log a result to the console and persist it under `reports/load/`. */
 export async function emitResult(result: LoadResult): Promise<void> {
   logResult(result);
   await saveLoadResult(result);
 }
 
-/** Convenience: build, log, persist, and hand the result back for assertions. */
 export async function record(input: BuildResultInput): Promise<LoadResult> {
   const result = buildResult(input);
   await emitResult(result);
   return result;
 }
 
-// --- Misc helpers ---
-
-/**
- * A full-text token unique to this run. `GET /search` exposes no `source`
- * filter, so a suite that wants to assert on result counts has to search for
- * something only its own corpus contains. Letters only: the token has to
- * survive full-text tokenization intact.
- */
+// `GET /search` exposes no `source` filter, so a suite asserting on result counts searches for a token only its own corpus holds. Letters only: it must survive tokenization intact.
 export function benchMarker(ctx: TestContext, label: string): string {
   return `zq${label}${ctx.runId.replace(/[^a-z0-9]/gi, "")}`.toLowerCase();
 }
 
-/**
- * Deterministically pick `n` ids from a list, cycling if `n` exceeds the pool.
- * Deterministic so two runs of a suite read the same items.
- */
+// Deterministic, so two runs of a suite read the same items.
 export function sampleIds(ids: readonly string[], n: number): string[] {
   if (ids.length === 0) return [];
   const stride = Math.max(1, Math.floor(ids.length / Math.max(1, n)));
@@ -357,25 +273,14 @@ export function sampleIds(ids: readonly string[], n: number): string[] {
 
 export interface ExportStreamStats {
   status: number;
-  /** Time to response headers. */
   headerMs: number;
-  /** Time to the first body byte — the server's time-to-first-record. */
   firstByteMs: number;
-  /** Time until the stream closed. */
   totalMs: number;
   bytes: number;
-  /** NDJSON records observed (newline count). */
   lines: number;
 }
 
-/**
- * Stream `GET /export` and report streaming characteristics.
- *
- * The client in `src/client/` buffers the whole body before returning, which
- * collapses exactly the property an export benchmark cares about: how quickly
- * the server starts emitting versus how long the full drain takes. This reads
- * the body incrementally instead.
- */
+// The client in `src/client/` buffers the whole body before returning, which hides what an export benchmark measures, so this reads the body incrementally.
 export async function streamExport(
   apiUrl: string,
   apiKey: string,

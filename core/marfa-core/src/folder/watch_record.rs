@@ -870,6 +870,7 @@ mod tests {
                 reads += 1;
             }
         });
+        // The witness: the reader saw the record change under it.
         assert!(
             reads > 20 && versions.len() > 3,
             "{reads} reads, {versions:?}"
@@ -1105,6 +1106,7 @@ mod tests {
         });
         assert!(!path.exists());
         drop(other);
+        // The witness: with the lock free the same record is written.
         let free = WatchRecord::at(path.clone(), 12, Duration::from_millis(200));
         free.listed(Path::new("/kept"), "folder-kept");
         std::thread::scope(|scope| {

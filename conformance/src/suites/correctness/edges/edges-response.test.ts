@@ -95,9 +95,6 @@ describe("edge response hydration + pagination", () => {
     expect(about.next_cursor).not.toBeNull();
     expect(typeof about.next_cursor).toBe("string");
 
-    // The block is the first page of the listing: its cursor continues it
-    // at the same door, narrowed to the block's edge type, and the two
-    // together deliver every edge once.
     const collected = new Set<string>(about.data.map((e) => e.id));
     let cursor: string | undefined = about.next_cursor!;
     for (let iter = 0; iter < 20; iter++) {

@@ -512,6 +512,7 @@ pub(crate) mod tests {
             assert!(!volume_is_full(place));
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // The witness: a folder that is not there fails the probe, so a probe that never made a file would not pass above.
         let missing = dir.path().join("none/store");
         assert!(probe(Place::Named(&missing)).is_err());
         assert!(!volume_is_full(Place::Named(&missing)));
@@ -528,6 +529,7 @@ pub(crate) mod tests {
         PROBED.with_borrow_mut(Vec::clear);
         assert!(!volume_is_full(Place::Named(&here.join("store"))));
         assert_eq!(PROBED.with_borrow(Clone::clone), vec![there]);
+        // The witness: a store that is no link is probed in its own folder.
         PROBED.with_borrow_mut(Vec::clear);
         assert!(!volume_is_full(Place::Named(&here.join("plain"))));
         assert_eq!(PROBED.with_borrow(Clone::clone), vec![here]);
@@ -543,6 +545,7 @@ pub(crate) mod tests {
         let mut next = names.iter();
         probe_at(&held, || next.next().unwrap().into()).unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        // The witness: a name that stays taken is not answered as room.
         let error = probe_at(&held, || "taken".into()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert!(!out_of_room(&error));

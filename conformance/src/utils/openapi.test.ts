@@ -162,6 +162,7 @@ describe("inline", () => {
   });
 
   it("expands one component named twice side by side", () => {
+    // The witness for the cycle guard: a repeat that is not a cycle passes.
     expect(
       inline(
         {
@@ -282,6 +283,7 @@ describe("pageDoors", () => {
         },
       }),
     ).toEqual([]);
+    // The witness: the same answers with a whole page on one are a page.
     expect(
       pageDoors({
         paths: {

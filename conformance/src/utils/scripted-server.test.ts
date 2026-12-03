@@ -30,6 +30,7 @@ describe("the scripted server's request record", () => {
     server = await ScriptedServer.start();
     const port = Number(new URL(server.url).port);
 
+    // The witness: the address the device is given is recorded and answered.
     expect(await get(port, `127.0.0.1:${String(port)}`)).toBe(200);
     expect(server.requests).toHaveLength(1);
 

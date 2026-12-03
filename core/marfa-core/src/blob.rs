@@ -1620,6 +1620,7 @@ pub(crate) mod tests {
                     refused.err()
                 );
             }
+            // The witness: the same bytes are taken once the sync succeeds.
             let taken = cache
                 .take_reader(&source, File::open(&source).unwrap())
                 .unwrap();
@@ -1793,6 +1794,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::beside(&dir.path().join("store.sqlite"));
         let within = Duration::from_secs(10);
+        // The witness: a limit of exactly the body keeps it.
         let url = linking(bytes.clone(), false);
         assert!(
             pull(
@@ -2097,6 +2099,7 @@ pub(crate) mod tests {
             "{refused:?}"
         );
         assert!(left_behind(&cache).is_empty(), "{:?}", left_behind(&cache));
+        // The witness: with room for exactly the bytes the fetch is kept.
         let kept = pull(
             &cache,
             &hash,
@@ -2192,6 +2195,7 @@ pub(crate) mod tests {
             panic!("a full disk was not seen");
         };
         assert!(matches!(cache.unwritable(error), CoreError::StorageFull(_)));
+        // The witness: with room the same bytes are poured whole.
         let (mut hasher, mut size, mut sink) = (Sha256::new(), 0, Vec::new());
         assert!(pour(&mut &bytes[..], &mut sink, &mut hasher, &mut size, None).is_ok());
         assert_eq!(size, 5000);
@@ -2246,6 +2250,7 @@ pub(crate) mod tests {
             oldest.exists() && newest.exists(),
             "the trim emptied the cache for a file it could not take"
         );
+        // The witness: under a budget the rest do not fit, it takes the rest.
         assert_eq!(
             cache.trim(&HashSet::from([named.clone()]), &HashSet::new(), |_| Some(
                 10
@@ -2286,6 +2291,7 @@ pub(crate) mod tests {
         assert!(whole.exists() && partial.exists() && other.exists());
         assert_eq!(cache.trim(&HashSet::new(), &attachments, |_| Some(0)), 10);
         assert!(whole.exists() && partial.exists() && !other.exists());
+        // The witness: once they are no attachment's, the same trim takes them.
         assert_eq!(
             cache.trim(&HashSet::new(), &HashSet::new(), |_| Some(0)),
             150
@@ -2358,6 +2364,7 @@ pub(crate) mod tests {
         assert!(!label.exists(), "the partial file was left behind");
         assert!(others(&cache, &hex).is_empty(), "a copy was left behind");
 
+        // The witness: where no upload names the bytes, the fetched file takes the name.
         let mut staging = cache.stage(&taken.hash).unwrap();
         let fetched_inode = std::os::unix::fs::MetadataExt::ino(&staging.file.metadata().unwrap());
         staging.file.write_all(&bytes[..4]).unwrap();
@@ -2394,6 +2401,7 @@ pub(crate) mod tests {
         cache.drop_staging(holder);
         fs::remove_file(cache.held(&hash).unwrap().unwrap()).unwrap();
 
+        // The witness: the marked partial file is copied.
         let shared = cache.stage(&hash).unwrap();
         assert!(shared.shared);
         let (staged, held) = receive(shared);
@@ -2467,6 +2475,7 @@ pub(crate) mod tests {
         for (stated, held, keeps) in [
             (Some(5000), vec![0u8; 5000], false),
             (None, vec![0u8; 5000], false),
+            // The witness: the right bytes held are kept.
             (Some(5000), bytes.clone(), true),
             (None, bytes.clone(), true),
         ] {
@@ -2641,6 +2650,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::beside(&dir.path().join("store.sqlite"));
         let label = partial_of(&cache, b"old", 10);
+        // The witness: a partial that is still the one at its path locks.
         drop(lock_when_free(&cache, &label));
         let opened = cache.open_label(&label, false, false).unwrap();
         fs::remove_file(&label).unwrap();
@@ -2662,6 +2672,7 @@ pub(crate) mod tests {
         let other = Cache::beside(&dir.path().join("store.sqlite"));
         other.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(label.exists(), "the sweep took a partial a fetch holds");
+        // The witness: once let go, the same old partial is swept.
         cache.leave_staging(staging);
         other.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(!label.exists());
@@ -2690,6 +2701,7 @@ pub(crate) mod tests {
             label.exists(),
             "the sweep took a partial file with attachments unknown"
         );
+        // The witness: once no attachment's, the same old partial is swept.
         cache.sweep_incoming(Duration::ZERO, Some(&HashSet::new()));
         assert!(!label.exists());
     }
@@ -2737,6 +2749,7 @@ pub(crate) mod tests {
             Some(3000),
             "a fetch with no room dropped the part of an attachment it held"
         );
+        // The witness: for bytes no attachment's, the same refusal drops it.
         let refused = pull(
             &cache,
             &hash,
@@ -2776,6 +2789,7 @@ pub(crate) mod tests {
         );
         assert!(fetched.is_ok(), "{fetched:?}");
         assert!(!other.exists());
+        // The witness: where taking them gives no room, the ask is refused.
         let again = partial_of(&cache, &[b'o'; 4000], 10);
         let full = || Some(1000);
         let refused = pull(
@@ -3160,6 +3174,7 @@ pub(crate) mod tests {
             assert_eq!(total(&absent), Ok(0));
             let (_, path) = kept(&cache, b"cannot be listed", 0);
             let folder = path.parent().unwrap().to_path_buf();
+            // The witness: it counts and trims while the folder is readable.
             assert_eq!(total(&cache), Ok(16));
             let _shut = crate::test_folders::locked(&folder, 0o000);
             let sealed = fs::read_dir(&folder).is_err() && File::open(&path).is_err();
@@ -3228,6 +3243,7 @@ pub(crate) mod tests {
         for cache in caches {
             let (_, readable) = kept(&cache, b"readable..", 0);
             let (_, sealed) = kept(&cache, b"sealed....", 100);
+            // The witness: both count while both can be opened.
             assert_eq!(total(&cache), Ok(20));
             let _shut = crate::test_folders::locked(&sealed, 0o000);
             assert!(

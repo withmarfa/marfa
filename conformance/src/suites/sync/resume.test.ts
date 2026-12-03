@@ -15,19 +15,7 @@ import {
   withStreamAtCursor,
 } from "../../utils/stream.js";
 
-/**
- * A reader that closes and comes back later.
- *
- * A connector reads the log this way: it opens the stream on each run,
- * reads until it has seen what it came for, closes, and on its next run
- * resumes from the last id it received. That is a sound cursor only if
- * the stream delivers ids in order, replayed and live alike: a frame with
- * a lower id that reached the client after a higher one sits behind a
- * cursor already past it, and nothing ever replays it. An edge frame is
- * the one that can fall behind, since it waits on a read before it is
- * sent. The gap closes silently, which is why it is asserted rather than
- * assumed.
- */
+// A connector resumes from the last id it received, a sound cursor only if the stream delivers ids in order, replayed and live alike: an edge frame waits on a read before it is sent, so it can fall behind a higher id and nothing ever replays it. The gap closes silently, which is why it is asserted.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -67,7 +55,6 @@ async function makeEdge(source: string, target: string): Promise<string> {
   return created.data.edge.id;
 }
 
-/** Every item id named by any frame in a set. */
 function itemIds(events: SseEvent[]): Set<string> {
   return new Set(
     events
@@ -76,12 +63,7 @@ function itemIds(events: SseEvent[]): Set<string> {
   );
 }
 
-/**
- * Every edge frame in a set, as `<event>:<edge id>`. Per frame rather
- * than per edge, because an edge that was created and then deleted has
- * two frames, and a read that carried the first and lost the second
- * would still name the edge.
- */
+// Per frame rather than per edge: an edge created then deleted has two frames, and a read that lost the second would still name the edge.
 function edgeFrames(events: SseEvent[]): Set<string> {
   return new Set(
     events
@@ -93,7 +75,6 @@ function edgeFrames(events: SseEvent[]): Set<string> {
   );
 }
 
-/** The frames' ids read strictly ascending, or the read is not in order. */
 function expectAscending(ids: bigint[], read: string): void {
   for (let i = 1; i < ids.length; i += 1) {
     expect(
@@ -103,7 +84,6 @@ function expectAscending(ids: bigint[], read: string): void {
   }
 }
 
-/** The ids the frames carry, as the log numbers them. */
 function eventIds(events: SseEvent[]): bigint[] {
   return events
     .map((e) => e.id)
@@ -111,7 +91,6 @@ function eventIds(events: SseEvent[]): bigint[] {
     .map((id) => BigInt(id));
 }
 
-/** The head the stream announced, once it has. */
 function announcedHead(events: SseEvent[]): bigint | undefined {
   const frame = events.find((e) => e.event === "stream_cursor");
   const cursor = (frame?.data as { cursor?: unknown } | undefined)?.cursor;
@@ -123,26 +102,13 @@ describe("resuming from the head", () => {
     await makeNote("resume-marker");
     const eventId = await baselineEventId(apiUrl, apiKey, context.signal);
 
-    // Written before the first read, so they sit between the cursor and
-    // the head that read will be announced.
     const before: string[] = [];
     for (const n of [1, 2, 3, 4, 5]) {
       before.push(await makeNote(`resume-before-${String(n)}`));
     }
 
-    // Writes issued once the stream has announced its head, an edge
-    // among them and a purge last. Started from inside the read the
-    // moment the announcement arrives, so they land past the head by
-    // observation rather than by a pause: a server slow to read its head
-    // would otherwise see them all land before it and replay the lot,
-    // and the read would never leave the replay. A purge announces every
-    // edge of the item before the item, and an edge frame waits on a read
-    // before it is sent, which is where a frame published after it could
-    // overtake it. The first read ends on the purge's own frame, so it
-    // carries live frames of both kinds past the head, and the last id it
-    // received is the cursor the second read resumes from. Whichever side
-    // of the head each write lands on, it has to arrive exactly once
-    // across the two.
+    // Writes issued once the stream has announced its head, started from inside the read so they land past it by observation rather than a pause: a server slow to read its head would otherwise see them all land before it and replay the lot.
+    // A purge announces every edge of the item before the item, and an edge frame waits on a read before it is sent, where a later frame could overtake it. Each write must arrive exactly once across the two reads.
     let during: string[] = [];
     let duringEdge = "";
     let doomed = "";
@@ -242,8 +208,6 @@ describe("resuming from the head", () => {
     ).toEqual([]);
     const lastReceived = firstIds[firstIds.length - 1]!;
 
-    // Written after the first read closed, so they are what the resume
-    // exists to fetch. The last is the sentinel the second read ends on.
     const afterEdge = await makeEdge(before[2]!, before[3]!);
     const after = [
       await makeNote("resume-after-1"),
@@ -293,9 +257,6 @@ describe("resuming from the head", () => {
         `the item ${id} was delivered by neither read, so a reader resuming from the last id it received has a gap it will never learn about`,
       ).toBe(true);
     }
-    // Every edge frame the writes produced, each in exactly one read: the
-    // purged item's edges were announced twice, created and then deleted,
-    // and the deletions are the frames an item's purge overtakes.
     const framesFirst = edgeFrames(first);
     const framesSecond = edgeFrames(second);
     const expected = [
@@ -364,8 +325,6 @@ describe("the order across item and edge frames", () => {
         return events;
       },
     );
-    // Written after the baseline marker, so the replay starts below the
-    // purge's own frames and carries them.
     const replayed = await withStream(
       apiUrl,
       apiKey,
@@ -413,9 +372,6 @@ describe("the order across item and edge frames", () => {
         ).toBe(true);
       }
     }
-    // The two reads name the same frames for this purge in the same order,
-    // so the order is not an accident of live publication: the edges' deletions,
-    // then the item's purge, and nothing else about the item or its edges.
     const concerning = (events: SseEvent[]) =>
       events
         .filter((e) => {

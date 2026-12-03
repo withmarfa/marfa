@@ -125,7 +125,6 @@ describe("edge cardinality enforcement", () => {
   });
 
   it("parent-of deep nesting respects the one-parent-per-child rule at depth", async () => {
-    // A → B → C → D is legal (each child has exactly one parent).
     const a = await makeItem("depth-A");
     const b = await makeItem("depth-B");
     const c = await makeItem("depth-C");
@@ -135,8 +134,6 @@ describe("edge cardinality enforcement", () => {
     expect((await makeEdge(b, c, "parent-of")).ok).toBe(true);
     expect((await makeEdge(c, d, "parent-of")).ok).toBe(true);
 
-    // D already has C as its parent, so a second parent-of into D is refused
-    // at depth exactly as it is at the root.
     const dup = await makeEdge(a, d, "parent-of");
     expect(dup.ok).toBe(false);
     expect(dup.code).toBe("edge_constraint_violation");
@@ -174,7 +171,6 @@ describe("cardinality on every write path", () => {
     return r.data.edge.id;
   }
 
-  /** What a refused cardinality names: the type, the end that is full and the constraint. */
   function full(
     edgeType: string,
     end: "from_id" | "to_id",
@@ -317,7 +313,6 @@ describe("cardinality on every write path", () => {
     expect(rolled.error?.error.details?.details).toEqual(
       full(oneToOne, "from_id", a),
     );
-    // The entry ahead of the refused one is rolled back with it.
     expect(await targetsOf(c, manyToMany)).toEqual([]);
 
     const partial = await page(false);
@@ -337,7 +332,6 @@ describe("cardinality on every write path", () => {
     }
     expect(await targetsOf(c, manyToMany)).toEqual([d]);
 
-    // A held end inside one page: the second entry meets the first.
     const f = await makeItem("bk-f");
     const g = await makeItem("bk-g");
     const inPage = await client.bulkEdges({
@@ -379,7 +373,6 @@ describe("cardinality on every write path", () => {
     expect(many.status).toBe(400);
     expect(many.error?.error.code).toBe("edge_constraint_violation");
     expect(many.error?.error.details).toEqual(full(oneToMany, "to_id", held));
-    // The new item is the source, and one set names it twice.
     const minted = generateId();
     const outbound = await create({ [oneToOne]: [other, held] }, minted);
     expect(outbound.status).toBe(400);

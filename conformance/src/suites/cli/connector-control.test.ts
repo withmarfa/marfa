@@ -18,11 +18,7 @@ import {
 import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
 
-/**
- * An owner pauses a plugin's connector, resumes it, asks it to run now and
- * asks it for a mapping preview from the terminal, while this file plays the
- * connector. The server is this file's own, since plugins are the instance's.
- */
+// A server of its own: plugins are the instance's.
 
 let server: FreshServer;
 let cli: Cli;
@@ -59,7 +55,6 @@ type Preview = {
   mapping: Record<string, unknown> | null;
 };
 
-/** The first pending preview of the plugin, as its connector finds it. */
 async function pendingOf(own: MarfaClient, name: string): Promise<Preview> {
   for (;;) {
     const listed = await own.listMappingPreviews(name, "pending");

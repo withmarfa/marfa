@@ -111,11 +111,6 @@ describe("item versioning", () => {
   });
 
   it("refuses a body key the update door does not declare", async () => {
-    // `force_snapshot` is a key the door does not declare. Accepted and
-    // ignored, it would tell the caller its request had been honored when
-    // only the half the door understood was, so the door refuses a key it
-    // does not declare rather than dropping it, the rule the query grammar
-    // keeps.
     const r = await client.createItem(
       createNote({
         source: ctx.source,
@@ -164,11 +159,7 @@ describe("item versioning", () => {
   });
 
   it("an update naming no version is refused", async () => {
-    // The body is otherwise valid, so the only thing wrong with it is the
-    // missing version. A server that answered `validation_error` here, or
-    // that applied the write, would be offering the blind overwrite the
-    // contract does not have: the writer names the version it read, or it
-    // silently discards whatever arrived since it read.
+    // The body is otherwise valid, so the missing version is the only thing wrong with it.
     const note = createNote({
       source: ctx.source,
       properties: { title: "Unversioned", body: "Original" },
@@ -269,8 +260,6 @@ describe("item versioning", () => {
     expect(body.ancestor.properties.title).toBe("Conflict test");
     expect(body.conflicting_fields).toEqual(["title"]);
 
-    // The resolved policy for core.note: body and notes keep both copies,
-    // everything else, title included, is last-writer-wins by default.
     expect(body.merge_policy.default).toBe("last_writer_wins");
     expect(body.merge_policy.fields?.body).toBe("keep_both_copies");
     expect(body.merge_policy.fields?.notes).toBe("keep_both_copies");
@@ -278,17 +267,10 @@ describe("item versioning", () => {
   });
 
   it("refuses a stale write that collides on tier, occurred_at or source_id", async () => {
-    // The three item fields an update may change that are not properties.
-    // A version check that looked at properties alone would merge a stale
-    // write carrying only one of these and overwrite the newer value it
-    // landed on with nothing refused: a device holding the version as its
-    // protection would be protected on properties and on nothing else.
+    // The three item fields an update may change that are not properties: a version check on properties alone would let a stale write carrying one of these overwrite a newer value.
     const cases = [
       {
-        // Both writers move it, and a tier has two values, so they agree
-        // on the destination. It is still a collision: the stale writer
-        // read an item the first has already moved, and a check that let the
-        // agreement through would depend on how many values a field has.
+        // Both writers move it, and a tier has two values, so they agree on the destination: still a collision, and a check that let agreement through would depend on how many values a field has.
         field: "tier",
         server: { tier: "feed" as const },
         client: { tier: "feed" as const },
@@ -314,9 +296,6 @@ describe("item versioning", () => {
       );
       expect(r.ok, field).toBe(true);
       trackItem(ctx, r.data.item.id);
-      // The three as they stand at the version the stale write will name,
-      // so the envelope's `ancestor` can be held to them rather than to
-      // whatever it happens to carry.
       const atBase = {
         tier: r.data.item.tier,
         occurred_at: r.data.item.occurred_at,
@@ -339,10 +318,6 @@ describe("item versioning", () => {
       const body = stale.error as unknown as ConflictResponse;
       expect(body.conflicting_fields, field).toEqual([field]);
 
-      // Both sides of the field the refusal names. Without them the
-      // caller is told which field collided and has no way to read
-      // either value, so the one thing it needs to resolve is the one
-      // thing the envelope withholds.
       const snapshotField = field as "tier" | "occurred_at" | "source_id";
       expect(body.current[snapshotField], field).toEqual(
         server[snapshotField as keyof typeof server],
@@ -351,7 +326,6 @@ describe("item versioning", () => {
         atBase[snapshotField],
       );
 
-      // The item is the one the first writer left, not the stale writer's.
       const after = await client.getItem(r.data.item.id);
       expect(after.ok, field).toBe(true);
       expect(after.data.item.version, field).toBe(2);
@@ -514,9 +488,6 @@ describe("item versioning", () => {
     // The witness for the clear below: the body is there to be cleared.
     expect(advanced.data.item.properties.body).toBe("Original");
 
-    // The replace clears the body the note had, the url arrives with it,
-    // and the title the other writer changed since is kept, because this
-    // write echoed it at the value it read.
     const moved = await client.updateItem(r.data.item.id, {
       type: "core.bookmark",
       retype: true,
@@ -539,10 +510,6 @@ describe("item versioning", () => {
   });
 
   it("refuses a stale move whose merged properties fall short of the type entered", async () => {
-    // A bookmark requires nothing and may carry a title; a task requires
-    // one. The title this write carries echoes the ancestor's value, so it
-    // is not applied, and the other writer removed it since: the item a
-    // task would be left as has no title.
     const r = await client.createItem({
       type: "core.bookmark",
       source: ctx.source,
@@ -616,10 +583,7 @@ describe("item versioning", () => {
   });
 
   it("moves nothing when retype names the type the item already has", async () => {
-    // A corpus re-type sends `retype` to every item it means to move, items
-    // already at the destination included. A move to the type an item has
-    // is not a move: the item is answered as it is, at its version, with
-    // no snapshot written.
+    // A corpus re-type sends `retype` to every item it means to move, those already at the destination included: such a move is answered as the item is, at its version, with no snapshot.
     const r = await client.createItem(
       createNote({ source: ctx.source, properties: { body: "Staying" } }),
     );
@@ -640,11 +604,7 @@ describe("item versioning", () => {
   });
 
   it("holds a stale write to the type only where it carries properties or a move", async () => {
-    // A type may gain a required field while items that lack it stand. A
-    // write that changes nothing a schema has an opinion about, a tier
-    // alone here, lands at the current version without being judged, and
-    // a stale one is judged the same way: what is applied is what is
-    // held to the type, and a tier is not a property.
+    // A write that changes nothing a schema has an opinion about, a tier alone, lands at the current version without being judged, and a stale one is judged the same way.
     const typeId = `user.gains-required-${ctx.runId}`;
     const registered = await client.registerType({
       id: typeId,
@@ -660,7 +620,6 @@ describe("item versioning", () => {
     });
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
-    // Advanced, so the tier write below is stale.
     const advanced = await client.updateItem(r.data.item.id, {
       properties: { title: "Advanced" },
       version: 1,
@@ -776,10 +735,6 @@ describe("item versioning", () => {
   });
 
   it("refuses a stale move onto an item another writer moved since, naming type", async () => {
-    // Two writers reading one version and each moving the item somewhere
-    // else: the second cannot land over the first without silently
-    // undoing a move it never saw. A snapshot records the type the item
-    // had, so the collision is visible whatever the write carries.
     const typeId = `user.third-${ctx.runId}`;
     const registered = await client.registerType({
       id: typeId,
@@ -811,9 +766,7 @@ describe("item versioning", () => {
     expect(target.ok).toBe(true);
     trackItem(ctx, target.data.item.id);
 
-    // With edges beside the move, so the refusal is seen to write nothing:
-    // a door that refused the move and applied the edges would answer 409
-    // over an item it had changed.
+    // With edges beside the move, so the refusal is seen to write nothing: a door that refused the move and applied the edges would answer 409 over a changed item.
     const second = await client.rawRequest<{ item: MarfaItem }>(
       `/items/${r.data.item.id}`,
       {
@@ -834,8 +787,6 @@ describe("item versioning", () => {
       ancestor?: { type?: string; version?: number };
     };
     expect(envelope.conflicting_fields).toContain("type");
-    // Both sides of the move, so the caller can see what it read and what
-    // the item has become.
     expect(envelope.current?.type).toBe("core.bookmark");
     expect(envelope.ancestor?.type).toBe("core.note");
     const fetched = await client.getItem(r.data.item.id);
@@ -848,8 +799,6 @@ describe("item versioning", () => {
       edges.data.data.filter((edge) => edge.from_id === r.data.item.id),
     ).toHaveLength(0);
 
-    // A stale write that does not move the item still lands after the
-    // other writer's move: only a move collides with a move.
     const still = await client.updateItem(r.data.item.id, {
       properties: { title: "Still contested" },
       version: 1,
@@ -861,12 +810,6 @@ describe("item versioning", () => {
   });
 
   it("reads a null on a move by the type entered", async () => {
-    // A null on a field the type declares optional means "unset" under a
-    // merge, so the field survives and no null is stored; on one the type
-    // requires it is kept for the validation to refuse. On a move, the
-    // type that decides is the one the item enters. A note's body is
-    // required and a bookmark's is optional, so the null is dropped, the
-    // body stays, and nothing is stored under the key as null.
     const r = await client.createItem(
       createNote({
         source: ctx.source,
@@ -890,8 +833,6 @@ describe("item versioning", () => {
       url: "https://example.com/nulled",
     });
 
-    // Under `replace` a null is a key left out, so the same move at the
-    // new version clears the body the bookmark does not require.
     const cleared = await client.updateItem(r.data.item.id, {
       properties: {
         title: "Nulled",
@@ -912,11 +853,6 @@ describe("item versioning", () => {
   });
 
   it("judges a stale write by its merged result, not by the body laid over the current item", async () => {
-    // A field added and made required after the caller read: the other
-    // writer set it, the caller's replace does not name it, and the
-    // ancestor never had it, so the merge keeps the other writer's value
-    // and the result satisfies the type. A verdict taken on the body
-    // alone, as if at the current version, would refuse it.
     const typeId = `user.gains-later-${ctx.runId}`;
     const registered = await client.registerType({
       id: typeId,
@@ -1016,9 +952,6 @@ describe("item versioning", () => {
     expect(stale.status, JSON.stringify(stale.error)).toBe(200);
     expect(stale.data.item.properties).toEqual({ body: "Advanced" });
 
-    // And once it is gone, a second stale replace leaving it out is an
-    // echo, not a clear that collides with the first: the item no longer
-    // holds the key, whatever every object answers for the name.
     const echo = await client.updateItem(r.data.item.id, {
       properties: { body: "Body" },
       properties_mode: "replace",
@@ -1029,9 +962,6 @@ describe("item versioning", () => {
   });
 
   it("indexes an item under the type it entered on a stale move", async () => {
-    // A field one type keeps out of search and the other does not: after
-    // a stale move the item is found by it, which only an index built for
-    // the type entered can answer.
     const quiet = `user.quiet-${ctx.runId}`;
     const loud = `user.loud-${ctx.runId}`;
     const marker = `zebra${ctx.runId}`;
@@ -1081,10 +1011,6 @@ describe("item versioning", () => {
   });
 
   it("clears a field a stale replace leaves out, where nobody changed it since", async () => {
-    // `versions/merge-replace-clear` applies a stale write's genuine changes over the
-    // current item. Under `properties_mode: replace` the body is the whole of
-    // the caller's properties, so a field the ancestor had and the body
-    // lacks is one of those changes: the caller cleared it.
     const r = await client.createItem(
       createNote({
         source: ctx.source,
@@ -1156,10 +1082,6 @@ describe("item versioning", () => {
   });
 
   it("answers an edges-only stale write with the envelope minus its merge half", async () => {
-    // The third shape this code is answered in, and the one a client is
-    // most likely to be surprised by: there is nothing to merge, so there
-    // is no ancestor and no field list, but `current` is on every
-    // `version_conflict` the server answers.
     const r = await client.createItem(
       createNote({
         source: ctx.source,
@@ -1194,7 +1116,6 @@ describe("item versioning", () => {
     ).toBe(r.data.item.id);
     expect(body.current.version).toBe(2);
     expect(body.current.properties.title).toBe("Server title");
-    // And not the three a merge would need.
     expect(body.ancestor).toBeUndefined();
     expect(body.conflicting_fields).toBeUndefined();
     expect(body.merge_policy).toBeUndefined();
@@ -1259,7 +1180,6 @@ describe("item versioning", () => {
     const read = await client.getItem(r.data.item.id);
     expect(read.data.item.version).toBe(2);
     expect(read.data.item.properties).toEqual(advanced.data.item.properties);
-    // The edges write is the one thing the first request did.
     const edges = await client.listItemEdges(r.data.item.id, {
       edge_type: "references",
     });
@@ -1384,8 +1304,6 @@ describe("item versioning", () => {
       body: "Original",
       notes: "Added by a stale writer",
     });
-    // The snapshot is of the item the write merged over, version 2, and not of
-    // the version the writer named.
     const afterMerge = await history();
     expect(afterMerge.map((v) => v.version)).toEqual([1, 2]);
     expect(afterMerge[0]?.properties.title).toBe("Merge history");
@@ -1452,7 +1370,6 @@ describe("item versioning", () => {
     });
     expect(first.status, JSON.stringify(first.error)).toBe(200);
 
-    // The tier changed since and the write does not carry it.
     const stale = await client.updateItem(r.data.item.id, {
       properties: { title: "Stale title" },
       occurred_at: "2026-04-01T00:00:00.000Z",
@@ -1544,9 +1461,6 @@ describe("item versioning", () => {
       "core.note",
     ]);
 
-    // Another writer moves the item, so the two sides are of different types
-    // and a stale write that does not move the item names neither in
-    // conflicting_fields.
     const moved = await client.updateItem(r.data.item.id, {
       type: "core.bookmark",
       retype: true,
@@ -1650,8 +1564,6 @@ describe("item versioning", () => {
     });
     expect(advanced.ok).toBe(true);
 
-    // Nobody changed the sender since, so the replace's clear of it lands and
-    // the merged item has no sender, which a message requires.
     const refused = await client.updateItem(r.data.item.id, {
       properties: { body: "Short" },
       properties_mode: "replace",
@@ -1666,7 +1578,6 @@ describe("item versioning", () => {
     expect(after.data.item.version).toBe(2);
     expect(after.data.item.properties.from).toBe("Original");
 
-    // And on a stale move, the field the type entered requires.
     const bookmark = await client.createItem({
       type: "core.bookmark",
       source: ctx.source,
@@ -1890,8 +1801,6 @@ describe("item versioning", () => {
     const read = await client.getItem(r.data.item.id);
     expect(read.data.item.version).toBe(2);
 
-    // A stale write that only repeats what the writer read is merged into the
-    // item as it stands, which it leaves as it is.
     const echo = await client.updateItem(r.data.item.id, {
       properties: { body: "Original" },
       version: 1,

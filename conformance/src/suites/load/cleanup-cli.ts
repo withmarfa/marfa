@@ -1,18 +1,6 @@
 #!/usr/bin/env tsx
-/**
- * Backstop cleanup for load test data. Run via `pnpm load:cleanup`.
- *
- * The load suites delete what they create through the tracked-resource path,
- * so this only exists for a run that was killed mid-flight. It trashes every
- * item tagged `env:test` that the credential can see — instance-wide, not
- * scoped to a run, and other suites use the same tag — so it deliberately
- * refuses to guess a target. Both variables must be set, because "no URL
- * configured" and "delete everything on the default server" must not be the
- * same command.
- *
- * This is the one filter-based delete in the repository, and it is a manual
- * command rather than anything a test run reaches. Nothing imports it.
- */
+// Backstop cleanup for a run killed mid-flight, via `pnpm load:cleanup`. It trashes every item tagged `env:test` the credential can see, instance-wide, so it refuses to guess a target: both variables must be set, because "no URL configured" and "delete everything on the default server" must not be the same command.
+// A manual command, the one filter-based delete in the repository; nothing imports it.
 
 import "dotenv/config";
 import { MarfaClient } from "../../client/api.js";
@@ -30,9 +18,6 @@ if (!apiUrl || !apiKey) {
   process.exit(1);
 }
 
-/**
- * Trash every item tagged `env:test` the credential can see.
- */
 async function cleanupLoadData(
   client: MarfaClient,
 ): Promise<{ deleted: number; errors: number }> {

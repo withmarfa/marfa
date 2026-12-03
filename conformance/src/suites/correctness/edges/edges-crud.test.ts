@@ -36,10 +36,6 @@ async function makeItem(): Promise<string> {
   return r.data.item.id;
 }
 
-/**
- * A target that declares the `container` role, which `in-collection` needs
- * and no other shipped edge type does.
- */
 async function makeContainer(): Promise<string> {
   const r = await client.createItem(createAlbum({ source: ctx.source }));
   expect(r.ok).toBe(true);
@@ -47,7 +43,6 @@ async function makeContainer(): Promise<string> {
   return r.data.item.id;
 }
 
-/** A `system.folder`, the only target `in-folder` takes. */
 async function makeFolder(): Promise<string> {
   const r = await client.createFolder({ title: "edges-crud" });
   expect(r.ok).toBe(true);
@@ -55,17 +50,8 @@ async function makeFolder(): Promise<string> {
   return r.data.item.id;
 }
 
-/**
- * Every shipped edge type, with what each one's target has to be.
- *
- * The list is written out rather than read off the registry because nothing
- * under `src/suites/` may import a workspace package. So it is a copy, and
- * `compliance/edge-types.test.ts` is what refuses to let it fall behind: it
- * holds the served set against the same list.
- *
- * A target per entry, because two constrain theirs: `in-collection` needs
- * one declaring the `container` role and `in-folder` a `system.folder`.
- */
+// Written out, since nothing under `src/suites/` may import a workspace package: `compliance/edge-types.test.ts` holds the served set against this list.
+// Two types need a target of a kind: `in-collection` a `container` role, `in-folder` a `system.folder`.
 const CORE_EDGE_TYPES: readonly {
   id: string;
   target: () => Promise<string>;
@@ -200,11 +186,6 @@ describe("edges CRUD", () => {
   });
 
   it("refuses a stale edge update, under current and not under edge", async () => {
-    // The edge door's `version_conflict`, held to the same envelope as the
-    // item door's. Edges have no per-version history, so there is no
-    // ancestor and no field list to give; what there is has to be reachable
-    // the same way, or a client branching on `error.code` has to know which
-    // door answered before it can read the edge out.
     const sourceId = await makeItem();
     const toId = await makeItem();
     const created = await client.createEdge({
@@ -241,8 +222,6 @@ describe("edges CRUD", () => {
     expect(body.current?.id).toBe(created.data.edge.id);
     expect(body.current?.version).toBe(advanced.data.edge.version);
     expect(body.current?.properties).toEqual({ note: "winner" });
-    // And under nothing else: a refusal answering both keys lets a client
-    // read either, which is how the two doors drift apart again.
     expect(body.edge).toBeUndefined();
 
     // The control: the write the refusal describes is the one that lands.
@@ -282,13 +261,7 @@ describe("edges CRUD", () => {
   });
 
   it("updateEdge merges over the properties it was not given", async () => {
-    // The case above names every property it wrote, so it agrees whether the
-    // door merges or replaces. This one names one of two.
-    //
-    // A replacing door drops the property the patch does not mention, and
-    // nothing reports it: the write is accepted, the response is a 200, and a
-    // client whose own projection merges goes on showing the value the server
-    // has just discarded until some later read corrects it.
+    // Names one of two properties: a replacing door drops the one the patch does not mention, which the case above, naming both, would not show.
     const sourceId = await makeItem();
     const toId = await makeItem();
 
@@ -311,10 +284,7 @@ describe("edges CRUD", () => {
       position: 2,
     });
 
-    // Read back rather than trusting the write's own answer. A server that
-    // returned a merged body while storing a replaced edge would satisfy the
-    // assertion above and fail this one. Through the source item's outbound
-    // listing, which is the read this suite's client already has for an edge.
+    // Read back rather than trusting the write's own answer: a server that returned a merged body while storing a replaced edge would pass the assertion above.
     const read = await client.listItemEdges(sourceId, { edge_type: "about" });
     expect(read.ok).toBe(true);
     const stored = read.data.data.find((e) => e.id === created.data.edge.id);
@@ -492,8 +462,6 @@ describe("edges CRUD", () => {
     expect(emptied.status, JSON.stringify(emptied.error)).toBe(200);
     expect(await targetsOf("about")).toEqual([]);
 
-    // The type that was never named is the same edge it was, not one
-    // removed and made again.
     const stillThere = await client.getEdge(referencesBefore.id);
     expect(stillThere.status).toBe(200);
     expect(stillThere.data.edge).toEqual(referencesBefore);

@@ -168,7 +168,6 @@ describe("the extensions of an archived item", () => {
 type End = "from" | "to";
 const ENDS: End[] = ["from", "to"];
 
-/** The archived (or active) item `mine` and `other`, ordered as the edge's ends. */
 function ordered(end: End, mine: string, other: string) {
   return end === "from"
     ? { from_id: mine, to_id: other }
@@ -223,7 +222,6 @@ describe("the edges of an archived item", () => {
           note: held,
         });
 
-        // An endpoint moved onto the item, then off it, on an edge between two others.
         const loose = await edgeBetween(other.id, third.id, movable);
         const onto = await client.updateEdge(loose.id, {
           ...(end === "from" ? { from_id: mine.id } : { to_id: mine.id }),

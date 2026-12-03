@@ -10,25 +10,7 @@ import {
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "A modification time moves when the item changes", on the read a
- * reconnecting client makes: the catch-up covers the graph as well as the
- * items, and a bound the request names is either applied or refused — never
- * dropped.
- *
- * Query parameters are parsed with a schema that strips keys it does not
- * declare, so a request naming a filter the server does not have parses
- * successfully with the filter gone. The caller gets 200 and a well-formed
- * page with no bound applied at all: a full listing that is indistinguishable
- * from the narrow one they asked for. On a read that is a wrong answer. On
- * `POST /items/bulk-actions` the filter *is* the match set, so a dropped
- * bound turns "purge the items before this date" into "purge everything", and
- * under the match cap it does not error — it succeeds, against every item the
- * credential can see.
- *
- * That door is why this file exists rather than the bounds being taken on
- * trust from the document.
- */
+// Query parameters are parsed with a schema that strips undeclared keys, so a request naming a filter the server lacks parses with the filter gone: a 200 and a full listing indistinguishable from the narrow one asked for. On `POST /items/bulk-actions` the filter is the match set, so a dropped bound turns "purge the items before this date" into "purge everything", and under the match cap it does not error.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -50,15 +32,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * Every edge the catch-up read returns, following the cursor to the end.
- *
- * One page is not enough and the shortfall is silent. `/edges` takes no
- * `source` filter, so this read returns every edge on the server rather than
- * this run's, and a busy target pushes the edge under test off the first page
- * — at which point the case reports that an edge written after the boundary
- * was missing from the catch-up, which is the message for a real defect.
- */
+// Follows the cursor to the end: `/edges` takes no `source` filter, so a busy target pushes the edge under test off the first page and the case would report a real-looking defect.
 async function edgesModifiedSince(boundary: string): Promise<Set<string>> {
   const ids = new Set<string>();
   let cursor: string | undefined;
@@ -80,12 +54,6 @@ async function edgesModifiedSince(boundary: string): Promise<Set<string>> {
   }
 }
 
-/**
- * The `details` object an error body carries, or an empty one.
- *
- * Optional on the error envelope, so a refusal without one is a shape to
- * assert against rather than a crash inside the assertion.
- */
 function errorDetail(error: unknown): Record<string, unknown> {
   if (typeof error !== "object" || error === null) return {};
   const inner = (error as { error?: unknown }).error;
@@ -122,9 +90,6 @@ describe("a bound is applied or refused, never dropped", () => {
       "the bound returned items dated before an impossible lower bound, so it is being dropped",
     ).toHaveLength(0);
 
-    // And a name the door does not declare is refused rather than stripped.
-    // The refusal names it, so a caller learns which key was wrong rather
-    // than receiving an unfiltered page at 200.
     const undeclared = await client.rawRequest<unknown>(
       `/items?${scope}&occurred_at_after=${IMPOSSIBLE_FUTURE}`,
     );
@@ -146,10 +111,7 @@ describe("a bound is applied or refused, never dropped", () => {
     expect(seed.ok).toBe(true);
     trackItem(ctx, seed.data.item.id);
 
-    // Every request in this test is a dry run, and the action is the mildest
-    // one the door takes. The refusal is what is under test; matching against
-    // a live purge to observe it would be a test that has to work perfectly to
-    // avoid destroying the items it matched.
+    // Every request is a dry run with the mildest action the door takes: matching against a live purge would have to work perfectly to avoid destroying the items it matched.
     const dryRun = (filter: Record<string, unknown>) =>
       client.rawRequest<{ matched?: number; dry_run?: boolean }>(
         "/items/bulk-actions",
@@ -187,9 +149,6 @@ describe("a bound is applied or refused, never dropped", () => {
       "the bulk-action door accepted a filter field it does not declare; if it dropped it, the match set is every item the credential can see and the action is applied to all of them",
     ).toBe(400);
 
-    // And the declared bound narrows rather than being dropped in its turn.
-    // An impossible lower bound has to match nothing, against a filter that
-    // matched this run's item a moment ago.
     const bounded = await dryRun({ occurred_after: IMPOSSIBLE_FUTURE });
     expect(
       bounded.ok,
@@ -203,17 +162,7 @@ describe("a bound is applied or refused, never dropped", () => {
 });
 
 describe("the catch-up window, at both ends", () => {
-  /**
-   * Three items and three assertions per bound, because two of them cannot
-   * tell the failures apart.
-   *
-   * The item **on** the bound's instant is what separates exclusive from
-   * inclusive. The item **inside** the range is the control that separates a
-   * working bound from one the validator stripped: a dropped predicate and a
-   * predicate that matched nothing both leave the boundary item absent, and
-   * only an item that must come back can tell them apart. The item **outside**
-   * on the far side proves the bound narrows in the direction it claims.
-   */
+  // Three items and three assertions per bound: the item on the bound's instant separates exclusive from inclusive; the item inside the range is the control separating a working bound from one the validator stripped; the item outside proves the bound narrows in the direction it claims.
   it("bounds an item listing by updated_before, exclusively", async () => {
     const seeded: { id: string; at: number }[] = [];
     for (let i = 0; i < 3; i++) {
@@ -426,7 +375,6 @@ describe("the catch-up window, at both ends", () => {
       expect(refused.error?.error.code, order).toBe("validation_error");
     }
 
-    // The upper bound leaves the order alone, so it takes any sort.
     const closing = await client.rawRequest<unknown>(
       `/items?source=${encodeURIComponent(ctx.source)}&updated_before=${bound}&sort=created_at&direction=desc`,
     );
@@ -472,10 +420,7 @@ describe("the catch-up window, at both ends", () => {
       "two edges share a modification instant, so a bound on one cannot separate them",
     ).toBe(3);
 
-    // `/edges` takes no source filter, so the listing is scoped by its own
-    // lower bound: a window opening a millisecond before the first of these
-    // three can only answer with edges written since, which on this target
-    // is these three and whatever a sibling file wrote in the same instant.
+    // `/edges` takes no source filter, so the listing is scoped by its own lower bound: a window opening a millisecond before the first of these can only answer with edges written since.
     const from = new Date(earlier.at - 1).toISOString();
     const ids = async (bound: string): Promise<string[]> => {
       const page = await client.rawRequest<{

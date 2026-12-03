@@ -132,6 +132,7 @@ function violations(name: string, text: string): Record<Rule, string[]> {
   return found;
 }
 
+// The witness below is what shows each rule can fail.
 describe("the chapters", () => {
   const chapters = [...readChapters()];
   it("are read", () => {

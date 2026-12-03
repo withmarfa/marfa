@@ -14,18 +14,7 @@ import {
   withStreamAtCursor,
 } from "../../utils/stream.js";
 
-/**
- * What the log keeps across a restart, and what a reader that resumes after
- * one is sent.
- *
- * A device resumes from the last id it received, and the instance restarts
- * under it: for a deploy, and for a crash. That cursor is only a sound
- * position if the same event keeps the same id on the far side of the
- * restart and the next event is numbered after the last, so these are asserted
- * on a server of the file's own, which each test stops and starts. A
- * `SIGKILL` is the crash: nothing runs on the way down, so what survives is
- * what the answer to each write promised.
- */
+// On a server of the file's own, which each test stops and starts: a cursor is a sound position only if the same event keeps its id across the restart and the next is numbered after the last. `SIGKILL` is the crash: nothing runs on the way down, so what survives is what each write's answer promised.
 
 let server: FreshServer | undefined;
 
@@ -35,7 +24,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Bound to the server's current address, which a restart moves. */
 function client(): MarfaClient {
   return new MarfaClient({
     baseUrl: server!.apiUrl,
@@ -55,8 +43,6 @@ async function note(body: string): Promise<string> {
 const itemOf = (e: SseEvent): string | undefined =>
   (e.data as { item?: { id?: string } })?.item?.id;
 
-/** The frames with an id from `cursor` up to and including the one for
- *  `last`, in the order they were sent. */
 async function readTo(
   cursor: string,
   last: string,
@@ -115,8 +101,6 @@ describe.each(["SIGTERM", "SIGKILL"] as const)(
           idOfItem(second, afterItem) > idsBefore[2]!,
           "the write after the restart was numbered at or below an event announced before it",
         ).toBe(true);
-        // Once each: a replay that repeated an event after the restart would
-        // hand a resuming reader the same id twice.
         const ids = second.map((e) => e.id);
         expect(new Set(ids).size).toBe(ids.length);
       },

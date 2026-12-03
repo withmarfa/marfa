@@ -1,47 +1,21 @@
-/**
- * Load test profiles — sizings for the bounded benchmark suites.
- *
- * A profile carries two things. **The `bench` block** sizes the ten load
- * suites, which are bounded benchmarks rather than stress tests: each file
- * seeds a small corpus under its own credential, measures, and deletes what it
- * created, and none of them claims to have found a limit it did not reach.
- * **`typeDistribution`** is the type mix those profiles name, read by the
- * registry drift check in `generators/type-bindings.test.ts`.
- *
- * `smoke` is the default profile, sized so a load run costs little more than a
- * conformance run. Set `MARFA_LOAD_PROFILE` to opt into a larger shape on a
- * target that can absorb it.
- */
+// `smoke` is the default, sized so a load run costs little more than a conformance run; `MARFA_LOAD_PROFILE` opts into a larger shape on a target that can absorb it.
+// `typeDistribution` is the type mix the profiles name, read by the registry drift check in `generators/type-bindings.test.ts`.
 
-/** Sizing for the bounded benchmark suites. */
 export interface BenchSizing {
-  /** Items a read-oriented suite seeds into its own credential source. */
   corpusItems: number;
-  /** Items per bulk write call. Larger batches amortize round-trip cost. */
   batchSize: number;
-  /** Individually-timed single-item writes per measured scenario. */
   writeSamples: number;
-  /** Individually-timed reads per measured scenario. */
   readSamples: number;
-  /** Ceiling on parallel in-flight requests from one suite. */
   concurrency: number;
-  /** Concurrency ladder for the ramp suite, ascending. */
   rampLevels: number[];
-  /** Blob fixtures the blob suite uploads and reads back. */
   blobUploads: number;
-  /** Wall-clock budget for the mixed-workload simulation, in ms. */
   mixedDurationMs: number;
 }
 
 export interface LoadProfile {
   name: string;
 
-  /**
-   * Fraction of items per type (must sum to 1.0).
-   *
-   * Every id here is a registered platform type: nothing registers a type at
-   * run time, so a profile cannot name one the registry does not carry.
-   */
+  // Fraction of items per type, summing to 1.0. Every id is a registered platform type: nothing registers a type at run time.
   typeDistribution: Record<string, number>;
 
   bench: BenchSizing;
@@ -155,10 +129,6 @@ export const PROFILES: Record<string, LoadProfile> = {
 
 export type ProfileName = keyof typeof PROFILES;
 
-/**
- * Defaults to `smoke`, the bounded shape the benchmark suites are written for.
- * The larger profiles stay available for targets that can absorb them.
- */
 export function getLoadProfile(): LoadProfile {
   const name = (process.env.MARFA_LOAD_PROFILE ?? "smoke") as ProfileName;
   const profile = PROFILES[name];

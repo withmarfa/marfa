@@ -1000,6 +1000,7 @@ fn a_listener_that_holds_a_table_while_a_catch_up_runs_deadlocks_nothing() {
         .expect("the catch-up never ended")
         .unwrap();
     copy.server.wait_for("/events", 4, LONG);
+    // The witness: a fill that never ends holds a catch-up past the bound.
     let copy = self::copy();
     copy.server
         .on("/events", vec![events("11", &[("e1", "11")], Then::End)]);
@@ -1130,6 +1131,7 @@ fn fill_tables_while_a_follow_holds_the_stream_leaves_its_tables_to_the_follow()
     let follow = following_live(&copy);
     owe(&copy.core, STEPS);
     // The follow looks for a raised flag at the top of each round of its loop, so two rounds begun after the table went owed mean it looked and left the table.
+    // The witness: with no `fill_tables` call, nothing wakes the follow to fill a table that went owed behind its back.
     let looks = || fault::reached(&format!("follow-looked:{:p}", Arc::as_ptr(&copy.core)));
     let before = looks();
     wait_until("the follow never looked twice", || looks() >= before + 2);
@@ -1167,6 +1169,7 @@ fn fill_tables_while_a_catch_up_or_hydration_holds_the_stream_answers_none_and_s
         assert_eq!(copy.server.asked(), 0, "{holder:?} sent a request");
         assert_eq!(state(&copy.core, STEPS).as_deref(), Some("owed"));
         drop(claim);
+        // The witness: with the stream free the same call reads the table.
         let report = asked(&copy.core).unwrap().expect("a free stream filled");
         assert_eq!((report.whole, report.rows), (1, 1500), "{holder:?}");
     }

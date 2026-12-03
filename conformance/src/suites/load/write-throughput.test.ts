@@ -1,16 +1,4 @@
-/**
- * Sustained write throughput.
- *
- * A bounded benchmark, not a stress test. It answers two questions and claims
- * nothing beyond them: what a bulk call costs per item as the batch grows, and
- * what a single-item write stream sustains. Whether a larger batch amortizes
- * per-item cost is a result to read off the breakdown, not an assumption baked
- * into the test. It does not push writes until they degrade, so no number here
- * describes a limit.
- *
- * Self-cleaning: every created id is tracked on the test context and removed
- * by `cleanup(ctx)` in `afterAll`.
- */
+// Answers two questions and claims nothing beyond them: what a bulk call costs per item as the batch grows, and what a single-item write stream sustains. Whether larger batches amortize is read off the breakdown, not assumed.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -25,10 +13,7 @@ import { computeMetrics, type LoadMetrics } from "./results.js";
 const profile = getLoadProfile();
 const { batchSize, writeSamples } = profile.bench;
 
-/**
- * Three points on the batch-size curve. The smallest is where per-call
- * overhead is still visible; the largest is the profile's working batch size.
- */
+// Three points on the batch-size curve: the smallest is where per-call overhead is still visible; the largest is the profile's working batch size.
 const BATCH_SIZES = [
   Math.max(5, Math.round(batchSize / 4)),
   Math.max(10, Math.round(batchSize / 2)),

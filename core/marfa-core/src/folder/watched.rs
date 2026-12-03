@@ -567,6 +567,7 @@ mod tests {
     fn an_event_under_an_ignored_or_unlisted_folder_reaches_nothing() {
         let (lists, root) = (record_lists(), Path::new("/folder"));
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
+        // The witness: what the folder takes, and the folders on the way to it, are reached.
         assert!(reached("Notes/a.md"));
         assert!(reached("Agents/Sessions/001 One.md"));
         assert!(reached("Notes"));
@@ -621,6 +622,7 @@ mod tests {
         std::fs::write(root.join("Moved/in/b.txt"), "").unwrap();
         assert!(!unreached(&lists, root, &root.join("Moved")));
         assert!(!unreached(&lists, root, &root.join("Moved/in")));
+        // The witness: a file include does not match, and an ignored folder.
         assert!(unreached(&lists, root, &root.join("Moved/in/b.txt")));
         std::fs::create_dir_all(root.join("Repos/x")).unwrap();
         assert!(unreached(&lists, root, &root.join("Repos")));
@@ -651,6 +653,7 @@ mod tests {
             });
             (passed, looked.get())
         };
+        // The witness: a file the folder reads is looked at, whether or not its name is one a secret has.
         assert_eq!(passed_over("Notes/pkg/index.js"), (false, 1));
         assert_eq!(passed_over("Notes/pkg/server.pem"), (false, 1));
         assert_eq!(
@@ -669,6 +672,7 @@ mod tests {
         let root = Path::new("/folder");
         let ignored = || root.join("Repos/app/out.o");
         let create = || notify::Event::new(EventKind::Create(CreateKind::File));
+        // The witness: the same event on an ignored path is passed over.
         assert!(over(
             &create().add_path(ignored()),
             root,
@@ -719,6 +723,7 @@ mod tests {
             |relative: &str| reach.passes_over(&created(root.join(relative)), root, |_| false);
         assert!(judge("app/node_modules/pkg/deep/x.js"));
         assert!(judge("app/node_modules/pkg/y.js"));
+        // The witness: the same names under a folder the scan enters.
         assert!(!judge("app/src/pkg/deep/x.js"));
         assert!(judge(".git/objects/ab/cd"));
         assert!(!judge("notes/a.md"));
@@ -818,6 +823,7 @@ mod tests {
             .open(&mut recorder, &reaching(&["node_modules/"]))
             .unwrap();
         assert!(failures.is_empty());
+        // The witness: the folders a scan walks are watched, parents first, and the state directory, which holds the settings file, alone.
         assert_eq!(
             relative(root, &recorder.asked),
             names(&["", ".marfa", "app", "app/src", "notes", "notes/deep"])
@@ -839,6 +845,7 @@ mod tests {
             .add_path(root.to_path_buf());
         tree.follow(&mut recorder, &reach, &moved);
         std::fs::rename(root, &away).unwrap();
+        // The witness: with the directory away, nothing is watched anew.
         assert!(tree.reopen(&mut recorder, &reach).is_none());
         recorder.asked.clear();
         std::fs::rename(&away, root).unwrap();
@@ -1024,6 +1031,7 @@ mod tests {
         };
         std::fs::write(&settings, "include: [\"*.md\"]\n").unwrap();
         assert!(starts_a_pass(&settings));
+        // The witness: the state directory's other files are heard and then passed over.
         let wal = root.join(STATE_DIR).join("core.sqlite-wal");
         std::fs::write(&wal, "w").unwrap();
         assert!(!starts_a_pass(&wal));
@@ -1057,6 +1065,7 @@ mod tests {
             }
             false
         };
+        // The witness: a write in a folder a scan walks is heard.
         std::fs::write(root.join("notes/a.md"), "a").unwrap();
         assert!(hears(&root.join("notes/a.md")));
         std::fs::create_dir(root.join("notes/new")).unwrap();
@@ -1097,6 +1106,7 @@ mod tests {
             refused: BTreeSet::from([root.join("a"), root.join("b"), root.join("c")]),
         };
         let mut tree = Tree::new(root.to_path_buf());
+        // The witness: nothing is unwatched while every directory is watched.
         let mut other = Tree::new(root.to_path_buf());
         let mut everything = Refusing {
             refused: BTreeSet::new(),
@@ -1131,6 +1141,7 @@ mod tests {
         let mut tree = Tree::new(root.to_path_buf());
         assert_eq!(tree.open(&mut watcher, &reach).unwrap().len(), 1);
         std::fs::create_dir_all(root.join("a/new/deep")).unwrap();
+        // The witness: still refused, the retry reaches nothing below.
         assert!(tree.retry(&mut watcher, &reach).is_empty());
         assert_eq!(tree.unwatched, BTreeSet::from([root.join("a")]));
         assert!(!tree.held.contains(&root.join("a/new")));
@@ -1188,6 +1199,7 @@ mod tests {
             listening.ready(&mut touched);
             touched.scope().is_none()
         };
+        // The witness: every directory watched and no remote storage.
         assert!(!ready(None));
         assert!(!ready(Some(StorageCause::ICloudDrive)));
         assert!(ready(Some(StorageCause::NetworkFileSystem("nfs".into()))));
@@ -1208,6 +1220,7 @@ mod tests {
             listening.ready(&mut touched);
             (listening.unwatched().len(), touched.scope().is_none())
         };
+        // The witness: a watch the system will not trust does make a pass walk.
         let (_, walks) = {
             let (mut listening, _) = Listening::by_directory(
                 Refusing {

@@ -128,6 +128,7 @@ fn names_a_part_by_its_body_when_no_host_is_held_out_of_the_bin() {
         ),
     );
     assert_eq!(name(&core, "comment").as_deref(), Some("LGTM"));
+    // The witness: back out of the bin, it names the comment again.
     put(
         &core,
         &row(

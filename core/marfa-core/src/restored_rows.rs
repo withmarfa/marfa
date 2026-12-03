@@ -899,6 +899,7 @@ mod tests {
             assert_eq!(kept(&conn), Vec::new(), "{how}");
         }
 
+        // The witness: rows a found restore set aside are judged by their values too, so the column the restored server lost is kept.
         let conn = copy();
         server_row(&conn, "a", mine.clone(), LATER);
         receipt(&conn, "a", LATER, false, false);
@@ -985,6 +986,7 @@ mod tests {
             assert_eq!(left, 0, "{state}");
         }
 
+        // The witness: with no row write waiting on its answer, an event is another writer's, and nothing is taken as seen.
         let conn = copy();
         conn.execute("UPDATE item_tables SET state = 'online'", [])
             .unwrap();
@@ -1355,6 +1357,7 @@ mod tests {
         keep_lost(&conn, "item", "steps").unwrap();
         assert!(kept(&conn).is_empty());
 
+        // The witness: the same table with one row lost keeps it.
         row(&conn, "c", 3, TEN);
         hold_copy(&conn).unwrap();
         filled(&conn, &[("a", 1, TEN), ("b", 2, TEN)]);
@@ -1377,6 +1380,7 @@ mod tests {
         keep_lost(&conn, "item", "steps").unwrap();
         assert_eq!(kept(&conn)[0].3, json!([put("lost", 2)]));
 
+        // The witness: the server that lost the write is put back to it.
         let conn = copy();
         row(&conn, R, 1, TEN);
         hold_copy(&conn).unwrap();
@@ -1416,6 +1420,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(held(&conn), 0);
+        // The witness: the same table held whole is set aside.
         conn.execute("UPDATE item_tables SET state = 'whole'", [])
             .unwrap();
         hold_copy(&conn).unwrap();
@@ -1576,6 +1581,7 @@ mod tests {
         let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
         let queue = store::queued_writes(&conn).unwrap();
         let sent_order: Vec<&str> = queue.iter().map(|write| write.id.as_str()).collect();
+        // The witness: the kept writes go ahead of the two queued before them.
         assert_eq!(
             sent_order,
             [kept[0].as_str(), kept[1].as_str(), "first", "second"]

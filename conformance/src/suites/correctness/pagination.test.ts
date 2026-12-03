@@ -110,10 +110,7 @@ describe("pagination correctness", () => {
   });
 
   it("refuses a cursor issued by another listing or ordering", async () => {
-    // The one thing an opaque cursor still says is where it came from.
-    // Every ordering compares an ISO timestamp, so a cursor honored under
-    // another one would answer a page that is simply not the next page,
-    // with nothing to say so.
+    // A cursor still says where it came from: every ordering compares an ISO timestamp, so one honored under another ordering would answer a page that is merely not the next.
     const byUpdate = await client.listItems({
       limit: 5,
       source: ctx.source,
@@ -167,8 +164,6 @@ describe("pagination correctness", () => {
   });
 
   it("a nonexistent type is refused rather than answered with an empty page", async () => {
-    // An empty page is the one answer a client cannot tell from an empty
-    // dataset, so a concrete type the server does not know is a 400.
     const page = await client.listItems({
       type: "core.nonexistent_pagination_type",
     });
@@ -240,7 +235,6 @@ describe("the order of the listing", () => {
     expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
     expect(restored.data.imported).toBe(5);
     newestFirst = [newer!, ...[...tied].reverse(), older!];
-    // `last_activity_at` ties on three of the five.
     activeFirst = [...[...tied].reverse(), older!, newer!];
     for (const id of newestFirst) trackItem(ctx, id);
     for (const id of tied) {
@@ -256,7 +250,6 @@ describe("the order of the listing", () => {
     expect(await ids("direction=asc")).toEqual(oldestFirst);
     expect(await ids("sort=created_at&direction=asc")).toEqual(oldestFirst);
 
-    // The cursor keeps its place inside a tie.
     const walked: string[] = [];
     let cursor: string | null | undefined;
     do {
@@ -421,7 +414,6 @@ describe("the order of a catch-up", () => {
     expect(page.status, JSON.stringify(page.error)).toBe(200);
     expect(page.data.data.map((row) => row.id)).toEqual(expected);
 
-    // The cursor keeps its place inside the tie.
     const walked: string[] = [];
     let cursor: string | null | undefined;
     do {
@@ -480,8 +472,6 @@ describe("the page limit", () => {
     expect(narrowest.status).toBe(200);
     expect(narrowest.data.data).toHaveLength(1);
 
-    // A client built for a larger page reads the bound and walks on by the
-    // cursor, so a larger limit is read as the bound and not refused.
     const over = await wide.rawRequest<{
       data: unknown[];
       next_cursor: string | null;

@@ -168,6 +168,7 @@ fn forgetting_named_answered_writes_keeps_every_other_answer() {
         vec![second.id.clone(), unanswered.id.clone()],
         "an answer nobody named was forgotten with the one that was, so an app never reads it"
     );
+    // The witness: an unrestricted clearing takes the answer kept above.
     assert_eq!(core.forget_answered().unwrap(), 1);
     assert_eq!(ids(&core), vec![unanswered.id.clone()]);
 }

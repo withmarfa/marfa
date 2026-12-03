@@ -18,11 +18,6 @@ import { cliContext, releaseHeld, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The instance from the terminal: what it says about itself, its keys, its
- * configuration, its audit log, its exports, and its management operations.
- */
-
 let c: CliContext;
 let dir: string;
 let receiver: Receiver;
@@ -40,7 +35,6 @@ afterAll(async () => {
   await cleanup(c.ctx);
 });
 
-/** Bytes uploaded from the terminal, answered by their hash. */
 async function upload(text: string): Promise<string> {
   const path = join(dir, `${unique("blob")}.txt`);
   writeFileSync(path, text);
@@ -48,13 +42,7 @@ async function upload(text: string): Promise<string> {
   return stored.hash;
 }
 
-/**
- * Runs a housekeeping job by name and answers what the run reported.
- *
- * The server this file shares runs the same housekeeping jobs on its own
- * clock, and a name the scheduler is already running answers `409`: the run
- * in flight is the same work, so the ask is repeated rather than failed.
- */
+// A name the scheduler is already running answers `409`, so the ask is repeated: the run in flight is the same work.
 async function runHousekeepingJob(
   name: string,
 ): Promise<{ name: string; outcome: string }> {
@@ -68,10 +56,7 @@ async function runHousekeepingJob(
     if (outcome.code === 0) {
       return JSON.parse(outcome.stdout) as { name: string; outcome: string };
     }
-    // A refusal the binary makes is one JSON object on the last line of
-    // stderr, after the write line. Anything else there is the binary
-    // failing outside the envelope, and that text is the finding rather than
-    // a parse error over it.
+    // Anything but the envelope on the last line is the binary failing outside it, and that text is the finding rather than a parse error.
     let envelope: { error: { server: { status: number | null } | null } };
     try {
       envelope = JSON.parse(
@@ -165,8 +150,6 @@ describe("the instance from the terminal", () => {
     ]);
     expect(relabeled.label).toBe("scenario-renamed");
 
-    // The minted key reaches what it was given and nothing else, and says
-    // so of itself.
     const narrow = c.cli.as(minted.key);
     const itself = await narrow.json<{
       id: string;
@@ -189,7 +172,6 @@ describe("the instance from the terminal", () => {
     expect(outside.code).toBe(1);
     expect(outside.envelope.error.code).toBe("forbidden");
 
-    // Asked for out loud, a key holding nothing holds nothing on any family.
     const inert = await c.cli.json<{ id: string; key: string }>([
       "keys",
       "create",
@@ -219,8 +201,6 @@ describe("the instance from the terminal", () => {
       "a key minted with --no-permissions held something",
     ).toEqual([[], {}, {}, {}, {}, {}]);
 
-    // A key minted too wide is narrowed to nothing in place, rather than
-    // revoked and minted again.
     const wide = await c.cli.json<{ id: string; key: string }>([
       "keys",
       "create",
@@ -325,7 +305,6 @@ describe("the instance from the terminal", () => {
         }>(["keys", "list"])
       ).data.find((key) => key.id === id)?.expires_at;
 
-    // A duration from now, on the command's own clock.
     const weekly = await c.cli.json<{ id: string; expires_at: string | null }>([
       "keys",
       "create",
@@ -346,7 +325,6 @@ describe("the instance from the terminal", () => {
     ).toBeLessThan(600_000);
     expect(await expiryOf(weekly.id)).toBe(weekly.expires_at);
 
-    // A time of its own at mint, which the server reads and answers in UTC.
     const exact = new Date(Date.now() + 2 * DAY_MS);
     const dated = await c.cli.json<{ id: string; expires_at: string | null }>([
       "keys",
@@ -363,7 +341,6 @@ describe("the instance from the terminal", () => {
     trackKey(c.ctx, dated.id);
     expect(dated.expires_at).toBe(`${exact.toISOString().slice(0, 19)}.000Z`);
 
-    // A duration and a time together are a wrong command line.
     const both = await c.cli.refused([
       "keys",
       "create",
@@ -424,7 +401,6 @@ describe("the instance from the terminal", () => {
     expect(cleared.expires_at).toBeNull();
     expect(await expiryOf(weekly.id)).toBeNull();
 
-    // A duration on an update is measured from now, as it is on a mint.
     const again = await c.cli.json<{ expires_at: string | null }>([
       "keys",
       "update",
@@ -437,8 +413,6 @@ describe("the instance from the terminal", () => {
       `--expires-in 2d set ${String(again.expires_at)}`,
     ).toBeLessThan(600_000);
 
-    // A time that has passed, and a duration that is no duration, are
-    // refused, and the key keeps the expiry it had.
     const past = await c.cli.refused([
       "keys",
       "update",
@@ -461,7 +435,6 @@ describe("the instance from the terminal", () => {
     }
     expect(await expiryOf(weekly.id)).toBe(again.expires_at);
 
-    // A key works until its expiry and is refused after it.
     const brief = await c.cli.json<{ id: string; key: string }>([
       "keys",
       "create",
@@ -780,10 +753,7 @@ describe("the instance from the terminal", () => {
       trash_retention_days?: number;
     }>(["config", "get"]);
     expect(config.instance_id).toBe(root.instance_id);
-    // A change goes through the door and comes back from the next read,
-    // then the configuration is put back as it was whatever the assertions
-    // said, since every file after this one runs against the same server:
-    // the door replaces whole, so sending the first read back restores it.
+    // The configuration is put back as it was whatever the assertions say, since every later file runs against this server: the door replaces whole.
     const days = (config.trash_retention_days ?? 30) + 1;
     let replaced: { trash_retention_days: number } | undefined;
     let read: { trash_retention_days: number } | undefined;
@@ -832,8 +802,6 @@ describe("the instance from the terminal", () => {
       created.item.id,
     ]);
     expect(audit.data.length).toBeGreaterThan(0);
-    // The filter reached the wire: every item is the item's, and the create
-    // is among them.
     for (const row of audit.data) expect(row.resource_id).toBe(created.item.id);
     expect(audit.data.map((row) => row.action)).toContain("item.create");
     const socket = process.env.MARFA_CONTROL_SOCKET;
@@ -924,7 +892,6 @@ describe("the instance from the terminal", () => {
       expect(witness.code, `${args.join(" ")}: ${witness.stderr}`).toBe(0);
     }
 
-    // Direct local authority carries no key, so the server answers 401.
     for (const args of [["events"], ...keyed]) {
       const label = args.join(" ");
       const refused = await viaSocket.refused(args);
@@ -941,21 +908,13 @@ describe("the instance from the terminal", () => {
   });
 
   it("reaches management operations with named permissions and refuses a content key", async () => {
-    // The stores, the orphan report and the housekeeping table are the
-    // operator's, and a content key is refused them; a housekeeping job run
-    // by name answers what it did, and a name the server does not run is a
-    // refusal the envelope carries whole.
     const stores = await c.operator.json<{
       data: { id: string; kind: string }[];
       min_copies: number;
     }>(["blobs", "stores"]);
     expect(stores.data.map((store) => store.kind)).toContain("disk");
     expect(stores.min_copies).toBeGreaterThan(0);
-    // Two blobs of this scenario's own, one referenced and one not, so the
-    // report is read for the hashes this scenario uploaded rather than for
-    // the whole instance: it is one table the whole instance writes into,
-    // and a run that has already swept somebody else's blob is the common
-    // case rather than the odd one.
+    // Two blobs of this scenario's own, so the report is read for their hashes: it is one table the whole instance writes into.
     const referenced = await upload("an item names me");
     const owner = await c.cli.json<ItemEnvelope>([
       "items",
@@ -970,15 +929,8 @@ describe("the instance from the terminal", () => {
       }),
     ]);
     trackItem(c.ctx, owner.item.id);
-    // Driven until one run answers for a hash of this scenario's own. The
-    // grace is zero on the server the suite boots, so the sweep's own run
-    // on its own clock purges what the run below reported the moment it
-    // lands between the run and the read — which is a race rather than the
-    // contract failing, and a fresh upload is what takes it out of the way.
-    // Only the positive witness is retried. The negative is held against
-    // the report the loop settled on, because a retry after a report that
-    // named the referenced blob would purge that blob and the evidence with
-    // it, and pass the second time round against nothing.
+    // Only the positive witness is retried: the grace is zero, so the sweep's own run can purge the blob between run and read, and a fresh upload clears that race.
+    // The negative is held against the report the loop settled on: a retry after a report that named the referenced blob would purge it and pass against nothing.
     let orphaned = "";
     let reported: string[] = [];
     await vi.waitFor(
@@ -1006,10 +958,7 @@ describe("the instance from the terminal", () => {
     ).not.toContain(referenced);
     const refusedOrphans = await c.cli.refused(["blobs", "orphans"]);
     expect(refusedOrphans.envelope.error.server?.status).toBe(403);
-    // Reported on one run and purged on the next. This run also re-reports
-    // whatever else on the instance is unreferenced, as any run does; what
-    // it must never do is touch the blob an item names, which is why those
-    // bytes are read back after it rather than trusted to a report.
+    // Those bytes are read back after the run rather than trusted to its report: it must never touch a blob an item names.
     await runHousekeepingJob("blob-orphans");
     const swept = (
       await c.operator.json<{ data: { hash: string }[] }>(["blobs", "orphans"])
@@ -1083,12 +1032,7 @@ describe("the instance from the terminal", () => {
     ]);
     expect(paused.active).toBe(false);
 
-    // A second subscription on the same event, live and pointed at a
-    // receiver this file is running. It is what bounds the absence below:
-    // one write, two subscriptions, and the delivery that reaches this one
-    // is what says the write was dispatched at all. Asserting the paused
-    // subscription's log is empty on its own would pass against a server
-    // that had stopped delivering, and against a door that reports nothing.
+    // A second, live subscription is the witness that bounds the absence below: the paused one's empty log alone would pass against a server that had stopped delivering.
     const live = await c.cli.json<{ id: string }>([
       "webhooks",
       "create",
@@ -1131,8 +1075,6 @@ describe("the instance from the terminal", () => {
     expect(delivered[0]?.status).toBe("succeeded");
     expect(delivered[0]?.succeeded).toBe(true);
 
-    // The same write, and the paused subscription has nothing: a pause
-    // stops delivery rather than only stopping the log.
     const quiet = await c.cli.json<{ data: unknown[] }>([
       "webhooks",
       "deliveries",

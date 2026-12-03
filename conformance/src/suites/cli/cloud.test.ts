@@ -16,21 +16,8 @@ import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 import { Cli, once, releaseHeld, requireBinary } from "./harness.js";
 
-/**
- * Linking the instance to Marfa Cloud from the terminal (`cloud link`,
- * `cloud status` and `cloud unlink`), against a fake of Marfa Cloud's link
- * API on loopback.
- *
- * **On a server of each test's own.** An instance holds one link, and a link
- * can move the sign-in address and end the sessions of the server it is on, so
- * every test boots a server and a fake Cloud of its own.
- *
- * The browser the binary opens is a program on the `PATH` that writes the
- * page it was given to a file, so a test sees whether a page was opened and
- * which, and no browser starts.
- */
+// A server and a fake Cloud of each test's own: a link can move the sign-in address and end the sessions of the server it is on.
 
-/** What `cloud link` says first about the service. */
 const ALPHA_NOTICE =
   "Marfa Cloud is in alpha: it may change, and may sometimes be unavailable. Your data stays on this machine.";
 
@@ -45,23 +32,16 @@ afterEach(async () => {
 
 afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
-/** A server and its Cloud, the binary under a key, and the binary on the private socket. */
 interface Rig {
   server: FreshServer;
   cloud: FakeCloud;
   key: Cli;
   local: Cli;
-  /** The pages the binary opened, in order. */
   opened(): string[];
-  /** The link as the server reads it. */
   status(): Promise<any>;
-  /** Starts a link directly, as an app would, answering the link. */
   start(body: unknown): Promise<any>;
-  /** The sign-in address the server holds now. */
   address(): Promise<string | undefined>;
-  /** Waits until the link reads as `wanted` says. */
   until(what: string, wanted: (status: any) => boolean): Promise<any>;
-  /** Signs the owner in, so a session exists for a move to end. */
   signIn(): Promise<string>;
 }
 
@@ -142,7 +122,6 @@ async function rig(
   };
 }
 
-/** A long-running `marfa` and what it has printed. */
 class Held {
   stdout = "";
   stderr = "";
@@ -158,7 +137,6 @@ class Held {
     this.closed = once(child, "close");
   }
 
-  /** The `index`th JSON line printed, once its line is whole. */
   record(index: number): Promise<any> {
     return waitFor(
       `record ${String(index)} of the command`,
@@ -171,7 +149,6 @@ class Held {
     );
   }
 
-  /** Waits until what the command printed holds `text`. */
   says(text: string): Promise<true> {
     return waitFor(
       `the command to say ${text}`,
@@ -184,12 +161,10 @@ class Held {
   }
 }
 
-/** Runs `cloud link` under `cli`, printing JSON unless `json` is false. */
 function link(cli: Cli, args: string[] = [], json = true): Held {
   return new Held(cli.hold(["cloud", "link", ...args], { json }));
 }
 
-/** The last line of standard error, which a refusal's envelope is. */
 function envelope(held: Held): any {
   return JSON.parse(held.stderr.trim().split("\n").at(-1)!);
 }
@@ -273,7 +248,6 @@ describe("cloud status", () => {
           other.listen(socket, resolve);
         });
       });
-      // The server comes back at another address.
       const key = r.key.at(r.server.apiUrl);
       try {
         await r.until(
@@ -354,7 +328,6 @@ describe("cloud link", () => {
         },
       });
       expect(run.stdout.split("\n").filter(Boolean)).toHaveLength(2);
-      // A key's page is printed and never opened; the socket's is opened below.
       expect(r.opened()).toEqual([]);
     },
     FRESH_SERVER_TIMEOUT_MS,
@@ -469,7 +442,6 @@ describe("cloud link", () => {
         failure: { reason: "denied" },
       });
 
-      // A failed link does not hold the next one back.
       const expired = link(r.key);
       await expired.record(0);
       expect(r.cloud.links).toHaveLength(2);
@@ -641,7 +613,6 @@ describe("cloud unlink", () => {
       expect(await run.closed).toBe(0);
       expect(made.sign_in_address.state).toBe("moved");
 
-      // A key cannot put the address back, and nothing changes.
       const byKey = await r.key.refused([
         "cloud",
         "unlink",

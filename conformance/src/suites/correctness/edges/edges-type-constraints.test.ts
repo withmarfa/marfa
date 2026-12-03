@@ -79,7 +79,7 @@ describe("edge type-constraints", () => {
     expect(reg.ok).toBe(true);
     trackEdgeType(ctx, edgeTypeId);
 
-    const wrongSource = await makeItem(createNote({ source: ctx.source })); // not a highlight
+    const wrongSource = await makeItem(createNote({ source: ctx.source }));
     const target = await makeItem(createNote({ source: ctx.source }));
 
     const r = await client.createEdge({
@@ -117,8 +117,6 @@ describe("edge type-constraints", () => {
     expect(r.error?.error.code).toBe("edge_constraint_violation");
   });
 
-  // Type-constraint matching walks the `parent` chain, so a type that extends
-  // a constraint entry satisfies it.
   it("inheritance-aware: constraint accepts inheriting child type", async () => {
     const childTypeId = `user.inh-hl-r${ctx.runId}`;
     const edgeTypeId = `mock.tcinh.${ctx.runId}`;
@@ -197,7 +195,6 @@ describe("edge type-constraints", () => {
     });
     expect(held.data.data).toEqual([]);
 
-    // The same refusal on the doors that write an edge beside an item.
     const inline = await client.createItem({
       ...createAlbum({ source: ctx.source }),
       edges: { "in-collection": [otherAlbum] },
@@ -235,7 +232,6 @@ describe("endpoint constraints on every write path", () => {
     trackEdgeType(ctx, edgeType);
   });
 
-  /** What a refused endpoint names: the type, the end's type and the types allowed. */
   const wrongSource = () => ({
     edge_type: edgeType,
     from_type: "core.note",
@@ -334,7 +330,6 @@ describe("endpoint constraints on every write path", () => {
     const note = await makeItem(createNote({ source: ctx.source }));
     const bookmark = await makeItem(createBookmark({ source: ctx.source }));
 
-    // The new item is the edge's source.
     const source = await client.createItem(
       createNote({ source: ctx.source, edges: { [edgeType]: [note] } }),
     );
@@ -427,8 +422,6 @@ describe("moving an item that holds edges to another type", () => {
       expect(held.data.item.version).toBe(1);
     }
 
-    // A bulk entry that moves the item is refused the same way, and only
-    // that entry.
     const page = await client.bulkItems({
       atomic: false,
       retype: true,
@@ -498,8 +491,6 @@ describe("moving an item that holds edges to another type", () => {
     expect(joined.status, JSON.stringify(joined.error)).toBe(201);
     trackEdge(ctx, joined.data.edge.id);
 
-    // A bulk entry that lands on the member by its natural key is refused
-    // as nesting, as the same move on PATCH is.
     const upsert = await client.bulkItems({
       atomic: false,
       retype: true,
@@ -526,8 +517,6 @@ describe("moving an item that holds edges to another type", () => {
     });
     expect((await client.getItem(member)).data.item.type).toBe("core.note");
 
-    // A type move job refuses the item whose edge does not admit the type
-    // it enters, and moves the others.
     const from = `user.mvfrom-r${ctx.runId}`;
     const to = `user.mvto-r${ctx.runId}`;
     for (const id of [from, to]) {

@@ -129,6 +129,7 @@ fn a_clear_beside_a_set_lays_both_and_refuses_one_name_in_both() {
     ));
     assert!(core.queue().unwrap().is_empty());
 
+    // The witness: setting one property and clearing another is queued.
     let apart = Edit {
         properties: properties(serde_json::json!({ "title": "mine" })),
         ..clear(3, &["notes"])
@@ -172,6 +173,7 @@ fn a_clear_of_a_required_field_is_refused_on_the_held_and_an_earlier_version() {
         assert_eq!(code, "invalid_properties");
         assert!(core.queue().unwrap().is_empty());
     }
+    // The witness: an optional field clears.
     core.update_item("typed", &clear(3, &["read"])).unwrap();
     assert!(
         !core
@@ -334,6 +336,7 @@ fn a_keyed_create_naming_no_tier_leaves_the_held_rows_tier_and_sends_none() {
             ..Default::default()
         };
         let resynced = core.create_item(&keyed("article-1")).unwrap();
+        // The witness: a key naming no held row is queued at the slice's tier, which the drain sends where a lookup finds no row.
         let fresh = core.create_item(&keyed("article-2")).unwrap();
         let again = core.create_item(&keyed("article-2")).unwrap();
         let shown = |write: &QueuedWrite| {
@@ -398,6 +401,7 @@ fn a_create_naming_no_tier_takes_the_slices_and_library_in_a_slice_of_both() {
         ("all", Some(Tier::Feed), Tier::Feed, false),
         ("feed", None, Tier::Feed, false),
         ("library", None, Tier::Library, false),
+        // The witness that a create the slice does not hold is told apart.
         ("library", Some(Tier::Feed), Tier::Feed, true),
     ] {
         let core = held_copy();

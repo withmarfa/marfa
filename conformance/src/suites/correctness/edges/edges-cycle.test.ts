@@ -104,11 +104,7 @@ describe("edge cycle rejection", () => {
   });
 
   it("self-loop rejected: A→A on about", async () => {
-    // The case above cannot carry the rule on its own. `parent-of` is one of
-    // the two types the cycle walk covers, and that walk reaches A→A before
-    // any self-loop rule does — so it answers `edge_cycle` whether or not the
-    // server still refuses a self-loop as such. `about` is walked by nothing,
-    // which is what makes this the fixture the rule is actually held to.
+    // `about` is walked by nothing, so this is the case the self-loop rule is held to: `parent-of` answers `edge_cycle` from the cycle walk whether or not a self-loop is refused as such.
     const a = await makeItem("self-about");
     const self = await makeEdge(a, a, "about");
     expect(self.ok).toBe(false);
@@ -128,14 +124,12 @@ describe("a cycle through each write path that refuses one", () => {
     return r.data.data.map((e) => e.to_id).sort();
   }
 
-  /** What a refused cycle names: the type and the two ends the caller gave. */
   function cycle(edgeType: string, source: string, target: string) {
     return { edge_type: edgeType, from_id: source, to_id: target };
   }
 
   it("refuses a PATCH /edges/{id} move that closes a cycle, and moves a free edge", async () => {
     for (const edgeType of WALKED) {
-      // target -> source exists, so an edge that runs source -> target would close it.
       const source = await makeItem(`${edgeType}-mv-source`);
       const target = await makeItem(`${edgeType}-mv-target`);
       const other = await makeItem(`${edgeType}-mv-other`);
@@ -251,7 +245,6 @@ describe("a cycle through each write path that refuses one", () => {
       expect(await stored(a, edgeType), edgeType).toEqual([b]);
     }
 
-    // A type nothing walks takes the pair: the refusal is the type's.
     const a = await makeItem("pg-about-a");
     const b = await makeItem("pg-about-b");
     const pair = await client.bulkEdges({

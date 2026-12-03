@@ -13,11 +13,7 @@ import {
 } from "../../utils/signed-in.js";
 import { Cli, requireBinary } from "./harness.js";
 
-/**
- * The command line lists an app's own data and deletes it in pages, and
- * deletes it as it ends the app. Apps are signed in by a person, so this file
- * boots a server of its own.
- */
+// A server of its own: apps are signed in by a person.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -67,7 +63,6 @@ async function send(
   return answer;
 }
 
-/** An app holding a fresh vendor with `count` items of one type. */
 async function appHolding(count: number): Promise<{
   vendor: string;
   clientId: string;

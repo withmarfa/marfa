@@ -11,17 +11,7 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "A replay is what a live subscriber would have seen", applied to removals:
- * one reaches a client that was not connected when it happened.
- *
- * A client holds items it can only drop when told to. Within the retention
- * window that telling is an event; beyond it, the client's re-import prunes
- * what the server no longer has. The events are the cheap path and the one
- * that keeps a running client correct, so a removal that never announces
- * itself leaves every connected client holding an item the server does not have
- * — an item in a list that 404s when opened, or an edge pointing at nothing.
- */
+// A client drops items only when told: within the retention window that is an event, so a removal that never announces itself leaves every connected client holding an item the server does not have.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -91,13 +81,7 @@ describe("deletions reach the stream", () => {
           `the purge that should cascade did not happen: ${JSON.stringify(purged.error)}`,
         ).toBe(true);
 
-        // Waits on the control, not on the rule. `item.trashed` for the
-        // endpoint is the frame a working subscription must deliver whatever
-        // the answer about the cascade is, so waiting on that turns "the edge
-        // was never announced" into a named assertion below. Waiting on
-        // `edge.deleted` itself would instead burn the runner's whole budget
-        // and report `Test timed out`, which says nothing about the rule and
-        // costs two minutes to say it.
+        // Waits on the control, not the rule: `item.trashed` is the frame a working subscription must deliver whatever the cascade answer, so a missing `edge.deleted` becomes a named assertion rather than `Test timed out`.
         const seen = await collectUntil(
           stream,
           (events) =>
@@ -109,12 +93,7 @@ describe("deletions reach the stream", () => {
           `the endpoint's own removal to reach the stream (item ${source})`,
           context.signal,
         );
-        // A cascaded edge event can land a beat after the endpoint's, and this
-        // subscription is unfiltered, so an edge written now arrives whatever
-        // the answer about the cascade is. Waiting for it settles the question
-        // instead of guessing at how long a beat is: edges reach a subscriber
-        // in publish order, so once this one is here a cascaded `edge.deleted`
-        // that was going to come has come.
+        // A cascaded edge event can land a beat after the endpoint's, so this waits for an edge written after it: edges reach a subscriber in publish order, so once it is here a cascaded `edge.deleted` that was coming has come.
         const sentinelEdge = await client.createEdge({
           from_id: target,
           to_id: await makeNote("cascade-sentinel-target"),
@@ -173,11 +152,7 @@ describe("deletions reach the stream", () => {
         const purged = await client.purgeItem(id);
         expect(purged.ok).toBe(true);
 
-        // Waits on the soft delete, which is this test's control and the frame
-        // a working subscription must deliver either way. Waiting on
-        // `item.purged` itself would report `Test timed out` two minutes later
-        // on a server that does not emit it, in place of the assertion below
-        // that names what is missing.
+        // Waits on the soft delete, this test's control and a frame a working subscription must deliver: waiting on `item.purged` itself would report `Test timed out` on a server that does not emit it, in place of the assertion that names what is missing.
         const seen = await collectUntil(
           stream,
           (events) =>
@@ -189,10 +164,7 @@ describe("deletions reach the stream", () => {
           `the removal of ${id} to reach the stream`,
           context.signal,
         );
-        // A purge announcement can land a beat after the delete's, so the wait
-        // is on an item written after the purge rather than on a fixed window:
-        // items reach a subscriber in publish order, and this one arrives
-        // whether or not a purge is ever announced.
+        // Waits on an item written after the purge rather than a fixed window: items reach a subscriber in publish order, and this one arrives whether or not a purge is announced.
         const sentinel = await makeNote("purge-announcement-sentinel");
         const rest = await collectUntil(
           stream,

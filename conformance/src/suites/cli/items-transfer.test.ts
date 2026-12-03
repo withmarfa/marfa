@@ -9,11 +9,6 @@ import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
 import { transferKit } from "./transfer-support.js";
 import type { Exported, Hooks, Kit } from "./transfer-support.js";
 
-/**
- * `marfa items import` and `marfa items export` move the items of one type
- * through files, with made-up data: a shelf of books.
- */
-
 interface Listed {
   data: { id: string; properties: Record<string, unknown> }[];
   next_cursor: string | null;
@@ -36,7 +31,6 @@ const write = (name: string, text: string | Buffer) => k.write(name, text);
 const front = (hooks: Hooks = {}) => k.front(hooks);
 const importing = (cli: Cli, args: string[]) => k.importing("items", cli, args);
 
-/** The source an import named `name` writes the books under. */
 const sourceOf = (name: string, type = bookType) => `import:${type}/${name}`;
 
 async function held(source: string): Promise<Listed["data"]> {
@@ -437,7 +431,6 @@ describe("items import of an item's own time", () => {
   const itemOf = async (id: string) =>
     (await c.cli.json<ItemEnvelope>(["items", "get", id])).item;
 
-  /** Imports one book and answers the id it made. */
   async function made(name: string, csv: string, extra: string[] = []) {
     const out = await importing(c.cli, [
       ...options(name, extra),
@@ -622,7 +615,6 @@ describe("items import of an item's own time", () => {
     expect((await itemOf(id)).occurred_at).toBe("2026-03-15T09:30:00.000Z");
   });
 
-  /** An import held at its write until another writer sets the item's own time. */
   async function importingWhileRetimed(
     name: string,
     id: string,
@@ -818,7 +810,6 @@ describe("items export", () => {
 });
 
 describe("items export of what a selection holds", () => {
-  /** A type of its own, so a selection holds only what a scenario made. */
   async function shelf(): Promise<string> {
     const id = `user.${unique("cli-xfer-shelf")}`;
     await c.cli.json([
@@ -900,7 +891,6 @@ describe("items export of what a selection holds", () => {
     expect(titles(after.stdout).sort()).toEqual(
       ["Active", "Archived", mark, mark].sort(),
     );
-    // A filter without a type is held to the same states.
     const filtered = await exported([
       "--filter",
       `properties.title eq "${mark}"`,

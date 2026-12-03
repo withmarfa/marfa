@@ -323,6 +323,7 @@ fn a_trash_is_refused_while_a_write_waits_for_a_named_or_a_taken_item() {
         let core = copy(Some(&server), dir.path(), &["a", "d", "other"]);
         let preview = previewed(&core, &server, &["a"], &[("d", "")]);
         waiting_write(&core, "w1", "other");
+        // The witness: a write for an unrelated item does not stop it.
         server.on("/items/trash", vec![scripted::json(200, r#"{"ok":true}"#)]);
         log_holds(&server, &[("a", 2), ("d", 2)]);
         waiting_write(&core, "w2", waiting_for);
@@ -493,6 +494,7 @@ fn an_accepted_trash_whose_head_is_asked_of_another_instance_expires_the_copy() 
         let report = core.trash_items(&preview).unwrap();
         assert_eq!(server.seen("/items/trash").len(), 1, "replaced {replaced}");
         if !replaced {
+            // The witness: the head is asked of the copy's own instance.
             assert!(report.settled, "{report:?}");
             assert!(!server.seen("/events").is_empty());
             assert!(!reach::expired(&core.conn().unwrap()).unwrap());

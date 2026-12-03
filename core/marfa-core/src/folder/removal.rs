@@ -637,6 +637,7 @@ mod tests {
         assert_eq!((read.paused, read.deleted), (0, 0), "{read:?}");
         assert_eq!(held_as(folder, "gone.md"), Some(("held", Some("unsure"))));
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
+        // The witness: the person's trash sends the delete the hold kept.
         trashed_by_person(folder, "gone.md");
         assert_eq!(deletes_queued(folder).len(), 1);
     }
@@ -717,6 +718,7 @@ mod tests {
         let read = folder.scan().unwrap();
         assert_eq!((read.paused, read.deleted), (0, 0), "{read:?}");
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
+        // The witness: the person's trash sends the delete the hold kept.
         trashed_by_person(folder, "sub/gone.md");
         assert_eq!(deletes_queued(folder).len(), 1);
     }
@@ -743,6 +745,7 @@ mod tests {
         paused.back("original.md", "q.md");
         let Paused { folder, items, .. } = &paused;
         let confirmed = folder.confirm().unwrap();
+        // The witness: the file gone under every name is let go.
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
@@ -823,6 +826,7 @@ mod tests {
         );
         past_the_grace(&folder, "gone.md");
         let swept = folder.scan().unwrap();
+        // The witness: the file gone under every name is let go.
         assert_eq!(swept.trashed, ["gone.md"], "{swept:?}");
         assert_eq!(deletes_queued(&folder).len(), 1);
         assert_eq!(bound_item(&folder, "note.md"), Some(item));
@@ -882,6 +886,7 @@ mod tests {
             again.trashed.is_empty(),
             "a held delete was sent unasked: {again:?}"
         );
+        // The witness: the person's trash of it sends the delete.
         let settled = folder
             .settle_held(&["sub/note.md".into()], super::super::Settle::Trash)
             .unwrap();
@@ -1024,6 +1029,7 @@ mod tests {
     fn a_new_file_at_a_carried_path_whose_carrier_went_in_the_same_scan_is_the_items_edit() {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c617");
+        // The witness: with no carrier, a file saved anew at another note's path is its edit.
         std::fs::write(dir.path().join("other.md"), "other words\n").unwrap();
         assert_eq!(folder.scan().unwrap().created, 1);
         let other = landed(&folder, "other.md");
@@ -1090,6 +1096,7 @@ mod tests {
         folder.pull().unwrap();
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
+        // The witness: a file saved anew at a path whose file went is its edit.
         std::fs::remove_file(dir.path().join("other.md")).unwrap();
         std::fs::write(dir.path().join("other.md"), "other words, edited\n").unwrap();
         let scanned = folder.scan().unwrap();
@@ -1158,6 +1165,7 @@ mod tests {
                 && file.flag.is_none()),
             "{status:?}"
         );
+        // The witness: a file of another name that carries the item still holds a new file at its path.
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
         let held = folder.scan().unwrap();
@@ -1309,6 +1317,7 @@ mod tests {
             written.contains("changed elsewhere"),
             "{pulled:?} {written}"
         );
+        // The witness: unchanged, the same item goes once its grace has run, on a computer with no other folder.
         let (_, _alone) = registry::tests::own_registry();
         let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61b");
         std::fs::remove_file(dir.path().join("note.md")).unwrap();
@@ -1366,6 +1375,7 @@ mod tests {
         let observed = folder.observed_health().unwrap();
         assert_eq!(observed.pending_downloads, 0, "{observed:?}");
         assert!(observed.problems.is_empty(), "{observed:?}");
+        // The witness: an item whose file is gone under every name is a download its pull counts.
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         let unwritten = super::super::PullReport {
             flagged: vec![Flagged {
@@ -1402,6 +1412,7 @@ mod tests {
             !status.files.iter().any(|file| file.path == "note.md"),
             "{status:?}"
         );
+        // The witness: gone under every name, the file waits for its delete.
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         let status = folder.status().unwrap();
         assert!(
@@ -1472,6 +1483,7 @@ mod tests {
             "{scanned:?}"
         );
         drop(sealed.lock().unwrap().take());
+        // The witness: once the held file can be read, the file gone is journaled.
         let again = folder.scan().unwrap();
         assert_eq!(again.missing, 1, "{again:?}");
         assert_eq!(bound_item(&folder, "gone.md"), Some(gone));
@@ -1727,6 +1739,7 @@ mod tests {
             );
         };
 
+        // The witness: each command acts on this state before the pause.
         let witness = kept(folder);
         assert!(witness.contains("one.md"), "{witness}");
         assert_eq!(

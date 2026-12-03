@@ -710,6 +710,7 @@ describe("the status checker", () => {
       expect(read.unreadable, line).toHaveLength(1);
       expect(read.unreadable[0]).toMatchObject({ line: 2 });
       expect(read.unreadable[0]?.reason, line).toContain(reason);
+      // The witness: the same log without the line reads clean, so that line is what is reported.
       const without = readRequestLog(good.join("\n"));
       expect(without.unreadable, line).toEqual([]);
       expect(without.lines).toHaveLength(2);
@@ -807,6 +808,7 @@ describe("the status checker", () => {
       expect(stray.stderr).toContain("server.log:2: not JSON");
       expect(stray.stderr).toContain(WARNING);
       expect(stray.status).toBe(1);
+      // The witness: the same log without that line is clean.
       const strayRemoved = await run(stateWith([OBSERVED_200, OBSERVED_403]));
       expect(strayRemoved.stderr).toBe("");
       expect(strayRemoved.status).toBe(0);
@@ -889,6 +891,7 @@ describe("the sign-in routes", () => {
       },
     ]);
 
+    // The witness: a declared status passes, and so do the limiter's and the write lock's, which no route answers on its own account.
     const passed = reportStatuses(
       parseRequestLines(
         [consentLine(400), consentLine(429), consentLine(503)].join("\n"),
@@ -913,6 +916,7 @@ describe("the sign-in routes", () => {
           refused("/auth/verify-password"),
           refused("/auth/not-a-route/"),
           refused("/auth/change-password"),
+          // The witness: a served route under the pattern is still held.
           consentLine(418),
         ].join("\n"),
       ),
@@ -1007,6 +1011,7 @@ describe("the sign-in routes", () => {
       documentDeclaring([200]),
     );
     expect(report.undeclared).toEqual([]);
+    // Witness: a status the route does not declare is reported under it.
     const invalid = reportStatuses(
       parseRequestLines(JSON.stringify({ ...line, status: 418 })),
       documentDeclaring([200]),

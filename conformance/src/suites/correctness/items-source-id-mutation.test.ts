@@ -20,11 +20,6 @@ afterAll(async () => {
 
 describe("PATCH /items/:id source_id mutation", () => {
   it("refuses a move onto a natural key another item already holds", async () => {
-    // The natural key is unique per source, so moving one item onto
-    // another's key would leave two items a connector's next re-sync cannot
-    // tell apart. Refused rather than merged, and with its own code: a
-    // caller retrying a rename needs to know the target is taken rather
-    // than that its version was stale.
     const takenSourceId = `taken-${generateId()}`;
     const movingSourceId = `moving-${generateId()}`;
 
@@ -47,7 +42,6 @@ describe("PATCH /items/:id source_id mutation", () => {
     expect(collided.status).toBe(409);
     expect(collided.error?.error.code).toBe("source_id_conflict");
 
-    // Nothing moved: both items still answer under the keys they had.
     const after = await client.getItem(moving.data.item.id);
     expect(after.ok).toBe(true);
     expect(after.data.item.source_id).toBe(movingSourceId);

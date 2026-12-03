@@ -157,6 +157,7 @@ fn a_drain_reads_the_writes_its_files_wait_on_by_id_not_the_whole_queue() {
     folder.rebase_thinned().unwrap();
     let read = rows_read();
     assert!(read <= edit.len(), "read {read} queue rows");
+    // The witness: the answer the file waited on was read, and recorded.
     let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
         .unwrap()
         .unwrap();
@@ -488,6 +489,7 @@ fn a_folder_opened_at_an_origin_it_cannot_confirm_clears_nothing() {
     );
     drop(conn);
 
+    // The witness: once the origin confirms the copy's instance, the answered writes clear.
     assert_eq!(folder.clear_answered().unwrap(), 0);
     moved.on("/", vec![crate::scripted::root(crate::scripted::INSTANCE)]);
     folder.core.http().unwrap().confirm_origin().unwrap();

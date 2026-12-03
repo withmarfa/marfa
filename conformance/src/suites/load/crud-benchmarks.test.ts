@@ -1,16 +1,5 @@
-/**
- * CRUD micro-benchmarks.
- *
- * A per-operation latency table: create, read, update, list, transition, and
- * delete, each sampled sequentially so the numbers describe one operation's
- * cost rather than a queue's behavior. Sample counts come from the profile and
- * stay small; this is a baseline for comparison across runs, not a search for
- * the point where an operation degrades.
- *
- * Self-cleaning: every created id is tracked on the test context. The delete
- * benchmark removes some of those rows itself; `cleanup(ctx)` in `afterAll`
- * tolerates the resulting 404s and removes the rest.
- */
+// Each operation is sampled sequentially, so the numbers describe one operation's cost rather than a queue's. Sample counts come from the profile and stay small: a baseline for comparison across runs.
+// The delete benchmark removes some tracked rows itself; `cleanup(ctx)` tolerates the resulting 404s.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -26,12 +15,7 @@ const profile = getLoadProfile();
 const { writeSamples, readSamples } = profile.bench;
 
 const LIST_SAMPLES = Math.max(4, Math.round(readSamples / 3));
-/**
- * Write-shaped operations are an order of magnitude more expensive than reads
- * on a small target, so they are sampled more thinly. `create` keeps the full
- * count because its items are the read and update targets for the rest of the
- * file.
- */
+// Write-shaped operations cost an order of magnitude more than reads on a small target, so they are sampled more thinly. `create` keeps the full count because its items are the targets of the rest.
 const UPDATE_SAMPLES = Math.max(3, Math.round(writeSamples / 2));
 const MUTATION_SAMPLES = Math.max(3, Math.round(writeSamples / 3));
 
@@ -39,20 +23,12 @@ describe("CRUD micro-benchmarks", () => {
   let ctx: TestContext;
   let client: MarfaClient;
   const corpus = new Corpus({ seed: 7703 });
-  /** Items created by the create benchmark, reused as read/update targets. */
   const created: string[] = [];
-  /**
-   * The version each item was last seen at. The update door requires the
-   * version the caller read, and the create benchmark is the read: holding it
-   * here keeps the measured call one PATCH rather than a GET plus a PATCH,
-   * which would make the update number describe two round trips.
-   */
+  // The update door requires the version the caller read, and the create benchmark is the read: holding it keeps the measured call one PATCH, not a GET plus a PATCH.
   const versions = new Map<string, number>();
   const breakdown: Record<string, LoadMetrics> = {};
-  /** Every measured sample, across operations, for the file-level summary. */
   const allDurations: number[] = [];
 
-  /** Fold one operation's samples into both the table and the summary. */
   function recordOperation(
     label: string,
     durations: number[],

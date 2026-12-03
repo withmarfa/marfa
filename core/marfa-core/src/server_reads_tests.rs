@@ -1187,6 +1187,7 @@ fn the_bin_is_read_of_no_other_instance_at_the_copys_origin() {
     bin_answers(&server);
     let (dir, writer, reader) = writer_and_reader(&server);
 
+    // The witness: both handles read the bin of the copy's own instance.
     writer.bin(None, None, 50).unwrap();
     reader.bin(None, None, 50).unwrap();
     assert_eq!(server.seen("/items").len(), 2);
@@ -1262,6 +1263,7 @@ fn a_pin_sends_no_item_id_to_another_instance_at_the_copys_origin() {
         let core = copy_in_keyed(&server, dir.path(), "k");
         let pinned = core.pin(ITEM);
         if !replaced {
+            // The witness: the copy's own instance is asked for the item.
             assert_eq!(pinned.unwrap_err().code(), "not_found");
             assert_eq!(server.seen(&format!("/items/{ITEM}")).len(), 1);
             continue;
@@ -1291,6 +1293,7 @@ fn a_link_by_name_sends_no_name_to_another_instance_and_expires_the_copy() {
         let dir = tempfile::tempdir().unwrap();
         let core = copy_in_keyed(&server, dir.path(), "k");
 
+        // The witness: the copy's own instance is asked for the name.
         with_resolver(&core, &crate::NEVER_STOPPED, |resolver| {
             assert!(matches!(
                 resolver.resolve("Witness").unwrap(),

@@ -27,17 +27,9 @@ import {
 } from "../../utils/supervised-install.js";
 import { tuning, QUIET_TUNING } from "../../utils/tuning.js";
 
-/**
- * The trial of a new release after its swap: what the real `marfa server run`
- * counts, times and puts back, and what the new release's server settles. The
- * limits of 10 minutes and 2 hours are shortened through the variables a debug
- * build of `marfa` reads (`TARGET-INTERFACE.md`, "The command line's time
- * limits").
- */
+// The limits of 10 minutes and 2 hours are shortened through the variables a debug build of `marfa` reads (`TARGET-INTERFACE.md`).
 
-/** What a program replaced with another release reports. */
 const REPORTS_OTHER = "8.8.8";
-/** An old server that will not open the database. */
 const REFUSES = `#!/bin/sh
 echo 'this release will not open the database' >&2
 exit 78
@@ -74,7 +66,6 @@ function setUserVersion(install: Supervised, version: number): void {
   });
 }
 
-/** Puts a database an earlier release wrote in the instance's place. */
 function loadEarlierDatabase(install: Supervised): void {
   for (const suffix of ["", "-wal", "-shm"]) {
     rmSync(`${install.database}${suffix}`, { force: true });
@@ -102,7 +93,6 @@ function expectNewPrograms(install: Supervised): void {
   expect(existsSync(next(install))).toBe(false);
 }
 
-/** Starts the service once, and expects it to end with `status`. */
 async function endsWith(
   install: Supervised,
   status: number,
@@ -113,7 +103,6 @@ async function endsWith(
   return run;
 }
 
-/** The old release runs again and says how the update ended. */
 async function expectOldRuns(install: Supervised, outcome: string) {
   const run = install.run();
   await install.healthy();
@@ -135,7 +124,6 @@ async function outcome(install: Supervised, expected: string): Promise<Last> {
   return last(install)!;
 }
 
-/** A release newer than the one an update moved to. */
 const LATER_RELEASE = "9.9.10";
 
 async function startsAudited(install: Supervised): Promise<number> {
@@ -146,7 +134,6 @@ async function startsAudited(install: Supervised): Promise<number> {
   return listed.data.data.length;
 }
 
-/** `POST /update`, which must be refused, with what the refusal says. */
 async function refusedStart(install: Supervised) {
   const answer = await install.client.startUpdate();
   expect(answer.status, JSON.stringify(answer.data)).toBe(409);
@@ -162,7 +149,6 @@ async function refusedStart(install: Supervised) {
   return error;
 }
 
-/** `marfa update start`, as an owner runs it, whatever it exits with. */
 async function marfaUpdateStart(install: Supervised) {
   const marfa = process.env.MARFA_DEVICE_BIN!;
   return promisify(execFile)(marfa, ["update", "start"], {
@@ -186,10 +172,8 @@ describe("a start while an earlier update's record is kept", () => {
   it("refuses another start while an ended update's record is kept, before and after a restart, and keeps what it said", async () => {
     const install = await supervised();
     await install.swap("serve");
-    // The new marfa the owner will install, as the step says.
     const newMarfa = join(install.root, "new-marfa");
     renameSync(next(install), newMarfa);
-    // The server asks an old release that opens the database at another schema.
     install.replace(
       ".marfa-server.previous",
       `#!/bin/sh
@@ -561,8 +545,6 @@ echo 'marfa ${REPORTS_OTHER}'
     expect(ended.reason).toContain(
       `Install release ${NEW_RELEASE} on this host`,
     );
-    // The new `marfa` was put in place, did not report the release, and gave
-    // way to the old one again.
     expect(readFileSync(asked, "utf8")).toContain(
       `${join(install.programs, "marfa")}\n`,
     );
@@ -581,7 +563,6 @@ echo 'marfa ${REPORTS_OTHER}'
     const install = await supervised();
     await install.swap("serve");
     rmSync(next(install));
-    // The server asks an old release that opens the database at another schema.
     install.replace(
       ".marfa-server.previous",
       `#!/bin/sh
@@ -781,8 +762,6 @@ describe("marfa server run counts and times the starts of a new release", () => 
         MARFA_TEST_TRIAL_LIMIT_MS: "4000",
         MARFA_TEST_UPGRADE_LIMIT_MS: "60000",
       });
-      // The 7 s upgrade ran past the start's limit without being ended for it,
-      // and the start then had the whole limit again.
       expect(Date.now() - again).toBeGreaterThanOrEqual(7_000 + 4_000);
       expect(install.starts()).toEqual(["start", "upgraded"]);
       const why = "did not settle within 4 seconds of upgrading the database";
@@ -894,7 +873,6 @@ describe("marfa server run counts and times the starts of a new release", () => 
       );
       expectNewPrograms(install);
       expect(install.record("pending.json")).toBeNull();
-      // The next start of the service runs the new release.
       install.behave("exit 3");
       await endsWith(install, 3);
       expect(install.starts()).toHaveLength(3);
@@ -919,7 +897,6 @@ describe("what marfa makes under a umask that opens it to the group", () => {
     expect(await ended.exited, ended.said()).toBe(75);
     expect(modes(join(record, "last.json"))).toEqual(["600"]);
 
-    // With no data folder, `run` makes it and the folder of the record.
     const data = join(install.dir, "data");
     renameSync(data, join(install.root, "data-kept"));
     install.run({ umask: "002" });
@@ -943,7 +920,6 @@ describe("what marfa makes under a umask that opens it to the group", () => {
       install.run({ umask: "002" });
       await install.healthy();
       expect(modes(witness(install))).toEqual(["775"]);
-      // The log's folder is what `run` makes with no mode of its own.
       expect(modes(logs)).toEqual(["700"]);
     },
   );

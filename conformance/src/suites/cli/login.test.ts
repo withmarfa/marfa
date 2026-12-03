@@ -12,19 +12,7 @@ import { TEST_OWNER } from "../../utils/target.js";
 import { cliContext, once, releaseHeld } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
-/**
- * A person signs in: the binary prints a code and a link, the person
- * approves in a browser, and the binary holds the token. Driven headless
- * here: the approval is a signed-in browser session confirming the code on
- * the check step and posting to the consent door. The token is
- * printed rather than kept, and the client is registered over HTTP and
- * handed to the binary, so the binary finds nothing in the run's keychain,
- * or off macOS is refused one and reads that as nothing. The keychain round
- * trip is the crate's own test.
- *
- * What stays on the server: the owner, whom no door removes, and the
- * grant, whose refresh token is revoked when the file ends.
- */
+// Driven headless, with the token printed rather than kept, so the binary finds nothing in the run's keychain; the keychain round trip is the crate's own test.
 
 let c: CliContext;
 let refreshToken: string | undefined;
@@ -91,8 +79,7 @@ describe("the owner", () => {
   });
 
   it("signs in with a device code approved in a browser session, and the token reaches the data plane", async () => {
-    // The client, registered the way the binary registers itself, so the
-    // binary is handed an id rather than keeping one.
+    // Registered as the binary registers itself, so it is handed an id rather than keeping one.
     const registration = await fetch(`${c.apiUrl}/oauth/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -111,7 +98,6 @@ describe("the owner", () => {
     expect(registration.status).toBe(201);
     clientId = ((await registration.json()) as { client_id: string }).client_id;
 
-    // The binary starts the flow and prints the code as its first line.
     const login = c.cli
       .as(undefined)
       .hold([
@@ -143,9 +129,6 @@ describe("the owner", () => {
     expect(first.verification_uri_complete).toContain(first.user_code);
     expect(first.scope).toContain("*:read");
 
-    // The person: a browser session on the sign-in surface's own origin,
-    // which is where the link points, the check step, the consent screen, an
-    // approval of everything the screen offers.
     const origin = new URL(first.verification_uri_complete).origin;
     const signIn = await postSignInForm(origin, origin, TEST_OWNER);
     expect(signInOutcome(signIn)).toBe("signed_in");
@@ -178,10 +161,8 @@ describe("the owner", () => {
     });
     expect(approved.status).toBe(200);
 
-    // The binary's poll answers the token set, printed after the code line.
     const code = await once(login, "close");
     expect(code, stderr).toBe(0);
-    // Asking for a device code and for the token changes no data.
     expect(stderr).not.toContain("marfa: writing to");
     const rest = stdout.slice(stdout.indexOf("\n") + 1);
     const token = JSON.parse(rest) as {
@@ -195,7 +176,6 @@ describe("the owner", () => {
     expect(token.scope).toContain("*:read");
     refreshToken = token.refresh_token ?? undefined;
 
-    // The token reaches the data plane, and the binary knows whose it is.
     const me = await c.cli.as(token.access_token).json<{
       credential: {
         kind: string;
@@ -223,7 +203,6 @@ describe("the owner", () => {
       .json<{ data: unknown[] }>(["items", "list", "--type", "core.note"]);
     expect(Array.isArray(listed.data)).toBe(true);
 
-    // Once the token has ended, whoami says so with the credential exit code.
     const revoked = await fetch(`${c.apiUrl}/oauth/revoke`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -363,7 +342,6 @@ describe("a sign-in whose device code is no longer valid", () => {
     await server.stop();
   });
 
-  /** `login` started against the server, held until its code line is read. */
   async function startLogin(): Promise<{
     ended: Promise<number | null>;
     stderr: () => string;
@@ -389,7 +367,6 @@ describe("a sign-in whose device code is no longer valid", () => {
     };
   }
 
-  /** What the failed login printed last: the refusal envelope. */
   function refusal(stderr: string): {
     error: { code: string; message: string };
     exit: number;

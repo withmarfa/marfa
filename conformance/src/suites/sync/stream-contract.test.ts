@@ -23,26 +23,8 @@ import {
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "A replay is what a live subscriber would have seen": what a subscription
- * promises about where it starts and about what it carries.
- *
- * Both cases here are about a client believing it is current when it is not,
- * and neither produces an error at any point.
- *
- * Hydration subscribes before it reads, so that a write landing between the
- * two arrives as an event rather than being missed. That ordering only works
- * if the client can say which point its read is relative to — and the only
- * party that knows is the server, at the moment it opens the stream. Without
- * an announcement the client has to invent one: resume from nothing and
- * replay a backlog it has already read, or resume from the first event it
- * happens to see and lose whatever preceded it.
- *
- * A filtered subscription is the same failure with a narrower blast radius. A
- * client that subscribes to the types it holds and is sent no edge events
- * keeps a graph that decays quietly: edges it holds are gone, edges it does
- * not hold exist, and every item in the listing is correct.
- */
+// Hydration subscribes before it reads, so a write between the two arrives as an event; that only works if the server, at the moment it opens the stream, says which point the read is relative to. Without an announcement the client resumes from nothing and replays a backlog, or from the first event it sees and loses what preceded it.
+// A filtered subscription is the same failure with a narrower blast radius: a client sent no edge events keeps a graph that decays quietly.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -74,7 +56,6 @@ async function makeNote(body: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** Every item id named by any frame in a set. */
 function itemIds(events: { data: unknown }[]): Set<string> {
   return new Set(
     events
@@ -101,14 +82,7 @@ describe("the stream announces where it starts", () => {
         ?.properties?.body === PROBE_BODY;
 
     const opened = await withStream(apiUrl, apiKey, {}, async (stream) => {
-      // The probe is written the moment the announcement arrives, from
-      // inside the read, so it is the first write after the announced
-      // position by observation rather than by a pause: a server slow to
-      // read its head would otherwise see the probe land before the head,
-      // at or below the cursor it then announces. The probe's frame is
-      // recognized by its body, because it can arrive before the write's
-      // own response does. A stream that never announces never writes the
-      // probe and fails here on the wait, which is the control.
+      // The probe is written the moment the announcement arrives, from inside the read, so it is the first write after the announced position by observation rather than a pause. Its frame is recognized by its body, because it can arrive before the write's own response. A stream that never announces never writes it and fails on the wait, which is the control.
       let writing: Promise<string> | undefined;
       const { events } = await collectUntil(
         stream,
@@ -132,9 +106,6 @@ describe("the stream announces where it starts", () => {
     });
     const { frame: announced, probe, events: firstRead } = opened;
 
-    // Whatever the frame is called, the value has to be usable as a resume
-    // point. Asserting on the frame's name or shape would pin an announcement
-    // that says nothing; asserting that it resumes is the rule.
     const cursor =
       (announced.data as { cursor?: unknown })?.cursor ?? announced.id;
     expect(
@@ -179,16 +150,8 @@ describe("the stream announces where it starts", () => {
       replayed.has(probe),
       "resuming from the announced cursor missed the first write after it, so the announcement names a position past the head",
     ).toBe(true);
-    // And every id the first stream delivered above the cursor, not the
-    // probe alone: another fixture's write landing between the
-    // announcement and the probe is carried by the first stream too, and
-    // a resume has to bring it back. Ids at or below the cursor are left
-    // out on purpose. A write that lands between the subscription
-    // attaching and the head read is delivered live under an id the
-    // announcement then covers, and from ids alone a correct server
-    // delivering it cannot be told from one announcing its head one too
-    // high; the probe check above is exact for that case, since the probe
-    // is written after the announcement.
+    // Every id the first stream delivered above the cursor, not the probe alone: another fixture's write between the announcement and the probe is carried too.
+    // Ids at or below the cursor are left out on purpose: a write landing between the subscription attaching and the head read is delivered live under an id the announcement covers, indistinguishable by ids from a head announced one too high; the probe check above is exact for that.
     const cursorId = BigInt(String(cursor));
     const resumedIds = new Set(
       events
@@ -257,7 +220,6 @@ describe("the stream says when it is live", () => {
       cursor >= head,
       `the live cursor ${String(cursor)} sits below the announced head ${String(head)}`,
     ).toBe(true);
-    // After the replay, which delivered the note and never the bookmark.
     expect(itemIds(events).has(note)).toBe(true);
     expect(itemIds(events).has(bookmark.data.item.id)).toBe(false);
     expect(events.indexOf(live!)).toBeGreaterThan(
@@ -266,8 +228,6 @@ describe("the stream says when it is live", () => {
       ),
     );
 
-    // Resuming from it: nothing the replay covered comes back, the item it
-    // never delivered included, and a write made after it does.
     const after = await makeNote("live-after");
     const { events: resumed } = await withStream(
       apiUrl,
@@ -327,10 +287,7 @@ describe("a filtered stream carries the graph", () => {
         trackItem(ctx, source.data.item.id);
         trackItem(ctx, target.data.item.id);
 
-        // The exclusion control. A filter that admits everything would pass
-        // the edge assertion below without filtering at all, and a reader
-        // would take a stream with no filtering for a filter that is truthful
-        // about edges.
+        // The exclusion control: a filter that admits everything would pass the edge assertion below without filtering at all.
         const unrelated = await client.createItem({
           type: "core.task",
           source: ctx.source,
@@ -350,12 +307,7 @@ describe("a filtered stream carries the graph", () => {
         expect(edge.ok).toBe(true);
         trackEdge(ctx, edge.data.edge.id);
 
-        // A sentinel note written after the edge. The stream delivers both
-        // kinds in id order, so its frame arriving is proof the edge's
-        // frame, published before it, has arrived or was withheld; and a
-        // note passes the filter whatever the answer about edges is, so a
-        // server withholding edges still ends the read with a finding
-        // rather than a timeout that names the wrong thing.
+        // A sentinel note written after the edge: both kinds arrive in id order, and a note passes the filter whatever the answer about edges, so a server withholding edges ends the read with a finding rather than a misleading timeout.
         const sentinel = await client.createItem({
           type: "core.note",
           source: ctx.source,
@@ -408,7 +360,6 @@ describe("a filtered stream carries the graph", () => {
           context.signal,
         );
 
-        // Both ends are notes, a type the filter excludes.
         const source = await makeNote("unfiltered-edge-source");
         const target = await makeNote("unfiltered-edge-target");
         const edge = await client.createEdge({

@@ -757,6 +757,7 @@ mod tests {
         let conn = testing::conn();
         let delete = queued(&conn, WriteKind::DeleteItem, "a", Some(2));
         keep_receipt(&conn, &delete, None).unwrap();
+        // The witness: the removal is kept.
         assert_eq!(removal_receipts(&conn).unwrap().len(), 1);
         let restore = queued(&conn, WriteKind::RestoreItem, "a", None);
         keep_receipt(
@@ -774,6 +775,7 @@ mod tests {
         let conn = testing::conn();
         let delete = queued(&conn, WriteKind::DeleteItem, "a", Some(2));
         keep_receipt(&conn, &delete, None).unwrap();
+        // The witness: a transition into the bin keeps the removal.
         let binned = queued_with(
             &conn,
             WriteKind::TransitionItem,
@@ -824,6 +826,7 @@ mod tests {
         let conn = testing::conn();
         let delete = deleting(&conn);
         answered(&conn, &delete, "accepted", None);
+        // The witness: a delete answers for the row's absence.
         assert!(!server_gave(&conn, Subject::Item, "a").unwrap());
         let active = queued_with(
             &conn,
@@ -925,6 +928,7 @@ mod tests {
         made.version = 0;
         store::upsert_edge(&conn, &made).unwrap();
         assert!(keep_missing(&conn, Subject::Edge, "given").unwrap());
+        // The witness: the edge and its receipt are kept.
         assert!(store::edge_by_id(&conn, "given").unwrap().is_some());
         assert_eq!(unseen(&conn), vec![("given".into(), None, false)]);
 

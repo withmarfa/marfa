@@ -9,12 +9,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 import { MarfaClient } from "../../client/api.js";
 import { Cli, cliContext, type CliContext, requireBinary } from "./harness.js";
 
-/**
- * An owner installs a plugin from the terminal: from a bundle file, from a
- * source folder, and by name from a release this file serves itself, never
- * from the plugins repository.
- */
-
 let c: CliContext;
 let root: string;
 
@@ -59,7 +53,6 @@ function bundleOf(name: string, id: string, version: string) {
   };
 }
 
-/** A source folder holding `plugin.json` and one type with its guidance. */
 function sourceFolder(name: string, id: string): string {
   const folder = join(tempFolder("marfa-plugin-source-"), name);
   mkdirSync(join(folder, "types"), { recursive: true });
@@ -77,7 +70,6 @@ interface Asked {
   headers: IncomingHttpHeaders;
 }
 
-/** A release on a local port serving `files` by name, keeping what it was asked. */
 async function release(
   files: Record<string, string>,
 ): Promise<{ url: string; asked: Asked[]; server: Server }> {
@@ -352,7 +344,6 @@ describe("plugins from the terminal", () => {
       );
       expect(versioned.code, versioned.stdout).toBe(2);
       expect(versioned.stderr).toContain(`./${name}`);
-      // The two requests of the install above, and none for the refusal.
       expect(served.asked).toHaveLength(2);
 
       const folder = await cli.run(

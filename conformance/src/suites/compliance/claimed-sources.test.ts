@@ -390,6 +390,7 @@ describe("a write naming a source", () => {
       "the refusal names the type of an item its key may not read",
     ).not.toContain("core.bookmark");
 
+    // Its witness is below: the key that may write the item is refused on this path too, naming its id and type.
     const mismatched = await both.bulkItems({ atomic: false, items: [entry] });
     expect(
       mismatched.status,
@@ -1465,6 +1466,7 @@ describe("a key's claims", () => {
           appKey.data.oauth_client_id,
           "the app's key does not say an app made it, so nothing below is about an app's key",
         ).toBeDefined();
+        // Its witness is the widened key below, whose claims the same field answers.
         expect(
           appKey.data.sources,
           "a key an app made claims a source, though an app claims none to give it",

@@ -21,6 +21,7 @@ describe("stageLogs", () => {
     );
     writeFileSync(join(state, "marfa.db"), `not a log ${CODE}`);
 
+    // The witness: every source holds the proof.
     for (const source of ["server.log", "server.stderr"]) {
       expect(readFileSync(join(state, source), "utf8")).toContain(CODE);
     }

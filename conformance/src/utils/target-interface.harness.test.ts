@@ -70,6 +70,7 @@ describe("the clock", () => {
   );
 
   it("moves forward, refuses a step back, and survives a restart", async () => {
+    // The witness: the server reads the system clock until it is moved.
     expect(Math.abs((await serverNow()) - Date.now())).toBeLessThan(10_000);
 
     await server.advanceClock(HOUR_MS);
@@ -158,6 +159,7 @@ describe("a fault", () => {
   });
 
   it("is gone after a restart, and a held run is waited for until it is cleared", async () => {
+    // The witness: the fault is armed before the restart.
     expect(await server.faults()).not.toEqual([]);
     await server.restart();
     expect(await server.faults()).toEqual([]);
@@ -221,6 +223,7 @@ describe("the server log", () => {
 
   it("holds JSON lines only, and what else the process prints goes to its own file", async () => {
     const log = readRequestLog(stateLog("server.log"));
+    // The witness: the log holds requests the gate reads, and the probe ran.
     expect(log.lines.length).toBeGreaterThan(0);
     expect(stateLog("server.stderr")).toContain("probe warning");
     expect(stateLog("server.stderr")).toContain("probe stderr line");
@@ -241,6 +244,7 @@ describe("the working files", () => {
 
   it("names the files the server holds in its working folder, and none when it holds none", async () => {
     expect(await server.scratch()).toEqual([]);
+    // The witness: a file in the folder is named.
     mkdirSync(folder(), { recursive: true });
     writeFileSync(join(folder(), "b"), "");
     writeFileSync(join(folder(), "a"), "");

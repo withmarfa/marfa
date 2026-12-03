@@ -836,6 +836,7 @@ fn a_pass_that_wrote_a_file_leaves_the_folder_at_rest() {
         "a tick ran another pass over the file the pull had just written"
     );
 
+    // The witness: an event naming a file a person has since edited or removed is not passed over.
     std::fs::write(&note, "a person's edit\n").unwrap();
     assert!(!folder.stands_as_read(&note));
     std::fs::remove_file(&note).unwrap();
@@ -930,6 +931,7 @@ fn a_quiet_watch_over_a_refused_placement_wakes_once_the_key_can_be_read_again()
         "a placement was sent under the refusal that withholds it"
     );
 
+    // The witness for the rest: the watch is not run for the refusal at every tick.
     for _ in 0..30 {
         assert!(
             !passes.tick(&folder).unwrap(),

@@ -498,6 +498,7 @@ mod tests {
         for title in ["It`s", "Before <!-- after"] {
             let body = "See [[Old]] and `x` here, then [[Other]] <!-- c --> -->.\n";
             let renamed = titled(&[("Old", title)]);
+            // The witness: renamed by title, the body reads as other links.
             let by_title = rewritten(body, &renamed);
             assert_ne!(
                 text::link_parts(&by_title).len(),
@@ -537,6 +538,7 @@ mod tests {
         assert_eq!(relinked(body, &renamed), None);
         let quoted = "> [!note]\n> | Note | Link |\n> | --- | --- |\n> | One | [[Old]] |\n";
         assert_eq!(relinked(quoted, &renamed), None);
+        // The witness: the same link outside a table is rewritten.
         let outside = "[[Old]] outside\n";
         assert_eq!(
             relinked(outside, &renamed),

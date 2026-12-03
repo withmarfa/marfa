@@ -33,6 +33,7 @@ describe("the routes the server serves and does not publish", () => {
   const rowed = new Set(rows.map((row) => `${row.method} ${row.path}`));
 
   it("are read from the server's list, which holds the routes the chapter names", () => {
+    // The witness: the list read is the whole list, a private route and a public one among them.
     expect(unpublishedRoutes().length).toBeGreaterThan(served.length);
     expect(served).toContain("POST /mcp");
     expect(served).toContain("GET /auth/sign-in");

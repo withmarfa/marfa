@@ -12,12 +12,7 @@ import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope, Outcome } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * `items add` and `items attach` hash a regular file and ask which items hold
- * those bytes before they upload the path. A forwarding server in front of the
- * real one shows which requests the binary sent and in what order, and answers
- * the lookup the way a server without it would.
- */
+// A forwarding server in front of the real one shows which requests the binary sent and in what order.
 
 let c: CliContext;
 let dir: string;
@@ -31,8 +26,6 @@ let pageFront: Server;
 let pageCli: Cli;
 const seen: string[] = [];
 
-/** What a forwarding server does with `POST /items/blobs`: pass it on, or
- *  answer it itself. `page` answers the holders in `pageAnswer`. */
 type Lookup =
   | "pass"
   | "no-route"
@@ -42,15 +35,11 @@ type Lookup =
   | "two-entries"
   | "page";
 
-/** The page a `page` lookup answers, so one server can believe a full page and
- *  then contradict it. */
 let pageAnswer: { count: number; more: boolean } = { count: 20, more: true };
 
-/** The contract the booted server names. A success without it is not read. */
 let contract = "";
 
-/** Run when the lookup reaches the forwarding server `front`, with the number
- *  of lookups it has had: the moment a file is replaced under a check. */
+// Runs when the lookup reaches `front`: the moment a file is replaced under a check.
 let onLookup: ((count: number) => void) | undefined;
 let lookups = 0;
 
@@ -63,8 +52,6 @@ function reply(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-/** A server on a local port that forwards every request to `upstream`, and
- *  answers `POST /items/blobs` itself as `lookup` says. */
 async function forwarding(
   upstream: string,
   lookup: Lookup,
@@ -189,7 +176,6 @@ interface Held {
   data: { hash: string; items: { id: string }[]; more: boolean }[];
 }
 
-/** A file of bytes no other run sends, and the hash the server names them by. */
 function newFile(name: string): { path: string; hash: string } {
   const path = join(dir, `${randomUUID()}-${name}`);
   const bytes = Buffer.from(`duplicate-file ${randomUUID()}`);
@@ -200,9 +186,7 @@ function newFile(name: string): { path: string; hash: string } {
   };
 }
 
-/** What replaces the bytes at `path`, as a person saving over a file does:
- *  written beside it and renamed over it, so a reader that has the old file
- *  open keeps the old bytes. Answers the new hash. */
+// As a person saving over a file does: written beside it and renamed over it, so an open reader keeps the old bytes.
 function replaceBytes(path: string, text: string): string {
   const bytes = Buffer.from(text);
   writeFileSync(`${path}.new`, bytes);
@@ -210,15 +194,13 @@ function replaceBytes(path: string, text: string): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/** Writes `text` into the open file, the same inode, so a reader of that
- *  file sees the new bytes. Answers their hash. */
+// Writes into the open file, the same inode, so a reader of that file sees the new bytes.
 function writeInto(path: string, text: string): string {
   const bytes = Buffer.from(text);
   writeFileSync(path, bytes);
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/** Every item that holds `hash`, tracked so the file's cleanup removes it. */
 async function holders(hash: string): Promise<string[]> {
   const answer = await c.cli.json<Held>(["items", "blobs", hash]);
   const ids = answer.data[0]?.items.map((item) => item.id) ?? [];
@@ -226,15 +208,12 @@ async function holders(hash: string): Promise<string[]> {
   return ids;
 }
 
-/** What the binary said on standard error, but for the line it writes before
- *  every write to say where the write goes. */
 function notes(stderr: string): string[] {
   return stderr
     .split("\n")
     .filter((line) => line !== "" && !line.startsWith("marfa: writing to "));
 }
 
-/** The posts the binary sent since `mark`, in order. */
 function sentSince(mark: number): string[] {
   return seen.slice(mark).filter((line) => line.startsWith("POST "));
 }
@@ -287,7 +266,6 @@ describe("adding a file an item already holds", () => {
     ]);
     expect(await holders(hash)).toEqual([answer.item.id]);
 
-    // The same path, once an item holds it, produces the warning and duplicates.
     const again = await frontCli.run(["--json", "items", "add", path]);
     expect(again.code, again.stderr).toBe(0);
     const matched = JSON.parse(again.stdout) as ItemEnvelope & {
@@ -323,7 +301,6 @@ describe("adding a file an item already holds", () => {
     expect(answer.duplicates.more).toBe(false);
     expect(notes(outcome.stderr)).toHaveLength(1);
     expect(outcome.stderr).toContain(first.item.id);
-    // The same, with no --json: standard input is no terminal either.
     const plain = await c.cli.run(["items", "add", path]);
     expect(plain.code, plain.stderr).toBe(0);
     expect(notes(plain.stderr)).toHaveLength(1);
@@ -1071,7 +1048,6 @@ describe("adding a file an item already holds", () => {
       path,
     ]);
     expect(skipped.code, skipped.stderr).toBe(0);
-    // One line for the file and one for each of the two items that hold it.
     expect(skipped.stdout.split("\n").filter((l) => l !== "")).toHaveLength(3);
     expect(skipped.stdout).not.toContain("\u001b");
     expect(skipped.stdout).toContain("\\u{1b}");

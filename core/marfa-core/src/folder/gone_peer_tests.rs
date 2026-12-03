@@ -294,6 +294,7 @@ fn a_held_delete_outlasts_a_pass_that_cannot_read_its_directory() {
         held(&a.status().unwrap(), "sub/held.txt"),
         Some(("held", Some("unsure")))
     );
+    // The witness: the person's trash sends the delete the hold kept.
     let settled = a
         .settle_held(&["sub/held.txt".into()], Settle::Trash)
         .unwrap();
