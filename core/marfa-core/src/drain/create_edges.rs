@@ -28,7 +28,7 @@ fn key(item: &str) -> String {
     format!("{OWED}{item}")
 }
 
-/// The answer carries one page of each type (`edges/hydrate-cap`), none for a type a source filter leaves out (`edges/read-source-filter`), and none for a repeat answered as acknowledged.
+/// Runs in the transaction that settles `row`. The answer carries one page of each type (`edges/hydrate-cap`), none for a type a source filter leaves out (`edges/read-source-filter`), and none for a repeat answered as acknowledged.
 pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireItem) -> Result<()> {
     let draft = Draft::from_payload(&store::payload_of(conn, &row.id)?)?;
     let mut owed: BTreeMap<String, Owed> = BTreeMap::new();
@@ -91,6 +91,7 @@ pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &st
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
     context.check(&tx)?;
+    // Taken by another drain since it was read.
     if store::meta_get(&tx, &key(item))?.as_deref() != Some(recorded.as_str()) {
         return Ok(());
     }

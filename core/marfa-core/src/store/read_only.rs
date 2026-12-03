@@ -13,7 +13,7 @@ pub(crate) fn mark_read_only_read(conn: &Connection) -> Result<(), CoreError> {
     meta_set(conn, META_READ_ONLY_READ, &at.to_string())
 }
 
-/// the server's `read_only`. A time ahead of the clock says nothing of how
+/// Whether the copy has gone `every` or longer since its rows were held to the server's `read_only`. A time ahead of the clock says nothing of how
 /// long it has been, so it owes one too.
 pub(crate) fn read_only_owed(
     conn: &Connection,

@@ -44,17 +44,19 @@ pub const META_HYDRATE_RESUME: &str = "hydrate_resume";
 
 pub const META_REFILL: &str = "refill";
 
+/// Absent until a catalog is first held, which is how a copy that has never held one is told from an instance with no types.
 pub const META_CATALOG_VERSION: &str = "catalog_version";
 
 pub const META_LOCAL_CATALOG: &str = "local_catalog";
 
 pub const META_DRAIN_OWED: &str = "drain_owed";
 
-/// Removing an answered queue row does not move it: that row is no longer laid over the copy.
+/// Moved by the triggers in `schema.sql` when the copy changes, so a reader can detect changes made by its own connection. Removing an answered queue row does not move it: that row is no longer laid over the copy.
 pub const META_COPY_REVISION: &str = "copy_revision";
 
 pub const META_STORE_ID: &str = "store_id";
 
+/// The highest `seq` the store has given a queued write, kept by the trigger `queue_seq_given` in `schema.sql`.
 pub const META_QUEUE_SEQ: &str = "queue_seq";
 
 pub const META_RELEASE: &str = "release";
@@ -148,10 +150,12 @@ pub fn meta_delete_under(conn: &Connection, prefix: &str) -> Result<(), CoreErro
     Ok(())
 }
 
+/// A value no other state of the types has held: triggers on `types` set it in the transaction that changes them.
 pub fn types_stamp(conn: &Connection) -> Result<Option<String>, CoreError> {
     meta_get(conn, META_TYPES_STAMP)
 }
 
+/// What the root last said this server takes in one request. Fresh in a drain once it has confirmed the instance, which reads the root.
 pub fn request_limit(conn: &Connection) -> Result<Option<usize>, CoreError> {
     Ok(meta_get(conn, META_REQUEST_LIMIT)?.and_then(|limit| limit.parse().ok()))
 }
@@ -201,6 +205,7 @@ pub fn meta_delete(conn: &Connection, key: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Zero for a store whose copy has never changed.
 pub fn copy_revision(conn: &Connection) -> Result<u64, CoreError> {
     match meta_get(conn, META_COPY_REVISION)? {
         Some(value) => value
@@ -283,7 +288,7 @@ pub(crate) fn edge_changes_floor(conn: &Connection) -> Result<i64, CoreError> {
     }
 }
 
-/// The latest row always stays: the triggers number the next change from it.
+/// Prunes only past twice `keep`, so it runs about once in `keep` removals: each run reads every held edge's row. The latest row always stays, since the triggers number the next change from it. Only the writer calls this: it writes, and a reading handle never does.
 pub(crate) fn prune_edge_changes(conn: &Connection, keep: usize) -> Result<(), CoreError> {
     let keep = i64::try_from(keep.max(1)).unwrap_or(i64::MAX / 2);
     let removed = |conn: &Connection| -> rusqlite::Result<i64> {

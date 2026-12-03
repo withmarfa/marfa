@@ -354,7 +354,7 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
     }
 }
 
-/// The server credits an upload to the credential that sent it, and refuses a file write whose bytes the writing credential neither sent nor may read (`blobs/proof-file-refused`).
+/// The server credits an upload to the credential that sent it, and refuses a file write whose bytes the writing credential neither sent nor may read (`blobs/proof-file-refused`). So each taken upload sent under another credential is sent again ahead of the writes that wait on it.
 pub(super) fn send_uploads_as(core: &Core, http: &Http) -> Result<()> {
     let mut conn = core.conn()?;
     core.write_down_renewals(&conn)?;

@@ -100,6 +100,7 @@ pub fn refuse_edge_writes(conn: &Connection, id: &str, reason: &str) -> Result<(
     drop_beneath(conn, Subject::Edge, id)
 }
 
+/// Call after anything puts the server's row into the copy. The row is indexed as the type it is laid over as, since a waiting retype moves it.
 pub fn lay_waiting_writes_over(
     conn: &Connection,
     item_id: &str,
@@ -118,6 +119,7 @@ pub fn lay_waiting_writes_over(
     .pop() else {
         return Ok(());
     };
+    // A row whose stored properties cannot be read has nothing to lay the writes over: they stay queued, and failing here would fail a hydration or a catch-up for one damaged row.
     if damaged.why(item_id).is_some() {
         return Ok(());
     }

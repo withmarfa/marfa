@@ -164,6 +164,7 @@ pub(super) fn hold(
     Ok(held)
 }
 
+/// In the transaction that marks `lead` sent.
 pub(super) fn mark_joined(
     conn: &Connection,
     lead: &QueuedWrite,
@@ -405,8 +406,7 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
     })
 }
 
-/// in-flight anchor ends with the count unless the count is an in-flight
-/// answer's own (`ends_anchor` false).
+/// The in-flight anchor ends with the count unless the count is an in-flight answer's own (`ends_anchor` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],

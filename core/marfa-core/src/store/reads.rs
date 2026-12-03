@@ -291,7 +291,7 @@ pub(crate) fn unreadable(error: &CoreError) -> bool {
     matches!(error, CoreError::Store(message) if message.starts_with(UNREADABLE_PROPERTIES))
 }
 
-/// object. The text is not echoed: it is the person's content.
+/// What a read does with a row whose stored properties are not one JSON object. The text is not echoed: it is the person's content.
 pub enum Unreadable {
     Refuse,
     Keep(HashMap<String, String>),
@@ -340,7 +340,7 @@ pub(super) fn split_properties(text: &str) -> (Map<String, Value>, Option<String
     }
 }
 
-/// its own level. The parse refuses nesting past its own limit, so the
+/// Whether `value` nests arrays and objects more than `levels` deep, counting its own level. The parse refuses nesting past its own limit, so the
 /// recursion is bounded.
 fn deeper_than(value: &Value, levels: usize) -> bool {
     match value {

@@ -29,7 +29,7 @@ impl Removing {
     }
 }
 
-/// ends, and none outlives the process. Taken only under the connection's
+/// In memory, not in the store: a hold ends with its request however that ends, and none outlives the process. Taken only under the connection's
 /// lock, which every write to the queue also holds.
 #[derive(Default)]
 pub(crate) struct Removals(Mutex<HashMap<String, Removing>>);

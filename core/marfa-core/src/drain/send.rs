@@ -97,6 +97,7 @@ pub(super) fn send_queue(
         store::unblock_self_clearing(&conn)?;
     }
     send_uploads_as(core, http)?;
+    // A server that cannot be read cannot be written to either, so nothing is sent.
     let unconfirmed = owed && !confirm(report)?;
     if !unconfirmed && let Some(why) = read_owed_backs(core, stop, pass)? {
         report.unavailable = Some(why.reason);
@@ -239,6 +240,7 @@ pub(super) fn send_queue(
         }
         let replacing = resending.as_ref().map(|stuck| stuck.verdict_at);
         if let Some(stuck) = &resending {
+            // Released, withdrawn or answered while the test was out: not the same attempt any more, so nothing is sent for it.
             let same = store::queued_write(&*core.conn()?, &row.id)?
                 .is_some_and(|now| now.verdict.is_none() && now.idempotency_key == stuck.key);
             if !same {
@@ -284,6 +286,7 @@ pub(super) fn send_queue(
             other => other,
         };
         match ready {
+            // Ready when first sent this pass: what changed since is not for a send again to decide, so it waits as it was.
             _ if role == Role::Resend && !matches!(ready, Readiness::Ready) => {
                 if let Some(stuck) = &resending {
                     leave_waiting(stuck, report);
@@ -1129,6 +1132,7 @@ fn payload_to_send(
     let (Some(r#type), Some(source_id)) = (text("type"), text("source_id")) else {
         return Ok(Ok(payload));
     };
+    // Learned for every send: under another credential, the source it was stamped with is where a read finds what it made.
     if text("source").is_none()
         && let Err(error) = own_source(core, http, stop, lookups)?
     {
@@ -1142,6 +1146,7 @@ fn payload_to_send(
         }
     };
     let known = match lookups.source(&body) {
+        // The lookup's schema refuses an empty value.
         Some(source) if !source.is_empty() && !source_id.is_empty() => {
             let key = (r#type, source, source_id);
             if !lookups.keys.contains_key(&key) {

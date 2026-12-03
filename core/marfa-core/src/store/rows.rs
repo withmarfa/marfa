@@ -239,7 +239,7 @@ fn rename_shown_edges(conn: &Connection, local: &str, answered: &str) -> Result<
     Ok(())
 }
 
-/// key resolved, and returns the dependent writes it refused. Only writes
+/// Moves the copy onto `answered`, the held row a refused create's natural key resolved, and returns the dependent writes it refused. Only writes
 /// that add (a tag, an edge, an edge's end moved to it, an item drawn to it)
 /// carry over: any other was made against this device's row and would act on
 /// another device's.

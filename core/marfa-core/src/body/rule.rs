@@ -24,9 +24,7 @@ pub(crate) const LINK_EDGE: &str = "references";
 pub(crate) const ATTACHMENT_EDGE: &str = "attached-to";
 const PLACEMENT_EDGE: &str = "in-folder";
 
-/// properties are not JSON names no path: SQLite raises on such text, so each
-/// JSON function is behind `json_valid` in a `CASE`, which SQLite evaluates in
-/// order where it promises no order for `AND`.
+/// A placement whose stored properties are not JSON names no path: SQLite raises on such text, so each JSON function is behind `json_valid` in a `CASE`, which SQLite evaluates in order where it promises no order for `AND`.
 pub(crate) struct Placements;
 
 impl Paths for Placements {
@@ -75,6 +73,7 @@ pub enum BodyTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BodyName {
     pub text: String,
+    /// What it is read as: before any `|` or `#`, an embed's path or name.
     pub name: String,
     pub target: BodyTarget,
 }
@@ -82,6 +81,7 @@ pub struct BodyName {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BodyLinks {
     pub links: Vec<BodyName>,
+    /// Embeds of files; an embed of a note is text.
     pub embeds: Vec<BodyName>,
 }
 
@@ -288,10 +288,13 @@ impl<'c> Embeds<'c> {
 
 #[derive(Clone, Copy)]
 enum Reading<'a> {
+    /// The body the rows were recorded for: a row names the link's item before anything else.
     Previous,
+    /// A body written since: a row answers only a link the body it was recorded for also carried, and an id only when the row names that id.
     Written(Option<&'a [String]>),
 }
 
+/// For a body already written, in this order: an id the copy holds; the item the link's edge was made to, while that edge stands; an item the host already references; else it waits for the server.
 fn link_offline(
     conn: &Connection,
     host: &str,
@@ -1344,6 +1347,7 @@ fn rederive_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()>
         &recorded(conn, host)?,
         Reading::Previous,
     )?;
+    // Each embed on its own: a link naming the same file first does not stand for the embed's edge here.
     let mut queued: Vec<&str> = Vec::new();
     for (kind, _, other) in &read.found {
         if *kind == Kind::Embed
@@ -1404,6 +1408,7 @@ pub(crate) fn after_answers(conn: &mut Connection) -> Result<()> {
     after_answers_of(conn, None)
 }
 
+/// Reads every answer but takes out of the queue only the writes named: an edge create left by a refusal that was not named stays for the next call that names it or names none.
 pub(crate) fn after_answers_of(conn: &mut Connection, named: Option<&[String]>) -> Result<()> {
     let tx = conn.transaction()?;
     after_answers_in(&tx, named)?;

@@ -266,7 +266,7 @@ fn uncarried(conn: &Connection) -> Result<Option<&'static str>, CoreError> {
     Ok(None)
 }
 
-/// schema. Read-only in SQLite rather than by promise, because a read-write
+/// Opens another process's store to read: makes no store and applies no schema. Read-only in SQLite rather than by promise, because a read-write
 /// connection that closes last checkpoints the writer's journal into the file.
 /// SQLite may still create the WAL's two side files, which a WAL reader needs.
 pub fn open_to_read(path: &Path) -> Result<Connection, CoreError> {
@@ -297,6 +297,7 @@ pub(crate) fn refusal(path: &Path) -> Result<Option<CoreError>, CoreError> {
     }
 }
 
+/// Opens to read, whatever the store's shape, for the caller that holds its writer lock. SQLite may make a `-shm` index beside a log to read it.
 pub(crate) fn open_refused(path: &Path) -> Result<Connection, CoreError> {
     crate::damage::refuse_emptied(path)?;
     let flags =
@@ -415,7 +416,7 @@ pub(crate) fn remove(path: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// whatever store holds its name, so each one moves with its store.
+/// The store file, then the logs SQLite keeps beside it. A log is read into whatever store holds its name, so each one moves with its store.
 pub(crate) const STORE_FILES: [&str; 4] = ["", "-journal", "-wal", "-shm"];
 
 pub(crate) fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -426,6 +427,7 @@ pub(crate) fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
 
 const MOST_SET_ASIDE: u32 = 1000;
 
+/// The first `<store><label>-<n>` from 1 whose store file and logs are all absent, so a copy set aside before is never overwritten or mistaken for part of this one.
 pub(crate) fn free_set_aside(path: &Path, label: &str) -> Result<std::path::PathBuf, CoreError> {
     for n in 1..=MOST_SET_ASIDE {
         let aside = suffixed(path, &format!("{label}-{n}"));
@@ -598,6 +600,7 @@ pub(crate) fn replace_folder_store(
             .map(|suffix| named(store, suffix))
             .find(|log| state.entry_kind(log).is_ok())
     };
+    // A store a replacement left part made is that replacement's, never the person's.
     let clear_made = || {
         for suffix in STORE_FILES {
             let _ = state.unlink(&named(FOLDER_STORE_MADE, suffix));
@@ -693,7 +696,7 @@ pub(crate) fn replace_folder_store(
     Ok(kept)
 }
 
-/// same shape. Two connections, since a folder's store is opened through a
+/// Copies every row of `table` from `from` to `to`, whose tables are of the same shape. Two connections, since a folder's store is opened through a
 /// file system that refuses `ATTACH`.
 #[cfg(unix)]
 fn carry_rows(from: &Connection, to: &Connection, table: &str) -> Result<(), CoreError> {
@@ -764,7 +767,7 @@ pub(crate) fn lengthen_log_interval(conn: &Connection) -> Result<i64, CoreError>
     Ok(kept)
 }
 
-/// waiting on a reader that holds it. Emptying the log only saves its size, so
+/// Gives back the interval `kept` and empties the log into the store without waiting on a reader that holds it. Emptying the log only saves its size, so
 /// a failure there is a warning and never the caller's.
 pub(crate) fn restore_log_interval(conn: &Connection, kept: i64) -> Result<(), CoreError> {
     conn.execute_batch(&format!("PRAGMA wal_autocheckpoint = {kept}"))?;

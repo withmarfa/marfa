@@ -166,7 +166,7 @@ pub(super) fn move_edits_to_copy(
     Ok(())
 }
 
-/// fields, each from its value there. An edit with no recorded read never
+/// What a properties-only edit changes, where it changes only `copied` fields, each from its value there. An edit with no recorded read never
 /// moves: its editor may not have read those values.
 fn continues(
     conn: &rusqlite::Connection,
@@ -528,6 +528,7 @@ pub(super) fn recorded<T>(core: &Core, write: impl FnMut() -> Result<T>) -> Resu
     crate::busy::retrying(&core.conn, &AtomicBool::new(false), write)
 }
 
+/// `read` is a page's read of what its create made at version 1, made before the answer was settled; the row can have moved past 1 since.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn settle_success(
     core: &Core,
@@ -722,6 +723,7 @@ pub(super) fn settle_success(
     Ok(settled)
 }
 
+/// Takes the answer and `read`, the read of it, in the caller's transaction. Answers whether it queued a time clear.
 pub(super) fn land_item_answer(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,

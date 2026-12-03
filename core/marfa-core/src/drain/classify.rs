@@ -59,8 +59,7 @@ pub(super) struct Standing<'a> {
     pub(super) landing: &'a HashMap<String, String>,
 }
 
-/// not decide, so the test moves through the queue and a stuck write cannot
-/// hold it for good.
+/// The write's streak does not decide, so the test moves through the queue and a stuck write cannot hold it for good.
 pub(super) fn next_test(
     core: &Core,
     all: &[QueuedWrite],
@@ -221,6 +220,7 @@ pub(super) fn set_aside(
                 *entry = told(write);
             }
         } else if !tell(report, told(write)) {
+            // Told undelivered when the batch first met the failure this pass.
             report.undelivered = report.undelivered.saturating_sub(1);
         }
     }

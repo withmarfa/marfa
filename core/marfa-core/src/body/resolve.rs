@@ -498,7 +498,7 @@ impl<'a> Resolver<'a> {
 
 const TOO_MANY: &str = "more items are titled it than the server lists";
 
-/// the path of its file. An id names its item alone, whatever items are titled.
+/// An id names its item alone, whatever items are titled.
 pub(crate) fn answers_to(
     conn: &Connection,
     catalog: &Catalog,
@@ -530,8 +530,7 @@ pub(crate) fn answers_to(
         .any(|path| file_names(path).contains(&wanted)))
 }
 
-/// takes the same name. An item in the bin answers to nothing, by id
-/// included; one outside the copy's slice still answers to its id.
+/// An item in the bin answers to nothing, by id included; one outside the copy's slice still answers to its id.
 pub(crate) struct Others {
     named: Vec<(String, BTreeSet<String>)>,
 }

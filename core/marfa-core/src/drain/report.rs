@@ -12,11 +12,12 @@ pub struct DrainReport {
     pub undelivered: usize,
     /// Writes given a verdict without being sent: refused for a write they waited on or for bytes no longer held, or settled by another write's answer.
     pub unsent: usize,
-    /// Writes whose request could not be made, such as a header the transport would not build. Each is counted against its write and waits for the next drain, or is dead at the ceiling.
+    /// Writes whose request could not be made, such as a header the transport would not build. Each is counted against its write and waits for the next drain, or is dead at the ceiling. With `answered`, `held`, `undelivered` and `unsent`, every write the pass came to; the writes a refused credential parks are counted in `stopped`.
     pub unmade: usize,
     pub unavailable: Option<String>,
     #[serde(skip)]
     pub limited: bool,
+    /// Also holds rows settled without being sent, by another write's answer.
     pub verdicts: Vec<DrainVerdict>,
     /// Set when a refused credential parks the queue. An answer on another
     /// contract ends the drain as an error instead.
@@ -109,6 +110,7 @@ pub struct DrainVerdict {
     /// `acknowledged`.
     pub replayed: bool,
     pub merged_fields: Vec<String>,
+    /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
 }
 

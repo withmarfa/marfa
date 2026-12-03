@@ -200,7 +200,7 @@ pub fn beneath_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreErr
     }
 }
 
-/// where none waits. Call only while the copy holds the server's row as
+/// Keeps the row the copy holds as the one beneath its waiting writes, with `tags` where the copy's own may carry a waiting tag write, or lets it go where none waits. Call only while the copy holds the server's row as
 /// written, before anything is laid over it.
 pub(super) fn keep_beneath_item(
     conn: &Connection,

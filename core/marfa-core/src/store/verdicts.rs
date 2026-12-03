@@ -56,7 +56,7 @@ pub fn mark_sent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// marked sent: the member takes the lead's sends, not those it made under a
+/// Marks a member of a batch sent under the key of its `lead`, which was just marked sent: the member takes the lead's sends, not those it made under a
 /// key of its own.
 pub fn mark_sent_under(conn: &Connection, id: &str, lead: &str) -> Result<(), CoreError> {
     conn.execute_cached(
@@ -739,7 +739,7 @@ pub(super) fn take_out(
     remove(conn, row, true)
 }
 
-/// caller must first settle the create as landed.
+/// Withdraws a create the server made, leaving its item in the copy. The caller must first settle the create as landed.
 pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
     remove(conn, row, false)
 }

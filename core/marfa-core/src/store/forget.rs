@@ -120,6 +120,7 @@ impl RefusedEdgeCreate {
         Ok(false)
     }
 
+    /// Finding what depends on it reads the queue, so call this last.
     pub(crate) fn nothing_rests_on_it(&self, conn: &Connection) -> Result<bool, CoreError> {
         Ok(conn.query_row(
             "SELECT NOT EXISTS (SELECT 1 FROM meta WHERE key = 'receipt_pending/' || ?1)
@@ -282,6 +283,7 @@ fn content_free_kinds() -> String {
         .join(", ")
 }
 
+/// The one way a refused write that carried content leaves the queue. A row write goes with every write of its batch, or none does. Call in a transaction.
 pub fn discard(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(row) = queued_write(conn, id)? else {
         return Err(CoreError::NotFound {

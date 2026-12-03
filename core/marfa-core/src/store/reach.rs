@@ -30,7 +30,7 @@ pub(crate) const META_BENEATH_SETTLE: &str = "beneath_settle";
 
 pub(crate) const META_BENEATH_WHOLE: &str = "beneath_settle_whole";
 
-/// slice has no `beneath`. The reach the copy held stays until that settle
+/// Owes the slice's `beneath` a whole settle, or forgets one owed where the slice has no `beneath`. The reach the copy held stays until that settle
 /// replaces it, so a row is judged by it while a refill lists.
 pub(crate) fn owe_whole_settle(conn: &Connection) -> Result<(), CoreError> {
     if slice_query(conn)?.is_some_and(|query| query.beneath.is_some()) {
