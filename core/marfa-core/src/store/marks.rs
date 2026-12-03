@@ -100,6 +100,28 @@ pub fn forget_removals(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn trashed_alone_key(id: &str) -> String {
+    format!("trashed_alone/{id}")
+}
+
+// Kept apart from the queue and the receipts, which are cleared and age out,
+// while a copy can hold the item in the bin, and a restored server lose that
+// trash, long after both.
+pub fn note_trash_scope(conn: &Connection, id: &str, kind: WriteKind) -> Result<(), CoreError> {
+    match kind {
+        WriteKind::TrashNamedItem => meta_set(conn, &trashed_alone_key(id), "true"),
+        WriteKind::DeleteItem | WriteKind::RestoreItem | WriteKind::TransitionItem => {
+            meta_delete(conn, &trashed_alone_key(id))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether this device's last trash or restore of the item was a trash that named it alone.
+pub fn trashed_alone(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(meta_get(conn, &trashed_alone_key(id))?.is_some())
+}
+
 pub fn pin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     // A pin asked for again is somebody's own, which the body rule's release
     // must not take.

@@ -379,6 +379,7 @@ pub(super) fn send_queue(
         }
         let payload = match payload_to_send(core, http, stop, row, &all, &mut lookups)? {
             Ok(_) if row.kind == WriteKind::WriteRows => rows::body(row, &batched),
+            Ok(_) if row.kind == WriteKind::TrashNamedItem => named_alone(row)?,
             Ok(payload) => payload,
             Err(CoreError::Unauthorized { server, .. }) => {
                 park_for_credential(core, report, server)?;
@@ -1111,6 +1112,18 @@ fn failed(error: CoreError) -> Failed {
 }
 
 /// The body decided is saved before the send, so every retry under the write's key sends it again. A create whose tier the slice chose gets it only where a lookup answers that no row holds its natural key (`items/tier-upsert`).
+// Made from the row as it is sent, not as queued: the item can be renamed by
+// the answer to its create, and the version moved by an answer ahead.
+fn named_alone(row: &QueuedWrite) -> Result<String> {
+    let (Some(id), Some(version)) = (&row.item_id, row.base_version) else {
+        return Err(CoreError::Store(format!(
+            "the queued {} {} names no item or no read version",
+            row.kind, row.id
+        )));
+    };
+    Ok(serde_json::json!({ "items": [{ "id": id, "version": version }] }).to_string())
+}
+
 fn payload_to_send(
     core: &Core,
     http: &Http,

@@ -86,6 +86,16 @@ pub enum ItemsCommand {
         #[command(flatten)]
         idempotency: IdempotencyArgs,
     },
+    /// Move only the items named to the bin, all of them or none. Nothing
+    /// beneath them goes too: their children and parts stay where they are.
+    TrashNamed {
+        /// One to 20 items, each an `ID`, or `ID@VERSION` to move it only if
+        /// it still holds the version you read.
+        #[arg(required = true, value_name = "ID[@VERSION]", value_parser = parse_named_item)]
+        items: Vec<NamedItem>,
+        #[command(flatten)]
+        idempotency: IdempotencyArgs,
+    },
     /// Take an item out of the bin. With `--socket`, name its `--version` from
     /// `items bin list`.
     Restore {
@@ -880,6 +890,43 @@ pub fn trash_request(ids: &[String], digest: Option<&str>, version: Option<i64>)
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct NamedItem {
+    pub id: String,
+    pub version: Option<i64>,
+}
+
+fn parse_named_item(text: &str) -> Result<NamedItem, String> {
+    let (id, version) = match text.split_once('@') {
+        Some((id, version)) => (
+            id,
+            Some(
+                version
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|version| *version > 0)
+                    .ok_or("the version after `@` is a positive whole number")?,
+            ),
+        ),
+        None => (text, None),
+    };
+    Ok(NamedItem {
+        id: id.to_string(),
+        version,
+    })
+}
+
+pub fn trash_named_request(items: &[NamedItem]) -> Request {
+    let items: Vec<Value> = items
+        .iter()
+        .map(|item| match item.version {
+            Some(version) => json!({ "id": item.id, "version": version }),
+            None => json!({ "id": item.id }),
+        })
+        .collect();
+    Request::post(&["items", "trash-named"]).json(json!({ "items": items }))
+}
+
 pub fn bin_preview_request(ids: &[String]) -> Request {
     Request::post(&["items", "trash-preview"])
         .json(json!({ "ids": ids }))
@@ -1237,6 +1284,10 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
             dry_run: false,
             ..
         } => Some(format!("moved {} to the bin", ids.join(", "))),
+        ItemsCommand::TrashNamed { items, .. } => {
+            let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+            Some(format!("moved only {} to the bin", ids.join(", ")))
+        }
         ItemsCommand::Purge { id, .. } => Some(format!("purged {id}")),
         _ => None,
     };
@@ -1298,6 +1349,9 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
                 ));
             }
             idempotency.apply(trash_request(ids, digest.as_deref(), *version))
+        }
+        ItemsCommand::TrashNamed { items, idempotency } => {
+            idempotency.apply(trash_named_request(items))
         }
         ItemsCommand::Restore {
             id,

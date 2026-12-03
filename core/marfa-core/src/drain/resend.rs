@@ -42,6 +42,7 @@ pub(super) fn owed(
         | WriteKind::UploadBlob => false,
         WriteKind::UpdateItem
         | WriteKind::DeleteItem
+        | WriteKind::TrashNamedItem
         | WriteKind::RestoreItem
         | WriteKind::TransitionItem
         | WriteKind::UpdateEdge
@@ -250,7 +251,7 @@ fn judged(
             }
             Read::Absent | Read::Refused => unread,
         },
-        WriteKind::DeleteItem => match read_item(http, stop, item_id()?)? {
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => match read_item(http, stop, item_id()?)? {
             Read::Row(found) if state_of(&found).as_deref() == Some("trashed") => {
                 Judged::Applied(None)
             }

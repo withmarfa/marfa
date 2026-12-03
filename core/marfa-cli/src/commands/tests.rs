@@ -2214,6 +2214,31 @@ mod dispatch {
     }
 
     #[test]
+    fn trash_named_sends_each_item_with_the_version_after_its_at() {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from(["marfa", "items", "trash-named", "i@3", "j"]).unwrap();
+        let crate::Command::Items { command } = cli.command else {
+            panic!("not an items command");
+        };
+        let door = Door::open(vec![Answer::json("200 OK", r#"{"ok":true}"#)]);
+        items::run(command, &remote_at(&door), &QUIET).unwrap();
+        let received = door.received();
+        assert_eq!(received[0].method(), "POST");
+        assert_eq!(received[0].path(), "/items/trash-named");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&received[0].body).unwrap(),
+            serde_json::json!({ "items": [{ "id": "i", "version": 3 }, { "id": "j" }] })
+        );
+        for argv in [
+            vec!["marfa", "items", "trash-named"],
+            vec!["marfa", "items", "trash-named", "i@0"],
+            vec!["marfa", "items", "trash-named", "i@now"],
+        ] {
+            assert!(crate::Cli::try_parse_from(&argv).is_err(), "{argv:?}");
+        }
+    }
+
+    #[test]
     fn tags_are_added_removed_and_replaced_under_one_group_in_one_order() {
         use clap::Parser;
         for argv in [

@@ -825,6 +825,22 @@ marfa items trash [OPTIONS] <ID>...
 | `--digest <DIGEST>` | The digest `--dry-run` gave for the same ids. If what the trash would move to the bin has changed since, nothing is moved. |
 | `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
 
+### marfa items trash-named
+
+Move only the items named to the bin, all of them or none. Nothing beneath them goes too: their children and parts stay where they are.
+
+```text
+marfa items trash-named [OPTIONS] <ID[@VERSION]>...
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID[@VERSION]>...` | One to 20 items, each an `ID`, or `ID@VERSION` to move it only if it still holds the version you read. |
+
+| Option | Description |
+| --- | --- |
+| `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
+
 ### marfa items restore
 
 Take an item out of the bin. With `--socket`, name its `--version` from `items bin list`.
@@ -3976,6 +3992,20 @@ Move an item to the bin locally and queue the trash.
 
 ```text
 marfa device items trash [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The item id. |
+
+Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
+
+### marfa device items trash-named
+
+Move one item to the bin locally and queue a trash of it alone: its children and parts stay where they are.
+
+```text
+marfa device items trash-named [OPTIONS] <ID>
 ```
 
 | Argument | Description |

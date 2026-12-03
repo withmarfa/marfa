@@ -132,6 +132,9 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
         crate::folder::state::disown_edge_end(conn, answered)?;
     }
     drop_beneath(conn, Subject::Item, local)?;
+    if super::trashed_alone(conn, local)? {
+        super::note_trash_scope(conn, answered, WriteKind::TrashNamedItem)?;
+    }
     settle_read_back(conn, Subject::Item, local)?;
     // The writes just moved onto `answered` wait on the row as the copy
     // holds it now, which nothing has laid them over yet.
@@ -264,6 +267,7 @@ pub fn land_on_held_row(
             | WriteKind::WriteRows => false,
             WriteKind::UpdateItem
             | WriteKind::DeleteItem
+            | WriteKind::TrashNamedItem
             | WriteKind::RestoreItem
             | WriteKind::TransitionItem
             | WriteKind::ReplaceTags

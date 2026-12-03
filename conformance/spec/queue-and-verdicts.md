@@ -94,7 +94,7 @@ A device MUST report a write that no drain has sent, held or settled, or whose l
 
 ### `queue-and-verdicts/kinds-closed`
 
-A device MUST queue each write as exactly one of these kinds: `create_item`, `update_item`, `delete_item`, `restore_item`, `transition_item`, `create_edge`, `update_edge`, `delete_edge`, `replace_tags`, `add_tag`, `remove_tag`, `write_extension`, `delete_extension`, `upload_blob`, `write_rows` and `undo_rows`.
+A device MUST queue each write as exactly one of these kinds: `create_item`, `update_item`, `delete_item`, `trash_named_item`, `restore_item`, `transition_item`, `create_edge`, `update_edge`, `delete_edge`, `replace_tags`, `add_tag`, `remove_tag`, `write_extension`, `delete_extension`, `upload_blob`, `write_rows` and `undo_rows`.
 
 **Reason:** a purge is sent at once or refused, never queued (`device/purge-unqueued` and `device/purge-at-once`), and a bulk operation is the server's way of doing many things in one request, not a write a device holds.
 
@@ -777,6 +777,40 @@ If a delete comes to be sent with no version the server confirmed, then a device
 **Reason:** a delete of this device's own create that the server answered as a repeat holds only the placeholder version a local create carries, which no server mints. A delete behind a create that the server answered with an item another writer made holds the same placeholder, since that item is not what the person deleted.
 
 **Tests:** `device/queue.test.ts › refuses unsent a delete whose version no answer confirmed`, `› refuses unsent a delete behind a keyed create that merged onto another writer's item at version 3, though the item holds the properties the delete read`, `› refuses unsent a delete behind a keyed create that landed unchanged on another writer's item at version 1, though the item holds the properties the delete read`, `device/classification.test.ts › refuses unsent a delete held for a create withdrawn while blocked key_spent, where the read finds the item past 1 with content the delete did not read`, `› refuses unsent a delete held for a create withdrawn while blocked key_spent that named no time, where the read finds the item past 1 with a time of its own`.
+
+### `queue-and-verdicts/trash-named-queued`
+
+When a caller asks to delete an item alone, a device MUST queue one `trash_named_item` write carrying the version of the item the copy holds, whether or not it reaches a server.
+
+**Tests:** `device/trash-named-live.test.ts › queues offline, sends only the named item and leaves its children and parts`.
+
+### `queue-and-verdicts/trash-named-local`
+
+When a device queues a `trash_named_item` write, a device MUST show no item but the one it names as moved by it.
+
+**Tests:** `device/trash-named-live.test.ts › queues offline, sends only the named item and leaves its children and parts`.
+
+### `queue-and-verdicts/trash-named-sent`
+
+When a drain sends a `trash_named_item` write, a device MUST send it as `POST /items/trash-named` naming only the write's item, with the write's version.
+
+**Tests:** `device/trash-named-live.test.ts › queues offline, sends only the named item and leaves its children and parts`.
+
+### `queue-and-verdicts/trash-named-never-delete`
+
+A device MUST NOT send `DELETE /items/{id}`, `POST /items/trash` or a transition for a `trash_named_item` write, whether it sends the write first, again or after a release.
+
+**Reason:** each of them takes what hangs from the item, which is what the caller asked the device to leave.
+
+**Tests:** `device/trash-named-live.test.ts › queues offline, sends only the named item and leaves its children and parts`, `› sends again only as a named delete after a lost reply and under a replaced key`, `device/server-restored-live.test.ts › puts back a trash that named an item alone as one, from what the copy held of it`, `› puts back a trash that named an item alone as one, where only the answer to it remembers the trash`.
+
+### `queue-and-verdicts/trash-named-as-delete`
+
+A device MUST hold, judge and move onto a later version a `trash_named_item` write as it does a `delete_item` write.
+
+**Reason:** the two differ only in what the server moves with the item.
+
+**Tests:** `device/trash-named-live.test.ts › refuses a held trash of an item alone whose version moved, and keeps the item`, `› moves a waiting one onto the version this device's earlier edit was answered with`, `› sends again only as a named delete after a lost reply and under a replaced key`.
 
 ### `queue-and-verdicts/merge-null-leaves`
 

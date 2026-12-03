@@ -1357,6 +1357,31 @@ fn a_persistent_store_that_cannot_keep_its_log_is_refused_not_opened_in_another_
 }
 
 #[test]
+fn a_queue_saved_at_schema_15_is_upgraded_to_hold_a_named_only_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    let made = shape_of(&Connection::open(&path).unwrap());
+    queue_one(&Connection::open(&path).unwrap());
+    as_schema_15(&path);
+    let named = "INSERT INTO queue (id, kind, idempotency_key, payload, queued_at)
+                 VALUES ('q2', 'trash_named_item', 'k2', '{}', '2026-01-01T00:00:00Z')";
+    // The witness: schema 15 refuses the kind.
+    let older = Connection::open(&path).unwrap();
+    assert!(older.execute(named, []).is_err());
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    // A connection opened before the upgrade reads the table again.
+    older.execute(named, []).unwrap();
+    assert_eq!(
+        queued(&path),
+        [("q1".into(), "k1".into()), ("q2".into(), "k2".into())]
+    );
+}
+
+#[test]
 fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");

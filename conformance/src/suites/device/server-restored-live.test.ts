@@ -208,6 +208,19 @@ async function note(
   return { id: made.data.item.id, version: made.data.item.version };
 }
 
+async function parentOf(
+  client: MarfaClient,
+  from_id: string,
+  to_id: string,
+): Promise<void> {
+  const linked = await client.createEdge({
+    from_id,
+    to_id,
+    edge_type: "parent-of",
+  });
+  expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+}
+
 async function sent(device: CliDevice): Promise<DrainReport> {
   const report = value(await device.drain());
   value(await device.forget());
@@ -845,6 +858,71 @@ describe("a server restored behind work this device sent it", () => {
       expect((await w.client().getItem(held.id)).status).toBe(404);
       const binned = await w.client().getItem(held.id, "trashed");
       expect(binned.ok && binned.data.item.state).toBe("trashed");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a trash that named an item alone as one, from what the copy held of it",
+    async () => {
+      const w = await world("restored-named-held");
+      const held = await note(w.client(), "settings");
+      const child = await note(w.client(), "kept child");
+      await parentOf(w.client(), held.id, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.trashNamedItem(held.id));
+      // `sent` forgets the answered write, so the queue no longer says how
+      // the item was trashed.
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      expect(value(await w.device.get(held.id)).state).toBe("trashed");
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([
+        ["trash_named_item", held.id],
+      ]);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(w.sent).not.toContain(`DELETE /items/${held.id}`);
+      expect((await w.client().getItem(held.id)).status).toBe(404);
+      expect(await title(w.client(), child.id)).toBe("kept child");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a trash that named an item alone as one, where only the answer to it remembers the trash",
+    async () => {
+      const w = await world("restored-named-receipt");
+      const held = await note(w.client(), "settings");
+      const child = await note(w.client(), "kept child");
+      await parentOf(w.client(), held.id, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.trashNamedItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      // A wider slice fills the copy again, which brings no row in the bin.
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+      expect((await w.device.get(held.id)).ok).toBe(false);
+
+      await w.restore(image);
+      expect((await w.client().getItem(held.id)).status).toBe(200);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([
+        ["trash_named_item", held.id],
+      ]);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(w.sent).not.toContain(`DELETE /items/${held.id}`);
+      expect((await w.client().getItem(held.id)).status).toBe(404);
+      expect(await title(w.client(), child.id)).toBe("kept child");
     },
     TIMEOUT,
   );
