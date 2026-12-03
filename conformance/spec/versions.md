@@ -40,7 +40,7 @@ If `POST /items` names `conflict`, then the server MUST answer `400 validation_e
 
 ### `versions/update-unchanged`
 
-When `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id`, `edges` or `retype: true` with the item's own type, and the item as the write would store it, with its edges, is the item as it stands, the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
+When `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id`, `edges` or `retype: true` with the item's own type, and the item as the write would store it, with its edges, is the item as it stands, and no source allow-list refuses the write (`items/source-allow-list-patch`), the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
 
 **Reason:** a write that changes nothing gives the item nothing a later writer could be stale against, so a repeated or retried save does not move its version.
 
@@ -62,7 +62,7 @@ When the server answers a write to an item with `acknowledged: true` because the
 
 ### `versions/unchanged-upsert`
 
-When `POST /items`, without `mode: create_only`, names a natural key that resolves an item and the item as the write would store it is the item as it stands, the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
+When `POST /items`, without `mode: create_only`, names a natural key that resolves an item, the item as the write would store it is the item as it stands, and no source allow-list (`types/source-allowlist`) refuses the item's source, the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
 
 **Tests:** `correctness/item-versioning.test.ts › answers an upsert of a natural key whose item would not change as unchanged at the version held, and writes no version`.
 

@@ -968,6 +968,364 @@ describe("source_allowlist lever", () => {
     expect(landed.status, JSON.stringify(landed.error)).toBe(200);
     expect(landed.data.results[0]?.outcome).toBe("updated");
   });
+
+  it("asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it", async () => {
+    const own = `${ctx.source}-upd-held-${uuidv7().slice(-8)}`;
+    await setConfig(originalConfig);
+    const writer = await clientWithSource("allowlist-upd-held", own);
+    const note = async (who: MarfaClient, body: string) => {
+      const tag = `upd-held-${uuidv7()}`;
+      const made = await who.createItem({
+        type: "core.note",
+        properties: { body },
+        tags: [tag],
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      trackItem(ctx, made.data.item.id);
+      return { id: made.data.item.id, tag };
+    };
+    const patch = async (id: string) => {
+      const held = await writer.getItem(id);
+      return writer.updateItem(id, {
+        properties: { body: `patched ${uuidv7()}` },
+        version: held.data.item.version,
+      });
+    };
+    const bulk = (id: string, atomic: boolean) =>
+      writer.bulkItems({
+        items: [
+          { id, type: "core.note", properties: { body: `bulk ${uuidv7()}` } },
+        ],
+        atomic,
+      });
+    const action = async (tag: string) => {
+      const queued = await writer.bulkAction({
+        action: "update_properties",
+        patch: { body: `action ${uuidv7()}` },
+        filter: { tags: [tag] },
+      });
+      expect(queued.status, JSON.stringify(queued.error)).toBe(202);
+      const job = await writer.pollBulkActionToTerminal(
+        (queued.data as BulkActionJob).id,
+      );
+      expect(job.status).toBe("completed");
+      return job.result!;
+    };
+    const mine = await note(writer, "under the writer's source");
+    const elsewhere = await note(client, "under the file's source");
+
+    // The list names the file's source and not the writer's own: an item
+    // under the writer's source is refused through every door, and one under
+    // the file's source is not.
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [ctx.source] },
+      },
+    });
+    const refusal = { type: "core.note", source: own, allowed: [ctx.source] };
+
+    const patched = await patch(mine.id);
+    expect(patched.status, JSON.stringify(patched.error)).toBe(403);
+    expect(patched.error?.error.code).toBe("forbidden");
+    expect(patched.error?.error.details).toMatchObject(refusal);
+
+    const bulked = await bulk(mine.id, false);
+    expect(bulked.status, JSON.stringify(bulked.error)).toBe(200);
+    expect(bulked.data.results[0]?.outcome).toBe("errored");
+    expect(bulked.data.results[0]?.error?.code).toBe("forbidden");
+    expect(bulked.data.results[0]?.error?.details).toMatchObject(refusal);
+
+    const rolled = await bulk(mine.id, true);
+    expect(rolled.status).toBe(403);
+    expect(rolled.error?.error.details?.code).toBe("forbidden");
+
+    const acted = await action(mine.tag);
+    expect(acted.succeeded).toBe(0);
+    expect(acted.errors?.[0]?.id).toBe(mine.id);
+    expect(acted.errors?.[0]?.code).toBe("forbidden");
+    expect(acted.errors?.[0]?.details).toMatchObject(refusal);
+
+    // A write that would leave the item as it stands is refused too.
+    const held = await writer.getItem(mine.id);
+    const same = { body: "under the writer's source" };
+    const unchangedPatch = await writer.updateItem(mine.id, {
+      properties: same,
+      version: held.data.item.version,
+    });
+    expect(unchangedPatch.status, JSON.stringify(unchangedPatch.error)).toBe(
+      403,
+    );
+    const unchangedBulk = await writer.bulkItems({
+      items: [{ id: mine.id, type: "core.note", properties: same }],
+      atomic: false,
+    });
+    expect(unchangedBulk.data.results[0]?.outcome).toBe("errored");
+    expect(unchangedBulk.data.results[0]?.error?.code).toBe("forbidden");
+
+    expect(
+      (await writer.getItem(mine.id)).data.item.properties.body,
+      "an update the list refuses was written",
+    ).toBe("under the writer's source");
+
+    // The witness for the other direction: the item under the listed source
+    // takes the same updates from the same writer, whose own source the list
+    // does not name.
+    expect((await patch(elsewhere.id)).status).toBe(200);
+    const landed = await bulk(elsewhere.id, false);
+    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+    expect(landed.data.results[0]?.outcome).toBe("updated");
+    const landedAtomic = await bulk(elsewhere.id, true);
+    expect(landedAtomic.status, JSON.stringify(landedAtomic.error)).toBe(200);
+    expect(landedAtomic.data.results[0]?.outcome).toBe("updated");
+    const done = await action(elsewhere.tag);
+    expect(done.errors ?? []).toEqual([]);
+    expect(done.succeeded).toBe(1);
+
+    // The witness for the refusals: once the list names the writer's own
+    // source, the item that was refused takes every update.
+    await setConfig({
+      enforcement: {
+        source_allowlist: {
+          types: ["core.note"],
+          sources: [ctx.source, own],
+        },
+      },
+    });
+    expect((await patch(mine.id)).status).toBe(200);
+    expect((await bulk(mine.id, false)).data.results[0]?.outcome).toBe(
+      "updated",
+    );
+    expect((await action(mine.tag)).succeeded).toBe(1);
+    const current = await writer.getItem(mine.id);
+    const acknowledged = await writer.updateItem(mine.id, {
+      properties: current.data.item.properties,
+      version: current.data.item.version,
+    });
+    expect(
+      acknowledged.status,
+      "the unchanged write the list refused is not acknowledged once the list names the source",
+    ).toBe(200);
+    expect(acknowledged.data.acknowledged).toBe(true);
+  });
+
+  it("answers a trashed item the same on POST /items and on a bulk entry, whatever the list names", async () => {
+    const own = `${ctx.source}-upd-bin-${uuidv7().slice(-8)}`;
+    await setConfig(originalConfig);
+    const writer = await clientWithSource("allowlist-upd-bin", own);
+    const sourceId = uuidv7();
+    const entry = {
+      type: "core.note",
+      properties: { body: "a re-sync" },
+      source_id: sourceId,
+    };
+    const made = await writer.createItem(entry);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackItem(ctx, made.data.item.id);
+    expect((await writer.deleteItem(made.data.item.id)).ok).toBe(true);
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [ctx.source] },
+      },
+    });
+
+    const single = await writer.createItem(entry);
+    expect(single.status, JSON.stringify(single.error)).toBe(200);
+    expect(single.data.acknowledged).toBe(true);
+    expect(single.data.item.id).toBe(made.data.item.id);
+    const bulk = await writer.bulkItems({ items: [entry] });
+    expect(bulk.status, JSON.stringify(bulk.error)).toBe(200);
+    expect(bulk.data.results[0]).toMatchObject({
+      outcome: "skipped",
+      id: made.data.item.id,
+      reason: "trashed",
+    });
+
+    // The witness: the list does refuse the key's own source, on a create
+    // through either door.
+    const fresh = { ...entry, source_id: uuidv7() };
+    const refused = await writer.createItem(fresh);
+    expect(refused.status, JSON.stringify(refused.error)).toBe(403);
+    const refusedBulk = await writer.bulkItems({
+      items: [fresh],
+      atomic: false,
+    });
+    expect(refusedBulk.data.results[0]?.outcome).toBe("errored");
+  });
+
+  it("asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does", async () => {
+    const own = `${ctx.source}-upd-key-${uuidv7().slice(-8)}`;
+    const claimed = `${own}-claimed`;
+    await setConfig(originalConfig);
+    const minted = await getOwnerClient().createKey({
+      label: "allowlist-upd-key",
+      source: own,
+      sources: [claimed],
+      permissions: [],
+      type_permissions: { "*": "write" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    trackKey(ctx, minted.data.id);
+    const writer = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
+    const sourceId = uuidv7();
+    const made = await writer.createItem({
+      type: "core.note",
+      properties: { body: "under a claimed source" },
+      source: claimed,
+      source_id: sourceId,
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackItem(ctx, made.data.item.id);
+    const byKey = (atomic: boolean) =>
+      writer.bulkItems({
+        items: [
+          {
+            type: "core.note",
+            properties: { body: `by key ${uuidv7()}` },
+            source: claimed,
+            source_id: sourceId,
+          },
+        ],
+        atomic,
+      });
+    const patch = async () => {
+      const held = await writer.getItem(made.data.item.id);
+      return writer.updateItem(made.data.item.id, {
+        properties: { body: `patched ${uuidv7()}` },
+        version: held.data.item.version,
+      });
+    };
+
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [own] },
+      },
+    });
+    const refusal = { type: "core.note", source: claimed, allowed: [own] };
+    const patched = await patch();
+    expect(patched.status, JSON.stringify(patched.error)).toBe(403);
+    expect(patched.error?.error.details).toMatchObject(refusal);
+    const bulked = await byKey(false);
+    expect(bulked.status, JSON.stringify(bulked.error)).toBe(200);
+    expect(bulked.data.results[0]?.outcome).toBe("errored");
+    expect(bulked.data.results[0]?.error?.code).toBe("forbidden");
+    expect(bulked.data.results[0]?.error?.details).toMatchObject(refusal);
+    const rolled = await byKey(true);
+    expect(rolled.status).toBe(403);
+    expect(rolled.error?.error.details?.code).toBe("forbidden");
+
+    // The witness: with the claimed source on the list, both doors update
+    // the same item.
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [own, claimed] },
+      },
+    });
+    expect((await patch()).status).toBe(200);
+    const landed = await byKey(false);
+    expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+    expect(landed.data.results[0]?.outcome).toBe("updated");
+    expect(landed.data.results[0]?.id).toBe(made.data.item.id);
+  });
+
+  it("asks it of the type a PATCH, a bulk entry and a type move leave the item with", async () => {
+    const own = `${ctx.source}-upd-move-${uuidv7().slice(-8)}`;
+    await setConfig(originalConfig);
+    const writer = await clientWithSource("allowlist-upd-move", own);
+    const ns = `allowmove${uuidv7().replace(/-/g, "").slice(-8)}`;
+    for (const id of [`${ns}.deal`, `${ns}.contract`]) {
+      const registered = await client.registerType({
+        id,
+        fields: { name: { type: "string" } },
+      } as never);
+      expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    }
+    const note = async (type: string, properties: Record<string, unknown>) => {
+      const made = await writer.createItem({ type, properties });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      trackItem(ctx, made.data.item.id);
+      return made.data.item;
+    };
+    const url = (id: string) => `https://example.com/${id}`;
+    const patched = await note("core.note", { body: "to patch" });
+    const bulked = await note("core.note", { body: "to bulk" });
+    const moved = await note(`${ns}.deal`, { name: "to move" });
+    const list = (sources: string[]) =>
+      setConfig({
+        enforcement: {
+          source_allowlist: {
+            types: ["core.bookmark", `${ns}.contract`],
+            sources,
+          },
+        },
+      });
+    const retype = (id: string) =>
+      writer.bulkItems({
+        retype: true,
+        atomic: false,
+        items: [{ id, type: "core.bookmark", properties: { url: url(id) } }],
+      });
+    const patch = async (item: { id: string; version: number }) =>
+      writer.updateItem(item.id, {
+        version: item.version,
+        type: "core.bookmark",
+        retype: true,
+        properties: { url: url(item.id) },
+      });
+    const typeMove = async () => {
+      const queued = await writer.moveType(`${ns}.deal`, {
+        to: `${ns}.contract`,
+      });
+      expect(queued.status, JSON.stringify(queued.error)).toBe(202);
+      const job = await writer.pollBulkActionToTerminal(
+        (queued.data as BulkActionJob).id,
+      );
+      expect(job.status).toBe("completed");
+      return job.result!;
+    };
+
+    await list([ctx.source]);
+    const refused = (type: string) => ({
+      type,
+      source: own,
+      allowed: [ctx.source],
+    });
+    const byPatch = await patch(patched);
+    expect(byPatch.status, JSON.stringify(byPatch.error)).toBe(403);
+    expect(byPatch.error?.error.details).toMatchObject(
+      refused("core.bookmark"),
+    );
+    const byBulk = await retype(bulked.id);
+    expect(byBulk.status, JSON.stringify(byBulk.error)).toBe(200);
+    expect(byBulk.data.results[0]?.outcome).toBe("errored");
+    expect(byBulk.data.results[0]?.error?.details).toMatchObject(
+      refused("core.bookmark"),
+    );
+    const byMove = await typeMove();
+    expect(byMove.succeeded).toBe(0);
+    expect(byMove.errors?.[0]?.id).toBe(moved.id);
+    expect(byMove.errors?.[0]?.code).toBe("forbidden");
+    expect(byMove.errors?.[0]?.details).toMatchObject(
+      refused(`${ns}.contract`),
+    );
+    for (const item of [patched, bulked, moved]) {
+      expect(
+        (await writer.getItem(item.id)).data.item.type,
+        "a move the list refuses was written",
+      ).not.toMatch(/bookmark|contract/);
+    }
+
+    // The witness: with the writer's source on the list, each door moves the
+    // item it refused.
+    await list([ctx.source, own]);
+    expect((await patch(patched)).status).toBe(200);
+    expect((await retype(bulked.id)).data.results[0]?.outcome).toBe("updated");
+    const done = await typeMove();
+    expect(done.errors ?? []).toEqual([]);
+    expect(done.succeeded).toBe(1);
+  });
 });
 
 describe("source_filter lever", () => {

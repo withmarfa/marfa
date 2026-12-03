@@ -272,11 +272,27 @@ When the server asks a type's source allow-list (`types/source-allowlist`) of a 
 
 ### `items/source-allow-list-item`
 
-If a `POST /items/bulk` entry would change an item it resolves by its `id` or its natural key, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+If a `POST /items/bulk` entry under `mode: upsert` resolves by its `id` or its natural key an item that is active or archived, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`, whether or not the entry would leave the item as it stands.
 
-**Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source too.
+**Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source and of no other. `PATCH /items/{id}` (`items/source-allow-list-patch`) and a job that updates items (`items/source-allow-list-job`) ask it of the same source.
 
-**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when a bulk entry updates the item by its id`.
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when a bulk entry updates the item by its id`, `› asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
+
+### `items/source-allow-list-patch`
+
+If `PATCH /items/{id}` names an item the key may write, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`, whether or not the write would leave the item as it stands.
+
+**Reason:** an item's source never moves after its create (`items/source-fixed`), so the source the write resolves to is the one the item holds, whichever credential sends it.
+
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
+
+### `items/source-allow-list-job`
+
+If a job of `POST /items/bulk-actions` that updates properties, tiers or occurrence times, or the job of `POST /types/{id}/move`, reaches an item, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST report the item in the job's `errors` with `code` `forbidden` and `details.type`, `details.source` and `details.allowed`.
+
+**Reason:** a job changes each item it reaches under the source the item holds, as a single update does (`items/source-allow-list-patch`).
+
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
 
 ### `items/source-fixed`
 
@@ -2128,7 +2144,7 @@ When a `POST /items/bulk` entry under `mode: upsert` names a natural key or an `
 
 **Reason:** a connector re-syncing a page that holds an item the person trashed must neither revive it nor fail the page.
 
-**Tests:** `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`.
+**Tests:** `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`, `compliance/schema-enforcement.test.ts › answers a trashed item the same on POST /items and on a bulk entry, whatever the list names`.
 
 ### `items/bulk-trashed-unwritable`
 

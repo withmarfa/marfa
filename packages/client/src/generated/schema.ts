@@ -12346,7 +12346,7 @@ export interface operations {
             /**
              * @description - `type_not_permitted`: you can read the item's type but don't have write on it (or on the type `retype` enters), or your credential reaches no type.
              *     - `edge_type_not_permitted`: you don't have write on an edge type in `edges`.
-             *     - `forbidden`: you changed `source_id` on an item whose source your key doesn't write under or claim. `details.source` names it.
+             *     - `forbidden`: you changed `source_id` under a source your key doesn't write under, or the source allow-list excludes the item's source. `details.source` names it.
              */
             403: {
                 headers: {
@@ -15046,7 +15046,7 @@ export interface operations {
             };
             /**
              * @description - `type_not_permitted`: you don't have write on an entry's type, or on the type its natural key matches, or your credential reaches no type.
-             *     - `forbidden`: an entry names a source your key doesn't claim or the instance's source allow-list excludes, or moves a natural key under a source your key doesn't write under.
+             *     - `forbidden`: an entry names a source your key doesn't claim, writes an item under a source the source allow-list excludes, or moves a natural key under a source your key doesn't write under.
              *     - `bulk_atomic_rollback`: one of these under `atomic`.
              */
             403: {
