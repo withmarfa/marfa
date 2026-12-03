@@ -1479,6 +1479,7 @@ const MIME_TYPES: &[(&str, &[&str])] = &[
     ("application/xhtml+xml", &["xhtml"]),
     ("application/json", &["json"]),
     ("text/csv", &["csv"]),
+    ("text/vtt", &["vtt"]),
     ("audio/mpeg", &["mp3"]),
     ("audio/mp4", &["m4a"]),
     ("audio/wav", &["wav"]),

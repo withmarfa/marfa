@@ -5000,7 +5000,7 @@ When a device adds a file with tags, a device MUST queue each tag as a write of 
 
 ### `device/file-mime-default`
 
-Where a file is attached or added with no MIME type, a device MUST take the MIME type from the file's extension, whatever its case, an EPUB and the Office formats among them, and `application/octet-stream` for one it does not know.
+Where a file is attached or added with no MIME type, a device MUST take the MIME type from the file's extension, whatever its case, an EPUB, the Office formats and `text/vtt` for `.vtt` among them, and `application/octet-stream` for one it does not know.
 
 **Reason:** a file sent as bytes of no known kind is one no reader opens as what it is.
 

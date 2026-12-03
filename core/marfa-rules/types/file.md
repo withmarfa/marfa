@@ -14,3 +14,8 @@
 **Edges**
 
 - `attached-to` runs from this file to the item it belongs to. When saving the file, `attached-to` names that item.
+
+**Transcripts**
+
+- What is said in a recording is a `core.file` holding WebVTT, with `mime_type` `text/vtt`.
+- `derived-from` runs from the transcript to its recording, a `core.file.audio`. A transcript with no recording is fine.

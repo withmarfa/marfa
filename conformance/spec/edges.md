@@ -1306,6 +1306,34 @@ When a key deletes an item whose `parent-of` children include children whose typ
 
 **Tests:** `compliance/edge-hidden-limits.test.ts › trashes a hidden child with the parent the key deletes`.
 
+## A recording's transcript
+
+A transcript, what is said in a recording, is an item of its own: a `core.file` holding a WebVTT file, with `mime_type` `text/vtt`, so the times of its lines are kept. A `derived-from` edge runs from the transcript to its recording, a `core.file.audio`. No type holds a field for it.
+
+### `edges/transcript-alone`
+
+The server MUST take a `core.file` item with `mime_type` `text/vtt` that has no `derived-from` edge.
+
+**Reason:** an import may bring transcripts without their recordings.
+
+**Tests:** `compliance/transcripts.test.ts › takes a transcript with no recording, and one linked to its recording`.
+
+### `edges/transcript-kept`
+
+When the recording at the other end of a transcript's `derived-from` edge is deleted or purged, the server MUST leave the transcript active.
+
+**Reason:** the words stand without the sound, and a person who deletes a recording has not asked to lose them. `derived-from` orphans the other end (`edges/orphan-shipped`), and a purge takes the edge with the recording (`items/purge-edges`).
+
+**Tests:** `compliance/transcripts.test.ts › keeps a transcript active when its recording is deleted and purged`.
+
+### `edges/transcript-guidance`
+
+The server MUST ship `core.file` and `core.file.audio` with guidance that names `text/vtt` and `derived-from` as how a transcript is kept.
+
+**Reason:** an agent saving a transcript reads the type's guidance, so every app and agent keeps it the same way.
+
+**Tests:** `compliance/transcripts.test.ts › ships core.file and core.file.audio with guidance for a transcript`.
+
 ## Parts and their hosts
 
 An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, makes its from item a part and its to item that part's host. A part goes to the bin when its last host does, and comes back with any of them. A part whose hosts are all in the bin stays a part in the bin only while it went there with them.
