@@ -1006,6 +1006,14 @@ When the server writes a conflicted copy, the server MUST NOT give it an edge wh
 
 **Tests:** `sync/conflict.test.ts › gives the conflicted copy no edge its writer could not have made, and none to an item in the bin`, `› gives the conflicted copy only the edges the original's own file writes, none that cascade or block`.
 
+### `versions/copy-edges-dropped-links`
+
+When the server writes a conflicted copy, the server MUST NOT give it a `references` edge to an item that a link in the original's body before the write, or in the body of the version the write was made against, names and that no link in the copy's body names, each link read as `items/conflicted-copy-link-names` reads one.
+
+**Reason:** a device deletes the edge of a link a write takes out (`device/body-link-removed`) but takes the delete out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so the copy would keep an edge its body does not name. The server holds no mark of which `references` edge a body made, so an edge a client wrote to an item such a body names is left off too, even one a device keeps because it reads the link's title as ambiguous, and an edge made by a link the server does not read stays (`items/conflicted-copy-link-names`).
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › gives a conflicted copy no references edge to an item its body dropped, and keeps an edge no body names and one of another type`, `› gives a conflicted copy no references edge to an item the other writer's body linked and its own does not name`, `› gives a conflicted copy no references edge to an item the other writer's body dropped while the original still holds its edge`.
+
 ### `versions/copy-edges-stored`
 
 When the server writes a conflicted copy, the server MUST give it a copy of an edge of the original, among those the other rules of this section allow, whose properties break the `property_schema` its edge type declares.
