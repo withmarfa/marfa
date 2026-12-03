@@ -181,6 +181,11 @@ impl<'c> Gate<'_, 'c> {
         self.type_gate_under(&row.type_id, Some(&row.source))
     }
 
+    pub fn moving_to(&self, row: &Item, to: &str) -> Result<()> {
+        self.type_gate_under(to, Some(&row.source))?;
+        self.caller.require_move_onto(&row.type_id, &row.source, to)
+    }
+
     pub fn moving_gate(&self, row: &Item, to: &str) -> Result<()> {
         if !self.caller.moves_back(&row.type_id, &row.source, to) {
             return self.row_gate(row);
@@ -275,6 +280,7 @@ pub(crate) fn require_version(row: &Item, named: Option<i64>) -> Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act {
     Bin,
+    BinAlone,
     Purge,
 }
 
@@ -487,6 +493,25 @@ fn binned(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
         purging: Vec::new(),
         beneath: closure.beneath,
         digest,
+    })
+}
+
+// Walks no cascade and no parts, so what moves is what was named.
+fn binned_alone(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
+    let named = asked
+        .iter()
+        .map(|row| gate.binnable(row))
+        .collect::<Result<Vec<Item>>>()?;
+    require_free(gate, &named, |link| {
+        let from_named = named.iter().any(|row| row.id == link.from);
+        if from_named { &link.from } else { &link.to }.clone()
+    })?;
+    Ok(Plan {
+        digest: digest_of(named.iter()),
+        moving: named.iter().cloned().map(|row| moving(row, None)).collect(),
+        named,
+        purging: Vec::new(),
+        beneath: HashMap::new(),
     })
 }
 
@@ -718,6 +743,7 @@ pub(super) fn walk_held(tx: &Transaction<'_>, purging: &[Purging]) -> Result<(St
 pub(super) fn plan(gate: &Gate<'_, '_>, act: Act, asked: &[Asked]) -> Result<Plan> {
     match act {
         Act::Bin => binned(gate, asked),
+        Act::BinAlone => binned_alone(gate, asked),
         Act::Purge => purged(gate, asked, usize::MAX),
     }
 }

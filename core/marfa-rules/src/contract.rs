@@ -13,6 +13,7 @@ pub const KEYED_WRITES: &[(&str, &str)] = &[
     ("PATCH", "/items/{id}"),
     ("DELETE", "/items/{id}"),
     ("POST", "/items/trash"),
+    ("POST", "/items/trash-named"),
     ("POST", "/items/{id}/restore"),
     ("POST", "/items/{id}/purge"),
     ("POST", "/items/{id}/transition"),

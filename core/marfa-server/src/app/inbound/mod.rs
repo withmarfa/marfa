@@ -32,6 +32,10 @@ pub(crate) fn bind(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Re
     store::bind(tx, source, connector_id)
 }
 
+pub(crate) fn sources(tx: &Transaction<'_>) -> Result<std::collections::BTreeSet<String>> {
+    store::sources(tx)
+}
+
 pub(crate) fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     store::kept_for(tx, source)
 }

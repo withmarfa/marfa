@@ -564,6 +564,12 @@ pub enum ItemsCommand {
         /// The item id.
         id: String,
     },
+    /// Move one item to the bin locally and queue a trash of it alone: its
+    /// children and parts stay where they are.
+    TrashNamed {
+        /// The item id.
+        id: String,
+    },
     /// Destroy an item in the bin on the server now, and take it out of the
     /// local copy. Never queued: it needs the server, a key holding
     /// `items.purge` and write on the item's type, and an item the copy holds
@@ -1731,6 +1737,9 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     output::queued_one(&queued, json)
                 }
                 ItemsCommand::Trash { id } => output::queued_one(&core.delete_item(&id)?, json),
+                ItemsCommand::TrashNamed { id } => {
+                    output::queued_one(&core.trash_named_item(&id)?, json)
+                }
                 ItemsCommand::Purge { .. } | ItemsCommand::Bin { .. } | ItemsCommand::Counts { .. } => {
                     unreachable!("answered above, with the server")
                 }

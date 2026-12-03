@@ -18,7 +18,7 @@ use crate::app::catalog::{self, Snapshot};
 use crate::app::faults::{FAIL_TABLE_ROWS_PAGE, FAIL_TABLE_ROWS_SCAN};
 use crate::app::housekeeping;
 use crate::app::items::{self, Reader, reading};
-use crate::app::query::{Position, Secret, Sql, readable_types};
+use crate::app::query::{Position, Readable, Secret, Sql};
 use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
 
@@ -90,7 +90,7 @@ const READABLE: &str = "readable_types";
 /// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
     every: bool,
-    readable: Option<Vec<String>>,
+    readable: Option<Readable>,
     items: Vec<String>,
 }
 
@@ -102,7 +102,7 @@ impl Withholding {
             items: table.item_names().into_iter().map(str::to_string).collect(),
             readable: match every {
                 true => None,
-                false => readable_types(read.tx, &read.caller)?,
+                false => Readable::of(read.tx, &read.caller)?,
             },
         })
     }
@@ -117,8 +117,9 @@ impl Withholding {
         sql.push(") IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items x WHERE x.id = json_extract(r.refs, ");
         sql.bind(path.clone());
         sql.push(")");
-        if self.readable.is_some() {
-            sql.push(&format!(" AND x.type IN (SELECT type FROM {READABLE})"));
+        if let Some(readable) = &self.readable {
+            sql.push(" AND ");
+            readable.clause(&mut sql, "x", READABLE);
         }
         sql.push("))");
         if self.items.iter().any(|item| item == column) {
@@ -133,14 +134,14 @@ impl Withholding {
     }
 
     pub(super) fn query(&self, query: Sql) -> Result<Sql> {
-        let Some(types) = self.readable.as_ref().filter(|_| !self.every) else {
+        let Some(readable) = self.readable.as_ref().filter(|_| !self.every) else {
             return Ok(query);
         };
         let mut sql = Sql::new(&format!(
             "WITH {READABLE}(type) AS (SELECT value FROM json_each("
         ));
         sql.bind(
-            serde_json::to_string(types)
+            serde_json::to_string(readable.types())
                 .map_err(|_| Refusal::internal("the readable types did not print"))?,
         );
         sql.push(")) ");
@@ -1343,7 +1344,9 @@ mod tests {
         .unwrap();
         let withholding = Withholding {
             every: false,
-            readable: Some((0..600).map(|n| format!("user.kind-{n}")).collect()),
+            readable: Some(Readable::testing(
+                (0..600).map(|n| format!("user.kind-{n}")).collect(),
+            )),
             items: Vec::new(),
         };
         let tx = db.unchecked_transaction().unwrap();

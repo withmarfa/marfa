@@ -666,7 +666,7 @@ impl Folder {
         match row.kind {
             WriteKind::CreateItem => "create",
             WriteKind::UpdateItem => "edit",
-            WriteKind::DeleteItem => "delete",
+            WriteKind::DeleteItem | WriteKind::TrashNamedItem => "delete",
             WriteKind::RestoreItem => "restore",
             WriteKind::TransitionItem => "state",
             WriteKind::AddTag | WriteKind::RemoveTag => "tag",

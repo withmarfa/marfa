@@ -1712,6 +1712,14 @@ When a device makes an extension write or delete wait on a create queued under `
 
 **Tests:** `device/server-restored-live.test.ts › sends an extension write the restored server refused, once its item is made again, naming no revision it read`.
 
+### `device/restored-trash-named`
+
+When a device queues under `device/restored-kept` the trash of an item whose last trash or restore from this device was a `trash_named_item`, a device MUST queue it as a `trash_named_item`.
+
+**Reason:** an ordinary delete queued in its place would take what the person's trash left.
+
+**Tests:** `device/server-restored-live.test.ts › puts back a trash that named an item alone as one, from what the copy held of it`, `› puts back a trash that named an item alone as one, where only the answer to it remembers the trash`.
+
 ### `device/restored-kept-blocked`
 
 When a device queues a write under `device/restored-kept`, a device MUST give it the verdict `blocked` with the reason `server_restored`.
@@ -3842,7 +3850,7 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.110, the first that takes the state a transition expects (`items/transition-from`); a server older than that refuses every transition a device queues, which names that state (`queue-and-verdicts/transition-names-from`). The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that serves `POST /items/trash-named` (`items/trash-named`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`). The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 

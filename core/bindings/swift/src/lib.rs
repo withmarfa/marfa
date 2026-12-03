@@ -810,6 +810,7 @@ pub enum WriteKind {
     CreateItem,
     UpdateItem,
     DeleteItem,
+    TrashNamedItem,
     RestoreItem,
     TransitionItem,
     CreateEdge,
@@ -2051,6 +2052,7 @@ impl From<marfa_core::WriteKind> for WriteKind {
             K::CreateItem => WriteKind::CreateItem,
             K::UpdateItem => WriteKind::UpdateItem,
             K::DeleteItem => WriteKind::DeleteItem,
+            K::TrashNamedItem => WriteKind::TrashNamedItem,
             K::RestoreItem => WriteKind::RestoreItem,
             K::TransitionItem => WriteKind::TransitionItem,
             K::CreateEdge => WriteKind::CreateEdge,
@@ -2864,6 +2866,11 @@ guarded! {
         /// Moves an item to the bin locally and queues the delete.
         pub fn delete_item(&self, id: String) -> Result<QueuedWrite, MarfaError> {
             queued(self.inner.delete_item(&id)?)
+        }
+
+        /// As `delete_item`, but the server moves only this item: nothing a cascade or a part would take goes with it.
+        pub fn trash_named_item(&self, id: String) -> Result<QueuedWrite, MarfaError> {
+            queued(self.inner.trash_named_item(&id)?)
         }
 
         /// Destroys an item in the bin on the server now, never queued, and takes it, its edges and its pin out of the copy once the server accepts it.

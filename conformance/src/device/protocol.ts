@@ -531,6 +531,7 @@ export interface DeviceUnderTest {
   forget(ids?: string[]): Promise<Outcome<number>>;
 
   deleteItem(id: string): Promise<Outcome<QueuedWrite>>;
+  trashNamedItem(id: string): Promise<Outcome<QueuedWrite>>;
   purgeItem(
     id: string,
     version?: number,

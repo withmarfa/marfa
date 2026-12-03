@@ -625,6 +625,7 @@ pub enum WriteKind {
     CreateItem,
     UpdateItem,
     DeleteItem,
+    TrashNamedItem,
     RestoreItem,
     TransitionItem,
     CreateEdge,
@@ -1145,6 +1146,7 @@ impl From<marfa_core::WriteKind> for WriteKind {
             K::CreateItem => WriteKind::CreateItem,
             K::UpdateItem => WriteKind::UpdateItem,
             K::DeleteItem => WriteKind::DeleteItem,
+            K::TrashNamedItem => WriteKind::TrashNamedItem,
             K::RestoreItem => WriteKind::RestoreItem,
             K::TransitionItem => WriteKind::TransitionItem,
             K::CreateEdge => WriteKind::CreateEdge,
@@ -3009,6 +3011,17 @@ impl MarfaCore {
             env,
             self.inner
                 .delete_item(&id)
+                .map_err(|error| failure(env, error))?,
+        )
+    }
+
+    /// As `deleteItem`, but the server moves only this item: nothing a cascade or a part would take goes with it.
+    #[napi]
+    pub fn trash_named_item(&self, env: Env, id: String) -> Result<QueuedWrite> {
+        queued(
+            env,
+            self.inner
+                .trash_named_item(&id)
                 .map_err(|error| failure(env, error))?,
         )
     }

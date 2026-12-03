@@ -143,7 +143,7 @@ pub(super) fn readiness(
     if held_back {
         return Readiness::Held;
     }
-    if row.kind == WriteKind::DeleteItem && row.base_version.is_none_or(|version| version <= 0) {
+    if row.kind.deletes_item() && row.base_version.is_none_or(|version| version <= 0) {
         return Readiness::RefusedWith("the delete has no confirmed server version to remove; read the item before deleting it".into());
     }
     Readiness::Ready
@@ -233,6 +233,11 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
             },
             Shape::Plain,
         )),
+        WriteKind::TrashNamedItem => to(
+            Method::Post,
+            vec!["items".into(), "trash-named".into()],
+            Shape::Plain,
+        ),
         WriteKind::RestoreItem => to(
             Method::Post,
             vec!["items".into(), item_id()?.into(), "restore".into()],

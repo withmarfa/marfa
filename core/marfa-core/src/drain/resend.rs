@@ -42,6 +42,7 @@ pub(super) fn owed(
         | WriteKind::UploadBlob => false,
         WriteKind::UpdateItem
         | WriteKind::DeleteItem
+        | WriteKind::TrashNamedItem
         | WriteKind::RestoreItem
         | WriteKind::TransitionItem
         | WriteKind::UpdateEdge
@@ -250,14 +251,16 @@ fn judged(
             }
             Read::Absent | Read::Refused => unread,
         },
-        WriteKind::DeleteItem => match read_item(http, stop, item_id()?)? {
-            Read::Row(found) if state_of(&found).as_deref() == Some("trashed") => {
-                Judged::Applied(None)
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => {
+            match read_item(http, stop, item_id()?)? {
+                Read::Row(found) if state_of(&found).as_deref() == Some("trashed") => {
+                    Judged::Applied(None)
+                }
+                Read::Row(_) => Judged::Send { read: true },
+                Read::Absent => undecided(item_id()?),
+                Read::Refused => unread,
             }
-            Read::Row(_) => Judged::Send { read: true },
-            Read::Absent => undecided(item_id()?),
-            Read::Refused => unread,
-        },
+        }
         WriteKind::RestoreItem => match read_item(http, stop, item_id()?)? {
             Read::Row(found) => {
                 let holds = state_of(&found).is_some_and(|state| state != "trashed");

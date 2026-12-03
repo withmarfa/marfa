@@ -10,8 +10,9 @@ use super::search;
 use super::sort_key::Sorted;
 use super::store::{self, Held};
 use super::{
-    Changed, Kept, MAX_OPERATIONS, Sight, item_columns_of, keys, refs_text, tables_of_host,
+    Changed, Kept, MAX_OPERATIONS, Named, Sight, item_columns_of, keys, refs_text, tables_of_host,
 };
+use crate::app::access::Caller;
 use crate::app::archive::checks::RowKey;
 use crate::app::catalog::Catalog;
 use crate::app::housekeeping;
@@ -29,14 +30,14 @@ pub(crate) struct ArchivedRow {
 }
 
 #[derive(Default)]
-struct Types(HashMap<String, Option<String>>);
+struct Types(HashMap<String, Option<Named>>);
 
 impl Types {
-    fn of(&mut self, tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
+    fn of(&mut self, tx: &Transaction<'_>, id: &str) -> Result<Option<Named>> {
         if let Some(known) = self.0.get(id) {
             return Ok(known.clone());
         }
-        let found = items::type_of(tx, id)?;
+        let found = items::type_and_source_of(tx, id)?;
         self.0.insert(id.to_string(), found.clone());
         Ok(found)
     }
@@ -81,14 +82,18 @@ pub(crate) fn carried(
 }
 
 pub(crate) struct Rows {
+    // An export answers by the type map, whatever a connector key's mapping holds.
+    caller: Caller,
     sight: Sight,
     types: Types,
 }
 
 impl Rows {
     pub fn of(read: &Reader<'_, '_>) -> Rows {
+        let caller = read.caller.by_type_map();
         Rows {
-            sight: Sight::of(&read.caller),
+            sight: Sight::of(&caller),
+            caller,
             types: Types::default(),
         }
     }
@@ -99,7 +104,7 @@ impl Rows {
         table: &CarriedTable,
         mut each: impl FnMut(ArchivedRow) -> Result<()>,
     ) -> Result<()> {
-        let (tx, caller) = (read.tx, &read.caller);
+        let tx = read.tx;
         let mut after = String::new();
         loop {
             let page = store::rows_after(tx, table.seq, &after, PAGE)?;
@@ -116,7 +121,10 @@ impl Rows {
             } in page
             {
                 let items: Vec<&str> = table.items.iter().map(String::as_str).collect();
-                for column in self.sight.withheld(tx, caller, &items, &values, &refs)? {
+                for column in self
+                    .sight
+                    .withheld(tx, &self.caller, &items, &values, &refs)?
+                {
                     values.remove(&column);
                     refs.remove(&column);
                 }
@@ -130,7 +138,7 @@ impl Rows {
                 marked.sort();
                 for target in refs.values().filter_map(Value::as_str) {
                     match self.types.of(tx, target)? {
-                        Some(type_id) => {
+                        Some((type_id, _)) => {
                             row.types.insert(type_id);
                         }
                         None => row.unheld = true,

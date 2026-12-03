@@ -126,8 +126,14 @@ pub(super) fn supersedes(later: &QueuedWrite, earlier: &QueuedWrite) -> bool {
                 && earlier.tag == later.tag
         }
         (
-            WriteKind::DeleteItem | WriteKind::RestoreItem | WriteKind::TransitionItem,
-            WriteKind::DeleteItem | WriteKind::RestoreItem | WriteKind::TransitionItem,
+            WriteKind::DeleteItem
+            | WriteKind::TrashNamedItem
+            | WriteKind::RestoreItem
+            | WriteKind::TransitionItem,
+            WriteKind::DeleteItem
+            | WriteKind::TrashNamedItem
+            | WriteKind::RestoreItem
+            | WriteKind::TransitionItem,
         ) => earlier.item_id.is_some() && earlier.item_id == later.item_id,
         (WriteKind::CreateEdge | WriteKind::UpdateEdge, WriteKind::DeleteEdge)
         | (WriteKind::DeleteEdge, WriteKind::CreateEdge) => {

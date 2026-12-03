@@ -14,6 +14,48 @@ afterAll(async () => {
 });
 
 describe("items from the terminal", () => {
+  it("trashes only the items trash-named names, judging the version after an @", async () => {
+    const make = async (): Promise<string> => {
+      const made = await c.cli.json<ItemEnvelope>([
+        "items",
+        "create",
+        "--type",
+        "core.note",
+        "--prop",
+        `title=${unique("cli-named")}`,
+      ]);
+      trackItem(c.ctx, made.item.id);
+      return made.item.id;
+    };
+    const [parent, child, other] = [await make(), await make(), await make()];
+    await c.cli.json([
+      "edges",
+      "create",
+      "--from-id",
+      parent,
+      "--to-id",
+      child,
+      "--type",
+      "parent-of",
+    ]);
+
+    const stale = await c.cli.refused([
+      "items",
+      "trash-named",
+      other,
+      `${parent}@9`,
+    ]);
+    expect(stale.envelope.error.server?.code).toBe("version_conflict");
+
+    await c.cli.json(["items", "trash-named", `${parent}@1`, other]);
+    const states: string[] = [];
+    for (const id of [parent, child, other])
+      states.push(
+        (await c.cli.json<ItemEnvelope>(["items", "get", id])).item.state,
+      );
+    expect(states).toEqual(["trashed", "active", "trashed"]);
+  });
+
   it("creates, reads, updates under the version read, tags, finds and lists a note", async () => {
     const title = unique("cli-note");
     const created = await c.cli.json<ItemEnvelope>([

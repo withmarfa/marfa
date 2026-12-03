@@ -7,15 +7,11 @@ use sigstore_verify::types::{Artifact, Bundle, Sha256Hash, SignatureContent};
 use sigstore_verify::{IdentityMatcher, VerificationPolicy, Verifier};
 use url::Url;
 
-use super::feed::{CHECK_HOSTS, Failed, Feed};
+use super::feed::{Failed, Feed, RELEASE_HOSTS};
 use super::release;
 use crate::app::faults::ReleaseProof;
 
-/// The version of GitHub's API that carries the proof in its answer.
-pub const API_VERSION: &str = "2022-11-28";
-
-const MAX_ANSWER_BYTES: u64 = 4 << 20;
-const MOST_PROOFS: usize = 100;
+const MAX_PROOF_BYTES: u64 = 4 << 20;
 const PROOF_TIME: Duration = Duration::from_secs(60);
 const MOST_REASON: usize = 400;
 
@@ -104,16 +100,12 @@ impl Statement {
 #[derive(Debug)]
 pub struct Vouched {
     version: String,
-    statements: Vec<Statement>,
+    statement: Statement,
 }
 
 impl Vouched {
     pub fn covers(&self, name: &str, sha256: &str) -> Result<(), String> {
-        if self
-            .statements
-            .iter()
-            .any(|statement| statement.names(name, sha256))
-        {
+        if self.statement.names(name, sha256) {
             Ok(())
         } else {
             Err(format!(
@@ -134,7 +126,7 @@ fn refused(version: &str, why: &str) -> String {
 
 fn unproven(version: &str) -> String {
     format!(
-        "GitHub has no proof that Marfa's release workflow made release {version}'s checksums, so nothing was changed."
+        "Release {version} has no proof that Marfa's release workflow made its checksums, so nothing was changed."
     )
 }
 
@@ -144,21 +136,16 @@ pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String
             "The proof of release {version}'s origin could not be fetched, so nothing was changed: {why}."
         )
     };
-    let address = format!(
-        "{}/repos/withmarfa/marfa/attestations/sha256:{sha256}?per_page={MOST_PROOFS}",
-        feed.api()
-    );
+    let name = release::proof_name(version);
+    let address = release::download_url(&feed.downloads(), version, &name);
     let address = Url::parse(&address).map_err(|_| unfetched(Failed::Unaddressable.words()))?;
-    let answer = feed.proof(&address, MAX_ANSWER_BYTES, PROOF_TIME, &CHECK_HOSTS);
+    let answer = feed.document(&address, MAX_PROOF_BYTES, PROOF_TIME, &RELEASE_HOSTS);
     let body = answer.map_err(|failed| match failed {
         Failed::Status(404) => unproven(version),
-        Failed::Status(status @ (403 | 429)) => unfetched(format!(
-            "GitHub answered {status}, which it does when this address has asked it too often; try again in an hour"
-        )),
-        Failed::TooLarge => unfetched("GitHub's answer is larger than a proof is".to_string()),
+        Failed::TooLarge => unfetched("the file is larger than a proof is".to_string()),
         failed => unfetched(failed.words()),
     })?;
-    judge_answer(
+    judge_proof(
         &body,
         feed.release_proof(),
         &MARFA_RELEASES,
@@ -167,55 +154,30 @@ pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String
     )
 }
 
-#[derive(Deserialize)]
-struct Answer {
-    attestations: Vec<Attestation>,
-}
-
-#[derive(Deserialize)]
-struct Attestation {
-    #[serde(default)]
-    bundle: Value,
-}
-
-fn judge_answer(
+fn judge_proof(
     body: &[u8],
     proof: ReleaseProof,
     signer: &Signer,
     version: &str,
     sha256: &str,
 ) -> Result<Vouched, String> {
-    let answer: Answer = serde_json::from_slice(body)
-        .map_err(|_| refused(version, "GitHub's answer was not a list of proofs"))?;
     let checksums = release::checksums_name(version);
-    let mut statements = Vec::new();
-    let mut first_failure = None;
-    for attestation in answer.attestations.into_iter().take(MOST_PROOFS) {
-        let judged = signed(attestation.bundle, proof, signer, version, sha256).and_then(
-            |(claims, statement)| {
-                judge(&claims, &statement, signer, version)?;
-                if statement.names(&checksums, sha256) {
-                    Ok(statement)
-                } else {
-                    Err(format!("it does not name this {checksums}"))
-                }
-            },
-        );
-        match judged {
-            Ok(statement) => statements.push(statement),
-            Err(why) => {
-                first_failure.get_or_insert(why);
+    let statement = serde_json::from_slice(body)
+        .map_err(|_| "the release's proof file is not one proof".to_string())
+        .and_then(|bundle| signed(bundle, proof, signer, version, sha256))
+        .and_then(|(claims, statement)| {
+            judge(&claims, &statement, signer, version)?;
+            if statement.names(&checksums, sha256) {
+                Ok(statement)
+            } else {
+                Err(format!("it does not name this {checksums}"))
             }
-        }
-    }
-    match (statements.is_empty(), first_failure) {
-        (false, _) => Ok(Vouched {
-            version: version.to_string(),
-            statements,
-        }),
-        (true, Some(why)) => Err(refused(version, &why)),
-        (true, None) => Err(unproven(version)),
-    }
+        })
+        .map_err(|why| refused(version, &why))?;
+    Ok(Vouched {
+        version: version.to_string(),
+        statement,
+    })
 }
 
 fn signed(
@@ -225,9 +187,6 @@ fn signed(
     version: &str,
     sha256: &str,
 ) -> Result<(Claims, Statement), String> {
-    if bundle.is_null() {
-        return Err("GitHub's answer does not carry the proof itself".to_string());
-    }
     match proof {
         ReleaseProof::Sigstore => sigstore(bundle, signer, version, sha256),
         #[cfg(feature = "test-hooks")]

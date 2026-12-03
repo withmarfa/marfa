@@ -84,7 +84,8 @@ pub(crate) fn keep_receipt(
             Some((id, version, at)) => (Subject::Edge, id, Some(version), at, false),
             None => return Ok(()),
         },
-        WriteKind::DeleteItem => match (&row.item_id, row.base_version) {
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
+        {
             (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true),
             _ => return Ok(()),
         },
@@ -183,7 +184,7 @@ pub(crate) fn server_gave(
 ) -> Result<bool, CoreError> {
     let (removal, back, column) = match subject {
         Subject::Item => (
-            "removal.kind = 'delete_item'
+            "removal.kind IN ('delete_item', 'trash_named_item')
              OR (removal.kind = 'transition_item' AND json_valid(removal.payload)
                  AND json_extract(removal.payload, '$.state') = 'trashed')",
             "later.kind = 'restore_item'
@@ -302,7 +303,7 @@ pub(crate) fn removal_read(
     row: &QueuedWrite,
     item: &crate::wire::WireItem,
 ) -> Result<(), CoreError> {
-    if row.kind != WriteKind::DeleteItem || item.state != ItemState::Trashed.as_str() {
+    if !row.kind.deletes_item() || item.state != ItemState::Trashed.as_str() {
         return Ok(());
     }
     conn.prepare_cached(

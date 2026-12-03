@@ -334,6 +334,7 @@ CREATE TABLE IF NOT EXISTS queue (
       'create_item',
       'update_item',
       'delete_item',
+      'trash_named_item',
       'restore_item',
       'transition_item',
       'create_edge',

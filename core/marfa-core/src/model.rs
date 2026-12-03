@@ -800,6 +800,7 @@ pub enum WriteKind {
     CreateItem,
     UpdateItem,
     DeleteItem,
+    TrashNamedItem,
     RestoreItem,
     TransitionItem,
     CreateEdge,
@@ -816,10 +817,11 @@ pub enum WriteKind {
 }
 
 impl WriteKind {
-    pub const ALL: [WriteKind; 16] = [
+    pub const ALL: [WriteKind; 17] = [
         WriteKind::CreateItem,
         WriteKind::UpdateItem,
         WriteKind::DeleteItem,
+        WriteKind::TrashNamedItem,
         WriteKind::RestoreItem,
         WriteKind::TransitionItem,
         WriteKind::CreateEdge,
@@ -834,6 +836,11 @@ impl WriteKind {
         WriteKind::WriteRows,
         WriteKind::UndoRows,
     ];
+
+    /// Either delete of an item. They differ only in the request sent: `TrashNamedItem` takes nothing but the item.
+    pub fn deletes_item(self) -> bool {
+        matches!(self, WriteKind::DeleteItem | WriteKind::TrashNamedItem)
+    }
 
     pub fn edit(self) -> Option<WriteKind> {
         match self {
@@ -868,6 +875,7 @@ impl WriteKind {
             WriteKind::CreateItem
             | WriteKind::UpdateItem
             | WriteKind::DeleteItem
+            | WriteKind::TrashNamedItem
             | WriteKind::RestoreItem
             | WriteKind::TransitionItem
             | WriteKind::ReplaceTags
@@ -887,6 +895,7 @@ impl WriteKind {
             WriteKind::CreateItem => "create_item",
             WriteKind::UpdateItem => "update_item",
             WriteKind::DeleteItem => "delete_item",
+            WriteKind::TrashNamedItem => "trash_named_item",
             WriteKind::RestoreItem => "restore_item",
             WriteKind::TransitionItem => "transition_item",
             WriteKind::CreateEdge => "create_edge",

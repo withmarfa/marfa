@@ -632,9 +632,10 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
     Ok(waiting.iter().any(|row| {
         row.kind == kind
             || (kind == WriteKind::DeleteItem
-                && row.kind == WriteKind::TransitionItem
-                && row.body.get("state").and_then(serde_json::Value::as_str)
-                    == Some(ItemState::Trashed.as_str()))
+                && (row.kind == WriteKind::TrashNamedItem
+                    || (row.kind == WriteKind::TransitionItem
+                        && row.body.get("state").and_then(serde_json::Value::as_str)
+                            == Some(ItemState::Trashed.as_str()))))
     }))
 }
 
@@ -742,7 +743,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         }
         store::forget_read_revision(tx, &row.id)?;
         let over_create = match row.kind {
-            WriteKind::UpdateItem | WriteKind::DeleteItem => row
+            WriteKind::UpdateItem | WriteKind::DeleteItem | WriteKind::TrashNamedItem => row
                 .item_id
                 .as_ref()
                 .is_some_and(|item| created.contains_key(item)),
@@ -934,7 +935,13 @@ fn queue_tags(
 fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<String> {
     let (kind, payload, base_version) = match (server.state, state) {
         (_, ItemState::Trashed) => (
-            WriteKind::DeleteItem,
+            // A trash this device made of the item alone goes back as one: an
+            // ordinary delete would take what that trash left.
+            if store::trashed_alone(tx, &server.id)? {
+                WriteKind::TrashNamedItem
+            } else {
+                WriteKind::DeleteItem
+            },
             serde_json::json!({ "version": server.version }).to_string(),
             Some(server.version),
         ),
@@ -966,7 +973,7 @@ fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<Strin
         },
     )?;
     store::set_item_state(tx, &server.id, state, &queued.queued_at)?;
-    if kind == WriteKind::DeleteItem {
+    if kind.deletes_item() {
         store::record_read(tx, &queued.id, &serde_json::to_value(server)?)?;
     }
     Ok(queued.id)

@@ -304,7 +304,9 @@ fn lay_write(
                 item.move_to(state.parse()?, &row.queued_at);
             }
         }
-        WriteKind::DeleteItem => item.move_to(ItemState::Trashed, &row.queued_at),
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => {
+            item.move_to(ItemState::Trashed, &row.queued_at)
+        }
         WriteKind::RestoreItem => item.move_to(ItemState::Active, &row.queued_at),
         WriteKind::AddTag => {
             for tag in named_tags() {

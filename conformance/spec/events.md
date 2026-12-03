@@ -2290,6 +2290,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `item.transition`            | A transition moves an item to another state.                                    | `data`         |
 | `item.delete`                | A delete moves an item to the bin.                                              | `data`         |
 | `items.trash`                | A request moves items to the bin by their IDs.                                  | `data`         |
+| `items.trash_named`          | A request moves only the items it names to the bin.                             | `data`         |
 | `item.restore`               | A restore takes an item out of the bin.                                         | `data`         |
 | `item.purge`                 | A purge destroys an item.                                                       | `data`         |
 | `items.bulk`                 | A write of `POST /items/bulk` commits an entry or an atomic page.               | `data`         |

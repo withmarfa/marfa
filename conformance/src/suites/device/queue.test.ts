@@ -2159,6 +2159,7 @@ const WRITE_KINDS = [
   "create_item",
   "update_item",
   "delete_item",
+  "trash_named_item",
   "restore_item",
   "transition_item",
   "create_edge",
@@ -2222,6 +2223,7 @@ describe("what a queue holds", () => {
       ["transition_item", () => device.transitionItem(HELD.id, "archived")],
       ["delete_item", () => device.deleteItem(HELD.id)],
       ["restore_item", () => device.restoreItem(HELD.id)],
+      ["trash_named_item", () => device.trashNamedItem(HELD.id)],
       ["delete_edge", () => device.deleteEdge(edgeId)],
       ["upload_blob", () => device.putBlob(fileOf("note.txt", "bytes"))],
     ];

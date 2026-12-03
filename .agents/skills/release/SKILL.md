@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut, check or repair a Marfa release. Tags the next version on a green commit of main, follows release.yml job by job, checks the five release files, the server image, the npm package and the Homebrew tap, and finishes a failed or partial run. Use when asked to release, tag a version, check a release, or fix a release run.
+description: Cut, check or repair a Marfa release. Tags the next version on a green commit of main, follows release.yml job by job, checks the release files and their proof, the server image, the npm package and the Homebrew tap, and finishes a failed or partial run. Use when asked to release, tag a version, check a release, or fix a release run.
 ---
 
 # Cut a Marfa release
@@ -67,12 +67,12 @@ Each job is named as GitHub shows it.
 7. **Collect the release:** writes the three archives' checksums to `marfa-<version>-checksums.txt`, writes the Homebrew formula from them, and holds the release to five files: the three archives, the checksums and the `@withmarfa/client` tarball.
 8. **Build the server image (linux/amd64)** and **(linux/arm64):** `deploy/Dockerfile` around the Linux archives' own programs, checked with `scripts/check-image.sh`. A tag run pushes each platform to `ghcr.io/withmarfa/marfa-server` by digest, untagged, and boots the pushed digest.
 9. **Prove the install (darwin-arm64)**, **(linux-x86_64)** and **(linux-aarch64):** `scripts/release/install-proof.sh` installs through `scripts/install.sh` from the run's own files, behind HTTPS, claims the server, and runs it to uninstall. The modes are a user service on the Mac and on aarch64 Linux, and a root install and Docker on x86_64 Linux.
-10. **Publish,** for a tag only: requires an npm that publishes by trusted publishing and npm's trust for this run; drafts the GitHub release for this commit (`--target`) with the five files and notes made of `scripts/release/upgrade-note.md` and the generated list of pull requests; checks the draft's archives against its checksums; tags the image `<version>` and `latest`, attests the archives, the checksum file and the image (the index and each platform) with GitHub build provenance, and pulls the image signed out; publishes `@withmarfa/client` to npm with provenance; then makes the release public.
+10. **Publish,** for a tag only: requires an npm that publishes by trusted publishing and npm's trust for this run; drafts the GitHub release for this commit (`--target`) with the five files and notes made of `scripts/release/upgrade-note.md` and the generated list of pull requests; checks the draft's archives against its checksums; attests the archives and the checksum file with GitHub build provenance, adds that attestation's bundle to the draft as `marfa-<version>-checksums.txt.sigstore.json` and verifies every file against it; tags the image `<version>` and `latest`, attests the image (the index and each platform), and pulls it signed out; publishes `@withmarfa/client` to npm with provenance; then makes the release public.
 11. **Update the Homebrew tap,** for a tag only: writes `Formula/marfa.rb` for `withmarfa/homebrew-tap`, and pushes it only when the repository variable `HOMEBREW_TAP` is `publish`. Otherwise it writes the formula into the log, says it was not pushed, and passes.
 
 ## Check the release
 
-1. The release is public and holds exactly the five files:
+1. The release is public and holds exactly the five files and `marfa-<version>-checksums.txt.sigstore.json`, without which no server updates to it:
 
    ```bash
    gh release view v<version> --json isDraft,assets --jq '.isDraft, .assets[].name'
@@ -117,7 +117,7 @@ Each job is named as GitHub shows it.
   - A new package on ghcr.io is private until a maintainer makes it public in its package settings.
   - A package npm has never published stops the job before anything is published. Its first version is published by hand from the run's artifacts, with a trusted publisher set to this repository, `release.yml` and the environment `release`: that is a maintainer's step, so stop and say so; never publish it yourself.
 - **`Update the Homebrew tap`** fails when `HOMEBREW_TAP` is `publish` and the secret `HOMEBREW_TAP_TOKEN` is missing. Set it, as a secret of the `release` environment (until it is moved there, a repository secret also reaches other workflows), to a fine-grained token with Contents read and write on `withmarfa/homebrew-tap`, then re-run the job. If several releases' tap jobs failed, re-run them oldest first: the job does not refuse to move the formula back to an older version.
-- **A re-run of `Publish`** attests again, which adds attestations and removes none; a file or digest then has more than one, all from this repository's workflow.
+- **A re-run of `Publish`** attests again, which adds attestations and removes none; a file or digest then has more than one, all from this repository's workflow. The draft keeps the proof file it already holds. If that file fails its verification, delete it (`gh release delete-asset v<version> marfa-<version>-checksums.txt.sigstore.json`) and re-run the job.
 - **A fix that needs a code change** cannot reach a tag that already ran. `Read the version` refuses the next version while this one is tagged and not released. Abandon the version instead: in a pull request, add it to `scripts/release/abandoned-versions` with the reason, merge the fix, and tag the next version on a green `main`. Nothing for the abandoned version may already be public.
 
 ## Never

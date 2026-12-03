@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use marfa_rules::plugin_connector;
@@ -153,6 +154,17 @@ pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Optio
         .prepare_cached("SELECT plugin FROM plugin_connectors WHERE source = ?1")?
         .query_row([source], |row| row.get(0))
         .optional()?)
+}
+
+pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT source FROM plugin_connectors \
+         UNION SELECT s.source FROM plugin_connectors p \
+         JOIN api_keys k ON k.source = p.source AND k.revoked_at IS NULL \
+         JOIN api_key_sources s ON s.key_id = k.id",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn require_source_free(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {

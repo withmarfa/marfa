@@ -431,3 +431,29 @@ fn a_create_naming_no_tier_takes_the_slices_and_library_in_a_slice_of_both() {
         );
     }
 }
+
+#[test]
+fn the_note_of_a_trash_that_named_an_item_alone_ends_with_the_next_trash_or_restore() {
+    let core = held_copy();
+    let alone = |id: &str| store::trashed_alone(&core.conn().unwrap(), id).unwrap();
+    // The witness: an ordinary delete notes nothing.
+    core.delete_item("row").unwrap();
+    assert!(!alone("row"));
+    core.restore_item("row").unwrap();
+    core.trash_named_item("row").unwrap();
+    assert!(alone("row"));
+    core.restore_item("row").unwrap();
+    assert!(!alone("row"));
+    core.trash_named_item("row").unwrap();
+    core.restore_item("row").unwrap();
+    core.delete_item("row").unwrap();
+    assert!(!alone("row"));
+
+    core.restore_item("row").unwrap();
+    core.trash_named_item("row").unwrap();
+    store::adopt_answered_id(&core.conn().unwrap(), "row", "answered").unwrap();
+    assert!(
+        alone("answered"),
+        "the note stayed on the id the item left behind"
+    );
+}

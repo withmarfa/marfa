@@ -913,10 +913,34 @@ jobs:
           sha256sum -c "marfa-$VERSION-checksums.txt"
 
       - name: Attest the archives and the checksum file
+        id: attest-files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/held/marfa-*
+          subject-path: |
+            ${{ runner.temp }}/held/marfa-*.tar.gz
+            ${{ runner.temp }}/held/marfa-*-checksums.txt
           create-storage-record: false
+
+      # A server updates only to a release that publishes this file, so the one the release holds is verified before anything is irreversible.
+      - name: Publish the proof of the release's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest-files.outputs.bundle-path }}
+        run: |
+          proof="marfa-$VERSION-checksums.txt.sigstore.json"
+          assets=$(gh release view "v$VERSION" --json assets --jq '.assets[].name')
+          if ! grep -qx "$proof" <<< "$assets"; then
+            cp "$BUNDLE" "$RUNNER_TEMP/$proof"
+            gh release upload "v$VERSION" "$RUNNER_TEMP/$proof"
+          fi
+          mkdir "$RUNNER_TEMP/proof"
+          gh release download "v$VERSION" --dir "$RUNNER_TEMP/proof" --pattern "$proof"
+          for file in "$RUNNER_TEMP"/held/marfa-*.tar.gz "$RUNNER_TEMP/held/marfa-$VERSION-checksums.txt"; do
+            gh attestation verify "$file" --bundle "$RUNNER_TEMP/proof/$proof" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION" \
+              --cert-oidc-issuer https://token.actions.githubusercontent.com \
+              --source-ref "refs/tags/v$VERSION" --deny-self-hosted-runners
+          done
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
