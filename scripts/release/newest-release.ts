@@ -1,16 +1,3 @@
-/**
- * Which tag is the newest published release.
- *
- * `ci/released-migrations.test.ts` compares the tree with that tag, and the
- * `Quick checks` job fetches only that tag, so both choose it here:
- *
- *   node scripts/release/newest-release.ts
- *
- * prints the tag, read from the remote's `v*` tags without fetching them. A
- * version is ordered as `release.yml` orders it, by number and not by name,
- * and one listed in `scripts/release/abandoned-versions` was tagged and never
- * released, so it is passed over.
- */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -27,7 +14,6 @@ const byVersion = (a: string, b: string): number => {
   return 0;
 };
 
-/** Versions tagged and never released. Reads the file as `release.yml` does. */
 export function abandoned(text: string): Set<string> {
   return new Set(
     text
@@ -37,7 +23,6 @@ export function abandoned(text: string): Set<string> {
   );
 }
 
-/** The newest tag that was published, or a failure naming how to get the tags. */
 export function newestPublished(tags: string[], skip: Set<string>): string {
   const published = tags
     .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag) && !skip.has(tag.slice(1)))
@@ -51,7 +36,6 @@ export function newestPublished(tags: string[], skip: Set<string>): string {
   return newest;
 }
 
-/** The tag names in the output of `git ls-remote --tags --refs`. */
 export function tagsListed(output: string): string[] {
   return output
     .split("\n")

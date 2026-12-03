@@ -1,16 +1,6 @@
-/**
- * Whether a pull request's description follows the organization's template
- * (`.github/PULL_REQUEST_TEMPLATE.md` in withmarfa/.github).
- *
- * A pull request opened from the command line with `--body` skips the
- * template, and GitHub cannot require one, so `pr-description.yml` runs this
- * and fails the check. The body is untrusted input: it is read from the
- * event file and never reaches a shell.
- */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-/** The template's sections, in order. */
 export const SECTIONS = [
   "Summary",
   "Changes",
@@ -19,10 +9,8 @@ export const SECTIONS = [
   "Checklist",
 ] as const;
 
-/** Sections that must say something; the others only have to be present. */
 const FILLED: readonly string[] = ["Summary", "Changes", "Testing"];
 
-/** What the template puts under a heading, which says nothing. */
 function hasContent(text: string): boolean {
   return text.split("\n").some((line) => {
     const trimmed = line.trim();
@@ -30,7 +18,6 @@ function hasContent(text: string): boolean {
   });
 }
 
-/** The problems with a description, empty when it follows the template. */
 export function checkDescription(body: string | null | undefined): string[] {
   // An unclosed comment hides the rest of the page when GitHub renders it.
   const text = (body ?? "")

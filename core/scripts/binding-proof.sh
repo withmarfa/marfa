@@ -58,8 +58,6 @@ cat "${work}/watch.out"
 
 echo "== thumbnail, read from the copy with no request"
 marfa() { "${marfa_bin}" "$@" >/dev/null; }
-# The server does not recheck a value written before its property became a
-# thumbnail, so the copy holds one value that is not an image.
 marfa types register --body '{"id":"user.snapshot","fields":{"title":{"type":"string"}}}'
 marfa items create --type user.snapshot \
   --properties '{"title":"Held before","thumbnail":"not an image"}'

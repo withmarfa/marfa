@@ -1,22 +1,5 @@
-# Versions that were tagged and never released, one per line. "Read the version"
-# in release.yml passes over each as the previous version, so the next release
-# follows the last one that was published. A tag is never moved or deleted, so a
-# version listed here is never released.
-
-# A supervisor lock made the data folder with the process umask (#3323), so under
-# umask 002 the new server refused its own data folder and the Linux user-service
-# install proof failed. Nothing was published.
+# Versions that were tagged and never released, one per line. A tag is never moved or deleted.
 0.0.85
-
-# The macOS runner had no go, which the release needs to read the Go modules of
-# the bundled tunnel connector, so the macOS build failed. Nothing was published.
 0.0.91
-
-# A new contract fixture (table-rows-kept-sort) expected a key fill to key every
-# row, and its retry inherited an armed fault, so CI on the tagged commit failed
-# and the release refused it. Nothing was published. Fixed by #3555.
 0.0.106
-
-# Tagged at #3555's commit while 0.0.106 was still unreleased, so "Read the
-# version" refused it. Nothing was published.
 0.0.107

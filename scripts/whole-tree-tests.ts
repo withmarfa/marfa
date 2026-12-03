@@ -1,41 +1,10 @@
-/**
- * The tests `pnpm test:changed` always runs, because Vitest cannot select
- * them from a change.
- *
- * `--changed` follows imports: it runs a test only when the test or something
- * it imports changed. A test that reads files by path instead (it walks a
- * directory, reads a source file, the committed `openapi.json`, a workflow or
- * a chapter of the specification) is selected by none of those edits, so a
- * change can pass the quick check and fail in CI.
- *
- * A test belongs here when its verdict depends on a file it does not import.
- * Add the test's file name, or a name that every such test shares.
- *
- * Each entry is a substring of a test file's path relative to its project
- * root, which is how Vitest reads a file filter. An entry that matches no
- * file would silently drop a test, so `ci/whole-tree-tests.test.ts` fails on
- * one.
- */
-
-/** Matched from the repository root, across `packages/` and `ci/`. */
 export const ROOT_FILTERS: readonly string[] = [
-  // The committed `openapi.json`, which the client is held to. The
-  // document's own tests are under `ci/`, matched last.
   "packages/client/src/client.test.ts",
-  // Builds the package and loads it as a consumer would, through its manifest.
   "packages/client/scripts/packaging.test.ts",
-  // Everything under `ci/` checks the workflows and manifests, not a package.
   "ci/",
 ];
 
-/**
- * Matched from `conformance/`, within the `generators` project, the one that
- * needs no server and no binary. `src/generators/` is left out: it imports
- * what it tests and takes most of the time.
- */
 export const CONFORMANCE_FILTERS: readonly string[] = [
-  // Reads the specification, the fixtures and the repository by path.
   "src/utils/",
-  // A verdict over the fixture corpus.
   ".decision.test.ts",
 ];

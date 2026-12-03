@@ -1,10 +1,6 @@
 # The Iconify sets a type's icon may name, each pinned to an npm release and its integrity hash.
-# scripts/icon-sets.sh downloads each tarball, refuses one that does not match, and writes
-# core/marfa-rules/icons/icon-set-<prefix>.json from it.
-#
-# To move a set: read the new version's `dist.integrity` with
-# `npm view @iconify-json/<prefix>@<version> dist.integrity`, change its line, run
-# scripts/icon-sets.sh and commit the pins with the icon sets it wrote.
+# To move a set: read `npm view @iconify-json/<prefix>@<version> dist.integrity`, change its line
+# and run scripts/icon-sets.sh.
 #
 # prefix       version   integrity
 lucide         1.2.153   sha512-fvb2SSbCxsj6CPUl2adKGWavwV90GvCd8zT/SnW0kd4Eg/Jc/ISQPbYuFjPFOiK7ohOgDWUMGeTIzxMDDMEoHQ==

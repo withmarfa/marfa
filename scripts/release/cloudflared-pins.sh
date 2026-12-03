@@ -5,7 +5,6 @@
 
 pins_file=${MARFA_CLOUDFLARED_PINS:-$(dirname "${BASH_SOURCE[0]}")/cloudflared.txt}
 
-# pin_of <kind>: the one value on the file's `<kind>` line.
 pin_of() {
   local value
   value=$(awk -v kind="$1" '$1 == kind { print $2 }' "$pins_file")
@@ -16,7 +15,6 @@ pin_of() {
   printf '%s' "$value"
 }
 
-# pin_download <target>: the target's asset, download hash and program hash, as three words.
 pin_download() {
   local line
   line=$(awk -v target="$1" '$1 == "download" && $2 == target { print $3, $4, $5 }' "$pins_file")
@@ -27,7 +25,6 @@ pin_download() {
   printf '%s' "$line"
 }
 
-# unpack_cloudflared <archive> <new folder>: accept only the single program the release ships.
 unpack_cloudflared() {
   local archive=$1 folder=$2 member
   member=$(tar -tzf "$archive")

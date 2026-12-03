@@ -20,7 +20,6 @@
 set -euo pipefail
 umask 077
 
-# The server this boots is throwaway, so it reports nothing, whatever the shell sets.
 # shellcheck source=no-telemetry.sh
 source "$(dirname "${BASH_SOURCE[0]}")/no-telemetry.sh"
 
@@ -82,7 +81,6 @@ export MARFA_DATABASE_PATH="${state}/marfa.db"
 export MARFA_BLOB_PATH="${state}/blobs"
 export MARFA_PORT="${port}"
 export MARFA_LISTEN_HOST="127.0.0.1"
-# Nothing listens on the discard port, so a link started here reaches no real Marfa Cloud.
 export MARFA_CLOUD_URL="${MARFA_CLOUD_URL:-http://127.0.0.1:9}"
 
 # A kept data directory can exceed the Unix socket path limit, especially
@@ -91,8 +89,6 @@ control_dir="$(mktemp -d "/tmp/marfa-core-control.XXXXXX")"
 control_dir="$(cd "${control_dir}" && pwd -P)"
 export MARFA_CONTROL_SOCKET="${control_dir}/marfa.sock"
 
-# The recorded process owns the listener and both file reservations.
-# The server reads no OTEL_* name, so the switch meant for the command line is not passed to it.
 (
   cd "${state}"
   unset OTEL_SDK_DISABLED
@@ -100,7 +96,6 @@ export MARFA_CONTROL_SOCKET="${control_dir}/marfa.sock"
 ) >"${log}" 2>&1 &
 pid=$!
 
-# Written before the server is up, so a failed boot can still be stopped.
 write_env() {
   touch "${env_file}"
   chmod 600 "${env_file}"
@@ -124,7 +119,6 @@ write_env ""
 fail() {
   echo "server-up: $1" >&2
   echo "server-up: log follows" >&2
-  # Setup proof belongs only to this process's private log.
   sed -E -e 's/(setup|recovery) code: [A-Z2-7-]+/\1 code: [redacted]/g' -e 's/handoff=[0-9a-f]+/handoff=[redacted]/g' "${log}" >&2 || true
   "$(dirname "$0")/server-down.sh" "${env_file}" >/dev/null 2>&1 || true
   exit 1
@@ -144,7 +138,6 @@ for _ in $(seq 1 120); do
 done
 curl -fsS --max-time 2 "${url}/health" >/dev/null 2>&1 || fail "no answer from ${url}/health"
 
-# Whatever a test server does send says it came from one.
 curl -fsS --max-time 15 --unix-socket "${MARFA_CONTROL_SOCKET}" \
   -X PATCH http://localhost/config -H 'Content-Type: application/json' \
   --data '{"otel_resource_attributes":"deployment.environment=test"}' >/dev/null ||
@@ -156,7 +149,6 @@ if [[ -n "${kept_key}" ]]; then
   exit 0
 fi
 
-# Provision through the production private authority, with secrets on stdin.
 # shellcheck disable=SC1091
 source "$(dirname "$0")/test-owner.example.env"
 export MARFA_TEST_OWNER_USERNAME MARFA_TEST_OWNER_PASSWORD

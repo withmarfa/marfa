@@ -2,10 +2,6 @@ interface Operation {
   parameters?: { name?: string; in?: string }[];
 }
 
-/**
- * Each operation that declares an `Idempotency-Key` header, as its method
- * and path template, in the document's order.
- */
 export function keyedWrites(document: {
   paths: Record<string, Record<string, Operation>>;
 }): [string, string][] {

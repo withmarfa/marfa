@@ -9,7 +9,6 @@
 # environment explicitly (`tests/telemetry.rs` clears it first).
 set -euo pipefail
 
-# Never raises a limit; a refused change fails the run rather than uncapping.
 cap() {
   local current
   current="$(ulimit -S "$1")"
@@ -21,13 +20,9 @@ cap() {
 if [[ "$(basename "$(dirname "$1")")" == deps ]]; then
   # bash counts in 1024-byte units: 1 GiB.
   cap -f 1048576
-  # Processor seconds for the whole binary, every test in it.
   cap -t 600
   # shellcheck source=no-telemetry.sh
   source "$(dirname "${BASH_SOURCE[0]}")/no-telemetry.sh"
-  # A test that opens a folder lists it in the registry; never the person's.
-  # Cargo uses this runner only when run from under `core/`, so marfa-core's
-  # unit tests also keep out of it in `Registry::located`.
   if [[ -z "${MARFA_FOLDER_REGISTRY:-}" ]]; then
     # Resolve the system temporary parent, whose macOS /var spelling is an alias.
     test_temp_parent="$(cd "${TMPDIR:-/tmp}" && pwd -P)"

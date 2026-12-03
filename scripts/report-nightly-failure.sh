@@ -3,14 +3,6 @@
 # workflow runs this, after a job of the workflow failed or was cancelled. A job
 # that reaches its `timeout-minutes` ends as cancelled, so a cancelled job is
 # reported as "cancelled or timed out".
-#
-# One issue stays open per workflow, titled "Nightly failed: <workflow>". The
-# first failure opens it and each failure after that comments on it, so a
-# workflow that stays red for a week is one issue and not seven.
-#
-# It runs under the workflow's token, so it reads the run's own environment.
-# Every `gh` call must succeed: a report that cannot be made fails this job,
-# which shows in the run, instead of passing with nothing reported.
 set -euo pipefail
 
 : "${GH_TOKEN:?GH_TOKEN is not set}"

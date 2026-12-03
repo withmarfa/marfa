@@ -1,16 +1,7 @@
 #!/bin/sh
-# Install the `marfa` command line, the `marfa-server` program and, when the
-# release carries it, the `cloudflared` tunnel connector, from a GitHub release.
+# Installs `marfa`, `marfa-server` and, when the release carries it, `cloudflared`.
 #
 #   curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | sh
-#
-# It picks the archive for this machine, checks it against the release's
-# checksum file, checks GitHub's proof that Marfa's release workflow made the
-# release, and puts the programs in one folder: the server looks for the
-# connector beside itself, and runs it only once its owner links the instance
-# to Marfa Cloud. Running it again installs the latest release over the last,
-# or leaves the install as it is.
-# Marfa runs on Macs with Apple silicon and on Linux, x86_64 and arm64.
 #
 #   MARFA_VERSION        a release such as 0.0.70; the latest when not set
 #   MARFA_INSTALL_DIR    where the programs go; ~/.local/bin when not set
@@ -20,10 +11,7 @@
 #                        recent `cosign` with `jq` installs on the checksum
 #                        alone, and says so
 #
-# MARFA_DOWNLOAD_BASE replaces the release address, for the script's own tests.
-# MARFA_SKIP_PROOF=1 skips the proof of origin, and only together with
-# MARFA_DOWNLOAD_BASE: the release's own test installs files that GitHub attests
-# only when the release publishes.
+# MARFA_DOWNLOAD_BASE and MARFA_SKIP_PROOF=1 are for the script's own tests.
 set -eu
 
 repo="withmarfa/marfa"
@@ -36,7 +24,6 @@ fail() {
 command -v curl >/dev/null 2>&1 || fail "curl is not installed."
 command -v tar >/dev/null 2>&1 || fail "tar is not installed."
 
-# The archive's name for this machine.
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
@@ -46,7 +33,7 @@ arch=$(uname -m)
 case "$os:$arch" in
   darwin:arm64 | darwin:aarch64) arch=arm64 ;;
   darwin:x86_64 | darwin:amd64)
-    # A shell run under Rosetta on an Apple silicon Mac reports x86_64.
+    # Under Rosetta, uname reports x86_64 on an Apple silicon Mac.
     if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
       arch=arm64
     else
@@ -58,8 +45,6 @@ case "$os:$arch" in
   *) fail "$arch is not supported on $os." ;;
 esac
 
-# The release: named, or the latest, which GitHub answers with a redirect to
-# its tag.
 version="${MARFA_VERSION:-}"
 if [ -z "$version" ]; then
   tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
@@ -94,7 +79,6 @@ sha256_of() {
   fi
 }
 
-# The archive must match its line in the checksum file, exactly once.
 expected=$(awk -v name="$archive" '$2 == name { print $1 }' "$work/$sums")
 [ -n "$expected" ] || fail "$sums has no line for $archive. Nothing was installed."
 [ "$(printf '%s\n' "$expected" | wc -l | tr -d ' ')" = 1 ] ||
@@ -103,11 +87,6 @@ actual=$(sha256_of "$work/$archive")
 [ "$actual" = "$expected" ] ||
   fail "the checksum of $archive does not match the release's. Nothing was installed."
 
-# The checksum file comes from the release it vouches for, so it shows the
-# download is whole and says nothing about who made it. GitHub holds a signed
-# proof that Marfa's release workflow, run for this tag on a runner GitHub
-# hosts, made the checksum file and the archive. The server's own update holds
-# a release to the same workflow and tag (updates/swap-proof-signer).
 workflow=".github/workflows/release.yml"
 tag="v$version"
 issuer="https://token.actions.githubusercontent.com"
@@ -118,8 +97,7 @@ refuse_proof() {
   fail "$1 Nothing was installed."
 }
 
-# A tool counts only if it can make the whole check: an older gh has no
-# `attestation` command, and an older cosign cannot read GitHub's bundles.
+# An older gh has no `attestation` command, and an older cosign cannot read GitHub's bundles.
 gh_can_check() {
   command -v gh >/dev/null 2>&1 || return 1
   help=$(gh attestation verify --help 2>&1) || return 1
@@ -151,8 +129,6 @@ verify_with_gh() {
   done
 }
 
-# GitHub's answer for the checksum file's digest, with the reasons the server
-# gives (updates/swap-proof-refused): too many requests, no proof, anything else.
 fetch_proofs() {
   digest=$(sha256_of "$work/$sums")
   status=$(curl -sSL -o "$work/attestations.json" -w '%{http_code}' \
@@ -236,7 +212,6 @@ for program in marfa marfa-server; do
   [ "$reported" = "$program $version" ] ||
     fail "the downloaded $program reports '$reported', not '$program $version'. Nothing was installed."
 done
-# A release from before the connector shipped has none, and MARFA_VERSION can name one.
 programs="marfa marfa-server"
 if [ -f "$work/unpack/cloudflared" ]; then
   chmod +x "$work/unpack/cloudflared"
@@ -246,12 +221,10 @@ if [ -f "$work/unpack/cloudflared" ]; then
 fi
 
 mkdir -p "$dir" || fail "could not make $dir. Choose another with MARFA_INSTALL_DIR."
-# The connector may be one the person keeps here; a replaced one is said so.
 replaced=
 if [ -e "$dir/cloudflared" ] || [ -L "$dir/cloudflared" ]; then
   replaced=1
 fi
-# A copy beside each target and a rename, so a stop part-way leaves the old ones.
 for program in $programs; do
   cp "$work/unpack/$program" "$dir/.$program.$$" || fail "could not write to $dir. Choose another with MARFA_INSTALL_DIR."
 done

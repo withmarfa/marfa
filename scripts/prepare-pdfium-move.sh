@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
 # Prepares a move of the pinned PDFium build. The weekly `pdfium-upkeep`
 # workflow runs this.
-#
-# File reading pins PDFium in core/marfa-enrichment/native/manifest.txt: the
-# bblanchon/pdfium-binaries commit that tagged release chromium/<N>, with the
-# hash of its archive, and the head of PDFium's branch chromium/<N>. When the
-# newest bblanchon release is at least MIN_DAYS newer than the pinned one, this
-# writes the manifest for the newest release, pushes it to the branch
-# automation/pdfium-chromium-<M>, and opens one issue titled
-# "Move PDFium to chromium/<M>", or edits the open one whose title starts
-# "Move PDFium to". Otherwise it prints that and does nothing.
-#
-# Every lookup must succeed. A lookup that fails fails the run: an error never
-# reads as "nothing new".
-#
 # Usage: scripts/prepare-pdfium-move.sh [--dry-run] [--min-days N] [--manifest PATH]
 #
 #   --dry-run        Do every lookup and print the manifest diff, the branch and
@@ -73,8 +60,6 @@ pdfium_git_url=$(awk '$1 == "git" && $2 == "pdfium" { print $3 }' "${manifest}")
 [[ ${pdfium_git_url} =~ ^https:// ]] ||
   fail "the manifest has no single 'git pdfium <url> ...' line (found '${pdfium_git_url}')"
 
-# GitHub's own answers; each is checked, since a failed `gh` call must not
-# become an empty value that reads as no news.
 published_at() {
   gh api "repos/${UPSTREAM}/releases/tags/$1" | jq -er '.published_at | fromdateiso8601'
 }
@@ -126,8 +111,6 @@ else
 fi
 [[ ${archive_sha} =~ ^[0-9a-f]{64}$ ]] || fail "could not hash the archive at ${archive_url}"
 
-# The head of PDFium's branch for the release. A branch that does not resolve
-# to exactly one commit stops the move.
 branch_head=$(git ls-remote "${pdfium_git_url}" "refs/heads/chromium/${newest}")
 [[ $(wc -l <<<"${branch_head}") -eq 1 && ${branch_head} =~ ^[0-9a-f]{40}[[:space:]] ]] ||
   fail "PDFium's branch chromium/${newest} did not resolve to one commit (got '${branch_head}')"
@@ -203,8 +186,6 @@ echo "Issue body:"
 cat "${body}"
 echo
 
-# An open issue whose title starts "Move PDFium to" is the one to edit, a
-# stale one included: it names a build that has been passed.
 open=$(
   gh issue list --repo "${repo}" --state open --limit 100 \
     --search '"Move PDFium to" in:title' --json number,title |

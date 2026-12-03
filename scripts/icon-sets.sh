@@ -23,7 +23,6 @@ cleanup() {
 trap cleanup EXIT
 mkdir -- "${work}/written"
 
-# The pins name each set the script writes, once, so a missing pin cannot pass on files already there.
 seen=" "
 while read -r prefix version integrity extra; do
   case "${prefix}" in '' | '#'*) continue ;; esac
@@ -86,7 +85,6 @@ while read -r prefix version integrity extra; do
   written+=("${file}")
 done <"${pins}"
 
-# Stage every output beside its target, keep what is there, then put each in place; a failure restores it.
 mkdir -p -- "${out}"
 for file in "${written[@]}"; do
   staged+=("${out}/.${file}.new.$$" "${out}/.${file}.old.$$")

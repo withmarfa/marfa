@@ -26,7 +26,6 @@ placeholder='0.0.0'
 
 packages=()
 while IFS= read -r manifest; do
-  # The root is the workspace, not a package, and holds no version.
   [ "$manifest" = "package.json" ] && continue
   current="$(node -p "require('./$manifest').version ?? ''")"
   if [ "$current" != "$placeholder" ]; then
@@ -36,7 +35,6 @@ while IFS= read -r manifest; do
   packages+=("$manifest")
 done < <(git ls-files -- '*package.json')
 
-# Never a `version` key under a dependency table.
 package_version_line() {
   awk '/^\[/ { own = ($0 == "[package]" || $0 == "[workspace.package]") }
        own && /^version[ .]/ { print; exit }' "$1"

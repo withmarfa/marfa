@@ -24,7 +24,6 @@ url, command, *args = sys.argv[1:]
 key = os.environ["MARFA_SEED_KEY"]
 url = url.rstrip("/")
 
-
 def call(method, path, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(
@@ -45,17 +44,14 @@ def call(method, path, body=None):
         sys.stderr.write(f"seed: {method} {path} answered {error.code}: {error.read().decode()}\n")
         sys.exit(1)
 
-
 def create(item_type, properties, tags=None):
     body = {"type": item_type, "properties": properties, "tier": "library"}
     if tags:
         body["tags"] = tags
     return call("POST", "/items", body)["item"]["id"]
 
-
 def note(title, body, tags=None):
     return create("core.note", {"title": title, "body": body}, tags)
-
 
 def upload(text):
     request = urllib.request.Request(
@@ -71,7 +67,6 @@ def upload(text):
         sys.stderr.write(f"seed: POST /blobs answered {error.code}: {error.read().decode()}\n")
         sys.exit(1)
 
-
 def file_item(title, description):
     return create(
         "core.file",
@@ -82,7 +77,6 @@ def file_item(title, description):
             "mime_type": "text/plain",
         },
     )
-
 
 if command == "note":
     title, body, *rest = args

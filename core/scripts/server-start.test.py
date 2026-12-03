@@ -51,8 +51,6 @@ def bind_port(port=0):
 
 with tempfile.TemporaryDirectory(prefix="marfa-start-") as directory:
     work = Path(directory)
-    # A witness for the former bind-close-bind race: the old chooser is made
-    # to return a candidate another listener already holds.
     with bind_port() as occupied:
         occupied.listen()
         candidate = occupied.getsockname()[1]
@@ -130,12 +128,10 @@ with tempfile.TemporaryDirectory(prefix="marfa-start-") as directory:
                 saved_log = (state / "server.log").read_bytes()
                 result = subprocess.run([scripts / "server-up.sh"], env=duplicate, capture_output=True, text=True)
                 observed = original_env.read_bytes() if original_env.exists() else None
-                # Preserve the original process's shutdown metadata even on a failed witness.
                 original_env.write_bytes(saved_env)
                 assert result.returncode != 0, "duplicate helper booted"
                 assert observed == saved_env, "duplicate replaced the running server's env file"
                 assert (state / "boot.env").read_bytes() == saved_boot
-                # The running server may append, but its earlier bytes must remain.
                 assert (state / "server.log").read_bytes().startswith(saved_log)
                 assert get(urls[0] + "/")["instance_id"] == identities[0]
 
@@ -151,7 +147,6 @@ with tempfile.TemporaryDirectory(prefix="marfa-start-") as directory:
             assert "EADDRINUSE" in result.stderr, result.stderr
             assert not Path(collision["MARFA_SERVER_ENV"]).exists(), "failed boot left its env file"
             assert lock_available(Path(collision["MARFA_SERVER_KEEP"]) / "server.lock")
-            # A failure after reservation must also close its listener and state.
             broken_state = work / "broken-state"
             broken_state.mkdir()
             (broken_state / "blobs").write_text("occupied")

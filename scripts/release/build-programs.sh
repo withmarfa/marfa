@@ -15,7 +15,6 @@ NATIVE="$REPO/core/marfa-enrichment/native"
 # shellcheck source=../../core/marfa-enrichment/native/lib.sh
 source "$NATIVE/lib.sh"
 
-# `--inside` is the second half of a Linux build, started in the build image.
 inside=
 if [ "${1:-}" = --inside ]; then
   inside=1
@@ -65,7 +64,6 @@ build_and_check() {
   "$NATIVE/licenses.sh" "$TARGET" --out "$OUT/NOTICES.txt" marfa-server marfa-cli
 }
 
-# say_version <program> <command...>: a program of another architecture is skipped; a wrong answer stops the build.
 say_version() {
   local program=$1
   shift
@@ -122,7 +120,6 @@ case "$TARGET" in
         say_version "$program" env -i "$OUT/$program"
       done
     else
-      # Another architecture: an image of nothing but the program, run under the engine.
       smoke="$ROOT/work/programs-$TARGET"
       rm -rf "$smoke"
       mkdir -p "$smoke"

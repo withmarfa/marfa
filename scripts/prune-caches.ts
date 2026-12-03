@@ -1,19 +1,3 @@
-/**
- * Deletes the Actions caches no later run will read, so that the repository
- * stays under GitHub's size limit with room to spare.
- *
- * A cache is named by a hash of what it holds, so a change to the inputs
- * saves a new one and leaves the old one beside it until it goes unread for
- * seven days. A push to `main` can change a key, and a day of pushes left
- * more than a gigabyte of binaries nothing would restore again. This keeps
- * the newest few of each kind and deletes the rest, and a cache saved from
- * any ref but `main`, which only that ref can read, once it is a day old.
- * A cache of `main` whose key it does not recognize is never touched.
- *
- *   node scripts/prune-caches.ts [--dry-run]
- *
- * Needs `gh` signed in with `actions: write`, and `GITHUB_REPOSITORY`.
- */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -26,25 +10,15 @@ export interface Cache {
 }
 
 interface Family {
-  /** What the family holds, for the report. */
   what: string;
-  /** The key without its hash: group 1 names the family. */
   key: RegExp;
-  /** How many of the newest to keep. */
   keep: number;
 }
 
 const HASH = "[0-9a-f]{64}";
 
-/**
- * Kept by what a restore can ask for. A pull request restores by the exact key
- * of `main`'s current tree, so the newest is the one that is read, and the
- * others are for a run that started before it was saved.
- */
 export const FAMILIES: readonly Family[] = [
-  // `Swatinem/rust-cache`: a job's dependencies, keyed by the toolchain and the
-  // lockfiles. A new lockfile saves a whole new cache of a gigabyte or more,
-  // and a restore falls back to the newest of the job, so one is enough.
+  // Swatinem/rust-cache restores the newest cache of the job when its key misses, so one is enough.
   {
     what: "a job's Rust dependencies",
     key: /^(v0-rust-.+-(?:Linux|macOS|Darwin|Windows)-(?:x64|arm64))-[0-9a-f]{8}-[0-9a-f]{8}$/,
@@ -92,7 +66,6 @@ export const FAMILIES: readonly Family[] = [
   },
 ];
 
-/** A cache saved from another ref is read by that ref alone. */
 const OTHER_REF_DAYS = 1;
 
 export interface Removal {
@@ -100,7 +73,6 @@ export interface Removal {
   reason: string;
 }
 
-/** What to delete, given every cache and the time. */
 export function plan(caches: readonly Cache[], now: Date): Removal[] {
   const removals: Removal[] = [];
   const kept: Cache[] = [];
@@ -152,7 +124,7 @@ function gh(...args: string[]): string {
   });
 }
 
-/** `gh` reports an HTTP error as `gh: <message> (HTTP <status>)` on stderr. */
+// `gh` reports an HTTP error as `gh: <message> (HTTP <status>)` on stderr.
 export function isNotFound(error: unknown): boolean {
   const stderr = (error as { stderr?: unknown }).stderr;
   return typeof stderr === "string" && stderr.includes("(HTTP 404)");
@@ -200,7 +172,6 @@ function main(): void {
       console.log(`deleted ${label}`);
       freed += cache.size_in_bytes;
     } catch (error) {
-      // GitHub evicted it first, which is what this run wanted.
       if (isNotFound(error)) {
         console.log(`already gone ${label}`);
         freed += cache.size_in_bytes;

@@ -9,8 +9,7 @@ trap 'rm -rf -- "${work}"' EXIT
 registry="${work}/registry/@iconify-json/demo/-"
 mkdir -p -- "${registry}" "${work}/registry/@iconify-json/second/-"
 
-# The fixture tarball uses npm's package/ directory.
-make_tarball() { # prefix version file [set]
+make_tarball() {
   local set="${4:-demo}" source="${work}/source-${4:-demo}-$3"
   mkdir -p -- "${source}/package"
   printf '{"name": "@iconify-json/%s", "version": "%s"}' "${set}" "$2" >"${source}/package/package.json"
@@ -25,10 +24,8 @@ fail() {
   exit 1
 }
 
-# Runs the script with the pin lines given; `expected` is `ok` or text its refusal must hold.
-# The sets the script requires are `demo` unless `sets` is set; `sets=default` leaves the script's own.
 sets=demo
-attempt() { # name expected lines
+attempt() {
   local out="${work}/out-$1"
   mkdir -p -- "${out}"
   printf 'earlier' >"${out}/icon-set-demo.json"
@@ -76,7 +73,6 @@ attempt wrong-version 'not the pinned' "demo 1.0.3 $(integrity_of "${registry}/d
 
 attempt malformed-pin 'is not "prefix version integrity"' "demo 1.0.0"
 
-# The pins must name exactly the sets the script writes, so a removed pin cannot pass on files already there.
 make_tarball second 1.0.0 1.0.0 second
 second_pinned="$(integrity_of "${work}/registry/@iconify-json/second/-/second-1.0.0.tgz")"
 sets="demo second"
@@ -89,7 +85,6 @@ real_pins="$(grep -v '^simple-icons' "${here}/icon-sets.txt")"
 attempt real-pins-without-simple-icons 'pins no line for simple-icons' "${real_pins}"
 sets=demo
 
-# Both icon sets are published together: when the second cannot be put in place the first is as it was.
 shim="${work}/shim"
 mkdir -p -- "${shim}"
 real_mv="$(command -v mv)"
