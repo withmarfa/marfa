@@ -16,6 +16,7 @@ macro_rules! point_list {
         HOLD_RESTORE_COMMIT = Hold "restore:before-commit" None;
         HOLD_BACKUP_READ = Hold "backup:read" None;
         HOLD_BACKUP_PUT = Hold "backup:put" None;
+        HOLD_RESTORE_REFUSED = Hold "restore:refused-list" None;
         FAIL_BACKUP_FOLDER_WRITE = Fail "backup-folder-write" Nth;
         HOLD_STREAM_OPEN = Hold "stream-open" None;
         HOLD_STREAM_HEAD = Hold "stream-head" None;

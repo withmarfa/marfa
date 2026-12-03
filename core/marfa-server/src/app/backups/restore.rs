@@ -21,6 +21,7 @@ use crate::app::archive::{self, MANIFEST};
 use crate::app::blobs::Kept;
 use crate::app::blobs::folder::{Area, Folder};
 use crate::app::blobs::restore::{Named, Readable};
+use crate::app::faults::HOLD_RESTORE_REFUSED;
 use crate::app::refusal::{Code, Refusal, Result};
 
 impl App {
@@ -43,10 +44,14 @@ impl App {
         }
         // No backup prunes parts while they are read.
         let reading = self.backups.running.lock().await;
-        if instance == self.instance_id && self.refused_in(&destination).await?.contains(name) {
-            return Err(destination.not_found(instance, name));
-        }
+        // Flagged first, so a backup refused during any read below names this restore.
         let restoring = Flagged::begin(&self.backups.restoring);
+        if instance == self.instance_id {
+            self.faults.hold(HOLD_RESTORE_REFUSED, None).await;
+            if self.refused_in(&destination).await?.contains(name) {
+                return Err(destination.not_found(instance, name));
+            }
+        }
         let mut received = self.receive_backup(&destination, instance, name).await?;
         drop(restoring);
         drop(reading);

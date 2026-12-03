@@ -2178,6 +2178,44 @@ async fn a_backup_asked_for_during_a_restore_says_a_restore_is_running() {
     assert_eq!(restore.await.unwrap(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn a_backup_asked_for_while_a_restore_reads_the_refused_list_says_a_restore_is_running() {
+    let place = Place::bucket().await;
+    let origin = Arc::new(Instance::start(&place).await);
+    let id = origin.id();
+    origin.item("core.note", json!({ "title": "held" })).await;
+    let answer = origin.back_up().await;
+    let name = answer["backup"]["name"].as_str().unwrap().to_string();
+
+    origin
+        .app
+        .faults
+        .set("hold:restore:refused-list", None)
+        .unwrap();
+    let restoring = origin.clone();
+    let restore = tokio::spawn(async move { restoring.restore(&id, &name, "").await.status });
+    until("the restore to reach the refused list", || {
+        origin
+            .app
+            .faults
+            .list()
+            .iter()
+            .any(|fault| fault.waiting > 0)
+    })
+    .await;
+    let busy = origin.local(Method::POST, "/backups", None).await;
+    origin.app.faults.clear(None);
+    assert_eq!(busy.status, StatusCode::CONFLICT, "{}", busy.body);
+    assert_eq!(busy.body["error"]["code"], "housekeeping_job_running");
+    assert_eq!(
+        busy.body["error"]["message"],
+        "A restore is reading a backup; try again once it ends."
+    );
+    assert_eq!(restore.await.unwrap(), StatusCode::OK);
+    let after = origin.local(Method::POST, "/backups", None).await;
+    assert_eq!(after.status, StatusCode::OK, "{}", after.body);
+}
+
 /// Two backups to an object store a day apart: one part only the first names, and the parts the
 /// second names.
 struct TwoBackups {
