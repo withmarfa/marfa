@@ -15,22 +15,7 @@ import {
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What the server does with the bytes of a copy it dropped when the store
- * cannot delete them, on a server of the fixture's own that keeps its bytes
- * on a disk and in the run's object store, and runs an integrity check of one
- * copy at a time. A drop commits, takes the copy out of the copy record and
- * then deletes the bytes; the target interface's `fail:blob-delete` fault
- * (`conformance/TARGET-INTERFACE.md`, "Faults") makes the store refuse that deletion
- * once. What is left is the intent to delete the bytes, which the next run of
- * `blob-integrity` (and of `blob-replicate`) retries, a bounded number of
- * copies at a time.
- *
- * **Why a server of its own.** The scheduler runs the same jobs on its own
- * clock, and a run between two steps of a case would do the retry the case
- * means to watch for. The first run of each comes thirty seconds after boot,
- * so each boot waits for those and for the replication of what it holds.
- */
+// Boots a server of its own: the shared server's scheduler runs these jobs on its own clock, and a run between two steps would do the retry the case watches for. Each boot waits for the first scheduled runs.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -38,7 +23,6 @@ let diskStoreId: string;
 
 const JOBS = ["blob-integrity", "blob-replicate", "blob-orphans"];
 
-/** Waits until no job that retries a deletion runs, and the next run of each is a day away. */
 async function jobsIdle(): Promise<void> {
   await waitFor(
     "the first scheduled run of each blob job",
@@ -78,7 +62,6 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** A blob in both stores, referenced so that nothing purges it. */
 async function replicated(words: string): Promise<string> {
   const data = bytesOf(words, 120);
   const upload = await working.uploadBlob(data, "text/plain");
@@ -105,7 +88,6 @@ async function fired(): Promise<number | undefined> {
   )?.fired;
 }
 
-/** Drops the disk's copy while the store refuses to delete its bytes. The drop stands. */
 async function dropWithTheStoreFailing(hash: string): Promise<void> {
   await server.setFault("fail:blob-delete");
   const dropped = await operator.deleteBlobCopy(hash, diskStoreId);
@@ -113,7 +95,6 @@ async function dropWithTheStoreFailing(hash: string): Promise<void> {
   expect(await fired()).toBe(1);
   const copies = (await operator.listBlobCopies(hash)).data.data;
   expect(copies.map((copy) => copy.kind)).toEqual(["s3"]);
-  // The copy is out of the copy record and its bytes are still on the disk.
   expect(await diskHolds(server.controlSocket, hash)).toBe(true);
 }
 
@@ -142,15 +123,12 @@ describe("the bytes of other copies, while a store keeps failing to delete one",
     await dropWithTheStoreFailing(stuck);
     await dropWithTheStoreFailing(other);
 
-    // The run takes one copy, the one that has waited longest, and the store
-    // refuses it again.
     await server.setFault("fail:blob-delete");
     await runJob(operator, "blob-integrity");
     expect(await fired()).toBe(1);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(true);
     expect(await diskHolds(server.controlSocket, other)).toBe(true);
 
-    // A restart forgets nothing the next run needs to know.
     await server.restart();
     ({ operator, working } = clientsFor(server));
     await jobsIdle();

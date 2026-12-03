@@ -19,14 +19,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * Pausing a plugin's connector, asking it to run now, and the mapping
- * previews it renders (`plugins/control-*`, `plugins/pause*`,
- * `plugins/run-*`, `plugins/preview-*`,
- * `archive/connector-control-not-carried`). Each server is the fixture's own,
- * since a plugin is the instance's, one test moves the clock and an export
- * and a restore are the whole instance's.
- */
+// `plugins/control-*`, `plugins/pause*`, `plugins/run-*`, `plugins/preview-*`, `archive/connector-control-not-carried`. Own servers: a plugin is the instance's, one test moves the clock, and export and restore cover the whole instance.
 let server: FreshServer;
 let destination: FreshServer;
 let owner: MarfaClient;
@@ -90,7 +83,6 @@ async function acted(name: string, act: "pause" | "resume" | "run") {
   return answer.data;
 }
 
-/** The connector's entry in its host's own listing. */
 async function hosted(host: MarfaClient, name: string) {
   const self = await host.connectorHostSelf();
   expect(self.status, JSON.stringify(self.error)).toBe(200);
@@ -101,7 +93,6 @@ async function hosted(host: MarfaClient, name: string) {
   return entry as Record<string, unknown>;
 }
 
-/** An item of the plugin's issue kind, written by its connector key. */
 async function issue(own: MarfaClient, plugin: ConnectorPlugin) {
   const made = await own.createItem({
     type: plugin.issue,
@@ -812,7 +803,6 @@ describe("mapping previews", () => {
       expect(refused.error?.error.code).toBe("validation_error");
       expect(paths(refused.error).sort()).toEqual([...named].sort());
     }
-    // A draft's target type is the type its result names.
     const wrongForDraft = await own.answerMappingPreview(
       plugin.name,
       drafted.id,

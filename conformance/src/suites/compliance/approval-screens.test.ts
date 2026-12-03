@@ -41,26 +41,14 @@ import {
   type App,
 } from "../../utils/signed-in.js";
 
-/**
- * The two pages a person approves an app on, the consent screen and the
- * device approval page: what they offer from a request and from what the app
- * already holds, and what a post to them grants. Read as a person and a form
- * read them, by roles, field names and visible text.
- *
- * A person has to be signed in, and an instance has one owner, so this file
- * boots a server of its own.
- */
+// Boots a server of its own: approval needs the instance's one owner.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
-/**
- * A device approval page is a code lookup, and the owner may make ten in a
- * window, so each group of fixtures below boots a server of its own and stays
- * within that.
- */
+// An owner may make ten device codes a window, so each group boots its own server.
 function bootFor(name: string): {
   up: () => Promise<void>;
   down: () => Promise<void>;
@@ -77,7 +65,6 @@ function bootFor(name: string): {
   };
 }
 
-/** An app that can ask in a browser and on a device. */
 function register(scope: string): Promise<App> {
   return registerApp(server, scope, {
     grant_types: ["authorization_code", "refresh_token", DEVICE_GRANT],
@@ -86,11 +73,9 @@ function register(scope: string): Promise<App> {
 
 interface Screen {
   html: string;
-  /** Where the page is, which the decision posts back to. */
   consent: URL;
 }
 
-/** The consent screen a request for `scope` lands a signed-in person on. */
 async function consentScreen(app: App, scope: string): Promise<Screen> {
   const landed = await sentTo(
     server,
@@ -113,7 +98,6 @@ interface DeviceScreen {
   interval: number;
 }
 
-/** The device approval page for a code the app asked for. */
 async function deviceScreen(app: App, scope: string): Promise<DeviceScreen> {
   const issued = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
     method: "POST",
@@ -140,7 +124,6 @@ async function deviceScreen(app: App, scope: string): Promise<DeviceScreen> {
   };
 }
 
-/** A person's post on the device approval page, carrying the access the page was drawn on. */
 async function decideDevice(
   screen: DeviceScreen,
   decision: "approve" | "deny",
@@ -165,7 +148,6 @@ async function decideDevice(
   });
 }
 
-/** An approval on the consent screen `consent` is the address of, posting `fields`. */
 function approveWith(
   consent: URL,
   fields: readonly [string, string][],
@@ -188,7 +170,6 @@ function approveWith(
   });
 }
 
-/** An approval on the device approval page for `screen`'s code, posting `fields`. */
 function approveDeviceWith(
   screen: DeviceScreen,
   fields: readonly [string, string][],
@@ -211,7 +192,6 @@ function approveDeviceWith(
   });
 }
 
-/** One poll of the token door for a device code. */
 async function poll(app: App, screen: DeviceScreen) {
   await new Promise((resolve) =>
     setTimeout(resolve, screen.interval * 1000 + 250),
@@ -224,7 +204,6 @@ async function poll(app: App, screen: DeviceScreen) {
   return answer;
 }
 
-/** Both pages for one request, so a rule is asserted on each. */
 async function bothPages(scope: string): Promise<[string, string][]> {
   const browser = await consentScreen(await register(scope), scope);
   const device = await deviceScreen(await register(scope), scope);
@@ -237,7 +216,6 @@ async function bothPages(scope: string): Promise<[string, string][]> {
 const selectNamed = (html: string, label: string) =>
   readControls(html).find((c) => c.tag === "select" && c.label === label);
 
-/** The admin level and the rows Custom chooses from, the controls that give permissions. */
 const adminControls = (html: string) =>
   readControls(html).filter((c) => c.name === "admin" || c.name === "powers");
 
@@ -246,7 +224,6 @@ const adminLevels = (html: string): string[] =>
     .find((c) => c.name === "admin")
     ?.options.map((o) => o.value) ?? [];
 
-/** The app's grant, as the owner's grant list shows it. */
 async function grantOf(app: App): Promise<{ id: string; scopes: string[] }> {
   const listed = await fetch(`${server.apiUrl}/grants`, {
     headers: { authorization: `Bearer ${server.managementKey}` },
@@ -260,7 +237,6 @@ async function grantOf(app: App): Promise<{ id: string; scopes: string[] }> {
   return grant!;
 }
 
-/** The app holds no grant, so a refused approval gave it nothing. */
 async function expectNoGrant(app: App, label: string): Promise<void> {
   const listed = await fetch(`${server.apiUrl}/grants`, {
     headers: { authorization: `Bearer ${server.managementKey}` },
@@ -273,7 +249,6 @@ async function expectNoGrant(app: App, label: string): Promise<void> {
   ).toEqual([]);
 }
 
-/** The person disconnects the app from another tab. */
 async function disconnect(app: App): Promise<void> {
   const revoked = await fetch(
     `${server.apiUrl}/grants/${(await grantOf(app)).id}`,
@@ -285,7 +260,6 @@ async function disconnect(app: App): Promise<void> {
   expect(revoked.status).toBe(200);
 }
 
-/** The person narrows the app's access to `scopes` from another tab. */
 async function narrow(app: App, scopes: string[]): Promise<void> {
   const grant = await grantOf(app);
   const narrowed = await fetch(`${server.apiUrl}/grants/${grant.id}`, {
@@ -301,7 +275,6 @@ async function narrow(app: App, scopes: string[]): Promise<void> {
 
 const CHANGED = "This app's access changed after this page opened.";
 
-/** A post answered with the approval page drawn again, saying the access changed. */
 async function drawnAgain(answered: Response): Promise<string> {
   expect(answered.status).toBe(409);
   expect(answered.headers.get("content-type")).toContain("text/html");
@@ -329,7 +302,6 @@ describe("what the approval pages offer", () => {
         ["core.note:read", "Read Only"],
         ["", "No Access"],
       ]);
-      // Never a box each for the read and the write.
       expect(
         readControls(html).filter(
           (c) => c.type === "checkbox" && c.value.startsWith("core.note:"),
@@ -350,7 +322,6 @@ describe("what the approval pages offer", () => {
     for (const [page, html] of await bothPages("core.note:read")) {
       expect(visibleText(html), page).not.toContain(line);
     }
-    // A definition's level to edit registers and changes types and deletes no item.
     for (const [page, html] of await bothPages("metadata.types:write")) {
       expect(visibleText(html), page).not.toContain(line);
     }
@@ -401,7 +372,6 @@ describe("what the approval pages offer", () => {
       expect(visibleText(html), page).toContain(
         "Types added later are included.",
       );
-      // A page without scripts shows no choice, so it names the levels.
       expect(visibleText(html), page).toContain(
         "Read Only and Read and Edit include types added later. Each Type does not.",
       );
@@ -432,7 +402,6 @@ describe("what the approval pages offer", () => {
           [row.value, true],
           ["", false],
         ]);
-      // A permission is never a field named scopes, which the note is.
       expect(offeredValues(html, "scopes"), page).toEqual(["core.note:read"]);
     }
   });
@@ -443,7 +412,6 @@ describe("the admin level on the approval pages", () => {
   beforeAll(booted.up, 2 * FRESH_SERVER_TIMEOUT_MS);
   afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-  /** The scopes a token carries after an approval of `scope` that posts `fields`. */
   async function granted(
     scope: string,
     fields: [string, string][],
@@ -485,7 +453,6 @@ describe("the admin level on the approval pages", () => {
         "none",
         "custom",
       ]);
-      // A page without scripts shows no choice, so it defines Read Only.
       expect(html, page).toContain(
         '<span class="without-script">Read Only is server health and the activity log.</span>',
       );
@@ -493,7 +460,6 @@ describe("the admin level on the approval pages", () => {
     for (const asked of [
       "keys.mint items.purge",
       "instance.read audit.read",
-      // Managing files changes them, so Read Only would give none of these.
       "blobs.manage keys.mint",
     ])
       for (const [page, html] of await bothPages(`core.note:read ${asked}`)) {
@@ -504,8 +470,6 @@ describe("the admin level on the approval pages", () => {
         ]);
         expect(visibleText(html), page).not.toContain("Read Only is");
       }
-    // Only what the app does not hold counts: holding keys.mint leaves
-    // instance.read alone new, and Read Only would give all of it.
     const asked = "core.note:read instance.read keys.mint";
     const app = await register(asked);
     const first = await consentScreen(app, "core.note:read keys.mint");
@@ -569,7 +533,6 @@ describe("the admin level on the approval pages", () => {
     expect(await granted(ASKED, [NOTE, ["admin", "none"]])).toEqual([
       "core.note:read",
     ]);
-    // The device approval page reads the level the same way.
     const app = await register(ASKED);
     const screen = await deviceScreen(app, ASKED);
     const answered = await fetch(`${server.apiUrl}/auth/device/consent`, {
@@ -658,7 +621,6 @@ describe("the admin level on the approval pages", () => {
       [NOTE, ["admin", "everything"]],
       [NOTE, ["admin", "limited"]],
       [NOTE, ["admin", "Read Only"]],
-      // A permission comes only through the admin level, never as a scope.
       [NOTE, ["scopes", "keys.mint"], ["admin", "none"]],
       [NOTE, ["scopes", "keys.mint"], ["admin", "full"]],
     ] as [string, string][][]) {
@@ -716,7 +678,6 @@ describe("what the approval pages say of a permission", () => {
     "webhooks.manage",
   ];
 
-  // The first row is read with the hint above the rows.
   const ownWords = (text: string | undefined): string | undefined =>
     text?.replace(/^With Custom, choose which to allow\. /, "");
 
@@ -744,7 +705,6 @@ describe("what the approval pages show of what an app holds", () => {
 
   const WIDE = "core.note:read core.note:write core.task:read";
 
-  /** An app that holds read of notes, having been approved in a browser. */
   async function holder(): Promise<App> {
     const app = await register(WIDE);
     const screen = await consentScreen(app, "core.note:read");
@@ -784,8 +744,7 @@ describe("what the approval pages show of what an app holds", () => {
       "Read Only",
       "No Access",
     ]);
-    // The page posts nothing for it: the server adds what the app still holds
-    // (`keys-and-oauth/approval-held-now`).
+    // `keys-and-oauth/approval-held-now`
     expect(
       readControls(html).filter((c) => c.value === "core.note:read"),
     ).toEqual([]);
@@ -804,7 +763,6 @@ describe("what the approval pages show of what an app holds", () => {
         selectNamed(html, "Note")?.options.map((o) => o.label),
         page,
       ).toEqual(["Read and Edit", "Read Only"]);
-      // A type the app holds nothing of keeps the choice of no access.
       expect(
         selectNamed(html, "Task")?.options.map((o) => o.label),
         page,
@@ -824,7 +782,6 @@ describe("what the approval pages show of what an app holds", () => {
         ])
       )?.searchParams.get("code"),
     ).toBeTruthy();
-    // Under prompt=consent the page is shown though the app holds it all.
     const again = await sentTo(
       server,
       await authorize(
@@ -846,7 +803,6 @@ describe("what the approval pages show of what an app holds", () => {
       heldOn(await page.text()),
     );
     expect(approved?.searchParams.get("code")).toBeTruthy();
-    // A request for the write is answered without asking: it is still held.
     const silent = await sentTo(
       server,
       await authorize(
@@ -876,13 +832,10 @@ describe("what the approval pages show of what an app holds", () => {
     expect(approved.status).toBe(200);
     const issued = await poll(app, again);
     expect(issued.status).toBe(200);
-    // What was chosen is nothing new, and the request names both levels the
-    // app holds, so the token carries both.
     expect(issued.body.scope?.split(" ").sort()).toEqual([
       "core.note:read",
       "core.note:write",
     ]);
-    // The write is still held: a browser request for it is answered silently.
     const silent = await sentTo(
       server,
       await authorize(
@@ -907,7 +860,6 @@ describe("what the approval pages offer an app that holds a read and asks for th
     write: string;
   }
 
-  /** An app holding `held` asks for `asked`: each page offers the held read beside the write. */
   async function offersTheHeldRead(c: Case): Promise<void> {
     const app = await register(`${c.held} ${c.asked}`);
     const first = await consentScreen(app, c.held);
@@ -934,7 +886,6 @@ describe("what the approval pages offer an app that holds a read and asks for th
         [c.write, "Read and Edit"],
         ["", "Read Only"],
       ]);
-      // The write is what was asked, so it is what the page starts on.
       expect(select?.value, page).toBe(c.write);
     }
   }
@@ -975,7 +926,6 @@ describe("what an approval with everything newly asked turned off does for an ap
   const HELD = "core.note:read";
   const ASKED = "core.note:read core.task:read";
 
-  /** An app that holds read of notes and is registered to ask for tasks too. */
   async function holder(): Promise<App> {
     const app = await register(ASKED);
     const screen = await consentScreen(app, HELD);
@@ -991,13 +941,10 @@ describe("what an approval with everything newly asked turned off does for an ap
     return app;
   }
 
-  /** What the page posts when Task is set to no access and the rest is left. */
   function tasksOff(html: string): string[] {
     const posted = defaultSubmission(html, "scopes").filter(
       (v) => v !== "core.task:read",
     );
-    // What the page posts, and nothing newly asked: what the app holds is not
-    // posted.
     expect(posted).toEqual([]);
     return posted;
   }
@@ -1029,7 +976,6 @@ describe("what an approval with everything newly asked turned off does for an ap
       denied?.searchParams.get("state"),
     );
     expect(sent?.searchParams.get("code")).toBeNull();
-    // Nothing was granted: the app is asked again for what it asked.
     const again = await sentTo(
       server,
       await authorize(
@@ -1094,7 +1040,6 @@ describe("what an approval grants an app whose access changed while the screen w
   const HELD = "core.note:write keys.mint";
   const ASKED = `${HELD} core.task:read`;
 
-  /** The app holds `held`, having been approved on the consent screen as drawn. */
   async function holder(held = HELD, asked = ASKED): Promise<App> {
     const app = await register(asked);
     const screen = await consentScreen(app, held);
@@ -1106,7 +1051,6 @@ describe("what an approval grants an app whose access changed while the screen w
     return app;
   }
 
-  /** The scopes the code of an approval on the consent screen exchanges for. */
   async function exchanged(
     app: App,
     sent: URL | undefined,
@@ -1124,7 +1068,6 @@ describe("what an approval grants an app whose access changed while the screen w
     return (answer.body.scope ?? "").split(" ").sort();
   }
 
-  /** The consent screen for `asked`, asked with a proof the code can be redeemed with. */
   async function askAgain(
     app: App,
     asked = ASKED,
@@ -1146,7 +1089,6 @@ describe("what an approval grants an app whose access changed while the screen w
     return { screen: { html: await page.text(), consent: landed! }, proof };
   }
 
-  /** Whether a browser request for `scope` is answered with a code and no screen. */
   async function holds(app: App, scope: string): Promise<boolean> {
     const sent = await sentTo(
       server,
@@ -1162,7 +1104,6 @@ describe("what an approval grants an app whose access changed while the screen w
   it("adds the access the app still holds to what is approved on the consent screen", async () => {
     const app = await holder();
     const { screen, proof } = await askAgain(app);
-    // The page posts the choices and the mechanisms, never the access held.
     const posted = defaultSubmission(screen.html, "scopes");
     expect(posted.sort()).toEqual(["core.task:read"]);
     const sent = await decide(
@@ -1211,8 +1152,6 @@ describe("what an approval grants an app whose access changed while the screen w
     const { screen, proof } = await askAgain(app);
     await disconnect(app);
 
-    // A caller that takes only JSON is told of the conflict, and one that
-    // takes a page gets the page drawn again.
     for (const accept of [
       "application/json",
       "Application/JSON",
@@ -1241,8 +1180,6 @@ describe("what an approval grants an app whose access changed while the screen w
     );
     expect(await holds(app, "core.note:write")).toBe(false);
     expect(await holds(app, "core.task:read")).toBe(false);
-    // The page drawn again offers what was held as new, and posting it
-    // grants what it now shows.
     expect(visibleText(html)).not.toContain("Already allowed");
     expect(heldOn(html)).not.toBe(heldOn(screen.html));
     const sent = await sentTo(
@@ -1258,7 +1195,6 @@ describe("what an approval grants an app whose access changed while the screen w
 
   it("gives back no held read through Read Only beside the write once the app is disconnected", async () => {
     const asked = "core.note:read core.note:write core.task:read";
-    /** Approve the read alone, then post Read Only and the tasks on a second screen. */
     async function readOnlyAndTasks(cut: boolean): Promise<{
       app: App;
       answered: Response;
@@ -1274,7 +1210,6 @@ describe("what an approval grants an app whose access changed while the screen w
       const readOnly = selectNamed(screen.html, "Note")?.options.find(
         (o) => o.label === "Read Only",
       );
-      // The held level is offered, and posts nothing.
       expect(readOnly?.value).toBe("");
       if (cut) await disconnect(app);
       const answered = await decideResponse(
@@ -1380,7 +1315,6 @@ describe("what an approval grants an app whose access changed while the screen w
         expect(visibleText(html), level).toMatch(
           /Already allowed.*Admin access: read the activity log/,
         );
-        // Read Only gives instance.read and not keys.mint, so it is offered.
         expect(adminLevels(html), level).toContain("read_only");
       }
       await narrow(app, []);
@@ -1395,13 +1329,10 @@ describe("what an approval grants an app whose access changed while the screen w
       const onDevice = await drawnAgain(
         await approveDeviceWith(device, fields(device.html)),
       );
-      // Read against the access the page was drawn on, either level would
-      // keep audit.read; nothing is granted instead.
       expect(await holds(app, "audit.read"), level).toBe(false);
       expect(await holds(app, "instance.read"), level).toBe(false);
       const pending = await poll(app, device);
       expect(pending.body.error, level).toBe("authorization_pending");
-      // Each page drawn again offers the power removed as new.
       for (const html of [browser, onDevice])
         expect(
           readControls(html)
@@ -1411,7 +1342,6 @@ describe("what an approval grants an app whose access changed while the screen w
           level,
         ).toEqual(["audit.read", "instance.read", "keys.mint"]);
 
-      // Each page drawn again keeps the level the owner chose.
       for (const html of [browser, onDevice])
         expect(defaultSubmission(html, "admin"), level).toEqual([level]);
       // The witness: the page drawn again grants the level it shows.
@@ -1462,7 +1392,6 @@ describe("what the device approval page answers a caller that takes only JSON on
         accept,
       ).toBe("conflict");
     }
-    // A caller that takes a page gets the page drawn again.
     await drawnAgain(
       await approveDeviceWith(
         device,
@@ -1534,7 +1463,6 @@ describe("what a page drawn again keeps of the choices posted", () => {
     for (const html of pages) {
       expect(choicesOpen(html)).toBe(true);
       expect(chosenOf(html, "Note")).toBe("core.note:read");
-      // Task is new on the page drawn again, and the post chose nothing for it.
       expect(selectNamed(html, "Task")?.options.map((o) => o.value)).toContain(
         "core.task:read",
       );
@@ -1571,7 +1499,6 @@ describe("what a page drawn again keeps of the choices posted", () => {
     );
     expect(choicesOpen(again)).toBe(true);
     expect(chosenOf(again, "Note")).toBe("core.note:write");
-    // What the app still holds is on the page beside the choices.
     expect(visibleText(again)).toMatch(/Already allowed.*Task/);
     const sent = await sentTo(
       server,
@@ -1632,7 +1559,6 @@ describe("what an approval posted to the approval pages grants", () => {
       "core.note:read",
       "core.note:write",
     ]);
-    // Not when the request never named the read.
     const writeOnly = await register("core.task:write");
     const proof2 = pkce();
     const landed2 = await sentTo(
@@ -1682,7 +1608,6 @@ describe("what an approval posted to the approval pages grants", () => {
     expect(raw.status).toBe(400);
     await raw.body?.cancel();
     await expectNoGrant(app, "a scope the request did not name");
-    // Nothing was granted: the app is asked again, not answered silently.
     const asked = await sentTo(
       server,
       await authorize(
@@ -1752,7 +1677,6 @@ describe("what an approval posted to the approval pages grants", () => {
       );
       expect(sent?.searchParams.get("code")).toBeNull();
     }
-    // Nothing was granted by the denials: the app is asked afresh.
     const again = await sentTo(
       server,
       await authorize(
@@ -1830,7 +1754,6 @@ const sorted = (scope: string | undefined) =>
     .filter((s) => s !== "")
     .sort();
 
-/** The token a chosen set of types is exchanged for through the consent screen. */
 async function browserToken(
   app: App,
   asked: string,
@@ -1895,7 +1818,6 @@ describe("what the approval pages offer an app that asks for all data, and what 
       );
       expect(ids.length, page).toBeGreaterThanOrEqual(20);
       expect(ids, page).toContain("core.note");
-      // The platform's own bookkeeping is no choice of the person's.
       expect(
         ids.filter((id) => id?.startsWith("system.")),
         page,
@@ -1905,7 +1827,6 @@ describe("what the approval pages offer an app that asks for all data, and what 
           c.options.map((o) => o.label),
           page,
         ).toEqual(["Read and Edit", "Read Only", "No Access"]);
-      // Nothing changed: the page posts all data and no type.
       expect(defaultSubmission(html, "scopes"), page).toEqual(["*:write"]);
     }
   });
@@ -1964,7 +1885,6 @@ describe("what the approval pages offer an app that asks for all data, and what 
     );
     const issued = await redeem(app, sent, proof);
     expect(sorted(issued.body.scope)).toEqual(["*:read"]);
-    // A type deleted since the page was drawn is posted with the rest and means nothing.
     const stale = await browserToken(
       await register(ALL),
       ALL,
@@ -1987,15 +1907,12 @@ describe("what the approval pages offer an app that asks for all data, and what 
 });
 
 describe("what the approval pages grant and draw again from two lists of types", () => {
-  // A server of its own: a device approval spends a lookup of the owner's
-  // allowance, which this group would share with the one above.
   const booted = bootFor("approval-types-two-lists");
   beforeAll(booted.up, 2 * FRESH_SERVER_TIMEOUT_MS);
   afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
 
   const BOTH = "*:read *:write content:read";
 
-  /** The page's own form as drawn, with what `set` names replaced, as a browser without its script posts it. */
   const posted = (
     html: string,
     set: Record<string, string[]>,
@@ -2050,22 +1967,18 @@ describe("what the approval pages grant and draw again from two lists of types",
       };
     };
     const only = (scopes: string[]) => ({ browser: scopes, device: scopes });
-    // All data by type, content off: the content list posts every type and
-    // none of them is granted.
     expect(
       await approve({
         scopes: [CHOOSE, ""],
         [ALL_TYPES]: ["core.note:write", ""],
       }),
     ).toEqual(only(["core.note:read", "core.note:write"]));
-    // The other way round: the all-data list posts every type to write.
     expect(
       await approve({
         scopes: ["", CHOOSE_CONTENT],
         [CONTENT_TYPES]: ["core.task:read", ""],
       }),
     ).toEqual(only(["core.task:read"]));
-    // Both rows by type, each with its own list.
     expect(
       await approve({
         scopes: [CHOOSE, CHOOSE_CONTENT],
@@ -2073,7 +1986,6 @@ describe("what the approval pages grant and draw again from two lists of types",
         [CONTENT_TYPES]: ["core.task:read"],
       }),
     ).toEqual(only(["core.note:read", "core.note:write", "core.task:read"]));
-    // A list under a row at a level of its own is not read, whatever it names.
     expect(
       await approve({
         scopes: ["*:read", ""],
@@ -2081,8 +1993,6 @@ describe("what the approval pages grant and draw again from two lists of types",
         [CONTENT_TYPES]: ["core.note:write", "system.connection:read"],
       }),
     ).toEqual(only(["*:read"]));
-    // A row's list reaches no level its own row was not asked at, though the
-    // other row was.
     const app = await register(BOTH);
     const screen = await deviceScreen(app, BOTH);
     const refused = await approveDeviceWith(screen, [
@@ -2156,7 +2066,6 @@ describe("what the approval pages refuse an app that asks for all data, and deny
   });
 
   it("refuses a type the request does not reach, and grants nothing, on the consent screen", async () => {
-    // Asked only to read: a type's write is above the level asked.
     const asked = "*:read";
     for (const bad of [
       "core.note:write",
@@ -2210,7 +2119,6 @@ describe("what the approval pages refuse an app that asks for all data, and deny
       );
       expect(refused.status, bad).toBe(400);
       await expectNoGrant(app, bad);
-      // The code is still pending: nothing was granted.
       expect(["authorization_pending", "slow_down"], bad).toContain(
         (
           await token(server, {
@@ -2239,13 +2147,11 @@ describe("what the approval pages keep when an app holds types and asks again fo
     );
     const issued = await redeem(app, sent, proof);
     expect(issued.status, JSON.stringify(issued.body)).toBe(200);
-    // A write brings the read the request named, as it does for a type asked by name.
     expect(sorted(issued.body.scope)).toEqual([
       "core.note:read",
       "core.note:write",
       "core.task:read",
     ]);
-    // The token the narrowed request was exchanged for works.
     expect(await itemsStatus(server, issued.body.access_token ?? "")).toBe(200);
   });
 
@@ -2288,13 +2194,11 @@ describe("what the approval pages keep when an app holds types and asks again fo
     expect(again?.pathname).toBe("/auth/consent");
     const page = await (await fetch(again!, { headers: { cookie } })).text();
     expect(visibleText(page)).toContain("Already allowed");
-    // A type held in full is shown as held and offered no more.
     const offered = readControls(page)
       .filter((c) => c.name === ALL_TYPES)
       .map((c) => c.options.at(0)?.value);
     expect(offered).not.toContain("core.note:read");
     expect(offered).toContain("core.task:read");
-    // Choosing another type keeps the held one.
     const sent = await decide(
       server,
       origin,
@@ -2408,8 +2312,6 @@ describe("what the approval pages say of item types that share a label", () => {
   const booted = bootFor("approval-types-same-label");
   beforeAll(async () => {
     await booted.up();
-    // The shipped `core.task` is labeled "Task" too, and the page's own
-    // "Your profile" row is titled like the second type.
     for (const [id, label] of [
       ["aic.ticket.task", "Task"],
       ["aic.me.profile", "Your profile"],
@@ -2431,7 +2333,6 @@ describe("what the approval pages say of item types that share a label", () => {
   }, 2 * FRESH_SERVER_TIMEOUT_MS);
   afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-  /** The rows named `label`, each with what a person reads under the label. */
   const linesUnder = (html: string, label: string): string[] =>
     readRows(html)
       .filter((r) => r.control.label === label)
@@ -2491,7 +2392,6 @@ describe("what the approval pages say of item types that share a label", () => {
         profiles.find((r) => r.control.name === name)?.text ?? "";
       expect(profiles, page).toHaveLength(2);
       expect(byName(ALL_TYPES), page).toContain("aic.me.profile");
-      // The page's own row names no identifier, and the page says what it covers.
       expect(byName("scopes"), page).not.toContain("aic.me.profile");
       const profile = /<h2>Profile<\/h2>[\s\S]*?<\/section>/.exec(html)?.[0];
       expect(visibleText(profile ?? ""), page).toContain(
@@ -2516,7 +2416,6 @@ describe("what the approval pages say of one item type shown in two rows", () =>
   afterAll(booted.down, 2 * FRESH_SERVER_TIMEOUT_MS);
 
   it("shows no identifier under either row, because both are the same type", async () => {
-    // Asked beside all data, the type has a row of its own and one in the list of types.
     const { html } = await consentScreen(
       await register(ALL),
       "*:read core.task:write",
@@ -2545,7 +2444,6 @@ describe("what the approval pages start at, and what a page approved as drawn gr
       expect(selectNamed(html, "Task")?.value, page).toBe("core.task:read");
       expect(defaultSubmission(html, "admin"), page).toEqual(["full"]);
       expect(defaultSubmission(html, "powers"), page).toEqual(["keys.mint"]);
-      // Each choice also offers less than the request names.
       expect(offeredValues(html, "admin"), page).toContain("none");
       expect(
         selectNamed(html, "Task")?.options.map((o) => o.value),
@@ -2660,7 +2558,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
     "keys.manage",
   ];
 
-  /** Registers as an MCP client does when it is told no scope: naming none. */
   async function registerNamingNone(): Promise<App> {
     const response = await fetch(`${server.apiUrl}/oauth/register`, {
       method: "POST",
@@ -2680,7 +2577,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
     };
   }
 
-  /** The consent screen of an authorization request, naming `scope` or none. */
   async function screenFor(
     app: App,
     scope: string | undefined,
@@ -2786,7 +2682,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
     ).toBe(201);
     expect(await call(bearer, "GET", "/items?limit=1")).toBe(200);
     expect(await call(bearer, "GET", "/edges?limit=1")).toBe(200);
-    // Content leaves out the system types, which a person's own key reads.
     expect(
       await call(bearer, "GET", "/items?type=system.folder&include=hidden"),
     ).toBe(403);
@@ -2799,7 +2694,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
     expect(await call(bearer, "GET", "/config")).toBe(403);
     expect(await call(bearer, "GET", "/keys")).toBe(403);
 
-    // A refresh keeps what was approved and never adds a permission.
     const widened = await token(server, {
       grant_type: "refresh_token",
       refresh_token: issued.body.refresh_token!,
@@ -2902,7 +2796,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
   it("issues an app that names no scope a token that only reads when the person chooses Read Only", async () => {
     const app = await registerNamingNone();
     const { html, consent, proof } = await screenFor(app, undefined);
-    // The page's own form, with Read Only chosen in both of its rows.
     const readOnly = defaultSubmission(html, "scopes").map((value) =>
       value.replace(/:write$/, ":read"),
     );
@@ -2929,7 +2822,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
   it("issues an app that names no scope a token for exactly the types chosen read only, which reads them, is refused the rest and writes nothing", async () => {
     const app = await registerNamingNone();
     const { consent, proof } = await screenFor(app, undefined);
-    // Links left at No Access, and the mechanism the page posts as a hidden field.
     const sent = await decide(
       server,
       origin,
@@ -2957,7 +2849,6 @@ describe("what the approval pages offer and grant an app that names no scope", (
     expect(await call(bearer, "GET", "/items?type=core.event&limit=1")).toBe(
       403,
     );
-    // The full token of this group writes a note; this one may not.
     expect(
       await call(bearer, "POST", "/items", {
         type: "core.note",
@@ -3069,7 +2960,6 @@ describe("making keys on the approval pages", () => {
   const MAKE_KEYS: [string, string] = ["powers", "keys.mint"];
   const MANAGE_KEYS: [string, string] = ["powers", "keys.manage"];
 
-  /** What an app gets from an approval of `ASKED` on one page that posts `fields`. */
   async function approved(
     page: "browser" | "device",
     fields: [string, string][],
@@ -3154,7 +3044,6 @@ describe("making keys on the approval pages", () => {
       const made = await mint(both.accessToken);
       expect(made.status, page).toBe(201);
       await made.body?.cancel();
-      // Custom with only Make keys on makes keys without Manage every key.
       const only = await approved(page, [
         NOTE,
         ["admin", "custom"],

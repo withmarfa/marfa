@@ -12,15 +12,6 @@ import {
 } from "../../utils/fresh-server.js";
 import { ownObjectStore } from "../../utils/own-blob-server.js";
 
-/**
- * Which backups a put leaves. The server puts its own backups at instants its
- * paused clock is moved to. Objects named as backups are put straight into
- * the bucket beside them: in another instance's folder on the same prefix, in
- * this instance's folder though the server never put them, and beside
- * objects that are not backups: a file's object, a stray name in the backups
- * folder, a backup's name directly in the backups folder, one folder deeper,
- * and one with a suffix.
- */
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const OTHER_INSTANCE = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";

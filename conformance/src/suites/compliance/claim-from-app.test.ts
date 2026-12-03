@@ -26,12 +26,6 @@ import { describedWords } from "../../utils/page-html.js";
 import { CALLBACK, pkce } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Claiming a new instance in the sign-in page an app opens: the setup code
- * page, `return_to` carried through setup, and the authorization that
- * follows the claim.
- */
-
 const CLIENT = "x-real-ip";
 const PROXIED = {
   MARFA_TRUSTED_PROXY_HEADER: CLIENT,
@@ -51,14 +45,11 @@ const DEVICE_EXPIRED = "That code has expired. Start again on your device.";
 interface Instance {
   url: string;
   origin: string;
-  /** A new setup code, as `marfa setup code` gives one; the earlier code stops working. */
   code(): Promise<string>;
   advanceClock(ms: number): Promise<void>;
-  /** Stops the server and starts it again on the same state, which replaces its setup code. */
   restart(): Promise<void>;
 }
 
-/** A fresh unclaimed server for one test, stopped when it ends. */
 async function withInstance(
   env: Record<string, string>,
   run: (instance: Instance) => Promise<void>,
@@ -113,7 +104,6 @@ async function withInstance(
   }
 }
 
-/** A browser on the instance's own pages: a cookie jar, and an address it calls from. */
 class Browser {
   private readonly jar = new Map<string, string>();
 
@@ -178,7 +168,6 @@ class Browser {
   }
 }
 
-/** Where a redirect sends the browser, as a path and query on the instance. */
 function location(response: Response): string {
   expect([302, 303], `a redirect, not ${String(response.status)}`).toContain(
     response.status,
@@ -193,24 +182,20 @@ function pathAndQuery(target: string, base: string): string {
   return `${url.pathname}${url.search}`;
 }
 
-/** The `return_to` a page's forms carry. */
 function carried(html: string): string[] {
   return offeredValues(html, "return_to");
 }
 
-/** The hidden fields a page's form posts beside what the person types. */
 function hiddenFields(html: string): [string, string][] {
   return readControls(html)
     .filter((control) => control.type === "hidden")
     .map((control) => [control.name, control.value]);
 }
 
-/** The sign-in page that continues to `back`. */
 function throughSignIn(back: string): string {
   return `/auth/sign-in?return_to=${encodeURIComponent(back)}`;
 }
 
-/** The link a page offers, decoded. */
 function links(html: string): string[] {
   return [...html.matchAll(/href="([^"]*)"/g)].map((match) =>
     match[1]!.replaceAll("&amp;", "&"),
@@ -223,10 +208,6 @@ interface Discovery {
   device_authorization_endpoint: string;
 }
 
-/**
- * What an MCP client learns before it opens a browser: the `401` from
- * `/mcp/admin`, the resource's scopes, and the authorization server.
- */
 async function discover(
   instance: Instance,
 ): Promise<{ scope: string; resource: string; discovery: Discovery }> {
@@ -260,7 +241,6 @@ async function discover(
   };
 }
 
-/** Every tool `/mcp/admin` lists to `token`. */
 async function adminToolsListed(
   instance: Instance,
   token: string,
@@ -278,11 +258,6 @@ async function adminToolsListed(
   }
 }
 
-/**
- * The setup a person does in the sign-in page an app opened: the setup code
- * page at `signIn`, the code, then the owner's details. Answers the claim's
- * redirect.
- */
 async function claimThrough(
   browser: Browser,
   instance: Instance,
@@ -369,8 +344,6 @@ describe("claiming in the sign-in page an app opens", () => {
         expect(browser.holds("marfa_session")).toBe(true);
         expect(browser.holds("marfa_setup")).toBe(false);
 
-        // The request replays signed in, and the claim's session is recent
-        // enough to approve admin permissions.
         const consentUrl = new URL(
           location(await browser.get(location(claimed))),
           instance.url,
@@ -471,7 +444,6 @@ describe("claiming in the sign-in page an app opens", () => {
         ]);
         expect(exchanged.status).toBe(303);
 
-        // The device code ends while the setup session stands.
         await instance.advanceClock(DEVICE_CODE_MS + 1_000);
         const details = await browser.get(location(exchanged));
         expect(await details.text()).toContain('id="owner-form"');
@@ -545,7 +517,6 @@ async function startDevice(
   };
 }
 
-/** The person opens the device link, which goes to the check step: answers the sign-in page it sends them to. */
 async function deviceSignIn(
   browser: Browser,
   flow: DeviceFlow,
@@ -667,7 +638,6 @@ describe("return_to through setup", () => {
         expect(hint[0]).toContain(CODE_PLACE);
         expect(await refusal(replaced)).toEqual(wrong);
 
-        // The setup session the code opens ends after fifteen minutes.
         const exchanged = await browser.post("/setup/exchange", [
           ["code", await instance.code()],
           ["return_to", AUTHORIZE],
@@ -888,7 +858,6 @@ describe("a claim another tab or a refused sign-in finished", () => {
           409, 409, 409, 200,
         ]);
 
-        // The notice's sign-in continues to the authorization.
         const signInHtml = await (
           await second.get(throughSignIn(AUTHORIZE))
         ).text();
@@ -901,9 +870,6 @@ describe("a claim another tab or a refused sign-in finished", () => {
         ]);
         expect(location(signedIn)).toBe(AUTHORIZE);
 
-        // A setup code form posted to the claimed instance is never read as
-        // a recovery code: eleven from one address are all answered with
-        // the notice, and that address still has its recovery attempts.
         const stale = new Browser(instance, "192.0.2.62");
         for (let i = 0; i < 11; i++) {
           const answer = await stale.post("/setup/exchange", [
@@ -942,15 +908,11 @@ describe("a claim another tab or a refused sign-in finished", () => {
           body: JSON.stringify({ ...OWNER, code: await instance.code() }),
         });
         expect(owner.status).toBe(201);
-        // A start with recovery on prints a recovery code, which the
-        // recovery page then offers.
         await instance.restart();
         const recoveryHtml = await (await stale.get("/setup")).text();
         expect(visibleText(recoveryHtml)).toContain("Recover your account");
         const recoveryForm = hiddenFields(recoveryHtml);
 
-        // The setup code form as the page sent it, then ten with no hidden
-        // field at all: each is answered with the notice.
         for (let i = 0; i < 11; i++) {
           const answer = await stale.post("/setup/exchange", [
             ...(i === 0 ? setupForm : []),
@@ -983,8 +945,6 @@ describe("a claim another tab or a refused sign-in finished", () => {
     async () => {
       await withInstance({}, async (instance) => {
         const address = "192.0.2.70";
-        // An address that has spent its password attempts is refused the
-        // sign-in that follows its claim.
         for (let i = 0; i < 10; i++) {
           const refused = await postSignInForm(
             instance.url,

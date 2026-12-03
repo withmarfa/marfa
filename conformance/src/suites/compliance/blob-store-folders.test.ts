@@ -29,23 +29,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { damageBlobs, diskHolds, loseBlobs } from "../../utils/store-faults.js";
 
-/**
- * The copy record and the stores behind it, on a server of the fixture's
- * own that keeps its bytes on one disk and has no object store.
- *
- * **Why a server of its own.** With an object store attached, an upload wakes
- * replication and a second copy appears within a second, and the run's other
- * files run the integrity check over every copy it holds. Here the one disk
- * store is the only place a copy can be, and the server holds only the blobs
- * this file uploads, so what a run of `blob-integrity` answers is a count of
- * them. The tests read in order: each leaves the blobs the next counts.
- *
- * **A store is its folder.** A store's id is read from the marker its folder
- * holds, so the folder the server is restarted over decides which store it
- * is. The folder tests restart the server over a folder that kept its
- * marker, over another folder, and over its own folder with the marker or
- * the whole folder gone while the copy record still names copies there.
- */
+// Boots a server of its own: with an object store attached an upload wakes replication and other files' integrity checks stamp copies, so here the one disk store is the only place a copy can be. The tests read in order: each leaves the blobs the next counts.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -60,7 +44,6 @@ const content = {
 const hashes = {} as Record<keyof typeof content, string>;
 const stamps = {} as Record<"first" | "second", string>;
 
-/** Where a disk store kept in `folder` keeps one blob's bytes. */
 function pathIn(folder: string, hash: string): string {
   const hex = hash.slice("sha256:".length);
   return join(folder, hex.slice(0, 4), hex);
@@ -170,7 +153,6 @@ describe("the copy record on an instance with one disk store", () => {
       expect(await copies(hash)).toHaveLength(1);
     }
 
-    // The same length, so only the digest can tell.
     await damageBlobs(server!, [hashes.altered]);
     await loseBlobs(server!, [hashes.missing]);
     const struck = await runJob(operator, "blob-integrity");
@@ -189,8 +171,6 @@ describe("the copy record on an instance with one disk store", () => {
       });
       expect(audited.data.data).toHaveLength(1);
       expect(audited.data.data[0]?.details).toMatchObject({ kind: "disk" });
-      // The blob is still registered and the bytes are gone, so the door that
-      // serves them answers as it does for a hash it never saw.
       const download = await operator.downloadBlob(hash);
       expect(download.status).toBe(404);
       expect(download.error?.error.code).toBe("blob_not_found");
@@ -227,8 +207,6 @@ describe("a blob that lost its last copy", () => {
     expect(download.status).toBe(404);
     expect(download.error?.error.code).toBe("blob_not_found");
     expect((await operator.headBlob(hash)).status).toBe(404);
-    // The link the instance serves reads the same bytes, so it answers the
-    // same.
     const gone = await fetch(link);
     expect(gone.status).toBe(404);
     expect(
@@ -246,8 +224,6 @@ describe("a store is its folder", () => {
     const lastChecked = (await copies(hashes.second))[0]!.verified_at;
     const folder = blobFolder(server!);
 
-    // The folder emptied of every blob but not of its marker: the same
-    // store, still attached, still claiming the copies the copy record names.
     await server!.restart(() => {
       for (const entry of readdirSync(folder)) {
         if (entry !== ".marfa-store") {
@@ -265,8 +241,6 @@ describe("a store is its folder", () => {
     ]);
     expect(await diskHolds(server!.controlSocket, hashes.first)).toBe(false);
 
-    // Another folder, which holds no marker: a fresh store with no copies
-    // claimed, and the first one stays listed, detached.
     const other = join(server!.stateDir, "other-blobs");
     await server!.restart({ env: { MARFA_BLOB_PATH: other } });
     ({ operator, working } = clientsFor(server!));
@@ -280,14 +254,10 @@ describe("a store is its folder", () => {
     expect(fresh.detached_at).toBeNull();
     expect(fresh.kind).toBe("disk");
 
-    // A blob uploaded before keeps its row in the store it was recorded in,
-    // now detached, and no row in the new one.
     expect(await copies(hashes.first)).toEqual([
       expect.objectContaining({ store_id: original.id, detached: true }),
     ]);
 
-    // Its copy stops counting: the checks leave it alone and replication
-    // does not count it missing from the new store.
     const replication = await runJob(operator, "blob-replicate");
     expect(replication.result).toMatchObject({ copied: 0, remaining: 0 });
     const integrity = await runJob(operator, "blob-integrity");
@@ -298,8 +268,6 @@ describe("a store is its folder", () => {
       verified_at: lastChecked,
     });
 
-    // The same bytes sent again are held by the new store, beside the
-    // detached copy, which does not count toward the minimum a drop keeps.
     const again = await working.uploadBlob(content.first, "text/plain");
     expect(again.status).toBe(201);
     const rows = await copies(hashes.first);
@@ -332,8 +300,6 @@ describe("a store is its folder", () => {
     ]);
     expect(existsSync(pathIn(other, hashes.first))).toBe(true);
 
-    // Back on the first folder without its marker: the store recorded there
-    // is detached and claims nothing, so the folder is a fresh store.
     await server!.restart(() => {
       rmSync(join(folder, ".marfa-store"));
     });
@@ -348,8 +314,6 @@ describe("a store is its folder", () => {
 
 describe("a blob held only by detached stores", () => {
   it("answers GET and HEAD 503 for a blob whose every copy is in a detached store", async () => {
-    // The tests above leave the second blob recorded only in the first
-    // store, which the server no longer names.
     const rows = await copies(hashes.second);
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((row) => row.detached)).toBe(true);
@@ -489,7 +453,6 @@ describe("a store whose folder is missing at start", () => {
       const away = `${folder}.away`;
       const image = await server!.image();
       const refusals: RefusedBoot[] = [];
-      /** Boots on a copy of the running server's data, with the folder it names. */
       const refusedStart = async (): Promise<RefusedBoot> => {
         const refused = await bootRefused("blob-folder-missing", {
           prepare: (_database, state) =>
@@ -509,7 +472,6 @@ describe("a store whose folder is missing at start", () => {
           expect(missing.output).toContain("Mount or restore it");
           expect(existsSync(folder)).toBe(false);
 
-          // A mount point left empty by a drive that did not mount.
           mkdirSync(folder);
           const unmarked = await refusedStart();
           expect(unmarked.code).toBe(1);

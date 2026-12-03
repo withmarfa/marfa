@@ -21,15 +21,6 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 
-/**
- * The answers on the connector and inbound doors that the chapters state and
- * the other fixtures leave to a status alone or to nothing: the code a
- * revoked key is told, the bounds of a page, the refusal another connector's
- * delivery meets, the server's clock on what it stamps, and what a refused
- * registration leaves.
- */
-
-/** Registrations that hold state, cleared before the file ends. */
 const stateful: string[] = [];
 
 let ctx: TestContext;
@@ -91,7 +82,6 @@ describe("a revoked key", () => {
       failed.data.id,
     ]);
 
-    // What the key holds, so that a refusal leaves something to compare.
     const process = randomUUID();
     const row = await client.createItem(createNote());
     expect(row.ok).toBe(true);
@@ -202,8 +192,6 @@ describe("a revoked key", () => {
       );
     }
 
-    // The registration outlives the key, and so do its runs, which the
-    // revoked key's refused report did not add to.
     const read = await operator().getConnector(own.id);
     expect(read.status).toBe(200);
     expect(read.data.key_id).toBe(own.keyId);
@@ -214,9 +202,6 @@ describe("a revoked key", () => {
     expect(kept.status).toBe(200);
     expect(kept.data.data).toEqual(runs);
     expect(kept.data.next_cursor).toBeNull();
-    // None of the refused writes and removals happened: the endpoint is
-    // live, and the next key under the source reads the state and the
-    // agreement as they were left.
     const endpoints = await operator().listInboundEndpoints(own.id);
     expect(endpoints.data.data.map((row) => row.retired_at)).toEqual([null]);
     const successor = await own.remint();
@@ -349,7 +334,6 @@ describe("a registration that is not the asker's", () => {
     expect(retired.status).toBe(404);
     expect(retired.error?.error.code).toBe("endpoint_not_found");
 
-    // Another's registration is read as one that is not there.
     const absent = "01a0c000-0000-7000-8000-000000000000";
     for (const suffix of ["", "/runs"]) {
       const hidden = await theirs.client.rawRequest<unknown>(
@@ -376,8 +360,6 @@ describe("what the server stamps", () => {
   it("stamps a heartbeat, a run's report and a receipt with its own clock", async () => {
     const own = await owner("clock");
     const made = await address(own);
-    // The fixture's clock and the server's are one machine's in a run, and
-    // a second either way allows for the stamp's rounding.
     const within = (stamp: string, before: number, after: number) => {
       expect(Date.parse(stamp)).toBeGreaterThanOrEqual(before - 1000);
       expect(Date.parse(stamp)).toBeLessThanOrEqual(after + 1000);
@@ -387,7 +369,6 @@ describe("what the server stamps", () => {
     const beat = await own.client.sendConnectorHeartbeat();
     within(beat.data.last_heartbeat_at, before, Date.now());
 
-    // A run's own times say nothing of when it was reported.
     before = Date.now();
     const run = await own.client.reportConnectorRun({
       outcome: "succeeded",
@@ -525,7 +506,6 @@ describe("a registration made with a key no connector host minted", () => {
     expect(await registrations(minted.keyId)).toHaveLength(1);
     expect(await audited(minted.keyId)).toHaveLength(1);
 
-    // Another try by the plain key is refused the same way.
     const again = await plain.registerConnector({
       name: `${ctx.runId} plain again`,
     });
@@ -550,11 +530,8 @@ describe("a body field no operation declares", () => {
       label: string;
       method: "POST" | "PUT";
       path: string;
-      /** A body the operation takes. */
       body: Record<string, unknown>;
-      /** A field no operation names, spelled like one it does. */
       stray: string;
-      /** What the operation answers a body it takes. */
       first: number;
     }
     const doors: Door[] = [
@@ -625,7 +602,6 @@ describe("a body field no operation declares", () => {
     ];
 
     for (const door of doors) {
-      // The registration door is the one a key with none reaches.
       const caller =
         door.path === "/connectors"
           ? (
@@ -645,7 +621,6 @@ describe("a body field no operation declares", () => {
         door.label,
       ).toEqual([door.stray]);
 
-      // A field that starts with an underscore is refused like any other.
       const underscored = await call({ ...door.body, _client: true });
       expect(underscored.status, `${door.label}: an underscore field`).toBe(
         400,
@@ -661,10 +636,6 @@ describe("a body field no operation declares", () => {
       );
     }
 
-    // What the refusals would have done is not there to find: the one
-    // delivery was marked once, by the witness, and the one run and the one
-    // endpoint a witness made are all there is of either, besides the
-    // endpoint the delivery arrived at.
     expect((await own.client.listConnectorRuns(own.id)).data.data).toHaveLength(
       1,
     );

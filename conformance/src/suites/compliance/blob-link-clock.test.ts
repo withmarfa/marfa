@@ -8,14 +8,7 @@ import {
 import { movedClock, operatorOf, writerOf } from "../../utils/moved-clock.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 
-/**
- * How long a link the instance serves lives, read against a clock the fixture
- * moves. A lifetime of seconds to days cannot be waited out, so the server's
- * clock is moved forward through the target interface and the link is fetched
- * again. The sweep that removes unreferenced blobs is off, so the clock move
- * does not take the bytes, and no object store is attached, so the link stays
- * the instance's rather than becoming the store's once it holds the blob.
- */
+// The orphan sweep is off and no object store is attached, so the link stays the instance's.
 
 let server: FreshServer;
 let operator: MarfaClient;
@@ -38,8 +31,6 @@ afterAll(async () => {
  *  clock and the fetch that follows, which run in real time. */
 const MARGIN_S = 2;
 
-/** Uploads bytes, links them from a note so the writer may read them, and
- *  answers a link of `ttl` seconds for them. */
 async function linkOf(text: string, ttl: number) {
   const bytes = new TextEncoder().encode(text);
   const upload = await writer.uploadBlob(bytes, "text/plain");

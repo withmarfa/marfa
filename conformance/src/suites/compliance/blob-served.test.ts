@@ -22,7 +22,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** One of the values the run booted the server with. */
 function bootEnv(
   name: "MARFA_API_URL" | "MARFA_OBJECT_STORE_ENDPOINT",
 ): string {
@@ -35,8 +34,6 @@ function bootEnv(
   return value;
 }
 
-/** Runs `blob-replicate` until no store lacks a blob. A run the server's
- *  own scheduler holds answers 409, and is asked for again. */
 async function replicateToZero(): Promise<void> {
   for (let i = 0; i < 50; i++) {
     const res = await operator.runHousekeeping("blob-replicate");
@@ -50,8 +47,6 @@ async function replicateToZero(): Promise<void> {
   throw new Error("blob-replicate never reached remaining: 0");
 }
 
-/** The link the instance serves itself: the object store's copy is made,
- *  then dropped, so the link door has only the instance to answer with. */
 async function instanceLink(hash: string): Promise<string> {
   // Replication first, so no copy of its own can arrive between the drop
   // below and the link.
@@ -124,8 +119,6 @@ describe("how a blob's bytes are served", () => {
     const download = await client.downloadBlob(hash);
     expect(download.headers.get("content-type")).toBe("text/plain");
 
-    // The object store's own link serves the recorded type and the
-    // download, signed into the link, from the store's own host.
     await replicateToZero();
     const stored = await client.getBlobUrl(hash);
     expect(stored.status).toBe(200);

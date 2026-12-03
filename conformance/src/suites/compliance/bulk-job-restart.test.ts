@@ -19,7 +19,6 @@ import {
   withStream,
 } from "../../utils/stream.js";
 
-// Versions expose repeated writes; replay exposes repeated announcements.
 let server: FreshServer;
 let learned: { rows: number; chunk: number };
 let counter = 0;
@@ -33,12 +32,10 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The working key's client, at the address the server has now. */
 function working(): MarfaClient {
   return new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
 }
 
-/** Every `item.updated` frame a replay from `head` carries, by item id. */
 async function announced(head: string): Promise<Map<string, number>> {
   const sentinel = await working().createItem({
     type: "core.note",
@@ -112,7 +109,6 @@ describe("a bulk-action job the server was killed on", () => {
         errored: 0,
       });
 
-      // Every item once: created at version 1, patched at version 2.
       const ids = await idsWith(working(), tag);
       expect(ids).toHaveLength(rows);
       let cursor: string | undefined;

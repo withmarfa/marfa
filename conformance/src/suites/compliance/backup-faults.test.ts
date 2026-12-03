@@ -31,16 +31,7 @@ import {
   ownObjectStore,
 } from "../../utils/own-blob-server.js";
 
-/**
- * A backup that cannot finish: an object store the server cannot reach, a
- * process killed while the store takes the backup, two asks at once, and a
- * store that takes a backup slowly. `hold:backup:put` stops a backup once the
- * put has more than two upload parts of its parts' bytes in hand, so a
- * multipart upload has begun, or else all of the last part it stores, or else
- * before its manifest. Each server has a
- * prefix of its own. The backup interval is a year, so `backup` is listed,
- * and once the first scheduled run has ended no other comes during a test.
- */
+// `hold:backup:put` stops a backup once the put holds more than two upload parts' bytes, so a multipart upload has begun. The backup interval is a year.
 const YEAR_SECONDS = "31536000";
 const UNREACHABLE = "http://127.0.0.1:9";
 const PART_BYTES = 8 * 1024 * 1024;
@@ -324,11 +315,7 @@ describe("a scheduled run after a backup put without a file", () => {
     await server?.stop();
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  /**
-   * A file item whose bytes are gone from the disk store before any other store
-   * has a copy, and the backup put without them. Moving the file, not
-   * `lose:blob`, keeps it gone across a restart.
-   */
+  // The file is moved, not `lose:blob`, so it stays gone across a restart.
   async function putWithout() {
     await server.setFault("hold:housekeeping:blob-replicate");
     const { working } = clientsFor(server);
@@ -351,7 +338,6 @@ describe("a scheduled run after a backup put without a file", () => {
     return { lost, bytes, item: file.data.item };
   }
 
-  /** What the scheduled run's job answers: how it ended and what it did. */
   async function scheduled() {
     const run = await clientsFor(server).operator.runHousekeeping("backup");
     expect(run.status, JSON.stringify(run.error)).toBe(200);
@@ -383,7 +369,6 @@ describe("a scheduled run after a backup put without a file", () => {
     expect(asked.data.outcome).toBe("put");
     expect((await scheduled()).did).toBe("unchanged");
 
-    // The same bytes uploaded again change nothing a backup holds.
     const again = await clientsFor(server).working.uploadBlob(
       bytes,
       "text/plain",

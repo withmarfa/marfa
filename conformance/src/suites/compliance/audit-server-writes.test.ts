@@ -8,12 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE, runJob } from "../../utils/moved-clock.js";
 
-/**
- * A write the server makes on its own account has no credential to name.
- *
- * A server of its own, with the orphan sweep's grace at zero so that the run
- * after a report purges, and with no other file writing blobs under it.
- */
+// Boots a server of its own: the orphan sweep's grace is zero, and no other file writes blobs under it.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -25,7 +20,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** One run of a job, which must end ok. */
 async function run(name: string): Promise<void> {
   const ran = await runJob(server!, name);
   expect(ran.outcome, ran.error ?? "").toBe("succeeded");

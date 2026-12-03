@@ -11,17 +11,10 @@ import {
 import { clientsFor } from "../../utils/own-blob-server.js";
 import { readServerMemory } from "../../utils/scale/memory.js";
 
-/**
- * What an archive export of large items holds in the server's memory, on a
- * server of the fixture's own. A backup reads its items the same way. The
- * bound is in bytes, so neither the number nor the size of the items, nor how
- * many versions one keeps, moves it.
- */
 const NOTES = 96;
-/** Near the longest a note body may be. */
 const BIG_BYTES = 990_000;
 const VERSIONS = 40;
-/** Well under what a page of 500 items, or every version of one, held. */
+// Well under what a page of 500 items, or every version of one, held.
 const BOUND_MIB = 32;
 const SAMPLE_MS = 20;
 

@@ -136,9 +136,7 @@ describe("canonical instants on item writes and filters", () => {
   });
 
   it("compares filter timestamps with neq, gt, lt and lte as instants, on listing and search", async () => {
-    // `+02:00` spellings of instants that sit on and between the two items'
-    // own times, 07:00:00Z and 08:00:00Z, so the comparison is of instants
-    // and not of text.
+    // `+02:00` spellings of instants, so the comparison is of instants and not of text.
     const [first, second] = rows as [Row, Row];
     const onFirst = "2026-04-01T09:00:00+02:00";
     const between = "2026-04-01T09:30:00+02:00";

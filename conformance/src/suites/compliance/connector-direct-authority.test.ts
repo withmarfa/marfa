@@ -161,8 +161,6 @@ describe("direct authority on own-key connector operations", () => {
                 door.body === undefined ? undefined : JSON.stringify(door.body),
             },
           );
-          // Another key is no connector's own, so an own-key door finds it no
-          // registration where a door that names one refuses it.
           const expected =
             key === undefined ? 401 : connectorId === id ? 403 : 404;
           expect(

@@ -31,7 +31,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** The actions the log holds for one resource, whoever wrote them. */
 async function actionsOf(
   resourceId: string,
   resourceType?: string,
@@ -52,7 +51,6 @@ async function actionsOf(
   return actions;
 }
 
-/** The actions that name no resource, such as a page or a request over several. */
 async function expectSince(action: string, since: string): Promise<void> {
   const page = await client.listAudit({
     action,
@@ -63,7 +61,6 @@ async function expectSince(action: string, since: string): Promise<void> {
   expect(page.data.data.length, action).toBeGreaterThan(0);
 }
 
-/** Each of `expected` is among what the log holds for the resource. */
 async function expectActions(
   what: string,
   resourceId: string,

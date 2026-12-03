@@ -32,11 +32,6 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The hold, the state document and the agreements a connector keeps on the
- * instance rather than beside itself: `connectors.md`.
- */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -74,11 +69,7 @@ const STATE_CAP = 512 * 1024;
 const RECORD_CAP = 16 * 1024;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * That a stamp is the server's clock at a write: the fixture's clock and the
- * server's are one machine's in a run, and a second either way allows for
- * the stamp's rounding.
- */
+// A second either way allows for the stamp's rounding; the fixture's clock and the server's are one machine's.
 function expectStampedBetween(
   stamp: string,
   before: number,
@@ -90,7 +81,6 @@ function expectStampedBetween(
   expect(Date.parse(stamp), what).toBeLessThanOrEqual(after + 1000);
 }
 
-/** A registration of its own: one per key, so one key per connector. */
 async function connector(
   label: string,
   keyChanges: Partial<ApiKeyRequest> = { type_permissions: { "*": "write" } },
@@ -108,7 +98,6 @@ async function connector(
   return mine;
 }
 
-/** The registration the connector host's next key makes, which revokes the key before it. */
 async function successor(first: Connector, label: string): Promise<Connector> {
   const next = await first.held.remint();
   const registered = await next.client.registerConnector({
@@ -141,7 +130,6 @@ async function found(mine: Connector, ids: string[]): Promise<string[]> {
   return res.data.data.map((row) => row.item_id);
 }
 
-/** Every state and agreement write needs the writing process to hold. */
 async function holding(
   mine: Connector,
   process: string = randomUUID(),
@@ -158,7 +146,6 @@ describe("the hold", () => {
     expect(
       (await mine.client.getConnector(mine.id)).data.hold_expires_at,
     ).toBeNull();
-    // A heartbeat takes no hold.
     const beat = await mine.client.sendConnectorHeartbeat();
     expect(beat.status).toBe(200);
     expect(
@@ -172,7 +159,6 @@ describe("the hold", () => {
     expect(taken.data.expires_at).toMatch(ISO);
     expect(taken.data.renewed).toBe(false);
     expect(taken.data.ttl_seconds).toBe(180);
-    // The server's clock plus the window, three minutes unless named.
     const window = Date.parse(taken.data.expires_at) - before;
     expect(window).toBeGreaterThanOrEqual(179_000);
     expect(window).toBeLessThanOrEqual(185_000);
@@ -181,7 +167,6 @@ describe("the hold", () => {
     expect(read.status).toBe(200);
     await expectMatchesSchema("GET", "/connectors/{id}", 200, read.data);
     expect(read.data.hold_expires_at).toBe(taken.data.expires_at);
-    // A hold stamps no heartbeat.
     expect(read.data.last_heartbeat_at).toBe(beat.data.last_heartbeat_at);
     const listed = await getManagementClient().listConnectors();
     await expectMatchesSchema("GET", "/connectors", 200, listed.data);
@@ -381,7 +366,6 @@ describe("the hold on an instance with a shorter window", () => {
   const lapse = (hold: { expires_at: string }) =>
     sleep(Date.parse(hold.expires_at) - Date.now() + 250);
 
-  /** Both fenced writes from `process`, answered in turn. */
   async function write(
     { own, id, row }: { own: MarfaClient; id: string; row: string },
     process: string,
@@ -396,7 +380,6 @@ describe("the hold on an instance with a shorter window", () => {
     ] as const;
   }
 
-  /** The state and the one agreement as a process re-reading would. */
   async function kept({
     own,
     id,
@@ -520,20 +503,17 @@ describe("the hold on an instance with a shorter window", () => {
     const taken = await own.takeConnectorHold(id, first);
     expect(taken.status).toBe(200);
     expect(taken.data.renewed).toBe(false);
-    // A window of 2.5 seconds is given as 3, never as less than it is.
     expect(taken.data.ttl_seconds).toBe(3);
     // The witness: a renewal while the hold is live says so.
     const unbroken = await own.takeConnectorHold(id, first);
     expect(unbroken.status).toBe(200);
     expect(unbroken.data.renewed).toBe(true);
 
-    // Lapsed with nothing between, the same process's take is not a renewal.
     await lapse(unbroken.data);
     const alone = await own.takeConnectorHold(id, first);
     expect(alone.status).toBe(200);
     expect(alone.data.renewed).toBe(false);
 
-    // Lapsed while another process took it, wrote and gave it up.
     await lapse(alone.data);
     const between = await own.takeConnectorHold(id, second);
     expect(between.status).toBe(200);
@@ -547,7 +527,6 @@ describe("the hold on an instance with a shorter window", () => {
     const back = await own.takeConnectorHold(id, first);
     expect(back.status).toBe(200);
     expect(back.data.renewed).toBe(false);
-    // What it re-reads before writing again: the other process's work.
     expect((await own.getConnectorState(id)).data).toEqual(written.data);
   });
 });
@@ -713,7 +692,6 @@ describe("what a connector keeps on the instance", () => {
   });
 
   it("writes and clears agreements, skipping an id it cannot hold", async () => {
-    // A key writing notes, and its own connector's type, and nothing else.
     const mine = await connector("agreements", {
       type_permissions: { "core.note": "write" },
     });
@@ -775,7 +753,6 @@ describe("what a connector keeps on the instance", () => {
       200,
       read.data,
     );
-    // The items named, and no cursor: nothing is left to page.
     expect(Object.keys(read.data)).toEqual(["data"]);
     expect(
       read.data.data.map(({ item_id, waiting: w, record }) => ({
@@ -790,15 +767,12 @@ describe("what a connector keeps on the instance", () => {
     ]);
     for (const row of read.data.data) expect(row.updated_at).toMatch(ISO);
 
-    // A record is replaced whole, and a clear of an item with none clears
-    // nothing and skips nothing.
     const changed = await mine.client.writeConnectorAgreements(mine.id, {
       process,
       set: [{ item_id: kept.id, waiting: true, record: { etag: "k2" } }],
       clear: [waiting.id, bystander.id, task.data.item.id, missing, trashed.id],
     });
     expect(changed.status).toBe(200);
-    // The trashed item's agreement is cleared as a live item's is.
     expect(changed.data).toEqual({
       written: 1,
       cleared: 2,
@@ -953,7 +927,6 @@ describe("what a connector keeps on the instance", () => {
     }
     expect(await found(mine, [row.id, second.id])).toEqual([]);
 
-    // A misspelled list would otherwise answer a write of nothing.
     const misspelled = await mine.client.rawRequest<unknown>(
       `/connectors/${mine.id}/agreements`,
       {
@@ -983,7 +956,6 @@ describe("what a connector keeps on the instance", () => {
     expect(unnamed.status).toBe(400);
     expect(unnamed.error?.error.code).toBe("missing_required_field");
 
-    // At the caps: five hundred each way, and a record at its size.
     const full = await mine.client.writeConnectorAgreements(mine.id, {
       process,
       set: [row.id, ...many(499)].map((item_id) => ({
@@ -1026,8 +998,6 @@ describe("what a connector keeps on the instance", () => {
 
     for (const id of ["", "i".repeat(201)]) {
       const label = `${String(id.length)} characters`;
-      // An item the key can hold sits in each batch, so a batch refused whole
-      // leaves it without an agreement.
       for (const [where, body] of [
         ["set", { set: [entry(row.id), entry(id)] }],
         ["clear", { set: [entry(row.id)], clear: [id] }],
@@ -1041,7 +1011,6 @@ describe("what a connector keeps on the instance", () => {
     }
     expect(await found(mine, [row.id])).toEqual([]);
 
-    // The ends, which name no stored item, are skipped rather than refused.
     for (const id of ["i", "i".repeat(200)]) {
       const cleared = "j".repeat(id.length);
       const taken = await write({ set: [entry(id)], clear: [cleared] });
@@ -1217,7 +1186,6 @@ describe("what a connector keeps on the instance", () => {
     });
     expect(clear.data).toEqual({ written: 0, cleared: 0, skipped: [taskId] });
 
-    // Widened again, the record it could not reach is still there.
     expect(
       (
         await client.updateKey(mine.keyId, {
@@ -1311,7 +1279,6 @@ describe("what a connector keeps on the instance", () => {
       ),
     ).toEqual([x1.id, x2.id, x3.id, settled.id]);
 
-    // Oldest first by when the record was written: a rewrite moves it last.
     const rewritten = await mine.client.writeConnectorAgreements(mine.id, {
       process,
       set: [{ item_id: x1.id, waiting: true, record: { title: "again" } }],
@@ -1449,7 +1416,6 @@ describe("what a connector keeps on the instance", () => {
       ),
     ).toEqual([kept.id]);
 
-    // Reads join the items, so only the clear's count shows the store itself.
     expect((await mine.client.deleteConnectorState(mine.id)).status).toBe(200);
     const audited = await client.listAudit({
       resource_id: mine.id,
@@ -1810,7 +1776,6 @@ describe("what a connector keeps on the instance", () => {
       ).data.written,
     ).toBe(1);
 
-    // The host's next key revokes the first, which stands as a registration beside the next.
     const next = await successor(first, "successor");
     expect((await first.client.getConnector(first.id)).status).toBe(401);
     expect(next.id).not.toBe(first.id);
@@ -1835,8 +1800,6 @@ describe("what a connector keeps on the instance", () => {
       ).data.data.map((r) => r.item_id),
     ).toEqual([row.id]);
 
-    // The operator's clear through the first registration takes the
-    // successor's live state too, and no hold fences it.
     const held = await next.client.takeConnectorHold(next.id, process);
     expect(held.status).toBe(200);
     const live = await next.client.replaceConnectorState(next.id, {
@@ -1894,7 +1857,6 @@ describe("what a connector keeps on the instance", () => {
     ).toBe(1);
     expect((await operator.deleteConnector(gone.id)).status).toBe(200);
 
-    // The host's next key registers the source again.
     const later = await successor(gone, "clearer");
     // The witness: what the removed registration kept is still there.
     expect((await later.client.getConnectorState(later.id)).data.state).toEqual(

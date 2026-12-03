@@ -19,11 +19,9 @@ import { waitFor } from "../../utils/wait.js";
 
 const SETTINGS = { ...DISK_ONLY, MARFA_BACKUP_INTERVAL_SECONDS: "0" };
 
-/** A destination `PATCH /config` can set, with how to see which backups it holds. */
 interface Destination {
   set: Record<string, string | boolean>;
   unset: Record<string, string>;
-  /** The names of this instance's backups the destination holds. */
   holds(instance: string): Promise<string[]>;
 }
 
@@ -90,7 +88,6 @@ async function names(server: FreshServer): Promise<string[]> {
   return listed.data.data.map((backup) => backup.name);
 }
 
-/** Sets a destination and waits until a list answers from it, for a test's setup. */
 async function setAndWait(
   server: FreshServer,
   settings: Record<string, string | boolean>,

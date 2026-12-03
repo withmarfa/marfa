@@ -9,15 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 
-/**
- * What the audit log keeps of work that runs as a job, and what it does not
- * keep of a housekeeping run.
- *
- * A server of its own, for two reasons. A job needs items to act on, and a
- * few thousand of them left in the run's shared dataset would outlive the
- * file. And the claim that a request writes nothing is a claim about the
- * whole log, which on the shared server every sibling file is writing to.
- */
+// Boots a server of its own: a job needs items that would outlive the file, and a claim that a request writes nothing is about the whole log.
 let server: FreshServer | undefined;
 let client: MarfaClient;
 let manager: MarfaClient;
@@ -37,7 +29,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Every entry the log holds, newest first. */
 async function wholeLog(
   filter: { action?: string } = {},
 ): Promise<AuditEntry[]> {
@@ -106,9 +97,6 @@ describe("the audit log of a bulk action", () => {
       job_id: job.id,
     });
 
-    // One entry for each slice the job committed, which together walk the
-    // matched items from the first to the last with nothing between them
-    // and nothing twice.
     const chunks = (
       await wholeLog({ action: "items.bulk_action.chunk" })
     ).filter((entry) => entry.resource_id === job.id);
@@ -133,12 +121,7 @@ describe("the audit log of a bulk action", () => {
   });
 
   it("records the cancellation of a queued job, and none for a cancel that changes nothing", async () => {
-    // The worker takes jobs in turn, so a job queued behind a long one is
-    // still queued when it is cancelled: the first job is large enough that
-    // it is running for far longer than the request that cancels the second
-    // takes. The check after the cancel names the arrangement failing, so a
-    // host fast enough to finish the first job first reads as that and not
-    // as a missing audit entry.
+    // The worker takes jobs in turn: the first job is large enough to still be running when the second is cancelled.
     await seedTagged(5000, "audit-job-long");
     await seedTagged(3, "audit-job-short");
     const first = queued(
@@ -174,7 +157,6 @@ describe("the audit log of a bulk action", () => {
     expect(entries[0]!.resource_type).toBe("items.bulk_action");
     expect(entries[0]!.key_id).toBe((await client.getCurrentKey()).data.id);
 
-    // A second cancel finds it already canceled and changes nothing.
     const again = await client.bulkActionCancel(second.id);
     expect(again.status).toBe(200);
     expect(again.data.status).toBe("canceled");

@@ -16,17 +16,10 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A signed-in app queues a job and its access token expires while the job is
- * held between two chunks. The token is the app's for an hour; the fixture
- * moves the server's clock past that, so the token stops authenticating at
- * a door and the grant behind it still stands.
- */
 let server: FreshServer;
 let working: MarfaClient;
 let learned: { rows: number; chunk: number };
 
-/** Past the hour an access token lasts. */
 const PAST_EXPIRY_MS = 2 * 60 * 60_000;
 
 beforeAll(async () => {

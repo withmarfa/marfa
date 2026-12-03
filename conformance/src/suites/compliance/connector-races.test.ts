@@ -15,11 +15,7 @@ import {
 } from "../../utils/setup.js";
 import { connectorFor, connectorOn } from "../../utils/registered-connector.js";
 
-/**
- * Requests that arrive together, held to the outcomes every ordering of them
- * allows. A race that happens to land one way proves nothing, so each test
- * asserts the set of answers the rule permits, never which request got which.
- */
+// A race that lands one way proves nothing, so each test asserts the set of answers the rule permits.
 
 let ctx: TestContext;
 let auditor: MarfaClient;
@@ -164,8 +160,6 @@ describe("receipts that complete together on an instance that caps its backlog",
     };
   }
 
-  /** `count` bodies of `size` bytes, each begun and then all finished at
-   *  once, so no answer is given before every body is on its way. */
   async function together(path: string, count: number, size: number) {
     const open = Array.from({ length: count }, () =>
       openBody(server.apiUrl, path, size, "x"),

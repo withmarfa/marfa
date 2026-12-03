@@ -9,17 +9,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A person's browser session ending, and the apps they connected. An app is
- * not the browser that approved it, so every way a browser ends leaves
- * the app's access, refresh and consent as they were. A person has to be
- * signed in, and an instance has one owner, so this file boots a server of
- * its own and claims its owner through the production local command.
- *
- * Two apps are connected once, at the start, and every door then ends a fresh
- * browser session: one holds a refresh token and one holds access alone. The
- * file ends by restarting the server and asking again.
- */
+// Boots a server of its own: signing in needs the instance's one owner, claimed through the production local command.
 let server: FreshServer | undefined;
 let origin: string;
 
@@ -32,12 +22,9 @@ interface App {
   refresh?: string;
 }
 
-/** The apps the browser about to end has just approved. */
 let refreshing: App;
 let accessOnly: App;
-/** The cookie of a browser that lives: each door leaves one for the next. The
- *  password sign-in is limited to ten attempts a quarter hour, so no door
- *  signs in more than it must. */
+// The password sign-in is limited to ten attempts a quarter hour, so no door signs in more than it must.
 let live: string;
 
 beforeAll(async () => {
@@ -90,7 +77,6 @@ async function post(
   });
 }
 
-/** The passkey page's list is a door a session counts on, so it says whether the session lives. */
 async function browserLive(cookie: string): Promise<boolean> {
   const response = await fetch(`${server!.apiUrl}/owner/passkeys`, {
     headers: { cookie },
@@ -117,11 +103,6 @@ async function register(scope: string): Promise<string> {
   return ((await response.json()) as { client_id: string }).client_id;
 }
 
-/**
- * Authorize as `cookie`'s browser and accept at the consent screen, ending on
- * the form that exchanges the code. A consent that already stands answers
- * with the code at once.
- */
 async function authorize(cookie: string, clientId: string, scope: string) {
   const verifier = randomBytes(32).toString("base64url");
   const response = await fetch(
@@ -200,7 +181,6 @@ async function connect(cookie: string, scope: string): Promise<App> {
   };
 }
 
-/** Both kinds of app, approved by this browser, so ending it is what is asked. */
 async function connectApps(cookie: string): Promise<void> {
   refreshing = await connect(cookie, `${SCOPE} offline_access`);
   accessOnly = await connect(cookie, SCOPE);
@@ -214,7 +194,6 @@ async function dataStatus(access: string): Promise<number> {
   return response.status;
 }
 
-/** Ask both apps for what they hold, and rotate the refresh token. */
 async function expectAppsConnected(cookie: string): Promise<void> {
   expect(await dataStatus(refreshing.access)).toBe(200);
   expect(await dataStatus(accessOnly.access)).toBe(200);
@@ -236,7 +215,6 @@ async function expectAppsConnected(cookie: string): Promise<void> {
   };
   expect(await dataStatus(refreshing.access)).toBe(200);
 
-  // The consent stands, so a later authorization it covers asks nobody.
   const again = await authorize(cookie, accessOnly.clientId, SCOPE);
   expect(again.silent).toBe(true);
 }

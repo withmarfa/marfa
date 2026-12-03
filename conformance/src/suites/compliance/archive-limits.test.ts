@@ -10,12 +10,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
 
-/**
- * What a restore does with the size of an archive, on servers of the fixture's
- * own. The counts of a restore are held by no limit but the instance's; the
- * size of one item or edge is held to what the write doors take, which is a setting
- * the shared server cannot change for every other file.
- */
+// Own servers: the write doors' size limit is a setting the shared server cannot change.
 const SMALL_CAP = 8192;
 
 function ownerFor(server: FreshServer): MarfaClient {
@@ -49,7 +44,6 @@ describe("the counts an archive carries", () => {
       const { working } = clientsFor(source!);
       const owner = ownerFor(target!);
 
-      // One more than each round number a limit might once have sat at.
       const types = 201;
       for (let from = 0; from < types; from += 25) {
         await Promise.all(
@@ -126,14 +120,12 @@ describe("the counts an archive carries", () => {
 describe("the size of an item or edge an archive carries", () => {
   type Oversized = "item" | "version" | "edge";
 
-  /** Properties that are exactly `bytes` bytes of JSON. */
   const propertiesOf = (bytes: number): Record<string, unknown> => ({
     body: "x".repeat(bytes - `{"body":""}`.length),
   });
 
   const SOURCE = "archive-row-cap";
 
-  /** Two items and an optional edge, with the selected properties occupying `bytes` bytes. */
   function archiveOf(kind: Oversized, bytes: number) {
     const first = uuidv7();
     const second = uuidv7();

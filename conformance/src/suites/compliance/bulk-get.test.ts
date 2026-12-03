@@ -1,11 +1,3 @@
-/**
- * Conformance for POST /items/bulk-get.
- *
- * Scope is deliberately narrow: the wire shape of the endpoint — the
- * readable items come back, unresolvable ids are omitted rather than errored,
- * the id cap is enforced, and `include` hydrates inline.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -50,13 +42,11 @@ describe("POST /items/bulk-get", () => {
     expect(res.status).toBe(200);
     await expectMatchesSchema("POST", "/items/bulk-get", 200, res.data);
     expect(Object.keys(res.data)).toEqual(["data"]);
-    // In the order named, and an id named twice answered once.
     expect(res.data.data.map((i) => i.id)).toEqual([b, a]);
   });
 
   it("omits ids that do not resolve rather than erroring", async () => {
     const present = await createTrackedNote();
-    // A trashed item is not readable, so bulk-get drops it from the result.
     const gone = await createTrackedNote();
     const del = await client.deleteItem(gone);
     expect(del.status).toBe(200);
@@ -118,8 +108,6 @@ describe("POST /items/bulk-get", () => {
     const res = await client.bulkGet([a], ["metadata"]);
     expect(res.status).toBe(200);
     await expectMatchesSchema("POST", "/items/bulk-get", 200, res.data);
-    // The ids the caller named are the whole answer, so there is no cursor
-    // beside the items.
     expect(Object.keys(res.data).sort()).toEqual(["data", "metadata"]);
     expect(Array.isArray(res.data.metadata)).toBe(true);
     expect(res.data.metadata?.some((m) => m.item_id === a)).toBe(true);

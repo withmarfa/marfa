@@ -36,14 +36,7 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * A plugin connector's mapping: read, saved, judged against the types as they
- * stand, rewritten on request, removed with its plugin and carried in an
- * archive (`plugins/mapping-*`, `plugins/rewrite-*`,
- * `archive/archive-connector-mapping`). Each server is the fixture's own,
- * since a plugin is the instance's and an export and a restore are the whole
- * instance's.
- */
+// `plugins/mapping-*`, `plugins/rewrite-*`, `archive/archive-connector-mapping`. Own servers: a plugin is the instance's, and an export and a restore cover the whole instance.
 let server: FreshServer;
 let destination: FreshServer;
 let owner: MarfaClient;
@@ -196,7 +189,6 @@ describe("a plugin's default mapping", () => {
     ]);
     expect((await owner.getPlugin(plugin.name)).status).toBe(404);
 
-    // A default of the right shape is judged against the plugin's own types, as a save is.
     const misfit = await owner.installPlugin(
       connectorBundle(plugin, {
         source: plugin.source,
@@ -789,7 +781,6 @@ describe("rewriting existing items", () => {
     expect(again.status).toBe(200);
     expect(again.data.rewrites).toHaveLength(1);
 
-    // A number is never given again, even once every request is cleared.
     await own.client.finishConnectorRewrite(plugin.name, {
       number: second.data.number,
     });
@@ -852,7 +843,6 @@ describe("a mapping in an archive", () => {
     ).toEqual([]);
 
     const app = await appToken(destination, "backups.manage schema.write");
-    // A plugin with a connector the instance lacks and its mapping: one refusal names both.
     const refused = await app.restoreArchive(archive.data);
     expect(refused.status).toBe(403);
     expect(refused.error?.error.details?.required_scope).toBe(
@@ -869,7 +859,6 @@ describe("a mapping in an archive", () => {
         .filter((line) => !line.startsWith('{"connector_mapping"'))
         .join("\n"),
     );
-    // Once the plugins are recorded, the mapping alone is refused.
     const recorded = await local(destination).restoreArchive(unmapped);
     expect(recorded.status, JSON.stringify(recorded.error)).toBe(200);
     const mappedOnly = await app.restoreArchive(archive.data);

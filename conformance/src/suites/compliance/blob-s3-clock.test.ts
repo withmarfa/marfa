@@ -3,14 +3,9 @@ import { bootFreshServer } from "../../utils/fresh-server.js";
 import { DAY_MS, HOUR_MS, runJob } from "../../utils/moved-clock.js";
 import { clientsFor, ownObjectStore } from "../../utils/own-blob-server.js";
 
-/**
- * A link signed at 12.9 s carries the date 12 s, so it lives a tenth of a
- * second less than its lifetime says. A one-second link can therefore be dead
- * before a slow runner fetches it; this one outlives that by two seconds.
- */
+// A link signed at 12.9 s carries the date 12 s, so a one-second link can be dead before a slow runner fetches it; this one outlives that by two seconds.
 const LINK_TTL_S = 3;
 
-/** When a presigned link stops working: its `X-Amz-Date` plus `X-Amz-Expires`. */
 function diesAtMs(url: string): number {
   const query = new URL(url).searchParams;
   const signed = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(

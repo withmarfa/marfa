@@ -16,18 +16,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What a queued, running or ended property-update job does to the orphan
- * report, on a server of the fixture's own that keeps its bytes on one disk.
- *
- * **Why a server of its own.** The grace is zero, so the run after a report
- * purges, and the run's shared server runs the sweep for every file: a run
- * another file asks for between this file's report and its next step would
- * purge the blob or report it again. The sweep's first run on its own clock
- * comes thirty seconds after boot, and a run asked for earlier leaves that
- * time where it was, so `beforeAll` waits for that first run to set the next
- * one a day away.
- */
+// Boots a server of its own: the grace is zero, so a sweep another file asked for between this file's report and its next step would purge or report the blob again. `beforeAll` waits for the sweep's first run, which sets the next one a day away.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -70,14 +59,10 @@ async function reported(): Promise<string[]> {
   return res.data.data.map((row) => row.hash);
 }
 
-/** A filter that matches no item, so a job over it ends having changed
- *  nothing. */
 function matchesNothing(): { tags: string[] } {
   return { tags: [`no-item-carries-this-${crypto.randomUUID()}`] };
 }
 
-/** The run after a report purges, so this answers what became of the
- *  bytes once the job could no longer hold them. */
 async function reportedAfterEnd(hash: string, ended: string) {
   expect(await reported(), ended).not.toContain(hash);
   await runJob(operator, "blob-orphans");
@@ -138,9 +123,6 @@ describe("a property-update job that has ended", () => {
       await server!.clearFault();
     });
 
-    /** Enqueues a job over no item and waits until the worker has taken it.
-     *  The target holds the worker there until the fault is cleared, so a job
-     *  queued meanwhile stays queued. */
     async function holdTheWorker(): Promise<string> {
       await server!.setFault(HOLD.claimed);
       const id = await queue(working, {
@@ -155,8 +137,6 @@ describe("a property-update job that has ended", () => {
       return id;
     }
 
-    /** Read as the operator, which may read any job, so a job whose key is
-     *  revoked can still be asked about. */
     async function statusOf(id: string) {
       const res = await operator.bulkActionStatus(id);
       expect(res.status, JSON.stringify(res.error)).toBe(200);
@@ -189,8 +169,6 @@ describe("a property-update job that has ended", () => {
       const canceled = await working.bulkActionCancel(id);
       expect(canceled.status, JSON.stringify(canceled.error)).toBe(200);
       expect((await statusOf(id)).status).toBe("canceled");
-      // Still held up behind the first job: the cancel ended a job that had
-      // not started.
       expect((await statusOf(first)).status).toBe("in_progress");
 
       await release(first);
@@ -212,8 +190,6 @@ describe("a property-update job that has ended", () => {
         apiKey: minted.data.key,
       });
 
-      // The credential is asked after the job's first chunk begins, and a
-      // job matching no item has none, so this one matches a single note.
       const own = `awaits-its-first-chunk-${crypto.randomUUID()}`;
       const note = await working.createItem({
         type: "core.note",
@@ -241,8 +217,6 @@ describe("a property-update job that has ended", () => {
       expect((await statusOf(id)).status).toBe("queued");
       expect(await reported()).not.toContain(hash);
 
-      // Freeing the worker lets it reach the job, which it ends `failed`
-      // without writing: the key that queued it no longer authenticates.
       await release(first);
       const job = await operator.pollBulkActionToTerminal(id);
       expect(job.status).toBe("failed");
@@ -256,7 +230,6 @@ describe("a property-update job that has ended", () => {
   });
 });
 
-/** Two types of one publisher, of which the first holds no item. */
 async function registerPair(): Promise<{ from: string; to: string }> {
   const ns = `jobhold${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const from = `${ns}.deal`;
@@ -271,7 +244,6 @@ async function registerPair(): Promise<{ from: string; to: string }> {
   return { from, to };
 }
 
-/** Where a job that has not ended is. */
 type Stage = "queued" | "in progress";
 const STAGES: readonly Stage[] = ["queued", "in progress"];
 
@@ -287,17 +259,10 @@ describe("a property-update job that has not ended", () => {
     }
   });
 
-  /**
-   * Leaves a job holding `input` where `stage` says. The target holds the
-   * worker at the start of the first job it takes: that job is the one
-   * asked about when the stage is `in progress`, and one that matches
-   * nothing, with the asked-about job behind it, when it is `queued`.
-   */
   async function holdJob(stage: Stage, input: PropertyUpdate): Promise<string> {
     return holdBehind(stage, () => queue(working, input));
   }
 
-  /** As `holdJob`, for a job that `enqueue` queues. */
   async function holdBehind(
     stage: Stage,
     enqueue: () => Promise<string>,
@@ -321,7 +286,6 @@ describe("a property-update job that has not ended", () => {
     return id;
   }
 
-  /** Lets the held jobs end. */
   async function end(): Promise<void> {
     await server!.clearFault();
     for (const id of queuedHere) {
@@ -331,10 +295,6 @@ describe("a property-update job that has not ended", () => {
     }
   }
 
-  /**
-   * One run reports a blob nothing references and the next purges it, so two
-   * runs are what a blob must outlast to be kept.
-   */
   async function sweepsTwice(): Promise<void> {
     await runJob(operator, "blob-orphans");
     await runJob(operator, "blob-orphans");
@@ -424,7 +384,6 @@ describe("a property-update job that has not ended", () => {
           patch: { note: "no digest here" },
           filter: filter(hash),
         });
-        // The report stands through the job, and the next run purges.
         expect(await reported()).toContain(hash);
         await runJob(operator, "blob-orphans");
         expect((await operator.downloadBlob(hash)).status).toBe(404);
@@ -451,8 +410,6 @@ describe("a property-update job that has not ended", () => {
         patch: { cover: hash },
         filter: matchesNothing(),
       });
-      // The uploader included: the uploader holds the bytes already, and no
-      // item names them.
       expect(await readingDoors(working, hash)).toEqual(UNKNOWN);
       expect(await readingDoors(other, hash)).toEqual(UNKNOWN);
 
@@ -471,7 +428,6 @@ describe("a property-update job that has not ended", () => {
   });
 });
 
-/** Each reading door's status and error code for one credential. */
 async function readingDoors(
   reader: MarfaClient,
   hash: string,
@@ -482,7 +438,6 @@ async function readingDoors(
   const copies = await reader.listBlobCopies(hash);
   return {
     bytes: [bytes.status, bytes.error?.error.code],
-    // A HEAD answer has no body to carry a code.
     head: [head.status, undefined],
     link: [link.status, link.error?.error.code],
     copies: [copies.status, copies.error?.error.code],

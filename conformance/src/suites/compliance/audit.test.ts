@@ -31,11 +31,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * Every audit entry this file's own key wrote under `action` since `since`,
- * newest first. The log is the instance's and sibling files write to it, so
- * a read is narrowed to this file's key and to the window it opened.
- */
+// The log is the instance's and sibling files write to it, so reads are narrowed to this key and window.
 async function ownEntries(
   action: string,
   since: string,
@@ -57,12 +53,7 @@ async function ownEntries(
   return entries.filter((entry) => entry.key_id === keyId);
 }
 
-/**
- * An item that holds a source id, written outside the bulk door so its own
- * entry is an `item.create`, with the instant of that entry. A later read
- * takes the instant as its exclusive lower bound, so everything it sees was
- * written after the seed with no clock of this process involved.
- */
+// Written outside the bulk door so its entry is an `item.create`; its instant is the exclusive lower bound of later reads.
 async function seedHolding(
   sourceId: string,
 ): Promise<{ id: string; since: string }> {
@@ -75,7 +66,6 @@ async function seedHolding(
   return { id: created.data.item.id, since: row.created_at };
 }
 
-/** A bound that is exclusive, moved back so the entry it came from is inside. */
 function justBefore(instant: string): string {
   return new Date(Date.parse(instant) - 1).toISOString();
 }
@@ -216,8 +206,6 @@ describe("audit log", () => {
         access: `key.create:${minted.data.id}`,
         settings: `webhook.create:${hook.data.id}`,
       };
-      // Each entry is in its own kind and in no other, so the kinds
-      // partition the log and a filter that answered everything fails.
       for (const [kind, entry] of Object.entries(own)) {
         const found = await idsOf(kind);
         expect(found, kind).toContain(entry);
@@ -225,8 +213,6 @@ describe("audit log", () => {
           if (other !== kind)
             expect(found, `${kind} holds ${other}`).not.toContain(foreign);
       }
-      // Housekeeping writes with no key: an orphaned upload, reported on one
-      // run of the sweep and purged on the next, leaves a `blob.purge`.
       const upload = await client.uploadBlob(
         new TextEncoder().encode(`audit-kind orphan ${ctx.runId}`),
         "text/plain",
@@ -276,33 +262,14 @@ describe("audit log", () => {
       expect(page.ok, JSON.stringify(page.error)).toBe(true);
       return page.data.data.map((entry) => entry.resource_id ?? "");
     };
-    // The item's own ID is in its entry, so a search for it finds the
-    // entry, in any case and with the action's word in either order.
     expect(await search(`${id.toUpperCase()} ITEM.CREATE`)).toContain(id);
     expect(await search(`item.create ${id}`)).toContain(id);
-    // One word that is nowhere in the entry removes it.
     expect(await search(`${id} no-such-word-${ctx.runId}`)).not.toContain(id);
     expect(await search(`   `)).toContain(id);
   });
 
   it("bounds by created_after and created_before, both exclusive", async () => {
-    // Three entries written in order, so one sits on each side of the middle
-    // one's instant. Two entries could not tell these failures apart: the
-    // boundary entry proves the comparison is strict rather than inclusive,
-    // and the entry inside the range proves the predicate reached the query
-    // at all — a bound that was dropped and a bound that excluded
-    // everything both leave the boundary entry absent.
-    //
-    // The audit log stamps its own instant, so the three are seeded and
-    // then read back rather than chosen. A pause between them keeps the
-    // three stamps distinct at millisecond resolution.
-    //
-    // Every read below carries both bounds, holding the one not under test
-    // a millisecond outside the outermost entry. The log is instance-wide and
-    // sibling files write to it, so an unbounded page would be truncated
-    // and a whole page could not be asserted; a window this narrow can be.
-    // It does not weaken the case: a dropped bound under test still leaves
-    // the boundary entry inside the window, where the assertion finds it.
+    // Three entries: the boundary entry shows strict against inclusive, the one inside shows the bound reached the query.
     const rows = [];
     for (let i = 0; i < 3; i++) {
       const item = await client.createItem(createNote({ source: ctx.source }));
@@ -325,8 +292,6 @@ describe("audit log", () => {
         ...bound,
       });
       expect(page.ok).toBe(true);
-      // The page has to be whole, or an absence below is a truncation
-      // rather than a bound.
       expect(
         page.data.next_cursor,
         "the page was truncated, so an entry missing from it proves nothing about the bound",
@@ -413,19 +378,12 @@ describe("audit log", () => {
   });
 
   it("reads a bound at any precision, and refuses one that is not an instant", async () => {
-    // The bounds compile to a text comparison against a column stamped at
-    // millisecond width, and text comparison is lexical: `.` sorts below
-    // `Z`, so a bound written at second precision names a different string
-    // than the instant it means. A lower bound loses the whole second and
-    // an upper bound keeps it, and both answer a well-formed 200 — which is
-    // why this is a fixture and not a code comment.
-    // An entry stamped at `.000` is its own second's start, so a bound at
-    // second precision equals it and neither assertion below can tell a
-    // lexical door from one that reads instants. Make another entry then.
+    // Text comparison is lexical and `.` sorts below `Z`, so a bound at second precision names a different string than the instant it means.
     let item = await client.createItem(createNote({ source: ctx.source }));
     expect(item.ok).toBe(true);
     trackItem(ctx, item.data.item.id);
     let row = await createdRow(item.data.item.id);
+    // An entry stamped at `.000` equals its second's start, so a bound at second precision could not tell a lexical door from one that reads instants.
     while (row.created_at.slice(19, 23) === ".000") {
       item = await client.createItem(createNote({ source: ctx.source }));
       expect(item.ok).toBe(true);
@@ -433,8 +391,6 @@ describe("audit log", () => {
       row = await createdRow(item.data.item.id);
     }
 
-    // The same instant as the entry, spelled without the milliseconds. On a
-    // door that compares the raw string this excludes the entry it names.
     const second = `${row.created_at.slice(0, 19)}Z`;
 
     const seen = async (bound: Record<string, string>): Promise<boolean> => {
@@ -448,16 +404,6 @@ describe("audit log", () => {
       return page.data.data.some((r) => r.id === row.id);
     };
 
-    // `second` names the start of the entry's own second, which is earlier
-    // than the entry. So both answers follow from the instants alone: the entry
-    // is strictly after it, and not strictly before it.
-    //
-    // Both assertions bite, and they bite in opposite directions, which is
-    // what makes the pair worth writing. Compared as raw text, `.` sorts
-    // below `Z`, so `"…12.948Z"` sorts BEFORE `"…12Z"` — a lower bound at
-    // second precision drops the entry it should keep, and an upper bound at
-    // the same precision keeps the entry it should drop. One assertion would
-    // have caught one of those.
     expect(await seen({ created_after: second })).toBe(true);
     expect(await seen({ created_before: second })).toBe(false);
 
@@ -468,10 +414,6 @@ describe("audit log", () => {
     const justBefore = new Date(Date.parse(row.created_at) - 1).toISOString();
     expect(await seen({ created_after: justBefore })).toBe(true);
 
-    // A value that is not an instant is refused rather than compared.
-    // Compared, it would answer 200 to both of these: the empty trail for a
-    // lower bound, the whole trail for an upper one, neither
-    // distinguishable from a window that matched that much.
     for (const bound of ["created_after", "created_before"]) {
       const bad = await client.rawRequest(`/audit?${bound}=banana`);
       expect(bad.status).toBe(400);
@@ -480,11 +422,7 @@ describe("audit log", () => {
   });
 
   it("refuses an undeclared bound rather than answering the whole trail", async () => {
-    // A bound the door does not declare, answered `200` with everything,
-    // would read exactly like a time range that matched every entry. The
-    // control is the second assertion: the same request under the declared
-    // name has to come back `200`, or this case would pass against a door
-    // that refused its own vocabulary.
+    // Control: the same request under the declared name answers 200.
     const undeclared = await client.rawRequest(
       `/audit?since=${encodeURIComponent(new Date(0).toISOString())}`,
     );
@@ -553,8 +491,6 @@ describe("audit log", () => {
     });
     expect(typeof summary.details.operation_id).toBe("string");
 
-    // A page that changed nothing is still one entry, and its skipped count
-    // is all of it.
     const unchanged = await client.bulkItems({
       atomic: true,
       mode: "create_only",
@@ -635,8 +571,7 @@ describe("audit log", () => {
         headers: { Authorization: `Bearer ${credential}` },
       });
 
-    // The response has begun when its headers are in, and its body is not
-    // read until the entry has been looked for.
+    // The body is not read until the entry has been looked for.
     const streaming = await exportAs(apiKey, `source=${ctx.source}`);
     expect(streaming.status).toBe(200);
     const begun = await ownEntries("export.run", since);
@@ -655,8 +590,6 @@ describe("audit log", () => {
       (await ownEntries("export.run", since)).map((e) => e.details.format),
     ).toEqual(["archive", "ndjson"]);
 
-    // An export refused for its type or its time bounds is never served, and
-    // leaves no entry.
     const badBound = await exportAs(apiKey, "occurred_after=banana");
     expect(badBound.status).toBe(400);
     await badBound.text();
@@ -683,7 +616,6 @@ describe("audit log", () => {
     );
     expect(refusedEntries).toEqual([]);
 
-    // Nor does a credential that reaches no type, turned away at the door.
     const manager = process.env.MARFA_MANAGEMENT_KEY!;
     const turnedAway = await exportAs(manager, "");
     expect(turnedAway.status).toBe(403);
@@ -743,9 +675,7 @@ describe("audit log", () => {
           cursor,
         });
         expect(page.ok).toBe(true);
-        // This file's own key wrote all of them. A sibling file's blob
-        // upload leaves a 64-character hash in its entry, which the shape
-        // check below must not be asked about.
+        // A sibling file's blob upload leaves a 64-character hash in its entry, which the shape check must not see.
         entries.push(
           ...page.data.data.filter((e) => e.key_id === ctx.trackedKeys[0]),
         );
@@ -794,8 +724,6 @@ describe("audit log", () => {
           "secret",
         );
       }
-      // Nor a value shaped like one: a key, or the 64 hexadecimal characters
-      // of a generated secret or a stored hash.
       expect(logged).not.toMatch(/marfa_k1_[0-9a-f]{16}/);
       expect(logged).not.toMatch(/[0-9a-f]{64}/);
     } finally {

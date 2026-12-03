@@ -44,24 +44,7 @@ import { TEST_OWNER } from "../../utils/target.js";
 import { isRunning, tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * The tunnel connector the server runs and supervises while the instance is
- * linked to Marfa Cloud (the cloud chapter), against a fake of Marfa Cloud's
- * link API and a fake connector, both on this machine.
- *
- * **On a server of each test's own.** A link moves what the server believes
- * of its callers' addresses and starts a process, so every test boots a
- * server, a fake Cloud and a fake connector of its own.
- *
- * **The tunnel listener.** The fake connector carries no traffic, so a
- * fixture sends what it would carry itself, over the private socket the
- * start sent the fake Cloud.
- *
- * **Past the target interface.** The fixtures read the server's log and the
- * file the tunnel token is in, which no door shows; the contract is about
- * what is in them. One clears the link's stored socket, which no door does.
- */
-
+// Every test boots a server, a fake Cloud and a fake connector of its own: a link changes what the server believes of its callers' addresses and starts a process.
 const clouds: FakeCloud[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -81,11 +64,8 @@ interface Linked {
   cloud: FakeCloud;
   call(method: string, path: string, body?: unknown): Promise<Answer>;
   status(): Promise<any>;
-  /** Waits until the link reads as `wanted` says. */
   until(what: string, wanted: (status: any) => boolean): Promise<any>;
-  /** Starts a link that keeps the sign-in address, approves it and waits for `linked`. */
   link(): Promise<any>;
-  /** Waits for the connector to read as `state`. */
   connector(state: string): Promise<any>;
 }
 
@@ -127,7 +107,6 @@ function around(
   };
 }
 
-/** A server with the connector the fake stands for, linked through a fake Cloud. */
 async function boot(
   label: string,
   extraEnv: Record<string, string> = {},
@@ -155,7 +134,6 @@ async function boot(
   return { server, cloud, call, ...around(cloud, call) };
 }
 
-/** A server started straight from `program`, reached through its private socket. */
 async function bootBare(
   program: string,
   env: Record<string, string>,
@@ -235,11 +213,6 @@ async function bootBare(
   };
 }
 
-/**
- * A copy of the server in `libexec`, reached through a link in `bin`, as a
- * package manager installs it, and the connector beside the copy if one is
- * given.
- */
 function installed(connector: string | undefined): string {
   const root = tempFolder("ci-");
   mkdirSync(join(root, "libexec"));
@@ -299,7 +272,7 @@ const ALLOWED_ENVIRONMENT = new Set([
   "TZ",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
-  // macOS adds this to every process it starts, with an empty environment too.
+  // CoreFoundation adds this to a macOS process's environment, an empty one too.
   "__CF_USER_TEXT_ENCODING",
 ]);
 
@@ -350,7 +323,6 @@ describe("finding the connector", () => {
       expect(start!.argv[6]).toBe(file!.path);
       expect(file!.mode).toBe("600");
       expect(file!.text).toBe(tokenOf(linked));
-      // The file is in a folder only the server's account reaches.
       expect(statSync(dirname(file!.path)).mode & 0o077).toBe(0);
     },
     FRESH_SERVER_TIMEOUT_MS,
@@ -405,7 +377,6 @@ describe("finding the connector", () => {
       await linked.connector("connected");
       expect(fake.starts()).toHaveLength(1);
 
-      // A file that is there but cannot be run reads the same.
       const plain = join(tempFolder("cn-"), "cloudflared");
       writeFileSync(plain, "#!/bin/sh\n");
       chmodSync(plain, 0o644);
@@ -723,8 +694,6 @@ describe("supervising the connector", () => {
       for (const name of Object.keys(start!.env)) {
         expect(ALLOWED_ENVIRONMENT.has(name), name).toBe(true);
       }
-      // The connector's own lines reach the log, the one that carried the
-      // token among them, and the token does not.
       const logged = await waitFor(
         "the connector's output in the log",
         async () => {
@@ -833,7 +802,6 @@ describe("what the connector reports", () => {
         { signal },
         async (held) => {
           await linked.link();
-          // Not ready: the connector runs, and says it is not ready yet.
           const waiting = await linked.connector("starting");
           expect(waiting.connector.since).toEqual(expect.any(String));
           fake.ready(true);
@@ -868,7 +836,6 @@ describe("what the connector reports", () => {
             "the sentinel note",
             signal,
           );
-          // The connector never read as failed: "no ingress rules" is not a fault.
           expect(states(seen.events).slice(-4)).toEqual([
             "starting",
             "connected",
@@ -912,7 +879,6 @@ describe("a refused tunnel token", () => {
       });
       await gone(starts[0]!.pid);
       await linked.connector("connected");
-      // The new token is the one kept: a restart runs the connector with it.
       await linked.server.restart();
       const again = await fake.waitForStarts(3);
       expect(again[2]!.tokenFile!.text).toBe(fresh);
@@ -947,7 +913,6 @@ describe("a refused tunnel token", () => {
         linked.cloud.requests.filter((each) => each.path === "/link/token"),
       ).toHaveLength(0);
       await linked.server.clearFault("refuse:read");
-      // The kept token is still the refused one, so Marfa Cloud is asked, and the new one is run.
       const starts = await fake.waitForStarts(3);
       expect(starts[1]!.tokenFile!.text).toBe(old);
       expect(starts[2]!.tokenFile!.text).toBe(fresh);
@@ -1053,7 +1018,6 @@ describe("a refused tunnel token", () => {
       await linked.connector("connected");
       const old = tokenOf(linked);
       const fresh = linked.cloud.rotateToken();
-      // A proxy on the way refuses the request, as it would any other.
       linked.cloud.answerNextUse(401, "proxy_auth_required");
       fake.refuseNow([old]);
       await linked.cloud.waitFor("/link/token", 1);
@@ -1084,7 +1048,6 @@ describe("when Marfa Cloud limits the request for a tunnel token", () => {
       await linked.connector("connected");
       const old = tokenOf(linked);
       const credential = linked.cloud.latest().credentials.at(-1)!;
-      // Another read of the link's token, just now, so the server's is limited.
       const read = await fetch(`${linked.cloud.url}/link/token`, {
         method: "POST",
         headers: {
@@ -1207,7 +1170,6 @@ it.each([
 
 type Headers = Record<string, string | string[]>;
 
-/** The private path advertised to Cloud for this link. */
 function tunnelOf(linked: Linked): string {
   return linked.cloud.latest().originSocket;
 }
@@ -1224,7 +1186,6 @@ function through(via: string, path: string, init?: RequestInit) {
     : fetch(via + path, init);
 }
 
-/** A write with the headers given, sent to `via`, as the audit log recorded its caller. */
 async function seenAs(
   server: FreshServer,
   headers: Headers,
@@ -1282,7 +1243,6 @@ async function seenAs(
 const PEER = "127.0.0.1";
 const TUNNEL = { "CF-Connecting-IP": "203.0.113.9" };
 
-/** Waits until a request to the tunnel listener is read as the address it carries. */
 function believed(server: FreshServer, tunnel: string): Promise<true> {
   return waitFor(
     "the tunnel's header to be believed",
@@ -1295,7 +1255,6 @@ function believed(server: FreshServer, tunnel: string): Promise<true> {
   );
 }
 
-/** Whether a connection to `url` is refused, as it is where nothing listens. */
 function refusesConnections(url: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const socket = connect(connection(url));
@@ -1335,16 +1294,13 @@ describe("the caller's address through the tunnel", () => {
       const linked = await boot("connector-address", {
         MARFA_CLOUDFLARED: fake.path,
       });
-      // Not linked: the header is any caller's to write.
       expect(await seenAs(linked.server, TUNNEL)).toBe(PEER);
       await linked.link();
       const tunnel = tunnelOf(linked);
       // The witness: on the tunnel listener, the same request is read as the caller it names.
       await believed(linked.server, tunnel);
-      // Linked, the public listener still reads its peer, whoever sent the header.
       expect(await seenAs(linked.server, TUNNEL)).toBe(PEER);
       expect(await seenAs(linked.server, {}, tunnel)).toBe(PEER);
-      // The connector writes one address, so a list did not come from it.
       expect(
         await seenAs(
           linked.server,
@@ -1394,14 +1350,12 @@ describe("the caller's address through the tunnel", () => {
         MARFA_TRUSTED_PROXY_CIDRS: "192.0.2.0/24",
       });
       const named = { "x-client": "203.0.113.5" };
-      // Not linked: nothing believes a header from loopback.
       expect(await seenAs(linked.server, TUNNEL)).toBe(PEER);
       await linked.link();
       const tunnel = tunnelOf(linked);
       // The witness: linked, the tunnel listener believes its header from loopback.
       await believed(linked.server, tunnel);
       expect(await seenAs(linked.server, TUNNEL)).toBe(PEER);
-      // The configured header is still not believed from a peer outside its ranges.
       expect(await seenAs(linked.server, named)).toBe(PEER);
       expect(await seenAs(linked.server, {})).toBe(PEER);
     },
@@ -1419,7 +1373,6 @@ describe("the caller's address through the tunnel", () => {
       });
       await linked.link();
       await linked.connector("failed");
-      // The connector's last request, sent as it is asked to stop.
       fake.plan([
         {
           ready: true,
@@ -1478,7 +1431,6 @@ describe("the caller's address through the tunnel", () => {
           (url, init) => through(tunnel, new URL(url).pathname, init),
         );
       await believed(linked.server, tunnel);
-      // The stranger guesses until the limit refuses them.
       let refused = false;
       for (let n = 0; n < 80 && !refused; n++) {
         const answer = await signIn(
@@ -1498,7 +1450,6 @@ describe("the caller's address through the tunnel", () => {
       );
       expect(signInOutcome(stranger)).toBe("too_many_attempts");
       await stranger.body?.cancel();
-      // The owner, from another address through the tunnel, and from loopback itself, is not.
       for (const address of ["198.51.100.51", undefined]) {
         const owner = await signIn(
           TEST_OWNER.username,
@@ -1559,7 +1510,6 @@ describe("the caller's address through the tunnel", () => {
       );
       expect(signInOutcome(peer)).toBe("too_many_attempts");
       await peer.body?.cancel();
-      // The address the header named was never charged with them.
       const caller = await signIn(
         tunnel,
         TEST_OWNER.username,
@@ -1578,7 +1528,6 @@ interface Answered {
   socket: Socket;
 }
 
-/** Opens a connection to `url`, asks `GET /health` on it, and keeps it open once answered. */
 function ask(url: string): Promise<Answered> {
   return new Promise((resolve, reject) => {
     const socket = connect(connection(url));
@@ -1604,7 +1553,6 @@ function ask(url: string): Promise<Answered> {
   });
 }
 
-/** Holds `count` connections to `url` the server has answered, once it can. */
 function holding(url: string, count: number): Promise<Socket[]> {
   return waitFor(
     `${String(count)} connections held at ${url}`,
@@ -1694,7 +1642,6 @@ describe("the tunnel listener", () => {
       expect(unlinked.status, JSON.stringify(unlinked.body)).toBe(200);
       await gone(first!.pid);
       await closedAt(unlinkedAt);
-      // The public listener serves on.
       expect(await healthAt(linked.server.apiUrl)).toBe(200);
 
       await linked.link();
@@ -1762,7 +1709,6 @@ describe("the tunnel listener", () => {
             s.connector.reason === "socket_unavailable",
         );
         expect(failed.connector.since).toEqual(expect.any(String));
-        // Not run: it would carry the instance's traffic to the other program.
         expect(fake.starts()).toHaveLength(1);
         expect(
           linked.cloud.requests.some((r) => r.path === "/link/token"),
@@ -1982,11 +1928,9 @@ describe("the tunnel listener", () => {
       const held: Socket[] = [];
       try {
         held.push(...(await holding(server.apiUrl, 1)));
-        // On the public listener, loopback is one caller address with its share.
         const over = await ask(server.apiUrl);
         over.socket.destroy();
         expect(over.status).toBe(503);
-        // On the tunnel listener, loopback carries many callers, so it counts in the cap alone.
         held.push(...(await holding(tunnel, 3)));
         const full = await ask(tunnel);
         full.socket.destroy();

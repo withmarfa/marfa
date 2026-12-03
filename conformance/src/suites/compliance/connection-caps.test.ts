@@ -8,19 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * How many connections the public listener holds open, and what a caller
- * over a bound meets.
- *
- * **A server of its own per case, because the claim is about settings.** Each
- * case asks for a number no default names and counts to it. A connection is
- * held open with a request answered on it, so the fixture sees that the
- * server took it and not only that a socket connected.
- *
- * **Places other than the fixture's may be taken for a moment.** The harness
- * reached the server through pooled connections that close on their own, so
- * a case first waits until it can hold the whole number it means to.
- */
+// Each case boots a server of its own: it asks for a bound no default names.
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 interface Answered {
@@ -32,7 +20,6 @@ interface Answered {
 
 const ASK = "GET /health HTTP/1.1\r\nHost: connection-caps\r\n\r\n";
 
-/** Opens a connection, asks `GET /health` on it, and reads the whole answer. */
 function ask(port: number, from?: string): Promise<Answered> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host: "127.0.0.1", port, localAddress: from });
@@ -69,7 +56,7 @@ function portOf(server: FreshServer): number {
   return Number(new URL(server.apiUrl).port);
 }
 
-/** Holds `count` connections the server has answered, once it can. */
+// The harness's pooled connections close on their own, so this waits until the whole number can be held.
 async function holding(port: number, count: number): Promise<Socket[]> {
   return waitFor(
     `${String(count)} connections held`,
@@ -113,10 +100,7 @@ async function servedAgain(port: number): Promise<void> {
   answered.socket.destroy();
 }
 
-/**
- * A second address of this machine that can reach the server, or none. Linux
- * answers on all of 127.0.0.0/8; a Mac answers on 127.0.0.1 alone.
- */
+// Linux answers on all of 127.0.0.0/8; a Mac answers on 127.0.0.1 alone.
 async function secondLoopback(): Promise<string | undefined> {
   return new Promise((resolve) => {
     const probe = createServer();

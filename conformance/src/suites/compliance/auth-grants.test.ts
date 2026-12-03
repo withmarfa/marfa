@@ -31,17 +31,12 @@ import {
   token,
 } from "../../utils/signed-in.js";
 
-/**
- * The apps a person approved, listed and revoked through `/grants`. A
- * grant needs a person's approval, and an instance has one owner, so this
- * file boots a server of its own.
- */
+// Boots a server of its own: a grant needs a person's approval and an instance has one owner.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
 let management: MarfaClient;
 
-/** Every app here reads notes and mints keys within that. */
 const SCOPE = "core.note:read keys.mint";
 
 beforeAll(async () => {
@@ -68,7 +63,6 @@ interface Grant {
   last_used_at: string | null;
 }
 
-/** A key minted by the management key holding only what is named. */
 async function keyHolding(
   label: string,
   permissions: string[],
@@ -100,7 +94,6 @@ function revokeGrant(
   });
 }
 
-/** An app the person approved, and the grant the listing shows for it. */
 async function approved(): Promise<{
   clientId: string;
   access: string;
@@ -124,7 +117,6 @@ async function approved(): Promise<{
   };
 }
 
-/** A key an app mints with its token, as a client of that app's. */
 async function mintedBy(
   access: string,
   label: string,
@@ -148,8 +140,6 @@ describe("GET /grants", () => {
         device: true,
         registration: { software_id: "so.marfa.cli" },
       },
-      // A device-grant client that is not the command line is an app, even
-      // when it calls itself "marfa".
       {
         kind: "app",
         device: true,
@@ -377,7 +367,6 @@ describe("a code whose grant is revoked", () => {
   it("is refused invalid_grant when exchanged after the grant was revoked", async () => {
     const { clientId, grant } = await approved();
     const app = { clientId };
-    // A fresh code under the standing consent, answered without a screen.
     const { code, verifier, silent } = await codeFor(
       server,
       origin,
@@ -518,7 +507,6 @@ describe("PATCH /grants/{id}", () => {
     ).toBe(400);
   });
 
-  /** An app approved for `scope`, its token and its grant as listed. */
   const approvedFor = async (scope: string) => {
     const app = await registerApp(server, scope);
     const issued = await connect(server, origin, cookie, app, scope);
@@ -693,13 +681,10 @@ describe("PATCH /grants/{id}", () => {
 });
 
 describe("the apps a person approved, read as items", () => {
-  /** What a credential is answered at one door, as text. */
   type Door = (credential: string) => Promise<{ status: number; text: string }>;
 
   let connectionId: string;
-  /** Reads every type and holds no permission. */
   let reader: string;
-  /** Reads every type and holds `grants.manage`. */
   let manager: string;
 
   function local(method: string, path: string, body?: unknown) {
@@ -737,7 +722,6 @@ describe("the apps a person approved, read as items", () => {
     return { status: response.status, text: await response.text() };
   }
 
-  /** Every door that answers items, each asked for everything it can show. */
   function doors(): [string, Door][] {
     const get =
       (path: string): Door =>
@@ -827,7 +811,6 @@ describe("the apps a person approved, read as items", () => {
       expect(hidden.text, name).not.toContain(connectionId);
       expect(hidden.text, name).not.toContain("system.connection");
     }
-    // An item with no history yet shows only by its status.
     const versions = `/items/${connectionId}/versions`;
     expect((await answered(manager, versions)).status).toBe(200);
     expect((await answered(reader, versions)).status).toBe(404);
@@ -879,7 +862,6 @@ describe("the apps a person approved, read as items", () => {
 });
 
 describe("the keys an app minted, when its grant ends another way", () => {
-  /** A key the app mints that may mint, and the key that key mints. */
   async function keysOf(
     access: string,
     label: string,

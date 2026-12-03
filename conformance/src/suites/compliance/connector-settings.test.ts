@@ -41,14 +41,7 @@ import {
 } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Each setting a plugin's connector declares is kept in Marfa: the owner sets
- * it through the plugin, and the connector reads it, its secrets opened, from
- * its own registration. A secret is sealed with the key beside the database,
- * shown back to nobody else, and named without its value in an archive, so a
- * restore onto another machine leaves it to set again. Each server is the
- * fixture's own, since plugins and connector hosts are the instance's.
- */
+// Boots a server of its own: plugins and connector hosts are the instance's.
 
 let origin: FreshServer;
 let destination: FreshServer;
@@ -64,7 +57,6 @@ const OWNER_PERMISSIONS = [
   "audit.read",
 ];
 
-/** The origin keeps its backups in a folder, so no object store may be set. */
 const DISK = {
   MARFA_OBJECT_STORE_BUCKET: "",
   MARFA_OBJECT_STORE_SECRET_ACCESS_KEY: "",
@@ -118,7 +110,6 @@ afterAll(async () => {
   await Promise.all([origin?.stop(), destination?.stop()]);
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** A bundle named `<prefix>-<part>` whose connector declares `settings`. */
 function settingsBundle(
   name: string,
   settings: Record<string, unknown>[] = SETTINGS,
@@ -146,7 +137,6 @@ type Running = {
   registration: string;
 };
 
-/** Assigns the plugin's connector to `on`, mints its key and registers it. */
 async function running(
   server: FreshServer,
   manager: MarfaClient,
@@ -325,7 +315,6 @@ describe("the owner's settings doors", () => {
       expect(JSON.stringify(refused.error)).not.toContain(padded);
     }
 
-    // One bad value refuses the whole write.
     const mixed = await owner.setConnectorSettings(name, {
       feed_url: "https://example.test/kept-out",
       order: "sideways",
@@ -360,7 +349,6 @@ describe("the owner's settings doors", () => {
     async () => {
       const name = `long-${fresh()}`;
       await installed(owner, name);
-      // A list of addresses, one to a line, as a connector keeps many feeds in one setting.
       const line = "https://feeds.example.test/a-feed-address\n";
       const long =
         line.repeat(Math.floor(65_536 / line.length)) +
@@ -638,7 +626,6 @@ describe("the connector's own settings", () => {
       expect(refused.error?.error.code, who).toBe("forbidden");
       expect(JSON.stringify(refused), who).not.toContain(secret);
     }
-    // A host's key is no credential on any door but its own.
     const hosted = await host.client.readOwnConnectorSettings(
       connector.registration,
     );
@@ -650,7 +637,6 @@ describe("the connector's own settings", () => {
     expect(unknown.status).toBe(404);
     expect(unknown.error?.error.code).toBe("connector_not_found");
 
-    // A key no plugin's connector made registers nothing, and reads no registration's settings.
     const local = ownerOf(origin);
     const alone = await local.createKey({
       label: "a key of its own",
@@ -672,7 +658,6 @@ describe("the connector's own settings", () => {
     expect(none.error?.error.code).toBe("forbidden");
     expect(JSON.stringify(none)).not.toContain(secret);
 
-    // A fresh mint revokes the old key; the new one registers and reads.
     const next = await connectorKey(origin, host, name);
     const gone = await connector.client.readOwnConnectorSettings(
       connector.registration,
@@ -851,7 +836,6 @@ describe("a connector's secret", () => {
       { plugin: name, name: "token", secret: true },
     ]);
 
-    // A credential without connectors.manage is given the plugin and none of its settings.
     const exporter = (await ownerKey(origin, ["backups.manage"])).client;
     const narrow = await exporter.exportArchive({
       state: "any",
@@ -998,7 +982,6 @@ describe("a sealed secret moved by hand", () => {
     };
     const firstToken = valueOf(first, "token");
     const earlierToken = valueOf(earlier, "token");
-    // The same plugin, removed and installed again, is another install.
     expect((await manager.removePlugin(earlier)).status).toBe(200);
     await installed(manager, earlier);
 
@@ -1104,7 +1087,6 @@ describe("a restore of a plugin's connector and connectors.manage", () => {
   const RESTORE_ONLY = "backups.manage";
   const RESTORE_AND_CONNECTORS = "backups.manage connectors.manage";
 
-  /** An app token on the origin whose owner has just signed in. */
   async function restoringApp(scope: string): Promise<MarfaClient> {
     const issuer = await issuerOrigin(origin);
     const app = await registerApp(origin, scope);
@@ -1116,10 +1098,6 @@ describe("a restore of a plugin's connector and connectors.manage", () => {
     });
   }
 
-  /**
-   * An archive of one new note and the plugin's own instance lines as the
-   * origin exports them, with the plugin then removed from the origin.
-   */
   async function pluginArchive(
     name: string,
   ): Promise<{ archive: Uint8Array; id: string }> {

@@ -9,12 +9,7 @@ import {
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { connectorOn } from "../../utils/registered-connector.js";
 
-/**
- * A registration made before a connector needed a host's key outlives a
- * plugin's removal, holds its source and has no access token. No door makes
- * one any more, so the file writes the row as an older server left it, into
- * a server of its own.
- */
+// Writes the row directly into a server of its own: no door makes a registration without a host's key.
 
 let server: FreshServer;
 let owner: MarfaClient;
@@ -31,13 +26,6 @@ afterAll(async () => {
   await server?.stop();
 });
 
-/**
- * A key no connector host minted, and the registration it made, as an older
- * server stored it. Where `holdsSource` is named, the registration also holds
- * its source, as the one that registered last did. While its key stands it
- * reports a run, takes its hold and, holding its source, makes an endpoint;
- * then the key is revoked where `revoked` says.
- */
 async function olderRegistration(
   source: string,
   options: { revoked: boolean; holdsSource?: boolean; busy?: boolean },
@@ -92,7 +80,6 @@ async function olderRegistration(
   return { id, client, endpoint };
 }
 
-/** What an older registration holds, as the owner reads it. */
 async function heldBy(id: string): Promise<{
   runs: (string | null | undefined)[];
   holdExpiresAt: string | null;
@@ -130,7 +117,6 @@ describe("a registration an older key made", () => {
     const before = await heldBy(older.id);
     expect(before.runs).toEqual(["older run"]);
     expect(before.holdExpiresAt).not.toBeNull();
-    // The hosted registration took the source, so the older one lists no endpoint.
     expect(before.endpoints).toEqual([]);
 
     const removed = await owner.removePlugin(hosted.plugin);

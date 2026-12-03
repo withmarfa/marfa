@@ -14,20 +14,12 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-/**
- * Confirming a stale sign-in in place: `POST /auth/confirm` replaces the
- * owner's browser session with a new one, created now, when the password or a
- * passkey shows the owner is there. A session's age is the server's clock
- * moved forward, or set back for the case of a session dated in the future.
- * Each case that needs a sign-in from an address of its own takes the next
- * one, so the per-address sign-in limit never holds another case back.
- */
+// Cases that sign in from an address of their own take the next one, so the per-address sign-in limit never holds another case back.
 let server: FreshServer;
 let origin: string;
 
 const CLIENT_HEADER = "x-conformance-client";
 const MINUTE = 60 * 1000;
-/** Long enough that a sign-in made before it is no longer recent. */
 const PAST_RECENT = 16 * MINUTE;
 let addresses = 0;
 
@@ -48,7 +40,6 @@ function nextAddress(): string {
   return `198.51.100.${String(addresses)}`;
 }
 
-/** Signs in with the owner's password from `address`. */
 async function signIn(address = nextAddress()): Promise<string> {
   const response = await postSignInForm(server.apiUrl, origin, TEST_OWNER, {
     [CLIENT_HEADER]: address,
@@ -84,10 +75,7 @@ function get(path: string, cookie: string): Promise<Response> {
   });
 }
 
-/**
- * A step that needs a sign-in from the last fifteen minutes: removing a passkey.
- * No passkey has this ID, so a session recent enough is answered 404.
- */
+// No passkey has this ID, so a session recent enough is answered 404.
 function removeAbsent(cookie: string): Promise<Response> {
   return fetch(`${server.apiUrl}/owner/passkeys/absent`, {
     method: "DELETE",
@@ -95,7 +83,6 @@ function removeAbsent(cookie: string): Promise<Response> {
   });
 }
 
-/** Renames the passkey `id` from the session in `cookie`. */
 function renamePasskey(id: string, cookie: string): Promise<Response> {
   return fetch(`${server.apiUrl}/owner/passkeys/${id}`, {
     method: "PATCH",
@@ -109,7 +96,6 @@ function renamePasskey(id: string, cookie: string): Promise<Response> {
   });
 }
 
-/** The challenge for a passkey registration or sign-in, with its cookie added to `cookie`. */
 async function passkeyOptions(
   ceremony: "registration" | "sign-in",
   cookie: string,
@@ -129,7 +115,6 @@ async function passkeyOptions(
   };
 }
 
-/** Registers `device` as a passkey named `name` from the session in `cookie`. */
 async function registerPasskey(
   cookie: string,
   device: ReturnType<typeof testAuthenticator>,
@@ -156,17 +141,12 @@ async function registerPasskey(
   });
 }
 
-/** Whether `response` got past the fifteen-minute check. */
 async function wasRecent(response: Response): Promise<boolean> {
   expect([403, 404], await response.clone().text()).toContain(response.status);
   return response.status === 404;
 }
 
-/**
- * A refusal may still renew the session that sent the request, as any use of
- * a session does once a minute has passed, so it may send that session's own
- * cookie again. What it never does is send another session.
- */
+// A refusal may still renew the session that sent it, as any use does after a minute; it never sends another session.
 function sendsNoOtherSession(response: Response, cookie: string): boolean {
   const sent = sessionCookie(response);
   return sent === undefined || sent === cookie;
@@ -177,7 +157,6 @@ async function code(response: Response): Promise<string> {
   return body.error.code;
 }
 
-/** The field a refusal names, if any. */
 async function field(response: Response): Promise<unknown> {
   const body = (await response.json()) as {
     error: { details?: { field?: unknown } | null };
@@ -205,7 +184,6 @@ describe("confirming with the password", () => {
     expect(renewed).not.toBe(stale);
 
     expect(await wasRecent(await removeAbsent(renewed!))).toBe(true);
-    // The old session ended in the same step.
     expect((await get("/owner/passkeys", stale)).status).toBe(401);
     expect((await get("/owner/passkeys", renewed!)).status).toBe(200);
   });
@@ -267,7 +245,6 @@ describe("confirming with the password", () => {
     expect(await code(wrong.clone())).toBe("unauthorized");
     expect(await field(wrong)).toBe("password");
     expect(sendsNoOtherSession(wrong, stale)).toBe(true);
-    // The session lives, is still stale, and a right password renews it.
     expect((await get("/owner/passkeys", stale)).status).toBe(200);
     expect((await removeAbsent(stale)).status).toBe(403);
     expect(
@@ -279,7 +256,6 @@ describe("confirming with the password", () => {
     const stale = await signIn();
     await server.advanceClock(PAST_RECENT);
     const address = nextAddress();
-    // Ten attempts from one address spend the window, whichever door they came by.
     for (let attempt = 0; attempt < 5; attempt++) {
       expect(
         (await confirm({ password: "wrong one" }, stale, address)).status,
@@ -303,7 +279,6 @@ describe("confirming with the password", () => {
     const wait = Number(locked.headers.get("retry-after"));
     expect(wait).toBeGreaterThan(0);
 
-    // The sign-in page is held by the same lane, with the same wait.
     const form = await postSignInForm(server.apiUrl, origin, TEST_OWNER, {
       [CLIENT_HEADER]: address,
     });
@@ -322,11 +297,9 @@ describe("confirming with the password", () => {
     expect(formWait).toBeLessThanOrEqual(wait);
     expect(formWait).toBeGreaterThanOrEqual(wait - elapsed);
 
-    // The refused confirmation left the session as it was: live, and still stale.
     expect(sendsNoOtherSession(locked, stale)).toBe(true);
     expect((await get("/owner/passkeys", stale)).status).toBe(200);
     expect((await removeAbsent(stale)).status).toBe(403);
-    // Another address is not held by it.
     expect(
       (await confirm({ password: TEST_OWNER.password }, stale)).status,
     ).toBe(200);
@@ -472,7 +445,6 @@ interface AuditEntry {
   details: Record<string, unknown> | null;
 }
 
-/** The audit log's entries of one action, newest first. */
 async function audited(action: string): Promise<AuditEntry[]> {
   const response = await fetch(
     `${server.apiUrl}/audit?${new URLSearchParams({ action, limit: "200" })}`,
@@ -482,10 +454,6 @@ async function audited(action: string): Promise<AuditEntry[]> {
   return ((await response.json()) as { data: AuditEntry[] }).data;
 }
 
-/**
- * Confirms `cookie` with the right password, and answers the ID of the
- * session it replaced, which the confirmation's own entry names.
- */
 async function confirmedSessionId(cookie: string): Promise<string> {
   const confirmed = await confirm({ password: TEST_OWNER.password }, cookie);
   expect(confirmed.status).toBe(200);
@@ -585,7 +553,6 @@ describe("a refused confirmation in the audit log", () => {
     const before = (await audited(failed)).length;
     const asked = await passkeyOptions("sign-in", stale);
     const signed = device.authentication(asked.challenge, origin, 1, rpID);
-    // A signature over another challenge does not verify this assertion.
     const other = device.authentication("b3RoZXI", origin, 1, rpID);
     signed.response.signature = other.response.signature;
     const refused = await confirm({ passkey: signed }, asked.cookie);

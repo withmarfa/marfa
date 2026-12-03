@@ -12,13 +12,6 @@ import {
 import { openEventStream } from "../../utils/sse.js";
 import { awaitStreamCursor, collectUntil } from "../../utils/stream.js";
 
-/**
- * A conflicted copy holds the body of the write that lost, so the items that
- * body names are linked to the copy as they would be to any item that holds
- * it, and the items it no longer names are not. No client queues either: the
- * owner never wrote the copy directly.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -49,10 +42,6 @@ async function note(title: string, body = "a target"): Promise<string> {
   return r.data.item.id;
 }
 
-/**
- * Writes a stale body over a fresh note, which the server resolves into a
- * conflicted copy that holds the stale body.
- */
 async function conflict(
   body: string | ((original: string) => string),
   options: { title?: string; writer?: MarfaClient } = {},
@@ -88,7 +77,6 @@ async function conflict(
   return { original, copy };
 }
 
-/** The items the copy holds a `references` edge to, sorted. */
 async function referenced(copy: string): Promise<string[]> {
   const edges = await client.listItemEdges(copy, { edge_type: "references" });
   expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
@@ -99,11 +87,6 @@ async function titleOf(id: string): Promise<string> {
   return (await client.getItem(id)).data.item.properties.title as string;
 }
 
-/**
- * An original written with the base body and given `edges`, as a device or a
- * client leaves them. The winner then writes `winner`, and a stale write of
- * `loser` over the base resolves into a conflicted copy.
- */
 async function staleCopy(input: {
   base: string;
   winner: string;
@@ -183,7 +166,6 @@ describe("a conflicted copy's references", () => {
     });
     expect(edges.data.data.every((edge) => edge.version === 1)).toBe(true);
     for (const edge of edges.data.data) trackEdge(ctx, edge.id);
-    // The link to the original is the server's own and stays beside them.
     const derived = await client.listItemEdges(copy, {
       edge_type: "derived-from",
     });
@@ -217,7 +199,6 @@ describe("a conflicted copy's references", () => {
     );
     expect(await referenced(skipped.copy)).toEqual([]);
 
-    // The name that named no item links once an item answers to it.
     const arrived = await note(late);
     const afterwards = await conflict(`[[${late}]]`);
     expect(await referenced(afterwards.copy)).toEqual([arrived]);
@@ -233,8 +214,6 @@ describe("a conflicted copy's references", () => {
     expect(await referenced(witness.copy)).toEqual([first, part].sort());
 
     await note(pair);
-    // A heading's text is also a title, so the link is no longer only the
-    // name before it.
     await note(`${whole}#part`);
     const ambiguous = await conflict(`[[${pair}]] and [[${whole}#part]]`);
     expect(await referenced(ambiguous.copy)).toEqual([]);
@@ -435,9 +414,7 @@ describe("a conflicted copy's references", () => {
       edges: [
         { type: "references", to: dropped },
         { type: "references", to: kept },
-        // No body names this item, so a client wrote the edge directly.
         { type: "references", to: unnamed },
-        // A body makes only `references`.
         { type: "about", to: dropped },
       ],
     });
@@ -446,7 +423,6 @@ describe("a conflicted copy's references", () => {
     // the one of another type to the dropped item are all inherited.
     expect(await typed(copy, "references")).toEqual([kept, unnamed].sort());
     expect(await typed(copy, "about")).toEqual([dropped]);
-    // The original's own edges are not the copy's to change.
     expect(await typed(original, "references")).toEqual(
       [dropped, kept, unnamed].sort(),
     );

@@ -23,7 +23,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Write a note body and read it back; the stored text must be identical. */
 async function roundTrip(body: string): Promise<void> {
   const r = await client.createItem(
     createNote({

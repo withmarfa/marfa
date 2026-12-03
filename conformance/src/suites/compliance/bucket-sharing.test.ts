@@ -15,17 +15,6 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 
-/**
- * Two servers on one prefix of one bucket, as when a server replaces another
- * that may still run, and a server started again on an image of its data
- * directory: each deletes only the objects it wrote (`stores/delete-only-written`
- * and `instance/backup-thinning-only-backups`), counts a file a restore found toward
- * the minimum only once it writes its own copy (`stores/held-not-live` and
- * `stores/replicate-own-copy`), and keeps the files a backup
- * in its folder names though its database never recorded that backup
- * (`instance/backup-found-keeps-files`).
- */
-
 const DAY = 24 * 3_600_000;
 const SETTINGS = {
   MARFA_BACKUP_INTERVAL_SECONDS: "0",
@@ -59,7 +48,6 @@ async function replicated(operator: MarfaClient): Promise<void> {
   throw new Error("replication did not finish");
 }
 
-/** A file the server holds and replicates, named by a `core.file` item unless `named` is false. */
 async function file(server: FreshServer, words: string, named = true) {
   const { operator, working } = clientsFor(server);
   const bytes = bytesOf(words, 4096);
@@ -80,7 +68,6 @@ async function name(server: FreshServer, hash: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** Trashes and purges the item, which takes its history with it. */
 async function unname(server: FreshServer, id: string): Promise<void> {
   const { working } = clientsFor(server);
   expect((await working.deleteItem(id)).status).toBe(200);
@@ -94,7 +81,6 @@ async function purgeOrphans(server: FreshServer): Promise<void> {
   await runJob(operator, "blob-orphans");
 }
 
-/** Every clean-up a server runs on its own, and a backup with thinning. */
 async function cleanEverything(server: FreshServer): Promise<void> {
   const { operator } = clientsFor(server);
   await purgeOrphans(server);
@@ -217,7 +203,6 @@ describe("two servers on one prefix", () => {
         ),
       ).toBe(true);
 
-      // A restore interrupted before its write, then every clean-up.
       await second.setFault("hold:restore:before-commit");
       const interrupted = ownerOf(second)
         .restoreBackup(firstId, backupName)
@@ -260,7 +245,6 @@ describe("two servers on one prefix", () => {
       }
       await second.pauseClock(true);
       try {
-        // Thinning lets the backups that named them go once 31 later days hold a backup.
         for (let day = 1; day <= 32; day++) {
           await second.advanceClock(DAY);
           if (day < 32) {

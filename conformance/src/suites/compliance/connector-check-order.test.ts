@@ -14,13 +14,6 @@ import {
   getManagementClient,
 } from "../../utils/setup.js";
 
-/**
- * Where one request meets two refusals on the connector doors, which of the
- * two it is told. Each pair has its witnesses: the request with only the
- * first fault, and the request with only the second, so that the answer
- * names an order rather than a door that never reaches the later check.
- */
-
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
@@ -57,7 +50,6 @@ interface Answer {
 
 interface Call {
   method: "GET" | "POST" | "PUT" | "DELETE";
-  /** The path under `/connectors/{id}`, query included. */
   path: string;
   body?: Record<string, unknown>;
 }
@@ -78,20 +70,16 @@ async function answer(
   };
 }
 
-/** What one door takes: a request it refuses on its own terms, and one it
- *  would take from the connector's own key. */
 interface Door {
   label: string;
   bad: Call;
   good: Call;
-  /** What a key that is not the connector's is told by the good request. */
   stranger: { status: number; code: string };
 }
 
 const forbidden = { status: 403, code: "forbidden" };
 const hidden = { status: 404, code: "connector_not_found" };
 
-/** A registration of its own, so a hold taken here is nobody else's. */
 async function freshConnector(
   label: string,
 ): Promise<{ client: MarfaClient; id: string }> {
@@ -272,7 +260,6 @@ describe("a registration that is not there, against the key", () => {
       expect(refused.status, `${label}: known id`).toBe(403);
       expect(refused.code, label).toBe("forbidden");
     }
-    // The refused removal left the registration standing.
     expect((await owner.getConnector(connectorId)).status).toBe(200);
   });
 });
@@ -311,8 +298,6 @@ describe("a field the door does not declare, against the key and the fence", () 
     label: string;
     call: Call;
     fence: Call;
-    /** What the management key is told: it reaches the operations that admit
-     *  it, and is refused the rest. */
     operator?: number;
   }[] = [
     {
@@ -433,7 +418,6 @@ describe("a field the door does not declare, against the key and the fence", () 
       expect(missing.status, `${label}: unknown id`).toBe(404);
       expect(missing.code, label).toBe("connector_not_found");
 
-      // And the request without the field is a good one at the door.
       const clean = await answer(stranger, connectorId, fence);
       expect(clean.status, `${label}: another key, no field`).toBe(told.status);
     }
@@ -809,7 +793,6 @@ describe("a credential that is missing, against what the body would be refused f
       method: "POST" | "PUT";
       path: string;
       body: Record<string, unknown>;
-      /** The cap the operation holds a body to. */
       cap: number;
     }[] = [
       {
@@ -877,8 +860,6 @@ describe("a credential that is missing, against what the body would be refused f
 
     for (const door of doors) {
       const { label, method, path } = door;
-      // A field of its own, which a door ignores, so that what refuses the
-      // deep body is its depth.
       const deep = { ...door.body, _nest: nested };
       const overCap = (headers: Record<string, string>) =>
         declareOversizeBody(`${apiUrl}${path}`, {

@@ -16,11 +16,7 @@ import { clientsFor } from "../../utils/own-blob-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The most one archive line may hold, lowered with `limit:archive-line` so
- * that a few kilobytes stand for 64 MiB. A server of the fixture's own, since
- * the fault holds every export and backup on the instance while it is set.
- */
+// Boots a server of its own: the fault holds every export and backup on the instance while set.
 const LOWERED = 2048;
 const folder = tempFolder("marfa-archive-line-");
 let server: FreshServer;

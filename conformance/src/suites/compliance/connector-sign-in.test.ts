@@ -34,17 +34,6 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * A plugin's connector that declares `sign_in` gets its refresh token through
- * the owner's browser: the start answers the provider's address, the provider
- * sends the browser back to the callback, and the server trades the code at
- * the provider's token address for a refresh token it seals into the
- * connector's token setting. A `sign-in-provider` fault points the provider's
- * addresses at a provider this file runs, so nothing leaves the machine. The
- * server is the file's own, since plugins and connector hosts are the
- * instance's.
- */
-
 let server: FreshServer;
 let owner: MarfaClient;
 let host: LinkedHost;
@@ -105,7 +94,6 @@ afterAll(async () => {
   await Promise.all([server?.stop(), provider?.close()]);
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** A bundle named `<prefix>-<part>` whose connector declares the client settings and `sign_in`. */
 function signInBundle(
   prefix: string,
   signIn: Record<string, unknown> | null = SIGN_IN,
@@ -122,7 +110,6 @@ function signInBundle(
   };
 }
 
-/** Installs a plugin whose connector declares `sign_in`, its client settings set. */
 async function ready(
   prefix: string,
 ): Promise<{ name: string; clientId: string; clientSecret: string }> {
@@ -184,7 +171,6 @@ async function statusOf(name: string): Promise<Record<string, any>> {
   return read.data;
 }
 
-/** The refresh token the plugin's connector reads with its own key. */
 async function tokenForConnector(name: string): Promise<unknown> {
   const assigned = await owner.assignConnector(name, host.id);
   expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
@@ -208,7 +194,6 @@ function s256(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-/** The audit entries of the plugin's failed sign-ins, newest first. */
 async function failedEntries(name: string): Promise<Record<string, any>[]> {
   const audit = await owner.listAudit({ resource_id: name, limit: 200 });
   expect(audit.status, JSON.stringify(audit.error)).toBe(200);
@@ -217,11 +202,6 @@ async function failedEntries(name: string): Promise<Record<string, any>[]> {
   );
 }
 
-/**
- * Starts a sign-in for a fresh plugin, sends the browser back with `query`
- * (the state added), and answers the page, the status, and the outcome its
- * one failed audit entry records.
- */
 async function failedWith(
   prefix: string,
   query: Record<string, string>,
@@ -239,7 +219,6 @@ async function failedWith(
   return { arrived, status, audit: JSON.stringify(entries) };
 }
 
-/** An app whose OAuth client registered `redirectUris`, holding `connectors.manage`. */
 async function appClient(redirectUris: string[]): Promise<MarfaClient> {
   const scope = "connectors.manage";
   const app = await registerApp(server, scope, {
@@ -315,7 +294,6 @@ describe("starting a sign-in", () => {
       Date.parse(pending.expires_at) - Date.parse(pending.started_at),
     ).toBe(TEN_MINUTES_MS);
 
-    // A second start answers a fresh id, state and challenge.
     const again = await started(name);
     expect(JSON.parse(again.raw).id).not.toBe(answer.data.id);
     expect(again.state).not.toBe(params.get("state"));
@@ -480,7 +458,6 @@ describe("starting a sign-in", () => {
       expect(refused.error?.error.code).toBe("validation_error");
       expect(errorPaths(refused)).toEqual(["return_to"]);
     }
-    // An app keeps the server's own pages.
     expect(
       (await app.startConnectorSignIn(name, { return_to: "/done" })).status,
     ).toBe(201);
@@ -547,7 +524,6 @@ describe("the callback", () => {
   it("finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing", async () => {
     provider.answer = granted;
 
-    // A state no start answered, and none at all.
     const wrong = await ready("wrong");
     await started(wrong.name);
     let asked = provider.asked.length;
@@ -560,7 +536,6 @@ describe("the callback", () => {
     expect((await tokenEntry(wrong.name)).set).toBe(false);
     expect((await statusOf(wrong.name)).status).toBe("pending");
 
-    // A state a callback already ended: the first use finishes, the second nothing.
     const replay = await ready("replay");
     const once = await started(replay.name);
     const code = randomUUID();
@@ -571,7 +546,6 @@ describe("the callback", () => {
     expect(provider.asked.length).toBe(asked);
     expect(await tokenForConnector(replay.name)).toBe(tokenBefore);
 
-    // A state a later start replaced; the later one still finishes.
     const replaced = await ready("replaced");
     const first = await started(replaced.name);
     const second = await started(replaced.name);
@@ -583,7 +557,6 @@ describe("the callback", () => {
     expectPage(await arrive({ state: second.state, code: "c" }), 200);
     expect((await tokenEntry(replaced.name)).set).toBe(true);
 
-    // A state whose ten minutes have passed.
     const late = await ready("late");
     const lapsing = await started(late.name);
     await server.advanceClock(TEN_MINUTES_MS + 1000);
@@ -838,7 +811,6 @@ describe("what a sign-in shows and keeps", () => {
     expect(failed.status).toBe("failed");
     expect(failed.id).toBe(JSON.parse(two.raw).id);
     expect(failed.reason).toBe("access_denied");
-    // A failed sign-in leaves the earlier token.
     expect((await tokenEntry(name)).set).toBe(true);
 
     await started(name);
@@ -863,7 +835,6 @@ describe("what a sign-in shows and keeps", () => {
     const arrived = await arrive({ state: start.state, code });
     expect(arrived.status).toBe(303);
     seen.push(arrived.location ?? "", arrived.text);
-    // A replay with the same code, and a provider that refuses another.
     const replayed = await arrive({ state: start.state, code });
     seen.push(replayed.text, replayed.location ?? "");
     provider.answer = () => ({
@@ -921,7 +892,6 @@ describe("what a sign-in shows and keeps", () => {
     expectPage(await arrive({ state: one.state, code: "c" }), 200);
     const two = await started(name);
     expectPage(await arrive({ state: two.state, error: "access_denied" }), 400);
-    // A state that ended is no sign-in, so it audits nothing.
     expectPage(await arrive({ state: two.state, code: "c" }), 400);
 
     const audit = await owner.listAudit({ resource_id: name, limit: 200 });

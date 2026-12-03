@@ -8,11 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * The webhook sender woken by a write, after the key that made the write is
- * revoked (`instance/background-request-authority`). The subscription's own
- * key decides what is sent; the writer's standing does not.
- */
+// `instance/background-request-authority`
 let server: FreshServer;
 let receiver: Receiver;
 

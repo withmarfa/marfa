@@ -29,15 +29,7 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * Linking an instance to Marfa Cloud (the cloud chapter), against a fake of
- * Marfa Cloud's link API on loopback.
- *
- * **On a server of each test's own.** An instance holds one link, and a
- * link moves the sign-in address and ends the sessions of the server it is
- * on, so every test boots a server and a fake Cloud of its own.
- */
-
+// Every test boots a server and a fake Cloud of its own: a link moves the sign-in address and ends the server's sessions.
 const clouds: FakeCloud[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -53,7 +45,6 @@ interface Answer {
   body: any;
 }
 
-/** A credential: the management key, the private socket, or a key's text. */
 type Authority = "key" | "socket" | { key: string };
 
 interface Linkable {
@@ -66,7 +57,6 @@ interface Linkable {
     body?: unknown,
   ): Promise<Answer>;
   status(): Promise<any>;
-  /** Waits until the link reads as `wanted` says. */
   until(what: string, wanted: (status: any) => boolean): Promise<any>;
 }
 
@@ -143,7 +133,6 @@ async function start(
   return answer.body;
 }
 
-/** A link started to keep the sign-in address, approved and linked. */
 async function linkedKeeping(linkable: Linkable): Promise<any> {
   await start(linkable, "key", { sign_in_address: "keep" });
   linkable.cloud.approve();
@@ -166,7 +155,6 @@ async function audited(linkable: Linkable, action: string): Promise<any[]> {
   return read.body.data;
 }
 
-/** A server started straight from its program, reached through its private socket. */
 async function bootBare(env: Record<string, string>): Promise<{
   cloud: FakeCloud;
   socket: string;
@@ -333,7 +321,6 @@ describe("starting a link", () => {
     "times a link on its own clock from the expires_in Marfa Cloud gave",
     async () => {
       const linkable = await boot("cloud-own-clock", { lifetimeMs: 900_000 });
-      // The server's clock runs a day ahead of the fake Cloud's.
       await linkable.server.advanceClock(86_400_000);
       const sent = Date.now() + linkable.server.clockOffsetMs;
       const started = await start(linkable, "key", { sign_in_address: "keep" });
@@ -1058,7 +1045,6 @@ describe("the secrets of a link", () => {
   );
 });
 
-/** A link started by the private socket to move the sign-in address, with a session to end. */
 async function movedLink(label: string): Promise<{
   linkable: Linkable;
   before: string | undefined;
@@ -1097,11 +1083,6 @@ async function setSignIn(linkable: Linkable, address: string): Promise<void> {
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
 }
 
-/**
- * A link that finds the sign-in address already at its Cloud address: the
- * sign-in address moves to another address, then to the Cloud address
- * before any link starts, and a link that moves it is approved there.
- */
 async function linkedOnCloudFirst(label: string): Promise<{
   linkable: Linkable;
   other: string;
@@ -1127,7 +1108,6 @@ async function linkedOnCloudFirst(label: string): Promise<{
   return { linkable, other: gated.address, linked };
 }
 
-/** Waits for the server to notice that Marfa Cloud ended the link. */
 async function endedByCloud(linkable: Linkable): Promise<any> {
   linkable.cloud.forget();
   await linkable.server.advanceClock(61 * 60_000);
@@ -1286,7 +1266,6 @@ describe("the sign-in address", () => {
         "/cloud/link?confirm_sign_in_address_change=true",
       );
       expect(unlinked.status, JSON.stringify(unlinked.body)).toBe(200);
-      // A Cloud address that answers as this instance with no link in place.
       const cloudAddress = await gate(linkable.server.apiUrl);
       cleanups.push(() => cloudAddress.close());
       cloudAddress.open();
@@ -1331,7 +1310,6 @@ describe("the sign-in address", () => {
             configs,
           );
           expect(await signInAddress(linkable)).toBe(linked.address);
-          // The move was already done where it was found, so the link is announced once for it.
           const seen = await announced(linkable, held, signal);
           expect(seen.length).toBeGreaterThan(1);
           seen
@@ -1344,16 +1322,11 @@ describe("the sign-in address", () => {
   );
 });
 
-/**
- * A stand-in for the Cloud address that answers as the server only once
- * opened. Before that it answers 503, or, `held`, holds each request open.
- */
 async function gate(
   apiUrl: string,
   held = false,
 ): Promise<{
   address: string;
-  /** Settles when the first request arrives. */
   asked: Promise<void>;
   open(): void;
   close(): Promise<void>;
@@ -1755,7 +1728,6 @@ describe("a link ended on Marfa Cloud", () => {
       expect(
         await audited(linkable, "cloud.sign_in_address_move"),
       ).toHaveLength(2);
-      // A new link can start once the last one ended.
       await start(linkable, "key", { sign_in_address: "keep" });
     },
     FRESH_SERVER_TIMEOUT_MS,
@@ -1843,7 +1815,6 @@ describe("a link ended on Marfa Cloud", () => {
         address: linked.address,
         failure: { reason: "validation_error" },
       });
-      // `addresses` does not read, so there is no address to move it to.
       expect(ended.sign_in_address).not.toHaveProperty("next_step");
       await expectMatchesSchema("GET", "/cloud/link", 200, ended);
       expect(await signInAddress(linkable)).toBe(linked.address);
@@ -1942,7 +1913,6 @@ describe("a link ended on Marfa Cloud", () => {
   );
 });
 
-/** The links the stream announced up to a note made after them. */
 async function announced(
   linkable: Linkable,
   held: Parameters<typeof collectUntil>[0],
@@ -2031,7 +2001,6 @@ describe("events and the audit log", () => {
                 .map((frame) => (frame.data as any).cloud_link.state as string)
                 .filter((state, n, all) => state !== all[n - 1]);
               expect(states).toEqual(["linking", "linked"]);
-              // The connector's own changes follow the link in later frames.
               const first = frames.find(
                 (frame) => (frame.data as any).cloud_link.state === "linked",
               )!;
@@ -2077,7 +2046,6 @@ describe("events and the audit log", () => {
             "the link to expire",
             (s) => s.state === "failed",
           );
-          // A later pass finds nothing to change.
           await linkable.server.advanceClock(60_000);
           const seen = await announced(linkable, held, signal);
           expect(seen.map((link) => link.state)).toEqual(["linking", "failed"]);
@@ -2122,10 +2090,8 @@ describe("events and the audit log", () => {
               ? true
               : undefined;
           });
-          // A later pass finds nothing to change.
           await linkable.server.advanceClock(60_000);
           seen.push(...(await announced(linkable, held, signal)));
-          // Each frame differs from the one before it: the connector's own changes are the frames between.
           expect(
             seen.map((link) => [
               link.state,

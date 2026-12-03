@@ -1,5 +1,4 @@
-// Each absence sits beside a presence on the same door, and frames are read
-// live and replayed, because different code writes the two.
+// Each absence sits beside a presence on the same door, and frames are read live and replayed, because different code writes the two.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { CreateItemInput } from "../../client/api.js";
@@ -26,11 +25,8 @@ let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
-// Reads only `core.note`, so a `core.task` root is an item it can't read.
 let noteKey: string;
 let noteClient: MarfaClient;
-// Claims this file's source, so it may resend a create for a note it can't
-// see the `core.task` root of.
 let noteWriter: MarfaClient;
 let receiver: Receiver;
 
@@ -166,8 +162,6 @@ async function runJob(input: BulkActionInput): Promise<void> {
   expect(final.status).toBe("completed");
 }
 
-/** Settles each read on a sentinel written after `act`, not a quiet spell,
- *  so the wait isn't timing-dependent. */
 async function framesFor<L extends string>(
   readers: Record<L, string>,
   tag: string,
@@ -400,12 +394,10 @@ describe("a cascaded trash names its root", () => {
         expect(deleted?.trashed_by_cascade, `${path}: ${taken}`).toBe(true);
         expect(deleted?.trashed_with, `${path}: ${taken}`).toBe(parent);
       }
-      // The item moved is announced as a state change, and carries no mark.
       const own = frame(events, "item.state_changed", parent);
       expect(own, `${path}: item.state_changed for ${parent}`).toBeDefined();
       expect(own?.item).not.toHaveProperty("trashed_with");
       expect(own?.item).not.toHaveProperty("trashed_by_cascade");
-      // And as a deletion, as a delete of the item would announce it.
       const gone = frame(events, "item.trashed", parent);
       expect(gone, `${path}: item.trashed for ${parent}`).toBeDefined();
       expect(gone?.item).not.toHaveProperty("trashed_with");
@@ -567,8 +559,6 @@ describe("a cascaded trash names its root", () => {
       expect(binned.get(id)?.trashed_by_cascade, id).toBe(true);
     }
 
-    // The purge made the child its own trash's root, so the grandchild comes
-    // back naming the child, not the parent its mark named.
     const paths = await framesOf(
       tag,
       async () => {
@@ -584,8 +574,6 @@ describe("a cascaded trash names its root", () => {
     }
     expect((await client.transitionItem(sibling, "active")).ok).toBe(true);
 
-    // A mark shows only while its item is in the bin, so each is trashed again:
-    // the grandchild by a cascade, the witness that a mark is written.
     expect((await client.deleteItem(sibling)).ok).toBe(true);
     expect((await client.deleteItem(child)).ok).toBe(true);
     const again = await listed(tag, "trashed");

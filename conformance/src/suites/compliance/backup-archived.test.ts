@@ -25,11 +25,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 
-/**
- * An object store that keeps an object archived answers a `HEAD` of it with its size and
- * names its class, and answers a `GET` with the error code `InvalidObjectState`. The proxy
- * answers so for the objects a case archives.
- */
+// The proxy answers an archived object's HEAD with its size and class and its GET with `InvalidObjectState`.
 const DAY_MS = 24 * 3_600_000;
 const YEAR_SECONDS = "31536000";
 const ARCHIVED = { status: 403, code: "InvalidObjectState" };
@@ -47,7 +43,6 @@ afterAll(async () => {
   await proxy?.close();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** A server on the object store `store` names, reached through the proxy. */
 async function booted(
   name: string,
   store: Record<string, string>,
