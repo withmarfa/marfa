@@ -565,7 +565,8 @@ pub fn setting_line(setting: &Value) -> String {
     );
     if let Some(reason) = setting.get("reason").and_then(Value::as_str) {
         line.push_str(&format!(", {reason}: {}", field(setting, "message")));
-    } else if let Some(error) = setting.get("error") {
+    }
+    if let Some(error) = setting.get("error") {
         line.push_str(&format!(
             ", {}: {}",
             field(error, "code"),
@@ -898,7 +899,7 @@ fn check(args: &CheckArgs, out: &Printer) -> Result<(), CliError> {
 
 #[cfg(test)]
 mod said_tests {
-    use super::{MoveArgs, dry_run_words, moved_words};
+    use super::{MoveArgs, dry_run_words, moved_words, setting_line};
     use crate::output::said;
     use serde_json::json;
 
@@ -920,6 +921,18 @@ mod said_tests {
         assert!(only_drawn(&text), "{text:?}");
         assert_eq!(text.lines().count(), 5, "{text:?}");
         assert!(text.contains("fine\\u{a}would move 0 items"), "{text:?}");
+    }
+
+    #[test]
+    fn a_left_setting_with_a_reason_still_names_its_error_code() {
+        let setting = json!({
+            "kind": "view", "id": "v1", "field": "query.filter",
+            "reason": "filter_term", "message": "a filter term names the type",
+            "error": {"code": "type_move_blocked", "message": "the move can no longer rewrite it"},
+        });
+        let line = setting_line(&setting);
+        assert!(line.contains("filter_term"), "{line}");
+        assert!(line.contains("type_move_blocked"), "{line}");
     }
 
     #[test]
