@@ -14,10 +14,14 @@ pub enum ConfigCommand {
     /// The instance configuration: the name, enforcement levers and live
     /// settings. Needs `config.manage`.
     Get,
-    /// Replace the instance configuration whole. Needs `config.manage`.
-    Replace(WriteArgs),
-    /// Change only the settings the body names; `null` removes one. Needs
+    /// Replace the instance configuration whole. A body that carries the
+    /// `enforcement_revision` `config get` answered, as that answer does, is
+    /// refused if it would change an `enforcement` changed since. Needs
     /// `config.manage`.
+    Replace(WriteArgs),
+    /// Change only the settings the body names; `null` removes one. With
+    /// `enforcement`, send the `enforcement_revision` `config get` answered,
+    /// so a change made since is refused, not undone. Needs `config.manage`.
     Update(WriteArgs),
     /// Change one setting by name. The value is sent as the setting's own
     /// kind: a number, `true` or `false`, a comma-separated list or text. A
@@ -238,13 +242,30 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
     };
     let answer = remote.json(&request)?;
     match &command {
-        ConfigCommand::Replace(_) | ConfigCommand::Update(_) => out.report(&answer, |_| {
-            "updated the instance configuration".to_string()
+        ConfigCommand::Replace(_) | ConfigCommand::Update(_) => out.report(&answer, |answer| {
+            with_writerless("updated the instance configuration".to_string(), answer)
         }),
         ConfigCommand::Set(args) => out.report(&answer, |_| format!("set {}", args.name)),
         ConfigCommand::Unset { name, .. } => out.report(&answer, |_| format!("unset {name}")),
         _ => out.value(&answer),
     }
+}
+
+fn with_writerless(done: String, answer: &Value) -> String {
+    let types: Vec<&str> = answer
+        .get("types_without_writer")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if types.is_empty() {
+        return done;
+    }
+    format!(
+        "{done}\nNo key or app may create items of these types under a source the allow-list names: {}",
+        types.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -333,6 +354,14 @@ mod tests {
             body("no_such_setting", Some("1")),
             Err(CliError::Usage(message)) if message.contains("no_such_setting")
         ));
+    }
+
+    #[test]
+    fn a_write_answered_with_types_nothing_may_write_names_them() {
+        let done = || "updated".to_string();
+        assert_eq!(with_writerless(done(), &json!({})), "updated");
+        let answer = json!({"types_without_writer": ["core.note", "core.task"]});
+        assert!(with_writerless(done(), &answer).ends_with(": core.note, core.task"));
     }
 
     #[test]

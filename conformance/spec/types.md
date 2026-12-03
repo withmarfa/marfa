@@ -1846,6 +1846,36 @@ Where the `enforcement.source_allowlist` that holds for the writing key, its own
 
 **Tests:** `compliance/schema-enforcement.test.ts › rejects writes from non-listed source`, `› accepts writes from listed source`, `› asks it of every bulk entry, under the source the entry resolves to`, `› holds strict mode and the source allow-list to the type named, not its subtypes`.
 
+### `types/allowlist-writerless-stored`
+
+When `PUT /config` or `PATCH /config` sets an `enforcement.source_allowlist` that leaves a listed type without a writer, the server MUST store the list as sent.
+
+**Reason:** an owner may set a rule before the key it is meant for exists.
+
+**Tests:** `compliance/enforcement-writes.test.ts › names each listed type that no key under a listed source may write, and keeps the list as sent`.
+
+### `types/allowlist-writerless-named`
+
+When `PUT /config` or `PATCH /config` sets `enforcement.source_allowlist`, the server MUST name in the answer's `types_without_writer`, in the order listed, each listed type that no credential of `types/allowlist-writer` may create an item of under a listed source.
+
+**Reason:** every app and key would be refused for such a type, the owner's own included, until the rule changes or such a credential exists.
+
+**Tests:** `compliance/enforcement-writes.test.ts › names each listed type that no key under a listed source may write, and keeps the list as sent`, `› holds the settings tool to the revision it is sent`.
+
+### `types/allowlist-writer`
+
+When the server answers `types_without_writer`, the server MUST count as a credential that may write each key neither revoked nor expired and each app grant not ended, judged as an item write under that source would judge it on the state the configuration write commits.
+
+**Reason:** that takes in the type permissions, wildcards and `app.*` included, the sources a key claims or may name for an import, and an allow-list the key's own override sets.
+
+**Tests:** `compliance/enforcement-writes.test.ts › counts a grant through a wildcard, a claimed source and an import source`, `› judges a key by the allow-list its own override holds it to`, `› names a type once its only writer is revoked`, `› names a type once its only writer has expired`, `› judges the keys as they stand in the write, after a revoke queued ahead of it`, `› counts an app's grant, and not one the owner ended`.
+
+### `types/allowlist-writers-quiet`
+
+When a `PUT /config` or `PATCH /config` sets no `enforcement.source_allowlist`, or one whose listed types each have a writer, the server MUST NOT answer `types_without_writer`.
+
+**Tests:** `compliance/enforcement-writes.test.ts › answers a write that removes the allow-list, or sets none, with no types_without_writer`, `› counts a grant through a wildcard, a claimed source and an import source`.
+
 ### `types/source-filter`
 
 Where the `enforcement.source_filter` that holds for the reading key, its own override's if the override names one and else the instance's, names types and sources, the server MUST leave out of every read that returns a set, a listing, search, export, stats and the tag counts among them, each item of a named type or a type under it whose source the filter does not name.

@@ -1450,7 +1450,7 @@ mod tests {
                 problems.extend(document_disagrees(entry, property, nullable, true));
             }
         }
-        // No secret is answered; `sign_in_moved` comes only with a write that moved the address.
+        // No secret is answered; `sign_in_moved` and `types_without_writer` come only from a write.
         let answer = &document["components"]["schemas"]["InstanceConfig"];
         let expected: std::collections::BTreeSet<String> = ENTRIES
             .iter()
@@ -1461,6 +1461,8 @@ mod tests {
                     "instance_id",
                     "name",
                     "enforcement",
+                    "enforcement_revision",
+                    "types_without_writer",
                     "secrets_set",
                     "sign_in_moved",
                 ]

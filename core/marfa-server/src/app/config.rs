@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
-use super::access::{Caller, Levers, Permission, Standing, report_unread};
+use super::access::{Caller, Levers, Permission, Standing, report_unread, types_without_writer};
 use super::addresses;
 use super::auth::session;
 use super::consequences::{self, Consequence};
@@ -15,7 +15,7 @@ use super::refusal::{Code, Refusal, Result};
 use super::sign_in_check;
 use super::sources;
 use super::unit::Unit;
-use super::{App, cloud, instance, stored};
+use super::{App, cloud, instance, stored, types};
 use crate::settings::registry::{
     ADDRESSES, ALLOW_PRIVATE_ADDRESSES, BACKUP_PATH, ENTRIES, Entry, OBJECT_STORE_BUCKET,
     OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE, OBJECT_STORE_PREFIX, OBJECT_STORE_REGION,
@@ -25,6 +25,7 @@ use crate::settings::sealed::Sealer;
 use crate::settings::together::{self, Breach};
 
 pub const ENFORCEMENT_ROW: &str = "enforcement";
+pub const ENFORCEMENT_REVISION: &str = "enforcement_revision";
 const MAX_NAME: usize = 200;
 const CONFIRMATION: &str = "confirm_sign_in_address_change";
 const SKIP_CHECK: &str = "skip_sign_in_address_check";
@@ -57,6 +58,7 @@ pub fn fields() -> Vec<&'static str> {
         "instance_id",
         "name",
         "enforcement",
+        ENFORCEMENT_REVISION,
         CONFIRMATION,
         SKIP_CHECK,
         SECRETS_SET,
@@ -76,6 +78,8 @@ pub struct Request {
     settings: Vec<(&'static Entry, Ask<String>)>,
     name: Option<Ask<String>>,
     enforcement: Option<Ask<Levers>>,
+    /// The enforcement the caller read, if the write is to be held to it.
+    read_enforcement: Option<String>,
     put_back: Option<PutBack>,
 }
 
@@ -183,6 +187,7 @@ impl Request {
             settings: Vec::new(),
             name: None,
             enforcement: None,
+            read_enforcement: None,
             put_back: None,
         };
         let null_in_put = |path: &str| {
@@ -206,6 +211,13 @@ impl Request {
                         errors.push((field.to_string(), "must be a list of setting keys".into()));
                     }
                 }
+                ENFORCEMENT_REVISION => match value.as_str().filter(|text| !text.is_empty()) {
+                    Some(revision) => request.read_enforcement = Some(revision.to_string()),
+                    None => errors.push((
+                        field.to_string(),
+                        "must be the enforcement_revision that /config answered".into(),
+                    )),
+                },
                 CONFIRMATION => match value.as_bool() {
                     Some(flag) => request.confirmed = flag,
                     None => errors.push((field.to_string(), "must be true or false".into())),
@@ -503,6 +515,26 @@ impl Plan {
         })
     }
 
+    /// A write that leaves the enforcement as stored can undo nothing, so it passes whatever it read.
+    fn refuse_stale_enforcement(&self, read: Option<&str>) -> Result<()> {
+        let Some(read) = read else {
+            return Ok(());
+        };
+        if self.before.get(ENFORCEMENT_ROW) == self.after.get(ENFORCEMENT_ROW) {
+            return Ok(());
+        }
+        let current = enforcement_revision(&self.before);
+        if read == current {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            Code::VersionConflict,
+            "The enforcement has changed since that enforcement_revision was read. Read /config \
+             again and send the change over what it holds now.",
+        )
+        .with_detail(ENFORCEMENT_REVISION, current))
+    }
+
     /// A row that does not read reads as empty, so a change to it must name it.
     fn refuse_unread_rows(&self, app: &App) -> Result<()> {
         let addresses = ADDRESSES.entry.key;
@@ -619,6 +651,11 @@ fn levers_of(rows: &Rows) -> Option<Levers> {
     Levers::from_row(rows.get(ENFORCEMENT_ROW)?)
 }
 
+/// A digest of the stored enforcement, so equal enforcement always has an equal revision.
+fn enforcement_revision(rows: &Rows) -> String {
+    types::digest(&json!(rows.get(ENFORCEMENT_ROW)))
+}
+
 fn unread_levers(rows: &Rows) -> Option<&str> {
     rows.get(ENFORCEMENT_ROW)
         .map(String::as_str)
@@ -680,6 +717,10 @@ fn document(app: &App, rows: &Rows, name: Option<String>) -> Value {
     if let Some(levers) = levers_of(rows) {
         body.insert("enforcement".into(), levers.to_json());
     }
+    body.insert(
+        ENFORCEMENT_REVISION.into(),
+        enforcement_revision(rows).into(),
+    );
     let mut secrets = Vec::new();
     for entry in ENTRIES {
         match snapshot.stored(entry) {
@@ -844,6 +885,7 @@ where
                     unit.caller
                         .require_step_up(Permission::ConfigManage, &unit.at)?;
                 }
+                plan.refuse_stale_enforcement(request.read_enforcement.as_deref())?;
                 plan.judge(&writing)?;
                 let moved = plan.addresses_at(&writing, tx)?;
                 if asked && moved.sign_in_moves {
@@ -879,6 +921,15 @@ where
                 let staged = stored::stage(tx, &writing)?;
                 let name = instance::stored_name(tx)?;
                 let mut answer = document(&writing, &plan.after, name);
+                // Asked after every row this write changes, so it holds for what commits.
+                if let Some(Ask::Set(levers)) = &request.enforcement
+                    && let Some((listed, from)) = levers.source_allowlist()
+                {
+                    let unwritten = types_without_writer(tx, &listed, &from, &unit.at)?;
+                    if !unwritten.is_empty() {
+                        answer["types_without_writer"] = unwritten.into();
+                    }
+                }
                 if moved.sign_in_moves {
                     answer["sign_in_moved"] = json!({
                         "consequences": moved.consequences_json(),

@@ -240,6 +240,16 @@ fn live_rows(
         .collect())
 }
 
+/// Ids alone, so a caller reads each key on its own and one that does not read stops no other.
+pub fn unrevoked_ids(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    Ok(tx
+        .prepare(&format!(
+            "SELECT k.id FROM api_keys k WHERE {UNREVOKED} ORDER BY k.id"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn naming_type(tx: &Transaction<'_>, type_id: &str, at: &str) -> Result<Vec<(String, String)>> {
     live_rows(
         tx,
