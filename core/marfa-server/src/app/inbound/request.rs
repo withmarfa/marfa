@@ -54,9 +54,7 @@ impl NewEndpoint {
     }
 }
 
-/// The deliveries to mark and how they were handled.
 pub struct Mark {
-    /// Each id once, in the order first named.
     pub ids: Vec<String>,
     pub outcome: &'static str,
     stray: Stray,
@@ -97,7 +95,6 @@ impl Mark {
     }
 }
 
-/// Which deliveries a listing names by whether they are handled.
 pub fn state_of(named: Option<&str>) -> Result<Option<bool>> {
     match named {
         None | Some("pending") => Ok(Some(false)),

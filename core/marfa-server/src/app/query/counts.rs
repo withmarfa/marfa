@@ -17,14 +17,10 @@ use crate::app::items::{Reader, reading};
 use crate::app::refusal::Result;
 use crate::app::tables;
 
-/// What a count counts for each item.
 #[derive(Clone, Debug)]
 pub enum Counted {
-    /// The items an edge of the type leaves the item for: `backref[<type>]`.
     Backref(String),
-    /// The items an edge of the type arrives at the item from: `edge[<type>]`.
     Edge(String),
-    /// The rows the item holds in the table.
     Table(String),
 }
 
@@ -32,11 +28,9 @@ pub enum Counted {
 pub struct Count {
     pub id: String,
     pub total: i64,
-    /// The counted items in each of `STATUS_GROUPS`, in that order; none for a table's rows.
     pub groups: Option<[i64; 4]>,
 }
 
-/// The counts of `ids` in order. Only active items count, as a listing that names no state lists them.
 pub async fn counts(
     app: &App,
     caller: &Caller,
@@ -65,7 +59,6 @@ pub async fn counts(
     .await
 }
 
-/// A group's own predicate is the `status_group` filter's, so a word's group is resolved once.
 fn in_group(sql: &mut Sql, read: &Reader<'_, '_>, group: &str) -> Result<()> {
     let expression = filter::parse(&format!("status_group eq \"{group}\"")).map_err(ruled)?;
     let items = Items {
@@ -78,7 +71,6 @@ fn in_group(sql: &mut Sql, read: &Reader<'_, '_>, group: &str) -> Result<()> {
     .map_err(ruled)
 }
 
-/// Joined from the edges so a request costs what its anchors link, not what the instance holds.
 fn linked(
     read: &Reader<'_, '_>,
     ids: Vec<String>,

@@ -1,5 +1,3 @@
-//! The link as `GET /cloud/link` answers it, and as `cloud_link.changed` carries it.
-
 use serde_json::{Map, Value, json};
 
 use super::connector::Connector;
@@ -8,12 +6,9 @@ use super::tunnel::Tunnel;
 use crate::app::addresses::Address;
 use crate::app::clock::Stamp;
 
-/// A move confirmed at the start is carried out only this long after the approval.
 pub const MOVE_WINDOW_MS: i64 = 60 * 60 * 1000;
-/// Marfa Cloud answers an approved link this long past the link's `expires_at`.
 const LATE_MS: i64 = 10 * 60 * 1000;
 
-/// What the link is now, which time and the settings key can change without a write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     NotLinked,
@@ -24,15 +19,12 @@ pub enum Standing {
 
 pub struct Seen<'a> {
     pub link: Option<&'a Link>,
-    /// Whether every secret the link keeps opens.
     pub opens: bool,
     pub sign_in: &'a Address,
     pub now_ms: i64,
     pub connector: &'a Connector,
     pub tunnel: &'a Tunnel,
-    /// Whether Marfa Cloud has not been told of some unlink.
     pub untold: bool,
-    /// Where putting back the sign-in address would move it, for a link that ended without.
     pub put_back: Option<Address>,
 }
 
@@ -52,7 +44,6 @@ impl Seen<'_> {
         }
     }
 
-    /// A secret that does not open, or a value the stored state shows that is missing.
     pub fn unreadable(&self, link: &Link) -> bool {
         !self.opens || !reads(link)
     }
@@ -69,7 +60,6 @@ impl Seen<'_> {
         Value::Object(failure)
     }
 
-    /// Whether the sign-in address in force is the link's address.
     pub fn moved(&self) -> bool {
         self.link
             .and_then(cloud_address)
@@ -99,7 +89,6 @@ impl Seen<'_> {
         Value::Object(shown)
     }
 
-    /// The sign-in address a link that ended left at the link's address.
     fn not_put_back(&self, link: &Link) -> Value {
         let mut shown = Map::new();
         shown.insert("state".into(), "not_put_back".into());
@@ -179,19 +168,16 @@ fn reads(link: &Link) -> bool {
     }
 }
 
-/// When Marfa Cloud stops answering about a link: past `expires_at` it still answers one approved late.
 pub fn ceiling_ms(expires_at: Stamp) -> i64 {
     expires_at.ms().saturating_add(LATE_MS)
 }
 
-/// A link still waiting for its first approval when Marfa Cloud stopped answering about it.
 pub fn expired(link: &Link, now_ms: i64) -> bool {
     link.state == State::Linking
         && link.link_credential.is_none()
         && now_ms >= ceiling_ms(link.expires_at)
 }
 
-/// An approved move that can no longer be carried out without asking again.
 pub fn move_lapsed(link: &Link, now_ms: i64) -> bool {
     link.approved_at
         .is_some_and(|approved| now_ms > approved.ms().saturating_add(MOVE_WINDOW_MS))

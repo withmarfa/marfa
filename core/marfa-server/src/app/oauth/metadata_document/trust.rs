@@ -20,7 +20,6 @@ use ureq::unversioned::transport::{
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer;
 
-/// Connects over TCP and then TLS, accepting only `certificate` as the server's.
 pub(super) fn connector(
     certificate: CertificateDer<'static>,
 ) -> Result<impl Connector, ureq::Error> {
@@ -44,7 +43,6 @@ fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Er
     Ok(Handshake(Arc::new(config)))
 }
 
-/// The certificate pin replaces the chain to a trusted root.
 #[derive(Debug)]
 struct Exactly {
     certificate: CertificateDer<'static>,
@@ -130,7 +128,6 @@ fn serves_now(end_entity: &CertificateDer<'_>, now: UnixTime) -> Result<(), Cert
     Ok(())
 }
 
-/// `timeout` counted from `started` rather than from now.
 fn remaining(mut timeout: NextTimeout, started: Instant, now: Instant) -> NextTimeout {
     if let (Duration::Exact(limit), Instant::Exact(started), Instant::Exact(now)) =
         (timeout.after, started, now)
@@ -250,7 +247,6 @@ mod tests {
         }
     }
 
-    /// Passes the connection on after a pause, as a slow connect would.
     #[derive(Debug)]
     struct Slow(Duration);
 

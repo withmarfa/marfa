@@ -1,5 +1,3 @@
-//! What a release is called, what it carries and whether it is newer.
-
 use std::fmt;
 
 use marfa_rules::time;
@@ -38,7 +36,6 @@ impl fmt::Display for Version {
     }
 }
 
-/// The name a release's archives carry for this machine, or `None` where no release has a build.
 pub fn platform() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("darwin-arm64"),
@@ -58,7 +55,6 @@ pub fn checksums_name(version: &str) -> String {
 
 pub const DOWNLOADS: &str = "https://github.com";
 
-/// The one address a release's file is fetched from, under `origin`.
 pub fn download_url(origin: &str, version: &str, name: &str) -> String {
     format!("{origin}/withmarfa/marfa/releases/download/v{version}/{name}")
 }
@@ -83,7 +79,6 @@ impl Latest {
     }
 }
 
-/// The file `name`, refused when GitHub names it anywhere but `wanted`.
 fn asset_named(assets: &[Value], name: &str, wanted: &str) -> Result<Option<Asset>, &'static str> {
     let Some(found) = assets
         .iter()
@@ -106,8 +101,6 @@ fn asset_named(assets: &[Value], name: &str, wanted: &str) -> Result<Option<Asse
     }))
 }
 
-/// Reads GitHub's latest release, refusing a draft, a prerelease, anything untidy and a file
-/// anywhere but `origin`'s address for it.
 pub fn read_latest(
     body: &[u8],
     platform: Option<&str>,

@@ -1,5 +1,3 @@
-//! A listing sorted by a property of one large type, read from `item_sort_keys` in index order.
-
 use marfa_rules::catalog::Catalog as Rules;
 use rusqlite::Transaction;
 use rusqlite::types::Value;
@@ -12,13 +10,10 @@ use crate::app::items::{Reader, sort_keys};
 use crate::app::refusal::Result;
 
 pub(super) enum Reading {
-    /// The pair's keys are complete: read them in order.
     Keys(String),
-    /// Read every item of the type; where the type is named, ask for the pair to be kept so later listings need not.
     Scan(Option<String>),
 }
 
-/// An ask whose other conditions leave most keys standing, so that a walk of the keys in order ends soon.
 fn walkable(ask: &Ask) -> bool {
     let states = match &ask.states {
         States::Every => true,
@@ -36,7 +31,6 @@ fn walkable(ask: &Ask) -> bool {
         && ask.updated_before.is_none()
 }
 
-/// What the pair stands at, and whether a listing that finds it absent may ask for it to be kept.
 struct Held {
     standing: sort_keys::Standing,
     addable: bool,
@@ -147,7 +141,6 @@ fn segment(
     sql
 }
 
-/// The segments of a listing after `position`, in order: each is a range of one index.
 fn segments(descending: bool, position: Option<&Position>) -> Vec<(Bound, &'static str)> {
     const ASCENDING: &str = "k.value ASC, k.id ASC";
     const DESCENDING: &str = "k.value DESC, k.id ASC";

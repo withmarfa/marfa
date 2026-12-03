@@ -1,5 +1,3 @@
-//! The link's row and the unlinks Marfa Cloud has not been told of. Secrets stay sealed here.
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::clock::Stamp;
@@ -10,7 +8,6 @@ pub enum State {
     Linking,
     Linked,
     Failed,
-    /// Marfa Cloud ended a link that was linked.
     Ended,
 }
 
@@ -35,13 +32,10 @@ impl State {
     }
 }
 
-/// What a link does with the sign-in address once it is linked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Keep,
-    /// A caller who could move it confirmed the move when the link started.
     Authorized,
-    /// The start lacked recent sign-in, or the move's approval window lapsed.
     Waiting,
     Done,
 }
@@ -75,7 +69,6 @@ pub struct Link {
     pub approval_url: String,
     pub expires_at: Stamp,
     pub interval_ms: i64,
-    /// The socket Marfa Cloud configured for this link.
     pub origin_socket: Option<String>,
     pub started_at: Stamp,
     pub poll_secret: Option<String>,
@@ -90,7 +83,6 @@ pub struct Link {
     pub failure_reason: Option<String>,
     pub failure_message: Option<String>,
     pub ended_at: Option<Stamp>,
-    /// Why Marfa could not put back the sign-in address as the link ended.
     pub put_back_failure: Option<String>,
 }
 
@@ -210,7 +202,6 @@ pub fn read(tx: &Transaction<'_>) -> Result<Option<Link>> {
     columns.map(link_of).transpose()
 }
 
-/// Replaces any link there was.
 pub fn put(tx: &Transaction<'_>, link: &Link) -> Result<()> {
     tx.execute(
         &format!(
@@ -250,7 +241,6 @@ pub fn remove(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// A link ended here whose end Marfa Cloud has not been told of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unlink {
     pub link_id: String,

@@ -1,5 +1,3 @@
-//! The rows of inbound sources, endpoints, deliveries and bodies.
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::clock::{Stamp, Unread, readable};
@@ -29,7 +27,6 @@ pub struct Delivery {
     pub outcome: Option<String>,
 }
 
-/// An endpoint a sender may post to, and the registration that holds it.
 pub struct Target {
     pub endpoint_id: String,
     pub connector_id: String,
@@ -76,7 +73,6 @@ fn unread(row: &Row<'_>, column: &str, what: &str) -> rusqlite::Error {
     )
 }
 
-/// A stored time that does not read is a fault, never a default.
 fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
     row.get::<_, Stamp>(column).map(Stamp::text)
 }
@@ -133,14 +129,12 @@ pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
         .exists([source])?)
 }
 
-/// Whether the registration is the one that holds its source's endpoints and deliveries.
 pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT 1 FROM inbound_sources WHERE source = ?1 AND connector_id = ?2")?
         .exists(params![source, connector_id])?)
 }
 
-/// Excludes retired endpoints and revoked keys; the caller checks expiry.
 pub fn target(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<(Target, Option<String>)>> {
     Ok(tx
         .prepare_cached(
@@ -197,7 +191,6 @@ pub fn endpoints(tx: &Transaction<'_>, source: &str) -> Result<Vec<Endpoint>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Every endpoint of the source, newest first, with the hash of its address.
 pub fn endpoints_hashed(tx: &Transaction<'_>, source: &str) -> Result<Vec<(Endpoint, String)>> {
     let mut statement =
         tx.prepare_cached("SELECT * FROM inbound_endpoints WHERE source = ?1 ORDER BY seq DESC")?;
@@ -218,7 +211,6 @@ pub fn endpoint_hashed(
         .optional()?)
 }
 
-/// The ids of the source's deliveries no one has marked handled, oldest first.
 pub fn unhandled_ids(tx: &Transaction<'_>, source: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare_cached(
         "SELECT id FROM inbound_deliveries WHERE source = ?1 AND handled_at IS NULL ORDER BY seq",
@@ -341,7 +333,6 @@ pub fn body(tx: &Transaction<'_>, source: &str, id: &str) -> Result<Option<Vec<u
         .optional()?)
 }
 
-/// The earliest retained delivery on the endpoint that carried the value.
 pub fn original(
     tx: &Transaction<'_>,
     endpoint_id: &str,
@@ -367,7 +358,6 @@ pub fn mark(tx: &Transaction<'_>, id: &str, at: &str, outcome: &str) -> Result<(
     Ok(())
 }
 
-/// A delivery past its retention, and what it holds against its registration.
 pub struct Expired {
     pub seq: i64,
     pub charge: i64,
@@ -385,7 +375,6 @@ pub const UNREAD_PENDING: Unread<'static> = Unread {
     scope: "handled_at IS NULL",
 };
 
-/// A `None` cutoff keeps that class regardless of age.
 pub fn expired(
     tx: &Transaction<'_>,
     handled_before: Option<&str>,

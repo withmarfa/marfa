@@ -16,8 +16,6 @@ const COALESCE_MS: i64 = 3_600_000;
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 const MAX_PENDING: usize = 128;
 
-/// The keys with a write on its way. A full set drops a use, and the key's
-/// next use asks again.
 #[derive(Debug, Default)]
 pub struct Usage {
     pending: Mutex<HashSet<String>>,

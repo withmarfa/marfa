@@ -21,7 +21,6 @@ const PROFILE: &str = "profile";
 const MOST_NAME_BYTES: usize = 128;
 
 const NOT_CONTENT: [&str; 2] = ["system", "marfa"];
-/// Each app's own machinery: neither `content` nor `*` reaches it, only a scope that names it.
 const APP: &str = "app";
 
 /// The roots a permission lives under, and the one word no publisher may use. Anything under
@@ -42,13 +41,10 @@ const CLAIMED_ROOTS: [&str; 13] = [
     "webhooks",
 ];
 
-/// Roots an app may ask for whole whether or not a type sits under them yet.
 const STANDING_ROOTS: [&str; 3] = ["app", "core", "user"];
 
-/// Roots an app may ask for whole on the item type axis only, before any type sits under them.
 const STANDING_ITEM_ROOTS: [&str; 1] = ["common"];
 
-/// The order the approval pages show permissions in.
 const PERMISSIONS: [Permission; 14] = [
     Permission::WebhooksManage,
     Permission::SchemaWrite,
@@ -142,7 +138,6 @@ impl ProfileRow {
     }
 }
 
-/// `pattern` is `*`, `<root>.*` or one id.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Scope {
     Type {
@@ -229,13 +224,11 @@ impl Scope {
         }
     }
 
-    /// All data or content: every type a page offers is under it, so types may be chosen in its place.
     pub fn offers_types(&self) -> bool {
         matches!(self, Scope::Content(_))
             || matches!(self, Scope::Type { pattern, .. } if pattern == ALL)
     }
 
-    /// What a sign-in of any age may approve.
     fn takes_an_older_sign_in(&self) -> bool {
         match self {
             Scope::Type { verb, .. }
@@ -270,7 +263,6 @@ fn edge_pattern(pattern: &str) -> bool {
         && parts.all(tail)
 }
 
-/// What a client that names no scope asks for: the owner's content and the links between items.
 pub fn data_alone(refreshes: bool) -> ScopeSet {
     let mut set = ScopeSet::default();
     for verb in Verb::BOTH {
@@ -352,14 +344,12 @@ impl<'a> FromIterator<&'a str> for ScopeSet {
     }
 }
 
-/// A vendor namespace with no type registered under it, on the item or the edge axis.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unregistered<'p> {
     Types(&'p str),
     Edges(&'p str),
 }
 
-/// Read at call time, so a type registered while the server runs is grantable with no restart.
 #[derive(Clone, Debug, Default)]
 pub struct Registries {
     types: BTreeSet<String>,
@@ -384,8 +374,6 @@ impl Registries {
         )
     }
 
-    /// The vendor `pattern` is the wildcard of, on either axis, when no type of that axis is
-    /// registered under it.
     pub fn unregistered_vendor<'p>(&self, pattern: &'p str) -> Option<Unregistered<'p>> {
         let (registered, own, edge) = match pattern.strip_prefix("edge.") {
             Some(own) => (&self.edge_types, own, true),
@@ -480,9 +468,6 @@ impl Registries {
         }
     }
 
-    /// The namespace wildcard that lets an app write a name nothing holds yet, named only when an
-    /// app can be granted it: a publisher's root no type sits under has none. `axis` is `Type` or
-    /// `Edge`.
     pub fn namespace_write(&self, axis: Axis, name: &str) -> Option<String> {
         let (root, _) = name.split_once('.')?;
         let verb = Verb::Write;
@@ -498,8 +483,6 @@ impl Registries {
         own.or_else(|| self.allowed().contains(&wide).then_some(wide))
     }
 
-    /// Discovery takes no credential, so a type or root the owner made here stays out of it, and
-    /// is still in `allowed`.
     pub fn published(&self) -> ScopeSet {
         let shipped_edges: HashSet<&str> = builtin::shipped_edge_types()
             .unwrap_or_default()
@@ -519,7 +502,6 @@ impl Registries {
         .allowed()
     }
 
-    /// A type under `system`, `marfa` or `app` is never one.
     pub fn choosable_types(&self) -> Vec<&str> {
         self.types
             .iter()
@@ -546,8 +528,6 @@ pub struct Narrowed {
     pub dropped: Vec<String>,
 }
 
-/// A vendor's wildcard can be granted before anything sits under the vendor. It is never listed,
-/// so discovery names no vendor of the owner's.
 fn names_vendor(literal: &str) -> bool {
     matches!(
         Scope::parse(literal),
@@ -618,7 +598,6 @@ pub fn to_grants(granted: &ScopeSet) -> Grants {
     grants
 }
 
-/// Compared as access resolves, with `wanted` judged whole first.
 pub fn first_uncovered(held: &ScopeSet, wanted: &ScopeSet) -> Option<String> {
     let ceiling = to_grants(held);
     let whole = ceiling.first_scope_beyond(&to_grants(wanted)).is_none();
@@ -636,8 +615,6 @@ pub fn first_uncovered(held: &ScopeSet, wanted: &ScopeSet) -> Option<String> {
     })
 }
 
-/// Whether a key the app made, holding `stored`, would reach past what `held` lets the app reach,
-/// judged as `first_uncovered` judges a set whole, with the app's `own` vendors applied to both.
 pub fn grants_beyond(held: &ScopeSet, stored: &Grants, own: &[String]) -> bool {
     let grant = to_grants(held);
     sign_in_reach(&grant, own)
@@ -692,7 +669,6 @@ pub fn needs_recent_sign_in(approved: &ScopeSet, held: &ScopeSet) -> bool {
         })
 }
 
-/// Pass `named` narrowed: what a request named and could not have is not covered.
 pub fn chosen_within(named: &ScopeSet, chosen: &ScopeSet, offered: &[&str]) -> bool {
     let wide: ScopeSet = named
         .literals()
@@ -796,11 +772,9 @@ mod tests {
         let held = Registries::new(["app.acme.widget"], ["app.acme.owns"]);
         let asked = set("app.*:write app.acme.*:read app.other.*:write edge.app.other.*:read");
         assert_eq!(held.narrow(&asked).kept, asked);
-        // No other shape is a vendor.
         let refused = set("app.acme.widget.*:write app.Acme.*:write app..*:write \
              edge.app.a.b.*:write app.other:write other.vendor.*:write");
         assert_eq!(held.narrow(&refused).dropped, refused.literals());
-        // Only what is listed is published, and a vendor is not listed for being grantable.
         assert!(!held.allowed().contains("app.other.*:write"));
         let text = "app.acme.*:write";
         assert_eq!(level(text, Axis::Type, "app.acme.later"), Level::Write);
@@ -1202,7 +1176,6 @@ mod tests {
         );
     }
 
-    /// The literals the combining property draws for `picks`, which a saved case names.
     fn picked(picks: &[usize]) -> ScopeSet {
         let allowed = registries().allowed();
         let literals = allowed.literals();
@@ -1214,7 +1187,6 @@ mod tests {
 
     #[test]
     fn combining_all_data_read_with_all_data_and_content_write_reaches_nothing_new() {
-        // `*:read`, and `*:write content:write`.
         let (held, added) = (picked(&[26]), picked(&[173, 172]));
         let both = combined(&held, &added);
         let (held_reach, added_reach, reach) =
@@ -1245,8 +1217,6 @@ mod tests {
 
     #[test]
     fn combining_all_data_with_content_reaches_nothing_new() {
-        // What the two sets reach together is no more than what either
-        // reaches alone.
         let (held, added) = ("*:read", "content:write *:write");
         let both = combined(&set(held), &set(added)).to_text();
         let most = level(held, Axis::Type, "system.connection").max(level(

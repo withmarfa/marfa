@@ -9,14 +9,10 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
-/// Why a confirmed change was not made.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Halt {
-    /// The token is not this credential's for this target, or it expired.
     Stale,
-    /// This credential spent the token on this target, and that change committed.
     Repeated { total: i64 },
-    /// What the preview showed is gone or not as it was.
     Changed,
 }
 
@@ -85,7 +81,6 @@ impl Guard {
         Ok((!held).then_some(Halt::Changed))
     }
 
-    /// The token alone, in a read: nothing of the target is read.
     pub fn peek(&self, tx: &Transaction<'_>, now: Stamp) -> Result<Option<Halt>> {
         let opening = self.signer.peek(
             tx,
@@ -101,7 +96,6 @@ impl Guard {
         }
     }
 
-    /// The token, then the target as `digest` reads it now, `None` where it is gone, in a read.
     pub fn peek_at(
         &self,
         tx: &Transaction<'_>,
@@ -119,7 +113,6 @@ impl Guard {
         self.judged(opening, digest)
     }
 
-    /// The token, then the target as `digest` reads it, in the write that would spend it.
     pub fn check(&self, unit: &Unit<'_, '_>, digest: Option<&str>) -> Result<Option<Halt>> {
         let opening = self.signer.open(
             unit.tx(),
@@ -132,7 +125,6 @@ impl Guard {
         self.judged(opening, digest)
     }
 
-    /// Records the token as spent, in the write of the change it allowed.
     pub fn spend(&self, unit: &Unit<'_, '_>, total: i64) -> Result<()> {
         confirm::spend_bound(
             unit.tx(),

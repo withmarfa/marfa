@@ -1,5 +1,3 @@
-//! A folder's placed files counted by directory, from the `path` of each `in-folder` edge.
-
 use std::collections::BTreeMap;
 
 use rusqlite::Transaction;

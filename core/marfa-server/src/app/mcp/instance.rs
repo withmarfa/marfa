@@ -1,6 +1,3 @@
-//! A confirmation binds updating the server to the release its preview named, and confirming the
-//! clock to the hold its preview showed, each judged and spent in the write that does the act.
-
 use std::sync::Arc;
 
 use super::confirm::{self, Bound, Opening, Signer};
@@ -14,14 +11,10 @@ use crate::app::updates::{self, Started};
 pub const UPDATE_TOOL: &str = "marfa_update_server";
 pub const CLOCK_TOOL: &str = "marfa_maintain";
 
-/// Why a confirming call did nothing.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stopped {
-    /// This credential spent the token on this act, and that act committed.
     Repeated,
-    /// The token is not this credential's for this act, or it expired.
     Stale,
-    /// The release or the hold is not the one the preview showed.
     Changed,
 }
 
@@ -50,8 +43,6 @@ fn issue(
     )
 }
 
-/// What a confirmation of the clock binds: the trusted time, and the wall reading at the hold's
-/// start, which any jump or restart since moves.
 pub fn hold_digest(standing: Standing, from: Stamp) -> Option<String> {
     match standing {
         Standing::Ahead { trusted, .. } => Some(format!("{} {}", trusted.ms(), from.ms())),
@@ -67,7 +58,6 @@ pub fn clock_token(app: &App, caller: &Caller, digest: &str) -> Result<confirm::
     issue(app, caller, CLOCK_TOOL, "clock", digest)
 }
 
-/// Judges the token, then whether `digest` is what the preview signed, and spends the token.
 fn judged(
     app: &App,
     caller: &Caller,
@@ -122,7 +112,6 @@ impl Opened<'_> {
     }
 }
 
-/// Starts the update to the release the preview named, refused as `POST /update` refuses it.
 pub async fn update_confirmed(
     app: &Arc<App>,
     caller: &Caller,
@@ -135,7 +124,6 @@ pub async fn update_confirmed(
     .await
 }
 
-/// Takes the server's clock as right, only while the hold the preview showed still stands.
 pub async fn clock_confirmed(
     app: &App,
     caller: &Caller,

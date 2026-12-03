@@ -1,5 +1,3 @@
-//! The rows of connectors, their runs, holds, state documents and agreements.
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Map, Value};
 
@@ -38,7 +36,6 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Whether the hold still stands at the stored-form moment `at`.
     pub fn stands_at(&self, at: &str) -> Result<bool> {
         Ok(self.expires > Stamp::read(at)?)
     }
@@ -57,7 +54,6 @@ pub struct Agreement {
     pub updated_at: String,
 }
 
-/// A JSON column that does not read is a fault, never an empty value.
 fn stored<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Result<T> {
     let index = row.as_ref().column_index(column)?;
     let text: String = row.get(index)?;
@@ -135,14 +131,12 @@ pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether any registration, whoever's key made it, names `source`.
 pub fn names_source(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT EXISTS (SELECT 1 FROM connectors WHERE source = ?1)")?
         .query_row([source], |row| row.get(0))?)
 }
 
-/// The registrations of `source` whose key a connector host minted, newest first.
 pub fn hosted_of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
     let mut statement = tx.prepare_cached(
         "SELECT c.* FROM connectors c JOIN api_keys k ON k.id = c.key_id \
@@ -386,7 +380,6 @@ pub fn drop_agreement(tx: &Transaction<'_>, source: &str, item_id: &str) -> Resu
         .execute(params![source, item_id])?)
 }
 
-/// Each agreement on the item, by source: its source, whether it waits, and its record.
 pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<(String, bool, String)>> {
     Ok(tx
         .prepare_cached(
@@ -397,7 +390,6 @@ pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<(String,
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// How many agreements the source holds, and how many of them wait.
 pub fn agreement_counts(tx: &Transaction<'_>, source: &str) -> Result<(i64, i64)> {
     Ok(tx
         .prepare_cached(
@@ -406,7 +398,6 @@ pub fn agreement_counts(tx: &Transaction<'_>, source: &str) -> Result<(i64, i64)
         .query_row([source], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
-/// Adds each of the source's agreements, by item, whether it waits and its record as stored.
 pub fn bind_agreements(
     tx: &Transaction<'_>,
     source: &str,
@@ -467,7 +458,6 @@ pub fn agreements_page(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Every source's state document, by source.
 pub fn documents(tx: &Transaction<'_>) -> Result<Vec<(String, Map<String, Value>)>> {
     let mut statement =
         tx.prepare_cached("SELECT source, state FROM connector_states ORDER BY source")?;
@@ -475,7 +465,6 @@ pub fn documents(tx: &Transaction<'_>) -> Result<Vec<(String, Map<String, Value>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Every agreement, by source and item.
 pub fn every_agreement(tx: &Transaction<'_>) -> Result<Vec<(String, Agreement)>> {
     let mut statement =
         tx.prepare_cached("SELECT * FROM connector_agreements ORDER BY source, item_id")?;

@@ -1,6 +1,3 @@
-//! The items the links in an item's body name, resolved as a device resolves them: by id, else by a
-//! title that names one item the writer may list.
-
 use marfa_rules::body::{self, Typed, is_id};
 use marfa_rules::names;
 use serde_json::Value;
@@ -12,27 +9,20 @@ use crate::app::query::Reach;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
-/// The copy may hold the title too, so three rows show that two others do.
 const ROWS_TO_SEE_AMBIGUITY: i64 = 3;
 
 enum Named {
     Item(String),
-    /// The item the body is part of.
     Own,
     Nothing,
     Ambiguous,
 }
 
-/// What the links in a keep-both copy's body and in the bodies its edges were made from name.
 pub(crate) struct CopyLinks {
-    /// The items the copy's own body names.
     pub named: Vec<String>,
-    /// The items the original's body before the write, or the body the write was made against,
-    /// names and the copy's body does not.
     pub dropped: Vec<String>,
 }
 
-/// The copy's links, and the links of `original` and of `base_body` that the copy's body dropped.
 pub(crate) fn copy_links(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
@@ -68,9 +58,6 @@ pub(crate) fn copy_links(
     })
 }
 
-/// For each of `texts`, the ids of the items its links name, once each, in the order of their first
-/// link, as a device reads the same body on `original`. A link that names no item, or more than one,
-/// or the item the body is part of, names none.
 fn named_by_bodies(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,

@@ -36,7 +36,6 @@ where
     }
 }
 
-/// Nothing is audited of this, so it is the server's own write.
 async fn expire(
     app: &Arc<App>,
     retention: Setting<u64>,
@@ -74,7 +73,6 @@ pub async fn report_kept(
     Ok(())
 }
 
-/// The log keeps what the webhook sender has not yet passed.
 fn expire_events(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     events::expire(tx, before, limit, webhooks::scheduled_through(tx)?)
 }
@@ -205,7 +203,6 @@ struct Tally {
 }
 
 impl Tally {
-    /// Whether the run goes on to the next stage. A stage that failed leaves the rest to run.
     fn take(
         &mut self,
         stage: &'static str,

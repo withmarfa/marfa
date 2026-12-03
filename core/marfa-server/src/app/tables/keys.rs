@@ -1,5 +1,3 @@
-//! Sort keys for table columns requested by readers.
-
 use rusqlite::types::Value as Bound;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
@@ -9,13 +7,10 @@ use crate::app::items::sort_keys;
 pub(crate) use crate::app::items::sort_keys::Standing;
 use crate::app::refusal::{Refusal, Result};
 
-/// Small tables avoid the write cost of keeping sort keys.
 pub(super) const MIN_ROWS: i64 = sort_keys::MIN_ITEMS;
 
-/// Each pair adds a key per row and work on every write to its table.
 pub(super) const MAX_PAIRS: i64 = sort_keys::MAX_PAIRS;
 
-/// The declared order already has an index, and item references have no sort value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Keyed(Vec<Sorted>);
 
@@ -118,7 +113,6 @@ pub(super) fn add(
     Ok(true)
 }
 
-/// Readers stop using a dropped pair before cleanup starts removing its keys.
 pub(super) fn drop_unkept(tx: &Transaction<'_>, table: i64, keyed: &Keyed) -> Result<bool> {
     let mut dropped = false;
     for sorted in kept(tx, table)? {
@@ -167,7 +161,6 @@ pub(super) fn keepings_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<Ve
     )
 }
 
-/// Stops keeping every pair of a purged item's tables, whose keys go with its rows.
 pub(super) fn forget_tables_of(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     for kept in ["table_sort_indexes", "table_sort_indexes_dropping"] {
         tx.prepare_cached(&format!(
@@ -226,7 +219,6 @@ pub(super) fn keep(tx: &Transaction<'_>, table: i64, id: &str, kept: &[Sorted]) 
     Ok(())
 }
 
-/// Cleanup owns any remaining keys of dropped pairs.
 pub(super) fn forget(tx: &Transaction<'_>, table: i64, id: &str, kept: &[Sorted]) -> Result<()> {
     if kept.is_empty() {
         return Ok(());
@@ -274,7 +266,6 @@ fn drop_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i64>> {
     Ok(Some(removed))
 }
 
-/// Writes may already have keyed rows ahead of the fill cursor.
 pub(super) fn fill_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<Filled>> {
     if let Some(removed) = drop_page(tx, limit)? {
         return Ok(Some(Filled::Removed(removed)));
@@ -439,7 +430,6 @@ mod tests {
         assert!(add(&tx, 1, &keyed("number"), &a("number")).unwrap());
         let kept = kept(&tx, 1).unwrap();
         assert!(fill_page(&tx, 1_000).unwrap().is_some());
-        // A write behind the walk and one ahead of it, as `Batch` keys them.
         for id in ["000010", "002000"] {
             tx.execute(
                 "UPDATE table_rows SET body = jsonb('{\"a\": -1}') WHERE table_seq = 1 AND id = ?1",
@@ -454,7 +444,6 @@ mod tests {
         )
         .unwrap();
         forget(&tx, 1, "002001", &kept).unwrap();
-        // Pages report the keys they wrote: `002000` was keyed by its own write.
         assert_eq!(drain(&tx, 1_000), [999, 504]);
         assert_eq!(standing(&tx, 1, &a("number")).unwrap(), Standing::Ready);
         assert_eq!(count(&tx, "SELECT count(*) FROM table_row_keys"), rows - 1);

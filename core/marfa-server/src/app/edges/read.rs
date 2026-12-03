@@ -43,7 +43,6 @@ pub struct ItemListing {
     pub limit: i64,
 }
 
-/// The edge types a page asks its query for, so an edge the caller may not read is never decoded.
 #[derive(Debug, PartialEq, Eq)]
 enum Kinds {
     Every,
@@ -78,7 +77,6 @@ fn readable(tx: &Transaction<'_>, caller: &Caller, edge: &Edge) -> Result<bool> 
     )
 }
 
-/// The from items an edge page may open by, or `None` where every item is in reach.
 pub(super) fn from_reach(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -88,8 +86,6 @@ pub(super) fn from_reach(
     Ok((!reach.is_whole()).then_some(reach))
 }
 
-/// For each of `edge_types` the caller reads, how many of its edges the listing answers the
-/// caller; `None` where the listing refuses the caller outright.
 pub(crate) fn counts(
     read: &Reader<'_, '_>,
     edge_types: &[&str],
@@ -266,7 +262,6 @@ pub async fn of_item(
     .await
 }
 
-/// A block left empty says only that something hidden exists, so it goes.
 pub struct Blocks {
     pub text: String,
     pub far_ends: Vec<String>,

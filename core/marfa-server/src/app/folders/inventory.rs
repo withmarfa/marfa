@@ -1,5 +1,3 @@
-//! The active folders, newest first, without their settings.
-
 use serde_json::{Value, json};
 
 use super::FOLDER_TYPE;
@@ -17,7 +15,6 @@ pub struct Page {
     pub cursor: Option<String>,
 }
 
-/// The title with its whitespace trimmed and each run of it collapsed to one space.
 pub(super) fn shown(title: Option<&str>) -> String {
     let words: Vec<&str> = title.unwrap_or_default().split_whitespace().collect();
     if words.is_empty() {
@@ -27,7 +24,6 @@ pub(super) fn shown(title: Option<&str>) -> String {
     }
 }
 
-/// Folders are listed as `GET /items?type=system.folder` lists them, the source filter included.
 pub async fn list(app: &App, caller: &Caller, page: Page) -> Result<String> {
     reading(app, caller, move |read| {
         let mut after = page

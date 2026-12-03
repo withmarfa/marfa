@@ -1,6 +1,3 @@
-//! A confirmation binds deleting a connector, clearing its state or retiring an endpoint to what
-//! its preview showed, and the act runs in the write that spends it.
-
 use std::sync::Arc;
 
 use super::confirm::{self, Bound, Opening};
@@ -14,23 +11,14 @@ use crate::app::unit::Unit;
 pub const DELETE_TOOL: &str = "marfa_delete_connector";
 pub const RETIRE_TOOL: &str = "marfa_retire_endpoint";
 
-/// What a confirmed call did: `D` the change it made, `S` what a repeat reads of the change spent.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Confirmed<D = i64, S = i64> {
-    Done {
-        total: D,
-    },
-    /// This credential spent the token on this target, and that change committed.
-    Repeated {
-        total: S,
-    },
-    /// The token is not this credential's for this target, or it expired. Nothing was read.
+    Done { total: D },
+    Repeated { total: S },
     Stale,
-    /// The target is gone or not as the preview showed it.
     Changed,
 }
 
-/// The connector a delete names, or the source state a clear names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Registration,
@@ -128,7 +116,6 @@ pub fn retiring_token(
     issue(app, caller, RETIRE_TOOL, &target, retiring.digest())
 }
 
-/// A target that is no longer there reads as changed; a refusal of the caller stands.
 pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(found) => Ok(Some(found)),
@@ -166,7 +153,6 @@ where
     .await
 }
 
-/// [`confirmed`], answering the act's own result, and on a repeat what `repeat` reads in the write.
 pub(super) async fn confirmed_as<R, A, P, D, S>(
     app: &Arc<App>,
     caller: &Caller,
@@ -208,7 +194,6 @@ where
     .await
 }
 
-/// Deletes the registration, and answers how many runs went with it.
 pub async fn delete_confirmed(
     app: &Arc<App>,
     caller: &Caller,
@@ -231,7 +216,6 @@ pub async fn delete_confirmed(
     .await
 }
 
-/// Clears the source's state and agreements, and answers how many agreements went.
 pub async fn clear_confirmed(
     app: &Arc<App>,
     caller: &Caller,
@@ -257,7 +241,6 @@ pub async fn clear_confirmed(
     .await
 }
 
-/// Retires the endpoint.
 pub async fn retire_confirmed(
     app: &Arc<App>,
     caller: &Caller,

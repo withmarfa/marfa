@@ -26,9 +26,7 @@ const MAX_BLOB_HASHES: usize = 1_000;
 
 const BEAT: Duration = Duration::from_millis(25);
 const JOB_POINT: &str = "housekeeping:";
-/// The time one series may take to unfold in a read of occurrences.
 const UNFOLD_DEADLINE: &str = "unfold-deadline";
-/// What a `free` fault holds for a volume whose free space cannot be read.
 const FREE_UNKNOWN: u64 = u64::MAX;
 const STORE_CHECK_DEADLINE: &str = "store-check-deadline";
 const RELEASE_FEED: &str = "release-feed";
@@ -118,9 +116,7 @@ const HIDE_POSITION: &str = "hide:webhook-position";
 const HIDE_EVENTS: &str = "hide:event";
 const RESOLVE: &str = "resolve:";
 const TRUST: &str = "trust:";
-/// The argument prefix that makes every lookup of a host take the milliseconds after it.
 const STALL: &str = "stall:";
-/// The argument suffix that has a `fail` fault act on every reach of its write.
 const ALWAYS: &str = "always";
 
 const FAIL_JOB: &Point = &Point {
@@ -132,7 +128,6 @@ const FAIL_JOB: &Point = &Point {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Aim {
     action: Option<String>,
-    /// `None` acts on every reach.
     nth: Option<u32>,
 }
 
@@ -165,7 +160,6 @@ pub struct Released {
     names: Vec<String>,
 }
 
-/// Each admitted write's number and audit action, in the order the writer runs them.
 type Queue = Arc<Mutex<Vec<(u64, Option<&'static str>)>>>;
 
 #[derive(Debug, Default)]
@@ -175,7 +169,6 @@ pub struct Faults {
     next_queued: AtomicU64,
 }
 
-/// A write the writer has admitted and not yet started, listed until it is dropped.
 pub struct QueuedWrite {
     queued: Queue,
     number: u64,
@@ -529,7 +522,6 @@ fn judge(name: &str, arg: Option<&str>) -> Result<(Option<Aim>, Option<u64>), St
     }
 }
 
-/// One answer for each lookup, separated by `;`, each a list of addresses separated by `,`.
 fn answers(arg: &str) -> Result<Vec<Resolved>, String> {
     let refused = || {
         format!(
@@ -558,7 +550,6 @@ fn answers(arg: &str) -> Result<Vec<Resolved>, String> {
         .collect()
 }
 
-/// Host names are matched without regard to case, so a fault is stored under one spelling.
 fn normal(name: &str) -> std::borrow::Cow<'_, str> {
     if name.starts_with(RESOLVE) || name.starts_with(TRUST) {
         name.to_ascii_lowercase().into()
@@ -570,7 +561,6 @@ fn normal(name: &str) -> std::borrow::Cow<'_, str> {
 const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const PEM_END: &str = "-----END CERTIFICATE-----";
 
-/// The DER of a PEM text that is one X.509 certificate's section and nothing else but whitespace.
 fn one_certificate(pem: &str) -> Option<CertificateDer<'static>> {
     let text = pem.trim();
     if !text.starts_with(PEM_BEGIN)
@@ -585,7 +575,6 @@ fn one_certificate(pem: &str) -> Option<CertificateDer<'static>> {
     Some(certificate)
 }
 
-/// The certificate alone, as PEM, so no other text the argument carried is kept or listed.
 fn certificate_pem(certificate: &CertificateDer<'_>) -> String {
     let encoded = STANDARD.encode(certificate.as_ref());
     let mut pem = format!("{PEM_BEGIN}\n");
@@ -611,7 +600,6 @@ impl Faults {
         self.armed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Re-arming starts a fault again; a hold's waiters stay held. A refused fault is never armed.
     pub fn set(&self, name: &str, arg: Option<&str>) -> Result<(), String> {
         let (aim, number, hashes) = if LIES.iter().any(|(lie, _)| *lie == name) {
             (None, None, blob_hashes(arg)?)
@@ -689,7 +677,6 @@ impl Faults {
         }
     }
 
-    /// The audit action of each write waiting on the writer, in the order it will run.
     pub fn queued_writes(&self) -> Vec<Option<&'static str>> {
         self.queued
             .lock()
@@ -699,7 +686,6 @@ impl Faults {
             .collect()
     }
 
-    /// An uncounted hold selects every caller.
     fn selected(
         &self,
         point: &str,
@@ -738,7 +724,6 @@ impl Faults {
         }
     }
 
-    /// Holds a write with an open transaction; queued writes wait while it is held.
     pub fn hold_beating(&self, point: &Point, pulse: &Pulse) {
         if let Some((gate, _waiting)) = self.selected(point.name, None) {
             let _holding = pulse.hold();
@@ -798,7 +783,6 @@ impl Faults {
         true
     }
 
-    /// Each lookup fires once; the last scripted answer repeats.
     pub fn resolve(&self, host: &str) -> Option<Resolved> {
         let name = format!("{RESOLVE}{}", host.to_ascii_lowercase());
         let mut armed = self.armed();
@@ -810,7 +794,6 @@ impl Faults {
         lookups.into_iter().nth(at)
     }
 
-    /// The one certificate a metadata document fetch from `host` accepts, byte for byte.
     pub fn trusted_certificate(&self, host: &str) -> Option<CertificateDer<'static>> {
         let name = format!("{TRUST}{}", host.to_ascii_lowercase());
         let mut armed = self.armed();
@@ -820,7 +803,6 @@ impl Faults {
         Some(certificate)
     }
 
-    /// How long a lookup of `host` takes before it answers, when a fault stalls it.
     pub fn stall(&self, host: &str) -> Option<Duration> {
         let name = format!("{RESOLVE}{}", host.to_ascii_lowercase());
         let mut armed = self.armed();
@@ -840,7 +822,6 @@ impl Faults {
             .map(Duration::from_millis)
     }
 
-    /// How long a store is given to answer, when a test has shortened it.
     pub fn store_check_deadline(&self) -> Option<Duration> {
         self.armed()
             .iter()
@@ -849,7 +830,6 @@ impl Faults {
             .map(Duration::from_millis)
     }
 
-    /// What a blob fault makes the disk store read of `hash`, if one names it.
     pub fn lie(&self, hash: &str) -> Option<Lie> {
         let armed = self.armed();
         LIES.iter()
@@ -861,8 +841,6 @@ impl Faults {
             .map(|(_, lie)| *lie)
     }
 
-    /// The disk store deleted `hash`, which ends every blob fault on it, or placed it,
-    /// which ends only its loss.
     pub fn heal(&self, hash: &str, placed: bool) {
         for fault in self.armed().iter_mut() {
             if fault.name == LOSE_BLOB
@@ -929,7 +907,6 @@ impl Faults {
             .any(|fault| fault.name == name && fault.arg.as_deref() == Some(id))
     }
 
-    /// What a `free` fault sets for the volume: its bytes, or `None` for free space that cannot be read.
     pub fn free(&self, volume: Volume) -> Option<Option<u64>> {
         self.armed()
             .iter()
@@ -938,7 +915,6 @@ impl Faults {
             .map(|bytes| (bytes != FREE_UNKNOWN).then_some(bytes))
     }
 
-    /// What a `size` fault sets for the volume: its bytes, or `None` for a size that cannot be read.
     pub fn size(&self, volume: Volume) -> Option<Option<u64>> {
         self.armed()
             .iter()
@@ -947,13 +923,11 @@ impl Faults {
             .map(|bytes| (bytes != FREE_UNKNOWN).then_some(bytes))
     }
 
-    /// Whether `refuse:<point>` is armed, without counting a refusal.
     pub fn is_refusing(&self, point: &Point) -> bool {
         let name = format!("refuse:{}", point.name);
         self.armed().iter().any(|fault| fault.name == name)
     }
 
-    /// Whether `refuse:<point>` is armed. Each call that finds it counts one refusal.
     pub fn refusing(&self, point: &Point) -> bool {
         let name = format!("refuse:{}", point.name);
         let mut armed = self.armed();
@@ -968,7 +942,6 @@ impl Faults {
         self.armed().iter().any(|fault| fault.name == HIDE_POSITION)
     }
 
-    /// The ids `hide:event` makes the log read as absent.
     pub fn hidden_events(&self) -> Option<(i64, i64)> {
         self.armed()
             .iter()

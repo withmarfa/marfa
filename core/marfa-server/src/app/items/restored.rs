@@ -1,5 +1,3 @@
-//! An item written as its archive line holds it; a digest lends only where the line says.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use marfa_rules::{number, time, validation};
@@ -17,16 +15,12 @@ const RESTORED: &str = "restored:";
 const APP_SOURCE: &str = "oauth:";
 const CONNECTION: &str = "system.connection";
 
-/// What a restore did with one item line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Restored {
-    /// Written as the row of this sequence number, which the item's versions are written under.
     Written(i64),
-    /// The instance holds the line's id, natural key or link already, and keeps its own row.
     Duplicate,
 }
 
-/// The code a restored row of `source` is kept under: an app's source keeps no authority.
 pub fn restored_source(source: &str) -> String {
     let named = source.trim_start().to_ascii_lowercase();
     if named.starts_with(APP_SOURCE) {
@@ -63,7 +57,6 @@ fn writer_of(value: Option<&Value>) -> Option<Writer> {
     })
 }
 
-/// The digests a line says lent; a list of anything else lends nothing.
 fn lending(value: Option<&Value>) -> BTreeSet<String> {
     value
         .and_then(Value::as_array)
@@ -77,7 +70,6 @@ fn lending(value: Option<&Value>) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// The snapshot ids of `ids` that the instance's history already holds.
 pub fn held_snapshots(
     tx: &Transaction<'_>,
     ids: impl Iterator<Item = String>,
@@ -85,9 +77,6 @@ pub fn held_snapshots(
     rows::snapshot_ids(tx, ids)
 }
 
-/// The cascade mark a line holds: the item its trash was keyed to, with that item's type, which
-/// the instance's own row gives where it holds one and `archived_types` gives otherwise. A name
-/// held by neither leaves the item its own trash.
 fn mark_of(
     tx: &Transaction<'_>,
     item: &Map<String, Value>,
@@ -110,9 +99,6 @@ fn mark_of(
     }))
 }
 
-/// Writes the item an archive line holds, already judged by the archive's row checks, unless
-/// the instance holds its id, natural key or link. `archived_types` holds the type of each item
-/// a cascade mark in the archive names.
 pub fn restore(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
@@ -259,8 +245,6 @@ pub fn restore(
     Ok(Restored::Written(row.seq))
 }
 
-/// Refuses an archive whose item holds an extension that a write refuses, even for an item the
-/// instance already holds.
 fn refuse_extensions(line: &Value, id: &str) -> Result<()> {
     let held = line
         .pointer("/metadata/extensions")
@@ -284,7 +268,6 @@ fn refuse_extensions(line: &Value, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Requires a checked snapshot; an existing snapshot ID refuses the restore.
 pub fn restore_version(
     tx: &Transaction<'_>,
     seq: i64,
@@ -337,7 +320,6 @@ pub fn restore_version(
     references::archived(&properties, &BTreeSet::new()).apply(tx, Row::Version(seq, version))
 }
 
-/// Brings the search index up to the rows written so far.
 pub fn settle(tx: &Transaction<'_>, catalog: &Catalog) -> Result<()> {
     index::settle(tx, &catalog.rules)
 }

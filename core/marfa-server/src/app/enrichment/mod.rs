@@ -29,12 +29,10 @@ use crate::settings::registry::{
 };
 use queue::{Cap, Signatures, Why};
 
-/// How long reading one file may take.
 const ITEM_TIME_LIMIT: Duration = Duration::from_secs(60);
 
 const ACTION: &str = "item.enrich";
 
-/// What one run reads by: the settings as they stand when it starts.
 struct Plan {
     options: Options,
     ocr: bool,
@@ -99,7 +97,6 @@ impl Plan {
     }
 }
 
-/// What a record is judged by when it is read back.
 pub(crate) struct Outlook {
     enabled: bool,
     max_attempts: i64,
@@ -117,7 +114,6 @@ impl Outlook {
     }
 }
 
-/// What became of a file item's bytes, or `None` for an item that is no file or names none.
 pub(crate) fn reading_of(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -157,7 +153,6 @@ pub(crate) fn reading_of(
         _ if record.due => not_read("disabled"),
         _ if record.filled => json!({ "state": "filled" }),
         "read" => json!({ "state": "read" }),
-        // Waiting with no attempt left.
         "waiting" => not_read("failed"),
         _ => {
             let mut skipped = json!({ "state": "not_read", "reason": record.reason });
@@ -169,25 +164,19 @@ pub(crate) fn reading_of(
     }))
 }
 
-/// Settles what the last process was reading when it ended.
 pub(crate) fn release(tx: &Transaction<'_>) -> Result<()> {
     queue::release(tx)
 }
 
-/// What becomes of a file once it has been read or refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fate {
     Read,
     Skip(Why),
-    /// Tried and failed: offered again until its attempts run out.
     Retry,
-    /// No reader could start or confine itself. The file was not tried.
     Untried,
-    /// The store did not give the bytes. The file was not tried.
     Unreached,
 }
 
-/// How a run counts a file that wrote nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Count {
     Extracted,
@@ -221,7 +210,6 @@ fn fate_of_refusal(refusal: &Unread, plan: &Plan) -> Fate {
     }
 }
 
-/// What a reading gives the item, and the file's fate.
 struct Judged {
     text: Option<String>,
     size: Option<(u32, u32)>,
@@ -294,7 +282,6 @@ fn blocked(error: tokio::task::JoinError) -> Refusal {
     Refusal::internal(&format!("a file reading did not finish: {error}"))
 }
 
-/// The files to read next, once the settings have brought back the skips they reverse.
 async fn pick(app: &Arc<App>, plan: &Plan) -> Result<(Vec<(i64, String)>, bool)> {
     let (signatures, attempts) = (plan.signatures.clone(), plan.attempts());
     let due = {
@@ -320,9 +307,7 @@ async fn pick(app: &Arc<App>, plan: &Plan) -> Result<(Vec<(i64, String)>, bool)>
     Ok((files, more))
 }
 
-/// What the write before a reading found.
 enum Begun {
-    /// Nothing to read, and nothing to count.
     Nothing,
     Reading(Offered),
 }
@@ -372,7 +357,6 @@ fn record(
     }
 }
 
-/// Settles a reading in the transaction that checks its inputs still stand.
 async fn store(
     app: &Arc<App>,
     plan: &Plan,
@@ -417,7 +401,6 @@ async fn store(
     .await
 }
 
-/// A reading that did not happen is settled the way a refusal of the same kind is.
 async fn settle(
     app: &Arc<App>,
     plan: &Plan,
@@ -443,16 +426,12 @@ async fn settle(
     .await
 }
 
-/// Failed opens in a row after which an object store counts as down for the rest of a run.
 const STORE_MISSES: u32 = 2;
 
-/// What a run learned about the object stores: a remote store is asked no more once it is down.
 #[derive(Default)]
 struct Outage {
     down: HashSet<String>,
-    /// Failed opens in a row for each remote store, which any file it serves ends.
     misses: HashMap<String, u32>,
-    /// Files that failed alone, put behind every other file when the run ends.
     stranded: Vec<(i64, Hash)>,
 }
 
@@ -464,7 +443,6 @@ impl Outage {
         live
     }
 
-    /// Whether every copy of the file is in a store that is down.
     async fn holds(&self, app: &Arc<App>, hash: &Hash) -> bool {
         if self.down.is_empty() {
             return false;
@@ -473,7 +451,6 @@ impl Outage {
         !live.is_empty() && live.iter().all(|copy| self.down.contains(&copy.store_id))
     }
 
-    /// A file served by its only store shows that the store answers.
     async fn opened(&mut self, app: &Arc<App>, hash: &Hash) {
         if self.misses.is_empty() {
             return;
@@ -483,7 +460,6 @@ impl Outage {
         }
     }
 
-    /// One file that will not open, or a shortage of room here, says nothing of the stores.
     async fn failed(&mut self, app: &Arc<App>, seq: i64, hash: &Hash, refusal: &Refusal) {
         self.stranded.push((seq, hash.clone()));
         if refusal.code != Code::BlobStoreUnavailable {
@@ -501,7 +477,6 @@ impl Outage {
         }
     }
 
-    /// Hands the files that failed alone to the back of the line, behind the files deferred this run.
     async fn put_behind(&mut self, app: &Arc<App>) -> Result<()> {
         let stranded = std::mem::take(&mut self.stranded);
         if stranded.is_empty() {
@@ -517,14 +492,11 @@ impl Outage {
     }
 }
 
-/// What one file came to.
 enum Step {
     Counted(Count),
-    /// Not tried or not readable now, and handed back with its attempt: the sweep gains nothing.
     Refunded,
 }
 
-/// The reading itself, on a thread of its own: the file is read in a process of its own too.
 async fn read_blocking(
     file: Opened,
     mime: String,
@@ -539,7 +511,6 @@ async fn read_blocking(
     .map_err(blocked)
 }
 
-/// What one file came to. An `Err` is the server's own fault and ends the run.
 async fn one(
     app: &Arc<App>,
     plan: &Plan,

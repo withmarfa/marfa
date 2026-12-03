@@ -33,7 +33,6 @@ fn reserved(type_id: &str) -> Refusal {
     )
 }
 
-/// The refusal of a state change that names a state the item is not in.
 pub(crate) fn state_moved(from: &str, actual: &str) -> Refusal {
     Refusal::new(
         Code::StateConflict,
@@ -54,7 +53,6 @@ pub(super) fn invalid_transition(from: &str, to: &str) -> Refusal {
 /// could not write itself through the same door, nor anything it reaches only through one.
 struct Carried<'g, 'a, 'c> {
     gate: &'g Gate<'a, 'c>,
-    /// Whether the caller is a connector key, so the walk is held to what it could write.
     bound: bool,
 }
 
@@ -126,8 +124,6 @@ impl<'c> Gate<'_, 'c> {
         })
     }
 
-    /// Whether the caller is a connector key: the key of a plugin's connector, or one that holds a
-    /// registration, read on the state this write commits.
     fn connector_key(&self) -> Result<bool> {
         Ok(match self.caller {
             Caller::Key(key) => {
@@ -138,8 +134,6 @@ impl<'c> Gate<'_, 'c> {
         })
     }
 
-    /// Whether a walk may carry the item `id`: for a connector key, only one it could write
-    /// itself, decided on the state this write commits.
     fn carries(&self, id: &str) -> Result<bool> {
         Ok(rows::by_id(self.tx, id)?.is_none_or(|row| {
             !is_system(&row.type_id)
@@ -157,8 +151,6 @@ impl<'c> Gate<'_, 'c> {
         }
     }
 
-    /// The gate for an item of `type_id` under `source`, where the write knows it. No caller may
-    /// write a `system.*` type through an item door: only the server's own writes reach those.
     pub fn type_gate_under(&self, type_id: &str, source: Option<&str>) -> Result<()> {
         self.type_map_gate(type_id, source)?;
         if is_system(type_id) && !self.server_own {
@@ -186,7 +178,6 @@ impl<'c> Gate<'_, 'c> {
         self.type_gate_under(&row.type_id, Some(&row.source))
     }
 
-    /// The gate for a row a move takes onto `to`, opening a former target for an open rewrite.
     pub fn moving_gate(&self, row: &Item, to: &str) -> Result<()> {
         if !self.caller.moves_back(&row.type_id, &row.source, to) {
             return self.row_gate(row);
@@ -215,7 +206,6 @@ impl<'c> Gate<'_, 'c> {
             .ok_or_else(not_found)
     }
 
-    /// The row as the owner's bin and history doors see it.
     pub fn owner_row(&self, id: &str) -> Result<Item> {
         let levers = self.caller.levers()?;
         rows::by_id(self.tx, id)?
@@ -229,7 +219,6 @@ impl<'c> Gate<'_, 'c> {
         self.writable_row_moving(id, None)
     }
 
-    /// As `writable_row`, for a write that moves the row onto `to` where it names one.
     pub fn writable_row_moving(&self, id: &str, to: Option<&str>) -> Result<Item> {
         let row = self.readable_row(id)?;
         if row.state == "trashed" {
@@ -297,13 +286,11 @@ pub(super) struct Moving {
     pub mark: Option<Mark>,
 }
 
-/// Each edge with its from item as it stood, since the from item can go in the same purge.
 pub(super) struct Purging {
     pub item: Item,
     pub edges: Vec<(Edge, Item)>,
 }
 
-/// The rows named stand in the order named; what moves stands leaves first, each group's root last.
 pub(super) struct Plan {
     pub named: Vec<Item>,
     pub moving: Vec<Moving>,
@@ -335,7 +322,6 @@ fn out_of_bin(tx: &Transaction<'_>, closure: &Closure) -> Result<Vec<Item>> {
     Ok(rows_moved)
 }
 
-/// How a row leaves for the bin: a `system.*` row by revocation, unmarked.
 fn moving(item: Item, mark: Option<Mark>) -> Moving {
     if is_system(&item.type_id) {
         return Moving {
@@ -517,14 +503,12 @@ fn goes_with_hosts(gate: &Gate<'_, '_>, part: &Item, going: &HashSet<String>) ->
         .all(|link| going.contains(&link.to)))
 }
 
-/// The most items one purge of chosen rows takes, since it takes them all in one write.
 const CHOSEN_CAP: usize = 1_000;
 
 fn over_cap(message: &'static str) -> Refusal {
     Refusal::new(Code::BulkCapExceeded, message).with_detail("cap", CHOSEN_CAP)
 }
 
-/// Each edge stands with the first row of the walk that touches it.
 fn purge_walk(gate: &Gate<'_, '_>, named: &[Item], cap: usize) -> Result<Vec<Purging>> {
     let mut going: HashSet<String> = named.iter().map(|row| row.id.clone()).collect();
     let too_many = || {
@@ -559,7 +543,6 @@ fn purge_walk(gate: &Gate<'_, '_>, named: &[Item], cap: usize) -> Result<Vec<Pur
     Ok(purging)
 }
 
-/// The edges touching `id` that no earlier row took, each with its source.
 fn edges_taken(
     tx: &Transaction<'_>,
     id: &str,
@@ -578,7 +561,6 @@ fn edges_taken(
     Ok(edges)
 }
 
-/// A purge of exactly `rows`; a part or neighbor outside them loses only the edge.
 pub(super) fn rows_walk(tx: &Transaction<'_>, rows: Vec<Item>) -> Result<Vec<Purging>> {
     let mut taken = HashSet::new();
     rows.into_iter()
@@ -608,7 +590,6 @@ fn purged(gate: &Gate<'_, '_>, asked: &[Asked], cap: usize) -> Result<Plan> {
     })
 }
 
-/// One walk from every chosen row at once, so a part two chosen hosts share goes with them.
 pub(super) fn chosen(gate: &Gate<'_, '_>, ids: &[String]) -> Result<Plan> {
     gate.caller.require(Permission::ItemsPurge)?;
     let mut seen = HashSet::new();
@@ -647,8 +628,6 @@ pub(super) fn fitting(gate: &Gate<'_, '_>, ids: &[String]) -> Result<usize> {
     Ok(fits)
 }
 
-/// What an item holds beside its row that its purge deletes, read once for both the preview's
-/// counts and the token.
 pub(super) struct Held {
     pub versions: i64,
     pub tags: i64,
@@ -668,7 +647,6 @@ fn counted(digest: &mut Sha256, count: usize) {
     digest.update((count as u64).to_le_bytes());
 }
 
-/// Content only: a time a running system rewrites would make a token stale for nothing.
 fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
     let holding = rows::holding(tx, item.seq)?;
     let tables = crate::app::tables::hosted(tx, item.seq)?;
@@ -706,8 +684,6 @@ fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
     })
 }
 
-/// Every item and edge the walk takes, at the version it stands at, and what each item holds,
-/// with each item's holding in walk order.
 pub(super) fn walk_held(tx: &Transaction<'_>, purging: &[Purging]) -> Result<(String, Vec<Held>)> {
     let holdings = purging
         .iter()
@@ -747,7 +723,6 @@ pub(super) struct Returning {
     pub with_type: String,
 }
 
-/// A part comes back through its host instead.
 fn beneath_marked(gate: &Gate<'_, '_>, row: &Item, mark: &Mark) -> Result<Vec<Item>> {
     let mut found = Vec::new();
     for id in graph::cascade_reach(&gate.carried()?, &row.id)? {

@@ -1,5 +1,3 @@
-//! The secrets sign-in hands out. Each is stored only as its digest.
-
 use crate::app::refusal::{Refusal, Result};
 
 const ACCESS_PREFIX: &str = "marfa_at_";

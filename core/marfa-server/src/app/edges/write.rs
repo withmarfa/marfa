@@ -34,7 +34,6 @@ pub struct Writing<'a, 't, 'c> {
     pub unit: &'a Unit<'t, 'c>,
     pub catalog: &'a Catalog,
     pub claim: Option<&'a Claim>,
-    /// A page leaves its own audit entries, not one for each edge.
     pub audited: bool,
 }
 
@@ -45,10 +44,7 @@ pub enum By {
     /// stands, so listing order decides nothing. What reads only the edge and its ends was judged
     /// by [`inline_gates`], before the item's version.
     Inline,
-    /// Held to the writer's grants and every rule but the property schema: the edge stands as
-    /// stored, and each digest it names keeps the standing it has on the edge `seq`.
     Copy(i64),
-    /// Written whatever the writer's edge grants.
     Link,
 }
 
@@ -74,12 +70,10 @@ pub struct Delete {
     pub from_version: Option<i64>,
 }
 
-/// An edge as the item at one end names it: by its type's ID, or by its reverse name.
 pub struct Named {
     pub item_id: String,
     pub other_id: String,
     pub name: String,
-    /// The version the writer holds of `item_id`, whichever end it is.
     pub version: i64,
 }
 
@@ -93,7 +87,6 @@ pub enum Op {
 
 pub enum Wrote {
     Created(Edge),
-    /// A create repeating an edge that stands, written by nothing.
     Repeated(Edge),
     Updated(Edge),
     Deleted(Edge),
@@ -160,7 +153,6 @@ fn invalid_property(path: &str, message: String) -> Refusal {
         .with_detail("errors", json!([{ "path": path, "message": message }]))
 }
 
-/// An unregistered type's parent and roles are not known, so only a list open to every type takes it.
 fn admitted(catalog: &Catalog, constraints: &[String], type_id: &str) -> bool {
     match lineage_of(catalog.types.rows(), type_id) {
         Some(lineage) => lineage_admits(&lineage, constraints),
@@ -204,7 +196,6 @@ pub(crate) fn judge_restored_ends(
     Ok(())
 }
 
-/// What the checks on the item at one end of an edge read of it.
 #[derive(Clone, Copy)]
 pub(crate) struct Endpoint<'a> {
     pub id: &'a str,
@@ -258,7 +249,6 @@ impl<'a, 't, 'c> Writing<'a, 't, 'c> {
 }
 
 impl<'c> Writing<'_, '_, 'c> {
-    /// The edge type `name` is the reverse name of. An edge type's ID wins over a reverse name.
     fn reverse_of(&self, name: &str) -> Option<&EdgeType> {
         if self.catalog.edge_kind(name).is_some() {
             return None;
@@ -273,7 +263,6 @@ impl<'c> Writing<'_, '_, 'c> {
             .filter(|row| self.caller().may_read_item(&row.type_id, &row.source)))
     }
 
-    /// An item keeps its version as it goes to the bin, so its state is asked too.
     fn require_unchanged(&self, named: &Named, missing: fn(&str) -> Refusal) -> Result<()> {
         let item = self
             .readable_item(&named.item_id)?
@@ -393,7 +382,6 @@ impl<'c> Writing<'_, '_, 'c> {
             .ok_or_else(|| from_missing(id))
     }
 
-    /// A row in the bin takes only a part arriving late.
     fn row_as_to(&self, kind: &EdgeType, id: &str) -> Result<Item> {
         let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
         let parts = OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts;
@@ -472,7 +460,6 @@ impl<'c> Writing<'_, '_, 'c> {
         })
     }
 
-    /// The refusals that read only the edge and its ends, in the order of `POST /edges`.
     fn judge_stated(
         &self,
         kind: &EdgeType,
@@ -490,7 +477,6 @@ impl<'c> Writing<'_, '_, 'c> {
         self.judge_ends(kind, from, (&to).into())
     }
 
-    /// An edge that cascades asks for write on its to item's type.
     fn judge_cascade(&self, kind: &EdgeType, to: Endpoint<'_>) -> Result<()> {
         if OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::Cascade {
             self.note(Need::CascadeTo {
@@ -663,8 +649,6 @@ impl<'c> Writing<'_, '_, 'c> {
         Ok(Wrote::Created(edge))
     }
 
-    /// Writes an archived edge as the line holds it, or names why a restore skips it: the code
-    /// `POST /edges` would refuse it with, judged as a restore judges an edge.
     pub(crate) fn restore(&self, line: &Value) -> Result<Option<String>> {
         let skip = |reason: &str| Ok(Some(reason.to_string()));
         let Some(edge) = line.get("edge").and_then(Value::as_object) else {
@@ -734,7 +718,6 @@ impl<'c> Writing<'_, '_, 'c> {
         Ok(None)
     }
 
-    /// Refusals a restored edge meets; its properties stand as stored.
     fn judge_restored(
         &self,
         edge_type: &str,
@@ -1014,7 +997,6 @@ fn names_a_file_inside_folder(text: &str) -> bool {
     edges::depth_inside_folder(text).is_some_and(|depth| depth > 0)
 }
 
-/// Whether a write would accept `text` as the `path` of an `in-folder` edge.
 pub(super) fn folder_path_accepted(text: &str) -> bool {
     has_folder_path_length(text) && names_a_file_inside_folder(text)
 }
@@ -1059,7 +1041,6 @@ fn judge_folder(properties: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/// With a `claim`, the answer is recorded under it in the same transaction.
 pub async fn run(app: &App, caller: &Caller, claim: Option<Claim>, op: Op) -> Result<Done> {
     let cache = app.catalog_handle();
     let action = match op {
@@ -1108,7 +1089,6 @@ pub fn write(writing: &Writing<'_, '_, '_>, op: Op, by: By) -> Result<Wrote> {
     }
 }
 
-/// `purged_with` names the purge that took the edge.
 pub(crate) fn announce(
     unit: &Unit<'_, '_>,
     event_type: &'static str,
@@ -1146,11 +1126,9 @@ pub(crate) fn touching(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Vec<E
     rows::touching(tx, id)
 }
 
-/// The edges an item write names, as each name with the items at the other end.
 #[derive(Debug, Default)]
 pub struct Inline {
     pub listed: Vec<(String, Vec<String>)>,
-    /// Whether a name may be a reverse name, whose edges are only ever added.
     pub reverse_names: bool,
 }
 
@@ -1180,7 +1158,6 @@ fn once(targets: &[String]) -> Vec<&String> {
         .collect()
 }
 
-/// An edge that stands asks only for write on its type and a read of its other end.
 pub(crate) fn inline_gates(
     writing: &Writing<'_, '_, '_>,
     item: Endpoint<'_>,
@@ -1282,7 +1259,6 @@ pub(crate) fn inline_gates(
     Ok(())
 }
 
-/// Whether `inline` would change the edges from the item, and whether it would add any to it.
 pub(crate) fn inline_differs(
     writing: &Writing<'_, '_, '_>,
     item_id: &str,
@@ -1503,7 +1479,6 @@ pub(crate) fn copy_edges(
     Ok(())
 }
 
-/// Only a refusal of one edge leaves the copy going; a failed store ends it.
 fn left_out(writing: &Writing<'_, '_, '_>, made: Result<Wrote>) -> Result<()> {
     match made {
         Err(refusal) if refusal.code.status() >= 500 || writing.tx().is_autocommit() => {
@@ -1513,8 +1488,6 @@ fn left_out(writing: &Writing<'_, '_, '_>, made: Result<Wrote>) -> Result<()> {
     }
 }
 
-/// A `references` edge from the copy to each of `named`, written as its writer would write it. One
-/// the writer may not make, or the copy holds already, is left out without a word.
 pub(crate) fn copy_references(
     writing: &Writing<'_, '_, '_>,
     copy: &Item,

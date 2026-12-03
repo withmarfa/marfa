@@ -37,11 +37,7 @@ const NO_LONGER_PURGES: &str = "The credential that queued this job no longer ho
 
 enum Ran {
     Done,
-    /// A fault stopped the job at checkpoint `at`; it is tried again from there after a pause.
-    Stalled {
-        cause: Refusal,
-        at: Option<i64>,
-    },
+    Stalled { cause: Refusal, at: Option<i64> },
     Stopped,
 }
 
@@ -60,7 +56,6 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-/// The pause before try `tries + 1`, doubling from `FIRST_RETRY`.
 fn backoff(tries: u32) -> Duration {
     FIRST_RETRY * 2u32.pow(tries.clamp(1, TRIES) - 1)
 }
@@ -231,7 +226,6 @@ fn stalled_by(refusal: &Refusal, at: Option<i64>) -> Ran {
     }
 }
 
-/// Ends a job that met a fault on every try, with what it had done.
 async fn give_up(app: &App, id: &str, cause: &Refusal) -> Result<()> {
     let id = id.to_string();
     let reason = format!(
@@ -275,7 +269,6 @@ fn error_entry(id: &str, refusal: &Refusal) -> Value {
     entry
 }
 
-/// A refusal that is a verdict on the row, not a fault of the transaction.
 fn refuses_row(refusal: &Refusal) -> bool {
     !refusal.commit_failed && refusal.code.status() < 500 && refusal.code != Code::Unauthorized
 }
@@ -326,7 +319,6 @@ fn record_chunk(unit: &Unit<'_, '_>, job: &Job, to: i64, tally: &Tally) -> Resul
     })
 }
 
-/// Only the worker moves a checkpoint, so this is where the next chunk starts.
 async fn checkpoint(app: &App, id: &str) -> Result<Option<i64>> {
     let id = id.to_string();
     app.db
@@ -334,7 +326,6 @@ async fn checkpoint(app: &App, id: &str) -> Result<Option<i64>> {
         .await
 }
 
-/// Ends after the item whose running total of bytes passes `CHUNK_BYTES`.
 async fn chunk(app: &App, id: &str, tried: &Arc<AtomicI64>) -> Result<Chunk> {
     let id = id.to_string();
     let cache = app.catalog_handle();

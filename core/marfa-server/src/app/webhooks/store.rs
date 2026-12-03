@@ -1,5 +1,3 @@
-//! Every statement about subscriptions, their deliveries and the sender's place in the log.
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::access::Maker;
@@ -14,7 +12,6 @@ pub struct Subscription {
     pub type_filter: Option<String>,
     pub secret: String,
     pub active: bool,
-    /// Advances with each change to `url`, `events`, `type_filter`, `active` or `secret`, and no other.
     pub version: i64,
     pub maker: Maker,
     pub starts_after: i64,
@@ -142,7 +139,6 @@ fn turn(tx: &Transaction<'_>, maker: &Maker) -> Result<()> {
     Ok(())
 }
 
-/// Counts changes to the maker's subscription set, including deletion by another credential.
 pub fn turns(tx: &Transaction<'_>, maker: &Maker) -> Result<i64> {
     let (key_id, grant_id) = maker_columns(maker);
     Ok(tx
@@ -171,7 +167,6 @@ pub fn delete_for_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<usize> {
     Ok(tx.execute("DELETE FROM webhooks WHERE grant_id = ?1", [grant_id])?)
 }
 
-/// `reach` is the maker whose subscriptions the caller reaches, or `None` for every one.
 pub fn by_id(
     tx: &Transaction<'_>,
     id: &str,
@@ -215,7 +210,6 @@ pub fn any_active(tx: &Transaction<'_>) -> Result<bool> {
     )?)
 }
 
-/// The newest log id deliveries have been queued through; `None` while the row is missing.
 pub fn position(tx: &Transaction<'_>) -> Result<Option<i64>> {
     Ok(tx
         .query_row(
@@ -309,7 +303,6 @@ fn delivery_of(row: &Row<'_>) -> rusqlite::Result<Delivery> {
 
 pub struct Queued<'a> {
     pub id: &'a str,
-    /// Why the delivery is recorded canceled instead of queued, keeping no payload.
     pub unsent: Option<&'a str>,
     pub webhook_id: &'a str,
     pub event_id: i64,
@@ -321,7 +314,6 @@ pub struct Queued<'a> {
     pub at: &'a str,
 }
 
-/// Answers whether the delivery is new: one subscription has one delivery of an event.
 pub fn queue(tx: &Transaction<'_>, queued: &Queued<'_>) -> Result<bool> {
     let added = tx.execute(
         "INSERT INTO webhook_deliveries (id, webhook_id, event_id, event_type, type, source, \
@@ -345,14 +337,12 @@ pub fn queue(tx: &Transaction<'_>, queued: &Queued<'_>) -> Result<bool> {
     Ok(added == 1)
 }
 
-/// The deliveries a subscription holds pending, and the bytes of their payloads.
 pub fn backlog(tx: &Transaction<'_>, webhook_id: &str) -> Result<(i64, i64)> {
     Ok(tx
         .prepare_cached("SELECT pending, pending_bytes FROM webhooks WHERE id = ?1")?
         .query_row([webhook_id], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
-/// Returns each active subscription's first consecutive failure, oldest first.
 pub fn failing(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT id, failing_since FROM webhooks WHERE active = 1 AND failing_since IS NOT NULL \
@@ -372,7 +362,6 @@ pub fn delivery(tx: &Transaction<'_>, webhook_id: &str, id: &str) -> Result<Opti
         .optional()?)
 }
 
-/// The delivery with its stored event, while it is still pending.
 pub fn pending(tx: &Transaction<'_>, id: &str) -> Result<Option<(Delivery, String)>> {
     Ok(tx
         .query_row(
@@ -407,11 +396,9 @@ pub fn page(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A subscription's maker as one text, the same for every subscription the maker holds.
 const MAKER: &str = "SELECT id, CASE WHEN key_id IS NOT NULL THEN 'key:' || key_id \
      ELSE 'grant:' || grant_id END AS maker FROM webhooks";
 
-/// A delivery that has fallen due, and the maker whose share its attempt takes.
 pub struct Due {
     pub id: String,
     pub maker: String,
@@ -424,7 +411,6 @@ fn due_rows() -> String {
     )
 }
 
-/// One due delivery per idle subscription; a maker alone may pass its `share`, up to `beyond_share` rows in all.
 pub fn due(
     tx: &Transaction<'_>,
     now_ms: i64,
@@ -495,7 +481,6 @@ pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<(
     Ok(())
 }
 
-/// Redelivery needs the payload. An unsent failure starts no Attention timer.
 pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \
@@ -514,7 +499,6 @@ pub fn cancel_all(tx: &Transaction<'_>, webhook_id: &str, error: &str, at: &str)
     Ok(())
 }
 
-/// What an attempt that got as far as the network leaves on its delivery.
 pub struct Recorded<'a> {
     pub status: Status,
     pub status_code: Option<u16>,
@@ -853,7 +837,6 @@ mod tests {
         assert_eq!(rows("b"), (0, 0), "the deliveries went with their key");
     }
 
-    /// A database at schema version 14, holding the key `k1`.
     fn before_backlog() -> rusqlite::Connection {
         use crate::db::migrate::MIGRATIONS;
         let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -869,7 +852,6 @@ mod tests {
         crate::db::migrate::upgrade(db, crate::db::migrate::MIGRATIONS, 14).unwrap();
     }
 
-    /// Delivery rows `(webhook_id, status, cycle_attempt, updated_at)`, numbered from `first`.
     fn attempted(db: &rusqlite::Connection, first: i64, rows: &[(&str, &str, i64, &str)]) {
         for (seq, (hook, status, cycle, at)) in (first..).zip(rows.iter()) {
             let payload = if *status == "pending" || *status == "failed" {
@@ -1061,7 +1043,6 @@ mod tests {
         assert_eq!(changed.updated_at, "2026-01-02T00:00:00.000Z");
     }
 
-    /// An empty database made from the baseline, with no foreign keys so a test need not make each maker.
     fn baseline() -> rusqlite::Connection {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.pragma_update(None, "foreign_keys", false).unwrap();
@@ -1069,7 +1050,6 @@ mod tests {
         db
     }
 
-    /// Subscriptions `(id, key_id, grant_id)` as SQL, an empty maker standing for none.
     fn webhooks(rows: &[(&str, &str, &str)]) -> String {
         let maker = |id: &str| {
             if id.is_empty() {
@@ -1096,7 +1076,6 @@ mod tests {
         )
     }
 
-    /// Delivery rows `(seq, webhook_id, status, due_at in ms)` as an SQL insert, each time stamped.
     fn deliveries(rows: &[(i64, &str, &str, i64)]) -> String {
         let values = rows
             .iter()

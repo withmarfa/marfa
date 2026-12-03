@@ -10,10 +10,8 @@ use subtle::ConstantTimeEq;
 use crate::app::clock::{Stamp, Unread, readable};
 use crate::app::refusal::{Refusal, Result};
 
-/// How long a preview's token stays good, in milliseconds.
 pub const LIFE_MS: i64 = 5 * 60 * 1000;
 
-/// Keeps a confirmation's key from being any other use of the instance's secret.
 const KEY_LABEL: &[u8] = b"marfa-mcp-confirmation-key";
 const MESSAGE_LABEL: &str = "marfa-mcp-confirmation\n";
 const TARGET_LABEL: &str = "marfa-mcp-confirmation-target\n";
@@ -29,15 +27,12 @@ pub struct Token {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Check {
-    /// Signed for this credential and subject, and not yet expired.
     Valid,
     Malformed,
     Expired,
-    /// Another tool's, another credential's, or over something that has since changed.
     Changed,
 }
 
-/// The signed token's expiry and signature.
 pub struct Parsed {
     pub signature: String,
     pub expires_at_ms: i64,
@@ -71,7 +66,6 @@ pub fn parse(token: &str) -> Option<Parsed> {
 pub struct Bound {
     pub expires_at_ms: i64,
     target: String,
-    /// The subject's signature, which also keys the spent record.
     pub signature: String,
 }
 
@@ -90,23 +84,17 @@ pub fn parse_bound(token: &str) -> Option<Bound> {
     })
 }
 
-/// What a bound confirmation allows before its target is read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Opening {
-    /// Signed for this credential and target, unspent and unexpired: read the target next.
     Open,
-    /// This credential's confirmation of this target was spent on the change it allowed.
     Spent { total: i64 },
-    /// Another tool's, credential's or target's, or expired.
     Stale,
 }
 
-/// Whether the token is well formed and its time has passed.
 pub fn is_expired(token: &str, now_ms: i64) -> bool {
     parse(token).is_some_and(|parsed| parsed.expires_at_ms <= now_ms)
 }
 
-/// What a preview covered, as text: the same items in any order give the same text.
 pub fn subject_digest(ids: &[String], digest: &str) -> String {
     let mut sorted: Vec<&str> = ids.iter().map(String::as_str).collect();
     sorted.sort_unstable();
@@ -193,7 +181,6 @@ impl Signer {
         )
     }
 
-    /// A confirmation whose target is signed apart from its subject, to be checked unread.
     pub fn issue_bound(
         &self,
         tool: &str,
@@ -212,7 +199,6 @@ impl Signer {
         })
     }
 
-    /// Whether the token was signed for this target, judged without reading it.
     pub fn holds_target(
         &self,
         tool: &str,
@@ -226,7 +212,6 @@ impl Signer {
         ))
     }
 
-    /// Whether the target as read now is the subject the preview signed.
     pub fn holds_subject(
         &self,
         tool: &str,
@@ -240,7 +225,6 @@ impl Signer {
         ))
     }
 
-    /// Judges a bound confirmation in the write that would spend it, without reading its target.
     pub fn open(
         &self,
         tx: &Transaction<'_>,
@@ -269,7 +253,6 @@ impl Signer {
         Ok(Opening::Open)
     }
 
-    /// Judges a bound confirmation in a read as `open` would in the write, before anything costly.
     pub fn peek(
         &self,
         tx: &Transaction<'_>,
@@ -296,7 +279,6 @@ impl Signer {
     }
 }
 
-/// Records a bound confirmation as spent, in the transaction of the change it allowed.
 pub fn spend_bound(
     tx: &Transaction<'_>,
     bound: &Bound,
@@ -316,7 +298,6 @@ pub fn spend_bound(
     )
 }
 
-/// A confirmation that was spent, and what it allowed.
 pub struct Spent {
     pub credential: String,
     pub ids_digest: String,
@@ -367,7 +348,6 @@ pub const UNREAD: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Removes expired records during the next confirmation write.
 pub fn sweep(tx: &Transaction<'_>, now: Stamp) -> Result<()> {
     tx.execute(
         &format!(

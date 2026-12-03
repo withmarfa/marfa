@@ -16,11 +16,9 @@ use super::{Active, Ended, Job, Report, Run, UnclaimedRun};
 use crate::db::Write;
 use crate::telemetry::{Fault, Finished, caught};
 
-/// How long after a pass that failed the next one waits.
 const RETRY: Duration = Duration::from_secs(1);
 const RECORD_RETRY_FIRST: Duration = Duration::from_millis(100);
 const RECORD_RETRY_MOST: Duration = Duration::from_secs(5);
-/// The longest a held job waits before it looks at the clock again.
 const HELD_LOOKS_AGAIN_MS: u64 = 3_600_000;
 const HELD: &str = "held";
 const CLOCK_AHEAD: &str = "clock_ahead";
@@ -39,8 +37,6 @@ pub fn wanted(app: &App) -> Vec<Wanted> {
         .collect()
 }
 
-/// The wait until the next look, or `None` when this pass changed the table and the next look
-/// should come at once.
 async fn pass(app: &Arc<App>) -> Result<Option<Duration>> {
     let rows = app.db.read(schedule::rows).await?;
     let wanted = wanted(app);
@@ -80,8 +76,6 @@ async fn pass(app: &Arc<App>) -> Result<Option<Duration>> {
     Ok(None)
 }
 
-/// Sleeps until `left` has passed or something that can change when a job is due has happened:
-/// a commit that moved a schedule, a changed setting, a moved clock, or a stop.
 async fn rest(
     app: &App,
     stopping: &mut watch::Receiver<bool>,
@@ -96,7 +90,6 @@ async fn rest(
     }
 }
 
-/// Wakes the scheduler after a write that changed when a job is due or which jobs run.
 async fn watch_schedule(app: &App) {
     let wake = app.housekeeping.wake.clone();
     let mut before: Option<String> = None;
@@ -169,7 +162,6 @@ pub fn start(app: Arc<App>) {
     });
 }
 
-/// Runs the jobs that write nothing while a restore holds writes, recording no run.
 async fn while_restoring(app: &Arc<App>) {
     let rows = app.db.read(schedule::rows).await.unwrap_or_else(|error| {
         tracing::warn!(%error, "The housekeeping schedule could not be read during a restore");
@@ -256,7 +248,6 @@ async fn run_unclaimed(app: &Arc<App>, job: &'static Job, hold: Option<Unclaimed
     }
 }
 
-/// While writes fail, runs each unclaimed job one at a time, paced by its interval.
 fn run_without_claim(app: &Arc<App>) {
     for job in JOBS
         .iter()
@@ -285,7 +276,6 @@ fn start_unclaimed(app: &Arc<App>, job: &'static Job) {
 struct Failed {
     message: String,
     fault: Option<Arc<Fault>>,
-    /// The database was busy, which a restore makes it for as long as it runs.
     busy: bool,
 }
 
@@ -317,8 +307,6 @@ fn failing_statement() -> Refusal {
         .into()
 }
 
-/// The job itself, on a task of its own, which a run past its deadline leaves
-/// running. What it then finishes with goes nowhere.
 async fn perform(
     app: Arc<App>,
     job: &'static Job,
@@ -439,7 +427,6 @@ enum Ending {
     Cut,
 }
 
-/// A stop that outruns the run leaves its claim for the next start to clear.
 pub async fn supervise(
     app: Arc<App>,
     job: &'static Job,
@@ -587,12 +574,10 @@ mod tests {
         (dir, App::start(settings).await.unwrap())
     }
 
-    /// Moves the clock until the check, which first runs a minute after start, is due.
     fn make_check_due(app: &Arc<App>) {
         app.clock.jump(10 * 60_000).unwrap();
     }
 
-    /// Waits until no unclaimed run of the check is under way, and says when the next may start.
     async fn next_run_ms(app: &Arc<App>) -> i64 {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {

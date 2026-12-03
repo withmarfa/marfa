@@ -9,17 +9,14 @@ use std::task::{Context, Poll, Waker};
 use tokio::sync::watch;
 
 pub(super) struct Pool {
-    /// The most slots one maker may hold at once.
     share: Option<usize>,
     line: Mutex<Line>,
     released: watch::Sender<u64>,
 }
 
-/// Every count and queue of the pool, changed only together under one lock.
 struct Line {
     free: usize,
     held: HashMap<String, usize>,
-    /// The makers with a waiter, in the order they are served.
     turns: VecDeque<String>,
     queues: HashMap<String, VecDeque<u64>>,
     places: HashMap<u64, Place>,
@@ -28,11 +25,9 @@ struct Line {
 
 enum Place {
     Waiting(Option<Waker>),
-    /// A slot was moved here; it is counted as held and belongs to the place until taken or given back.
     Served,
 }
 
-/// A slot of the pool, given back when dropped.
 pub(super) struct Held {
     pool: Arc<Pool>,
     maker: String,
@@ -54,7 +49,6 @@ pub(super) enum Joined {
     Queued(Queued),
 }
 
-/// A place in line. Dropped before it takes its slot, it leaves the line, or gives back the slot moved to it.
 pub(super) struct Queued {
     pool: Arc<Pool>,
     maker: String,
@@ -101,7 +95,6 @@ impl Pool {
         woken.into_iter().for_each(Waker::wake);
     }
 
-    /// A slot at once when one is free and the maker has room, or a place in line.
     pub(super) fn join(self: &Arc<Pool>, maker: &str) -> Joined {
         let mut line = self.lock();
         if line.free > 0 && line.has_room(maker, self.share) {
@@ -174,7 +167,6 @@ impl Line {
         }
     }
 
-    /// Moves each free slot to the oldest waiter of the next maker in turn with room, and that maker goes to the back.
     fn serve(&mut self, share: Option<usize>) -> Vec<Waker> {
         let mut woken = Vec::new();
         while self.free > 0 {
@@ -210,7 +202,6 @@ impl Line {
 }
 
 impl Queued {
-    /// Takes a slot moved here meanwhile; otherwise leaves the line if `always` or the maker's share is full.
     pub(super) fn at_deadline(&mut self, always: bool) -> AtDeadline {
         let mut line = self.pool.lock();
         match line.places.get(&self.id) {
@@ -308,7 +299,6 @@ mod tests {
         }
     }
 
-    /// Checks every count against the slots `live` holds and returns the free count.
     fn check(pool: &Pool, total: usize, live: &[Held]) -> usize {
         let line = pool.lock();
         let held: usize = line.held.values().sum();

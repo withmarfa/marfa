@@ -18,7 +18,6 @@ use crate::app::webhooks;
 const TYPE: &str = "system.connection";
 pub(super) const CONSENT_SOURCE: &str = "marfa/oauth/consent";
 pub(super) const DEVICE_SOURCE: &str = "marfa/oauth/device";
-/// The write is named for the item it makes; the grant's own audit entry is `GRANT_CREATED`.
 pub(super) const GRANT_WRITE: &str = "item.create";
 pub(super) const GRANT_CREATED: &str = "auth.grant.created";
 
@@ -128,7 +127,6 @@ fn update_item(
     )
 }
 
-/// Never reaches less than it does now.
 pub(super) fn stand(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -195,7 +193,6 @@ pub(super) fn stand(
     })
 }
 
-/// Returns whether a standing grant was ended.
 pub(super) fn end(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -223,7 +220,6 @@ pub(super) fn end(
     Ok(true)
 }
 
-/// The caller has judged `scopes` to be no more than it reaches now.
 pub(super) fn narrow(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

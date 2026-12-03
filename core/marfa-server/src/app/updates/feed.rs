@@ -1,5 +1,3 @@
-//! Requests to GitHub through public, pinned addresses, judging each redirect.
-
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
@@ -26,7 +24,6 @@ const API: &str = "https://api.github.com";
 /// GitHub's address for the latest release.
 pub const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
 
-/// Where the release check asks, or `None` when its feed is nowhere.
 pub fn latest_address(feed: ReleaseFeed) -> Option<String> {
     match feed {
         ReleaseFeed::Public => Some(LATEST.to_string()),
@@ -105,14 +102,11 @@ impl Failed {
 pub struct Feed {
     faults: Arc<Faults>,
     handle: Handle,
-    /// The origin a fault names in GitHub's place, which may be plain http.
     stand_in: Option<url::Origin>,
-    /// Whether the stand-in may be local; one under a host of GitHub's is judged as GitHub is.
     local: bool,
 }
 
 impl Feed {
-    /// Built in the runtime; its methods block.
     pub fn new(faults: Arc<Faults>) -> Feed {
         let (stand_in, local) = match faults.release_feed() {
             ReleaseFeed::At(address) => match Url::parse(&address) {
@@ -135,7 +129,6 @@ impl Feed {
             .map_or_else(|| API.to_string(), url::Origin::ascii_serialization)
     }
 
-    /// What a release's proof is checked against.
     pub fn release_proof(&self) -> ReleaseProof {
         self.faults.release_proof()
     }
@@ -269,7 +262,6 @@ impl Feed {
         self.read(url, None, limit, time, hosts)
     }
 
-    /// A release's proof of origin, asked of the one version of GitHub's API that carries it.
     pub fn proof(
         &self,
         url: &Url,
@@ -306,7 +298,6 @@ impl Feed {
         Ok(body)
     }
 
-    /// Writes a release's file to `to`, removing it if the download fails; gives the SHA-256 as hex.
     pub fn file(&self, url: &Url, to: &Path, limit: u64, time: Duration) -> Result<String, Failed> {
         let mut response =
             self.open(url, "application/octet-stream", None, time, &RELEASE_HOSTS)?;
@@ -459,7 +450,6 @@ mod tests {
         );
     }
 
-    /// Answers every request with a redirect to `to`, keeping the paths it was asked.
     fn redirecting(to: impl Fn(u16) -> String + Send + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

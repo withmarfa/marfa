@@ -1,5 +1,3 @@
-//! How this server was installed, which decides whether it can swap its own programs.
-
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -10,19 +8,13 @@ pub const IMAGE: &str = "ghcr.io/withmarfa/marfa-server";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Install {
-    /// A service that restarts the server on failure, run by `marfa server run --dir` for the
-    /// install folder `dir`, with programs it may replace.
-    Service {
-        programs: PathBuf,
-        dir: PathBuf,
-    },
+    Service { programs: PathBuf, dir: PathBuf },
     Container,
     Other,
 }
 
 pub struct Facts<'a> {
     pub service: Option<&'a str>,
-    /// What `marfa server run --dir` set for `INSTALL_DIR`.
     pub install_dir: Option<&'a Path>,
     pub exe: &'a Path,
     pub container: bool,
@@ -77,7 +69,6 @@ pub fn detect() -> Install {
     })
 }
 
-/// What the owner does on the host to move to `version`, in plain words.
 pub fn step(install: &Install, version: &str) -> Option<String> {
     match install {
         Install::Service { .. } => None,

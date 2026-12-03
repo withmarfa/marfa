@@ -1,6 +1,3 @@
-//! The sort key of a column's value, as one SQL expression for writes, rebuilds and reads.
-
-/// A column and the kind its type declares, which the key of each row's value is made by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Sorted {
     pub column: String,
@@ -8,13 +5,11 @@ pub(crate) struct Sorted {
 }
 
 impl Sorted {
-    /// The column a table names as its `order`.
     pub(crate) fn of(table: &serde_json::Map<String, serde_json::Value>) -> Option<Sorted> {
         let (column, kind) = marfa_rules::schema::order_of(table)?;
         marfa_rules::schema::order_column_inlinable(&column).then_some(Sorted { column, kind })
     }
 
-    /// What a table summary records once every row holds this column's key.
     pub(crate) fn signature(&self) -> String {
         format!("{}:{}", self.kind, self.column)
     }
@@ -31,12 +26,10 @@ impl Sorted {
         format!("'$.{}'", self.column)
     }
 
-    /// The key of the value in `body`, NULL for none or a value of another kind.
     pub(crate) fn value_key_sql(&self, body: &str) -> String {
         marfa_rules::schema::column_key_sql(&self.kind, &self.column, body)
     }
 
-    /// As [`Sorted::value_key_sql`], and NULL for a value `refs` holds as an item's id.
     pub(crate) fn key_sql(&self, body: &str, refs: &str) -> String {
         format!(
             "CASE WHEN json_extract({refs}, {}) IS NULL THEN {} END",
@@ -45,13 +38,11 @@ impl Sorted {
         )
     }
 
-    /// As [`Sorted::key_sql`], with [`NO_KEY`] for NULL, so the index holds every row of the table.
     pub(crate) fn stored_key_sql(&self, body: &str, refs: &str) -> String {
         format!("COALESCE({}, {NO_KEY})", self.key_sql(body, refs))
     }
 }
 
-/// The stored key of a row with no key, after every number and text in SQLite's order.
 pub(crate) const NO_KEY: &str = "X''";
 
 #[cfg(test)]

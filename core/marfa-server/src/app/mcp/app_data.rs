@@ -1,5 +1,3 @@
-//! A confirmation binds removing a vendor's data to what its preview showed.
-
 use std::sync::Arc;
 
 use super::confirm::{self, Bound};
@@ -12,7 +10,6 @@ use crate::app::vendor_data::{self, Held, Removal};
 pub const TOOL: &str = "marfa_app_data";
 const REMOVED: &str = "app_data.delete";
 
-/// What a repeated confirmation answers: the items it removed, and those left if still listable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Repeat {
     pub items: i64,
@@ -27,7 +24,6 @@ pub fn token(app: &App, caller: &Caller, held: &Held) -> Result<confirm::Token> 
     connector::issue(app, caller, TOOL, &target(&held.vendor), &held.digest)
 }
 
-/// Removes one page of the vendor's data while the token holds, answering what the write did.
 pub async fn remove_confirmed(
     app: &Arc<App>,
     caller: &Caller,

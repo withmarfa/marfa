@@ -1,5 +1,3 @@
-//! Requests to Marfa Cloud's link API, at the origin `MARFA_CLOUD_URL` names.
-
 use std::io::Read;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -35,7 +33,6 @@ impl Failed {
     }
 }
 
-/// What Marfa Cloud answered: its status, the body where it read as JSON, and `Retry-After`.
 #[derive(Debug)]
 pub struct Answer {
     pub status: u16,

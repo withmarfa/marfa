@@ -1,5 +1,3 @@
-//! A confirmation binds a type move to the items and settings its preview showed.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -13,24 +11,18 @@ use crate::app::types::{self, Move};
 
 pub const TOOL: &str = "marfa_move_items";
 
-/// What a move would take, as the caller may see it.
 pub struct Preview {
     pub body: Map<String, Value>,
     digest: String,
 }
 
-/// A preview made after a confirmation went stale.
 pub enum Fresh {
-    /// The move can start; confirm this preview.
     Open(Preview),
-    /// Settings that name the type block the move; the body lists them and carries no token.
     Blocked(Map<String, Value>),
 }
 
 pub enum Confirmed {
-    /// The move was queued; the job's answer.
     Started(String),
-    /// The token does not cover what the move would take now.
     Stale,
 }
 
@@ -51,7 +43,6 @@ fn sorted(value: &Value) -> Value {
     }
 }
 
-/// What a preview covered: the move, the items it takes and the settings it names.
 fn covered(
     from: &str,
     to: &str,
@@ -101,7 +92,6 @@ pub async fn preview(
     Ok(Preview { body, digest })
 }
 
-/// A preview for a caller whose confirmation went stale: the move as it stands now.
 pub async fn fresh(
     app: &Arc<App>,
     caller: &Caller,
@@ -137,7 +127,6 @@ pub fn token_for(app: &App, caller: &Caller, preview: &Preview) -> Result<confir
     )
 }
 
-/// The token's expiry, signature and spend, and what the move would take, are judged in the write that starts the job.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

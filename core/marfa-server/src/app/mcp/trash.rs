@@ -1,5 +1,3 @@
-//! A confirmation binds a trash operation to its preview.
-
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -13,7 +11,6 @@ use crate::app::refusal::{Refusal, Result};
 
 pub const TOOL: &str = "marfa_delete";
 
-/// What trashing the named items would do, as the caller may see it.
 #[derive(Clone)]
 pub struct Preview {
     pub items: Vec<Value>,
@@ -22,14 +19,8 @@ pub struct Preview {
 }
 
 pub enum Confirmed {
-    Trashed {
-        total: i64,
-    },
-    /// The token had been spent on this same change, which already landed.
-    AlreadyTrashed {
-        total: i64,
-    },
-    /// The token does not cover what the trash would take now.
+    Trashed { total: i64 },
+    AlreadyTrashed { total: i64 },
     Stale,
 }
 
@@ -72,7 +63,6 @@ pub fn token_for(
     )
 }
 
-/// The token's expiry, signature and spend are judged on the clock and state the write commits.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

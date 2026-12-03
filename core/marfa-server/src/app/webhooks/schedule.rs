@@ -16,7 +16,6 @@ use crate::app::stored;
 use crate::db::Pulse;
 use crate::settings::registry::{Seeds, WEBHOOK_BACKLOG_BYTES, WEBHOOK_BACKLOG_DELIVERIES};
 
-/// Bounds each write transaction when crossing a backlog.
 const PAGE: usize = 2_000;
 
 /// A place the log cannot account for. Nothing past it is queued until it can.
@@ -62,7 +61,6 @@ struct Entitled {
     caller: Caller,
 }
 
-/// Subscription filters apply separately from the credential's access checks.
 pub(super) const UNFILTERED: Filter = Filter {
     types: Vec::new(),
     edges: true,
@@ -75,7 +73,6 @@ fn hidden(faults: &Faults, id: i64) -> bool {
         .is_some_and(|(first, last)| (first..=last).contains(&id))
 }
 
-/// The newest id the log holds, as a `hide:event` fault leaves it.
 fn newest(tx: &Transaction<'_>, faults: &Faults) -> Result<i64> {
     let newest = fanout::newest(tx)?;
     Ok(match faults.hidden_events() {
@@ -90,7 +87,6 @@ fn hidden_between(faults: &Faults, after: i64, through: i64) -> i64 {
     })
 }
 
-/// Whether a pass has anything to do, read without taking the writer.
 pub fn behind(tx: &Transaction<'_>, faults: &Faults) -> Result<bool> {
     if faults.hides_position() {
         return Ok(true);
@@ -170,8 +166,6 @@ pub fn pass(tx: &Transaction<'_>, context: &Context<'_>) -> Result<Pass> {
     })
 }
 
-/// Active subscriptions whose credential stands and manages webhooks, judged once a pass.
-/// One whose maker's stored row does not read is passed over, so the rest are still sent.
 fn entitled(tx: &Transaction<'_>, at: &str) -> Result<Vec<Entitled>> {
     let mut entitled = Vec::new();
     for subscription in store::active(tx)? {
@@ -269,7 +263,6 @@ fn queue(
     Ok(queued)
 }
 
-/// The pending deliveries, and the bytes of their payloads, one subscription may hold.
 #[derive(Clone, Copy)]
 pub struct Backlog {
     deliveries: u64,
@@ -277,7 +270,6 @@ pub struct Backlog {
 }
 
 impl Backlog {
-    /// Read in the transaction that reads the counts, so a change to either limit is seen.
     pub fn read(tx: &Transaction<'_>, seeds: &Seeds) -> Result<Self> {
         Ok(Self {
             deliveries: stored::setting(tx, seeds, WEBHOOK_BACKLOG_DELIVERIES)?,
@@ -285,7 +277,6 @@ impl Backlog {
         })
     }
 
-    /// Redelivery has already updated the counts and passes zero for both additions.
     pub fn passed(
         &self,
         tx: &Transaction<'_>,

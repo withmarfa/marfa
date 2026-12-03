@@ -19,21 +19,16 @@ use super::address::is_public;
 use super::{Lookup, Unanswered};
 use crate::app::faults::Faults;
 
-/// Where the store's credentials are fetched from when no access key and secret are set.
 pub const METADATA_ENDPOINT: &str = "http://169.254.169.254";
 const METADATA_HOST: &str = "169.254.169.254";
 
-/// Which request to the object store the address rules refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// A request to the host the store is addressed at.
     Bucket,
-    /// The fetch of the store's credentials.
     Credentials,
 }
 
 impl Refused {
-    /// Why, in words that name no address or key.
     pub fn reason(self) -> &'static str {
         match self {
             Refused::Bucket => {
@@ -47,7 +42,6 @@ impl Refused {
         }
     }
 
-    /// The refusal anywhere in `error`'s chain, an `io::Error`'s own error included.
     pub fn in_chain(error: &(dyn Error + 'static)) -> Option<Refused> {
         let mut cause = Some(error);
         while let Some(error) = cause {
@@ -66,7 +60,6 @@ impl Refused {
         None
     }
 
-    /// The request `uri` makes to the store.
     fn of(uri: &http::Uri) -> Refused {
         match uri.host() {
             Some(METADATA_HOST) => Refused::Credentials,
@@ -83,7 +76,6 @@ impl std::fmt::Display for Refused {
 
 impl Error for Refused {}
 
-/// What the address rules said of the last request of each kind to one object store.
 #[derive(Debug, Default)]
 pub struct Guarded {
     bucket: AtomicBool,
@@ -91,7 +83,6 @@ pub struct Guarded {
 }
 
 impl Guarded {
-    /// The refusal that holds now; the store's own requests wait on its credentials.
     pub fn refused(&self) -> Option<Refused> {
         if self.credentials.load(Ordering::SeqCst) {
             Some(Refused::Credentials)
@@ -151,14 +142,12 @@ fn client(connect_timeout: Duration, names: Arc<dyn Resolve>) -> reqwest::Result
         .build()
 }
 
-/// Holds each request to the destination address rules, and notes what they said.
 #[derive(Debug)]
 struct RequestsJudged {
     client: reqwest::Client,
     guarded: Arc<Guarded>,
 }
 
-/// Whether `uri` may be asked before its host is looked up.
 fn fit(uri: &http::Uri) -> bool {
     let Ok(url) = url::Url::parse(&uri.to_string()) else {
         return false;
@@ -191,7 +180,6 @@ impl HttpService for RequestsJudged {
     }
 }
 
-/// The client's resolver, which fills in the port itself.
 #[derive(Debug)]
 struct PublicNames(Arc<Faults>);
 
@@ -225,7 +213,6 @@ mod tests {
     use super::super::{Asker, Reach, notice_agent, reach};
     use super::*;
 
-    /// Says every name is the loopback address, as a public name an attacker controls could.
     struct Everywhere(SocketAddr);
 
     impl Resolve for Everywhere {
@@ -282,7 +269,6 @@ mod tests {
         assert_eq!(private_hits.load(Ordering::SeqCst), 0);
     }
 
-    /// Counts each connection made to a loopback listener, and answers none.
     async fn counted_listener() -> (SocketAddr, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
@@ -303,7 +289,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Every valid host of up to `longest` characters over `alphabet`, as a URL to `port`.
     fn hosts(alphabet: &str, longest: u32, port: u16) -> Vec<(String, Option<url::Host>)> {
         let mut grown = vec![String::new()];
         let mut found = Vec::new();
@@ -421,7 +406,6 @@ mod tests {
         }
     }
 
-    /// Answers every connection `200` with an empty body.
     async fn answering_listener() -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
@@ -459,7 +443,6 @@ mod tests {
         });
         assert_eq!(Refused::in_chain(&wrapped), Some(Refused::Credentials));
 
-        // The same kinds of request, now let through, clear what they set.
         let passing = RequestsJudged {
             client: client(
                 Duration::from_secs(2),
@@ -478,7 +461,6 @@ mod tests {
         assert_eq!(service.guarded.refused(), None);
     }
 
-    /// Whether each way out takes a request to `host`: a webhook or fetch, a notice and the store.
     async fn taken(faults: &Arc<Faults>, host: &str) -> [bool; 3] {
         let url = format!("https://{host}/");
         let reached = reach(faults, &url.parse().unwrap(), false, Asker::McpFetch).await;
@@ -489,7 +471,6 @@ mod tests {
         })
         .await
         .unwrap();
-        // The client resolves names only; it judges a literal address before it asks.
         let stored = if host.starts_with('[') {
             fit(&url.parse().unwrap())
         } else {

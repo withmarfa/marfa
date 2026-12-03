@@ -1,5 +1,3 @@
-//! Row storage, its order keys and paged cleanup.
-
 use rusqlite::types::Value as Bound;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde_json::{Map, Value};
@@ -21,9 +19,7 @@ pub(super) struct Held {
     pub id: String,
     pub updated_at: String,
     pub values: Map<String, Value>,
-    /// Each value written as an item's id, by column.
     pub refs: Map<String, Value>,
-    /// The values' length as the row write prints them, which the summary counts.
     pub bytes: i64,
 }
 
@@ -40,7 +36,6 @@ fn object_of(text: &str) -> Result<Map<String, Value>> {
 
 type Stored = (String, String, String, Option<String>);
 
-/// Reads `id, updated_at, json(body), json(refs)` from the start of a row.
 fn stored_of(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
 }
@@ -60,7 +55,6 @@ fn held((id, updated_at, body, refs): Stored) -> Result<Held> {
     })
 }
 
-/// The key of item `seq`'s table `table`, once it has held a row.
 pub(super) fn table_seq(tx: &Transaction<'_>, seq: i64, table: &str) -> Result<Option<i64>> {
     Ok(tx
         .prepare_cached("SELECT seq FROM table_summaries WHERE item_seq = ?1 AND table_name = ?2")?
@@ -68,7 +62,6 @@ pub(super) fn table_seq(tx: &Transaction<'_>, seq: i64, table: &str) -> Result<O
         .optional()?)
 }
 
-/// The key of item `seq`'s table `table`, starting its summary where it has none.
 pub(super) fn open(
     tx: &Transaction<'_>,
     seq: i64,
@@ -106,7 +99,6 @@ pub(super) fn host_of_table(
         .optional()?)
 }
 
-/// The order every row of table `table` holds the key of, once none is being rebuilt.
 pub(super) fn ordered_by(tx: &Transaction<'_>, table: i64) -> Result<Option<String>> {
     Ok(tx
         .prepare_cached("SELECT ordered_by FROM table_summaries WHERE seq = ?1")?
@@ -231,7 +223,6 @@ pub(super) fn log_removed(tx: &Transaction<'_>, batch: i64, id: &str) -> Result<
     Ok(())
 }
 
-/// Records the item ids a batch left in a row it kept.
 pub(super) fn log_after_refs(tx: &Transaction<'_>, batch: i64, id: &str, refs: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE row_changes SET after_refs = jsonb(?3) WHERE batch = ?1 AND id = ?2",
@@ -282,21 +273,16 @@ pub(super) fn batches(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A row as a batch found it.
 pub(super) struct Before {
     pub batch: i64,
     pub values: Map<String, Value>,
     pub refs: Map<String, Value>,
 }
 
-/// A row a batch changed.
 pub(super) struct Change {
     pub id: String,
-    /// `None` where the batch created the row.
     pub before: Option<Before>,
-    /// The mark the batch left on the row, `None` where it removed the row.
     pub after: Option<i64>,
-    /// Each value the batch left written as an item's id, by column.
     pub after_refs: Map<String, Value>,
 }
 
@@ -406,7 +392,6 @@ pub(super) fn summaries(tx: &Transaction<'_>, seq: i64) -> Result<Vec<Summary>> 
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Rows as a page query selects them, each with its sort key.
 pub(super) fn page(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<(Held, Bound)>> {
     let mut statement = tx.prepare(&sql.text)?;
     let found = statement.query_map(params_from_iter(sql.values.iter()), |row| {
@@ -431,7 +416,6 @@ pub(super) fn single(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Bound>> {
     Ok(found.unwrap_or_default())
 }
 
-/// Every row a query selects, each as its values in order.
 pub(super) fn every_row(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Vec<Bound>>> {
     let mut statement = tx.prepare(&sql.text)?;
     let width = statement.column_count();
@@ -441,7 +425,6 @@ pub(super) fn every_row(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Vec<Bound
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A table holding rows, with its item, in the order an archive carries them.
 pub(super) struct Carried {
     pub table_seq: i64,
     pub item_seq: i64,
@@ -454,7 +437,6 @@ pub(super) struct Carried {
     pub bytes: i64,
 }
 
-/// Each table holding a row, ordered by its item's id and then its name, as one statement reads them.
 pub(super) fn carried_tables(
     tx: &Transaction<'_>,
     mut each: impl FnMut(Carried) -> Result<()>,
@@ -495,7 +477,6 @@ pub(super) fn rows_after(
     found.map(|row| held(row?)).collect()
 }
 
-/// The mark of a row no logged batch left: `row_batches` numbers its batches from 1.
 pub(super) const UNLOGGED: i64 = 0;
 
 pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
@@ -602,7 +583,6 @@ pub(super) fn own_columns_naming(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Cleanup removes the purged rows, keys and log in bounded writes.
 pub(super) fn doom(tx: &Transaction<'_>, seq: i64) -> Result<bool> {
     super::keys::forget_tables_of(tx, seq)?;
     for queue in [
@@ -718,7 +698,6 @@ pub(super) fn remove_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<Rem
     }))
 }
 
-/// Changes below the oldest batch left, whose batch is therefore gone.
 pub(super) fn orphan_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<Removed>> {
     let changes = tx
         .prepare_cached(
@@ -733,8 +712,6 @@ pub(super) fn orphan_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<Rem
     }))
 }
 
-/// Removes the oldest batches made before `cutoff`, with their changes, about `limit` changes at
-/// a time. A batch whose time does not read stops the page, so it and every later batch stay.
 pub(super) fn expire_page(
     tx: &Transaction<'_>,
     cutoff: &str,
@@ -785,7 +762,6 @@ pub(super) struct Ordering {
     pub table: String,
     pub row_count: i64,
     pub ordered_by: Option<String>,
-    /// The order a rebuild under way brings the keys to, `Some(None)` to clear them.
     pub rebuilding: Option<Option<String>>,
 }
 
@@ -852,7 +828,6 @@ pub(super) fn reorder_whole(
     Ok(())
 }
 
-/// Leaves the table's keys to `table-row-cleanup`, which starts them over for `order`.
 pub(super) fn reorder_later(
     tx: &Transaction<'_>,
     table: i64,
@@ -868,7 +843,6 @@ pub(super) fn reorder_later(
     Ok(())
 }
 
-/// Writes the keys of up to `limit` rows of one table being reordered; `None` once none is.
 pub(super) fn reorder_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i64>> {
     let Some((table, target, after)) = tx
         .prepare_cached(
@@ -911,7 +885,6 @@ pub(super) fn reorder_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i6
     Ok(Some(taken))
 }
 
-/// Leaves the references of text a column of type `item` already holds to `table-row-cleanup`.
 pub(super) fn record_later<'a>(
     tx: &Transaction<'_>,
     table: i64,
@@ -927,7 +900,6 @@ pub(super) fn record_later<'a>(
     Ok(())
 }
 
-/// Stops recording references for columns that are no longer of type `item`.
 pub(super) fn record_never<'a>(
     tx: &Transaction<'_>,
     table: i64,
@@ -941,7 +913,6 @@ pub(super) fn record_never<'a>(
     Ok(())
 }
 
-/// Records the references of up to `limit` rows of one column; `None` once no column waits.
 pub(super) fn record_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i64>> {
     let Some((table, column, after)) = tx
         .prepare_cached(

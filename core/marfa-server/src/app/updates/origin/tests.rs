@@ -1,5 +1,3 @@
-//! The production verifier over the proof GitHub recorded for release 0.0.121.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -20,7 +18,6 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The digest the release's checksum file gives `name`.
 fn listed(name: &str) -> String {
     CHECKSUMS
         .lines()
@@ -43,7 +40,6 @@ fn real() -> Result<Vouched, String> {
     judged(ANSWER.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes()))
 }
 
-/// The recorded answer with its one bundle changed.
 fn changed(change: impl FnOnce(&mut Value)) -> Vec<u8> {
     let mut answer: Value = serde_json::from_str(ANSWER).unwrap();
     change(&mut answer["attestations"][0]["bundle"]);
@@ -54,7 +50,6 @@ fn refused(answer: &[u8]) -> String {
     judged(answer, VERSION, &digest(CHECKSUMS.as_bytes())).unwrap_err()
 }
 
-/// Rewrites a base64 member of the bundle.
 fn rewritten(member: &mut Value, change: impl FnOnce(&mut Vec<u8>)) {
     let mut bytes = STANDARD.decode(member.as_str().unwrap()).unwrap();
     change(&mut bytes);
@@ -289,7 +284,6 @@ fn a_proof_without_its_transparency_log_is_refused() {
             .unwrap()
             .remove("inclusionProof");
     });
-    // One entry that proves nothing beside one that does.
     let beside = changed(|bundle| {
         let mut entries = log(bundle);
         let mut bare = entries[0].clone();
@@ -372,7 +366,6 @@ fn a_stand_ins_proof_is_not_one_without_its_fault() {
     .unwrap();
 }
 
-/// Answers every request alike and keeps what each asked.
 fn github(status: &'static str, body: Vec<u8>) -> (Arc<Faults>, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -474,7 +467,6 @@ async fn a_proof_that_cannot_be_reached_or_never_comes_is_refused() {
     let why = asked_of(faults).await.unwrap_err();
     assert!(why.contains("could not be reached"), "{why}");
 
-    // A host that takes the connection and says nothing.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/proof", silent.local_addr().unwrap());
     let faults = Arc::new(Faults::default());

@@ -13,22 +13,17 @@ use crate::app::items::{Item, index, rows};
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
-/// What a reading is made from, so that its result is kept only while the item still names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offered {
     pub id: String,
     pub type_id: String,
-    /// The item's own `mime_type`, when it holds one.
     pub mime_type: Option<String>,
 }
 
 #[derive(Debug)]
 pub enum Offer {
-    /// The item no longer qualifies to read these bytes.
     Dropped,
-    /// The item is in the bin. It is offered again once it is out.
     Binned,
-    /// Everything its type declares is there already.
     Complete,
     Reading(Offered),
 }
@@ -43,7 +38,6 @@ pub struct OwnBytes {
     pub lends: bool,
 }
 
-/// The bytes a file item's own `blob_ref` names.
 pub fn own_bytes(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -63,7 +57,6 @@ pub fn own_bytes(
     Ok(Some(OwnBytes { seq, hash, lends }))
 }
 
-/// The item's own `mime_type`, which stands over the blob's.
 pub fn own_mime(properties: &Map<String, Value>) -> Option<&str> {
     properties
         .get(MIME_TYPE)
@@ -102,14 +95,10 @@ pub fn offer(tx: &Transaction<'_>, catalog: &Catalog, seq: i64, hash: &Hash) -> 
     }))
 }
 
-/// Whether a reading's inputs still stand on the state the transaction holds.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// The item offers the same reading, or needs none.
     Same,
-    /// The item's type or `mime_type` is not what the reading used.
     Moved,
-    /// The item no longer qualifies, or is in the bin.
     Out,
 }
 
@@ -127,7 +116,6 @@ pub fn standing(
     })
 }
 
-/// What a reading found, for the item that named the bytes.
 #[derive(Debug)]
 pub struct Enriched {
     pub id: String,
@@ -140,13 +128,10 @@ pub struct Enriched {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Written {
     Landed,
-    /// The item holds every field the reading gave.
     Nothing,
-    /// The item no longer qualifies to receive this reading.
     Changed,
 }
 
-/// A change the server makes to a file item. No door that takes a caller's item may lead here.
 pub(crate) fn apply_enrichment(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

@@ -45,7 +45,6 @@ pub(crate) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
     Refusal::validation(message.into()).with_detail("field", field)
 }
 
-/// Size limits use the wire format's number printing.
 fn serialized(document: &Fields) -> Result<usize> {
     number::to_vec(document)
         .map(|bytes| bytes.len())
@@ -85,7 +84,6 @@ fn process(fields: &Fields, path: &str) -> Result<String> {
     text(required(fields, "process", path)?, path, MAX_PROCESS, 1)
 }
 
-/// A top-level field the operation does not declare.
 #[derive(Debug, Default)]
 pub struct Stray(Vec<String>);
 
@@ -167,7 +165,6 @@ fn type_list(value: &Value) -> Result<Vec<String>> {
     Ok(types)
 }
 
-/// The `process` a hold is taken under.
 pub struct Take {
     pub process: String,
     stray: Stray,
@@ -186,14 +183,11 @@ impl Take {
     }
 }
 
-/// A run time read from a body.
 enum Stamp {
     Stored(String),
-    /// The name of a time whose UTC year is outside 0000 to 9999.
     OutOfRange(String),
 }
 
-/// UTC range checks follow authorization; syntax checks precede it.
 fn stamp(held: &str, name: &str) -> Result<Stamp> {
     match time::read(held) {
         Ok(ms) => Ok(Stamp::Stored(time::written(ms))),
@@ -212,7 +206,6 @@ pub struct Run {
     stray: Stray,
 }
 
-/// A run's times as stored: started, finished, and the run request it acted on.
 pub struct RunTimes {
     pub started_at: String,
     pub finished_at: String,
@@ -263,7 +256,6 @@ impl Run {
         })
     }
 
-    /// The times as stored, and the check that the run did not finish before it started.
     pub fn checked(&self) -> Result<RunTimes> {
         self.stray.refuse()?;
         let stored = |stamp: &Stamp| match stamp {
@@ -289,7 +281,6 @@ impl Run {
     }
 }
 
-/// A state document and the problems that go with it.
 pub struct Replace {
     pub process: String,
     pub state: Fields,
@@ -472,7 +463,6 @@ impl Lookup {
     }
 }
 
-/// The `process` a hold is released under, read from the query.
 pub fn released(process: Option<&str>) -> Result<String> {
     let held = process.ok_or_else(|| missing("process"))?;
     text(&Value::from(held), "process", MAX_PROCESS, 1)

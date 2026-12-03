@@ -149,11 +149,9 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
     Ok(created)
 }
 
-/// What a change merges into a type's own definition: a field or table set to `null` is removed.
 pub struct Merge {
     pub label: Option<String>,
     pub description: Option<String>,
-    /// `Some("")` removes guidance. `None` leaves it as stored.
     pub guidance: Option<String>,
     pub fields: Obj,
     pub tables: Obj,
@@ -164,7 +162,6 @@ enum Replacement {
     Merge(Merge),
 }
 
-/// The nearest ancestor whose own definition has the field or table `name`.
 fn inherited_from<'a>(
     catalog: &'a Catalog,
     stored: &'a Obj,
@@ -267,7 +264,6 @@ pub async fn replace(
     replacing(app, caller, id, Replacement::Whole(body), force, revision).await
 }
 
-/// Refuses a write that names a `revision` other than the type's current one.
 fn require_revision(catalog: &Catalog, id: &str, named: Option<&str>) -> Result<()> {
     let Some(named) = named else {
         return Ok(());
@@ -286,7 +282,6 @@ fn require_revision(catalog: &Catalog, id: &str, named: Option<&str>) -> Result<
     })
 }
 
-/// Merges into the definition the write commits, so a change made meanwhile is kept.
 pub async fn change(app: &App, caller: &Caller, id: String, merge: Merge) -> Result<Value> {
     replacing(app, caller, id, Replacement::Merge(merge), false, None).await
 }
@@ -392,7 +387,6 @@ async fn replacing(
     Ok(replaced)
 }
 
-/// An item placed under `core.table` keeps its own table from its `columns`, so they must be ones a table takes.
 fn refuse_unkept_columns(
     tx: &Transaction<'_>,
     before: &Registry,
@@ -417,7 +411,6 @@ fn refuse_unkept_columns(
     Err(schema_refusal(issues))
 }
 
-/// A stored definition that does not read can be replaced only by a schema writer.
 fn require_evolution(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -449,7 +442,6 @@ fn require_evolution(
     .with_detail("changes", changes))
 }
 
-/// `force` keeps a type's items, unregistered; the local command removes only unused types.
 pub async fn delete(
     app: &App,
     caller: &Caller,
@@ -523,7 +515,6 @@ pub async fn delete(
     Ok(())
 }
 
-/// Every registered type under the `app.<vendor>` namespace `vendor`.
 pub(crate) fn ids_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare_cached(
         "SELECT id FROM types WHERE substr(id, 1, length(?1) + 1) = ?1 || '.' ORDER BY id",
@@ -539,7 +530,6 @@ pub(crate) fn ids_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec
     Ok(ids)
 }
 
-/// Refuses deleting `ids` together while anything outside them, but the `dropping` webhooks, names one.
 pub(crate) fn require_set_free(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -589,7 +579,6 @@ pub(crate) fn require_set_free(
     Ok(())
 }
 
-/// `ids` with each type before its parent.
 fn children_first<'a>(
     ids: &[String],
     parent_of: impl Fn(&str) -> Option<&'a str>,
@@ -610,7 +599,6 @@ fn children_first<'a>(
     Ok(ordered)
 }
 
-/// Deletes `ids`, which hold no items, children first, in the caller's write.
 pub(crate) fn delete_set(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -728,7 +716,6 @@ async fn change_icon(
     Ok(answered)
 }
 
-/// An archive's type line: the definition and who made it.
 #[derive(Clone)]
 pub struct Archived {
     pub definition: Value,
@@ -736,7 +723,6 @@ pub struct Archived {
     pub created_by: Option<Value>,
 }
 
-/// What a restore does with an archive's types, judged on the catalog its write holds.
 pub struct Restoring {
     fresh: Vec<(String, Obj, Origin, Option<Value>)>,
     pub skipped: usize,
@@ -758,7 +744,6 @@ impl Restoring {
         })
     }
 
-    /// The definitions the plan registers.
     pub fn rows(&self) -> Vec<Obj> {
         self.fresh
             .iter()
@@ -774,7 +759,6 @@ fn reserved(id: &str, why: String) -> Refusal {
     )
 }
 
-/// Judges registrations together so a type can refer to one that appears later in the archive.
 pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
     let mut raw = Vec::new();
     for line in archived {
@@ -831,7 +815,6 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
     Ok(plan)
 }
 
-/// Registers the types a plan found new, and brings their items' keys, links, index and table orders up to them.
 pub fn write_restored(
     unit: &crate::app::unit::Unit<'_, '_>,
     cache: &arc_swap::ArcSwap<Catalog>,
@@ -875,7 +858,6 @@ pub fn write_restored(
     items::reindex_changed(tx, &before.rules, &after.rules)
 }
 
-/// Sets each icon whose type has no owner icon, and answers how many it set.
 pub fn restore_icons(
     unit: &crate::app::unit::Unit<'_, '_>,
     catalog: &Catalog,
@@ -975,7 +957,6 @@ fn early_install_refusal(definition: &Obj, id: &str) -> Result<()> {
     }
 }
 
-/// A stored bundle's types judged as installing judges a definition, against `base` and each other.
 pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
     let registry = with_set_stored(base, definitions);
     for definition in definitions {
@@ -993,8 +974,6 @@ pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
     Ok(())
 }
 
-/// Bundled types may refer to one another in either order. A newer version is held to the
-/// version installed, as its stored bundle gives it, and to the catalog the owner may have changed.
 pub fn plan_install(
     caller: &Caller,
     catalog: &Catalog,

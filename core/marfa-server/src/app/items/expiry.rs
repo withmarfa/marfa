@@ -1,5 +1,3 @@
-//! A feed item past `feed_days` is binned only when all a delete would take has expired too.
-
 use std::sync::Arc;
 
 use marfa_rules::schema::resolve;
@@ -22,7 +20,6 @@ const CHUNK: i64 = 100;
 
 const EXPIRABLE: &str = "tier = 'feed' AND state = 'active' AND restored_at IS NULL";
 
-/// What a run held back stays expired, so the next chunk starts past it.
 type Position = (String, String);
 
 fn window(catalog: &Catalog, type_id: &str) -> Option<i64> {
@@ -134,7 +131,6 @@ fn move_one(
     Ok(Some(moved.into_iter().map(|item| item.id).collect()))
 }
 
-/// One chunk, judged inside the write that moves it, so the window and rows are as they stand then.
 fn move_chunk(unit: &Unit<'_, '_>, app: &App, type_id: &str, after: &Position) -> Result<Chunk> {
     let tx = unit.tx();
     let catalog = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
@@ -197,7 +193,6 @@ fn result(moved: usize, held: usize) -> Value {
     json!({ "moved": moved, "held": held })
 }
 
-/// Every expirable type is looked at, since one holding only what could not be judged is never due.
 async fn report_kept(app: &Arc<App>, run: &Run) -> Result<()> {
     let (live, job) = (app.clone(), run.job);
     let kept = app

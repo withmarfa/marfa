@@ -1,5 +1,3 @@
-//! GitHub's proof that Marfa's release workflow built a release's files.
-
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -13,7 +11,6 @@ use super::feed::{CHECK_HOSTS, Failed, Feed};
 use super::release;
 use crate::app::faults::ReleaseProof;
 
-/// The version of GitHub's API that carries the proof in its answer.
 pub const API_VERSION: &str = "2022-11-28";
 
 const MAX_ANSWER_BYTES: u64 = 4 << 20;
@@ -21,7 +18,6 @@ const MOST_PROOFS: usize = 100;
 const PROOF_TIME: Duration = Duration::from_secs(60);
 const MOST_REASON: usize = 400;
 
-/// The one workflow, of one repository, whose run may have made a release's files.
 pub struct Signer {
     pub issuer: &'static str,
     pub repository: &'static str,
@@ -60,7 +56,6 @@ impl Signer {
     }
 }
 
-/// What a verified signing certificate says of the run that signed.
 #[derive(Debug, Default, Deserialize)]
 struct Claims {
     identity: Option<String>,
@@ -104,7 +99,6 @@ impl Statement {
     }
 }
 
-/// The statements that passed every check, each naming the release's checksums.
 #[derive(Debug)]
 pub struct Vouched {
     version: String,
@@ -112,7 +106,6 @@ pub struct Vouched {
 }
 
 impl Vouched {
-    /// Whether one proof that names the checksums names this file with these bytes too.
     pub fn covers(&self, name: &str, sha256: &str) -> Result<(), String> {
         if self
             .statements
@@ -143,7 +136,6 @@ fn unproven(version: &str) -> String {
     )
 }
 
-/// Asks GitHub for the proofs of the checksum file with this digest and verifies them. Blocks.
 pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String> {
     let unfetched = |why: String| {
         format!(
@@ -184,7 +176,6 @@ struct Attestation {
     bundle: Value,
 }
 
-/// Holds each proof in GitHub's answer to `signer`, and gives those that pass.
 fn judge_answer(
     body: &[u8],
     proof: ReleaseProof,
@@ -225,7 +216,6 @@ fn judge_answer(
     }
 }
 
-/// What a proof says, once its signature is known to be the signer's own.
 fn signed(
     bundle: Value,
     proof: ReleaseProof,
@@ -243,7 +233,6 @@ fn signed(
     }
 }
 
-/// Verifies the certificate chain, the log entry and the signature over the statement.
 fn sigstore(
     bundle: Value,
     signer: &Signer,
@@ -303,7 +292,6 @@ fn sigstore(
     Ok((claims, statement))
 }
 
-/// A test's proof with no signature, judged by the policy a real proof meets.
 #[cfg(feature = "test-hooks")]
 fn stand_in(bundle: Value) -> Result<(Claims, Statement), String> {
     #[derive(Deserialize)]
@@ -316,7 +304,6 @@ fn stand_in(bundle: Value) -> Result<(Claims, Statement), String> {
     Ok((stated.claims, stated.statement))
 }
 
-/// The release's policy: every claim must be present and exact.
 fn judge(
     claims: &Claims,
     statement: &Statement,

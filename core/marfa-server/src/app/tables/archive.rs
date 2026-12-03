@@ -1,5 +1,3 @@
-//! Rows as an archive carries them, read in one snapshot and written by a restore.
-
 use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::Transaction;
@@ -23,18 +21,13 @@ use crate::app::unit::Unit;
 
 const PAGE: i64 = 1000;
 
-/// One row line, and what it needs of the credential that sends it.
 pub(crate) struct ArchivedRow {
     pub line: Value,
-    /// The type and source of the row's item.
     pub host: (String, String),
-    /// The types of the items the values it carries in `refs` name.
     pub types: BTreeSet<String>,
-    /// Whether it carries the id of an item no longer held.
     pub unheld: bool,
 }
 
-/// The type of each item a row's value names, `None` where no item holds the id.
 #[derive(Default)]
 struct Types(HashMap<String, Option<String>>);
 
@@ -49,21 +42,16 @@ impl Types {
     }
 }
 
-/// A table an archive carries, in archive order.
 pub(crate) struct CarriedTable {
     seq: i64,
     pub item_id: String,
     pub table: String,
-    /// The batch that last changed its rows. Every write of a row names a new one.
     pub last_batch: String,
-    /// Its values' length as the row write prints them.
     pub bytes: i64,
     host: (String, String),
-    /// Its columns of type `item`.
     items: Vec<String>,
 }
 
-/// The tables of carried items that hold rows, in archive order.
 pub(crate) fn carried(
     read: &Reader<'_, '_>,
     carried: impl Fn(i64) -> bool,
@@ -92,7 +80,6 @@ pub(crate) fn carried(
     Ok(tables)
 }
 
-/// Reads carried tables' rows in archive order, with unreadable references withheld.
 pub(crate) struct Rows {
     sight: Sight,
     types: Types,
@@ -166,7 +153,6 @@ impl Rows {
     }
 }
 
-/// One table's rows as a restore writes them, announced a batch at a time.
 struct Run {
     host: Host,
     table: String,
@@ -174,16 +160,13 @@ struct Run {
     kept: Kept,
     sorts: Vec<Sorted>,
     batch: String,
-    /// The batch last announced, which the table's summary names.
     announced: Option<String>,
     changed: Vec<(String, Changed)>,
-    /// The bytes of values `changed` holds, until it passes the event's cap.
     held: usize,
     over: bool,
     count: i64,
     bytes: i64,
     changed_at: String,
-    /// Whether a row holds text in a column of type `item` with no recorded reference.
     unrecorded: bool,
 }
 

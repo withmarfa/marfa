@@ -1,12 +1,9 @@
-//! A folder copy's report of its own sync, judged before the store is asked anything.
-
 use serde_json::{Map, Value, json};
 
 use crate::app::clock::Stamp;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
 
-/// Largest count or sequence: the largest whole number a JSON number holds exactly.
 pub const MOST: i64 = 9_007_199_254_740_991;
 
 pub const PROBLEM_CODES: [&str; 10] = [
@@ -89,7 +86,6 @@ fn store_id(body: &Map<String, Value>) -> Result<String> {
         })
 }
 
-/// A real UTC instant, written to the millisecond with a `Z`.
 fn success_time(body: &Map<String, Value>) -> Result<Option<String>> {
     let value = body
         .get("last_success_at")

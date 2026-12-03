@@ -62,12 +62,10 @@ async fn resolve_with<T: Send + 'static>(
 
 enum Looked<T> {
     Done(T),
-    /// The lookup ran past its bound, panicked or was cut.
     Unfinished,
     NoSlot,
 }
 
-/// Checked and connected addresses differ only under a test fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub checked: IpAddr,
@@ -77,9 +75,7 @@ pub struct Target {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reach {
     Targets(Vec<Target>),
-    /// The name did not resolve, or not in time.
     Unresolved,
-    /// No lookup slot came free in time, so the name was not looked up.
     NoSlot,
     NotPublic,
 }
@@ -99,20 +95,16 @@ pub struct Outgoing<'a> {
     pub body: String,
 }
 
-/// Why a lookup gave no address a request may go to.
 #[derive(Debug)]
 enum Unanswered {
     Failed(io::Error),
-    /// The name answered no address.
     Empty,
     NotPublic,
 }
 
-/// One lookup of one host, holding what the resolver fault said of it when it was asked.
 struct Lookup {
     name: String,
     port: u16,
-    /// The addresses, where the host is one or the fault scripts them.
     known: Option<Vec<Target>>,
     stall: Option<Duration>,
 }
@@ -133,7 +125,6 @@ impl Lookup {
         }
     }
 
-    /// Unless `private_allowed`, one address that is not public refuses them all. It may block.
     fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
         let targets = match self.known {
             Some(known) => known,
@@ -171,7 +162,6 @@ fn scripted(answer: Resolved) -> Vec<Target> {
         .collect()
 }
 
-/// Where `url` leads, judged once.
 pub async fn reach(faults: &Faults, url: &Url, private_allowed: bool, asker: Asker<'_>) -> Reach {
     let (Some(port), Some(host)) = (url.port_or_known_default(), url.host()) else {
         return Reach::Unresolved;
@@ -202,7 +192,6 @@ fn literal(ip: IpAddr) -> Target {
     }
 }
 
-/// What `ureq` holds of one host's addresses; it panics past them.
 const MOST_PINNED: usize = 16;
 
 /// So nothing between the check and the connection can look the name up again.
@@ -339,7 +328,6 @@ trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Io for S {}
 
-/// A fresh connection, secured for HTTPS, with nothing of a request written to it.
 struct Connected {
     sender: SendRequest<Full<Bytes>>,
     connection: Connection<TokioIo<Box<dyn Io>>, Full<Bytes>>,
@@ -383,7 +371,6 @@ async fn connect(
 }
 
 impl Connected {
-    /// The request is handed to the connection before this returns, and is in flight from then.
     fn send(self, request: Request<Full<Bytes>>) -> impl Future<Output = Outcome> {
         let Self {
             mut sender,
@@ -458,7 +445,6 @@ mod tests {
 
     use super::*;
 
-    /// A lookup that holds its thread until `release` is sent.
     fn held(
         gate: &Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
         started: &tokio::sync::mpsc::UnboundedSender<()>,
@@ -672,7 +658,6 @@ mod tests {
         free_again(&lane, 2).await;
     }
 
-    /// A receiver on loopback that reads one request and then does what `answer` says.
     async fn receiver<F, Fut>(answer: F) -> (Url, tokio::task::JoinHandle<String>)
     where
         F: FnOnce(TcpStream) -> Fut + Send + 'static,
@@ -910,7 +895,6 @@ mod tests {
         faults
             .set("resolve:scripted.test", Some("93.184.216.34"))
             .unwrap();
-        // The one slot the link to Marfa Cloud has.
         let holding = {
             let faults = faults.clone();
             tokio::spawn(async move {
@@ -952,7 +936,6 @@ mod tests {
         assert_eq!(answers[..], many[..16]);
     }
 
-    /// What reaches `stream` before it closes or goes quiet, and whether it closed.
     async fn bytes_until_closed<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, bool) {
         let mut seen = Vec::new();
         let mut chunk = [0u8; 256];
@@ -1020,7 +1003,6 @@ mod tests {
         );
     }
 
-    /// A receiver that answers `204` as soon as it accepts, then reads what arrives.
     async fn answering_before_reading() -> (Url, tokio::task::JoinHandle<String>) {
         receiver(|mut stream| async move {
             stream
@@ -1122,8 +1104,6 @@ mod tests {
         );
     }
 
-    /// An HTTPS receiver with a certificate only the returned client trusts. It reports whether
-    /// its handshake finished, then what it read before the connection closed.
     async fn secured_receiver(
         answer: bool,
     ) -> (

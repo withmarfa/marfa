@@ -1,5 +1,3 @@
-//! What an export carries of an item, read inside the export's snapshot.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Transaction;
@@ -15,25 +13,19 @@ use crate::app::refusal::{Refusal, Result};
 
 const FILE_TYPE: &str = "core.file";
 
-/// One item as an export writes it, and what the export checks and collects of it.
 pub struct Archived {
     pub seq: i64,
     pub version: i64,
     pub id: String,
     pub type_id: String,
     pub source: String,
-    /// The line, `{"item":…,"metadata":…}` and, in an archive, its writer and lending.
     pub line: String,
     pub namespaces: BTreeSet<String>,
-    /// The type of the row a cascade mark names, where the line shows the mark.
     pub mark_type: Option<String>,
-    /// Every digest the line names: in the properties and the extensions.
     pub digests: BTreeSet<String>,
-    /// The whole hashes a file's `blob_ref` names.
     pub file_refs: BTreeSet<String>,
 }
 
-/// One earlier version of an item as an archive writes it, on a line of its own.
 pub struct Version {
     pub version: i64,
     pub type_id: String,
@@ -42,7 +34,6 @@ pub struct Version {
     pub file_refs: BTreeSet<String>,
 }
 
-/// Hands `each` every earlier version of `item` whose type the caller reads, oldest first.
 pub fn versions(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -67,7 +58,6 @@ pub fn versions(
     })
 }
 
-/// With writer and lending when written as an archive, not as an NDJSON export.
 pub fn archived(
     tx: &Transaction<'_>,
     caller: &Caller,

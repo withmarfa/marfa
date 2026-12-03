@@ -1,5 +1,3 @@
-//! Every statement about bulk-action jobs.
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
@@ -227,7 +225,6 @@ pub fn noted(tx: &Transaction<'_>, id: &str, kind: Note, name: &str) -> Result<b
         .query_row(params![id, kind.word(), name], |row| row.get(0))?)
 }
 
-/// In the order they were noted.
 pub fn notes(tx: &Transaction<'_>, id: &str, kind: Note) -> Result<Vec<(String, Option<String>)>> {
     let mut statement = tx.prepare_cached(
         "SELECT name, body FROM bulk_job_notes WHERE job_id = ?1 AND kind = ?2 ORDER BY rowid",
@@ -244,7 +241,6 @@ pub fn count_notes(tx: &Transaction<'_>, id: &str, kind: Note) -> Result<i64> {
         .query_row(params![id, kind.word()], |row| row.get(0))?)
 }
 
-/// What a job worked from goes once it ends; its answer keeps what it did.
 pub fn end(
     tx: &Transaction<'_>,
     id: &str,
@@ -268,7 +264,6 @@ pub const UNREAD_ENDED: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Removes up to `limit` jobs that ended before `before`.
 pub fn remove_ended(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     let removed = tx.execute(
         &format!(

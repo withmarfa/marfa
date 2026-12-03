@@ -15,7 +15,6 @@ pub fn takes_method(method: Option<&str>) -> bool {
     method == Some(METHOD)
 }
 
-/// A SHA-256 digest in unpadded base64url is always 43 characters.
 pub fn is_challenge(text: &str) -> bool {
     text.len() == CHALLENGE_LEN
         && text
@@ -23,7 +22,6 @@ pub fn is_challenge(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
 
-/// RFC 7636 section 4.1.
 pub fn is_verifier(text: &str) -> bool {
     VERIFIER_LEN.contains(&text.len())
         && text

@@ -10,16 +10,13 @@ pub struct Titled {
     pub title: String,
 }
 
-/// A kind of item the overview lists by title, with the most it lists.
 pub struct Listed {
     pub type_id: &'static str,
     pub limit: i64,
 }
 
 pub struct Held {
-    /// Active items the caller may read, by type, in the namespaces but the hidden ones.
     pub counts: Vec<(String, i64)>,
-    /// For each `Listed`, how many the caller may read and the first by title.
     pub titled: Vec<(i64, Vec<Titled>)>,
 }
 

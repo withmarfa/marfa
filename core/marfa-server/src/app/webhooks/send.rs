@@ -27,7 +27,6 @@ use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
 
 pub const ATTEMPT_BOUND: Duration = Duration::from_secs(10);
-/// The waits after each failed attempt of a cycle, in seconds; a cycle is one more attempt.
 const WAITS_S: [i64; 7] = [1, 5, 25, 125, 625, 3_125, 15_625];
 const HINT_CAP_MS: i64 = 5 * 60 * 1_000;
 
@@ -138,7 +137,6 @@ pub(super) fn signature(secret: &str, t: i64, body: &[u8]) -> Result<String> {
     ))
 }
 
-/// A hint is whole seconds or an HTTP date, read against the server's clock.
 fn hint_ms(value: &str, now_ms: i64) -> Option<i64> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<u64>() {
@@ -163,7 +161,6 @@ pub struct Settled {
     pub due_at: i64,
 }
 
-/// What an outcome leaves on a delivery at the attempt `cycle_attempt` of its cycle, counted from 0.
 pub fn settle(outcome: &Attempted, cycle_attempt: i64, now_ms: i64) -> Settled {
     let given_up = |status_code, error: &str| Settled {
         status: Status::Failed,
@@ -233,13 +230,9 @@ async fn write(
     app.db.write(Write::own(), job).await
 }
 
-/// How an attempt ended.
 pub enum Ended {
-    /// What the attempt met is recorded, or there was nothing to send.
     Settled,
-    /// No lookup slot was available.
     Deferred,
-    /// The connection was ready, but the signed request no longer matched.
     Changed,
 }
 
@@ -258,7 +251,6 @@ async fn prepared(app: &App, id: &str) -> Result<Prepared> {
         .await
 }
 
-/// The initial read can be stale by the time the writer takes its turn.
 async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     let at = app.clock.stamp();
     let cache = app.catalog_handle();
@@ -277,7 +269,6 @@ async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     Ok(Ended::Settled)
 }
 
-/// `spent` means the deferral limit passed, so an unavailable lookup slot counts as an attempt.
 pub async fn attempt(app: Arc<App>, id: String, maker: String, spent: bool) -> Result<Ended> {
     let ready = match prepared(&app, &id).await? {
         Prepared::Gone => return Ok(Ended::Settled),
@@ -372,11 +363,9 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
     }
 }
 
-/// Why a delivery's request was not sent on a connection that was ready for it.
 enum Holds {
     Gone,
     Unsent,
-    /// The subscription or the event reads differently than what was signed.
     Changed,
     Failed(Refusal),
 }
@@ -483,7 +472,6 @@ pub(super) mod tests {
 
     pub const STANDING: &str = "2099-01-01T00:00:00.000Z";
 
-    /// A key, a subscription and `d1` and `d2` of it, both pending and due.
     pub async fn seeded(app: &App, expires_at: &'static str, active: bool) {
         app.db
             .write(Write::own(), move |tx| {

@@ -1,5 +1,3 @@
-//! The instance's link to Marfa Cloud, which the owner starts, reads and ends.
-
 mod client;
 pub mod connector;
 pub mod connector_guard;
@@ -35,22 +33,18 @@ pub const CHANGED: &str = "cloud_link.changed";
 const POLL_SECRET: &str = "cloud:poll_secret";
 const TUNNEL_TOKEN: &str = "cloud:tunnel_token";
 const LINK_CREDENTIAL: &str = "cloud:link_credential";
-/// The longest wait for approval a start may give, in seconds.
 const MOST_EXPIRES_IN: i64 = 24 * 60 * 60;
-/// How many times an unlink is tried when another write changes the link or the sign-in address first.
 const UNLINK_TRIES: usize = 3;
 const MIN_INTERVAL_MS: i64 = 1_000;
 const MAX_INTERVAL_MS: i64 = 300_000;
 
 pub struct Cloud {
-    /// Starts and unlinks one at a time, so each judges the link the last one left.
     door: Mutex<()>,
     wake: Notify,
     stopping: AtomicBool,
     running: watch::Sender<bool>,
     connector: connector::Connector,
     tunnel: tunnel::Tunnel,
-    /// Orders the reads that tell the connector and the listeners what the link is.
     sync: Mutex<()>,
     /// The link as the stream was last told it. Connector reports queue their writes, and each
     /// reads the connector as it is by then, so two can read the same state.
@@ -201,7 +195,6 @@ fn seen_in<'a>(
     if let Some(link) = link.filter(|link| link.state == State::Ended)
         && let Some(cloud) = status::cloud_address(link).filter(|cloud| cloud == sign_in)
     {
-        // A stored previous address that does not read leaves the target to the next rule.
         let previous = link
             .previous_sign_in_address
             .as_deref()
@@ -231,7 +224,6 @@ fn announce(unit: &Unit<'_, '_>, app: &App, status: &Value) -> Result<()> {
     })
 }
 
-/// Announces the link, when it is linked, since only then does it show its connector.
 fn announce_if_linked(unit: &Unit<'_, '_>, app: &App) -> Result<()> {
     let status = status_in(app, unit.tx())?;
     let told = app
@@ -364,7 +356,6 @@ struct Started {
     poll_secret: String,
     user_code: String,
     approval_url: String,
-    /// When the link stops waiting for approval, on this server's clock.
     expires_at: Stamp,
     interval_ms: i64,
 }
@@ -376,7 +367,6 @@ fn text_at(body: &Value, field: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The time `sent_ms` plus the `expires_in` seconds of `body`, as RFC 8628 gives them.
 fn expires_at(body: &Value, sent_ms: i64) -> Option<Stamp> {
     let seconds = body
         .get("expires_in")?
@@ -539,7 +529,6 @@ fn put_back(app: &App, link: &Link, cloud: Address, confirmed: bool) -> Result<R
     )
 }
 
-/// The default sign-in address.
 fn own_sign_in(app: &App) -> Address {
     app.addresses_in(Arc::new(app.settings.candidate(&[])))
         .sign_in()
@@ -556,7 +545,6 @@ fn refuse_moved(link: &Link, sign_in: &Address, puts_back: bool) -> Result<()> {
     ))
 }
 
-/// Ends the link in the write `unit` holds, keeping what Marfa Cloud must still be told.
 fn end_link(
     unit: &Unit<'_, '_>,
     app: &App,
@@ -603,7 +591,6 @@ fn end_link(
     })
 }
 
-/// The tunnel can close before its request finishes.
 pub async fn unlink(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
     let (app, caller) = (app.clone(), caller.clone());
     tokio::spawn(async move { unlink_owned(&app, &caller, confirmed).await })

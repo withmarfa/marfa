@@ -1,5 +1,3 @@
-//! Row reads share their item's access check and snapshot.
-
 use std::sync::Arc;
 
 use marfa_rules::filter::Expression;
@@ -26,7 +24,6 @@ use crate::db::Write;
 const FIRST_PAGE: i64 = 100;
 pub const MAX_PAGE: i64 = 1000;
 const ROWS_SCOPE: &str = "rows";
-/// Marks the order in which a value written as an item's id has no key.
 const ITEM_IDS_UNKEYED: &str = "item-ids-unkeyed";
 /// A sort key longer than this many bytes rides in a cursor as a tag, and its row is read again.
 const KEY_BYTES: usize = 128;
@@ -38,7 +35,6 @@ pub struct Page {
     pub filter: Option<String>,
     pub sort: Option<String>,
     pub descending: bool,
-    /// The columns each row answers, named as the reader sent them.
     pub columns: Option<Vec<String>>,
 }
 
@@ -49,7 +45,6 @@ pub(super) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
         .with_detail("errors", json!([{ "path": field, "message": message }]))
 }
 
-/// Each row as the reader may see it.
 struct Shown<'a> {
     tx: &'a Transaction<'a>,
     caller: &'a Caller,
@@ -91,13 +86,9 @@ impl<'a> Shown<'a> {
 
 const READABLE: &str = "readable_types";
 
-/// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
-    /// Whether the reader may read every type, which shows it unheld and unrecorded ids.
     every: bool,
-    /// The types the reader may read, or `None` for every type an item holds.
     readable: Option<Vec<String>>,
-    /// The columns of type `item`.
     items: Vec<String>,
 }
 
@@ -139,7 +130,6 @@ impl Withholding {
         sql
     }
 
-    /// `query` with the types the reader may read bound once, for every column [`Self::hidden`] judges.
     pub(super) fn query(&self, query: Sql) -> Result<Sql> {
         let Some(types) = self.readable.as_ref().filter(|_| !self.every) else {
             return Ok(query);
@@ -156,7 +146,6 @@ impl Withholding {
         Ok(sql)
     }
 
-    /// The id the row records as written to a column of type `item`, and nothing where it is withheld.
     pub(super) fn recorded(&self, column: &str) -> Sql {
         let mut shown = Sql::new("json_extract(r.refs, ");
         shown.bind(format!("$.{column}"));
@@ -188,7 +177,6 @@ impl Withholding {
         self.masked(column, &Self::on_body("json_type", column))
     }
 
-    /// The value of a column of a kind in `KEYED_KINDS` as its sort key, and nothing for a value of another kind or a column whose name cannot be written into the SQL.
     pub(super) fn typed(&self, column: &str, kind: &str) -> Sql {
         if !marfa_rules::schema::order_column_inlinable(column) {
             return Sql::new("NULL");
@@ -200,7 +188,6 @@ impl Withholding {
         self.masked(column, &Sql::new(&order.value_key_sql("r.body")))
     }
 
-    /// A number the column holds, and nothing for any other kind of value.
     fn number(&self, column: &str) -> Sql {
         let mut sql = Sql::new("CASE WHEN ");
         sql.append(&self.hidden(column));
@@ -272,7 +259,6 @@ pub(crate) fn row_counts(read: &Reader<'_, '_>, ids: &[String], name: &str) -> R
         .collect()
 }
 
-/// The columns a read names, each once, and a refusal naming `columns` for a list the table cannot answer.
 fn chosen(named: Option<&Vec<String>>, table: &Table) -> Result<Option<Vec<String>>> {
     named
         .map(|named| {
@@ -317,20 +303,16 @@ pub(super) fn selection(
     Ok(sql)
 }
 
-/// A value written as an item's id has no key, whoever reads it.
 enum Key {
     Id,
     Updated,
-    /// A requested column that can be read by scanning or from kept keys.
     Column(Sorted),
     /// Every row ties, so row IDs stay ascending in either direction.
     Unkeyed(Sorted),
-    /// The column the table names as its `order`, whose key is stored with each row.
     Order(Sorted),
 }
 
 impl Key {
-    /// With no `sort`, the table's own `order` column, or `id` for a table that names none.
     fn of(sort: Option<&str>, table: &Table) -> Result<Key> {
         match sort {
             None => Ok(table.kept.order.clone().map_or(Key::Id, Key::Order)),
@@ -367,7 +349,6 @@ impl Key {
         }
     }
 
-    /// What the key is called in a `sort`, which a cursor is tied to.
     fn label(&self) -> String {
         match self {
             Key::Id => "id".to_string(),
@@ -378,7 +359,6 @@ impl Key {
         }
     }
 
-    /// The kind of value a cursor's position holds, which a cursor cannot outlive a change to.
     fn kind(&self) -> Option<String> {
         match self {
             Key::Id | Key::Updated => None,
@@ -387,7 +367,6 @@ impl Key {
         }
     }
 
-    /// Cursors answered when a value written as an item's id sorted by that id lack this.
     fn rule(&self) -> Option<&'static str> {
         matches!(self, Key::Column(_) | Key::Unkeyed(_)).then_some(ITEM_IDS_UNKEYED)
     }
@@ -498,7 +477,6 @@ fn tag_of(cursors: &Secret, scope: &str, key: &Bound) -> Result<String> {
     cursors.key_tag(scope, &text)
 }
 
-/// A cursor holds the last row's id and its sort key, or for a long text key the key's tag.
 fn issued(cursors: &Secret, scope: &str, id: &str, key: &Bound) -> Result<String> {
     let keys = match key {
         Bound::Text(text) if text.len() > KEY_BYTES => {
@@ -513,7 +491,6 @@ fn issued(cursors: &Secret, scope: &str, id: &str, key: &Bound) -> Result<String
     cursors.issue(scope, &position.payload())
 }
 
-/// A position that holds a tag takes its sort key from its row as it is now, if the row still has that key.
 fn resumed(
     read: &Reader<'_, '_>,
     table: Option<i64>,
@@ -580,16 +557,12 @@ fn scanned_page(asked: &Selected<'_>, key: &Key, limit: i64) -> Result<Sql> {
     Ok(sql)
 }
 
-/// The key the server keeps for the rows a page sorts by.
 enum Kept<'a> {
-    /// The table's `order`, in `table_rows.ord`.
     Order,
-    /// Another column, in `table_row_keys`.
     Column(&'a str),
 }
 
 impl Kept<'_> {
-    /// The rows with their kept key, read in `index` where it is named.
     fn rows(
         &self,
         asked: &Selected<'_>,
@@ -621,7 +594,6 @@ impl Kept<'_> {
         Ok((sql, key, id))
     }
 
-    /// The rows that share the key `value` and follow `after` by id.
     fn tied(
         &self,
         asked: &Selected<'_>,
@@ -645,7 +617,6 @@ impl Kept<'_> {
         Ok(sql)
     }
 
-    /// The rows with a key beyond `value` in the page's direction, or every row with a key.
     fn beyond(&self, asked: &Selected<'_>, value: Option<&Bound>, limit: i64) -> Result<Sql> {
         let index = asked.descending.then_some("table_row_keys_descending");
         let (rows, key, id) = self.rows(asked, index)?;
@@ -672,7 +643,6 @@ impl Kept<'_> {
     }
 }
 
-/// Separate ranges let a cursor seek past earlier ties in either direction.
 fn keyed_page(
     tx: &Transaction<'_>,
     asked: &Selected<'_>,
@@ -713,7 +683,6 @@ fn keyed_page(
     Ok(found)
 }
 
-/// A table and column a page found unkept and may ask the server to keep.
 type Unkept = (i64, Sorted);
 
 fn answered_page(
@@ -817,7 +786,6 @@ pub async fn page(
     Ok(page)
 }
 
-/// Registration is optional because a later page can still scan, so no read waits for it.
 async fn keep_sort_keys(app: &App, seq: i64, sorted: Sorted) {
     let cache = app.catalog_handle();
     let at = app.clock.stamp();
@@ -884,7 +852,6 @@ fn total_value(kind: &str, way: &str, bound: &Bound) -> Value {
     }
 }
 
-/// `COUNT(*)` and each column's total, after what `head` selects first.
 pub(super) fn totals_sql(head: &str, withholding: &Withholding, adding: &[Adding]) -> Sql {
     let mut sql = Sql::new(head);
     sql.push("COUNT(*)");
@@ -895,7 +862,6 @@ pub(super) fn totals_sql(head: &str, withholding: &Withholding, adding: &[Adding
     sql
 }
 
-/// `row_count` and `totals` as the next values of a row `totals_sql` selected answer them.
 pub(super) fn totals_of(
     found: &mut impl Iterator<Item = Bound>,
     adding: &[Adding],
@@ -1009,7 +975,6 @@ mod parity {
 
     const CORPUS: &str = include_str!("../../../../marfa-rules/src/filter/parity.json");
 
-    /// The corpus's rows as the server holds them, with each item column's value in `refs`.
     fn held(corpus: &Value) -> Connection {
         let db = Connection::open_in_memory().unwrap();
         crate::db::migrate::make_all(&db).unwrap();
@@ -1178,7 +1143,6 @@ mod tests {
         }
     }
 
-    /// The rows the SQL answers and the VM steps it took.
     fn run(tx: &Transaction<'_>, sql: &Sql) -> (Vec<String>, i32) {
         let mut statement = tx.prepare(&sql.text).unwrap();
         let ids = statement

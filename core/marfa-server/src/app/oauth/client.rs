@@ -183,7 +183,6 @@ impl RegistrationError {
         }
     }
 
-    /// Registration reads a bearer as an initial access token; this server issues none.
     pub(super) fn bearer() -> RegistrationError {
         RegistrationError {
             error: ErrorCode::InvalidToken,
@@ -210,7 +209,6 @@ fn can_refresh(grants: &[GrantType]) -> bool {
     grants.contains(&GrantType::RefreshToken) || grants.contains(&GrantType::AuthorizationCode)
 }
 
-/// A field left out and one sent as `null` are the same.
 fn field<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
     object.get(name).filter(|value| !value.is_null())
 }
@@ -233,7 +231,6 @@ fn too_long(name: &str, most: usize) -> String {
     format!("{name} must be at most {most} characters.")
 }
 
-/// A document's value past the bound is left out, as an unknown grant type is.
 fn short_text<'a>(
     object: &'a Map<String, Value>,
     name: &str,
@@ -301,7 +298,6 @@ fn grant_types(object: &Map<String, Value>, source: Source) -> Reading<Vec<Grant
     Ok(grants)
 }
 
-/// `response_types: []` is a real answer: a device-grant client sends it.
 fn response_types(
     object: &Map<String, Value>,
     source: Source,

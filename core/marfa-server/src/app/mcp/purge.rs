@@ -1,5 +1,3 @@
-//! A confirmation binds a purge to the ids it names and to the walk its preview showed.
-
 use std::sync::Arc;
 
 use super::confirm::{self, Bound, Opening};
@@ -13,16 +11,9 @@ pub const TOOL: &str = "marfa_purge";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Confirmed {
-    Purged {
-        total: i64,
-    },
-    /// This credential spent the token on these ids, and that purge committed.
-    AlreadyPurged {
-        total: i64,
-    },
-    /// The token is not this credential's for these ids, or it expired. Nothing of the ids was read.
+    Purged { total: i64 },
+    AlreadyPurged { total: i64 },
     Stale,
-    /// A named item, or something the walk takes, is gone or not as the preview showed it.
     Changed,
 }
 
@@ -40,7 +31,6 @@ pub fn token_for(app: &App, caller: &Caller, preview: &PurgePreview) -> Result<c
     )
 }
 
-/// Judges the token, purges the walk and spends the token in one write.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

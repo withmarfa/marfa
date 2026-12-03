@@ -138,7 +138,6 @@ pub fn judge(read: &Reader<'_, '_>, ask: &Ask) -> Result<()> {
     judge_within(read, ask, |_| false)
 }
 
-/// As `judge`, also taking each type a connector key's mapping lands a kind on.
 pub fn judge_mapped(read: &Reader<'_, '_>, ask: &Ask) -> Result<()> {
     judge_within(read, ask, |type_id| read.caller.reads_mapped(type_id))
 }
@@ -150,7 +149,6 @@ fn judge_within(read: &Reader<'_, '_>, ask: &Ask, own: impl Fn(&str) -> bool) ->
     judge_terms(read, ask)
 }
 
-/// A type the caller reads neither itself nor below it is not permitted, registered or not; a readable one the catalog lacks is unknown.
 pub(crate) fn judge_type(read: &Reader<'_, '_>, entry: &str) -> Result<()> {
     judge_type_within(read, entry, &|_| false)
 }
@@ -186,8 +184,6 @@ pub fn selection(reach: &Reach, ask: &Ask, catalog: &Catalog, walked: bool) -> R
     selection_shown(reach, |_| true, ask, catalog, walked)
 }
 
-/// `selection` answering only rows of the types `shown` keeps, while the filter's relations and
-/// the walk beneath an item still reach every type in `reach`.
 pub fn selection_shown(
     reach: &Reach,
     shown: impl Fn(&str) -> bool,

@@ -49,7 +49,6 @@ pub(crate) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {
     rows::version_of(tx, id)
 }
 
-/// The item's properties as JSON text.
 pub(crate) fn properties_of(tx: &Connection, id: &str) -> Result<Option<String>> {
     rows::properties_of(tx, id)
 }
@@ -90,7 +89,6 @@ fn check_links(catalog: &Catalog, type_id: &str, keys: Option<&Keys>) -> Result<
     Ok(())
 }
 
-/// `properties` is stored JSON text, passed through unparsed.
 #[derive(Clone, Debug)]
 pub struct Item {
     seq: i64,
@@ -119,7 +117,6 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     with: String,
-    /// That row's type, which decides who may read its id on this row.
     with_type: String,
     hosts: bool,
 }
@@ -286,7 +283,6 @@ impl Item {
         ))
     }
 
-    /// A frame adds `read_only`, `web_url` and `app_url` when it is sent.
     fn logged(&self) -> Result<String> {
         with_properties(&self.head(None, None, Marks::Logged), &self.properties)
     }
@@ -353,15 +349,10 @@ fn not_found() -> Refusal {
     Refusal::new(Code::ItemNotFound, "Item not found")
 }
 
-/// How a door that meets an item in the trash tells a key that may read the item's type what it
-/// can do next.
 #[derive(Clone, Debug)]
 pub enum Door {
-    /// `GET /items/{id}`, which takes a `state`.
     Get(Option<crate::app::query::States>),
-    /// A read of the item's parts, or of the item by a door that takes no `state`.
     Read,
-    /// A change to the item.
     Write,
 }
 
@@ -376,7 +367,6 @@ impl Door {
     }
 }
 
-/// An item whose tables a door reads or writes.
 #[derive(Clone, Debug)]
 pub(crate) struct Host {
     pub seq: i64,
@@ -400,7 +390,6 @@ impl Item {
     }
 }
 
-/// Row writes use the item's write gate.
 pub(crate) fn writable_host(
     unit: &crate::app::unit::Unit<'_, '_>,
     catalog: &Catalog,
@@ -417,7 +406,6 @@ pub(crate) fn writable_host(
     Ok(gate.writable_row(id)?.host())
 }
 
-/// The item a row read names, judged as `GET /items/{id}` judges it.
 pub(crate) fn readable_host(read: &Reader<'_, '_>, id: &str) -> Result<Host> {
     Ok(read.row(id)?.host())
 }
@@ -428,17 +416,14 @@ pub(crate) fn host_read(read: &Reader<'_, '_>, id: &str) -> Result<Option<Host>>
         .map(Item::host))
 }
 
-/// The item holding `id`, whatever its state, for a restore writing its rows.
 pub(crate) fn host_of(tx: &Transaction<'_>, id: &str) -> Result<Option<Host>> {
     Ok(rows::by_id(tx, id)?.map(Item::host))
 }
 
-/// A row batch is activity on its item, which moves nothing else on it.
 pub(crate) fn mark_activity(tx: &Transaction<'_>, seq: i64, at: &str) -> Result<()> {
     rows::mark_activity(tx, seq, at)
 }
 
-/// The row `id` names when it is of `type_id` and the caller may read that type.
 pub(crate) fn readable_of(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -452,7 +437,6 @@ pub(crate) fn readable_of(
         .ok_or_else(not_found)
 }
 
-/// Rows of one type and state, newest first, after the position a page ended at.
 pub(crate) fn newest_of(
     tx: &Transaction<'_>,
     type_id: &str,
@@ -470,7 +454,6 @@ fn link_in<'a>(field: &str, properties: &'a Map<String, Value>) -> Option<&'a st
         .filter(|value| !value.is_empty())
 }
 
-/// The name `shown_of` gives, which a summary or a listing shows without a preview.
 fn name_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item) -> Result<String> {
     let properties = parsed(&row.properties)?;
     let name = match naming_host(tx, catalog, row, &properties, &|_| true)? {
@@ -480,7 +463,6 @@ fn name_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item) -> Result<String
     Ok(name.unwrap_or_else(|| UNTITLED.to_string()))
 }
 
-/// An item's name and preview; a part is named after its oldest host of a readable type.
 pub(crate) fn shown_of(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -502,7 +484,6 @@ pub(crate) fn shown_of(
     )
 }
 
-/// The edge type's label and the name of the host that names a part with no title of its own.
 fn naming_host(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -599,7 +580,6 @@ fn extension_documents_text(
     Ok(format!("{{\"data\":[{}]}}", entries.join(",")))
 }
 
-/// `{ namespace, document, revision }`, with `document` as the stored text.
 fn extension_text(namespace: &str, data: Option<&str>) -> String {
     format!(
         "{{\"namespace\":{},\"document\":{},\"revision\":\"{}\"}}",
@@ -609,11 +589,9 @@ fn extension_text(namespace: &str, data: Option<&str>) -> String {
     )
 }
 
-/// The revision a namespace that holds no document answers.
 const ABSENT_REVISION: &str = "absent";
 const REVISION_HEX: usize = 32;
 
-/// A digest of the served document, so it moves exactly when that document does.
 fn extension_revision(data: Option<&str>) -> String {
     use sha2::Digest;
     match data {
@@ -624,7 +602,6 @@ fn extension_revision(data: Option<&str>) -> String {
     }
 }
 
-/// Whether `text` is in a form some namespace's revision takes.
 pub fn revision_form(text: &str) -> bool {
     text == ABSENT_REVISION
         || text.len() == REVISION_HEX
@@ -641,12 +618,10 @@ pub(crate) fn row(tx: &Transaction<'_>, id: &str) -> Result<Option<Item>> {
     rows::by_id(tx, id)
 }
 
-/// The items outside the bin of `type_id` under `source`.
 pub fn count_outside_bin(tx: &Transaction<'_>, type_id: &str, source: &str) -> Result<i64> {
     rows::count_outside_bin(tx, type_id, source)
 }
 
-/// The type and source of the item that holds `id`, whatever its state.
 pub fn type_and_source_of(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, String)>> {
     rows::type_and_source_by_id(tx, id)
 }
@@ -655,7 +630,6 @@ pub fn type_of(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
     Ok(rows::type_by_id(tx, id)?.map(|(type_id, _)| type_id))
 }
 
-/// The type of the item outside the bin that holds `id`.
 pub fn live_type_of(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
     Ok(rows::type_by_id(tx, id)?.and_then(|(type_id, trashed)| (!trashed).then_some(type_id)))
 }
@@ -664,12 +638,10 @@ pub fn mark_type(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
     Ok(rows::by_id(tx, id)?.and_then(|row| row.mark.map(|mark| mark.with_type)))
 }
 
-/// The folders and views a type move or a type delete reads for the settings that name a type.
 pub fn settings(tx: &Transaction<'_>) -> Result<Vec<Item>> {
     rows::settings(tx)
 }
 
-/// A matched item as a job found it when it was queued.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selected {
     pub id: String,
@@ -677,12 +649,10 @@ pub struct Selected {
     pub state: String,
 }
 
-/// The named items as they stand, in the order named.
 pub fn selected(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<Selected>> {
     rows::selected(tx, ids)
 }
 
-/// The types the named items hold now, each once.
 pub fn types_of(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<String>> {
     rows::types_of(tx, ids)
 }
@@ -727,7 +697,6 @@ pub fn rekey_changed(
     Ok(())
 }
 
-/// A tombstone recorded a value of the old field, which says nothing about the new one.
 pub fn relink_changed(
     tx: &Transaction<'_>,
     before: &Catalog,

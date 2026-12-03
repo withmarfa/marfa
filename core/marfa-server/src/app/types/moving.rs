@@ -1,5 +1,3 @@
-//! Moving a type's items to another type, and the folder, view and webhook settings that name it.
-
 use arc_swap::ArcSwap;
 use marfa_rules::type_move::{self, Holder, Reason};
 use rusqlite::Transaction;
@@ -61,7 +59,6 @@ impl Why {
     }
 }
 
-/// One field of a folder, view or webhook that names the type.
 #[derive(Clone, Debug)]
 struct Named {
     kind: &'static str,
@@ -156,7 +153,6 @@ fn settings_of(item: &items::Item) -> Result<Map<String, Value>> {
     }
 }
 
-/// Every setting that names `from`, what stops the move from rewriting each, and the rewrites.
 fn plan(tx: &Transaction<'_>, caller: &Caller, from: &str, to: &str) -> Result<Plan> {
     let subtypes = !subtypes_of(tx, from)?.is_empty();
     let mut plan = Plan {
@@ -214,7 +210,6 @@ fn plan(tx: &Transaction<'_>, caller: &Caller, from: &str, to: &str) -> Result<P
     Ok(plan)
 }
 
-/// The settings that name `type_id` as a move would rewrite them, for a delete to refuse.
 pub(super) fn naming(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -250,7 +245,6 @@ pub(super) fn naming(
     Ok(Value::Array(named.iter().map(Named::to_json).collect()))
 }
 
-/// The keys and apps whose type map names `from`, as far as the caller may list them.
 fn grants(tx: &Transaction<'_>, caller: &Caller, from: &str, at: &str) -> Result<Value> {
     let mut out = Vec::new();
     if caller.lists_key_grants() {
@@ -291,7 +285,6 @@ fn judge(caller: &Caller, catalog: &Catalog, from: &str, to: &str) -> Result<()>
     caller.require_type(to, Level::Write)
 }
 
-/// What a move would take, and whether the type has subtypes, on one read.
 pub(crate) async fn dry_run(
     app: &App,
     caller: &Caller,
@@ -322,7 +315,6 @@ pub(crate) async fn dry_run(
     .await
 }
 
-/// `POST /types/{id}/move`: answers a dry run, or queues the move.
 pub async fn move_type(
     app: &App,
     caller: &Caller,
@@ -364,18 +356,14 @@ pub async fn move_type(
     Ok((202, body))
 }
 
-/// What a move would take, as the write commits it.
 pub(crate) struct Taking<'a> {
     pub ids: &'a [String],
     pub settings: &'a Value,
-    /// Whether the type has subtypes, which decides how a view's type list is rewritten.
     pub subtypes: bool,
 }
 
-/// Decides, on the state the write commits, whether the move may start.
 pub(crate) type Guard<'a> = Box<dyn FnOnce(&Unit<'_, '_>, &Taking<'_>) -> Result<bool> + Send + 'a>;
 
-/// Starts the move as a job if `guard` accepts what it would take; `None` when it does not.
 pub(crate) async fn start_guarded(
     app: &App,
     caller: &Caller,
@@ -449,7 +437,6 @@ fn queue(
     Ok(Some(body))
 }
 
-/// What a finished move leaves of its type, and the settings it rewrites once none remains.
 pub(crate) fn finish_move(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -474,7 +461,6 @@ pub(crate) fn finish_move(
     Ok(())
 }
 
-/// Rewrites every setting the plan names, or none, answering what refused one.
 fn rewrite(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

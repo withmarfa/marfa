@@ -1,5 +1,3 @@
-//! Types: judgement of a definition is `marfa_rules::schema`'s; this module reads the catalog and writes.
-
 mod moving;
 mod read;
 pub mod write;
@@ -23,7 +21,6 @@ use super::catalog::{Catalog, Provenance, provenance_json};
 use super::connectors::ReadOnly;
 use super::refusal::{Code, Refusal, Result};
 
-/// Answered by every read of a type and never stored, so a body that names it drops it.
 const CREATABLE: &str = "creatable";
 
 pub(super) fn issues_json(issues: &[Issue]) -> Vec<Value> {
@@ -90,7 +87,6 @@ fn require_reach(caller: &Caller, next: &Obj, stored: Option<&Obj>) -> Result<()
     Ok(())
 }
 
-/// What `GET /types/{id}` answers for a type, before it carries its `revision`.
 fn presented(mut schema: Obj, held: Option<&Provenance>, registry: &Registry) -> Value {
     let plural = plural_of(&schema);
     schema.insert("plural".into(), Value::String(plural));
@@ -145,7 +141,6 @@ fn digest(stored: &Value) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// Digest of each stored row root to leaf, its owner icon apart, and the type's provenance; `None` where the chain does not resolve.
 pub(crate) fn revision_of(
     registry: &Registry,
     id: &str,
@@ -171,8 +166,6 @@ pub(crate) fn revision_of(
     })))
 }
 
-/// `answer`, a type as a route presents it, with what the instance says of type `id` now:
-/// whether it is `creatable`, which no `revision` covers, and its `revision`.
 fn completed(mut answer: Value, catalog: &Catalog, read_only: &ReadOnly, id: &str) -> Value {
     if let Value::Object(members) = &mut answer {
         members.insert(CREATABLE.into(), read_only.creatable(id).into());

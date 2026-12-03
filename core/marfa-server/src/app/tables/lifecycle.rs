@@ -1,5 +1,3 @@
-//! Row retention, order keys and the row index across item purges and schema changes.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -43,7 +41,6 @@ struct Tally {
     recorded: i64,
     keyed: i64,
     keys_removed: i64,
-    /// The most keys one write of the run kept or removed.
     largest_key_page: i64,
     pages: i64,
 }
@@ -186,7 +183,6 @@ pub(super) fn keyable(catalog: &Catalog, tx: &Transaction<'_>, table_seq: i64) -
         .unwrap_or_default())
 }
 
-// The inline budget spans every table affected by the change.
 fn settle_order(
     tx: &Transaction<'_>,
     held: &Ordering,
@@ -271,7 +267,6 @@ fn settle_recording(
     at: &str,
 ) -> Result<()> {
     store::record_never(tx, held.table_seq, was.items.difference(&now.items))?;
-    // A column new to the table holds no value, so only one declared under another kind has any.
     let forced: Vec<&String> = now
         .items
         .difference(&was.items)
@@ -504,7 +499,6 @@ fn lost(
     Ok(())
 }
 
-/// Names held data as `<table>` or `<table>.<column>`.
 pub fn held_in_use(
     tx: &Transaction<'_>,
     before: &Registry,
@@ -565,14 +559,12 @@ pub fn unkept_columns(
     Ok(found)
 }
 
-/// A table column that admits a type, with the type whose table it is.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Constraining {
     pub label: String,
     pub owner: String,
 }
 
-/// Hidden holders are named by type, never by item ID.
 pub fn constraining_columns(
     tx: &Transaction<'_>,
     catalog: &Catalog,

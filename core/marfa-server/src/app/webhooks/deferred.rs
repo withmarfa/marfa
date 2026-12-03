@@ -3,15 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// How long a delivery may be left due for want of a lookup slot before its next attempt counts.
 pub const LIMIT: Duration = Duration::from_secs(10);
-/// A delivery that left the sender by another way, such as a deleted subscription, is forgotten after this.
 const FORGOTTEN: Duration = Duration::from_secs(3_600);
 
 struct Entry {
     maker: String,
     since: Instant,
-    /// Held back until its maker has room for a lookup or the limit passes.
     waiting: bool,
 }
 
@@ -21,7 +18,6 @@ pub struct Deferred {
 }
 
 impl Deferred {
-    /// Retains the first deferral when a delivery is offered again.
     pub fn defer(&mut self, id: &str, maker: &str, now: Instant, waiting: bool) {
         let entry = self.entries.entry(id.to_string()).or_insert_with(|| Entry {
             maker: maker.to_string(),
@@ -35,7 +31,6 @@ impl Deferred {
         self.entries.remove(id);
     }
 
-    /// A slot was given back, so each waiting delivery whose maker has room is offered a lookup again.
     pub fn release(&mut self, has_room: impl Fn(&str) -> bool) {
         for entry in self.entries.values_mut() {
             if entry.waiting && has_room(&entry.maker) {
@@ -44,7 +39,6 @@ impl Deferred {
         }
     }
 
-    /// Frees each delivery whose limit has passed, and forgets those long gone.
     pub fn expire(&mut self, now: Instant) {
         self.entries.retain(|_, entry| {
             if now >= entry.since + LIMIT {
@@ -54,7 +48,6 @@ impl Deferred {
         });
     }
 
-    /// Whether the delivery's next attempt counts without a slot.
     pub fn spent(&self, id: &str, now: Instant) -> bool {
         self.entries
             .get(id)

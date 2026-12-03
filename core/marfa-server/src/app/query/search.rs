@@ -1,5 +1,3 @@
-//! `GET /search` over items and table rows.
-
 use std::collections::HashMap;
 
 use marfa_rules::search::{MARK_CLOSE, MARK_OPEN, TITLE_WEIGHT, fts_phrases, snippet_html};
@@ -33,17 +31,12 @@ pub struct Search {
 
 struct Source {
     fts: &'static str,
-    /// The weight of the index's first column in a ranking.
     first_weight: i64,
     from: &'static str,
-    /// `from` for an ask that the columns of `items_fts_sizes` can judge.
     narrow_from: &'static str,
-    /// A hit's token count in `narrow_from` and in `from`, NULL where FTS5 reads it.
     lengths: (&'static str, &'static str),
     named: &'static str,
-    /// Every entry of an item `i`, for a reach to narrow.
     corpus: &'static str,
-    /// The count and length in tokens of the entries of `corpus`, for a reach to narrow.
     totals: &'static str,
 }
 
@@ -90,7 +83,6 @@ fn hits_sql(source: &Source, reach: &Reach, phrase: &str) -> Sql {
     sql
 }
 
-/// The statements that read each index's corpus, for a test to read.
 #[cfg(test)]
 pub(super) fn corpus_sqls(reach: &Reach) -> Vec<Sql> {
     SOURCES
@@ -113,7 +105,6 @@ fn counts(read: &Reader<'_, '_>, sql: &Sql, columns: usize) -> Result<Vec<i64>> 
     )
 }
 
-/// Each index's BM25 statistics as `bm25_within` takes them, or none for FTS5's own.
 pub(super) struct Ranking(pub(super) [Option<Vec<i64>>; 2]);
 
 impl Ranking {
@@ -174,7 +165,6 @@ impl Ranking {
     }
 }
 
-/// Whether a hit's type, source and state judge the ask, with nothing of the item itself to read.
 fn narrow(ask: &Ask) -> bool {
     ask.filter.is_none()
         && ask.tags.is_empty()
@@ -206,7 +196,6 @@ fn matched(
     Ok(())
 }
 
-/// The hit a sorted search continues after, and how many hits the walk has delivered so far.
 pub(super) struct Seek {
     position: Position,
     hit: i64,
@@ -248,7 +237,6 @@ impl Seek {
         })
     }
 
-    /// The condition for the hits after this one, in the order a search lists them: by the keys and the item's id, then an item's own hit before its row hits by table and row id.
     fn after(&self, sql: &mut Sql, order: &Order) {
         sql.push("(");
         order.after_id(sql, &self.position, "id");

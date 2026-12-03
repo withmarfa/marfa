@@ -1,5 +1,3 @@
-//! Owns the connector until it exits or the server closes its pipe.
-
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::os::fd::AsFd;

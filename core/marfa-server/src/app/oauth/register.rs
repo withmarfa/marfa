@@ -14,7 +14,6 @@ use crate::app::auth::limits::{hold_to, register_lanes};
 use crate::app::refusal::Result;
 use crate::db::Write;
 
-/// `bearer` says only that a credential came with a registration that needs none.
 pub async fn register(
     app: &Arc<App>,
     body: &[u8],

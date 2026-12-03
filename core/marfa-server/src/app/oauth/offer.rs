@@ -23,22 +23,18 @@ use crate::app::{edges, items};
 const CHOOSE_TYPES: &str = "choose-types:";
 const TYPES_FIELD: &str = "types:";
 
-/// The value that sets the row for `parent` to choosing types.
 pub fn choose_types(parent: &str) -> String {
     format!("{CHOOSE_TYPES}{parent}")
 }
 
-/// The field the types under the row for `parent` post as.
 pub fn types_field(parent: &str) -> String {
     format!("{TYPES_FIELD}{parent}")
 }
 
-/// The parent row a field of type choices belongs to.
 pub fn types_parent(field: &str) -> Option<&str> {
     field.strip_prefix(TYPES_FIELD)
 }
 
-/// The powers that only read: neither changes the instance or decides who gets in.
 const READ_ONLY: [Permission; 2] = [Permission::InstanceRead, Permission::AuditRead];
 
 #[derive(Clone, Copy, Debug)]
@@ -57,37 +53,28 @@ pub enum Reach {
     Profile,
 }
 
-/// `value` is empty for the level the app holds already.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Choice {
     pub level: Level,
     pub value: String,
 }
 
-/// A `LevelRow::types` row posts as [`types_field`] of its parent; the rest post as `scopes`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LevelRow {
     pub reach: Reach,
     pub pattern: String,
     pub held: Level,
-    /// Lowest first.
     pub choices: Vec<Choice>,
     pub selected: String,
-    /// It reaches what is registered later, which a page must say.
     pub open_ended: bool,
-    /// On the all-data and content rows: types offered in its place by a choice whose value is
-    /// [`choose_types`] of the row's pattern.
     pub types: Vec<LevelRow>,
     pub label: Option<String>,
     pub description: Option<String>,
     pub covers: Vec<String>,
-    /// A vendor's wildcard with no registered type, and no item or edge of a type, under it.
     pub nothing_there: bool,
-    /// Its choices read Allow and Don't Allow rather than levels.
     pub yes_or_no: bool,
 }
 
-/// Posted as `admin`; Custom's rows post as `powers`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdminLevel {
     Full,
@@ -118,15 +105,12 @@ impl AdminLevel {
     }
 }
 
-/// The powers a request names that the app does not hold. Full access comes first and is chosen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Admin {
-    /// In the request's order. Custom shows one row for each, starting at Allow.
     pub powers: Vec<Permission>,
     pub levels: Vec<AdminLevel>,
 }
 
-/// Custom rejects a non-empty row unless the request names that permission.
 pub fn powers_at(
     level: AdminLevel,
     asked: &[Permission],
@@ -170,7 +154,6 @@ fn powers_named(named: &ScopeSet) -> Vec<Permission> {
         .collect()
 }
 
-/// Read Only is offered only where it would hold some of the powers and not all of them.
 pub fn admin_levels(powers: &[Permission]) -> Vec<AdminLevel> {
     let reading = powers_at(AdminLevel::ReadOnly, powers, &[]).unwrap_or_default();
     let mut levels = vec![AdminLevel::Full];
@@ -193,7 +176,6 @@ fn admin_offer(named: &ScopeSet, held: &ScopeSet) -> Option<Admin> {
     Some(Admin { powers, levels })
 }
 
-/// A missing held field represents an empty scope set.
 pub fn fingerprint(held: &ScopeSet) -> String {
     let mut literals: Vec<&str> = held.literals().iter().map(String::as_str).collect();
     if literals.is_empty() {
@@ -216,7 +198,6 @@ pub struct AppShown {
     pub name: String,
     pub client_id: String,
     pub document_host: Option<String>,
-    /// Or the scheme of a private-use one.
     pub destinations: Vec<String>,
     pub web_origins: Vec<String>,
 }
@@ -224,7 +205,6 @@ pub struct AppShown {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Offer {
     pub app: AppShown,
-    /// The request names something the app does not hold, so the page offers choices.
     pub asks_new: bool,
     pub data: Vec<LevelRow>,
     pub profile: Vec<LevelRow>,
@@ -234,7 +214,6 @@ pub struct Offer {
     pub mechanisms: Vec<String>,
     pub confirm: bool,
     pub fingerprint: String,
-    /// A control offers editing items, which the page must say adds and deletes them.
     pub offers_edit: bool,
     pub returning: bool,
 }
@@ -497,7 +476,6 @@ impl Offer {
             for one in &mut row.types {
                 fill(one, tx, catalog, registries, choosable, label_of)?;
             }
-            // Shipped types first, then the rest, each by name.
             row.types.sort_by_cached_key(|one| {
                 (
                     !Catalog::ships(&one.pattern),
@@ -570,10 +548,8 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Post {
-    /// The [`fingerprint`] the page was built on.
     pub held: String,
     pub scopes: Vec<String>,
-    /// Each chosen type with the pattern of the parent row it was chosen under.
     pub types: Vec<(String, String)>,
     pub admin: Option<String>,
     pub powers: Vec<String>,
@@ -583,9 +559,7 @@ pub struct Post {
 pub enum Decision {
     Approved(ScopeSet),
     Denied,
-    /// Names what the request did not, so nothing from the post counts.
     Beyond,
-    /// The page was built on access the app no longer holds as it did, so it must be shown again.
     Changed,
 }
 
@@ -600,7 +574,6 @@ fn distinct(values: &[String]) -> Vec<&str> {
     seen
 }
 
-/// A page without scripts posts every row, so rows count only under Custom.
 fn admin_chosen(post: &Post, named: &ScopeSet) -> Option<Vec<Permission>> {
     let Some(word) = post.admin.as_deref() else {
         return Some(Vec::new());
@@ -615,7 +588,6 @@ fn admin_chosen(post: &Post, named: &ScopeSet) -> Option<Vec<Permission>> {
 
 struct Chosen<'a> {
     literal: &'a str,
-    /// The request named read at the parent row, so a chosen write carries its read.
     reads: bool,
 }
 
@@ -660,7 +632,6 @@ fn types_chosen<'a>(request: &Request<'_>, post: &'a Post) -> Option<Vec<Chosen<
     Some(chosen)
 }
 
-/// Standing consent supplies the scopes the app already holds.
 pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
     let (named, held) = (request.named, request.held);
     if post.held != fingerprint(held) {
@@ -743,7 +714,6 @@ pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
     }
 }
 
-/// The request's order, then the types in the order the page lists them, each read before its write.
 fn in_request_order(scopes: &ScopeSet, named: &ScopeSet, offered: &[&str]) -> ScopeSet {
     let mut extras: Vec<&String> = scopes
         .literals()
@@ -827,7 +797,6 @@ mod tests {
         }
     }
 
-    /// Types posted in the list under the row for `parent`, whatever that row is set to.
     fn with_types(parent: &str, scopes: &[&str], types: &[&str]) -> Post {
         Post {
             types: types
@@ -838,12 +807,10 @@ mod tests {
         }
     }
 
-    /// A post with the row for `parent` set to choose types.
     fn choosing(parent: &str, types: &[&str]) -> Post {
         with_types(parent, &[&choose_types(parent)], types)
     }
 
-    /// A post from a page built on what is held now.
     fn decide(named: &str, held: &str, post: &Post) -> Decision {
         decide_on(named, held, held, post)
     }
@@ -862,7 +829,6 @@ mod tests {
         )
     }
 
-    /// What a browser posts from the page as drawn, with no choice changed.
     fn as_drawn(offered: &Offer) -> Post {
         let mut scopes: Vec<String> = offered.mechanisms.clone();
         scopes.extend(
@@ -1037,7 +1003,6 @@ mod tests {
         assert!(!offered("keys.mint items.purge", ""));
         assert!(!offered("instance.read audit.read", ""));
         assert!(!offered("instance.read keys.mint", "keys.mint"));
-        // Managing files changes them, so Read Only would give nothing here.
         assert!(!offered("blobs.manage keys.mint", ""));
         assert!(!offered("blobs.manage", ""));
         assert_eq!(
@@ -1599,7 +1564,6 @@ mod tests {
             decide(named, "", &posted),
             approved("core.note:read core.note:write")
         );
-        // The same list counts once its own row is set to choose types.
         let mut both = choosing("*", &["core.note:write"]);
         both.scopes.push(choose_types("content"));
         both.types
@@ -1617,7 +1581,6 @@ mod tests {
             decide(named, "", &choosing("content", &["core.note:write"])),
             Decision::Beyond
         );
-        // Content asked at write alone adds no read the request named only for all data.
         assert_eq!(
             decide(
                 "*:read content:write",

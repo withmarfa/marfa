@@ -34,7 +34,6 @@ fn strings(value: Option<&Json>) -> Vec<String> {
         .collect()
 }
 
-/// A type deleted since the view was saved stays named, and selects what rows of it are left.
 pub(super) fn ask_of(id: &str, settings: &Map<String, Json>) -> Result<Ask> {
     let query = settings.get("query").and_then(Json::as_object);
     let member = |name: &str| query.and_then(|query| query.get(name));
@@ -109,7 +108,6 @@ fn key_of(by: &str, descending: bool, catalog: &Catalog) -> Option<Key> {
     })
 }
 
-/// A tie breaks by id ascending, or in the key's direction where one time is the only key.
 pub(super) fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog) -> Result<Order> {
     let named = settings
         .get("sort")
@@ -142,7 +140,6 @@ pub(super) fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog
     Ok(Order::view(keys, tie_descending))
 }
 
-/// The view's version and settings, where the caller may read it and it is active.
 pub(super) fn held(read: &Reader<'_, '_>, id: &str) -> Result<(i64, Map<String, Json>)> {
     let row = items::row(read.tx, id)?
         .filter(|row| {

@@ -1,5 +1,3 @@
-//! Private to `items`, and the only place that writes the `items` table.
-
 use rusqlite::{
     Connection, OptionalExtension, Row, Statement, ToSql, Transaction, params, params_from_iter,
 };
@@ -53,7 +51,6 @@ pub(super) fn seqs_of(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A row a snapshot holds is always found.
 pub(super) fn by_seqs(tx: &Transaction<'_>, seqs: &[i64]) -> Result<Vec<Item>> {
     let mut statement = tx.prepare_cached(&format!("{ITEM} WHERE seq = ?1"))?;
     seqs.iter()
@@ -148,7 +145,6 @@ pub(super) fn properties_of(tx: &Connection, id: &str) -> Result<Option<String>>
         .optional()?)
 }
 
-/// The property's value when it is text; `None` for a missing item or any other kind of value.
 pub(super) fn text_property_of(tx: &Connection, id: &str, name: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -178,7 +174,6 @@ pub(super) fn type_and_source_by_id(
         .optional()?)
 }
 
-/// An item's type and whether it is in the bin, without reading its body.
 pub(super) fn type_by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, bool)>> {
     let mut statement =
         tx.prepare_cached("SELECT type, state = 'trashed' FROM items WHERE id = ?1")?;
@@ -384,13 +379,11 @@ pub(super) struct Moved<'a> {
     pub state: &'a str,
     pub trashed_at: Option<&'a str>,
     pub trashed_by: Option<&'a Writer>,
-    /// Who asked for the move, or none where the server moved the row itself.
     pub moved_by: Option<&'a Writer>,
     pub mark: Option<&'a Mark>,
     pub at: &'a str,
 }
 
-/// Moves a row to another state. Neither its version nor its history moves.
 pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> Result<Item> {
     tx.prepare_cached(
         "UPDATE items SET state = ?2, trashed_at = ?3, trashed_by_kind = ?4, trashed_by_id = ?5, \
@@ -416,7 +409,6 @@ pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> R
     stored(tx, &item.id)
 }
 
-/// The folders and views that are not in the bin or revoked, folders first.
 pub(super) fn settings(tx: &Transaction<'_>) -> Result<Vec<Item>> {
     let mut statement = tx.prepare_cached(&format!(
         "{ITEM} WHERE type IN ('system.folder', 'system.view') \
@@ -426,11 +418,8 @@ pub(super) fn settings(tx: &Transaction<'_>) -> Result<Vec<Item>> {
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// What one stored row carries beside its own JSON: its fixed columns and index entries.
 const ROW_BYTES: i64 = 256;
 
-/// The bytes a write of the row moves: the row and its extensions, and with `whole` also its
-/// versions and the edges touching it. Each counts `ROW_BYTES` beside its JSON.
 pub(super) fn weight(tx: &Transaction<'_>, id: &str, whole: bool) -> Result<i64> {
     let weight: Option<f64> = tx
         .prepare_cached(
@@ -483,7 +472,6 @@ pub(super) fn types_of(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<Strin
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The marks naming a retyped item follow it to its new type.
 pub(super) fn retype_marks(tx: &Transaction<'_>, root: &str, type_id: &str) -> Result<()> {
     tx.prepare_cached("UPDATE items SET trashed_with_type = ?2 WHERE trashed_with = ?1")?
         .execute(params![root, type_id])?;
@@ -498,7 +486,6 @@ pub(super) fn marked_with(tx: &Transaction<'_>, root: &str) -> Result<Vec<Item>>
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Deletes a row and all that hangs from it, leaving its tombstones.
 pub(super) fn purge(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<()> {
     if let Some(link) = &item.link {
         tx.execute(
@@ -632,7 +619,6 @@ pub(super) fn drop_tombstones(tx: &Transaction<'_>, type_id: &str) -> Result<()>
     Ok(())
 }
 
-/// Clears every row's link under `type_id`, so a recount meets no old value.
 pub(super) fn clear_links(tx: &Transaction<'_>, type_id: &str) -> Result<()> {
     tx.execute(
         "UPDATE items SET link = NULL WHERE type = ?1 AND link IS NOT NULL",
@@ -674,7 +660,6 @@ pub(super) fn touch(tx: &Transaction<'_>, item: &Item, at: &str) -> Result<Item>
     stored(tx, &item.id)
 }
 
-/// How many items the bin holds of each type and source, leaving out `system.*` types.
 pub(super) fn binned_counts(tx: &Transaction<'_>) -> Result<Vec<(String, String, i64)>> {
     Ok(tx
         .prepare_cached(
@@ -685,12 +670,9 @@ pub(super) fn binned_counts(tx: &Transaction<'_>) -> Result<Vec<(String, String,
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// What an item holds beside its own row: its earlier versions, its tags and its extensions.
 pub(super) struct Holding {
     pub versions: i64,
-    /// In the item's order.
     pub tags: Vec<String>,
-    /// Each namespace with its data as stored, by namespace.
     pub extensions: Vec<(String, Vec<u8>)>,
 }
 
@@ -772,7 +754,6 @@ pub(super) fn snapshots_after(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Hands `each` every snapshot of the item below `version`, oldest first, as it is read.
 pub(super) fn snapshots_below(
     tx: &Transaction<'_>,
     seq: i64,
@@ -792,7 +773,6 @@ pub(super) fn current_writer(tx: &Transaction<'_>, seq: i64) -> Result<Option<Wr
     Ok(writer_and_restored(tx, seq)?.0)
 }
 
-/// Who wrote the item's current version, and when it last left the bin.
 pub(super) fn writer_and_restored(
     tx: &Transaction<'_>,
     seq: i64,
@@ -892,7 +872,6 @@ pub(super) fn active_tags(tx: &Transaction<'_>) -> Result<Vec<(String, String, S
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Parameter 1 changes per lookup. The reach and limit stay bound for the request.
 struct Lookup<'tx> {
     statement: Statement<'tx>,
 }
@@ -928,7 +907,6 @@ pub(super) struct Titled {
     pub has_blob: bool,
 }
 
-/// The first `limit` active or archived items within a reach whose title folds to a key, by id.
 pub(super) struct Titles<'tx>(Lookup<'tx>);
 
 impl<'tx> Titles<'tx> {
@@ -962,7 +940,6 @@ pub(super) struct Holder {
     pub type_id: String,
 }
 
-/// The first `limit` active or archived items within a reach whose `blob_ref` is a hash, by id.
 pub(super) struct Holders<'tx> {
     lookup: Lookup<'tx>,
     properties: Statement<'tx>,
@@ -1023,7 +1000,6 @@ pub(super) fn count_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<i64> 
     )?)
 }
 
-/// How many items of each of `types` stand in each state.
 pub(super) fn counts_of_types(
     tx: &Transaction<'_>,
     types: &[String],
@@ -1038,7 +1014,6 @@ pub(super) fn counts_of_types(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Each type an item holds whose id starts `{prefix}.`, one index probe a type.
 pub(super) fn types_under(tx: &Transaction<'_>, prefix: &str) -> Result<Vec<String>> {
     let mut found = Vec::new();
     probe_types_under(tx, prefix, |type_id| {
@@ -1048,7 +1023,6 @@ pub(super) fn types_under(tx: &Transaction<'_>, prefix: &str) -> Result<Vec<Stri
     Ok(found)
 }
 
-/// Whether an item holds a type whose id starts `{prefix}.` and that `wanted` accepts.
 pub(super) fn holds_type_under(
     tx: &Transaction<'_>,
     prefix: &str,
@@ -1057,7 +1031,6 @@ pub(super) fn holds_type_under(
     probe_types_under(tx, prefix, wanted)
 }
 
-/// Visits each type an item holds under `{prefix}.` in order, until `stop` answers true.
 fn probe_types_under(
     tx: &Transaction<'_>,
     prefix: &str,
@@ -1078,7 +1051,6 @@ fn probe_types_under(
     Ok(false)
 }
 
-/// The ID and version of the oldest `limit` items of `types`, in every state.
 pub(super) fn versions_of_types(
     tx: &Transaction<'_>,
     types: &[String],
@@ -1096,7 +1068,6 @@ pub(super) fn versions_of_types(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Items of `types` in every state, oldest first, after `after`.
 pub(super) fn of_types(
     tx: &Transaction<'_>,
     types: &[String],
@@ -1160,7 +1131,6 @@ pub(super) fn set_title_key(tx: &Transaction<'_>, seq: i64, key: Option<&str>) -
     Ok(())
 }
 
-/// What a restored row keeps beside what a new row has: its version and dates as archived.
 pub(super) struct Restoring<'a> {
     pub version: i64,
     pub updated_at: &'a str,
@@ -1258,7 +1228,6 @@ pub(super) fn insert_snapshot(tx: &Transaction<'_>, snapshot: &NewSnapshot<'_>) 
 
 const SNAPSHOT_BATCH: usize = 500;
 
-/// The ids of `ids` that the instance's history already holds, looked up in batches.
 pub(super) fn snapshot_ids(
     tx: &Transaction<'_>,
     ids: impl Iterator<Item = String>,

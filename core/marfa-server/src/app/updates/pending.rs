@@ -13,14 +13,12 @@ use crate::settings::DatabasePath;
 
 pub const PROGRAMS: [&str; 2] = [SERVER, MARFA];
 
-/// Cloudflare's tunnel connector, in the archive of a release that carries one; it has its own release.
 pub const CONNECTOR: &str = "cloudflared";
 
 pub fn record_of(database: &DatabasePath) -> Option<Folder> {
     database.file().map(|file| Folder::beside(&file))
 }
 
-/// The record of an earlier swap that is still kept, or cannot be read. No update starts over it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Kept {
     pub release: Option<String>,
@@ -34,7 +32,6 @@ impl Kept {
     }
 }
 
-/// What a server that runs `running`, from `programs`, finds kept, if anything. It blocks.
 pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     let restart = "restart this server's service";
     let pending = match record.pending() {
@@ -94,8 +91,6 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     })
 }
 
-/// Keeps how an update ended; a record that cannot be written is logged, since the update has
-/// already ended either way.
 pub fn end(
     record: &Folder,
     at: &str,
@@ -111,18 +106,12 @@ pub fn end(
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settled {
-    /// No update of this release waits to settle.
     Nothing,
     Succeeded,
-    /// The old programs, of the release named, are back, and the server ends so that they start.
     PutBack(String),
     Failed,
 }
 
-/// Settles the update to `running` once it has stayed up: puts the new `marfa` in place, then
-/// ends the update as `succeeded` only when both programs report the release. `reports` gives
-/// what a program prints for `--version`, or `None` when it does not run, and `cannot_put_back`
-/// why the old release cannot run again.
 pub fn settle(
     record: &Folder,
     database: Option<&Path>,
@@ -265,8 +254,6 @@ mod tests {
     }
 
     impl Case {
-        /// A swap of 0.0.74 to 0.0.75 that put in only the new server, with the new `marfa`
-        /// waiting; each file holds the words its `--version` prints.
         fn new(name: &str) -> Case {
             let dir =
                 std::env::temp_dir().join(format!("marfa-settle-{}-{name}", std::process::id()));
@@ -308,7 +295,6 @@ mod tests {
             fs::read_to_string(self.bin().join(name)).unwrap()
         }
 
-        /// Settles with the old server opening the database at `schema`.
         fn settle(&self, schema: Option<u32>) -> Settled {
             self.settle_asking(&|pending| {
                 (schema != pending.schema)

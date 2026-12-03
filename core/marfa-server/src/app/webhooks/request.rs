@@ -1,5 +1,3 @@
-//! What a subscription's create and update bodies may say, judged before anything is read.
-
 use marfa_rules::query::list_entry;
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -29,7 +27,6 @@ pub const REPLACE_SECRET_FIELDS: [&str; 2] = ["secret", "version"];
 
 const SECRET_CHARS: usize = 32;
 
-/// A receiver's URL as the caller wrote it, which is what a read answers, and as it parses.
 #[derive(Debug)]
 pub struct Address {
     pub text: String,
@@ -50,14 +47,12 @@ pub struct Update {
     pub events: Option<Vec<String>>,
     pub type_filter: Option<Option<String>>,
     pub active: Option<bool>,
-    /// The version the caller read; a change is refused when the subscription has moved on.
     pub version: Option<i64>,
 }
 
 #[derive(Default)]
 pub struct ReplaceSecret {
     pub secret: Option<String>,
-    /// As [`Update::version`].
     pub version: Option<i64>,
 }
 
@@ -117,7 +112,6 @@ fn events_of(value: &Value) -> Result<Vec<String>> {
     Ok(events)
 }
 
-/// Blank text and `null` name no filter.
 fn filter_of(value: &Value) -> Result<Option<String>> {
     let refused = || {
         invalid(

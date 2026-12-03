@@ -1,21 +1,15 @@
-//! Which property sorts are read from `item_sort_keys`, the walk that gives existing items their keys, and the removal of a dropped pair's keys.
-
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::query::property_sort_expression;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::app::refusal::Result;
 
-/// A type with fewer items sorts faster by reading them all than by keeping keys for each write.
 pub const MIN_ITEMS: i64 = 20_000;
 
-/// Each pair costs every write to its type, so the number a server keeps is bounded.
 pub(crate) const MAX_PAIRS: i64 = 16;
 
-/// Item numbers one write walks, so no write holds the writer for more than a bounded range.
 const FILL_WINDOW: i64 = 10_000;
 
-/// Keys one write removes from a dropped pair.
 const DROP_PAGE: i64 = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +38,6 @@ pub fn large(tx: &Transaction<'_>, type_id: &str) -> Result<bool> {
     Ok(held >= MIN_ITEMS)
 }
 
-/// Whether the type, or one it inherits from, declares the property.
 pub fn declares(rules: &Rules, type_id: &str, name: &str) -> bool {
     rules
         .resolved(type_id)
@@ -58,7 +51,6 @@ fn kept(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether the pair's keys are still being removed, so it may not be added again yet.
 pub fn dropping(tx: &Transaction<'_>, type_id: &str, name: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached(
@@ -67,7 +59,6 @@ pub fn dropping(tx: &Transaction<'_>, type_id: &str, name: &str) -> Result<bool>
         .query_row([type_id, name], |row| row.get(0))?)
 }
 
-/// Whether another pair may be kept; a pair of a type or property no longer declared does not count.
 pub fn room(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
     let live = kept(tx)?
         .iter()
@@ -76,7 +67,6 @@ pub fn room(tx: &Transaction<'_>, rules: &Rules) -> Result<bool> {
     Ok((live as i64) < MAX_PAIRS)
 }
 
-/// Adds a pair to the ones kept, and says whether it did; `fill_page` keys the items already written.
 pub fn add(tx: &Transaction<'_>, rules: &Rules, type_id: &str, name: &str) -> Result<bool> {
     if !declares(rules, type_id, name) || standing(tx, type_id, name)? != Standing::Absent {
         return Ok(false);
@@ -89,7 +79,6 @@ pub fn add(tx: &Transaction<'_>, rules: &Rules, type_id: &str, name: &str) -> Re
     Ok(true)
 }
 
-/// Stops keeping each pair whose type or property is no longer declared; `fill_page` removes its keys.
 pub fn drop_undeclared(tx: &Transaction<'_>, rules: &Rules) -> Result<()> {
     for (type_id, name) in kept(tx)? {
         if declares(rules, &type_id, &name) {
@@ -126,8 +115,6 @@ fn drop_page(tx: &Transaction<'_>) -> Result<bool> {
     Ok(true)
 }
 
-/// One page of work: removing the keys of a dropped pair, else walking the first pair not yet ready.
-/// Says whether any is still to do.
 pub fn fill_page(tx: &Transaction<'_>) -> Result<bool> {
     if drop_page(tx)? {
         return Ok(true);

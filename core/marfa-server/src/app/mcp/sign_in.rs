@@ -1,6 +1,3 @@
-//! A confirmation binds ending a browser sign-in, an app or a passkey to what its preview showed,
-//! and the act runs in the write that spends it.
-
 use std::sync::Arc;
 
 use rusqlite::Transaction;
@@ -22,14 +19,12 @@ use crate::app::{App, keys, vendor_data, webhooks};
 
 pub const TOOL: &str = "marfa_end_sign_in";
 
-/// What a call names: a sign-in, which is a browser, an app or a key, or a passkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Named {
     SignIn,
     Passkey,
 }
 
-/// What a preview found the call names, which its token is signed for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Browser,
@@ -65,36 +60,21 @@ impl Kind {
     }
 }
 
-/// An app as ending it would leave things.
 pub struct AppEnding {
     pub sign_in: Value,
     pub scopes: Vec<String>,
     pub webhooks: Vec<Value>,
-    /// The keys that end with the app, when the call asks for that.
     pub keys: Option<Vec<Value>>,
-    /// The app's live keys, which keep working unless the call asks to end them.
     pub keys_held: usize,
-    /// What each vendor the app holds keeps, which goes with it when the call asks for that.
     pub data: Option<Vec<Value>>,
     pub token_chains: usize,
-    /// Whether the act ends the credential making the call.
     pub ends_caller: bool,
 }
 
 pub enum Closing {
-    Browser {
-        sign_in: Value,
-        digest: String,
-    },
-    App {
-        app: Box<AppEnding>,
-        digest: String,
-    },
-    Passkey {
-        passkey: Value,
-        digest: String,
-    },
-    /// A key, which `marfa_revoke_key` revokes.
+    Browser { sign_in: Value, digest: String },
+    App { app: Box<AppEnding>, digest: String },
+    Passkey { passkey: Value, digest: String },
     Key,
 }
 
@@ -143,7 +123,6 @@ fn ends_caller(caller: &Caller, consent: &Consent, revoke_keys: bool) -> bool {
     }
 }
 
-/// Token chains are left out: an app refreshes them as it works.
 fn app_ending(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -266,7 +245,6 @@ fn ending(
     }
 }
 
-/// What the call names as the caller may end it.
 pub async fn preview(
     app: &App,
     caller: &Caller,
@@ -285,7 +263,6 @@ pub async fn preview(
         .await
 }
 
-/// The confirmation for what the preview read; none for a key, which this tool does not end.
 pub fn token(
     app: &App,
     caller: &Caller,
@@ -299,7 +276,6 @@ pub fn token(
     connector::issue(app, caller, TOOL, &kind.target(id, asked), digest).map(Some)
 }
 
-/// A sign-in or passkey that is no longer there reads as gone; a refusal of the caller stands.
 pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(found) => Ok(Some(found)),
@@ -311,8 +287,6 @@ pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     }
 }
 
-/// Ends what the token was signed for. The token's target says which kind the preview found,
-/// so the kind is known before anything the call names is read.
 pub async fn end_confirmed(
     app: &Arc<App>,
     caller: &Caller,

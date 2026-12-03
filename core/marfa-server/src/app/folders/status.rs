@@ -1,5 +1,3 @@
-//! The latest report of each folder copy, kept by sign-in, and the status they add up to.
-
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
@@ -17,7 +15,6 @@ use crate::app::refusal::{Code, Refusal, Result};
 
 const ACTION: &str = "folder.status";
 
-/// The copies of one folder that one sign-in keeps a report for.
 pub const MOST_COPIES: i64 = 16;
 
 struct Copy {
@@ -70,7 +67,6 @@ fn no_sign_in() -> Refusal {
     )
 }
 
-/// A repeated or older sequence preserves the receipt time too.
 pub async fn report(
     app: &App,
     caller: &Caller,
@@ -196,7 +192,6 @@ fn stored_rows(tx: &Transaction<'_>, folder_id: &str) -> Result<Vec<Stored>> {
     Ok(stored)
 }
 
-/// Whether the sign-in a report came from still stands.
 fn stands(tx: &Transaction<'_>, kind: &str, id: &str, at: &str) -> Result<bool> {
     match kind {
         "key" => keys::stands(tx, id, at),
@@ -263,7 +258,6 @@ fn copy_json(copy: &Copy, at_ms: i64) -> Result<Value> {
     }))
 }
 
-/// Each sign-in's copies, and the totals of the sign-ins that still stand.
 fn gathered(tx: &Transaction<'_>, folder_id: &str, at: &str) -> Result<(Vec<Value>, Totals)> {
     let at_ms = Stamp::read(at)?.ms();
     let mut totals = Totals::default();
@@ -328,7 +322,6 @@ pub async fn read(app: &App, caller: &Caller, folder_id: String) -> Result<Strin
     .await
 }
 
-/// An active folder whose standing sign-ins report something to look at.
 pub struct Concern {
     pub id: String,
     pub title: String,
@@ -337,7 +330,6 @@ pub struct Concern {
     pub first_sync_waiting: bool,
 }
 
-/// Every active folder with a report that needs a look, in one snapshot.
 pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
     let mut statement = tx.prepare_cached(
         "SELECT i.id, json(i.properties) FROM items i WHERE i.type = ?1 AND i.state = 'active' \

@@ -17,7 +17,6 @@ const EXP: &str = "exp";
 /// Only `resource` may repeat, since two readers of another repeat can take different values.
 const MAY_REPEAT: &str = "resource";
 
-/// The sign-in page adds where to go next beside a link it was given.
 const UNSIGNED: &str = "return_to";
 
 /// Keeps a signature made here from meaning anything to whatever else uses
@@ -30,13 +29,10 @@ pub type Params = Vec<(String, String)>;
 /// edited link must never read as a merely old one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
-    /// Not ours, or edited.
     Unverified,
-    /// Ours, unedited, and too old.
     Expired,
 }
 
-/// Read the authorization from here and never from the query again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Verified {
     pub params: Params,
@@ -44,7 +40,6 @@ pub struct Verified {
 }
 
 impl Verified {
-    /// The one value of a parameter. A parameter with two has none.
     pub fn get(&self, name: &str) -> Option<&str> {
         match self
             .params
@@ -80,7 +75,6 @@ fn serialize<'a>(params: impl IntoIterator<Item = &'a (String, String)>) -> Stri
     out.finish()
 }
 
-/// Sorted, so that a proxy reordering a query breaks nothing.
 fn signature(params: &[(String, String)], secret: &str) -> Result<String> {
     let mut sorted: Vec<&(String, String)> = params.iter().collect();
     sorted.sort();
@@ -91,7 +85,6 @@ fn signature(params: &[(String, String)], secret: &str) -> Result<String> {
     Ok(BASE64_URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
 }
 
-/// A parameter named `sig`, `exp` or `return_to` among `params` is left out.
 pub fn sign(params: &[(String, String)], exp: i64, secret: &str) -> Result<String> {
     let mut signed: Params = params
         .iter()

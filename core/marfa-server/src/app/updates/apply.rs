@@ -1,5 +1,3 @@
-//! Fetches a release, checks it, and swaps its programs in, keeping the old ones.
-
 use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -26,7 +24,6 @@ const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
 const MAX_CHECKSUMS_BYTES: u64 = 64 << 10;
 const MAX_PROGRAM_BYTES: u64 = 512 << 20;
 const DOWNLOAD_TIME: Duration = Duration::from_secs(20 * 60);
-/// The room unpacking needs, as a multiple of the archive's size and a margin.
 const ROOM_FACTOR: u64 = 4;
 const ROOM_MARGIN: u64 = 64 << 20;
 
@@ -37,15 +34,12 @@ pub struct Job {
     pub archive: Asset,
     pub checksums: Asset,
     pub programs: PathBuf,
-    /// The install folder `marfa server run --dir` named.
     pub dir: PathBuf,
     pub database: PathBuf,
     pub record: Folder,
-    /// Tells this swap's outcome from that of an earlier swap to the same release.
     pub attempt: String,
 }
 
-/// Why a swap did not go ahead.
 #[derive(Debug)]
 pub struct Stopped {
     pub reason: String,
@@ -63,7 +57,6 @@ impl From<String> for Stopped {
 }
 
 impl Stopped {
-    /// Keeps this as how the update to `release` ended, unless that would replace an earlier update's.
     pub fn keep(&self, record: &Folder, at: &str, release: &str, attempt: &str) {
         if !self.record_kept {
             pending::end(
@@ -82,10 +75,8 @@ pub const FETCHING: &str = "fetching";
 pub const CHECKING: &str = "checking";
 pub const SWAPPING: &str = "swapping";
 
-/// What staging folders are called, each followed by its release.
 const STAGING: &str = ".marfa-update-";
 
-/// The file's one address on Marfa's releases, which the release must have named.
 fn address(feed: &Feed, version: &str, name: &str, asset: &Asset) -> Result<Url, String> {
     let wanted = release::download_url(&feed.downloads(), version, name);
     if asset.url != wanted {
@@ -97,7 +88,6 @@ fn address(feed: &Feed, version: &str, name: &str, asset: &Asset) -> Result<Url,
         .map_err(|_| "The release names a download address that does not read.".to_string())
 }
 
-/// The checksum the release's file gives `name`, exactly once.
 fn expected(sums: &str, name: &str) -> Result<String, String> {
     let mut found = sums.lines().filter_map(|line| {
         let mut words = line.split_whitespace();
@@ -114,7 +104,6 @@ fn expected(sums: &str, name: &str) -> Result<String, String> {
     }
 }
 
-/// Unpacks the programs, and the connector where the release holds one.
 fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     let unreadable =
         |error: &dyn std::fmt::Display| format!("The archive could not be unpacked: {error}");
@@ -162,7 +151,6 @@ fn set_executable(path: &Path) -> std::io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
 }
 
-/// Runs a program of the release with `arguments`, for at most [`ASK_LIMIT`].
 pub(super) fn ask(program: &Path, arguments: &[&std::ffi::OsStr]) -> std::io::Result<Ran> {
     let mut command = Command::new(program);
     command.args(arguments);
@@ -174,7 +162,6 @@ struct Said {
     schema: Option<u32>,
 }
 
-/// Proves each program and asks the new server about the database; gives its schema version.
 fn prove(staging: &Path, job: &Job) -> Result<Option<u32>, String> {
     for name in PROGRAMS {
         let reported = ask(&staging.join(name), &["--version".as_ref()])
@@ -343,8 +330,6 @@ pub(super) fn claim(job: &Job) -> Result<File, Stopped> {
     Ok(lock)
 }
 
-/// Removes the folders earlier updates left beside the programs, whatever release each was for.
-/// A link or a file under such a name is left alone.
 pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     let unreadable = |error: std::io::Error| {
         format!("The folder holding the programs could not be read: {error}.")
@@ -369,7 +354,6 @@ pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Blocks on file and network I/O.
 pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), Stopped> {
     let _claim = claim(job)?;
     clear_staging(&job.programs)?;

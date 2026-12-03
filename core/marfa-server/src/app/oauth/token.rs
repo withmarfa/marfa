@@ -40,7 +40,6 @@ impl Form {
             .filter(|value| !value.is_empty())
     }
 
-    /// Every client is public, so any of these, even empty, is a credential no client holds.
     fn offers_client_credential(&self) -> bool {
         self.authorization
             || self.pairs.iter().any(|(key, _)| {
@@ -64,7 +63,6 @@ fn invalid_grant(description: &str) -> Problem {
     Problem::new("invalid_grant", description)
 }
 
-/// Each door asks this before it judges anything else the request holds.
 pub(super) fn credential_refused(form: &Form) -> Option<Problem> {
     form.offers_client_credential().then(|| {
         Problem::new(
@@ -165,7 +163,6 @@ struct Issue<'i> {
     chain_id: &'i str,
     authenticated_at: Stamp,
     scopes: &'i ScopeSet,
-    /// The scopes a refresh token keeps when the access token is issued for fewer.
     keeps: &'i ScopeSet,
     audience: Option<&'i str>,
     refresh: bool,

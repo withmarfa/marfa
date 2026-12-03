@@ -1,5 +1,3 @@
-//! The events a window reads, and the `parent-of` edges that bind a moved occurrence to its series.
-
 use rusqlite::types::Value as Cell;
 use serde_json::Value;
 
@@ -16,16 +14,13 @@ const UNIX_EPOCH_DAY: f64 = 2_440_587.5;
 const DAY_MS: f64 = 86_400_000.0;
 /// An event no longer than this, by its start and end alone, can overlap a window only if it starts within this many days before it.
 const SHORT_DAYS: f64 = 31.0;
-/// A whole-day event is placed by its zone's midnights, which lie up to this many days from the instants its text names.
 const ZONE_DAYS: f64 = 5.0;
 
-/// Each expression and condition here is the one its partial index holds, or the planner cannot use the index.
 const STARTS: &str = "json_extract(properties, '$.starts_at')";
 const ENDS: &str = "json_extract(properties, '$.ends_at')";
 const HAS_START: &str = "json_type(properties, '$.starts_at') = 'text'";
 const IS_SERIES: &str = "json_type(properties, '$.recurrence') IN ('array', 'object', 'text', 'integer', 'real', 'true', 'false')";
 
-/// The condition of `items_event_always`: a series, an event whose start or end no date function reads, and an event longer than [`SHORT_DAYS`].
 fn always() -> String {
     format!(
         "{IS_SERIES} OR ({HAS_START} AND (julianday({STARTS}) IS NULL \
@@ -36,7 +31,6 @@ fn always() -> String {
     )
 }
 
-/// The events a window can hold: those starting near it, every series, long or undatable event, and every exception of a series read.
 fn candidates(from_ms: i64, to_ms: i64) -> Sql {
     let day = |ms: i64| ms as f64 / DAY_MS + UNIX_EPOCH_DAY;
     let (from, to) = (day(from_ms), day(to_ms));
@@ -59,7 +53,6 @@ fn candidates(from_ms: i64, to_ms: i64) -> Sql {
     sql
 }
 
-/// How an event states its `recurrence`.
 #[derive(Debug)]
 pub enum Recurrence {
     Absent,
@@ -87,7 +80,6 @@ fn text(path: &str) -> String {
     )
 }
 
-/// The active events the caller reads that a window can hold: a `type` filter narrows the answer, not the matching.
 pub(crate) fn events(
     read: &Reader<'_, '_>,
     named: Option<&str>,
@@ -145,7 +137,6 @@ pub(crate) fn events(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The `(from, to)` of every `parent-of` edge into one of `targets`, oldest edge first.
 pub(crate) fn parents(read: &Reader<'_, '_>, targets: &[&str]) -> Result<Vec<(String, String)>> {
     let mut found: Vec<(i64, String, String)> = Vec::new();
     for batch in targets.chunks(EDGE_BATCH) {
@@ -218,7 +209,6 @@ mod tests {
         marfa_rules::time::epoch_ms(text).unwrap()
     }
 
-    /// A one-off event that overlaps the window, by its stated start and end or its duration.
     fn overlaps(event: &Json, from: i64, to: i64) -> bool {
         let start = instant(event["starts_at"].as_str().unwrap());
         let end = match (event["ends_at"].as_str(), event["duration"].as_f64()) {
@@ -387,13 +377,11 @@ mod tests {
             &json!({"starts_at": "2020-01-02T12:00:00Z", "original_starts_at": "2028-05-02T10:00:00Z"}),
         );
         put(&db, 3, &json!({"starts_at": "2019-01-01T00:00:00Z"}));
-        // An event naming a slot but bound to no series is read only by its own start.
         put(
             &db,
             4,
             &json!({"starts_at": "2019-01-02T12:00:00Z", "original_starts_at": "2028-05-02T10:00:00Z"}),
         );
-        // A child that is no exception is not read for being a child.
         put(&db, 5, &json!({"starts_at": "2019-01-03T00:00:00Z"}));
         bind(&db, 1, 1, 2);
         bind(&db, 2, 1, 5);

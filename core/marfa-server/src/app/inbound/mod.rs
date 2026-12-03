@@ -1,5 +1,3 @@
-//! Source-owned endpoints and deliveries, bound to the current registration.
-
 mod cleanup;
 mod receive;
 mod request;
@@ -65,7 +63,6 @@ fn endpoint_json(endpoint: &Endpoint, connector_id: &str, token: Option<&str>) -
     })
 }
 
-/// Whether the key still opens the registration's address.
 fn key_stands(tx: &Transaction<'_>, key_id: &str, at: &str) -> Result<bool> {
     let Some(key) = keys::unrevoked_by_id(tx, key_id)? else {
         return Ok(false);
@@ -150,7 +147,6 @@ pub async fn create_endpoint(
     .await
 }
 
-/// The registration, when this caller may see its endpoints.
 fn manageable(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Registration> {
     let registration = connectors::find(tx, id)?;
     caller.require_connector_key_or_manager(&registration.key_id)?;
@@ -188,7 +184,6 @@ pub async fn retire_endpoint(
     .await
 }
 
-/// Retires the endpoint in the caller's write, refused as the operation refuses.
 pub(crate) fn retire_in(
     unit: &Unit<'_, '_>,
     connector_id: &str,
@@ -216,23 +211,19 @@ pub(crate) fn retire_in(
     Ok(endpoint_json(&retired, &registration.id, None))
 }
 
-/// An endpoint as a confirmation to retire it binds it.
 pub struct Retiring {
     pub endpoint: Value,
     pub live: bool,
-    /// Deliveries it carried that no one has marked handled, which retiring it keeps.
     pub unhandled: i64,
     digest: String,
 }
 
 impl Retiring {
-    /// The endpoint's id, its address's hash, the registration that holds it and whether it is live.
     pub fn digest(&self) -> &str {
         &self.digest
     }
 }
 
-/// The endpoint as retiring it would find it, refused as the operation refuses.
 pub(crate) fn retiring(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -259,7 +250,6 @@ pub(crate) fn retiring(
     })
 }
 
-/// The endpoints and deliveries a source's current registration holds, which deleting it removes.
 pub struct Held {
     pub endpoints: Vec<Value>,
     bound: Vec<(String, String, bool)>,
@@ -272,7 +262,6 @@ impl Held {
         self.unhandled.len()
     }
 
-    /// Each endpoint by id, address hash and whether it is retired, and each unhandled delivery.
     pub fn bind(&self, fingerprint: &mut Fingerprint) {
         fingerprint.number(self.bound.len() as i64);
         for (id, token_hash, retired) in &self.bound {
@@ -285,7 +274,6 @@ impl Held {
     }
 }
 
-/// What the registration holds, or nothing where another registration holds its source.
 pub(crate) fn held_by(tx: &Transaction<'_>, registration: &Registration) -> Result<Option<Held>> {
     if !store::holds(tx, &registration.source, &registration.id)? {
         return Ok(None);
@@ -309,7 +297,6 @@ pub(crate) fn held_by(tx: &Transaction<'_>, registration: &Registration) -> Resu
     }))
 }
 
-/// The registration whose deliveries only its own key reads.
 fn own_deliveries(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Registration> {
     let registration = connectors::find(tx, id)?;
     caller.require_own_connector_key(&registration.key_id)?;
@@ -458,19 +445,16 @@ fn unescaped(path: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Where the address credential starts in `path`, read in any case or escaping.
 fn address_in(path: &str) -> Option<(String, usize)> {
     let decoded = unescaped(path);
     let start = decoded.to_ascii_lowercase().find(PREFIX)?;
     Some((decoded, start))
 }
 
-/// Whether `path` is a receiving address, in any case or escaping.
 pub fn is_address(path: &str) -> bool {
     address_in(path).is_some()
 }
 
-/// Redacts address credentials regardless of case or URL escaping.
 pub fn loggable(path: &str) -> String {
     let Some((decoded, start)) = address_in(path) else {
         return path.to_string();
