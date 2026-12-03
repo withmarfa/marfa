@@ -11,6 +11,7 @@ pub(crate) enum Writers {
     Unknown,
 }
 
+/// On macOS one census of this user's processes, kept for `CENSUS_KEPT` or until [`Census::fresh`]: a program that opens a file after the census is not in it.
 #[derive(Default)]
 pub(crate) struct Census {
     #[cfg(target_os = "macos")]
@@ -31,10 +32,12 @@ impl Census {
         }
     }
 
+    /// Whether an answer covers every program that opened the file before it was asked; where it does not, only a census taken after a moment covers what opened before it.
     pub(crate) fn current(&self) -> bool {
         cfg!(target_os = "linux")
     }
 
+    /// `file` must be open read-only in this process while it is asked.
     pub(crate) fn of(&self, file: &File) -> Writers {
         if forced("writers-unknown") {
             return Writers::Unknown;

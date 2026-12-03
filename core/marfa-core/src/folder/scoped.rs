@@ -309,6 +309,7 @@ impl Folder {
         }) {
             return Ok(None);
         }
+        // A name a file left is free for one that took it in the same pass.
         for key in &vanished {
             inventory.keys.remove(key);
             inventory.index.remove(key);

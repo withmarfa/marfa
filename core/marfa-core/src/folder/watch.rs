@@ -456,6 +456,7 @@ impl Folder {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
+            // What arrived while a pass ran is read, in order, before the gate is asked: a change heard first is older than one still waiting.
             unread = events.try_recv().ok();
             if unread.is_some() && gate.reads_first(crate::clock::now()) {
                 continue;
@@ -683,6 +684,7 @@ impl Folder {
         if asking() {
             return Ok(None);
         }
+        // The path of the file the folder narrows beneath becomes its item's id once the drain has sent the file.
         self.resolve_beneath()?;
         if self.refill_due()? {
             refill.store(true, Ordering::SeqCst);
@@ -1364,6 +1366,7 @@ impl Gate {
         self.last_change = self.last_change.max(at);
     }
 
+    /// Call at a pass's end: its own reads are events passed over, and from its start a pass longer than a tick would set off the next one.
     fn passed(&mut self, now: Instant) {
         self.last_pass = now;
     }

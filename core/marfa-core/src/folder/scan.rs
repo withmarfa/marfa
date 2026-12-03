@@ -183,6 +183,7 @@ const DECIDE_ATTEMPTS: usize = 3;
 pub(super) struct Sweep {
     members: OnceCell<HashSet<String>>,
     shown: OnceCell<(EdgeTypes, Names)>,
+    /// Decided before the sweep queues any delete, since a queued delete takes its item out of the names and links other files render, so a file decided on afterwards would read as changed.
     decided: RefCell<HashMap<String, (Seen, bool)>>,
 }
 
@@ -288,6 +289,7 @@ impl Folder {
         scan.reread_embeds = reread_embeds;
         scan.journal = journal;
         if self.read_unchanged_and_documents(&mut scan)?.is_break() {
+            // Nothing has been written yet, so a walk can take over.
             let again = if keep {
                 Reading::Keeping
             } else {
@@ -654,6 +656,7 @@ impl Folder {
                 }
             }
         }
+        // Markdown files first, so a file only an embed names is sent too.
         let walking_index;
         let index: &embeds::Files = match &*scope {
             Some(scoping) => &scoping.inventory.index,
@@ -1360,6 +1363,7 @@ impl Folder {
                     .then(|| file.document());
                     let retitle =
                         self.renamed_title(&item_id, &bound, file, document.as_ref(), catalog)?;
+                    // A title typed in the line in the same pass goes first, so the item's history holds it as well as the name's.
                     let typed = retitle
                         .as_ref()
                         .zip(document.as_ref())
@@ -1803,6 +1807,7 @@ impl Folder {
                 at += 1;
                 continue;
             };
+            // Moving files is writing them: a scan that keeps the files leaves the save for a scan that writes, but holds one that scan would hold, since reading the moved file ends what makes it an old buffer.
             if mode == Files::Keep {
                 let reason = match self.stale_save_refusal(bound) {
                     Some(reason) => {
@@ -2938,6 +2943,7 @@ impl Folder {
                                 Ok(Some(Missing::Changed("a file is at its path again")))
                             }
                             Ok(true) => {
+                                // No longer missing, so a scan that moves the file elsewhere finds no row to delete the item by.
                                 state::journal_clear(&*self.core.conn()?, path, item_id)?;
                                 Ok(Some(Missing::Changed("a file is at its path again")))
                             }
@@ -2957,6 +2963,7 @@ impl Folder {
                         }
                     };
                     loop {
+                        // Neither a decision made earlier in the sweep nor the file-item read looks at the disk.
                         if let Some(missing) = put_back()? {
                             return Ok(missing);
                         }
@@ -2979,6 +2986,7 @@ impl Folder {
                                 if seen.item().state == ItemState::Trashed {
                                     break Missing::Gone;
                                 }
+                                // No pull writes the file of an item the query no longer holds, so the person's delete of it stands.
                                 let changed = match bound.as_ref().filter(|_| holds) {
                                     Some(bound) => {
                                         let (edge_types, names) = sweep.shown(self, &catalog)?;

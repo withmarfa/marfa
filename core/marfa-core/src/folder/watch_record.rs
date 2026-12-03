@@ -368,7 +368,7 @@ impl WatchRecord {
         watched
     }
 
-    /// Writes the record when something changed and as often as the heartbeat asks, until [`WatchRecord::finish`]. On Apple platforms the calling thread runs at utility quality of service until it returns.
+    /// Writes the record when something changed and as often as the heartbeat asks, until [`WatchRecord::finish`]. `warn` is told once, with the reason, if the record cannot be written; the writing goes on. On Apple platforms the calling thread runs at utility quality of service until it returns.
     pub fn keep(&self, warn: impl Fn(&str)) {
         let _lowered = lowered();
         loop {

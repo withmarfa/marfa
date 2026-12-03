@@ -1407,6 +1407,7 @@ pub fn set_paused(conn: &Connection, removal: Removal, paths: &[String]) -> Resu
     set_list(conn, removal.key(), paths)
 }
 
+/// Written only where it changed, since a watch sets it on every pass.
 fn set_list(conn: &Connection, key: &str, list: &[String]) -> Result<(), CoreError> {
     if self::list(conn, key)? == list {
         return Ok(());

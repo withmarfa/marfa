@@ -260,6 +260,7 @@ impl Registry {
     }
 
     fn locked(&self) -> Result<(Directory, PathBuf, std::fs::File)> {
+        // Resolved as a file, so a link at the registry's own directory is followed and only the file itself is opened without following.
         let path = resolved(&self.path);
         let parent = path
             .parent()
@@ -271,6 +272,7 @@ impl Registry {
             path.file_name()
                 .ok_or_else(|| CoreError::Invalid("registry needs a file name".into()))?,
         );
+        // Two folders registering at once would each write back a list missing the other's entry.
         let lock = open_lock(&directory, &name.with_extension("lock"))
             .map_err(|error| self.failed("lock", &error))?;
         #[cfg(debug_assertions)]
@@ -279,6 +281,7 @@ impl Registry {
         Ok((directory, name, lock))
     }
 
+    /// Under the lock every registration takes, so no folder is listed between what `act` reads and what it writes.
     pub(crate) fn while_listed<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
         self.while_written(|written| {
             let listed: Vec<Registered> = written
@@ -381,6 +384,7 @@ fn within(inner: &Directory, outer: &Directory) -> Option<bool> {
     None
 }
 
+/// macOS can answer `NotFound` to one of several processes creating the same file at once, so it asks again.
 pub(super) fn open_lock(directory: &Directory, name: &Path) -> std::io::Result<std::fs::File> {
     let mut asked = 0;
     loop {

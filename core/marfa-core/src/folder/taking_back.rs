@@ -37,7 +37,7 @@ impl Folder {
         Some(entries.iter().any(|entry| entry.dir == root))
     }
 
-    /// Reopens the folder at `root` that a watch let go to a command, once the command lets it go, trying every [`RETRY_HANDED`] through `reopen`, which must not ask for the folder. `listed_before` is [`Folder::listed_at`] from before it was let go: opened, a folder would be listed again, so one a command took off the registry is not opened. On Apple platforms the calling thread runs at utility quality of service until this returns.
+    /// Reopens the folder at `root` that a watch let go to a command, once the command lets it go, trying every [`RETRY_HANDED`] through `reopen`, which must not ask for the folder. A folder some process holds with no command asking for it for longer than a command waits is another process's: `held_elsewhere` is called once for it, and the folder is tried on until that process lets it go. `listed_before` is [`Folder::listed_at`] from before it was let go: opened, a folder would be listed again, so one a command took off the registry is not opened. On Apple platforms the calling thread runs at utility quality of service until this returns.
     pub fn take_back<E>(
         root: &Path,
         listed_before: Option<bool>,
