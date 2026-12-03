@@ -1,5 +1,3 @@
-//! A view saved before app items were hidden lists none of them when it is read.
-
 use std::sync::Arc;
 
 use axum::Router;

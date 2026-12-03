@@ -1,5 +1,3 @@
-//! A start that is killed leaves a database the next start accepts whole.
-
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -32,7 +30,6 @@ fn program(dir: &Path) -> Command {
     command
 }
 
-/// Has the kernel kill the program in the first write that takes a file past `bytes`.
 fn kill_at_a_file_of(command: &mut Command, bytes: u64) {
     let size = libc::rlimit {
         rlim_cur: bytes,
@@ -57,7 +54,6 @@ fn kill_at_a_file_of(command: &mut Command, bytes: u64) {
     }
 }
 
-/// Whether the program printed that it listens, or ended without doing so.
 fn listens(child: &mut Child) -> bool {
     let stdout = child.stdout.take().unwrap();
     let (found, heard) = std::sync::mpsc::channel();
@@ -112,7 +108,6 @@ fn length(file: &Path) -> u64 {
     std::fs::metadata(file).map_or(0, |found| found.len())
 }
 
-/// What a start that was left to finish makes.
 struct Whole {
     tables: i64,
     bytes: u64,
@@ -131,7 +126,6 @@ fn whole_start() -> Whole {
     Whole { tables, bytes }
 }
 
-/// Whether a start under a file size limit listened; if not, the limit alone ended it.
 fn starts_under(dir: &Path, limit: u64) -> bool {
     let mut command = program(dir);
     kill_at_a_file_of(&mut command, limit);
@@ -152,12 +146,10 @@ fn starts_under(dir: &Path, limit: u64) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Left {
     NoDatabase,
-    /// A database with no table, and how long its log is.
     NoTables(u64),
     EveryTable,
 }
 
-/// What a killed start left: never some of the tables.
 fn left(dir: &Path, whole: &Whole) -> Left {
     let file = dir.join("marfa.db");
     if length(&file) == 0 {

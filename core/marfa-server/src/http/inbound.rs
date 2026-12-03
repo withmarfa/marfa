@@ -118,7 +118,6 @@ pub async fn mark_handled(
     Ok(json_answer(StatusCode::OK, &marked))
 }
 
-/// Whether the request is a sender's delivery, whose body the door reads for itself.
 pub fn is_delivery(request: &Request) -> bool {
     request.method() == axum::http::Method::POST
         && request.uri().path().starts_with(inbound::PREFIX)
@@ -152,7 +151,6 @@ fn kept(name: &axum::http::HeaderName) -> bool {
     !name.as_str().starts_with(PROXY_IDENTITY)
 }
 
-/// What the request's headers and query hold, without copying them.
 fn head_of(request: &Request) -> i64 {
     inbound::head_charge(
         request.uri().query().unwrap_or(""),
@@ -169,7 +167,6 @@ fn head_of(request: &Request) -> i64 {
     )
 }
 
-/// Excludes proxy identity headers while preserving each name's repeat order.
 fn headers_of(request: &Request) -> Vec<(String, String)> {
     request
         .headers()
@@ -184,17 +181,13 @@ fn headers_of(request: &Request) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The first growth of a buffer for a body of no declared length, in bytes.
 const FIRST_GROWTH: usize = 4096;
 /// The most a buffer grows by in one step, so what it holds past what it needs stays bounded.
 const LAST_GROWTH: usize = 1 << 20;
 
-/// A body gathered into one buffer, whatever frames it arrives in.
 struct Gathered {
     bytes: Vec<u8>,
-    /// What the reservation holds for the buffer's capacity, when no length was declared.
     charged: usize,
-    /// Whether the buffer was made whole for a declared length, and the reservation already holds it.
     sized: bool,
 }
 
@@ -218,7 +211,6 @@ impl Gathered {
         self.bytes.len()
     }
 
-    /// Adds a frame, first taking from `reservation` the growth of the buffer's capacity it needs.
     fn push(
         &mut self,
         data: &[u8],

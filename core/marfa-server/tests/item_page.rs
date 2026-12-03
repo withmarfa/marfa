@@ -1,5 +1,3 @@
-//! The page an item's link opens answers from the address alone.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -132,8 +130,6 @@ impl Instance {
         made["item"]["id"].as_str().unwrap().to_string()
     }
 
-    /// The answer to `request`, with what differs between any two answers masked:
-    /// the id, the nonce, the request id and the date.
     async fn seen(&self, id: &str, request: Request<Body>) -> Seen {
         let (status, headers, body) = call(&self.public, request).await;
         let mask = |text: &str| {

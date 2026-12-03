@@ -22,7 +22,6 @@ const DRIVER_MARKS: [&str; 6] = [
     "constraint failed",
 ];
 
-/// Whether a stack is worth taking: only while a sink that carries one is on.
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 
 pub fn capture_stacks(on: bool) {
@@ -50,7 +49,6 @@ impl Kind {
 pub struct Fault {
     pub kind: Kind,
     pub message: String,
-    /// The SQLite result code of a failed statement.
     database_code: Option<&'static str>,
     stack: Option<Backtrace>,
 }
@@ -150,7 +148,6 @@ impl Fault {
     }
 }
 
-/// Generic arguments, compiler crate disambiguators and the trailing hash are dropped.
 fn split(symbol: &str) -> (String, Option<String>) {
     let mut plain = String::with_capacity(symbol.len());
     let mut rest = symbol;

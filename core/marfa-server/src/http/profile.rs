@@ -1,5 +1,3 @@
-//! The owner's profile and avatar, for the owner and for a key or an app that may change it.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,13 +20,11 @@ use crate::app::refusal::{Code, Refusal};
 
 const PROFILE_AVATAR: &str = "/profile/avatar";
 
-/// An avatar's body is read by its own door, under its own cap.
 pub fn is_avatar(request: &Request) -> bool {
     let path = request.uri().path();
     request.method() == axum::http::Method::PUT && path == PROFILE_AVATAR
 }
 
-/// A body the general cap and deadline leave to the door that reads it.
 pub fn reads_own_body(request: &Request) -> bool {
     super::blobs::is_upload(request)
         || super::restore::is_restore(request)
@@ -50,7 +46,6 @@ fn declared_length(headers: &HeaderMap) -> Option<usize> {
         .and_then(|value| value.parse().ok())
 }
 
-/// Reads the body up to the cap, and answers as soon as it passes it, with the rest unread.
 async fn arrived(
     body: &mut Body,
     declared: Option<usize>,

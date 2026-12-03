@@ -1,5 +1,3 @@
-//! `marfa_keys` and `marfa_manage_key`: the API keys a credential reaches, and making or narrowing one.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -91,8 +89,6 @@ pub fn manage_definition() -> Definition {
     }
 }
 
-/// A key as the tools show it: everything it reaches, without its secret. An empty
-/// list or map is left out, but for `permissions` and `type_permissions`.
 pub fn view(key: &Key, yours: Option<&str>) -> Value {
     let mut out = key.to_json();
     out.retain(|name, value| {

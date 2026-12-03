@@ -25,7 +25,6 @@ const HOST: &str = "localhost";
 const USERNAME: &str = "owner";
 const PASSWORD: &str = "the first password";
 const MINUTE_MS: u64 = 60_000;
-/// Long enough that a sign-in made before it is no longer recent.
 const PAST_RECENT_MS: u64 = 16 * MINUTE_MS;
 const VERIFIED: u8 = 0x05;
 const PRESENT_ONLY: u8 = 0x01;
@@ -311,7 +310,6 @@ impl Instance {
         send(self.public.clone(), request).await
     }
 
-    /// The sign-in page's form, as a browser posts it.
     async fn sign_in_form(&self, password: &str) -> Reply {
         let body = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("username", USERNAME)

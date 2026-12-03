@@ -1,8 +1,5 @@
-//! Every page in every state it can take, drawn through the real page functions on made-up data.
-//!
-//! The test always renders each state. With `MARFA_WRITE_PAGE_PREVIEW` set to a folder it also
-//! writes one HTML file for each state and an `index.html` that shows each at desktop and phone
-//! width. `README.md` beside `page.css` says how to run it and how to add a state.
+//! With `MARFA_WRITE_PAGE_PREVIEW` set to a folder, the test also writes an HTML file for each
+//! state; `README.md` beside `page.css` says how.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -49,7 +46,6 @@ const NOT_A_SECURE_ADDRESS: &str =
 const SHOW_PASSKEY_LINK: &str =
     r#"document.querySelector('[data-passkey="confirm"]').hidden = false;"#;
 const OPEN_CHOOSE: &str = r#"document.querySelector("details.choose").open = true;"#;
-/// Picks a pop-up's option by the row's title and the option's words, as a person would.
 const PICK: &str = r#"const pick = (title, word) => { const label = [...document.querySelectorAll("label")].find((one) => one.textContent === title); const select = document.getElementById(label.htmlFor); const option = [...select.options].find((one) => one.text === word); select.value = option.value; select.dispatchEvent(new Event("change")); };"#;
 const ITEMS_EACH_TYPE: &str = r#"pick("Your items", "Each Type…");"#;
 const ITEMS_READ_ONLY: &str = r#"pick("Your items", "Read Only");"#;
@@ -58,7 +54,6 @@ const PROFILE_DONT_ALLOW: &str = r#"pick("Your profile", "Don't Allow");"#;
 const ADMIN_READ_ONLY: &str = r#"pick("Settings, keys and more", "Read Only");"#;
 const ADMIN_NONE: &str = r#"pick("Settings, keys and more", "No Access");"#;
 const ADMIN_CUSTOM: &str = r#"pick("Settings, keys and more", "Custom…");"#;
-/// Board U12: the types of the Round 4 board, a few of them at a level of their own.
 const BOARD_TYPES: [&str; 28] = [
     "Album",
     "Article",
@@ -90,10 +85,8 @@ const BOARD_TYPES: [&str; 28] = [
     "Web Page",
 ];
 const BOARD_TYPE_LEVELS: &str = r#"for (const [title, word] of [["Conversation", "No Access"], ["Message", "No Access"], ["Game", "No Access"], ["Song", "No Access"], ["Album", "No Access"], ["Film", "Read Only"], ["Series", "Read Only"], ["Episode", "Read Only"], ["Person", "Read Only"], ["Place", "Read Only"]]) pick(title, word);"#;
-/// The four powers allowed on design board U13.
 const BOARD_POWERS: &str = r#"const allowed = ["See server health", "Manage files", "Read the activity log", "Back up and restore"]; for (const title of ["Make keys", "Manage every key", "Disconnect other apps", "Change settings", "See server health", "Run housekeeping and updates", "Replace or remove types", "Manage files", "Manage webhooks", "Manage connectors", "Read the activity log", "Empty the trash", "Back up and restore", "Manage sign-ins and passkeys"]) pick(title, allowed.includes(title) ? "Allow" : "Don't Allow");"#;
 
-/// One page in one state. `board` is the Round 4 board it is compared with, such as `U1`.
 struct State {
     board: Option<&'static str>,
     slug: &'static str,
@@ -104,7 +97,6 @@ struct State {
     /// Runs after the page's own script, for a state that needs a click: a dialog open, a detail opened.
     after: &'static [&'static str],
     without_javascript: bool,
-    /// Draws the choices open in the markup, for a state that has no script to open them.
     choose_open: bool,
 }
 
@@ -277,7 +269,6 @@ fn all_data_with(types: &[(&str, &str)]) -> LevelRow {
     row
 }
 
-/// The all-items row with a type for each of the board's names.
 fn all_data_of_the_board() -> LevelRow {
     let ids: Vec<String> = BOARD_TYPES
         .iter()
@@ -324,7 +315,6 @@ fn definitions() -> LevelRow {
     )
 }
 
-/// Asks only to see the profile, so the choice is Allow or Don't Allow.
 fn profile_row() -> LevelRow {
     LevelRow {
         yes_or_no: true,
@@ -375,7 +365,6 @@ fn admin_for(powers: &[&str]) -> Admin {
     }
 }
 
-/// All fourteen powers the page words.
 fn admin_all() -> Admin {
     let powers: Vec<Permission> = Permission::ALL
         .into_iter()
@@ -397,7 +386,6 @@ fn app(name: &str) -> AppShown {
     }
 }
 
-/// A web app that sends the owner back to one address.
 fn web_app(name: &str) -> AppShown {
     AppShown {
         client_id: "https://cardigan.app/client.json".into(),
@@ -406,7 +394,6 @@ fn web_app(name: &str) -> AppShown {
     }
 }
 
-/// An app that asks for the items, the profile and admin access, nothing it holds already.
 fn offer() -> Offer {
     Offer {
         app: app("Marfa for Mac"),
@@ -424,7 +411,6 @@ fn offer() -> Offer {
     }
 }
 
-/// An app that asks for everything the page can offer.
 fn everything() -> Offer {
     Offer {
         data: vec![all_data(), links(), definitions()],
@@ -452,7 +438,6 @@ fn device_consent_page(offer: Offer) -> Result<Page> {
     })
 }
 
-/// An app that asks for one thing.
 fn one_thing() -> Offer {
     Offer {
         data: vec![level_row(
@@ -472,7 +457,6 @@ fn one_thing() -> Offer {
     }
 }
 
-/// An app that asks for a vendor's namespace with nothing kept there yet, and for another app's.
 fn asking_for_vendors() -> Offer {
     let mut empty = level_row(
         Reach::Type,
@@ -503,7 +487,6 @@ fn asking_for_vendors() -> Offer {
     }
 }
 
-/// A web app that asks for links and the owner's email.
 fn only_some_things() -> Offer {
     Offer {
         app: web_app("Cardigan"),
@@ -516,7 +499,6 @@ fn only_some_things() -> Offer {
     }
 }
 
-/// A web app with several addresses, which the owner is told about.
 fn several_addresses() -> Offer {
     Offer {
         app: AppShown {
@@ -546,7 +528,6 @@ fn held_everything() -> Vec<Held> {
     ]
 }
 
-/// An app that holds the items and the profile and now asks for admin access.
 fn asking_for_more() -> Offer {
     Offer {
         data: Vec::new(),
@@ -558,7 +539,6 @@ fn asking_for_more() -> Offer {
     }
 }
 
-/// An app that holds some of the items and asks to change more of them.
 fn asking_for_more_items() -> Offer {
     Offer {
         data: vec![level_row(
@@ -586,7 +566,6 @@ fn asking_for_more_items() -> Offer {
     }
 }
 
-/// An app that comes back asking for nothing it does not hold.
 fn nothing_new() -> Offer {
     Offer {
         asks_new: false,
@@ -617,7 +596,6 @@ fn passkey(
     }
 }
 
-/// The two passkeys drawn on the boards.
 fn passkey_rows() -> Vec<OwnerPasskey> {
     vec![
         passkey(
@@ -711,7 +689,6 @@ fn device_view(problem: Option<DeviceProblem>) -> DeviceEntry {
     }
 }
 
-/// Add a state here when a page gains a view or a state; the README says how.
 #[allow(
     clippy::too_many_lines,
     reason = "one list of every state is easier to read than several"
@@ -720,7 +697,6 @@ fn states() -> Vec<State> {
     let wait = Wait::from_query(Some("900"));
     let long_wait = Some(Wait::from_query(Some("61")).expect("a wait"));
     let mut states = vec![
-        // Sign in
         State::new(Some("U1"), "sign-in", "Sign in", sign_in(&sign_in_view())),
         State::new(
             Some("U2"),
@@ -919,7 +895,6 @@ fn states() -> Vec<State> {
                 ),
             }),
         ),
-        // Recovery
         State::new(
             Some("U26"),
             "recover-code",
@@ -1012,7 +987,6 @@ fn states() -> Vec<State> {
                 notice: None,
             }),
         ),
-        // Claiming
         State::new(
             Some("U33"),
             "claim",
@@ -1206,7 +1180,6 @@ fn states() -> Vec<State> {
                 ..details_view()
             }),
         ),
-        // A device
         State::new(
             Some("U36"),
             "device-enter-code",
@@ -1273,7 +1246,6 @@ fn states() -> Vec<State> {
                 ..offer()
             }),
         ),
-        // Allowing an app
         State::new(Some("U10"), "allow", "Allow an app", consent_page(offer())),
         State::new(
             Some("U11"),
@@ -1457,7 +1429,6 @@ fn states() -> Vec<State> {
         )
         .without_javascript()
         .choose_open(),
-        // Passkeys and password
         State::new(
             Some("U21"),
             "passkeys-none",
@@ -1830,7 +1801,6 @@ fn states() -> Vec<State> {
         states.push(State::new(board, slug, title, notice(&view)));
     }
 
-    // Notices for an app's request that could not go on, one for each code.
     for (board, slug, title, code) in [
         (
             board,

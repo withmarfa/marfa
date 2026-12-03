@@ -1,5 +1,3 @@
-//! Classifies stateless JSON-RPC requests across supported MCP revisions.
-
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
@@ -41,18 +39,15 @@ pub struct Call {
     pub method: String,
     pub params: Map<String, Value>,
     pub era: Era,
-    /// Whether the properties a tool is sent keep their digits once stored.
     pub exact: Result<(), Refusal>,
 }
 
 pub enum Entry {
     Call(Call),
-    /// A notification, which is taken and answered with no body.
     Notification,
     Rejected(Reply),
 }
 
-/// An HTTP answer holding one JSON-RPC message.
 pub struct Reply {
     pub status: StatusCode,
     pub body: Value,
@@ -166,7 +161,6 @@ fn claimed_version(params: &Value) -> Option<&str> {
     meta_of(params)?.get(VERSION_KEY)?.as_str()
 }
 
-/// The first thing wrong with a request's envelope, as `key: problem`.
 fn envelope_issue(meta: &Map<String, Value>) -> Option<(String, String)> {
     for key in [VERSION_KEY, CAPABILITIES_KEY] {
         if !meta.contains_key(key) {
@@ -357,7 +351,6 @@ fn unsupported(id: Value, requested: Option<&str>) -> Reply {
     )
 }
 
-/// Gateway routing headers must agree with the request body.
 fn standard_headers(
     headers: &HeaderMap,
     id: &Value,

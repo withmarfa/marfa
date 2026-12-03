@@ -1,5 +1,3 @@
-//! Doors only the private control socket serves.
-
 use std::sync::Arc;
 
 use axum::extract::State;

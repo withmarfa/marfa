@@ -1,5 +1,3 @@
-//! A tool's answer to an app whose owner did not sign in recently enough for what it asked.
-
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::oauth::store;
@@ -9,7 +7,6 @@ use crate::http::mcp::results::Stop;
 
 const SIGN_IN_AGAIN: &str = "Ask the person to sign in to this app's connection again (re-authenticate it, not only reconnect): Marfa asks them to sign in, and the new connection may make this change. Nothing changed.";
 
-/// Marks the app's renewal when the refusal is a step-up challenge.
 pub async fn refused(app: &App, caller: &Caller, refusal: Refusal) -> Stop {
     if refusal.code != Code::InsufficientUserAuthentication {
         return refusal.into();

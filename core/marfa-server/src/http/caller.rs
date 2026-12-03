@@ -1,5 +1,3 @@
-//! Who a request comes from. What that caller may do is decided in `access`.
-
 use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
@@ -27,7 +25,6 @@ struct Identified(Result<Option<Caller>>);
 #[derive(Clone)]
 struct Named(Option<session::Session>);
 
-/// The request bore a stored key past its `expires_at`, which this holds.
 #[derive(Clone)]
 struct Expired(String);
 
@@ -168,7 +165,6 @@ pub async fn browser_owner(parts: &Parts, app: &Arc<App>) -> Result<Option<Calle
     owner_by_cookie(parts, app, context, Origin::LeftToTheDoor).await
 }
 
-/// The live session a browser's cookie names, read without counting a use. A fault reads as none.
 pub async fn browser_session(parts: &Parts, app: &Arc<App>) -> Option<session::Session> {
     if !matches!(presented(&parts.headers), Presented::Nothing) {
         return None;
@@ -202,8 +198,6 @@ impl FromRequestParts<Arc<App>> for OnPage {
     }
 }
 
-/// The owner's browser session or a credential; a credential that does not verify is refused as
-/// any door refuses it, an expired key's expiry named.
 pub struct OwnerOrCredential(pub Caller);
 
 impl FromRequestParts<Arc<App>> for OwnerOrCredential {
@@ -261,7 +255,6 @@ pub async fn presents(
     }
 }
 
-/// What a door that needs a credential answers a request it found none on.
 pub fn refused(parts: &Parts) -> Refusal {
     match parts.extensions.get::<Expired>() {
         Some(Expired(at)) => access::expired(at),
@@ -269,7 +262,6 @@ pub fn refused(parts: &Parts) -> Refusal {
     }
 }
 
-/// Drops what was read of the caller, so the next read is of the state now.
 pub fn forget(parts: &mut Parts) {
     parts.extensions.remove::<Identified>();
     parts.extensions.remove::<Named>();

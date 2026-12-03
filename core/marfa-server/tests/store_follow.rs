@@ -1,5 +1,3 @@
-//! Store-follow races, cancellation, and recovery after failed records and reloads.
-
 #[allow(dead_code)]
 mod fake_s3;
 #[allow(dead_code)]
@@ -85,7 +83,6 @@ impl Instance {
         assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     }
 
-    /// Runs a follow without retrying a troubled store.
     async fn settle(&self) {
         self.app.follow_stores(Retry::Settle).await.unwrap();
     }
@@ -96,7 +93,6 @@ impl Instance {
             .unwrap();
     }
 
-    /// Where the store beside the disk is in use: its locator, or `disk` for none.
     fn in_use(&self) -> String {
         if let Some(s3) = self.app.blobs.s3() {
             return s3.locator().to_string();
@@ -107,7 +103,6 @@ impl Instance {
         "disk".to_string()
     }
 
-    /// The locators of every store beside the disk, each with whether it is attached.
     async fn recorded(&self) -> Vec<(String, bool)> {
         let listed = self.send(Method::GET, "/blobs/stores", None).await;
         assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
@@ -137,7 +132,6 @@ impl Instance {
         folder.join("files").join(&self.app.instance_id)
     }
 
-    /// Returns once a hold fault has a waiter.
     async fn reached(&self, hold: &str) {
         for _ in 0..500 {
             let waiting = self
@@ -154,7 +148,6 @@ impl Instance {
         panic!("nothing reached {hold}");
     }
 
-    /// Returns once a follow that met `fault` has ended in doubt, before any later follow runs.
     async fn failed_on(&self, fault: &str) {
         for _ in 0..500 {
             if self.fired(fault) > 0 && !self.app.blobs.settled() {
@@ -196,7 +189,6 @@ fn marker_of(prefix: &str) -> String {
     format!("/{BUCKET}/{prefix}/blobs/.marfa-store")
 }
 
-/// Names the bucket under `prefix` and returns once its attach waits on the marker read.
 async fn name_while_attaching(
     instance: &Instance,
     s3: &FakeS3,
@@ -208,7 +200,6 @@ async fn name_while_attaching(
     release
 }
 
-/// A folder the settings may name as `backup_path`.
 fn folder_in(parent: &TempDir, name: &str) -> PathBuf {
     let folder = parent.path().join(name);
     fs::create_dir(&folder).unwrap();
@@ -339,7 +330,6 @@ async fn a_record_that_lands_and_reports_failure_is_mended_by_the_replication_jo
         .unwrap();
     instance.name(bucket(&s3, "b")).await;
     instance.failed_on("fail:stores-record-lost").await;
-    // The record landed, so it names b while a stays in use.
     assert_eq!(instance.in_use(), locator("a"));
     assert_eq!(instance.attached().await, [locator("b")]);
     assert!(!instance.app.blobs.settled());
@@ -367,7 +357,6 @@ async fn an_uncertain_record_of_the_store_in_use_is_written_again_and_a_backup_w
     instance.failed_on("fail:stores-record-lost").await;
     assert_eq!(instance.attached().await, [locator("b")]);
 
-    // Named again, a is in use already, and only its record is wrong.
     instance.app.faults.set("fail:stores-record", None).unwrap();
     instance.name(bucket(&s3, "a")).await;
     instance.failed_on("fail:stores-record").await;
@@ -427,7 +416,6 @@ async fn a_follow_asked_for_by_a_change_does_not_try_again_a_store_tried_since_t
     assert!(instance.app.blobs.trouble().is_some());
     assert_eq!(s3.requests(&Method::GET, &marker_of("b")), 1);
 
-    // The follow the change asked for, whether it ran before the settle or runs now.
     instance.app.follow_stores(Retry::Changed).await.unwrap();
     assert_eq!(s3.requests(&Method::GET, &marker_of("b")), 1);
 
@@ -481,7 +469,6 @@ async fn a_change_staged_between_a_record_and_its_swap_stops_the_swap() {
         instance.attached().await,
         [instance.area(&passed).display().to_string()]
     );
-    // The settings write does not wait for the held follow.
     let back = tokio::time::timeout(
         Duration::from_secs(5),
         instance.patch(json!({ "backup_path": first })),
@@ -667,7 +654,6 @@ async fn a_settings_write_during_a_restore_is_refused_at_once_while_a_follow_wai
     assert_eq!(instance.attached().await, [locator("b")]);
 }
 
-/// A backup folder whose disk was replaced: the same path, holding none of the server's files.
 async fn replaced(instance: &Instance, parent: &TempDir) -> (PathBuf, String) {
     let folder = folder_in(parent, "disk");
     instance.name(json!({ "backup_path": folder })).await;
@@ -791,7 +777,6 @@ async fn a_marker_that_does_not_answer_holds_back_an_adopt_through_a_link_to_the
     let parent = TempDir::new().unwrap();
     let instance = Instance::start().await;
     let (folder, _) = replaced(&instance, &parent).await;
-    // The folder is recorded under a link to it as well as under its own path.
     let link = parent.path().join("link");
     std::os::unix::fs::symlink(&folder, &link).unwrap();
     for named in [json!(null), json!(link), json!(null)] {
@@ -862,7 +847,6 @@ async fn a_marker_that_does_not_answer_holds_back_an_adopt_through_a_link_to_the
     assert!(recorded.contains(&late), "{late} is not in {recorded:?}");
     assert!(!instance.app.blobs.folder().unwrap().reachable());
 
-    // Named by its own path again, the folder holds the store its record names.
     drop(first);
     instance.name(json!({ "backup_path": folder })).await;
     instance.settle().await;
@@ -878,7 +862,6 @@ async fn a_marker_that_does_not_answer_holds_back_an_adopt_through_a_link_to_the
     assert_eq!(attached, [late]);
 }
 
-/// Puts a FIFO where `marker` was, so a read of it waits for a writer.
 fn stall_at(marker: &Path) {
     let _ = fs::remove_file(marker);
     let made = std::process::Command::new("mkfifo")
@@ -888,7 +871,6 @@ fn stall_at(marker: &Path) {
     assert!(made.success());
 }
 
-/// Returns once a reader holds the FIFO at `marker` open, with the writer that ends its wait.
 async fn read_stalls(marker: &Path) -> fs::File {
     use std::os::unix::fs::OpenOptionsExt as _;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -908,7 +890,6 @@ async fn read_stalls(marker: &Path) -> fs::File {
     .expect("nothing read the marker")
 }
 
-/// The ids recorded for the backup folder at `area`, each with whether it is attached.
 async fn folder_ids(instance: &Instance, area: &Path) -> Vec<(String, bool)> {
     let listed = instance.send(Method::GET, "/blobs/stores", None).await;
     listed.body["data"]
@@ -1117,12 +1098,10 @@ async fn a_replication_run_whose_follow_fails_ends_failed_and_the_next_records_t
     assert!(instance.app.blobs.settled());
 }
 
-/// How many manifests `folder` holds of `instance`.
 fn manifests_in(folder: &Path, instance: &Instance) -> usize {
     fs::read_dir(folder.join("backups").join(&instance.app.instance_id)).map_or(0, Iterator::count)
 }
 
-/// A backup to `folder`, held with a part half stored there.
 async fn held_in_a_backup(
     instance: &Arc<Instance>,
     folder: &Path,

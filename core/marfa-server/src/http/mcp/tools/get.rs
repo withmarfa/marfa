@@ -1,5 +1,3 @@
-//! `marfa_get`: items in full, kept within the answer budget.
-
 use std::sync::Arc;
 
 use std::collections::HashMap;
@@ -24,7 +22,6 @@ use crate::http::mcp::results::{
 pub const NAME: &str = "marfa_get";
 
 const MAX_IDS: usize = 20;
-/// The shortest a cut field gets, so a cut still says what the field holds.
 const MIN_FIELD_CHARS: usize = 200;
 const FILE_LINK_TTL_SECONDS: u64 = 3600;
 
@@ -172,7 +169,6 @@ fn id_of(item: &Value) -> &str {
     item.get("id").and_then(Value::as_str).unwrap_or_default()
 }
 
-/// Cuts long text fields and omits other oversized values.
 fn cut_fields(items: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
     let mut cut = Vec::new();
     let fitted = items
@@ -282,7 +278,6 @@ fn fit_to_budget(items: Vec<Value>, not_found: &[String], budget: usize) -> Valu
     }
 }
 
-/// An item as the tool shows it: its tags beside its fields, and its edges as lists of to items.
 fn compact(item: &Value, tags: Vec<String>) -> Value {
     let mut out = Map::new();
     for name in [

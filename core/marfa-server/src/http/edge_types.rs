@@ -13,7 +13,6 @@ use crate::app::access::{Caller, Door, SchemaKind};
 use crate::app::edge_types;
 use crate::app::refusal::Result;
 
-/// Whether `include` asks for each edge type's count.
 fn counted(uri: &Uri) -> Result<bool> {
     query::only(uri, &["include"])?;
     let mut counted = false;

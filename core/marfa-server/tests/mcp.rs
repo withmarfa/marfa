@@ -1,5 +1,3 @@
-//! The MCP endpoint: who may call it, what a call writes and how a confirmation is spent.
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -195,7 +193,6 @@ fn modern(params: Value) -> Value {
     params
 }
 
-/// What a tool answered: its payload, or the error it gave.
 struct Tool {
     failed: bool,
     value: Value,
@@ -282,7 +279,6 @@ impl Instance {
 }
 
 impl Instance {
-    /// Posts `text` as it is written, so a number keeps the digits the client sent.
     async fn raw(&self, token: &str, text: &str) -> Reply {
         self.raw_at("/mcp", token, text).await
     }
@@ -699,7 +695,6 @@ async fn an_argument_the_tool_does_not_take_is_an_error_naming_it() {
     );
 }
 
-/// Previews the deletion of `ids` and returns the token that confirms it.
 async fn preview(instance: &Instance, token: &str, ids: &[&str]) -> String {
     let shown = instance
         .tool(token, "marfa_delete", json!({ "ids": ids }))
@@ -717,7 +712,6 @@ async fn state_of(instance: &Instance, token: &str, id: &str) -> String {
         .to_string()
 }
 
-/// The state an item is in, trashed or not.
 async fn any_state_of(instance: &Instance, token: &str, id: &str) -> String {
     let listed = instance
         .call(
@@ -1095,7 +1089,6 @@ async fn a_trash_plan_that_grows_between_the_check_and_the_commit_trashes_nothin
     assert_eq!(done.payload()["total"], 3);
 }
 
-/// A web server on this machine that answers each path as a fetch's failure needs.
 struct Files {
     port: u16,
     arrived: Arc<AtomicUsize>,
@@ -1190,7 +1183,6 @@ impl Files {
 }
 
 impl Instance {
-    /// Scripts DNS answers, optionally mapping them to a local test host.
     fn resolves(&self, lookups: &str) {
         self.app
             .faults
@@ -1468,7 +1460,6 @@ fn sorted(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// The JSON-RPC error a call to a tool the credential is not offered gets.
 async fn unoffered(instance: &Instance, path: &str, token: &str, name: &str, arguments: Value) {
     let sent = message(
         1,
@@ -1568,14 +1559,12 @@ async fn the_schema_endpoint_offers_each_tool_only_to_a_credential_that_may_use_
         "{listed:?}"
     );
     assert!(!listed.contains(&"marfa_save_type".to_string()));
-    // The group's tools are not offered at /mcp.
     assert!(
         !instance
             .names(&schema_writer)
             .await
             .contains(&"marfa_save_type".to_string())
     );
-    // A credential not offered a tool is refused when it calls it anyway.
     unoffered(
         &instance,
         SCHEMA,
@@ -1629,7 +1618,6 @@ async fn a_type_is_registered_by_a_credential_that_may_register_and_changed_only
         "{}",
         made.value
     );
-    // Without schema.write, a change that adds a required field is refused.
     let refused = instance
         .tool_at(
             SCHEMA,
@@ -2111,7 +2099,6 @@ async fn each_admin_tool_is_offered_only_to_a_credential_that_holds_its_permissi
     ] {
         unoffered(&instance, ADMIN, &nobody, name, arguments).await;
     }
-    // The tools of a group are not offered at /mcp.
     let admin = instance
         .key(json!({ "type_permissions": {}, "permissions": ["audit.read"] }))
         .await;
@@ -2252,7 +2239,6 @@ async fn the_keys_tool_lists_only_the_keys_the_credential_reaches() {
         assert!(key.get("secret").is_none() && key.get("hash").is_none());
         assert_eq!(key["yours"] == true, key["id"] == minter_id.as_str());
     }
-    // A key beyond the minter's grants is neither listed nor revocable by it.
     let refused = instance
         .tool_at(
             ADMIN,
@@ -2489,7 +2475,6 @@ async fn a_revoke_confirmation_for_a_key_that_changed_revokes_nothing_but_use_do
     let instance = Instance::start(&[]).await;
     let who = instance.revocable().await;
     let confirm = instance.revoke_preview(&who).await;
-    // Using the key changes only when it was last used.
     assert!(instance.works(&who.target).await);
     let narrowed = instance
         .local(
@@ -2592,7 +2577,6 @@ async fn many_items_are_saved_in_one_call_and_saving_them_again_skips_them() {
         .tool_at(SCHEMA, &writer, "marfa_bulk_save", page)
         .await;
     assert_eq!(again.payload()["counts"]["skipped"], 2, "{}", again.value);
-    // A number past what a client can hold exactly is refused, never rounded.
     let refused = instance
         .raw_tool_at(
             SCHEMA,
@@ -2625,7 +2609,6 @@ impl Instance {
         listed.payload()["webhooks"].as_array().unwrap().clone()
     }
 
-    /// A made webhook: the answer to the confirmed call.
     async fn made_hook(&self, token: &str, path: &str) -> Value {
         let args = json!({ "action": "make", "url": format!("{RECEIVER}{path}"), "events": ["item.created"] });
         let shown = self.hook(token, args.clone()).await;
@@ -2675,7 +2658,6 @@ async fn a_webhook_confirmation_stops_at_a_changed_result_another_credential_and
     let shown = instance.hook(&token, args.clone()).await;
     let confirm = shown.payload()["confirm"].clone();
 
-    // The address in the call is not the one previewed.
     let mut moved = args.clone();
     moved["url"] = format!("{RECEIVER}elsewhere").into();
     moved["confirm"] = confirm.clone();
@@ -2687,7 +2669,6 @@ async fn a_webhook_confirmation_stops_at_a_changed_result_another_credential_and
     );
     assert!(instance.hooks(&token).await.is_empty());
 
-    // Another credential holding the permission.
     let other = instance.hooker().await;
     let mut sent = args.clone();
     sent["confirm"] = confirm.clone();
@@ -2810,7 +2791,6 @@ async fn a_make_confirmation_refused_at_the_cap_stays_unspent() {
     assert_eq!(refused.value["error"]["details"]["reason"], "webhook_cap");
     assert_eq!(instance.hooks(&token).await.len(), 100);
 
-    // A spent token would now answer `confirmation_stale`.
     let again = instance.hook(&token, sent).await;
     assert_eq!(again.code(), "conflict", "{}", again.value);
     assert_eq!(again.value["error"]["details"]["reason"], "webhook_cap");
@@ -2848,7 +2828,6 @@ async fn a_change_is_confirmed_against_the_webhook_it_would_leave() {
         format!("{RECEIVER}change")
     );
 
-    // What the webhook sends changes under the preview, so the result differs.
     let patched = instance
         .call(
             &token,
@@ -2953,7 +2932,6 @@ async fn an_address_that_is_not_public_is_refused_at_the_preview_and_at_the_comm
     assert_eq!(refused.code(), "validation_error", "{}", refused.value);
     assert_eq!(instance.hooks(&token).await.len(), 1);
 
-    // A change is judged the same way.
     let refused = instance
         .hook(
             &token,
@@ -3028,7 +3006,6 @@ async fn a_webhook_secret_is_shown_once_when_it_is_made_and_in_no_other_answer()
 const FROM: &str = "user.lead";
 const TO: &str = "user.contact";
 
-/// A credential that may move items, with the two types registered and one lead saved.
 async fn mover(instance: &Instance) -> String {
     marfa_server::app::jobs::start(&instance.app);
     let token = instance
@@ -3095,7 +3072,6 @@ async fn move_with(instance: &Instance, token: &str, confirm: &str) -> Tool {
         .await
 }
 
-/// Follows a started move until the job ends, and answers its status.
 async fn finished(instance: &Instance, token: &str, started: &Tool) -> String {
     let id = started.payload()["job"]["id"].as_str().unwrap().to_string();
     for _ in 0..500 {
@@ -3512,7 +3488,6 @@ const EXACT: &str = "Must be a whole number that Marfa serves back with the same
 const TAKES_TEXT: &str = "An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.";
 
 impl Instance {
-    /// An item whose type holds a table of `amount` (number), `count` (integer) and `memo` (text).
     async fn ledger(&self, token: &str) -> String {
         let declared = json!({
             "id": "user.ledger",
@@ -3537,7 +3512,6 @@ impl Instance {
         item.body["item"]["id"].as_str().unwrap().to_string()
     }
 
-    /// Posts `operations` as written, so a number keeps the digits the client sent.
     async fn write_rows_raw(&self, token: &str, item: &str, operations: &str) -> (Reply, String) {
         let request = Request::builder()
             .method(Method::POST)
@@ -3567,7 +3541,6 @@ impl Instance {
         )
     }
 
-    /// The rows the table holds, as the text the server serves, so a number keeps its digits.
     async fn rows_text(&self, token: &str, item: &str) -> String {
         let request = request(
             Method::GET,
@@ -3587,7 +3560,6 @@ impl Instance {
     }
 }
 
-/// What a refusal of a row write names: the operation, the path and the message.
 fn named(reply: &Reply) -> (Option<u64>, String, String) {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
     assert_eq!(reply.code(), "validation_error", "{}", reply.body);
@@ -3678,7 +3650,6 @@ async fn a_row_write_refuses_a_whole_number_a_float_would_change_and_writes_noth
         );
     }
 
-    // A batch with one refused operation is refused whole, and names that operation.
     let (refused, text) = instance
         .write_rows_raw(
             &token,
@@ -3698,7 +3669,6 @@ async fn a_row_write_refuses_a_whole_number_a_float_would_change_and_writes_noth
     assert_eq!(instance.row_count(&token, &item).await, 1);
     assert_eq!(instance.rows_text(&token, &item).await, before);
 
-    // A number past the float range is refused at the parse, as it is in a property.
     let (refused, text) = instance
         .write_rows_raw(&token, &item, r#"[{"op":"put","values":{"amount":1e400}}]"#)
         .await;

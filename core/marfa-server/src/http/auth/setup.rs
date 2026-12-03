@@ -25,15 +25,12 @@ const RECOVER_FORM_FIELDS: [&str; 3] = ["password", "code", CONFIRM];
 /// A page's second password field. A script's body has none, so it is never asked for one.
 const CONFIRM: &str = "confirm_password";
 const AFTER_CLAIM: &str = "/auth/sign-in";
-/// Where the browser goes once the password is recovered; a cookie tells the page to say so.
 const AFTER_RECOVERY: &str = "/auth/sign-in";
-/// Where the browser goes once the instance is claimed. Only the setup pages' forms carry it.
 const RETURN_TO: &str = "return_to";
 /// Only the recovery code form carries it, so a form without it holds a setup code.
 const PURPOSE: &str = "purpose";
 const RECOVERY: &str = "recovery";
 
-/// What a form's second password field held, which is nothing when the page left it out.
 fn take_confirmation(fields: &mut Map<String, Value>) -> String {
     match fields.remove(CONFIRM) {
         Some(Value::String(typed)) => typed,
@@ -41,7 +38,6 @@ fn take_confirmation(fields: &mut Map<String, Value>) -> String {
     }
 }
 
-/// A form's `return_to` as `kept` reads it, taken out of the fields.
 fn take_return_to(app: &App, fields: &mut Map<String, Value>) -> String {
     match fields.remove(RETURN_TO) {
         Some(Value::String(value)) => kept(&value, app.addresses().sign_in().origin()),
@@ -118,7 +114,6 @@ pub async fn exchange(
     Ok(with_cookie(redirect(StatusCode::SEE_OTHER, &next)?, cookie))
 }
 
-/// A code in the body, or else the setup cookie.
 fn presented(headers: &HeaderMap, code: Option<&str>) -> Presented {
     match code {
         Some(code) => Presented::Code(code.to_string()),
@@ -243,7 +238,6 @@ pub async fn claim(
     Ok(answer)
 }
 
-/// Sets the owner's password with a recovery code, or the session one opened.
 pub async fn recover(
     State(app): State<Arc<App>>,
     headers: HeaderMap,

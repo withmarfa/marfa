@@ -1,6 +1,3 @@
-//! Backups in parts: what a backup sends when little has changed, what a restore checks before it
-//! writes anything, and which parts clean-up keeps, in the backup folder and in an object store.
-
 #[allow(dead_code)]
 mod fake_s3;
 
@@ -28,7 +25,6 @@ const BUCKET: &str = "marfa";
 const PREFIX: &str = "parts-test";
 const ROWS: &str = "rows.ndjson.gz";
 
-/// Where the backups go: a backup folder, or an object store under a prefix.
 enum Place {
     Folder(TempDir),
     Bucket(FakeS3),
@@ -85,7 +81,6 @@ impl Place {
         }
     }
 
-    /// The names of the files or objects in one instance's folder of `area`.
     fn names(&self, area: &str, instance: &str) -> BTreeSet<String> {
         match self {
             Place::Folder(folder) => match fs::read_dir(folder.path().join(area).join(instance)) {
@@ -109,7 +104,6 @@ impl Place {
         serde_json::from_slice(&self.read("backups", instance, name).unwrap()).unwrap()
     }
 
-    /// Each part this instance's folder of parts holds, by its hash, with its size.
     fn parts(&self, instance: &str) -> BTreeMap<String, u64> {
         self.names("backup-parts", instance)
             .into_iter()
@@ -126,7 +120,6 @@ impl Place {
     }
 }
 
-/// The parts a backup's manifest names, as `(entry, sha256, size_bytes)`.
 fn named(manifest: &Value) -> Vec<(String, String, u64)> {
     manifest["parts"]
         .as_array()
@@ -142,7 +135,6 @@ fn named(manifest: &Value) -> Vec<(String, String, u64)> {
         .collect()
 }
 
-/// The lines of gzip members laid end to end.
 fn lines_of(gzipped: &[u8]) -> Vec<Value> {
     let mut text = String::new();
     flate2::read::MultiGzDecoder::new(gzipped)
@@ -153,7 +145,6 @@ fn lines_of(gzipped: &[u8]) -> Vec<Value> {
         .collect()
 }
 
-/// A short stretch of text that compresses little, the same for the same seed.
 fn text(seed: u64, length: usize) -> String {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
     let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -315,7 +306,6 @@ impl Instance {
         hash
     }
 
-    /// Writes one batch to a conversation's messages and answers the batch's id.
     async fn rows(&self, conversation: &str, operations: Vec<Value>) -> String {
         let written = self
             .keyed(
@@ -350,7 +340,6 @@ impl Instance {
         health.body["backups"].clone()
     }
 
-    /// The references of the attention entries of kind `backup`.
     async fn backup_concerns(&self) -> Vec<String> {
         let listed = self.local(Method::GET, "/attention", None).await;
         assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
@@ -371,7 +360,6 @@ impl Instance {
             .unwrap()
     }
 
-    /// When the server last read the part `sha256` whole or found it damaged.
     async fn hashed_at(&self, sha256: &str) -> Option<String> {
         let sha256 = sha256.to_string();
         self.app
@@ -390,7 +378,6 @@ impl Instance {
             .unwrap()
     }
 
-    /// The rows and items an archive export holds now, each as its lines.
     async fn exported(&self) -> BTreeMap<String, Vec<Value>> {
         let exported = self
             .send(
@@ -426,7 +413,6 @@ impl Instance {
     }
 }
 
-/// What a backup's parts hold of one entry, its parts read in order.
 fn backed_up(place: &Place, instance: &str, manifest: &Value, entry: &str) -> Vec<Value> {
     named(manifest)
         .into_iter()
@@ -435,8 +421,6 @@ fn backed_up(place: &Place, instance: &str, manifest: &Value, entry: &str) -> Ve
         .collect()
 }
 
-/// Notes, a file, one conversation whose messages fill a part of their own, and many small ones.
-/// Answers the large conversation and the small ones.
 async fn fill(instance: &Instance) -> (String, Vec<String>) {
     for at in 0..3 {
         instance
@@ -482,7 +466,6 @@ async fn fill(instance: &Instance) -> (String, Vec<String>) {
     (large, small)
 }
 
-/// The part of rows that holds the large conversation's messages alone.
 fn large_part(place: &Place, instance: &str, manifest: &Value, large: &str) -> (String, u64) {
     named(manifest)
         .into_iter()
@@ -699,8 +682,6 @@ async fn every_kind_of_row_write_reaches_the_next_backup() {
     assert_ne!(after, before, "purge");
 }
 
-/// Backs up and checks the backup names the parts of rows a read that takes nothing again writes
-/// now. Answers those parts.
 async fn check_reaches(
     place: &Place,
     origin: &Instance,
@@ -849,7 +830,6 @@ async fn a_restore_names_a_missing_or_altered_part_and_writes_nothing(place: Pla
     assert!(fresh.count("SELECT count(*) FROM table_rows").await > rows);
 }
 
-/// The items part as the origin writes it again, which a forced backup stores under its hash.
 async fn origin_part(origin: &Instance, place: &Place, id: &str, sha256: &str) -> Vec<u8> {
     place.remove("backup-parts", id, &format!("{sha256}.ndjson.gz"));
     origin.app.clock.pause(true);
@@ -1217,14 +1197,12 @@ fn part_name(sha256: &str) -> String {
     format!("{sha256}.ndjson.gz")
 }
 
-/// `bytes` with one byte in the middle changed, so the size stays the same.
 fn altered(mut bytes: Vec<u8>) -> Vec<u8> {
     let middle = bytes.len() / 2;
     bytes[middle] ^= 0x01;
     bytes
 }
 
-/// The part a manifest names for `entry`, as `(sha256, size_bytes)`.
 fn entry_part(manifest: &Value, entry: &str) -> (String, u64) {
     named(manifest)
         .into_iter()
@@ -1399,7 +1377,6 @@ async fn a_damaged_part_the_origin_finds_in_an_object_store_shows_in_health_unti
     .await;
 }
 
-/// Health's status and reason as a request with no credential reads them.
 async fn public_backups(instance: &Instance) -> Value {
     let public = instance
         .send(
@@ -1555,7 +1532,6 @@ async fn an_object_store_part_is_trusted_by_the_etag_of_the_bytes_that_were_hash
     );
 }
 
-/// Changes one byte in the middle of each file the server has spooled, keeping its size.
 fn alter_spools(instance: &Instance) -> usize {
     let mut altered_spools = 0;
     for entry in fs::read_dir(instance.dir.path().join("blobs").join("tmp")).unwrap() {
@@ -1805,7 +1781,6 @@ async fn a_part_only_an_older_backup_names_in_an_object_store_shows_in_health_on
     a_part_only_an_older_backup_names_shows_in_health_once_rewritten(Place::bucket().await).await;
 }
 
-/// Two backups a day apart, the second after a note is added. Answers the manifest of each.
 async fn two_days(origin: &Instance, place: &Place) -> (Value, Value) {
     let id = origin.id();
     origin.app.clock.pause(true);
@@ -1942,10 +1917,6 @@ async fn a_folder_part_that_cannot_be_read_is_damaged_and_stored_again_where_a_b
     assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
 }
 
-/// Two backups a day apart in an object store, then every part the third needs or keeps is
-/// rewritten with the same bytes under a new ETag, so the next run reads it, and `GET` of the old
-/// items part and of one both backups name answers `status` and `code`. Answers the origin, the
-/// old part's sha256, the shared part's sha256 and size, and the store.
 async fn parts_an_object_store_will_not_give(
     status: StatusCode,
     code: &str,
@@ -2114,7 +2085,6 @@ async fn a_found_backup_keeps_its_parts_in_an_object_store_until_the_server_forg
     a_found_backup_keeps_its_parts_until_the_server_forgets_it(Place::bucket().await).await;
 }
 
-/// Waits until `done` holds.
 async fn until(what: &str, done: impl Fn() -> bool) {
     let began = std::time::Instant::now();
     while !done() {
@@ -2216,8 +2186,6 @@ async fn a_backup_asked_for_while_a_restore_reads_the_refused_list_says_a_restor
     assert_eq!(after.status, StatusCode::OK, "{}", after.body);
 }
 
-/// Two backups to an object store a day apart: one part only the first names, and the parts the
-/// second names.
 struct TwoBackups {
     place: Place,
     origin: Instance,
@@ -2275,13 +2243,11 @@ impl TwoBackups {
         )
     }
 
-    /// A part the latest backup names, and its size.
     fn shared(&self) -> (String, u64) {
         let (sha256, size) = self.latest.iter().next_back().unwrap();
         (sha256.clone(), *size)
     }
 
-    /// Takes another backup of the unchanged instance and answers the bytes it sent.
     async fn sent(&self) -> u64 {
         self.origin.app.clock.advance(1000).unwrap();
         self.origin.back_up().await["sent_bytes"].as_u64().unwrap()

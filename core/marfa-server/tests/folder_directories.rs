@@ -1,5 +1,3 @@
-//! `GET /folders/{id}/directories` counts a folder's placed files by directory, from its `in-folder` edges.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -40,7 +38,6 @@ impl Reply {
         &self.body
     }
 
-    /// Each directory as `(path, direct_files, all_files, has_directories)`.
     fn directories(&self) -> Vec<(String, i64, i64, bool)> {
         self.ok()["directories"]
             .as_array()
@@ -126,7 +123,6 @@ impl Instance {
         }
     }
 
-    /// Run SQL against the stored rows, with the server closed, and open it again.
     async fn rewrite(self, sql: &str) -> Instance {
         self.app.close().await;
         let Instance { dir, owner, .. } = self;
@@ -954,7 +950,6 @@ const DAMAGED: [(&str, &str); 11] = [
     ("c/long.md", "'a/' || replace(hex(zeroblob(512)), '0', 'x')"),
 ];
 
-/// The SQL that damages the stored path of each of `DAMAGED`.
 fn damage() -> String {
     DAMAGED
         .iter()

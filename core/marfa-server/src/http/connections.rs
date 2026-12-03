@@ -1,5 +1,3 @@
-//! The bounds on a listener's open connections, judged before any request is read.
-
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,7 +7,6 @@ use super::listening::Peer;
 use crate::app::refusal::{Code, Refusal};
 use crate::listener::{Trust, network};
 
-/// What a refused caller is told to wait, in seconds.
 const RETRY_AFTER_SECONDS: u64 = 5;
 
 #[derive(Clone, Copy, Debug)]
@@ -18,7 +15,6 @@ pub struct Caps {
     pub per_address: usize,
 }
 
-/// One listener's way through a gate the listeners share.
 #[derive(Clone)]
 pub struct Entrance {
     pub gate: Arc<Gate>,
@@ -49,7 +45,6 @@ pub struct Gate {
     held: Mutex<Held>,
 }
 
-/// Frees its place when the connection ends.
 pub struct Slot {
     gate: Arc<Gate>,
     network: Option<IpAddr>,
@@ -105,7 +100,6 @@ impl Drop for Slot {
     }
 }
 
-/// The whole answer to a connection that is turned away.
 pub fn turned_away() -> Vec<u8> {
     let body = refusal_body(&Refusal::new(
         Code::TooManyConnections,

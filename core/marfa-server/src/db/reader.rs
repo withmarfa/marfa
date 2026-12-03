@@ -1,6 +1,3 @@
-//! A few read connections. A read runs on the blocking pool, inside one read
-//! transaction, so it sees one snapshot and never holds an async worker.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -80,7 +77,6 @@ impl Pool {
             .unwrap_or_else(|_| Err(Refusal::internal("a read job panicked")))
     }
 
-    /// As `read`, on a thread of its own that asks the system to run it behind other work.
     pub async fn read_background<T, F>(&self, job: F) -> Result<T>
     where
         T: Send + 'static,
@@ -113,7 +109,6 @@ impl Pool {
             .unwrap_or_else(|_| Err(Refusal::internal("a background read panicked")))
     }
 
-    /// Applies `look` to every connection, holding all of them idle meanwhile.
     #[cfg(feature = "test-hooks")]
     pub async fn each<T>(&self, look: impl Fn(&Connection) -> T) -> Result<Vec<T>> {
         let closed = |_| Refusal::internal("the read pool has closed");
@@ -133,7 +128,6 @@ impl Pool {
     }
 }
 
-/// Best effort: a thread that cannot lower itself runs at the usual priority.
 fn lower_priority() {
     #[cfg(target_os = "linux")]
     // SAFETY: `setpriority` reads only its arguments; a thread id names this thread alone.

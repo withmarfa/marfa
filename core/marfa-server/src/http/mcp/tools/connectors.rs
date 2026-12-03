@@ -1,5 +1,3 @@
-//! `marfa_connectors` and `marfa_make_endpoint`: the connectors, their runs and inbound endpoints, and making an endpoint.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -18,7 +16,6 @@ pub const ENDPOINT_NAME: &str = "marfa_make_endpoint";
 
 const RUNS_PAGE: i64 = 20;
 const MOST_RUNS: i64 = 200;
-/// The room a connector's declared types have in its first answer.
 const TYPES_ROOM: usize = 20_000;
 
 pub fn list_definition() -> Definition {
@@ -135,7 +132,6 @@ pub async fn list(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
     Ok(Value::Object(answer))
 }
 
-/// Keeps the declared types that fit, and counts the rest.
 pub(super) fn keep_types_that_fit(connector: &mut Value) {
     let Some(types) = connector["read_only_types"].as_array().cloned() else {
         return;

@@ -17,7 +17,6 @@ use crate::app::refusal::{Code, Refusal};
 pub const REACH_HEADER: &str = "x-marfa-reach";
 const EVENTS: &str = "/events";
 
-/// Whether a path has the shape of a conditional read's, with any value for an identifier.
 fn has_shape(method: &Method, path: &str) -> bool {
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match *method {
@@ -55,7 +54,6 @@ fn is_conditional(method: &Method, route: &str) -> bool {
     }
 }
 
-/// The one value of the header, if it is exactly one 64-character lowercase hexadecimal value.
 pub fn proof_of(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(REACH_HEADER).iter();
     let (Some(value), None) = (values.next(), values.next()) else {

@@ -18,8 +18,6 @@ pub enum Answering {
 pub struct Consent {
     pub offer: Offer,
     pub answering: Answering,
-    /// An approval posted from a page built on access the app no longer holds as it did, drawn
-    /// again with the choices it made.
     pub again: Option<Post>,
 }
 
@@ -45,7 +43,6 @@ struct Row {
 }
 
 impl Row {
-    /// The id of the line that tells two rows of the same name apart, which the select names in `aria-describedby`.
     fn described_by(&self) -> &str {
         self.ident.as_ref().map_or("", |ident| ident.id.as_str())
     }
@@ -54,7 +51,6 @@ impl Row {
 struct DataRow {
     row: Row,
     types: Vec<Row>,
-    /// The row's value at which its type rows show.
     choose: String,
     /// Without scripts every type row shows, and counts only under Each Type.
     counts: String,
@@ -68,7 +64,6 @@ struct PowerRow {
 }
 
 impl PowerRow {
-    /// The id of the line under the title, which the select names in `aria-describedby`.
     fn note_id(&self) -> String {
         if self.line.is_some() {
             format!("{}-note", self.id)
@@ -97,20 +92,17 @@ struct Glance {
     object: String,
 }
 
-/// The line under the Items box. The later-types sentences follow the first row that offers types.
 struct ItemsAfter {
     edit: Option<&'static str>,
     later_by: Option<String>,
     /// The values of the row that grant a level reaching types added later, which the page's
     /// script reads as a list divided by `|`.
     later_at: String,
-    /// The value of that row that leaves out types added later.
     later_not_at: String,
     /// Without scripts, which levels reach types added later.
     later_by_level: String,
 }
 
-/// The page's own rows have no identifier, and one type is never at odds with itself.
 struct Titled {
     title: String,
     type_id: Option<String>,
@@ -124,8 +116,6 @@ fn titled(row: &LevelRow) -> Titled {
     }
 }
 
-/// What a row shows chosen: its default on a first draw, and on a redraw the posted choice it
-/// still offers, or its least.
 fn chosen_of(row: &LevelRow, posted: Option<&[String]>) -> String {
     let Some(posted) = posted else {
         return row.selected.clone();
@@ -236,8 +226,6 @@ fn power_row(index: usize, power: Permission, allowed: bool) -> PowerRow {
     }
 }
 
-/// On a redraw, the posted level where it is still offered and No access otherwise, and Allow
-/// only on a row the post allowed.
 fn admin_row(admin: &Admin, again: Option<&Post>) -> AdminRow {
     let mut ordered = admin.powers.clone();
     ordered.sort_by_key(|power| words::power_rank(power.word()));
@@ -303,7 +291,6 @@ fn admin_glance(powers: &[Permission]) -> Glance {
     }
 }
 
-/// A row's line in the summary: each row at the level it starts at.
 fn gets(row: &LevelRow) -> Glance {
     let level = row
         .choices

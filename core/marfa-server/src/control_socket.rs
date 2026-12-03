@@ -1,5 +1,3 @@
-//! Protects the control socket from access or replacement by other accounts.
-
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
 use std::io::ErrorKind;
@@ -205,7 +203,6 @@ fn bound_name(path: &Path) -> Result<PathBuf, Failure> {
 }
 
 impl Claim {
-    /// Replaces a socket nobody listens on; anything else is left alone.
     pub fn take(path: &Path) -> Result<Claim, Failure> {
         check_path(path)?;
         let me = me();
@@ -546,7 +543,6 @@ mod tests {
         UnixStream::connect(&path).unwrap();
     }
 
-    /// Returns `None` if the test ACL cannot be set.
     fn granted(root: &Path, name: &str, grant: Grant) -> Option<PathBuf> {
         let folder = root.join(name);
         std::fs::create_dir(&folder).unwrap();
@@ -619,7 +615,6 @@ mod tests {
         );
     }
 
-    /// Puts back the mode of `/` and removes its ACLs.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     struct RootRestored(u32);
 

@@ -1,5 +1,3 @@
-//! Every listing pages with a cursor only it issued.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -108,7 +106,6 @@ impl Instance {
         made["item"]["id"].as_str().unwrap().to_string()
     }
 
-    /// The owner's listings on the private socket, and the rest with the key.
     async fn list(&self, path: &str) -> Reply {
         let local = [
             "/items/summaries",

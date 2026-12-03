@@ -128,7 +128,6 @@ fn typed_in(uri: &Uri) -> Result<Option<String>, Refusal> {
         .filter(|value| !value.is_empty()))
 }
 
-/// Asks the owner to compare the code with the device's before the approval page opens.
 pub async fn check_screen(
     State(app): State<Arc<App>>,
     visit: Visit,

@@ -104,7 +104,6 @@ impl Params {
         Params::from_pairs(query::pairs(uri)?, allowed)
     }
 
-    /// Parameters a caller other than a query string names; `allowed` is what the operation takes.
     pub(super) fn from_pairs(pairs: Vec<(String, String)>, allowed: &[&str]) -> Result<Params> {
         let mut empty: Vec<&str> = NARROWING
             .into_iter()
@@ -352,7 +351,6 @@ pub async fn items(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Ans
     ))
 }
 
-/// The page of items `params` asks for, as the listing door answers it; `mapped` as in `Listing`.
 pub(super) async fn items_from(
     app: &App,
     caller: &Caller,
@@ -444,7 +442,6 @@ pub async fn search(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> An
     ))
 }
 
-/// The page of hits `params` asks for, as the search door answers it.
 pub(super) async fn search_from(app: &App, caller: &Caller, params: &Params) -> Result<String> {
     let q = query_of(params)?;
     let mut ask = ask_of(params, active())?;

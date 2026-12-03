@@ -1,5 +1,3 @@
-//! `marfa_read_rows` and `marfa_write_rows`: an item's table rows, kept within the answer budget.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -147,7 +145,6 @@ pub fn write_definition() -> Definition {
     }
 }
 
-/// `exact` judges the digits of the row values as sent, which the parsed arguments no longer hold.
 pub async fn write(
     app: &Arc<App>,
     caller: &Caller,
@@ -419,7 +416,6 @@ pub async fn read(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
     }
 }
 
-/// What the answer carries beside the rows: `row_count` and `totals` when asked, and `groups` when `group` names any, all three then from one read.
 async fn summary(
     app: &Arc<App>,
     caller: &Caller,

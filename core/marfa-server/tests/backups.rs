@@ -1,6 +1,3 @@
-//! What counts as a change a backup must hold, what an instance with nowhere to put backups says of
-//! backups, and how a backup meets an object store that fails or runs out of time.
-
 #[allow(dead_code)]
 mod fake_s3;
 
@@ -28,7 +25,6 @@ struct Instance {
     app: Arc<App>,
     public: Router,
     control: Router,
-    /// A key that may write and purge any item.
     writer: String,
 }
 
@@ -37,7 +33,6 @@ impl Instance {
         Instance::start_with(&[]).await
     }
 
-    /// An instance backing up to `store`, with the schedule a year apart.
     async fn backing_up_to(store: &FakeS3) -> Instance {
         let mut more = store.settings("marfa", "backups-test");
         more.push((
@@ -132,7 +127,6 @@ impl Instance {
         body["backups"].clone()
     }
 
-    /// A file a `core.file` item names, with a copy on disk and one in the object store.
     async fn named_file(&self, words: &str) -> (String, String) {
         let request = Request::builder()
             .method(Method::POST)
@@ -165,7 +159,6 @@ impl Instance {
         (hash, made["item"]["id"].as_str().unwrap().to_string())
     }
 
-    /// Trashes and purges the item, so no row names its file.
     async fn unname(&self, item: &str) {
         let (status, body) = self
             .as_writer(Method::DELETE, &format!("/items/{item}"), None)
@@ -216,13 +209,11 @@ impl Instance {
         s3["id"].as_str().unwrap().to_string()
     }
 
-    /// Asks to drop the object store's copy of `hash`.
     async fn drop_copy(&self, hash: &str) -> (StatusCode, Value) {
         let path = format!("/blobs/{hash}/copies/{}", self.object_store().await);
         self.local(Method::DELETE, &path, None).await
     }
 
-    /// Whether a backup this instance keeps holds `hash` in its object store.
     async fn held(&self, hash: &str) -> bool {
         let store = self.app.blobs.s3().unwrap().id().to_string();
         let hash = Hash::parse(hash).unwrap();
@@ -258,7 +249,6 @@ impl Instance {
         panic!("nothing was held");
     }
 
-    /// Backs up daily for 32 days, past retention, and answers how many backups were deleted.
     async fn past_retention(&self) -> u64 {
         self.app.clock.pause(true);
         let mut removed = 0;
@@ -756,7 +746,6 @@ async fn a_file_no_store_can_give_is_recorded_lost_and_the_backup_to_the_object_
     assert_eq!(health["last_backup_files_waiting"], 0, "{health}");
 }
 
-/// The lines of the files part a backup's manifest names.
 fn files_listed(store: &FakeS3, instance: &str, backup: &Value) -> Vec<Value> {
     use std::io::Read;
     let part = backup["parts"]

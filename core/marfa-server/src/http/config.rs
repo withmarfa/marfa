@@ -1,5 +1,3 @@
-//! The doors under `/config`.
-
 use std::sync::Arc;
 
 use axum::extract::State;

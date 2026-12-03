@@ -1,5 +1,3 @@
-//! Pages of a large table sorted by a column, read while its keys are registered and kept.
-
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -53,7 +51,6 @@ async fn send(
 }
 
 impl Instance {
-    /// A table of `ROWS` rows, each holding `score` as the integer `n % 100` and `n` in `rank`.
     async fn start() -> Instance {
         let dir = TempDir::new().unwrap();
         let database = dir.path().join("marfa.db");
@@ -137,7 +134,6 @@ impl Instance {
         send(&self.public, Some(&self.key), Method::GET, &path, None).await
     }
 
-    /// Every row's id, walking the listing a page of 1,000 at a time.
     async fn walk(&self, query: &str) -> Vec<String> {
         self.walk_rows(query)
             .await

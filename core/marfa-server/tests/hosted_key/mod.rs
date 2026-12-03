@@ -1,6 +1,3 @@
-//! A connector registers only under a key a connector host minted for an
-//! installed plugin's connector. This is the one way a test gets such a key.
-
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use axum::Router;
@@ -44,11 +41,6 @@ async fn send(
     )
 }
 
-/// Installs a plugin whose connector writes one type and has `source`, links a
-/// connector host, assigns the connector to it and has the host mint the key.
-/// `changes` is applied to the key by the owner, for a test that needs a reach
-/// the mint does not give: a permission map named there is added to the one
-/// the mint gave.
 pub async fn mint(public: &Router, control: &Router, source: &str, changes: Value) -> Hosted {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let plugin = format!("hosted-{n}");

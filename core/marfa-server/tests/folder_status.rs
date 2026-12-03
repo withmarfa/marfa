@@ -1,5 +1,3 @@
-//! A sign-in holds at most sixteen reported copies of a folder, and the reports of a removed key go with it.
-
 use std::sync::Arc;
 
 use axum::Router;

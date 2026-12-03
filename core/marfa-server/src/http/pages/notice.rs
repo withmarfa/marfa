@@ -17,9 +17,7 @@ pub struct Notice {
     pub status: StatusCode,
     pub heading: String,
     pub message: String,
-    /// The one next step, drawn as a button.
     pub link: Option<Link>,
-    /// The browser goes to the link without a click.
     pub opens_link: bool,
 }
 
@@ -44,7 +42,6 @@ impl Notice {
         }
     }
 
-    /// `app_url` is the `marfa://` link of an item, built from an id the caller has read as well formed.
     pub fn opening_item(app_url: &str) -> Notice {
         Notice {
             opens_link: true,
@@ -81,7 +78,6 @@ impl Notice {
         )
     }
 
-    /// `again` signs the person in and returns them to the approval they posted.
     pub fn sign_in_to_allow(again: &str) -> Notice {
         Notice::new(
             StatusCode::FORBIDDEN,
@@ -152,7 +148,6 @@ impl Notice {
         .linked("Sign In", "/auth/sign-in")
     }
 
-    /// `return_to` is a value `kept` has read, where signing in goes on to.
     pub fn already_claimed(return_to: &str) -> Notice {
         Notice::new(
             StatusCode::OK,
@@ -162,7 +157,6 @@ impl Notice {
         .linked("Sign In", &through_sign_in(return_to))
     }
 
-    /// No route answers the address.
     pub fn missing_page() -> Notice {
         Notice::new(
             StatusCode::NOT_FOUND,
@@ -171,7 +165,6 @@ impl Notice {
         )
     }
 
-    /// The server's generic internal refusal, which carries no words of its own.
     pub fn fault() -> Notice {
         Notice::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -180,7 +173,6 @@ impl Notice {
         )
     }
 
-    /// A refusal a browser reads, in the words it carries.
     pub fn refusal(status: StatusCode, message: &str) -> Notice {
         match status {
             StatusCode::NOT_FOUND => Notice::new(status, "Not found", message),
@@ -293,7 +285,6 @@ pub fn auth_error(view: &AuthError) -> Result<Page> {
     notice(&Notice::new(StatusCode::OK, heading, message))
 }
 
-/// One sentence for each outcome word, written by Marfa and never by the provider.
 fn sign_in_failure(failure: &Failure) -> &'static str {
     match failure {
         Failure::TokenError("invalid_client")

@@ -1,5 +1,3 @@
-//! `marfa_move_items`: previews a type move, starts it on a single-use confirmation, and follows its job.
-
 use std::sync::Arc;
 
 use marfa_rules::validation;
@@ -73,7 +71,6 @@ pub fn definition() -> Definition {
     }
 }
 
-/// What the move would take, with a token that confirms exactly it.
 fn preview_body(
     app: &App,
     caller: &Caller,
@@ -130,7 +127,6 @@ fn stale(body: Map<String, Value>, expired: bool) -> Stop {
     stop
 }
 
-/// A job's answer, with its result's error list cut to the budget.
 fn job_answer(job: &Value, next: &str) -> Value {
     let mut summary = Map::new();
     for name in [

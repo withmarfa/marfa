@@ -103,7 +103,6 @@ impl Instance {
         )
     }
 
-    /// Holds the next write for `action`, and returns once one waits there.
     fn hold(&self, action: &str) {
         self.app.faults.set("hold:write", Some(action)).unwrap();
     }

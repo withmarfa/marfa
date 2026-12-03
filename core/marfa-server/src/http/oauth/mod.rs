@@ -56,7 +56,6 @@ fn require_own_form(app: &App, headers: &HeaderMap) -> Result<(), Refusal> {
     }
 }
 
-/// A caller that asked for JSON alone gets a refusal; any other gets the page drawn again.
 fn drawn_again(view: &Consent, headers: &HeaderMap) -> Answer {
     let accept = headers
         .get(header::ACCEPT)

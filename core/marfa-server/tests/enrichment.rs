@@ -198,7 +198,6 @@ impl Instance {
     }
 }
 
-/// Copies each file to the object store and leaves it there alone.
 async fn keep_only_far_away(one: &Instance, ids: &[String]) {
     let ended = housekeeping::run_now(&one.app, &Caller::Server, "blob-replicate")
         .await
@@ -213,7 +212,6 @@ async fn keep_only_far_away(one: &Instance, ids: &[String]) {
     assert_eq!(ended.outcome, "succeeded", "{:?}", ended.error);
 }
 
-/// The object store's key for a file's bytes.
 fn object_of(s3: &fake_s3::FakeS3, hash: &str) -> String {
     let hex = hash.strip_prefix("sha256:").unwrap();
     let keys = s3.objects_under("");

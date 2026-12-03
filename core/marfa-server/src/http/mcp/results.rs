@@ -1,11 +1,8 @@
-//! Tool payloads appear as structured content and JSON text.
-
 use serde_json::{Map, Value, json};
 
 use crate::app::refusal::Refusal;
 use crate::http::answer::refusal_body;
 
-/// Bounds read answers so clients can hand them to the model whole.
 pub const ANSWER_BUDGET_CHARS: usize = 40_000;
 
 pub type Outcome = std::result::Result<Value, Stop>;
@@ -67,7 +64,6 @@ impl Stop {
         Stop::coded("validation_error", message)
     }
 
-    /// Converts a refusal to a tool error.
     pub fn refused(refusal: Refusal) -> Stop {
         let body = serde_json::from_slice::<Value>(&refusal_body(&refusal)).unwrap_or(Value::Null);
         let mut error = match body.get("error").cloned() {
@@ -102,7 +98,6 @@ impl From<Refusal> for Stop {
     }
 }
 
-/// The result of a `tools/call`, as the protocol carries it.
 pub fn call_result(outcome: &Outcome) -> Value {
     match outcome {
         Ok(payload) => json!({
@@ -128,7 +123,6 @@ pub fn json_length(value: &Value) -> usize {
     text_of(value).encode_utf16().count()
 }
 
-/// The leading entries whose JSON text fits `room`, and how many were left out.
 pub fn fit_list(entries: Vec<Value>, room: usize) -> (Vec<Value>, usize) {
     let total = entries.len();
     let mut used = 2;
@@ -202,7 +196,6 @@ pub fn cut_text(text: &str, offset: usize, room: usize) -> Part {
     }
 }
 
-/// Validates the subset of JSON Schema used by tool inputs.
 pub fn check(schema: &Value, value: &Value, path: &str) -> Result<(), String> {
     let at = if path.is_empty() {
         "the arguments"
@@ -320,7 +313,6 @@ pub fn check(schema: &Value, value: &Value, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A refusal names the form whose JSON kind the value has, or says none of the forms fits.
 fn any_of(options: &[Value], value: &Value, path: &str, at: &str) -> Result<(), String> {
     let mut same_kind = None;
     for option in options {
@@ -440,7 +432,6 @@ mod tests {
         assert!(error.contains("at most 3"), "{error}");
     }
 
-    /// Rows `0..total`, newest first, read `limit` at a time; the cursor names the next row.
     fn page_of(total: i64, limit: i64, width: usize) -> Value {
         let rows: Vec<Value> = (0..total.min(limit))
             .map(|row| json!({ "row": row, "pad": "x".repeat(width) }))

@@ -1,6 +1,3 @@
-//! `/config` as a person or an app meets it: rules across settings, the confirmation a
-//! changed sign-in address asks for, and what the settings list leaves out.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -895,7 +892,6 @@ async fn the_root_answers_the_request_cap_as_it_stands_with_no_restart() {
     );
 }
 
-/// One value for each setting that says where files and backups go, other than its default.
 fn destinations(folder: &str) -> [(&'static str, Value); 6] {
     [
         ("backup_path", json!(folder)),

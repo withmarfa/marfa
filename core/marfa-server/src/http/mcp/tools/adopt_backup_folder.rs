@@ -1,6 +1,3 @@
-//! `marfa_adopt_backup_folder`: previews adopting the backup folder as a new store, then adopts
-//! it on a single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

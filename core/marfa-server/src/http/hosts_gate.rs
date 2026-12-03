@@ -1,5 +1,3 @@
-//! A connector host's key reaches only the doors that ask for one; elsewhere it is no credential.
-
 use std::sync::Arc;
 
 use axum::extract::{MatchedPath, Request, State};

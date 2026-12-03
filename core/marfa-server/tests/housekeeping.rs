@@ -120,7 +120,6 @@ impl Instance {
         run["result"].clone()
     }
 
-    /// Runs a job and answers how many rows it kept because their stored time does not read.
     async fn kept_unread(&self, job: &str) -> i64 {
         if job == "event-log-cleanup" {
             self.scheduled().await;
@@ -170,7 +169,6 @@ impl Instance {
             .unwrap();
     }
 
-    /// A webhook with one delivery `dead`, given up on now; answers the webhook's ID.
     async fn dead_delivery(&self) -> String {
         let body = json!({ "url": "http://127.0.0.1:9/hook", "events": ["edge.deleted"] });
         let made = self.ok(Method::POST, "/webhooks", body).await;
@@ -226,7 +224,6 @@ impl Instance {
         panic!("{what} did not happen");
     }
 
-    /// The event log keeps what the webhook sender has not passed.
     async fn scheduled(&self) {
         self.when("the webhook sender to pass the log", async |instance| {
             instance.count(
@@ -722,7 +719,6 @@ async fn ledger(instance: &Instance) -> String {
         .await
 }
 
-/// One batch putting `count` rows; answers the batch.
 async fn rows(instance: &Instance, item: &str, count: usize) -> String {
     let operations: Vec<Value> = (0..count)
         .map(|amount| json!({ "op": "put", "values": { "amount": amount } }))

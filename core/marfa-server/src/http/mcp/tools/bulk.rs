@@ -1,5 +1,3 @@
-//! `marfa_bulk_save`: many items in one call, through the page write the REST door uses.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

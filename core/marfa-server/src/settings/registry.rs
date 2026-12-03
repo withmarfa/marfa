@@ -13,51 +13,24 @@ use crate::app::addresses::{self, Address};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
-    Whole {
-        min: u64,
-        max: u64,
-    },
+    Whole { min: u64, max: u64 },
     Boolean,
     Address,
     Addresses,
-    /// Text of at most `max` characters, or nothing.
-    Text {
-        max: usize,
-    },
-    /// A token sent in an HTTP header: at most `max` visible ASCII characters, or nothing.
-    Token {
-        max: usize,
-    },
-    /// A region name that can be part of a host name, or nothing.
+    Text { max: usize },
+    Token { max: usize },
     Region,
-    /// A bucket name of ASCII letters, digits, dots, colons, hyphens and underscores, or nothing.
     Bucket,
-    /// An absolute http or https URL with no user name or password, or nothing.
     Endpoint,
-    /// An absolute http or https URL, kept as written, or nothing.
     Url,
-    /// A PostHog host: an https URL, or an http URL on this machine, with no user name or
-    /// password, kept as written, or nothing.
     CaptureHost,
-    /// `/`-joined segments naming a folder in an object store.
     Prefix,
-    /// An absolute path with no `..` in it, or nothing.
     Folder,
-    /// `key=value` HTTP headers, comma-separated and percent-encoded, of at most `max` bytes, or
-    /// nothing.
-    Headers {
-        max: usize,
-    },
-    /// `key=value` resource attributes, comma-separated and percent-encoded, of at most `max`
-    /// bytes, or nothing.
-    Attributes {
-        max: usize,
-    },
-    /// A decimal number from 0 to 1.
+    Headers { max: usize },
+    Attributes { max: usize },
     Ratio,
 }
 
-/// Where a setting's value is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keep {
     /// In the database, an archive and a backup.
@@ -71,7 +44,6 @@ pub enum Keep {
     MachineSecret,
 }
 
-/// Where the server's fault reports are posted, and the token they carry.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Receiver {
     pub url: String,
@@ -204,7 +176,6 @@ impl Entry {
         matches!(self.keep, Keep::Secret | Keep::MachineSecret)
     }
 
-    /// Whether an archive names this setting, without its value, for a restore to ask for.
     pub fn named_without_value(&self) -> bool {
         self.keep == Keep::Secret
     }
@@ -215,7 +186,6 @@ impl Entry {
         self.is_secret() || matches!(self.rule, Rule::Endpoint | Rule::Url | Rule::CaptureHost)
     }
 
-    /// Whether an archive carries this setting's value.
     pub fn carried(&self) -> bool {
         self.keep == Keep::Instance
     }
@@ -305,8 +275,6 @@ impl Entry {
         })
     }
 
-    /// The text a secret's row is sealed from, judged by its rule; never for a setting that is
-    /// not a secret.
     pub fn secret_text(&self, value: &Json) -> Result<Option<Secret>, String> {
         let Json::String(text) = value else {
             return Err(format!("must be {}", self.phrase()));
@@ -317,12 +285,10 @@ impl Entry {
         }
     }
 
-    /// The value a stored row holds, as the configuration answers it.
     pub fn row_json(&self, text: &str) -> Result<Json, String> {
         self.parse(text).map(|value| value.to_json())
     }
 
-    /// The environment name that seeds this setting's default under test hooks.
     pub fn seed_name(&self) -> String {
         format!("MARFA_{}", self.key.to_ascii_uppercase())
     }
@@ -458,7 +424,6 @@ impl Entry {
     }
 }
 
-/// How a setting's stored row read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
     Absent,
@@ -479,8 +444,6 @@ impl<T> Clone for Setting<T> {
 
 impl<T> Copy for Setting<T> {}
 
-/// A `Setting<T>` is made only by `registry!`, which pairs a rule with its kind, and a test reads
-/// every default as its kind.
 #[allow(
     clippy::expect_used,
     reason = "a setting's value is always of its own kind"
@@ -556,7 +519,6 @@ impl Value {
         }
     }
 
-    /// Whether a secret holds a value; `false` for anything else.
     pub fn is_set_secret(&self) -> bool {
         matches!(self, Value::Secret(Some(_)))
     }
@@ -839,8 +801,6 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// A blank or unreadable row counts as absent; unreadable keys go on `unreadable`. A secret's
-    /// row opens only with `sealer`.
     pub fn resolve(
         seeds: &Seeds,
         sealer: Option<&Sealer>,
@@ -897,7 +857,6 @@ impl Snapshot {
         &self.unreadable
     }
 
-    /// The secrets stored that this machine's key cannot open, which must be set again.
     pub fn secrets_to_set(&self) -> Vec<&'static str> {
         self.unreadable
             .iter()
@@ -906,8 +865,6 @@ impl Snapshot {
             .collect()
     }
 
-    /// Where a report of a fault goes: `posthog_host` with its token, while error reporting is
-    /// on.
     pub fn exception_receiver(&self) -> Option<Receiver> {
         if !self.get(ERROR_REPORTING_ENABLED) {
             return None;
@@ -920,7 +877,6 @@ impl Snapshot {
         })
     }
 
-    /// Whether `entry`, a secret, holds a value now.
     pub fn secret_set(&self, entry: &Entry) -> bool {
         self.values.get(entry.key).is_some_and(Value::is_set_secret)
     }
@@ -1256,7 +1212,6 @@ mod tests {
         assert!(TELEMETRY_ENABLED.entry.carried() && ratio.carried());
     }
 
-    /// `a<c>b` for each printable ASCII character `allowed` does not take.
     fn with_each_other_character(allowed: fn(char) -> bool) -> Vec<String> {
         (' '..='~')
             .filter(|c| !allowed(*c))
@@ -1400,7 +1355,6 @@ mod tests {
             .collect()
     }
 
-    /// What the document says of `entry` in `schema`, against what the registry holds.
     fn document_disagrees(
         entry: &Entry,
         schema: &Json,

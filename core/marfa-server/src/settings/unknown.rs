@@ -1,5 +1,3 @@
-//! Environment names that look like server settings and are not ones the server reads.
-
 use marfa_rules::environment::COMMAND_LINE;
 
 use super::Environment;
@@ -9,7 +7,6 @@ use super::start_only::DECLARED;
 
 const PREFIXES: [&str; 1] = ["MARFA_"];
 
-/// OpenTelemetry's standard names, which the server warns of and never acts on.
 const OTEL_PREFIX: &str = "OTEL_";
 
 /// Naming one of these wrongly makes the server generate a replacement, which ends every key
@@ -18,13 +15,10 @@ const GENERATED: [&str; 2] = ["MARFA_KEY_SALT", "MARFA_AUTH_SECRET"];
 
 const NEAR: usize = 2;
 
-/// What a name the server reads is, which decides whether it can be offered as a correction.
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     Setting,
-    /// Read only by a server started with test hooks.
     Hook,
-    /// A stored setting, whose environment name seeds its default under test hooks alone.
     Stored(&'static str),
 }
 
@@ -33,7 +27,6 @@ struct Known {
     kind: Kind,
 }
 
-/// What an unknown name was meant to be.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Meant {
     Setting(String),
@@ -44,9 +37,7 @@ pub enum Meant {
 pub struct Unknown {
     pub name: String,
     pub meant: Option<Meant>,
-    /// It is close to the name of a secret the server makes when the environment lacks it.
     pub generated: Option<&'static str>,
-    /// It begins as a setting's name does, which is what the warning is for.
     prefixed: bool,
 }
 
@@ -64,7 +55,6 @@ impl Unknown {
         }
     }
 
-    /// The line that refuses a start.
     pub fn refusal(&self, secret: &str) -> String {
         let lost = if secret == "MARFA_KEY_SALT" {
             "every key"
@@ -130,8 +120,6 @@ fn offered(candidate: &Known, hooks_on: bool) -> Option<Meant> {
     }
 }
 
-/// The known name an unknown one is a spelling of, or the one name that carries its stem: a
-/// name whose last word changed, as a unit does.
 fn meant(name: &str, known: &[Known], hooks_on: bool) -> Option<Meant> {
     let upper = name.to_ascii_uppercase();
     let nearest = known
@@ -156,7 +144,6 @@ fn meant(name: &str, known: &[Known], hooks_on: bool) -> Option<Meant> {
     }
 }
 
-/// The stored setting an OpenTelemetry name stands for, where one does.
 fn otel_meant(name: &str) -> Option<Meant> {
     if name == "OTEL_SDK_DISABLED" {
         return Some(Meant::Stored(TELEMETRY_ENABLED.entry.key));
@@ -168,8 +155,6 @@ fn otel_meant(name: &str) -> Option<Meant> {
         .map(|entry| Meant::Stored(entry.key))
 }
 
-/// Every `MARFA_` and `OTEL_` name the environment holds that no setting reads, and any other
-/// name a letter or two from a secret's, by name.
 pub fn find(environment: &Environment) -> Vec<Unknown> {
     let known = known();
     let hooks_on = hooks_on(environment);
@@ -201,8 +186,6 @@ pub fn find(environment: &Environment) -> Vec<Unknown> {
         .collect()
 }
 
-/// The lines that refuse a start: an unknown name a letter or two from a secret's, while the
-/// environment does not hold that secret.
 pub fn refusals(unknown: &[Unknown]) -> Vec<String> {
     unknown
         .iter()
@@ -456,7 +439,6 @@ mod tests {
         }
     }
 
-    /// Every whole quoted name that begins as a setting's does.
     fn quoted_names(source: &str) -> Vec<&str> {
         let opens: Vec<usize> = PREFIXES
             .iter()

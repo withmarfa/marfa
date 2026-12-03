@@ -9,7 +9,6 @@ const SESSION_ON_HTTPS: &str = "__Host-marfa_session";
 const SESSION: &str = "marfa_session";
 const SETUP: &str = "marfa_setup";
 const RECOVERED: &str = "marfa_recovered";
-/// The page that reads and clears it.
 const RECOVERED_PATH: &str = "/auth/sign-in";
 const RECOVERED_MAX_AGE: i64 = 120;
 const PASSKEY_ON_HTTPS: &str = "__Host-marfa_passkey_challenge";
@@ -67,7 +66,6 @@ pub fn setup_ended(address: &Address) -> Result<HeaderValue> {
     ))
 }
 
-/// Left by a completed recovery for the sign-in page to read once.
 pub fn recovered(address: &Address) -> Result<HeaderValue> {
     let secure = secure(address);
     value(format!(

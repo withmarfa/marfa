@@ -29,23 +29,17 @@ pub struct Options {
     pub write_wait: Duration,
     pub readers: usize,
     pub migrations: &'static [Migration],
-    /// The free space a copy before an upgrade must leave, unless the file stores its own.
     pub reserve: u64,
-    /// Where an upgrade marks that it began and ended, for the `marfa server run` that times a
-    /// start of a new release.
     pub upgrade_marks: Option<UpdateRecord>,
 }
 
-/// The suffix of the copy kept beside the database from before its last upgrade.
 pub const BEFORE_UPGRADE: &str = ".before-upgrade";
 
-/// The suffix of the file a server holds locked beside its database while it has it open.
 pub const SERVER_LOCK: &str = ".server-lock";
 
 pub struct Opened {
     pub writer: Connection,
     pub readers: Vec<Connection>,
-    /// None for a database with no file of its own.
     pub lock: Option<File>,
 }
 
@@ -117,7 +111,6 @@ fn refused_open(label: &str, error: rusqlite::Error) -> Failure {
     }
 }
 
-/// The lock a server holds beside its database file; none for a database with no file.
 #[derive(Debug)]
 pub struct Lock(Option<File>);
 
@@ -215,8 +208,6 @@ fn without_waiting(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Whether process `pid` runs a program of this server's name, by its executable's file name, or
-/// by its short name where the executable cannot be read, as for another account's process.
 fn same_program(pid: libc::pid_t) -> bool {
     let own = std::process::id().cast_signed();
     match (executable_name(pid), executable_name(own)) {
@@ -320,7 +311,6 @@ fn judge_file(path: &Path, options: &Options, label: &str) -> Result<Judged, Fai
 
 struct Judged {
     standing: Standing,
-    /// Whether a copy is kept before the upgrade.
     copy: bool,
 }
 
@@ -339,8 +329,6 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The reserve the file stores, read by the settings' own rule, or the one the server was
-/// started with where it stores none. A stored reserve that does not read refuses the start.
 fn reserve_of(conn: &Connection, options: &Options, label: &str) -> Result<u64, Failure> {
     let key = DISK_RESERVE_BYTES.entry.key;
     let unread = |error: rusqlite::Error| {
@@ -389,8 +377,6 @@ fn reserve_of(conn: &Connection, options: &Options, label: &str) -> Result<u64, 
     })
 }
 
-/// Writes the file as it stands to `<file>.before-upgrade`, in place of the last such copy, and
-/// returns its path, or refuses the start with nothing changed beside it.
 fn copy_before_upgrade(
     conn: &Connection,
     path: &Path,
@@ -453,7 +439,6 @@ fn copy_before_upgrade(
     Ok(copy)
 }
 
-/// A mark that cannot be kept leaves the upgrade timed as an ordinary start, which is logged.
 fn mark(options: &Options, upgrade: Upgrade) {
     if let Some(record) = &options.upgrade_marks
         && let Err(error) = record.mark_upgrade(upgrade)
@@ -514,14 +499,12 @@ fn move_schema_into_file(conn: &Connection) {
     }
 }
 
-/// What a build makes of a database file it has only read.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Inspection {
     pub schema: Option<u32>,
     pub standing: Standing,
 }
 
-/// Judges the schema as `open` does, on a read-only connection and nothing else `open` checks.
 pub fn inspect(path: &Path, migrations: &[Migration]) -> Result<Inspection, Failure> {
     let label = path.display().to_string();
     match std::fs::metadata(path) {

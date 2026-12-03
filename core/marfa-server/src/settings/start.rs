@@ -23,7 +23,6 @@ pub enum DatabasePath {
 }
 
 impl DatabasePath {
-    /// The database the environment names, whether or not the rest of its settings read.
     pub fn named_by(environment: &Environment) -> DatabasePath {
         DatabasePath::read(
             environment
@@ -42,7 +41,6 @@ impl DatabasePath {
         }
     }
 
-    /// Resolves disk paths; memory, temporary files and unsupported authorities return `None`.
     pub fn file(&self) -> Option<PathBuf> {
         match self {
             DatabasePath::File(path) => Some(path.clone()),
@@ -131,7 +129,6 @@ fn absolute_path(text: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "must be an absolute path".to_string())
 }
 
-/// Judged as a stored sign-in address is, and only where it can carry the owner's password.
 fn https_or_loopback(text: &str) -> Result<Address, String> {
     let address = Address::parse(text)?;
     if !carries_sessions(&address) {
@@ -154,26 +151,21 @@ pub struct Fixed {
     pub clock_offset_ms: u64,
     #[cfg(feature = "test-hooks")]
     pub contract_version: Option<u32>,
-    /// The release a test-hooks server runs as, in place of the build's.
     #[cfg(feature = "test-hooks")]
     pub release: Option<String>,
-    /// A folder a test-hooks server treats as on a file system that takes no locks.
     #[cfg(feature = "test-hooks")]
     pub no_locks: Option<PathBuf>,
-    /// A folder a test-hooks server treats as on a network file system.
     #[cfg(feature = "test-hooks")]
     pub network_share: Option<PathBuf>,
     pub tuning: Tuning,
     pub max_connections: usize,
     pub max_connections_per_address: usize,
     pub blob_path: PathBuf,
-    /// A folder of OCR language models read beside the ones the server carries.
     pub enrichment_tessdata_dir: Option<PathBuf>,
     /// Stored at start only while the instance has no owner.
     pub claim_address: Option<Address>,
     pub owner_recovery: bool,
     pub cloud_url: Address,
-    /// The tunnel connector the server runs while linked, where the owner named one.
     pub connector: Option<PathBuf>,
 }
 

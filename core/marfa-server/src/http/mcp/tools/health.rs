@@ -1,5 +1,3 @@
-//! `marfa_health`: how the instance is doing and what its connectors report.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -128,7 +126,6 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     Ok(Value::Object(answer))
 }
 
-/// What `instance.read` opens beyond the health report. A read that is refused is named in `unread`.
 async fn instance_reads(
     app: &Arc<App>,
     caller: &Caller,

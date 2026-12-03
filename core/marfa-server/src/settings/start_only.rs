@@ -1,15 +1,10 @@
-//! Settings only the environment sets; a value is never shown, since some are secrets.
-
 use super::Environment;
 
-/// One setting read when the process starts.
 #[derive(Debug)]
 pub struct Declared {
     pub name: &'static str,
     pub description: &'static str,
-    /// It is a secret, or can hold one.
     pub secret: bool,
-    /// Only a server started for tests reads it.
     pub test_hook: bool,
 }
 
@@ -118,14 +113,12 @@ pub const DECLARED: &[Declared] = &[
     ),
 ];
 
-/// One declared setting and whether the environment sets it.
 #[derive(Debug)]
 pub struct Listed {
     pub declared: &'static Declared,
     pub set: bool,
 }
 
-/// The settings to list: every declared one, test hooks only when they are on.
 pub fn listed(environment: &Environment, hooks_on: bool) -> Vec<Listed> {
     DECLARED
         .iter()

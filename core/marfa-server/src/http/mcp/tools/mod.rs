@@ -1,5 +1,3 @@
-//! Validates tool arguments and dispatches with the caller's credential.
-
 mod adopt_backup_folder;
 mod app_data;
 mod apps;
@@ -47,7 +45,6 @@ use crate::app::access::{AdminTask, Caller};
 use crate::app::auth::Visit;
 use crate::app::refusal::Refusal;
 
-/// An MCP endpoint; each serves the items tools as well as its own.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Items,
@@ -80,7 +77,6 @@ impl Group {
     }
 }
 
-/// What a client is told about one tool.
 struct Definition {
     name: &'static str,
     title: &'static str,
@@ -91,7 +87,6 @@ struct Definition {
     meta: Option<Value>,
 }
 
-/// The annotations of a tool that only reads.
 fn reads() -> Value {
     json!({
         "readOnlyHint": true,
@@ -101,7 +96,6 @@ fn reads() -> Value {
     })
 }
 
-/// Where a tool lives: an admin tool names the task whose permissions open it.
 #[derive(Clone, Copy)]
 enum Home {
     Items,
@@ -167,7 +161,6 @@ fn definitions() -> Vec<(Home, Definition)> {
     ]
 }
 
-/// Whether the tool reads or writes items, which a credential that reaches no type cannot do.
 fn works_on_items(name: &str) -> bool {
     matches!(
         name,
@@ -214,7 +207,6 @@ fn served(group: Group, home: Home) -> bool {
     }
 }
 
-/// Whether the credential is offered any tool, which is whether the server declares them.
 pub fn any_offered(caller: &Caller, group: Group) -> bool {
     definitions()
         .iter()
@@ -242,7 +234,6 @@ pub fn listing(caller: &Caller, group: Group) -> Vec<Value> {
         .collect()
 }
 
-/// The answer to a call, or nothing where the credential is offered no such tool.
 pub async fn call(
     app: &Arc<App>,
     caller: &Caller,
@@ -344,7 +335,6 @@ async fn run(
     }
 }
 
-/// An argument that must be a UUIDv7 item identifier.
 fn item_id(value: &str) -> Result<(), Stop> {
     validation::id("id", value).map_err(|_| {
         Stop::coded(
@@ -373,7 +363,6 @@ fn texts(arguments: &Map<String, Value>, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The words an item's answer carries that a tool reads, from the application's JSON text.
 fn parsed(text: &str) -> Result<Value, Stop> {
     serde_json::from_str(text)
         .map_err(|_| Stop::refused(Refusal::internal("an item answer did not read")))

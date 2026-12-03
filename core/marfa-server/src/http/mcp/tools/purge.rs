@@ -1,5 +1,3 @@
-//! `marfa_purge`: previews purging chosen items or a page of the trash, then purges on confirm.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -15,7 +13,6 @@ use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list, js
 
 pub const NAME: &str = "marfa_purge";
 
-/// The most ids one call names, and so the largest page a preview takes.
 const MAX_IDS: usize = 200;
 const ROOM: usize = ANSWER_BUDGET_CHARS - 2_000;
 
@@ -103,7 +100,6 @@ pub fn definition() -> Definition {
     }
 }
 
-/// What the purge would take, with a token that confirms exactly it.
 fn preview_body(
     app: &App,
     caller: &Caller,
@@ -201,7 +197,6 @@ fn choosing(arguments: &Map<String, Value>) -> Result<Choosing, Stop> {
     }
 }
 
-/// The bin's count after the commit, or null where that read fails.
 async fn remaining(app: &App, caller: &Caller) -> Value {
     items::bin_total(app, caller)
         .await

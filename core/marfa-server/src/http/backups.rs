@@ -1,6 +1,3 @@
-//! `/backups`: the backups where the instance keeps them, one taken now, and a restore of one
-//! the server reads from there itself.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, State};

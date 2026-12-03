@@ -1,6 +1,3 @@
-//! Request duration and resident memory over OTLP/HTTP with JSON bodies, through the same
-//! blocking client as traces and log records.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +16,6 @@ use crate::app::faults::Faults;
 pub const REQUEST_DURATION: &str = "http.server.request.duration";
 pub const MEMORY_USAGE: &str = "process.memory.usage";
 
-/// The bucket boundaries, in seconds, that the OpenTelemetry HTTP semantic conventions advise.
 pub const DURATION_BOUNDARIES: [f64; 14] = [
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
 ];
@@ -41,7 +37,6 @@ pub struct Served<'a> {
     pub elapsed: Duration,
 }
 
-/// The exporter one set of metric settings built, with its own resource.
 #[derive(Debug)]
 pub struct Meters {
     provider: SdkMeterProvider,
@@ -68,7 +63,6 @@ impl Meters {
             .record(served.elapsed.as_secs_f64(), &attributes);
     }
 
-    /// Sends one last collection, and nothing after.
     pub fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
         self.provider.shutdown_with_timeout(timeout)
     }

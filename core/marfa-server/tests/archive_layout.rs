@@ -1,5 +1,3 @@
-//! Archive layout, history, line limits, and input validation.
-
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -223,7 +221,6 @@ impl Instance {
     }
 }
 
-/// A ustar header for a file `name` of `size` bytes, of tar type `kind`.
 fn header(name: &str, size: usize, kind: u8) -> Vec<u8> {
     let mut block = vec![0u8; BLOCK];
     block[..name.len()].copy_from_slice(name.as_bytes());
@@ -238,7 +235,6 @@ fn header(name: &str, size: usize, kind: u8) -> Vec<u8> {
     block
 }
 
-/// Each entry of a tar, by name and bytes, in order.
 fn entries(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -881,7 +877,6 @@ async fn a_line_kind_or_field_a_restore_does_not_know_is_skipped_and_the_kind_na
 }
 
 impl Instance {
-    /// An archive written by a key that holds `config.manage`.
     async fn local_archive(&self) -> Vec<u8> {
         let exported = self.manager_export().await;
         assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
@@ -942,7 +937,6 @@ async fn a_restore_stores_each_enforcement_setting_the_instance_lacks_and_keeps_
         .await;
     let archive = origin.local_archive().await;
 
-    // An empty row holds no setting, so each comes back.
     let empty = Instance::start(folder.path(), &[]).await;
     empty.set_levers(json!({})).await;
     let restored = empty.restore(archive.clone()).await;
@@ -961,7 +955,6 @@ async fn a_restore_stores_each_enforcement_setting_the_instance_lacks_and_keeps_
         json!(["strict_mode", "source_allowlist", "source_filter"])
     );
 
-    // A setting the instance holds stays its own, and the ones it lacks are added.
     let partial = Instance::start(folder.path(), &[]).await;
     let own = json!({ "types": ["core.note"] });
     partial.set_levers(json!({ "strict_mode": own })).await;
@@ -1138,7 +1131,6 @@ impl Instance {
     }
 }
 
-/// A parent trashed with a child and a grandchild, and a note trashed on its own.
 struct Bin {
     parent: String,
     child: String,

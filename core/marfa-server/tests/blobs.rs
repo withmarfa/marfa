@@ -1,5 +1,3 @@
-//! Files kept on disk: what an upload leaves behind when it fails, and what a download holds.
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -45,7 +43,6 @@ impl Reply {
     }
 }
 
-/// A body that hands out its frames in order, ending in the error when it has one.
 struct Frames {
     frames: VecDeque<Result<Vec<u8>, std::io::Error>>,
 }
@@ -132,7 +129,6 @@ impl Instance {
         self.dir.path().join("blobs")
     }
 
-    /// Every file the blob folder holds apart from its marker, as paths below it.
     fn files(&self) -> Vec<PathBuf> {
         fn walk(folder: &Path, root: &Path, into: &mut Vec<PathBuf>) {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -406,7 +402,6 @@ async fn an_upload_is_refused_before_its_body_is_read_in_the_order_the_contract_
     assert_eq!(unreached.code(), "blob_not_found");
 }
 
-/// A body that sends one frame and then waits for ever.
 struct Stalling(Option<Vec<u8>>);
 
 impl http_body::Body for Stalling {
@@ -424,7 +419,6 @@ impl http_body::Body for Stalling {
     }
 }
 
-/// A body that sends one frame, runs `before_second` as the second is asked for, then ends.
 struct Tripping {
     first: Option<Vec<u8>>,
     before_second: Option<Box<dyn FnOnce() + Send>>,
@@ -591,8 +585,6 @@ async fn a_reserve_of_zero_takes_an_upload_a_volume_smaller_than_the_default_res
     assert_eq!(instance.files().len(), 1);
 }
 
-/// What a client sees of one request on a real connection: the answer, and whether the
-/// server then closed the connection.
 async fn over_a_socket(public: &Router, request: &str, then_wait: Duration) -> (String, bool) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

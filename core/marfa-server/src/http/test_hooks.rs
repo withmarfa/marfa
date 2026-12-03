@@ -1,5 +1,3 @@
-//! Routed only on the control socket, and only when `MARFA_TEST_HOOKS` is on.
-
 use std::sync::Arc;
 
 use axum::extract::{Query, State};

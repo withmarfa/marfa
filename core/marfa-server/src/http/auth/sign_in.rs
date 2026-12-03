@@ -62,7 +62,6 @@ fn device_mark<'h>(app: &App, headers: &'h HeaderMap) -> Option<&'h str> {
     cookies::device_mark(headers, &app.addresses().sign_in())
 }
 
-/// The cookies the right password leaves: the session, and the device's mark.
 pub(super) fn signed_in_cookies(app: &App, signed: &SignedIn) -> Result<[HeaderValue; 2], Refusal> {
     let address = app.addresses().sign_in();
     Ok([
@@ -76,7 +75,6 @@ fn signed_in(app: &App, response: axum::response::Response, signed: &SignedIn) -
     Ok(with_cookie(with_cookie(response, session), device))
 }
 
-/// The sign-in page's form, answered with a redirect.
 pub async fn sign_in(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -161,7 +159,6 @@ fn ended_cookie(app: &App) -> Result<HeaderValue, Refusal> {
     cookies::session_ended(&app.addresses().sign_in())
 }
 
-/// A browser's form asks for a page, and gets the notice that it is signed out.
 pub async fn sign_out(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -343,7 +340,6 @@ pub async fn change_password(
     ))
 }
 
-/// `PUT /owner/password`: the same change, for a key, an app or the private socket.
 pub async fn replace_password(
     State(app): State<Arc<App>>,
     caller: Caller,

@@ -1,5 +1,3 @@
-//! The blob doors: an upload streamed to disk, and a download streamed from it.
-
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +27,6 @@ use crate::app::types::missing_field;
 const QUEUED: usize = 2;
 pub(super) const SANDBOX: &str = "sandbox; default-src 'none'";
 
-/// A body the server streams to a store, whose size no cap holds in check.
 pub fn is_upload(request: &Request) -> bool {
     request.method() == axum::http::Method::POST && request.uri().path() == "/blobs"
 }
@@ -85,7 +82,6 @@ pub async fn upload(State(app): State<Arc<App>>, caller: Caller, request: Reques
     ))
 }
 
-/// Reads the body into the intake until it ends or stops.
 async fn received(body: &mut Body, intake: &mut Intake, idle: Duration) -> Result<(), Stopped> {
     loop {
         match tokio::time::timeout(idle, body.frame()).await {
@@ -144,7 +140,6 @@ impl HttpBody for Reading {
     }
 }
 
-/// Fails a body the store ends short or either side leaves idle for `idle`.
 pub(super) fn stream(mut bytes: ByteStream, length: u64, idle: Duration) -> Body {
     let (send, chunks) = mpsc::channel(QUEUED);
     let stalled = Arc::new(AtomicBool::new(false));

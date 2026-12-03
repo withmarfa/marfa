@@ -1,6 +1,3 @@
-//! A door judges what can be judged without the store; what the store decides happens in
-//! `app::items`.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -72,7 +69,6 @@ const MAX_HISTORY_PAGE: i64 = 200;
 const HISTORY_PAGE: i64 = 50;
 const REPLAYED_HEADER: &str = "idempotency-replayed";
 
-/// What a path names. A segment that does not decode names no item.
 pub struct Named<T>(pub T);
 
 impl<T> FromRequestParts<Arc<App>> for Named<T>
@@ -428,7 +424,6 @@ fn update_of(id: String, settle: Settle, body: &ReadBody) -> Result<Update> {
     })
 }
 
-/// A change to an item, from the fields a caller sent; `exact` is as for `put_from`.
 pub(super) fn update_from(
     id: String,
     settle: Settle,

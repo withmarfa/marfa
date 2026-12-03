@@ -80,7 +80,6 @@ async fn stopped(mut stop: watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopping| *stopping).await;
 }
 
-/// The connection caps, lowered to what the open-file limit leaves room for.
 fn caps(app: &App) -> Caps {
     let start = &app.settings.start;
     let limit = open_files::raise();

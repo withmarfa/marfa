@@ -1,5 +1,3 @@
-//! The sign-in server end to end, with a software browser.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -271,8 +269,6 @@ impl Instance {
         landed.query().unwrap().to_string()
     }
 
-    /// Posts `chosen` as a person sets it on the consent page `link` draws now, or on the notice
-    /// a link the server refuses draws.
     async fn decide(&self, link: &str, chosen: &[&str]) -> Reply {
         let page = self
             .send(get(&format!("/auth/consent?{link}"), Some(&self.cookie)))
@@ -512,7 +508,6 @@ impl Instance {
     }
 }
 
-/// The `held` value an approval page's form posts.
 fn held_on(page: &str) -> &str {
     let marker = "name=\"held\" value=\"";
     page.find(marker).map_or("", |at| {
@@ -525,8 +520,6 @@ fn is_permission(scope: &str) -> bool {
     !scope.contains(':') && scope.contains('.')
 }
 
-/// The fields a page posts for `chosen`: its `held` value, each scope as `scopes` and, where the
-/// page offers an admin level, each permission as a Custom row.
 fn chosen_on<'a>(page: &'a str, chosen: &[&'a str]) -> Vec<(&'static str, &'a str)> {
     let mut fields = vec![("held", held_on(page))];
     fields.extend(
@@ -1907,7 +1900,6 @@ async fn registration_answers_a_page_only_for_the_post_it_serves() {
     );
 }
 
-/// A request through the private local command, which carries no credential.
 fn from_local(method: Method, path: &str, body: Option<&Value>) -> Request<Body> {
     let request = Request::builder().method(method).uri(path);
     match body {
@@ -1996,7 +1988,6 @@ impl Instance {
         panic!("no use was recorded");
     }
 
-    /// Whoever holds the instance's own cookie stays signed in.
     async fn sign_in_again(&self) -> String {
         let signed_in = self.send(sign_in_form()).await;
         assert_eq!(signed_in.status, StatusCode::FOUND, "{}", signed_in.text);
@@ -2493,8 +2484,6 @@ fn post_accepting(
     request
 }
 
-/// An approval answered with its page drawn again: a page for a caller that takes one, the JSON
-/// conflict for a caller that takes only JSON.
 async fn drawn_again(instance: &Instance, path: &str, fields: &[(&str, &str)]) {
     let changed = "This app's access changed after this page opened.";
     let pages = [
@@ -4374,7 +4363,6 @@ async fn the_error_page_explains_each_code_and_shows_nothing_of_the_request() {
     }
 }
 
-/// Sets every access token's end, as a hand edit or a later reader would find it.
 async fn end_tokens_at(app: &Arc<App>, expires_at: String) {
     app.db
         .write(Write::own(), move |tx| {
@@ -4428,7 +4416,6 @@ async fn an_access_token_whose_end_does_not_read_is_refused_and_never_taken_as_e
 }
 
 impl Instance {
-    /// A key that holds the permission each of these writes asks, which only the private local command may use.
     async fn key_caller(&self, permissions: &[&str]) -> (Caller, String) {
         let key = self.key_holding(permissions).await;
         let keys::Presented::Live(found) = keys::authenticate(&self.app, text_at(&key, "key"))

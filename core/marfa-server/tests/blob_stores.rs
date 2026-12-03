@@ -1,7 +1,3 @@
-//! Every copy of a blob kept safe on the disk store: what start refuses, what the jobs strike
-//! and purge, and what the drop door refuses, with an object store beside it where a test
-//! says so.
-
 #[allow(dead_code)]
 mod fake_s3;
 mod support;
@@ -92,7 +88,6 @@ fn pairs(owned: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// An endpoint nothing listens on.
 async fn closed_endpoint() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -173,7 +168,6 @@ impl Instance {
         self.run_ending(job, "succeeded").await
     }
 
-    /// A run of a job that meets a store which will not take a copy, which ends as failed.
     async fn failed_run(&self, job: &str) -> Value {
         self.run_ending(job, "failed").await
     }
@@ -190,7 +184,6 @@ impl Instance {
         run.body["result"].clone()
     }
 
-    /// A run of a job that may end either way, for a wait on what it copied.
     async fn run_either(&self, job: &str) -> Value {
         let run = self
             .call(
@@ -769,7 +762,6 @@ async fn a_clean_up_waits_for_an_upload_of_the_same_bytes_and_keeps_its_file() {
 
 const BUCKET: &str = "marfa";
 
-/// Where the keys of a blob's objects in the fake store, in `prefix`, start.
 fn objects_of(prefix: &str, hash: &str) -> String {
     format!(
         "/{BUCKET}/{prefix}/blobs/{}",
@@ -777,7 +769,6 @@ fn objects_of(prefix: &str, hash: &str) -> String {
     )
 }
 
-/// The key of the one object the fake store holds for a blob, in `prefix`.
 fn object_key(s3: &FakeS3, prefix: &str, hash: &str) -> String {
     let keys = s3.objects_under(&objects_of(prefix, hash));
     assert_eq!(keys.len(), 1, "{keys:?}");
@@ -789,7 +780,6 @@ fn marker_key(prefix: &str) -> String {
 }
 
 impl Instance {
-    /// Names the bucket under `prefix` through `/config`.
     async fn name_bucket(&self, s3: &FakeS3, prefix: &str) {
         let settings: serde_json::Map<String, Value> = s3
             .settings(BUCKET, prefix)
@@ -806,7 +796,6 @@ impl Instance {
         assert_eq!(named.status, StatusCode::OK, "{}", named.body);
     }
 
-    /// Returns once `fault` has fired and the stores are in doubt.
     async fn until_doubted_after(&self, fault: &str) {
         let began = Instant::now();
         loop {
@@ -832,7 +821,6 @@ impl Instance {
         }
     }
 
-    /// Stores the bytes and copies them into the object store.
     async fn replicated(&self, s3: &FakeS3, bytes: &[u8]) -> String {
         let hash = self.stored(bytes).await;
         self.run("blob-replicate").await;
@@ -1449,7 +1437,6 @@ async fn integrity_strikes_no_only_copy_in_an_object_store_that_drops_metadata()
     assert_eq!(run["unreachable"], 0, "{run}");
 }
 
-/// Replaces the copy during its marker check, retaining the old object if `kept`.
 async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, String, String) {
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
@@ -1496,7 +1483,6 @@ async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, Stri
     (instance, s3, result, hash, id)
 }
 
-/// The copy in `store`, which the run left unchecked, is stamped by the next run.
 async fn unchecked_until_the_next_run(instance: &Instance, hash: &str, store: &str) {
     let stamped = |copies: Vec<Value>| {
         copies
@@ -1612,7 +1598,6 @@ async fn a_bucket_copy_a_retained_backup_names_is_not_dropped_while_the_disk_cop
     assert_eq!(instance.fetch(&held).await.bytes, b"named by a backup");
 }
 
-/// Holds the writer and keeps its heartbeat alive until the sender releases it.
 fn occupy_writer(
     app: &Arc<App>,
 ) -> (
@@ -1639,7 +1624,6 @@ fn occupy_writer(
     (release, began)
 }
 
-/// Gives queued tasks an opportunity to run before the next step.
 async fn settle() {
     for _ in 0..8 {
         tokio::task::yield_now().await;
@@ -1876,7 +1860,6 @@ async fn a_file_whose_grace_ends_while_a_sweep_waits_to_choose_keeps_its_object_
     assert!(s3.objects_under(&objects_of("blobs", &hash)).is_empty());
 }
 
-/// A stored value that each object store setting's rule refuses.
 fn unreadable_store_rows() -> [(&'static str, String); 7] {
     [
         ("object_store_bucket", "not a bucket".to_string()),
@@ -1964,7 +1947,6 @@ async fn a_store_setting_that_does_not_read_is_no_trouble_while_no_bucket_is_nam
     assert!(store_concerns(&restarted).await.is_empty());
 }
 
-/// A server started on `instance`'s folder with `env`, its clock held.
 async fn restarted(instance: &Instance, env: &[(&str, &str)]) -> Restarted {
     let app = App::start(settings(instance.dir.path(), env))
         .await
@@ -1977,7 +1959,6 @@ async fn restarted(instance: &Instance, env: &[(&str, &str)]) -> Restarted {
     }
 }
 
-/// The server a test started again over an `Instance`'s files.
 struct Restarted {
     app: Arc<App>,
     control: Router,
@@ -2289,8 +2270,6 @@ async fn a_start_over_an_empty_folder_with_a_store_setting_that_does_not_read_is
     assert_eq!(rebuilt.fetch(&hash).await.status, StatusCode::OK);
 }
 
-/// Stops `instance` with `key` stored as `value` and its blob folder moved aside, an empty folder
-/// standing in its place where `mount_point`; answers where the folder went.
 async fn stopped_without_its_folder(
     instance: &Instance,
     (key, value): (&str, &str),

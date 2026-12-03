@@ -1,5 +1,3 @@
-//! The only place that names axum.
-
 mod admission;
 pub mod answer;
 mod attention;

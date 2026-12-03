@@ -1,5 +1,3 @@
-//! `X-Marfa-Instance-Id`: a write that names another instance is refused where it lands.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,7 +22,6 @@ pub(super) fn is_write(method: &Method) -> bool {
     )
 }
 
-/// The instance a request names, `None` when it names none.
 fn named(headers: &HeaderMap) -> Result<Option<&str>, Refusal> {
     let mut values = headers.get_all(HEADER).iter();
     match (values.next(), values.next()) {
@@ -41,7 +38,6 @@ fn malformed() -> Refusal {
     Refusal::validation("X-Marfa-Instance-Id must be one lowercase UUIDv7.")
 }
 
-/// Refuses a write that names an instance other than this one, or names it badly.
 pub(super) fn judge(app: &App, headers: &HeaderMap) -> Result<(), Refusal> {
     match named(headers)? {
         Some(id) if id != app.instance_id => Err(Refusal::new(
@@ -95,7 +91,6 @@ mod tests {
     use crate::http::{control_doors, oauth, public_doors};
 
     const OTHER: &str = "019537a0-7b80-7000-8000-0000000000ff";
-    /// Doors in `shared` that take no credential.
     const OPEN: [&str; 2] = ["POST /connector-hosts/redeem", "POST /owner"];
 
     impl Instance {
@@ -150,7 +145,6 @@ mod tests {
             .collect()
     }
 
-    /// A listener's write doors, split into those judged and those not.
     fn split(doors: &Doors) -> (BTreeSet<String>, BTreeSet<String>) {
         let judged = doors.judged_writes();
         writes(doors).into_iter().partition(|route| {

@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-/// A stand-in for GitHub: answers every request with the reply it holds and counts them.
 struct Feed {
     port: u16,
     hits: Arc<AtomicUsize>,
@@ -23,7 +22,6 @@ struct Feed {
 }
 
 impl Feed {
-    /// A stand-in answering with `version` as GitHub's newest release.
     fn releasing(version: &str) -> Feed {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -50,7 +48,6 @@ impl Feed {
         feed
     }
 
-    /// GitHub's newest-release answer for `version`, its files at Marfa's address on this stand-in.
     fn release(&self, version: &str) -> String {
         let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("macos", _) => "darwin-arm64",

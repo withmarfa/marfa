@@ -1,5 +1,3 @@
-//! A bounded queue that drops when full, so a request never waits on a receiver.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread;

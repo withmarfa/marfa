@@ -67,12 +67,9 @@ pub fn device_entry(view: &DeviceEntry) -> Result<Page> {
     document("Enter the code", &body, Needs::default())
 }
 
-/// The code a device shows, for the owner to compare before the approval page opens.
 #[derive(Debug, Clone)]
 pub struct DeviceCheck {
-    /// The code's characters alone, as the device shows them.
     pub user_code: String,
-    /// As the link or the form carried it, which the confirmation sends back.
     pub typed: String,
 }
 

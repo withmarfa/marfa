@@ -1,5 +1,3 @@
-//! Where an item write's transaction ends, and what a retry sees.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -1362,7 +1360,6 @@ async fn a_search_score_says_nothing_of_rows_the_key_cannot_read() {
 
 type Totals = BTreeMap<String, (i64, i64)>;
 
-/// What the kept totals say, and what counting the index itself says.
 fn search_totals(instance: &Instance) -> [(Totals, Totals); 2] {
     let file = instance.dir.path().join("marfa.db");
     let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();

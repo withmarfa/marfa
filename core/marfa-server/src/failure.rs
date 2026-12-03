@@ -6,7 +6,6 @@ use marfa_rules::server_log::UpgradeRefusal;
 pub struct Failure {
     pub status: u8,
     pub message: String,
-    /// Set when the server stopped rather than change its database; the log line names it.
     pub refusal: Option<UpgradeRefusal>,
 }
 
@@ -19,7 +18,6 @@ impl Failure {
         }
     }
 
-    /// A refusal to upgrade the database, which stays as it was.
     pub fn refused_upgrade(refusal: UpgradeRefusal, message: impl Into<String>) -> Failure {
         Failure {
             refusal: Some(refusal),

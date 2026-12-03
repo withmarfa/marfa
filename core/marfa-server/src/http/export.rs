@@ -1,5 +1,3 @@
-//! `GET /export`: NDJSON lines, or the archive a restore reads.
-
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};

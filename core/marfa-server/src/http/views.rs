@@ -1,5 +1,3 @@
-//! `/views`, the only door that writes a `system.view`.
-
 use std::sync::Arc;
 
 use axum::extract::State;

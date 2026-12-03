@@ -1,5 +1,3 @@
-//! A lock a running server holds on a file of its own; the kernel lets it go when the process ends.
-
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -11,9 +9,7 @@ const PRIVATE_FILE: u32 = 0o600;
 
 #[derive(Debug)]
 pub enum Untaken {
-    /// Another process holds it.
     Held,
-    /// The file system takes no locks.
     Unsupported(io::Error),
     /// What is wrong with the lock file, worded to follow its path.
     Refused(String),
@@ -137,13 +133,11 @@ thread_local! {
     static NO_LOCKS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `run` as if every file system took no locks, on this thread.
 #[cfg(test)]
 pub fn without_locks<T>(run: impl FnOnce() -> T) -> T {
     without_locks_answering(libc::ENOTSUP, run)
 }
 
-/// Runs `run` as if every lock on this thread failed with the error `code`.
 #[cfg(test)]
 pub fn without_locks_answering<T>(code: i32, run: impl FnOnce() -> T) -> T {
     NO_LOCKS.set(Some(code));

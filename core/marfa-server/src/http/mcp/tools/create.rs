@@ -1,5 +1,3 @@
-//! Creates items, optionally fetching files from web or chat URLs.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -119,7 +117,6 @@ fn file_type_for(mime_type: &str) -> &'static str {
     }
 }
 
-/// The last path segment of a web address, as a file name.
 fn name_from_url(raw: &str) -> Option<String> {
     let url = Url::parse(raw).ok()?;
     let segment = url.path_segments()?.next_back()?;

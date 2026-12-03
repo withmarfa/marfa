@@ -1,5 +1,3 @@
-//! A refusal every write a request makes meets at once while a long job holds the writer, except the job's own.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -27,7 +25,6 @@ impl Default for Hold {
     }
 }
 
-/// The refusal a write from the current task meets: none when nothing is held, or the task holds the permit.
 fn refused(armed: &Option<Arc<Armed>>) -> Option<Refusal> {
     let armed = armed.as_ref()?;
     let permitted = PERMIT
@@ -37,7 +34,6 @@ fn refused(armed: &Option<Arc<Armed>>) -> Option<Refusal> {
 }
 
 impl Hold {
-    /// Refuses while another hold is armed, with that hold's refusal.
     pub(super) fn arm(self: &Arc<Hold>, refusal: Refusal) -> Result<Holding, Refusal> {
         let armed = Arc::new(Armed { refusal });
         let mut taken = None;
@@ -84,7 +80,6 @@ impl Hold {
         let _ = self.armed.subscribe().wait_for(Option::is_none).await;
     }
 
-    /// Answers once the current task's writes would be refused.
     pub(super) async fn refusing(&self) -> Refusal {
         let mut armed = self.armed.subscribe();
         loop {
@@ -98,7 +93,6 @@ impl Hold {
     }
 }
 
-/// Lifts its hold when dropped, by a return, an error or a panic.
 pub struct Holding {
     hold: Arc<Hold>,
     armed: Arc<Armed>,
@@ -110,11 +104,9 @@ impl Holding {
     }
 }
 
-/// Lets a hold's own writes through it; passes nothing once its hold is lifted.
 pub struct Permit(Arc<Armed>);
 
 impl Permit {
-    /// Runs `work` with the permit, for the writes it makes on its own task.
     pub fn run<F: Future>(self, work: F) -> impl Future<Output = F::Output> {
         PERMIT.scope(self.0, work)
     }

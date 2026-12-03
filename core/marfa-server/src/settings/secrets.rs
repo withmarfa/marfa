@@ -1,6 +1,3 @@
-//! The two secrets, when the environment does not give them: generated on a
-//! first start and kept in one private file beside the database.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -15,7 +12,6 @@ const AUTH_LINE: &str = "auth_secret";
 const SECRET_BYTES: usize = 32;
 const PRIVATE_FILE: u32 = 0o600;
 const SHARED_BITS: u32 = 0o077;
-/// A fixed salt, used only when test hooks are on.
 #[cfg(feature = "test-hooks")]
 pub(super) const TEST_SALT: &str = "marfa-test-salt";
 

@@ -1,6 +1,3 @@
-//! [`serve`] takes any source of streams through axum's `Listener`; a source plugs in by
-//! implementing that trait and [`Source`].
-
 use std::fmt::Debug;
 use std::future::Future;
 use std::io;
@@ -68,7 +65,6 @@ fn turn_away<Io: AsyncWrite + Unpin + Send + 'static>(
 #[derive(Clone)]
 pub struct Hangup {
     close: Arc<Notify>,
-    /// Its sender lives as long as the connection.
     open: watch::Receiver<()>,
 }
 

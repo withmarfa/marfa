@@ -1,5 +1,3 @@
-//! What the stored settings ask telemetry to send, and where.
-
 use marfa_telemetry::identity;
 use marfa_telemetry::otlp::{self, Signal};
 
@@ -14,12 +12,10 @@ use crate::settings::registry::{
 
 const DEFAULT_SERVICE: &str = "marfa-server";
 
-/// Where one OTLP signal is posted, with the headers it carries.
 #[derive(Clone, PartialEq)]
 pub struct Export {
     pub url: String,
     pub headers: Vec<(String, String)>,
-    /// `allow_private_addresses` as it stood when the export was built.
     pub private_allowed: bool,
 }
 
@@ -27,8 +23,6 @@ pub struct Export {
 /// rebuilds nothing.
 #[derive(Clone, PartialEq)]
 pub struct Wanted {
-    /// The resource attributes of every span, log record and metric, and the properties of every
-    /// exception.
     pub pairs: Vec<(String, String)>,
     pub traces: Option<Export>,
     pub logs: Option<Export>,

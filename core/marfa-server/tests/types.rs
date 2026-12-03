@@ -1,5 +1,3 @@
-//! The registries of types and edge types at the doors.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 

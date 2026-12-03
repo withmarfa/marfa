@@ -1,5 +1,3 @@
-//! `marfa_sources` and `marfa_name_source`: the names and marks sources are shown by.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

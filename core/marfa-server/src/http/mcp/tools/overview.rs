@@ -1,5 +1,3 @@
-//! `marfa_overview`: what the credential reaches, or one type's fields and tables.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -119,7 +117,6 @@ fn compact_tables(given: &Map<String, Value>) -> Map<String, Value> {
     tables
 }
 
-/// A type with only what an agent writing an item of it needs.
 pub fn compact(schema: &Value) -> Value {
     let mut fields = Map::new();
     if let Some(given) = schema.get("fields").and_then(Value::as_object) {

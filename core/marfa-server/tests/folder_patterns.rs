@@ -1,5 +1,3 @@
-//! A folder's pattern lists are judged before the write queues, so a slow or refused list holds up no other write.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,7 +81,6 @@ impl Instance {
     }
 }
 
-/// Valid lists at the bound: the most text, in classes that cost the most to compile.
 fn heaviest() -> Vec<String> {
     let line = |n: usize| {
         let mut line = String::new();
@@ -164,7 +161,6 @@ fn thread_cpu() -> Duration {
     )
 }
 
-/// The most CPU the writer has spent on one job since the last look.
 struct WriterCost(Arc<Mutex<Duration>>);
 
 impl WriterCost {

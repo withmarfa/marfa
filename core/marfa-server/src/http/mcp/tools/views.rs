@@ -1,5 +1,3 @@
-//! `marfa_save_view`: makes a saved view or changes one from the version read.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

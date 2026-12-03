@@ -34,7 +34,6 @@ struct Instance {
 enum Presents {
     Key,
     Cookie,
-    /// A cookie with no `Origin` of its own; a test may add one.
     BareCookie,
     Nothing,
 }

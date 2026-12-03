@@ -1,5 +1,3 @@
-//! Which credentials a group of doors takes. A credential a door ignores is none.
-
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -16,16 +14,13 @@ use crate::listener::Transport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
-    /// Every credential that verifies.
     Any,
     /// The local command holds no type map, so it is no credential here.
     Mapped,
-    /// A token presented, or the private socket.
     Presented,
 }
 
 impl Admission {
-    /// Whether a door of this group takes the credential a request presents.
     pub fn admits(self, caller: Option<&Caller>, headers: &HeaderMap, on_socket: bool) -> bool {
         match self {
             Admission::Any => true,

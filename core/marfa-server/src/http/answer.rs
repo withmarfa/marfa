@@ -26,7 +26,6 @@ impl From<Refusal> for Stopped {
 
 pub type Answer = Result<Response, Stopped>;
 
-/// Left on a refusal's response, for the layer that may send a page instead.
 #[derive(Clone, Debug)]
 pub struct Page {
     pub code: Code,
@@ -38,7 +37,6 @@ pub struct Page {
 #[derive(Clone, Copy, Debug)]
 pub struct Endless;
 
-/// Left on the answer to a fault no refusal foresaw, for the layer that tells the outside once.
 #[derive(Clone, Debug)]
 pub struct Unhandled(pub Arc<Fault>);
 
@@ -178,7 +176,6 @@ fn range_names(range: &str, media: &str) -> bool {
     })
 }
 
-/// Whether an `Accept` header names `media` as a range the caller takes.
 pub fn names(accept: &str, media: &str) -> bool {
     accept.split(',').any(|range| range_names(range, media))
 }

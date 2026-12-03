@@ -1,5 +1,3 @@
-//! `marfa_trash`: what is in the bin.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

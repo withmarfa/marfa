@@ -1,5 +1,3 @@
-//! Stateless MCP over POST, with JSON responses.
-
 mod results;
 mod rpc;
 mod tools;
@@ -61,7 +59,6 @@ fn unauthenticated(app: &App, group: Group, refusal: &Refusal) -> Response {
     )
 }
 
-/// Accepts instance and approved app origins when Origin is present.
 async fn origin_allowed(app: &Arc<App>, headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(ORIGIN) else {
         return true;
@@ -145,7 +142,6 @@ fn listing(era: Era, caller: &Caller, group: Group) -> Value {
     complete(era, result)
 }
 
-/// Challenges name only scopes an app can be granted.
 fn missing_scope(app: &App, stop: &Stop) -> Option<String> {
     let details = stop.refusal.as_ref()?.details.as_ref()?;
     let scope = match details.get("required_scope").and_then(Value::as_str) {
@@ -334,7 +330,6 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
     }
 }
 
-/// The answer to a body that is not a JSON-RPC message, at any MCP path.
 fn unreadable(is_text: bool) -> Response {
     let (code, message) = if is_text {
         (rpc::PARSE_ERROR, "Parse error")
