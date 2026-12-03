@@ -1582,6 +1582,38 @@ When an item that left the bin moves to it again, the server MUST record the new
 
 **Tests:** `compliance/trashed-at.test.ts › takes a new time when a restored item goes to the bin again`.
 
+### `items/restored-at`
+
+When a restore or a transition brings an item back from the bin, the server MUST record the time in its `restored_at` and answer it on the item to every key that may read the item.
+
+**Reason:** the `feed-expiry` job leaves such an item alone for good (`housekeeping/feed-expiry-restored`), so an app that shows when a feed item leaves the feed needs to know. It is the stored fact rather than a leaving date, which a change to the type's `feed_days` would leave stale with no write to the item.
+
+**Tests:** `compliance/trashed-at.test.ts › answers when an item was last brought back from the bin, by a restore or a transition`.
+
+### `items/restored-at-null`
+
+The server MUST answer `restored_at` on every item, `null` while it has never been brought back from the bin.
+
+**Tests:** `compliance/trashed-at.test.ts › is null on a live item, never missing`, `› answers when an item was last brought back from the bin, by a restore or a transition`.
+
+### `items/restored-at-kept`
+
+When an item that has been brought back from the bin is written, or moves to the bin again, the server MUST keep its `restored_at`.
+
+**Tests:** `compliance/trashed-at.test.ts › answers when an item was last brought back from the bin, by a restore or a transition`.
+
+### `items/restored-at-fresh`
+
+When an item that had been brought back from the bin is brought back again, the server MUST record the new time in its `restored_at`.
+
+**Tests:** `compliance/trashed-at.test.ts › answers when an item was last brought back from the bin, by a restore or a transition`.
+
+### `items/restored-at-restore`
+
+When `POST /restore` names an archive of an item that had been brought back from the bin, the server MUST answer the item with the `restored_at` the archive holds.
+
+**Tests:** `compliance/housekeeping-feed-expiry.test.ts › keeps an item brought back from the bin through an archive restored into a new instance`.
+
 ### `items/archived-hidden`
 
 The server MUST leave an archived item out of a listing that names no `state`.

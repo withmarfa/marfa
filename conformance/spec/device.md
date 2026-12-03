@@ -6714,6 +6714,12 @@ When a device judges a row write to, or answers a read from the copy of, the tab
 
 **Tests:** `device/table-writes-live.test.ts › holds, fills, follows, reads and writes the table an item keeps, by the item's columns as they last changed`.
 
+### `device/table-own-order`
+
+When a device answers a read from the copy of the rows of the table an item keeps, with no `sort`, a device MUST order them by the item's `order` as the copy holds it (`tables/own-order`).
+
+**Tests:** `device/table-own-order-live.test.ts › reads an item's own table from the copy in the order it names, as it changes, offline too`.
+
 ### `device/table-hold-only`
 
 A device MUST NOT hold a row of a table no app has held.
@@ -7579,6 +7585,22 @@ When the server's item arrives in the bin, a device MUST hold the server's `tras
 **Reason:** the server's time is the one every other client reads, so a copy that kept its own would order its bin otherwise than theirs once the server had answered.
 
 **Tests:** `device/bin-held.test.ts › holds the server's time in place of its own once the server's item arrives`.
+
+### `device/bin-restored-at`
+
+A device MUST hold each item's `restored_at` as the server answered it.
+
+**Reason:** an app reads from the copy whether feed expiry leaves the item alone (`items/restored-at`), offline as online.
+
+**Tests:** `device/restored-at-live.test.ts › holds restored_at as the server answers it, and stamps it on an item the device brings back offline`.
+
+### `device/bin-restored-at-stamp`
+
+When a device takes an item it holds out of the bin, a device MUST set the item's `restored_at` to the time it queued the write.
+
+**Reason:** an item brought back offline is already one that feed expiry will leave alone. The server's time takes its place once the server has answered (`device/bin-restored-at`).
+
+**Tests:** `device/restored-at-live.test.ts › holds restored_at as the server answers it, and stamps it on an item the device brings back offline`.
 
 ### `device/bin-parts-follow`
 

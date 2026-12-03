@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use marfa_rules::schema::{
-    OWN_COLUMNS, OWN_TABLE, Registry, item_table_changes, judge_item_columns, keeps_own_table,
+    OWN_COLUMNS, OWN_TABLE, Registry, item_table_changes, judge_item_columns, judge_item_order,
+    keeps_own_table, reads_own_order,
 };
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
@@ -550,6 +551,7 @@ pub fn unkept_columns(
             let properties = parsed(&properties)?;
             if judge_item_columns(properties.get(OWN_COLUMNS), Some(&properties), &|_| true)
                 .is_err()
+                || (reads_own_order(after, type_id) && judge_item_order(&properties).is_err())
             {
                 refused += 1;
             }

@@ -387,7 +387,8 @@ fn shape(
         Ok(())
     };
     let judged = judged
-        .and_then(|()| rules.judge_kept_columns(type_id, properties, properties, Naming::Any));
+        .and_then(|()| rules.judge_kept_columns(type_id, properties, properties, Naming::Any))
+        .and_then(|()| rules.judge_own_order(type_id, properties));
     judged.map_err(|error| {
         let field = error.fields.first().map(|field| {
             if field.path.starts_with('_') {

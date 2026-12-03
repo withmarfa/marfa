@@ -61,9 +61,42 @@ describe("trashed_at on the item", () => {
   it("is null on a live item, never missing", async () => {
     const item = await seed("live");
     expect(item).toHaveProperty("trashed_at", null);
+    expect(item).toHaveProperty("restored_at", null);
     const read = await client.getItem(item.id);
     expect(read.ok, JSON.stringify(read)).toBe(true);
     expect(read.data.item).toHaveProperty("trashed_at", null);
+    expect(read.data.item).toHaveProperty("restored_at", null);
+  });
+
+  it("answers when an item was last brought back from the bin, by a restore or a transition", async () => {
+    const item = await seed("restored-at");
+    await bin(item.id);
+    const [held] = await binned(client, {}, new Set([item.id]));
+    expect(held).toHaveProperty("restored_at", null);
+
+    const before = Date.now();
+    const restored = await client.restoreItem(item.id);
+    expect(restored.ok, JSON.stringify(restored)).toBe(true);
+    const first = restored.data.item.restored_at;
+    expect(Date.parse(first ?? "")).toBeGreaterThanOrEqual(before - 1000);
+    const reader = await createSecondClient(ctx, "restored-at-reader");
+    expect((await reader.getItem(item.id)).data.item.restored_at).toBe(first);
+
+    const written = await client.updateItem(item.id, {
+      properties: { title: "written after" },
+      version: restored.data.item.version,
+    });
+    expect(written.ok, JSON.stringify(written)).toBe(true);
+    expect(written.data.item.restored_at).toBe(first);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await bin(item.id);
+    const [again] = await binned(client, {}, new Set([item.id]));
+    expect(again?.restored_at).toBe(first);
+
+    const moved = await client.transitionItem(item.id, "active");
+    expect(moved.ok, JSON.stringify(moved)).toBe(true);
+    const second = (await client.getItem(item.id)).data.item.restored_at;
+    expect(Date.parse(second ?? "")).toBeGreaterThan(Date.parse(first ?? ""));
   });
 
   it("records the time an item went to the bin, to any key that may read it, and clears it on restore", async () => {

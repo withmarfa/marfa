@@ -40,6 +40,7 @@ export interface Item {
   capture_latitude?: number | null;
   capture_longitude?: number | null;
   trashed_at: string | null;
+  restored_at: string | null;
   read_only: boolean;
   tags: string[];
 }

@@ -8,11 +8,10 @@ use serde_json::{Map, Value, json};
 
 use crate::display::ItemDisplay;
 use crate::error::{Code, FieldError, RuleError, field_code};
-use crate::schema::{OWN_COLUMNS, OWN_TABLE_TYPE, judge_item_columns};
+use crate::schema::{OWN_COLUMNS, OWN_ORDER, OWN_TABLE_TYPE, judge_item_columns, judge_item_order};
 use crate::wire::{WireEdgeType, WireType, label_from_name};
 
 const TITLE_PROPERTY: &str = "title";
-const OWN_ORDER: &str = "order";
 
 /// Optional fields every type takes, though no read of a type lists them, with each element's type.
 const EVERY_TYPE_TAKES: [(&str, &str); 2] = [("attachments", "object"), ("links", "string")];
@@ -1043,6 +1042,9 @@ impl Catalog {
         self.judge_kept_columns(type_id, written, held, Naming::Registered)?;
         if complete {
             self.judge_schedule(type_id, properties)?;
+            if written.contains_key(OWN_ORDER) || written.contains_key(OWN_COLUMNS) {
+                self.judge_own_order(type_id, properties)?;
+            }
         }
         if let Some(status) = StatusField::of(type_id, &resolved)
             && let Some(value) = written.get(&status.name)
@@ -1071,6 +1073,35 @@ impl Catalog {
         type_id == OWN_TABLE_TYPE || self.descends_from(type_id, OWN_TABLE_TYPE)
     }
 
+    /// Whether an item of the type names the order of its own table's rows in `order`.
+    pub fn reads_own_order(&self, type_id: &str) -> bool {
+        self.keeps_own_table(type_id)
+            && self
+                .resolved(type_id)
+                .is_ok_and(|declared| !declared.contains_key(OWN_ORDER))
+    }
+
+    /// Refuses an `order` that names none of the item's own columns a table can order by.
+    pub fn judge_own_order(
+        &self,
+        type_id: &str,
+        properties: &Map<String, Value>,
+    ) -> Result<(), RuleError> {
+        if !self.reads_own_order(type_id) {
+            return Ok(());
+        }
+        judge_item_order(properties).map_err(|issue| {
+            let message = issue.message();
+            RuleError::new(Code::InvalidProperties, format!("{OWN_ORDER}: {message}")).with_fields(
+                vec![FieldError::new(
+                    OWN_ORDER,
+                    field_code::INVALID_VALUE,
+                    message,
+                )],
+            )
+        })
+    }
+
     pub fn judge_kept_columns(
         &self,
         type_id: &str,
@@ -1080,22 +1111,6 @@ impl Catalog {
     ) -> Result<(), RuleError> {
         if !self.keeps_own_table(type_id) {
             return Ok(());
-        }
-        if properties.contains_key(OWN_ORDER)
-            && self
-                .resolved(type_id)
-                .is_ok_and(|declared| !declared.contains_key(OWN_ORDER))
-        {
-            let message =
-                "An item's own columns have no order: only a table a type declares names one.";
-            return Err(
-                RuleError::new(Code::InvalidProperties, format!("{OWN_ORDER}: {message}"))
-                    .with_fields(vec![FieldError::new(
-                        OWN_ORDER,
-                        field_code::INVALID_VALUE,
-                        message,
-                    )]),
-            );
         }
         let Some(columns) = properties.get(OWN_COLUMNS) else {
             return Ok(());
@@ -2107,7 +2122,8 @@ mod tests {
     }
 
     #[test]
-    fn an_order_beside_an_item_s_own_columns_is_refused_unless_the_type_declares_the_field() {
+    fn an_order_beside_an_item_s_own_columns_names_one_a_table_orders_by_unless_the_type_declares_the_field()
+     {
         let catalog = Catalog::from_wire(
             &held(json!([
                 {"id": "core.table", "fields": {"columns": {"type": "object"}}},
@@ -2118,22 +2134,43 @@ mod tests {
             ])),
             None,
         );
-        let columns = json!({"a": {"type": "datetime"}});
-        let judge = |type_id: &str, order: Option<&str>| {
-            let mut properties = json!({"title": "T", "columns": columns});
-            if let Some(order) = order {
-                properties["order"] = json!(order);
-            }
+        let columns = json!({"rank": {"type": "string"}, "done": {"type": "boolean"}});
+        let judge = |type_id: &str, order: Value| {
+            let properties = json!({"title": "T", "columns": columns, "order": order});
             catalog.validate_properties(type_id, properties.as_object().unwrap(), true)
         };
-        assert!(judge("core.table", None).is_ok());
-        assert!(judge("core.note", Some("a")).is_ok(), "the witness");
-        assert!(judge("app.acme.sorted", Some("a")).is_ok());
         for type_id in ["core.table", "app.acme.ledger"] {
-            let refused = judge(type_id, Some("a")).unwrap_err();
-            let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-            assert_eq!(paths, ["order"], "{type_id}");
+            assert!(judge(type_id, json!("rank")).is_ok(), "{type_id}");
+            assert!(judge(type_id, Value::Null).is_ok(), "{type_id}");
+            for refused in [json!("gone"), json!("done"), json!(3), json!("")] {
+                let error = judge(type_id, refused.clone()).unwrap_err();
+                let paths: Vec<&str> = error.fields.iter().map(|f| f.path.as_str()).collect();
+                assert_eq!(paths, ["order"], "{type_id} {refused}");
+            }
         }
+        assert!(judge("core.note", json!("gone")).is_ok());
+        assert!(judge("app.acme.sorted", json!("gone")).is_ok());
+    }
+
+    #[test]
+    fn an_order_is_judged_on_the_item_a_write_leaves() {
+        let catalog = Catalog::from_wire(
+            &held(json!([{"id": "core.table", "fields": {"columns": {"type": "object"}}}])),
+            None,
+        );
+        let held = json!({"order": "rank", "columns": {"rank": {"type": "string"}}});
+        let left = json!({"order": "rank", "columns": {"at": {"type": "datetime"}}});
+        let judge = |written: Value| {
+            catalog.validate_merged(
+                "core.table",
+                left.as_object().unwrap(),
+                true,
+                written.as_object().unwrap(),
+                held.as_object().unwrap(),
+            )
+        };
+        assert!(judge(json!({"columns": left["columns"]})).is_err());
+        assert!(judge(json!({"title": "T"})).is_ok(), "neither was written");
     }
 
     #[test]

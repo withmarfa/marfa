@@ -291,3 +291,50 @@ describe("a restore of an item that keeps a table", () => {
     expect((await working(destination).getItem(id)).status).toBe(404);
   });
 });
+
+describe("a restore of an item whose table has an order", () => {
+  it(
+    "restores an item's order with its table, and refuses an archive whose order names no column",
+    async () => {
+      const source = working(origin);
+      const made = await source.createItem({
+        type: "core.table",
+        properties: {
+          title: "Ranked",
+          columns: { name: { type: "string" }, rank: { type: "string" } },
+          order: "rank",
+        },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const id = made.data.item.id;
+      const written = await source.writeRows(id, "table", {
+        operations: [
+          { op: "put", values: { name: "second", rank: "b" } },
+          { op: "put", values: { name: "first", rank: "a" } },
+        ],
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      const exported = await archiveOf(source);
+
+      const broken = editLineFile(exported, "items", (text) =>
+        text.replace('"order":"rank"', '"order":"gone"'),
+      );
+      expect(readLineFile(broken, "items")).toContain('"order":"gone"');
+      const refused = await owner(destination).restoreArchive(broken);
+      expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+      expect(refused.error?.error.details).toMatchObject({
+        field: "properties.order",
+        item_id: id,
+      });
+
+      const restored = await owner(destination).restoreArchive(exported);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      const listed = await working(destination).listRows(id, "table");
+      expect(listed.data.data.map((row) => row.values.name)).toEqual([
+        "first",
+        "second",
+      ]);
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
+});

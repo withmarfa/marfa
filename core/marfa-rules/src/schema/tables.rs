@@ -19,6 +19,7 @@ pub const ITEM_KIND: &str = "item";
 pub const OWN_TABLE_TYPE: &str = "core.table";
 pub const OWN_COLUMNS: &str = "columns";
 pub const OWN_TABLE: &str = "table";
+pub const OWN_ORDER: &str = "order";
 /// How a column's values total: `count` is the rows that hold a value.
 pub const ADDS_UP: [&str; 5] = ["sum", "average", "min", "max", "count"];
 
@@ -374,6 +375,14 @@ fn keeps_as_defined(definition: &Obj, registry: &Registry) -> bool {
             .is_some_and(|chain| reaches_own_table(&chain))
 }
 
+// A type that declares an `order` field keeps that property for itself.
+fn chain_reads_own_order(chain: &[Obj]) -> bool {
+    reaches_own_table(chain)
+        && !chain.iter().any(|row| {
+            as_obj(row.get("fields")).is_some_and(|fields| fields.contains_key(OWN_ORDER))
+        })
+}
+
 fn reaches_own_table(chain: &[Obj]) -> bool {
     chain
         .iter()
@@ -382,6 +391,10 @@ fn reaches_own_table(chain: &[Obj]) -> bool {
 
 pub fn keeps_own_table(registry: &Registry, type_id: &str) -> bool {
     chain(registry, type_id).is_ok_and(|chain| reaches_own_table(&chain))
+}
+
+pub fn reads_own_order(registry: &Registry, type_id: &str) -> bool {
+    chain(registry, type_id).is_ok_and(|chain| chain_reads_own_order(&chain))
 }
 
 pub fn item_tables(
@@ -396,7 +409,16 @@ pub fn item_tables(
     {
         let mut raw = Obj::new();
         raw.insert(OWN_COLUMNS.into(), columns.clone());
-        tables.insert(OWN_TABLE.into(), Value::Object(normalize_table(&raw)));
+        if chain_reads_own_order(&chain)
+            && let Some(order) = properties.get(OWN_ORDER)
+        {
+            raw.insert(OWN_ORDER.into(), order.clone());
+        }
+        let mut table = normalize_table(&raw);
+        if order_of(&table).is_none() {
+            table.remove(OWN_ORDER);
+        }
+        tables.insert(OWN_TABLE.into(), Value::Object(table));
     }
     Ok(with_table_labels(&tables))
 }
@@ -474,7 +496,7 @@ fn validate_tables(
             stray,
             errors,
         );
-        validate_order(table, &path, errors);
+        validate_order(table, &format!("{path}.order"), errors);
         if let Some((_, owner, held)) = inherited.iter().find(|(held, _, _)| held == name)
             && !restates(name, table, held)
         {
@@ -503,8 +525,18 @@ fn validate_tables(
     }
 }
 
-fn validate_order(table: &Obj, path: &str, errors: &mut Vec<Issue>) {
-    let Some(order) = table.get("order") else {
+/// An item's `order` beside its own `columns`; `null` names none.
+pub fn judge_item_order(properties: &Obj) -> Result<(), Issue> {
+    if properties.get(OWN_ORDER).is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    validate_order(properties, OWN_ORDER, &mut errors);
+    errors.pop().map_or(Ok(()), Err)
+}
+
+fn validate_order(table: &Obj, field: &str, errors: &mut Vec<Issue>) {
+    let Some(order) = table.get(OWN_ORDER) else {
         return;
     };
     let columns = as_obj(table.get("columns"));
@@ -519,7 +551,7 @@ fn validate_order(table: &Obj, path: &str, errors: &mut Vec<Issue>) {
         return;
     }
     errors.push(Issue::new(
-        format!("{path}.order"),
+        field,
         format!("the name of one of the table's {} columns", names(&ORDER_KINDS)),
         match (named, held_kind) {
             (Some((name, _)), Some(held)) => format!("\"{name}\", a {held} column"),
