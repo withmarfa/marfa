@@ -12,13 +12,6 @@ import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * Totals by group on a device (`device.md`, "Reading a table on a device"),
- * against a fresh server and the real binary: the copy groups a table it
- * holds whole as the server does, with the waiting writes laid over, in the
- * device's zone when the read names none, and asks the server otherwise.
- */
-
 let server: FreshServer;
 let working: MarfaClient;
 let minter: MarfaClient;
@@ -273,7 +266,6 @@ describe("totals by group on a device", () => {
       });
     }
 
-    // The receipt's ID is a key where the key reads notes, and null where it does not.
     const byReceipt = { group: [{ by: "values.receipt" }] };
     const owner = value(await deviceGroups(device, item, byReceipt));
     expect(owner.groups.map((group) => group.key)).toEqual([receipt, null]);

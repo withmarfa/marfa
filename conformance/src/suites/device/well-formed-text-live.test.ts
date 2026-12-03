@@ -54,7 +54,6 @@ function device(store: string): CliDevice {
   });
 }
 
-/** The wire text of a create whose property name and value hold `text`. */
 function create(id: string, text: string): string {
   return JSON.stringify({
     id,

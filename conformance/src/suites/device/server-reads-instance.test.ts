@@ -251,10 +251,8 @@ const BYTES = Buffer.from("a file the copy names by its hash");
 
 interface HeldOperation {
   name: string;
-  /** Scripts what the operation asks for beyond the hydration. */
   script: (harness: Harness) => void;
   run: (harness: Harness) => Promise<Outcome<unknown>>;
-  /** The request that carries what the copy holds. */
   carries: (request: RecordedRequest) => boolean;
 }
 
@@ -316,7 +314,6 @@ const OPERATIONS: HeldOperation[] = [
   },
 ];
 
-/** What `operation` sent, and answered, once the copy's address names `instance`. */
 async function sentUnder(operation: HeldOperation, replaced: boolean) {
   harness = await startHarness("server-reads-held");
   const { server, device } = harness;
@@ -401,8 +398,6 @@ describe("an operation that sends what the copy holds", () => {
     refusesHeldToAnother("a file fetched by its hash"));
 });
 
-/** What a follow owing a look at `read_only` sent, the root naming another
- *  instance from the moment its stream opened where `replaced`. */
 async function lookedUnder(replaced: boolean) {
   harness = await startHarness("server-reads-look");
   const { server, device } = harness;
@@ -502,25 +497,15 @@ const CREDENTIAL_ENDED: SseFrame = {
 /** The read of the log's head, ended before it names the head. */
 const HEAD_ENDED: Answer = { kind: "sse", frames: [CREDENTIAL_ENDED] };
 
-/** A call whose request the server refuses once for an expired credential. */
 interface Renewed {
-  /** The call, after `device --db <store>`. */
   args: string[];
-  /** Whether the copy is hydrated before the call. */
   held: boolean;
-  /** Whether `script` runs before the hydration, for a stream whose answers follow the hydration's own. */
   early?: boolean;
-  /** Scripts answers the hydration's own `/events` answers follow, for a read it makes itself. */
   before?: (server: Harness["server"]) => void;
-  /** What a hydration's question about the head answers, made afresh for each run. */
   replay?: () => (cursor: string) => Answer;
-  /** Whether the hydration's second page goes unrefused, so the only renewal is the stream's. */
   pageKept?: boolean;
-  /** Whether a hydration is cut off at its second page before the call, so the call resumes it. */
   interrupted?: boolean;
-  /** Scripts the refused request, and anything the hydration needs. */
   script: (server: Harness["server"]) => void;
-  /** The request refused, then sent again. */
   repeats: (request: RecordedRequest) => boolean;
 }
 

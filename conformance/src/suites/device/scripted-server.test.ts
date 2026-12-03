@@ -8,20 +8,6 @@ import {
 } from "../../device/marfa-answers.js";
 import { acceptUploads, hashOf, scriptBlob } from "./harness.js";
 
-/**
- * The stimuli, before any device is asked to answer them.
- *
- * Every verdict a device has to reach starts with something the server did,
- * and several of those things the real server cannot be asked for — a dropped
- * connection, a server at rest, a spent credential, a refusal repeated until a
- * ceiling. This file proves the scripted server produces each of them, so a
- * fixture that later reports a device failing to classify one is reporting the
- * device rather than a stimulus that never arrived.
- *
- * `fidelity.test.ts` is the other half: it holds these same answers against
- * the real server's for every case the real server can produce.
- */
-
 let server: ScriptedServer | undefined;
 
 afterEach(async () => {

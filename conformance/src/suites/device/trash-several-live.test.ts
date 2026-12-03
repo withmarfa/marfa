@@ -16,12 +16,6 @@ import {
 } from "../../utils/setup.js";
 import { requireModule } from "./harness.js";
 
-/**
- * A preview and a trash of several items through the binding against a real
- * server, which decides what a trash takes with an item and what its digest
- * stands for.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -59,7 +53,6 @@ async function note(title: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** `child` beneath `parent`, which a trash of the parent takes with it. */
 async function beneath(parent: string, child: string): Promise<void> {
   const edge = await client.createEdge({
     from_id: parent,

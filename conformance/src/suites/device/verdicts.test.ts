@@ -24,16 +24,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/**
- * "The server answers with a verdict."
- *
- * Six verdicts, and the set is closed. An open set means a default branch in
- * practice, and a default branch is where a refusal becomes a retry and a
- * merge becomes a silent overwrite. The three a successful answer can carry
- * are told apart by one field rather than by comparing items, because every
- * answer carries fields the server stamped and the device never sent.
- */
-
 const SIX = [
   "accepted",
   "merged",
@@ -59,7 +49,6 @@ function held() {
   };
 }
 
-/** Queue one update to the held item and drain once. */
 async function updateAndDrain(
   harness: Harness,
   update: ScriptedWrites["update"],
@@ -92,10 +81,6 @@ describe("the set is closed", () => {
     harness = await hydratedHarness("verdicts-closed", { items: held() });
     const reached = new Set<string>();
 
-    // One answer per verdict, each the answer its statement names. Driven
-    // through the device rather than asserted about a table, because the
-    // question is what the device does with an answer and not what a list
-    // in the source says.
     const cases: Array<{
       update: ScriptedWrites["update"];
       read?: ScriptedWrites["read"];
@@ -195,10 +180,6 @@ describe("the set is closed", () => {
   });
 
   it("tells the three successful verdicts apart by the resolution the answer carries", async () => {
-    // The same item, the same version, the same fields on the way back. The
-    // only thing that differs is what the answer reports about resolving,
-    // which is the statement: a device reads that rather than comparing the
-    // item it got against the item it imagined.
     const row = wireItem({
       id: HELD.id,
       version: 4,
@@ -270,9 +251,6 @@ describe("the server took the write", () => {
     const read = await harness.device.get(HELD.id);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    // The version and the stamped fields both, because those are the ones
-    // the device never sent: a copy that kept its own is a copy of an item
-    // the server never wrote.
     expect(
       read.value.version,
       "the copy kept its own version after an accepted write, so the next update is based on a version the server never minted",
@@ -295,8 +273,6 @@ describe("the server took the write", () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
 
-    // A natural-key upsert: the server answers 200 with the item it already
-    // held, under a different id than the one this device minted.
     const theirs = "01a00000-0000-7000-8000-0000000000cc";
     scriptWrites(harness.server, {
       create: [
@@ -404,8 +380,6 @@ describe("the server took the write", () => {
     const read = await harness.device.get(HELD.id);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    // Both halves of the returned item, because the point of a merge is that
-    // the item carries the device's field and the other writer's.
     expect(read.value.properties.title).toBe("mine");
     expect(
       read.value.properties.body,
@@ -426,7 +400,6 @@ describe("the server took the write", () => {
           }),
         ),
       ],
-      // Another device wrote between the answer and the read.
       [
         answers.updated(
           wireItem({
@@ -536,10 +509,7 @@ describe("the server took the write", () => {
     );
     expect(report.verdicts[0]?.conflicted_copy_id).toBe(sibling);
 
-    // The answer names the sibling and carries only the item written to, so
-    // a read of the sibling straight after the drain races the stream. The
-    // read after the catch-up below is the witness that the copy can hold
-    // it.
+    // The answer names the sibling and carries only the item written to, so a read of the sibling straight after the drain races the stream: the read after the catch-up below is the witness that the copy can hold it.
     const before = await device.get(sibling);
     expect(
       before.ok,
@@ -565,7 +535,6 @@ describe("the server took the write", () => {
   });
 });
 
-/** The body of a scripted JSON answer. */
 function bodyOf(answer: ReturnType<typeof answers.created>): unknown {
   if (answer.kind !== "json") throw new Error("a json answer has a body");
   return answer.body;
@@ -702,7 +671,6 @@ describe("a conflicted copy names its original", () => {
       edge_type: "derived-from",
     });
 
-  /** Reads the copy's link from both ends, in the store as `device` opens it. */
   async function expectLinked(
     device: Harness["device"],
     original: string,
@@ -853,8 +821,6 @@ describe("the server did not take the write", () => {
     const report = await updateAndDrain(
       harness,
       [refusal(403, "type_forbidden", "this key may not write core.note")],
-      // The read a refusal is reconciled against: the server's item, which
-      // still carries what it held before the write it declined.
       [
         answers.updated(
           wireItem({
@@ -883,7 +849,6 @@ describe("the server did not take the write", () => {
       },
     });
 
-    // Not sent again, and the copy is put back to what the server holds.
     const sentBefore = harness.server.requests.filter(
       (request) => request.method === "PATCH",
     ).length;
@@ -910,8 +875,6 @@ describe("the server did not take the write", () => {
     const report = await updateAndDrain(
       harness,
       [refusal(403, "type_forbidden", "this key may not write core.note")],
-      // The first read meets a server that cannot answer; the next is the
-      // item as another device has since left it.
       [
         refusal(503, "write_contention", "the write lock is busy"),
         answers.updated(
@@ -1157,7 +1120,6 @@ describe("the server did not take the write", () => {
     scriptWrites(harness.server, {
       update: [
         refusal(400, "invalid_properties", "Invalid properties", {
-          // The second entry names no property, so it is no field's.
           errors: [{ field: "title", message: "Too long" }, { message: "Bad" }],
         }),
         refusal(403, "type_not_permitted", "this key may not write core.note", {
@@ -1251,7 +1213,6 @@ describe("the server did not take the write", () => {
       "a blocked write was counted toward the ceiling, and a block is not a failure: it would die waiting for a person",
     ).toBe(0);
 
-    // Passed over by the next drain rather than retried.
     const before = harness.server.requests.length;
     const again = await harness.device.drain();
     expect(again.ok).toBe(true);
@@ -1265,7 +1226,6 @@ describe("the server did not take the write", () => {
       "the drain counted a blocked write as sent, so its own report disagrees with what went out",
     ).toBe(0);
 
-    // And the queue still reports it, which is how a person finds it.
     const queue = await harness.device.queue();
     expect(queue.ok).toBe(true);
     if (!queue.ok) return;
@@ -1307,7 +1267,6 @@ describe("the server did not take the write", () => {
       "five counted refusals did not kill the write, so a device retries a failure that never clears forever",
     ).toBe("dead");
 
-    // Terminal: a further drain does not send it.
     const before = harness.server.requests.length;
     expect((await harness.device.drain()).ok).toBe(true);
     expect(
@@ -1332,8 +1291,6 @@ describe("a verdict is reported, not acted on", () => {
     ).toBe("blocked");
     expect(report.verdicts[0]?.reason).toBe("conflict_unresolved");
 
-    // The copy is untouched: no merge, no version minted, nothing written
-    // on the device's own authority.
     const read = await harness.device.get(HELD.id);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
@@ -1342,8 +1299,6 @@ describe("a verdict is reported, not acted on", () => {
       "the device advanced the version of an item the server refused to change, which is a version it minted",
     ).toBe(HELD.version);
 
-    // And the envelope is kept whole, because what a device reports has to
-    // be what it was told.
     const queue = await harness.device.queue();
     expect(queue.ok).toBe(true);
     if (!queue.ok) return;
@@ -1371,7 +1326,6 @@ describe("a verdict is reported, not acted on", () => {
 
     scriptWrites(harness.server, {
       create: [refusal(400, "invalid_properties", "body is required")],
-      // The create was refused, so the server holds no such item.
       read: [refusal(404, "item_not_found", "no such item")],
     });
     const drained = await harness.device.drain();
@@ -1435,8 +1389,6 @@ describe("a verdict is reported, not acted on", () => {
       if (!edit.ok) return;
 
       scriptWrites(harness.server, {
-        // The first answer was too large to keep and was lost on the way, so
-        // the repeat carries only its status (`errors/idem-not-retained-status`).
         create: [
           refusal(
             422,

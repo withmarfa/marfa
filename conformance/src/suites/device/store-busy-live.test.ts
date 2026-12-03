@@ -72,7 +72,6 @@ function scratch(label: string): string {
   return base;
 }
 
-/** A gate a debug build waits at, named by `fault` in `MARFA_TEST_FAULT`. */
 class Gate {
   readonly path: string;
 
@@ -87,7 +86,6 @@ class Gate {
     return { MARFA_TEST_FAULT: `${this.fault}=${this.path}` };
   }
 
-  /** How many times the device has reached the gate. */
   reached(): number {
     try {
       return Number(readFileSync(`${this.path}.ready`, "utf8").trim()) || 0;
@@ -96,12 +94,9 @@ class Gate {
     }
   }
 
-  /** When each reach was let go, by reach. */
   readonly releasedAt = new Map<number, number>();
-  /** When `contend` saw each reach, by reach. */
   readonly seenAt = new Map<number, number>();
 
-  /** Lets every reach up to `through` go on. */
   release(through: number): void {
     this.releasedAt.set(through, Date.now());
     const next = `${this.path}.release.next`;
@@ -145,7 +140,6 @@ class Gate {
   }
 }
 
-/** Another program's commit to the store, as a tool a person saves with. */
 function outsideWrite(store: string, reach: number): void {
   const db = new DatabaseSync(store, { timeout: 10_000 });
   try {
@@ -204,7 +198,6 @@ async function serverCreate(title: string, body: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** A hydrated working copy of this run's items of `types`. */
 async function hydratedDevice(
   label: string,
   types = ["core.note"],
@@ -221,7 +214,6 @@ async function hydratedDevice(
   return device;
 }
 
-/** A folder of this run's notes, hydrated, holding one pushed note. */
 async function pushedFolder(label: string, title: string): Promise<CliFolder> {
   const base = scratch(label);
   const dir = join(base, "notes");
@@ -245,7 +237,6 @@ async function pushedFolder(label: string, title: string): Promise<CliFolder> {
   return folder;
 }
 
-/** Gives the note at `path` a new body, keeping its frontmatter. */
 function rewrite(path: string, body: string): void {
   const text = readFileSync(path, "utf8");
   const end = text.indexOf("\n---\n", 4);
@@ -336,7 +327,6 @@ it("says once that another program kept a watch's pass from writing to the folde
   expect(count(watch.stderr, BUSY_NOTICE), watch.stderr).toBe(1);
 });
 
-/** A device holding one note it made and has not sent. */
 async function queuedNote(
   label: string,
   title: string,
@@ -470,7 +460,6 @@ interface StepsPage {
   next_cursor: string | null;
 }
 
-/** An item of a type of this run's own whose `steps` table holds `count` rows. */
 async function itemWithRows(
   label: string,
   count: number,

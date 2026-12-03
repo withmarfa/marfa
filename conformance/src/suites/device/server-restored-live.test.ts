@@ -31,15 +31,6 @@ import { DAY_MS } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A server put back to an earlier copy of its data directory, as a volume
- * snapshot or a file backup puts it back, with a device that wrote to it
- * after the copy was taken (`device.md`, "A server restored to an earlier
- * point"). The device reaches the server through a proxy whose address stays
- * the same when the restored server takes the original's place, as an
- * instance restored behind the same address does.
- */
-
 const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
 const proxies: Server[] = [];
 const servers: FreshServer[] = [];
@@ -63,32 +54,19 @@ function value<T>(answer: Outcome<T>): T {
   return answer.value;
 }
 
-/** A server, the device that writes to it and a client of its own. */
 interface World {
   original: FreshServer;
   device: CliDevice;
-  /** A client of the server the proxy reaches now. */
   client(): MarfaClient;
-  /** An operator client of the server the proxy reaches now. */
   operator(): MarfaClient;
-  /** The private control socket of the server the proxy reaches now. */
   socket(): string;
-  /** The address of the server the proxy reaches now. */
   upstream(): string;
-  /** The requests the device sent, as `METHOD /path`, oldest first. */
   sent: string[];
-  /** Stops the original and puts the server booted from `image` in its place. */
   restore(image: string): Promise<void>;
-  /** From now on, answers in the server's place each request `answer` returns an answer for. */
   answerInstead(answer: Instead): void;
-  /** From now on, drops the server's answer to each request `lose` names, once the server has answered. */
   loseAnswers(lose: (method: string, path: string) => boolean): void;
 }
 
-/**
- * An answer the proxy gives in the server's place, by method and path, naming
- * the contract the server's own answers name.
- */
 type Instead = (
   method: string,
   path: string,
@@ -230,10 +208,6 @@ async function note(
   return { id: made.data.item.id, version: made.data.item.version };
 }
 
-/**
- * Drains the queue and clears the writes the server answered, so the queue
- * holds only what the copy queues after.
- */
 async function sent(device: CliDevice): Promise<DrainReport> {
   const report = value(await device.drain());
   value(await device.forget());
@@ -251,10 +225,6 @@ async function queue(device: CliDevice): Promise<QueuedWrite[]> {
   return value(await device.queue());
 }
 
-/**
- * The writes queued, each blocked as one that would put back what the
- * restored server lost, as `[kind, the item or edge it names]`, sorted.
- */
 async function keptBlocked(
   device: CliDevice,
 ): Promise<Array<[string, string]>> {
@@ -371,7 +341,6 @@ describe("a server restored behind work this device sent it", () => {
       const w = await world("restored-anchor");
       value(await w.device.catchUp());
       const image = await w.original.image();
-      // Made by another client, so only the log can tell the copy it is gone.
       const elsewhere = await note(w.client(), "made elsewhere");
       expect(value(await w.device.catchUp()).applied).toBe(1);
 
@@ -450,7 +419,6 @@ describe("a server restored behind work this device sent it", () => {
         }),
       );
       expect((await sent(w.device)).answered).toBe(1);
-      // The stream shows the edit, so no receipt of it is left unseen.
       const cursor = value(await w.device.catchUp()).cursor;
 
       await w.restore(image);
@@ -580,7 +548,6 @@ describe("a server restored behind work this device sent it", () => {
       expect(refused.verdicts.map((verdict) => verdict.verdict)).toEqual([
         "refused",
       ]);
-      // A refused edit is not shown, and the item it was refused for stays.
       expect(
         value(await w.device.get(id)).properties.title,
         "the read after the refusal let go of an item the server gave the copy",
@@ -827,7 +794,6 @@ describe("a server restored behind work this device sent it", () => {
         ["replace_tags", "replace_tags", "update_item", "update_item"],
       );
 
-      // Another writer changes the tags of one item before the person releases.
       const changed = await w.client().addTags(other.id, ["added-since"]);
       expect(changed.status, JSON.stringify(changed.error)).toBe(200);
       value(await w.device.release({ reason: "server_restored" }));
@@ -935,7 +901,6 @@ describe("a server restored behind work this device sent it", () => {
       await sent(w.device);
 
       await w.restore(image);
-      // A slice of other types clears the copy rather than fill it again.
       value(await w.device.hydrate(["core.note", "core.task"], "library"));
 
       expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
@@ -1033,7 +998,6 @@ describe("a server restored behind work this device sent it", () => {
       const w = await world("restored-unclaimed");
       value(await w.device.catchUp());
       const image = await w.original.image();
-      // Claimed after the backup, so the restored server's key lacks it.
       await claim(w, "restored-unclaimed-folder");
       const id = await keyed(
         w,
@@ -1186,7 +1150,6 @@ async function claim(w: World, source: string): Promise<string> {
 
 type Operation = Record<string, unknown>;
 
-/** A type with a `steps` table, and an item of it with the rows `operations` write. */
 async function steps(
   client: MarfaClient,
   label: string,
@@ -1220,7 +1183,6 @@ async function steps(
   return { type, items: made };
 }
 
-/** The rows of an item's `steps` table the server holds now, as `id: count`. */
 async function serverSteps(
   client: MarfaClient,
   item: string,
@@ -1234,7 +1196,6 @@ async function serverSteps(
   );
 }
 
-/** The rows of an item's `steps` table the copy shows, as `id: count`. */
 async function copySteps(
   device: CliDevice,
   item: string,
@@ -1387,7 +1348,6 @@ describe("table rows a server restored behind lost", () => {
       const image = await w.original.image();
       value(await w.device.writeRows(written, "steps", [put(lost, 10)]));
       await sent(w.device);
-      // The stream shows the batch, so no receipt of it is left unseen.
       value(await w.device.catchUp());
 
       await w.restore(image);

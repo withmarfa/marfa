@@ -24,16 +24,6 @@ import { refusalLine } from "../../device/cli-adapter.js";
 import type { Answer, Responder } from "../../device/scripted-server.js";
 import type { ScriptedServer } from "../../device/scripted-server.js";
 
-/**
- * "A long call can be stopped."
- *
- * An app that starts a hydration, a catch-up or a drain from a view that then
- * goes away has to be able to end it: left to run, a hydration of a large copy
- * goes on for as long as the copy is large, on a thread nobody is waiting on.
- * The binary's own stop is Ctrl-C, which these fixtures send to the command
- * while it is waiting on the server.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -41,7 +31,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** Exit 3 is the code a call that did not finish leaves by. */
 const UNFINISHED = 3;
 
 function creates(server: ScriptedServer): number {
@@ -50,7 +39,6 @@ function creates(server: ScriptedServer): number {
   ).length;
 }
 
-/** A create door that takes every write it is sent, and reads each back. */
 function accepting(
   server: ScriptedServer,
 ): Extract<Responder, (...args: never[]) => unknown> {
@@ -173,7 +161,6 @@ describe("stopping a hydration", () => {
       /^\/items\/[^/]+$/,
       refusal(404, "item_not_found", "none"),
     );
-    // The store is made by its state report (45).
     expect((await device.status()).ok).toBe(true);
     expect(
       (
@@ -422,7 +409,6 @@ describe("stopping a drain", () => {
     let release = (): void => {};
     const until = new Promise<void>((resolve) => (release = resolve));
     const taking = accepting(server);
-    // The server's record of the key: the same answer, said to be one.
     const replaying: Responder = (request) => {
       const answer = taking(request);
       return answer.kind === "json"
@@ -517,7 +503,6 @@ describe("stopping a drain", () => {
       tags: [
         // Answered only once the test ends, as a server that holds a write.
         { kind: "gated", until, then: answer },
-        // The server's record of the key.
         answer.kind === "json"
           ? { ...answer, headers: { "Idempotency-Replayed": "true" } }
           : answer,
@@ -764,7 +749,6 @@ describe("stopping a call that cannot be stopped at once", () => {
 });
 
 describe("stopping a call whose first request is not answered", () => {
-  /** Holds `command` until `path` is asked, then sends one Ctrl-C. */
   async function stoppedWhileAsking(
     server: ScriptedServer,
     device: Harness["device"],

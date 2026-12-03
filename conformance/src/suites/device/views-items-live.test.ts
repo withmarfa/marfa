@@ -26,7 +26,6 @@ interface Case {
   atLeast: number;
   /** When set, the listing holds this many, so a wider answer cannot pass. */
   exact?: number;
-  /** What the device's group keys must be, for a view that groups. */
   groupKeys?: (keys: unknown[]) => void;
 }
 

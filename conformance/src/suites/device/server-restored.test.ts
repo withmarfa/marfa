@@ -15,13 +15,6 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * A server put back to an earlier copy of its database, as the device sees
- * it through a scripted server: a log that reuses the ids it gave after that
- * point, and a write it answered that it no longer holds. The live fixtures
- * in `server-restored-live.test.ts` restore a real server.
- */
-
 let harness: Harness | undefined;
 afterEach(async () => {
   await harness?.stop();
@@ -34,10 +27,6 @@ function lastEventIds(h: Harness): string[] {
     .map((request) => request.headers["last-event-id"] ?? "(none)");
 }
 
-/**
- * A copy hydrated at 10 that has taken event 11, which created `n1`. Each
- * later stream answers what `next` returns.
- */
 async function tookEleven(label: string, next: () => Answer): Promise<Harness> {
   harness = await startHarness(label);
   const h = harness;
@@ -120,7 +109,6 @@ describe("a stream that carries an event at the cursor of a copy that took none"
 });
 
 describe("a write the server answered and no longer holds", () => {
-  /** A read of the item at the version the server answered its create with. */
   function held(id: string): Answer {
     return {
       kind: "json",
@@ -131,10 +119,6 @@ describe("a write the server answered and no longer holds", () => {
     };
   }
 
-  /**
-   * A copy hydrated at 10 that created an item and drained it, with the
-   * server answering a read of that item as `read` says.
-   */
   async function drainedCreate(
     label: string,
     read: (id: string) => Answer,

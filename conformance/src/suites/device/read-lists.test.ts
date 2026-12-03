@@ -3,15 +3,6 @@ import type { WireItemOptions } from "../../device/marfa-answers.js";
 import type { DeviceUnderTest, Outcome } from "../../device/protocol.js";
 import { scriptHydration, startHarness, type Harness } from "./harness.js";
 
-/**
- * A local list or search that names several types or several states, read
- * from the copy alone as the server reads the same lists
- * (`search-and-filters/type-list` and `search-and-filters/state-list`).
- *
- * Every case seeds an item the lists leave out, so a device that ignored a list
- * and one that read only its first entry both fail.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -21,7 +12,6 @@ afterEach(async () => {
 
 const WORD = "zqreadlists";
 
-/** Created in this order, oldest first, so a created-at sort is known. */
 const ROWS = [
   { id: "live-note", type: "core.note", state: "active" },
   { id: "filed-note", type: "core.note", state: "archived" },

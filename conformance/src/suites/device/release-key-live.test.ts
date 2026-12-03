@@ -16,12 +16,6 @@ import {
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * Which key a released item write goes out under (`queue-and-verdicts.md`,
- * "Releasing, withdrawing and discarding"), against the real server through a
- * proxy that can lose an answer after the server has written it.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -54,7 +48,6 @@ function value<T>(answer: Outcome<T>): T {
   return answer.value;
 }
 
-/** What the proxy does with a write to the watched path once the server has written it. */
 type Fate = "pass" | "lose" | "in-flight";
 
 interface Sent {
@@ -64,10 +57,6 @@ interface Sent {
   code: string | null;
 }
 
-/**
- * Passes every request to the server. A request to `watched` is written by
- * the server whatever `fate` says, and then answered as it says.
- */
 async function proxy(
   watched: (request: IncomingMessage) => boolean,
   upstreamUrl: () => string = () => apiUrl,

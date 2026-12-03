@@ -6,12 +6,7 @@ import { keychainEnv } from "../../utils/keychain.js";
 import { KEY, requireBinary } from "./harness.js";
 import { NO_KEYCHAIN, marfa, refusal } from "./types-scaffold.shared.js";
 
-/**
- * "A starting definition for a type, printed offline."
- *
- * The binary against a scripted server that records every request, so that
- * "it sent nothing" is read off a server that is known to hear what is sent.
- */
+/** The binary against a scripted server that records every request, so that "it sent nothing" is read off a server known to hear what is sent. */
 
 let server: ScriptedServer | undefined;
 afterEach(async () => {
@@ -22,7 +17,6 @@ afterEach(async () => {
 const scaffold = (args: string[], env: Record<string, string> = NO_KEYCHAIN) =>
   marfa(["--json", "types", "scaffold", ...args], env);
 
-/** A refusal the command made, with nothing printed to standard output. */
 async function refused(args: string[], code: string, exit: number) {
   const ran = await scaffold(args);
   expect(ran.code, ran.stderr).toBe(exit);
@@ -105,7 +99,6 @@ describe("a starting definition for a type", () => {
       "GET /types",
     ]);
 
-    // The same definition, and the refusals, send nothing more.
     const printed = await scaffold(
       ["user.recipe", "--field", "title:string"],
       named,

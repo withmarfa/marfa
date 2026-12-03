@@ -6,13 +6,6 @@ import type { Item, Outcome } from "../../device/protocol.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * An update a caller queues exact names the version the copy held
- * (`queue-and-verdicts/exact-update-sent`), so the server refuses it, merging
- * nothing, once another writer has moved the item. Against a real server and
- * the real binary, with a second device or a direct write as the other writer.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -72,7 +65,6 @@ it("refuses a queued move to the feed once another device has edited the item, w
   const a = await device("a");
   const b = await device("b");
 
-  // Offline, A moves both notes to the feed, the first exact.
   const exact = value(
     await a.update(moved, {
       properties: {},
@@ -92,7 +84,6 @@ it("refuses a queued move to the feed once another device has edited the item, w
   expect(merged.body).not.toHaveProperty("version_match");
   expect((await held(a, moved)).tier).toBe("feed");
 
-  // B renames both.
   for (const id of [moved, witness]) {
     value(
       await b.update(id, {

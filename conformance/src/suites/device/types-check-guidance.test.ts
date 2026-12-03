@@ -4,13 +4,6 @@ import { describe, expect, it } from "vitest";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { NO_KEYCHAIN, marfa } from "./types-scaffold.shared.js";
 
-/**
- * "The guidance a folder of type definitions keeps in Markdown files."
- *
- * The binary against folders it makes: each `<id>.json` with an `<id>.md`
- * beside it, as `types register --file` reads the pair.
- */
-
 interface Verdict {
   ok: boolean;
   checked: number;
@@ -228,7 +221,6 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
       { code: "guidance_file_without_definition" },
     ]);
 
-    // A folder of guidance with no definition at all is refused too.
     const alone = await verdictOf(folderOf({ "acme.recipe.md": "x" }), 1);
     expect(problemsOf(alone, "acme.recipe.md")).toMatchObject([
       { code: "guidance_file_without_definition" },
@@ -261,7 +253,6 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
       { path: "guidance" },
     ]);
 
-    // A link is followed to the file it names.
     const folder = folderOf({
       "acme.recipe.json": definition("acme.recipe"),
       "acme.target.txt": over,

@@ -26,24 +26,11 @@ import {
   type BindingHarness,
 } from "./harness.js";
 
-/**
- * A preview and a trash of several items, and what a purge shares with them,
- * through the binding against a scripted server: the command line offers
- * neither the preview nor the trash, and holding either open while a second
- * call writes needs one process.
- */
-
-/** Named by the trash, and under a natural key. */
 const NAMED = "01900000-0000-7000-8000-0000000000a1";
-/** Listed as taken with `NAMED`, and under a natural key. */
 const TAKEN = "01900000-0000-7000-8000-0000000000a2";
-/** No part of any trash. */
 const OTHER = "01900000-0000-7000-8000-0000000000a3";
-/** In the bin, for a purge, and under a natural key. */
 const BINNED = "01900000-0000-7000-8000-0000000000a4";
-/** The child of `OTHER` by `EDGE`. */
 const CHILD = "01900000-0000-7000-8000-0000000000a5";
-/** `parent-of` from `OTHER`, which a move takes to start from another item. */
 const EDGE = "01900000-0000-7000-8000-0000000000e1";
 const SOURCE = "fixture-source";
 
@@ -66,7 +53,6 @@ function row(id: string, extra: Partial<WireItemOptions> = {}) {
 }
 
 interface Copy extends BindingHarness {
-  /** What the next requests for each door are answered. */
   script: {
     preview: Answer;
     trash: Answer;
@@ -85,7 +71,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** An answer the server keeps back until the fixture opens it. */
 function gated(then: Answer): { answer: Answer; open: () => void } {
   let open!: () => void;
   const until = new Promise<void>((resolve) => {
@@ -113,7 +98,6 @@ function previewOf(
   };
 }
 
-/** The preview of `previewOf` as the server sends it. */
 function previewAnswer(preview: BindingTrashPreview): Answer {
   return {
     kind: "json",
@@ -135,7 +119,6 @@ const PLAN_CHANGED = refusal(
   "What the trash would take has changed",
 );
 
-/** The server's log once it has taken the trash. */
 function trashedLog(...ids: string[]): Answer {
   const head = String(10 + ids.length);
   return copyReplay(
@@ -196,7 +179,6 @@ async function copy(label: string): Promise<Copy> {
   server.answer("POST", "/items/trash-preview", () => script.preview);
   server.answer("POST", "/items/trash", () => script.trash);
   server.answer("POST", /^\/items\/[^/]+\/purge$/, () => script.purge);
-  // A view or a folder write that reaches the server, which refuses it.
   server.answer(
     "PATCH",
     /^\/(views|folders)\/[^/]+$/,
@@ -239,8 +221,6 @@ async function refused<T>(answer: PromiseLike<Outcome<T>>) {
   return outcome.refusal;
 }
 
-/** What a refused trash lists as waiting, read from the details the binding's
- *  error carries in `local`: each write's id and the item it waits for. */
 function waitingIn(why: Refusal): Array<{ id: string; item: string }> {
   const { local } = JSON.parse(why.raw) as {
     local?: { code?: string; details?: { writes?: unknown } };
@@ -249,7 +229,6 @@ function waitingIn(why: Refusal): Array<{ id: string; item: string }> {
   return (local?.details?.writes ?? []) as Array<{ id: string; item: string }>;
 }
 
-/** Each queued write as the queue holds it, to compare before and after. */
 async function queued(device: BindingDevice) {
   return (await value(device.queue())).map((write) => ({
     id: write.id,
@@ -258,7 +237,6 @@ async function queued(device: BindingDevice) {
   }));
 }
 
-/** The items the copy holds in the bin, besides the one it began with. */
 async function binned(device: BindingDevice): Promise<string[]> {
   const listed = await value(
     device.call<{ items: Array<{ id: string }> }>("list", {
@@ -475,10 +453,8 @@ describe("a trash of several items", () => {
   });
 });
 
-/** Where a queued write stands while it waits. */
 type Waiting = "unanswered" | "blocked" | "dead";
 
-/** Drains the queue until the write `door` answers is in `state`. */
 async function settleAs(
   { server, device }: Copy,
   state: Waiting,
@@ -513,7 +489,6 @@ async function settleAs(
 const verdicts = async (device: BindingDevice) =>
   (await queued(device)).map((write) => write.verdict?.verdict ?? "unanswered");
 
-/** A create under `id`'s natural key, left in `state`. */
 async function waitingCreate(
   started: Copy,
   id: string,
@@ -714,7 +689,6 @@ describe("a purge while a create under the item's natural key waits", () => {
   );
 });
 
-/** Starts a trash or a purge and holds it at the server, which then refuses it. */
 async function held(
   { server, device, script }: Copy,
   removal: "trash" | "purge",
@@ -822,7 +796,6 @@ describe("a removal holds its items until it returns", () => {
         "/items",
         refusal(400, "validation_error", "Not that one"),
       );
-      // What the device reads back after the refusals.
       server.copyAnswer(
         "GET",
         /^\/items\/[^/]+$/,

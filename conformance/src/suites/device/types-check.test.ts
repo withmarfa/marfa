@@ -8,13 +8,7 @@ import { tempFolder } from "../../utils/temp-folder.js";
 import { KEY } from "./harness.js";
 import { NO_KEYCHAIN, marfa, refusal } from "./types-scaffold.shared.js";
 
-/**
- * "A folder of type definitions, checked offline."
- *
- * The binary against folders it makes, with a scripted server that records
- * every request, so that "it sent nothing" is read off a server that is known
- * to hear what is sent.
- */
+/** The binary against folders it makes, with a scripted server that records every request, so that "it sent nothing" is read off a server known to hear what is sent. */
 
 let server: ScriptedServer | undefined;
 afterEach(async () => {
@@ -37,7 +31,6 @@ interface Verdict {
   }[];
 }
 
-/** A folder holding each definition as `<id>.json`, or under the name given. */
 function folderOf(
   definitions: Definition[],
   names: Record<string, string> = {},

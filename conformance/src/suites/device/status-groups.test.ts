@@ -32,7 +32,6 @@ const catalog = typeCatalog([
       },
     },
   },
-  // A property of the same name on a type with no status field.
   { id: NOTE, fields: { stage: { type: "string" } } },
 ]);
 
@@ -56,10 +55,8 @@ const rows = {
     // A word the type no longer declares, as an item written before a word was
     // removed is held.
     row(4, TASK, { stage: "pending" }),
-    // A chore's word on a task, which a task does not declare.
     row(5, TASK, { stage: "waiting" }),
     row(6, TASK, {}),
-    // A listing of a type answers its subtypes too.
     row(7, CHORE, { stage: "waiting" }),
     row(8, CHORE, { stage: "done" }),
   ],

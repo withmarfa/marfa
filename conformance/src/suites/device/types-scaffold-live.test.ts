@@ -4,13 +4,6 @@ import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackType } from "../../utils/setup.js";
 import { marfa, NO_KEYCHAIN, refusal } from "./types-scaffold.shared.js";
 
-/**
- * "A starting definition, registered by a key that may."
- *
- * Run against a real server and the real binary: what `types scaffold` prints
- * is sent unchanged by `types register`.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -30,7 +23,6 @@ const named = (key: string) => ({
   MARFA_API_KEY: key,
 });
 
-/** A type id of this run's own. */
 const idOf = (name: string) =>
   `user.${name}_${ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
 

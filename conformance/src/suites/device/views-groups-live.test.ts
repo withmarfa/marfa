@@ -20,7 +20,6 @@ type Group = { key: unknown; count: number };
 interface Case {
   name: string;
   settings: Record<string, unknown>;
-  /** Whether the key that reads less is asked too: its copy holds notes alone. */
   reader: boolean;
   zones: string[];
 }
@@ -32,7 +31,6 @@ let owner: CliDevice;
 let narrow: CliDevice;
 const cases: Case[] = [];
 const views = new Map<string, string>();
-/** Items the key that reads less cannot read, which some notes point to. */
 let unread: string[] = [];
 
 const ALL = ["core.note", "core.entity", "core.media.book"];
@@ -344,7 +342,6 @@ it("answers a view's groups as a copy does, for the owner and for a key that rea
     }
   }
   expect(unequal).toEqual([]);
-  // The copy that reads less holds edges to items it cannot read, and counts them.
   expect(unread.filter((id) => reachedUnread.has(id))).toEqual([
     unread[0],
     unread[1],

@@ -22,12 +22,6 @@ import {
 } from "../../device/marfa-answers.js";
 import { BUILT_FOR, type Responder } from "../../device/scripted-server.js";
 
-/**
- * An item's `read_only` as a working copy holds it. The server's answer for a
- * item is scripted here; what it works out from a connector registration is the
- * server's own chapter (`items.md`).
- */
-
 const NOTE = { type: "core.note", source: "connector.calendar" };
 const MINUTE = 60;
 
@@ -50,7 +44,6 @@ function withStore(path: string, change: (store: DatabaseSync) => void): void {
   }
 }
 
-/** Says the copy last read `read_only` this many minutes ago. */
 function lastRead(device: Harness["device"], minutes: number): void {
   const at = Math.floor(Date.now() / 1000) - minutes * MINUTE;
   withStore(device.store, (store) => {
@@ -60,7 +53,6 @@ function lastRead(device: Harness["device"], minutes: number): void {
   });
 }
 
-/** A copy hydrated from `items`, whose catch-ups read `events` in turn. */
 async function followedBy(
   label: string,
   items: WireItemOptions[],
@@ -80,7 +72,6 @@ async function followedBy(
   return started;
 }
 
-/** Answers the next read of `read_only` with these items. */
 function readAnswers(
   server: Harness["server"],
   ...rows: Array<Record<string, unknown>>
@@ -93,7 +84,6 @@ function readAnswers(
   );
 }
 
-/** The ids each read of `read_only` asked for. */
 function looks(server: Harness["server"]): string[][] {
   return server.requests
     .filter(

@@ -11,11 +11,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A queued edit that turns out to change nothing, drained against the server
- * that answers it as unchanged.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let device: CliDevice;

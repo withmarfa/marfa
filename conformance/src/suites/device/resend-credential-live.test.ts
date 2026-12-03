@@ -27,14 +27,6 @@ import {
 } from "../../utils/signed-in.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * An update and a delete whose answers were lost under one key, drained under
- * the key that replaced it, against a real server and the real binary. The
- * server holds an idempotency key to the credential that sent it
- * (`items/idempotency-credential`), so the device reads what the server holds
- * before it sends either again (`queue-and-verdicts/resend-read-first`).
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -78,13 +70,6 @@ interface Sent {
   replayed: string | null;
 }
 
-/**
- * Forwards every request to the server. While `losing` is `"after"`, it
- * drops the answer to a write at one of `doors` once the server has
- * answered; while it is `"before"`, it drops the write unsent. While
- * `readsLost` is above 0, it drops that many reads of a door's subject.
- * It forwards to `target`, the shared server unless named.
- */
 function proxyTo(doors: () => string[], target: string = apiUrl) {
   const sent: Sent[] = [];
   const state: { losing: "after" | "before" | null; readsLost: number } = {
@@ -183,16 +168,6 @@ async function note(title: string): Promise<{ id: string; version: number }> {
   return { id: made.data.item.id, version: made.data.item.version };
 }
 
-/**
- * Queues one write under `first` on a device of its own, sends it with its
- * answer lost as `losing` says, and drains again under `then`, through the
- * proxy, which no longer loses anything. A lost answer ends a drain, so the
- * edit and the delete each get their own device. With `readsLost`, a drain
- * under `then` first meets that many reads of the subject lost, and what it
- * left is returned as `held`. The device under `then` holds `thenType`, and
- * `between` runs before it drains. `after` gets a device on the same copy
- * under a key it names. With `upstream`, the proxy forwards to that server.
- */
 async function lostOnce(
   losing: "after" | "before",
   keys: { first: string; then: string },
@@ -278,10 +253,6 @@ async function lostOnce(
   }
 }
 
-/**
- * Edits one note and deletes another under a first key, each answer lost as
- * `losing` says, then drains each under the first key or a second one.
- */
 async function lostThenDrained(
   losing: "after" | "before",
   then: "first" | "second",
@@ -666,7 +637,6 @@ it("leaves a create unsent where the replaced key's successor may not read an ed
   expect(await copiesBy(first.source)).toBe(1);
 });
 
-/** The items under the natural key `sourceId` on `server`, as its working key reads them. */
 async function underKey(
   server: FreshServer,
   sourceId: string,

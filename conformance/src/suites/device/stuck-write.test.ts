@@ -27,25 +27,10 @@ afterEach(async () => {
   delete process.env.MARFA_TEST_FAULT;
 });
 
-/**
- * The store's clock, moved to `minutes` ahead of the real one by the debug
- * build's `clock-offset` fault, for every command that follows. A write is a
- * suspect only once its streak began five minutes ago, and no fixture waits
- * that long. A negative step is a clock that went backward.
- */
+/** The store's clock moved `minutes` ahead of the real one by the debug build's `clock-offset` fault: a write is a suspect only once its streak began five minutes ago, and no fixture waits that long. A negative step is a clock that went backward. */
 function clockAt(minutes: number): void {
   process.env.MARFA_TEST_FAULT = `clock-offset=${Math.round(minutes * 60_000)}`;
 }
-
-/**
- * "A write that keeps meeting an environmental failure."
- *
- * The device cannot tell a server that is down from a gateway that refuses
- * one particular write in the same words, so a write the gateway refuses
- * would end every pass at itself for good. These fixtures drive that case
- * with the answers a real proxy gives, and the outages and rate limits that
- * must never be mistaken for it.
- */
 
 const HELD = { id: "01a00000-0000-7000-8000-00000000000a", version: 3 };
 
@@ -68,7 +53,6 @@ function held() {
   };
 }
 
-/** What a gateway in front of the server answers, naming no contract. */
 function gateway(status: number, text: string): Answer {
   return {
     kind: "json",
@@ -80,7 +64,6 @@ function gateway(status: number, text: string): Answer {
   };
 }
 
-/** `POST /blobs` taking the bytes it is sent. */
 function takeUpload(request: RecordedRequest): Answer {
   return writeAnswers.uploaded(
     hashOf(request.raw),
@@ -106,7 +89,6 @@ function titleOf(request: RecordedRequest): string {
   return sent.properties?.title ?? "";
 }
 
-/** The read that settles a write the server took. */
 function readBack(request: RecordedRequest): Answer {
   return answers.updated(
     wireItem({
@@ -121,7 +103,6 @@ function scripted(server: Harness["server"], writes: ScriptedWrites): void {
   scriptWrites(server, { read: [readBack], ...writes });
 }
 
-/** The edit's answer, and the read that settles it. */
 function editLands(harness: Harness): void {
   scriptWrites(harness.server, {
     update: [
@@ -192,10 +173,6 @@ function requestsTo(harness: Harness, method: string, pathname: string) {
   );
 }
 
-/**
- * An upload a gateway refuses with a `413` naming no contract, an edit to a
- * item, and a new note behind it, which is the queue the issue was found in.
- */
 async function stuckUpload(label: string) {
   const own = await hydratedHarness(label, { items: held() });
   harness = own;
@@ -236,12 +213,7 @@ async function stuckUpload(label: string) {
   };
 }
 
-/**
- * Three drains close together, which bring a write's streak to three with
- * the failure minutes old at most, then a drain six minutes on, which is the
- * first that can make it a suspect (`queue-and-verdicts/stuck-write-suspect`).
- * `from` is the minute the first of the three is at.
- */
+/** Three drains close together, which bring a write's streak to three with the failure minutes old at most, then a drain six minutes on, the first that can make it a suspect (`queue-and-verdicts/stuck-write-suspect`). `from` is the minute the first of the three is at. */
 async function reachSuspect(own: Harness, from = 0): Promise<DrainReport> {
   clockAt(from);
   for (let drain = 0; drain < 3; drain += 1) await drainOnce(own);
@@ -259,8 +231,7 @@ describe("a write that keeps meeting an environmental failure", () => {
     } = await stuckUpload("stuck-aside");
     const first = await drainOnce(own);
     const second = await drainOnce(own);
-    // The pass ends at the write, as it does for an outage: nothing behind it
-    // is sent while the streak is short of three.
+    // The pass ends at the write, as it does for an outage: nothing behind it is sent while the streak is short of three.
     expect(
       [first.undelivered, second.undelivered],
       "a drain that met an environmental failure did not leave the writes undelivered",
@@ -280,8 +251,7 @@ describe("a write that keeps meeting an environmental failure", () => {
       [null, 0],
     ]);
 
-    // The third drain brings the streak to three, and the failure is
-    // seconds old: not yet a suspect, so the pass ends as before.
+    // The third drain brings the streak to three, and the failure is seconds old: not yet a suspect, so the pass ends as before.
     const third = await drainOnce(own);
     expect(
       [third.undelivered, third.verdicts.map((verdict) => verdict.verdict)],
@@ -296,9 +266,6 @@ describe("a write that keeps meeting an environmental failure", () => {
     ).toEqual([3, [null]]);
     expect(requestsTo(own, "POST", "/blobs")).toHaveLength(4);
 
-    // Six minutes on it is one: the write behind it is sent, and once it
-    // has landed the suspect is sent again, meets the failure again, and is
-    // set aside.
     clockAt(6);
     const seen = await drainSeen(own);
     expect(
@@ -329,8 +296,7 @@ describe("a write that keeps meeting an environmental failure", () => {
       [edited.id, "accepted", null, 0],
       [noted.id, "accepted", null, 0],
     ]);
-    // The streak counts the drain the suspect met the failure in once: the
-    // send again in the same drain adds nothing.
+    // The streak counts the drain the suspect met the failure in once: the send again in the same drain adds nothing.
     expect(queue[0]?.environmental_streak).toBe(5);
     expect(requestsTo(own, "POST", "/blobs")).toHaveLength(6);
     const sentBefore = own.server.requests.length;
@@ -364,8 +330,7 @@ describe("a write that keeps meeting an environmental failure", () => {
     const long = `<html>${"word ".repeat(2000)}</html>`;
     let body: Answer = gateway(413, long);
     own.server.answer("POST", "/blobs", () => body);
-    // The route is already scripted by the fixture; a drain consults the
-    // first responder, so replace what it answers from the outside.
+    // The route is already scripted by the fixture; a drain consults the first responder, so replace what it answers from the outside.
     own.server.answer("POST", "/blobs", () => body);
     await reachSuspect(own);
     const text = (await queueOf(own)).find((write) => write.id === upload.id)
@@ -376,11 +341,9 @@ describe("a write that keeps meeting an environmental failure", () => {
       "the whole of a long page was kept in the queue",
     ).toBeLessThanOrEqual(300);
 
-    // The same write released, then met with a body that is no text.
     const released = await own.device.release({ id: upload.id });
     expect(released.ok && released.value).toBe(1);
     body = gateway(413, "\u0000\u0001\u0002 not a page");
-    // Another write to test it with, as the first round had.
     await note(own, "second round");
     await reachSuspect(own, 20);
     const row = (await queueOf(own)).find((write) => write.id === upload.id);
@@ -444,8 +407,7 @@ describe("a write that keeps meeting an environmental failure", () => {
   it("does not take a write set aside back at the start of a drain", async () => {
     const { harness: own, upload, mend } = await stuckUpload("stuck-stays");
     await reachSuspect(own);
-    // The server would take it now, and it is still not sent: only a person
-    // releases it.
+    // The server would take it now, and it is still not sent: only a person releases it.
     mend();
     await note(own, "later");
     await drainOnce(own);
@@ -502,8 +464,7 @@ describe("a write that keeps meeting an environmental failure", () => {
     const row = (await queueOf(own)).find((write) => write.id === stuck.id);
     expect(row?.reason).toBe("failing_alone");
     expect(row?.last_failure?.status).toBe(500);
-    // The server may hold it under its key, so a release sends it again
-    // under that key.
+    // The server may hold it under its key, so a release sends it again under that key.
     const keyBefore = row?.idempotency_key;
     expect((await own.device.release({ id: stuck.id })).ok).toBe(true);
     expect(
@@ -791,9 +752,7 @@ describe("what is not a write failing alone", () => {
       "a failure met by the write sent to test, or by the write tested, was not counted",
     ).toEqual([5, 2]);
 
-    // A write behind it that has not met the failure is the test, since it
-    // was sent least recently. Once that one lands, the first is sent again,
-    // meets the failure again, and is set aside; the drain goes on.
+    // A write behind it that has not met the failure is the test, since it was sent least recently.
     otherUp = true;
     const fresh = await note(own, "fresh");
     clockAt(10);
@@ -891,9 +850,6 @@ describe("the write sent to test a write that fails", () => {
     ).toHaveLength(1);
     expect(requestsTo(own, "POST", "/edges")).toHaveLength(0);
 
-    // Withdrawn, the upload takes with it the writes that waited on it. The
-    // edge it waited on was never made, which the read before the withdraw
-    // finds.
     own.server.copyAnswer(
       "GET",
       /^\/edges\/[^/]+$/,
@@ -1036,22 +992,16 @@ describe("the write sent to test a write that fails", () => {
   });
 });
 
-/** What a drain sent: the report, and the requests the server saw during it. */
 async function drainSeen(harness: Harness) {
   const before = harness.server.requests.length;
   const report = await drainOnce(harness);
   return { report, requests: harness.server.requests.slice(before) };
 }
 
-/** A proxy with a body limit: it refuses an upload over a few bytes with an HTML 413. */
 function bodyLimit(request: RecordedRequest): Answer {
   return request.raw.length > 20 ? gateway(413, HTML_413) : takeUpload(request);
 }
 
-/**
- * `uploads` large files a proxy refuses, then a note behind them. Which of
- * them the issue's queue is: a write that fails alone, and one that does not.
- */
 async function stuckUploads(
   label: string,
   uploads: number,
@@ -1089,7 +1039,6 @@ function writesOf(requests: RecordedRequest[]): string[] {
     .map((request) => `${request.method} ${request.pathname}`);
 }
 
-/** What each write sent was: `upload 2` for the second big file, or a note's title. */
 function labelsOf(requests: RecordedRequest[]): string[] {
   return requests
     .filter((request) => request.method !== "GET")
@@ -1104,13 +1053,7 @@ const UPLOAD = "POST /blobs";
 const CREATE = "POST /items";
 
 describe("writes that each fail alone, and the write behind them", () => {
-  // Stuck uploads, each refused by the proxy, and a note behind them, with
-  // the drains two minutes apart. The first upload is a suspect from the
-  // fourth drain, when its streak is four and began six minutes ago. Each
-  // drain from then sends it and, as its test, the write sent least
-  // recently, one never sent first: the other uploads in turn, then the note.
-  // The note is the test in drain `uploads + 3`: it lands, the first upload is
-  // sent again and fails again, and is set aside, and the pass goes on.
+  // Drains two minutes apart: the first upload is a suspect from the fourth drain, when its streak is four and began six minutes ago; the note is the test in drain `uploads + 3`.
   async function stuckUploadsThenNote(uploads: number) {
     const {
       harness: own,
@@ -1187,7 +1130,6 @@ describe("writes that each fail alone, and the write behind them", () => {
       queue.map((row) => row.environmental_streak),
       "each upload was not counted once for each time it was sent and failed",
     ).toEqual([landing, 2, ...Array(Math.max(uploads - 2, 0)).fill(1), 0]);
-    // The first upload is sent no more.
     for (let drain = 0; drain < 3; drain += 1) {
       clockAt((landing + drain) * 2);
       const after = await drainSeen(own);
@@ -1218,8 +1160,7 @@ describe("writes that each fail alone, and the write behind them", () => {
       (await queueOf(own)).map((row) => row.reason),
       "only the first upload was set aside when the note landed",
     ).toEqual(["failing_alone", null, null, null, null]);
-    // Nothing is queued that could test the rest, so they wait; every
-    // upload meets the failure again until each has met it in three drains.
+    // Nothing is queued that could test the rest, so they wait; every upload meets the failure again until each has met it in three drains.
     const counts: number[] = [];
     let minute = 12;
     for (let drain = 8; drain <= 24; drain += 1) {
@@ -1239,9 +1180,6 @@ describe("writes that each fail alone, and the write behind them", () => {
       "an upload was set aside with no write that landed in the drain",
     ).toEqual([null, null, null]);
 
-    // A note that lands is the test of the next upload, which is sent again
-    // and set aside. The one after it is a suspect too, with no write left to
-    // test it, so it waits for the next note.
     clockAt(minute + 2);
     const later = await note(own, "later");
     const seen = await drainSeen(own);
@@ -1379,7 +1317,6 @@ describe("writes that each fail alone, and the write behind them", () => {
     const stuck = await note(own, "stuck");
     const limited = await note(own, "limited");
     const behind = await note(own, "behind");
-    // The server limits every write but the one a gateway refuses.
     let limit = true;
     scripted(own.server, {
       create: [
@@ -1498,8 +1435,6 @@ describe("writes that each fail alone, and the write behind them", () => {
       ["create_item", "accepted", null],
     ]);
 
-    // Another independent note is the test of the second upload, which the
-    // file item and the edge then wait behind, unsent.
     clockAt(20);
     const later = await note(own, "later");
     const last = await drainSeen(own);
@@ -1519,12 +1454,7 @@ describe("writes that each fail alone, and the write behind them", () => {
 });
 
 describe("writes that all met the failure in an outage, and one that is stuck", () => {
-  // A gateway answers `502` to every write for a while, so every queued write
-  // reaches a streak of three or more, the first long enough ago. It then
-  // recovers for everything but the uploads, which its body limit still
-  // refuses. The test is the write sent least recently, whatever its streak,
-  // so the note is reached, and the first upload, which fails again after it,
-  // is set aside.
+  // A gateway answers `502` to every write for a while, then recovers for everything but the uploads: the test is the write sent least recently, whatever its streak, so the note is reached.
   async function afterAnOutage(uploads: number) {
     let down = true;
     const {
@@ -1556,7 +1486,6 @@ describe("writes that all met the failure in an outage, and one that is stuck", 
       "an outage sent more than the first write and one to test it with",
     ).toBeLessThanOrEqual(2);
 
-    // The gateway recovers for notes and still refuses the uploads.
     down = false;
     const sentBefore = own.server.requests.length;
     let landedIn = 0;
@@ -1588,7 +1517,6 @@ describe("writes that all met the failure in an outage, and one that is stuck", 
       [noted.id, "accepted", null],
     ]);
     expect(queue[0]?.last_failure?.status).toBe(413);
-    // Nothing is sent for it after.
     expect(own.server.requests.length).toBeGreaterThan(sentBefore);
     tick();
     const after = await drainSeen(own);
@@ -1658,8 +1586,7 @@ describe("a write the server takes again before it is set aside", () => {
   it("sets nothing aside for a single failure in a drain where an earlier write was answered", async () => {
     harness = await hydratedHarness("suspect-after-landing", { items: held() });
     const own = harness;
-    // Answered every time, but not with a verdict: it stays queued, so each
-    // drain has the server answering a write ahead of the one that fails.
+    // Answered every time, but not with a verdict: it stays queued, so each drain has the server answering a write ahead of the one that fails.
     const ahead = await note(own, "ahead");
     const stuck = await note(own, "stuck");
     const behind = await note(own, "behind");
@@ -1675,7 +1602,6 @@ describe("a write the server takes again before it is set aside", () => {
             );
           if (titleOf(request) === "stuck") {
             sends += 1;
-            // Three failures, then the server takes it.
             if (sends <= 3) return gateway(502, BAD_GATEWAY);
           }
           return createdAs(request);
@@ -1709,8 +1635,7 @@ describe("a write the server takes again before it is set aside", () => {
     const own = harness;
     const first = await note(own, "first");
     const second = await note(own, "second");
-    // The first write fails in three drains running, and from then on the
-    // gateway answers every other request.
+    // The first write fails in three drains running, and from then on the gateway answers every other request.
     let sent = 0;
     scripted(own.server, {
       create: [
@@ -1761,8 +1686,7 @@ describe("a write the server takes again before it is set aside", () => {
         (request) => {
           if (titleOf(request) !== "stuck") return createdAs(request);
           sends += 1;
-          // Four failures bring it to a suspect, and the fifth send, after
-          // the test landed, is told to wait.
+          // Four failures bring it to a suspect, and the fifth send, after the test landed, is told to wait.
           if (sends === 5)
             return {
               kind: "json",
@@ -1906,10 +1830,7 @@ describe("a write the server takes again before it is set aside", () => {
     });
     clockAt(0);
     for (let drain = 0; drain < 3; drain += 1) await drainOnce(own);
-    // Ten minutes on, then five minutes back: the sends in the later stretch
-    // carry earlier times than those before it. The run of the write at the
-    // head began again at the first failure after the clock went back, so it
-    // is tested again only once that run is five minutes old.
+    // Ten minutes on, then five minutes back: the sends in the later stretch carry earlier times than those before it. The run of the write at the head began again at the first failure after the clock went back, so it is tested again only once that run is five minutes old.
     const tested: string[] = [];
     for (const minutes of [10, 10, 5, 5, 5, 11, 11, 11]) {
       clockAt(minutes);
@@ -1932,7 +1853,6 @@ describe("a write the server takes again before it is set aside", () => {
 });
 
 describe("a run of failures that is not one run", () => {
-  /** The drains of one stuck upload with a note behind it, one at each of these minutes. */
   async function drainsAt(label: string, minutes: number[]) {
     const stuck = await stuckUpload(label);
     const seen: Awaited<ReturnType<typeof drainSeen>>[] = [];
@@ -1944,9 +1864,7 @@ describe("a run of failures that is not one run", () => {
   }
 
   it("starts the run again for a failure more than fifteen minutes after the last, so a write that failed once and went unsent for an hour is not set aside", async () => {
-    // One failure, then an hour unsent, then two drains seconds apart. Counted
-    // from the first failure it would be a streak of three five minutes old,
-    // and the note behind would test it.
+    // One failure, then an hour unsent, then two drains seconds apart. Counted from the first failure it would be a streak of three five minutes old, and the note behind would test it.
     const { harness: own, seen } = await drainsAt("run-hour", [0, 60, 60]);
     expect(
       seen.map((one) => writesOf(one.requests)),
@@ -2009,8 +1927,7 @@ describe("a run of failures that is not one run", () => {
   it("starts the run again when the first failure was met with the clock far ahead, so a suspect is reached within the usual five minutes", async () => {
     const stuck = await stuckUpload("run-clock-ahead");
     const { harness: own, upload } = stuck;
-    // The first failure with the clock a day ahead: it is later than any
-    // time the clock now reads.
+    // The first failure with the clock a day ahead: it is later than any time the clock now reads.
     clockAt(24 * 60);
     await drainOnce(own);
     clockAt(0);

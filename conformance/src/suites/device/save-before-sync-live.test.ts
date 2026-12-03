@@ -12,14 +12,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * "A copy saves before it has reached a server, and joins one later."
- *
- * Run against a real server and the real binary: a note saved with no server,
- * a type the app declared, a first hydration that registers it where the key
- * may and says so where it may not, and the queued write sent after the join.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -40,7 +32,6 @@ function value<T>(answer: Outcome<T>): T {
   return answer.value;
 }
 
-/** A key of the app's own: its namespace, and whether it may register a type. */
 async function appKey(label: string, registers: boolean, namespace: string) {
   const minted = await client.createKey({
     label: `${ctx.source}-${label}`,
@@ -81,7 +72,6 @@ it("sends what it saved with no server once it has joined, after registering the
   expect([kept.type, kept.tier]).toEqual([type, "library"]);
   expect(kept.source).toBe("device");
 
-  // Joining: the first hydration registers the type the instance lacks.
   expect((await client.getType(type)).ok).toBe(false);
   const joined = offline.reopen({ url: apiUrl, key });
   const report = value(await joined.hydrate([type], "library"));
@@ -91,7 +81,6 @@ it("sends what it saved with no server once it has joined, after registering the
   const registered = await client.getType(type);
   expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
 
-  // The queue survived the join, and a drain sends it.
   expect(value(await joined.queue()).map((row) => row.item_id)).toEqual([
     saved.item_id,
   ]);
@@ -182,7 +171,6 @@ it("says which declared types the key could not register, and the server refuses
   ).toBe("refused");
 });
 
-/** A key that may register types and write the ones named. */
 async function registeringKey(label: string, types: string[]) {
   const minted = await client.createKey({
     label: `${ctx.source}-${label}`,
@@ -199,7 +187,6 @@ async function registeringKey(label: string, types: string[]) {
   return minted.data.key;
 }
 
-/** A type whose one table has an item column that takes the types named. */
 function linking(id: string, types: string[]) {
   return {
     id,
@@ -293,7 +280,6 @@ it("refuses a drain before its first hydration, sending nothing and keeping the 
   expect(queue.map((row) => [row.item_id, row.verdict])).toEqual(
     saved.map((row) => [row.item_id, null]),
   );
-  // Hydrated, the same queue goes whole.
   value(await joined.hydrate(["core.note"], "library"));
   const drained = value(await joined.drain());
   expect(drained.verdicts.map((verdict) => verdict.verdict)).toEqual([
@@ -344,8 +330,6 @@ it("reads the server's catalog before its first hydration, leaving the copy's ow
     "child-of",
     "to",
   ]);
-  // The copy still holds what it held: the shipped and declared types, no
-  // server catalog and no hydration.
   const held = ids(value(await device.itemTypes()));
   expect(held).toContain(declared);
   expect(held).not.toContain(registered);

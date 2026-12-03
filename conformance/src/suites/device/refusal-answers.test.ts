@@ -16,7 +16,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 interface Door {
   hydrate: (types: string[]) => Promise<Outcome<unknown>>;
-  /** Adds the directory `dir` as a copy of the folder `id`. */
   addFolder: (dir: string, id: string) => Promise<Outcome<unknown>>;
 }
 interface Opened {
