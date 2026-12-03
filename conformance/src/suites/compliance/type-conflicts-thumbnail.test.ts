@@ -8,7 +8,7 @@ import {
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-// The registration doors refuse a second thumbnail, so the fixture registers each type under a parent that has none and moves it below core.bookmark or core.entity while the server is stopped, as an instance registered before those types gained a thumbnail holds it.
+// A type registered before its parent gained a thumbnail is moved below it while the server is stopped.
 let server: FreshServer | undefined;
 let client: MarfaClient;
 

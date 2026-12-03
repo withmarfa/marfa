@@ -528,9 +528,17 @@ When `POST /restore` stores a `connector_mapping` line's mapping, the server MUS
 
 **Tests:** `compliance/connector-mapping.test.ts › keeps a kind's former targets and open rewrites through an export and a restore, so a rewrite on the restored instance moves every one of the connector's own items back`.
 
+### `archive/restore-connector-mapping-current`
+
+When `POST /restore` stores a `connector_mapping` line whose `kinds` holds an entry for a kind that the plugin's connector no longer names, or `tags` or `favorite` for a kind that no longer declares it, the server MUST leave that entry or member out of the stored mapping and store the rest.
+
+**Reason:** a newer version of a plugin may stop declaring a member or a kind, and the owner's own export of such an instance must restore. The server answers no choice the plugin does not offer (`plugins/mapping-kinds-from-plugin`, `plugins/mapping-tags-absent`), so an entry it leaves out loses nothing the owner could see.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › restores the mapping of a plugin whose newer version no longer declares a stored member or kind, leaving those out and keeping the rest`.
+
 ### `archive/restore-connector-mapping-refused`
 
-If `POST /restore` reads a `connector_mapping` line naming a plugin neither the archive nor the instance holds or whose bundle holds no connector, with a `version` that is not a whole number from 1, with `kinds` that `PUT /plugins/{name}/connector/mapping` would refuse for its shape (`plugins/mapping-shape`), or, in an archive from version 4, with `former_targets` that is not an object of lists of type ids or `rewrites` that is not a list each holding a `version` from 0, a list of `kinds` and a `requested_at` time in the form the server writes, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
+If `POST /restore` reads a `connector_mapping` line naming a plugin neither the archive nor the instance holds or whose bundle holds no connector, with a `version` that is not a whole number from 1, with `kinds` that `PUT /plugins/{name}/connector/mapping` would refuse for its shape (`plugins/mapping-shape`), other than an entry or member that `archive/restore-connector-mapping-current` leaves out, or, in an archive from version 4, with `former_targets` that is not an object of lists of type ids or `rewrites` that is not a list each holding a `version` from 0, a list of `kinds` and a `requested_at` time in the form the server writes, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
 
 **Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`, `compliance/connector-mapping.test.ts › refuses a version 4 mapping line that leaves out its former targets or rewrites, naming its line, and restores a version 3 line without them`.
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
-import { editLineFile } from "../../utils/archive.js";
+import { archiveLines, editLineFile } from "../../utils/archive.js";
 import {
   type ConnectorPlugin,
   connectorBundle,
@@ -17,7 +17,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-// `plugins/mapping-default-enabled`, `plugins/mapping-tags-*`, `plugins/connector-kind-flags`, `plugins/restore-default-enabled`, `plugins/rewrite-default-off`. Own server: a plugin is the instance's.
+// `plugins/mapping-default-*`, `plugins/mapping-tags-*`, `plugins/mapping-save-tags-*`, `plugins/connector-kind-flags`, `plugins/connector-default-mapping`, `plugins/restore-default-enabled`, `archive/restore-connector-mapping-current`, `plugins/rewrite-default-off`. Own server: a plugin is the instance's.
 let server: FreshServer;
 let owner: MarfaClient;
 
@@ -189,12 +189,34 @@ describe("what a kind's plugin declares", () => {
     expect(kinds.issue).not.toHaveProperty("favorite");
   });
 
-  it("refuses at install a kind whose tags or favorite is not a boolean, and a default_mapping holding tags, favorite or an enabled that is not a boolean, naming each path", async () => {
+  it("refuses at install a kind whose tags or favorite is not a boolean, naming each path", async () => {
     const held = plugin();
     const refused = await owner.installPlugin(
       bundleOf(held, {
         issue: { tags: "yes" },
         comment: { favorite: 1 },
+      }),
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("validation_error");
+    expect(paths(refused.error).sort()).toEqual([
+      "connector.kinds.0.tags",
+      "connector.kinds.1.favorite",
+    ]);
+    expect((await owner.getPlugin(held.name)).status).toBe(404);
+
+    // The witness: the same kinds with booleans install.
+    const made = await owner.installPlugin(
+      bundleOf(held, { issue: { tags: true }, comment: { favorite: true } }),
+    );
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+  });
+
+  it("refuses at install a default_mapping holding tags, favorite or an enabled that is not a boolean, naming each path", async () => {
+    const held = plugin();
+    const refused = await owner.installPlugin(
+      bundleOf(held, {
+        issue: { tags: true },
         extra: {
           default_mapping: { tags: "marfa", favorite: true, enabled: "no" },
         },
@@ -203,19 +225,16 @@ describe("what a kind's plugin declares", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "connector.kinds.0.tags",
-      "connector.kinds.1.favorite",
       "connector.kinds.2.default_mapping.enabled",
       "connector.kinds.2.default_mapping.favorite",
       "connector.kinds.2.default_mapping.tags",
     ]);
     expect((await owner.getPlugin(held.name)).status).toBe(404);
 
-    // The witness: the same kinds with booleans and an enabled that is one install.
+    // The witness: the same default with a boolean enabled and neither member installs.
     const made = await owner.installPlugin(
       bundleOf(held, {
         issue: { tags: true },
-        comment: { favorite: true },
         extra: { default_mapping: { enabled: false } },
       }),
     );
@@ -393,6 +412,32 @@ describe("a kind's plugin that turns it off by default", () => {
   );
 });
 
+describe("a newer version of the plugin that changes a kind's default", () => {
+  it("keeps the entry the owner saved as it was, and changes the answer where no mapping was saved", async () => {
+    const on = { default_mapping: { enabled: true } };
+    const off = { default_mapping: { enabled: false } };
+    const saved1 = await installedWith({ issue: on });
+    const unsaved = await installedWith({ issue: on });
+    const mapped = await saved(saved1.held, 0, { issue: { tier: "library" } });
+    expect(mapped.kinds.issue?.enabled).toBe(true);
+
+    for (const { held } of [saved1, unsaved]) {
+      const newer = await owner.installPlugin(
+        bundleOf(held, { issue: off }, "1.0.1"),
+      );
+      expect(newer.status, JSON.stringify(newer.error)).toBe(200);
+    }
+
+    const kept = await mapping(saved1.held);
+    expect(kept.version).toBe(1);
+    expect(kept.kinds.issue).toEqual(mapped.kinds.issue);
+    // The witness: the same change turns the kind off where no mapping was saved.
+    const changed = await mapping(unsaved.held);
+    expect(changed.version).toBe(0);
+    expect(changed.kinds.issue?.enabled).toBe(false);
+  });
+});
+
 describe("saving where tags land and whether favorites carry", () => {
   it("stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out", async () => {
     const { held } = await installedWith({
@@ -430,6 +475,49 @@ describe("saving where tags land and whether favorites carry", () => {
     const fourth = await saved(held, 3, { issue: { favorite: false } });
     expect(fourth.kinds.issue?.tags).toBe("marfa");
     expect(fourth.kinds.issue?.favorite).toBe(false);
+  });
+
+  it("leaves the tags field out of the fields a save that sends none gets, a plugin's own default fields included, and still refuses a save that names it", async () => {
+    const held = plugin();
+    const made = await owner.installPlugin(
+      bundleOf(held, {
+        issue: {
+          tags: true,
+          default_mapping: {
+            fields: {
+              title: { from: "title" },
+              keywords: { from: "keywords" },
+            },
+          },
+        },
+      }),
+    );
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const fieldsOf = (answer: Record<string, any>) =>
+      Object.keys(answer.kinds.issue?.fields ?? {}).sort();
+    expect(fieldsOf(await mapping(held))).toEqual(["keywords", "title"]);
+
+    const taken = await saved(held, 0, {
+      issue: { tags: { field: "keywords" } },
+    });
+    expect(fieldsOf(taken)).toEqual(["title"]);
+    expect(taken.kinds.issue?.tags).toEqual({ field: "keywords" });
+
+    expect(
+      await refusedAt(held, 1, {
+        issue: {
+          tags: { field: "keywords" },
+          fields: {
+            title: { from: "title" },
+            keywords: { from: "keywords" },
+          },
+        },
+      }),
+    ).toEqual(["kinds.issue.fields.keywords"]);
+
+    // The witness: the same save with the tags kept as Marfa tags gets the plugin's fields whole.
+    const whole = await saved(held, 1, { issue: { tags: "marfa" } });
+    expect(fieldsOf(whole)).toEqual(["keywords", "title"]);
   });
 
   it("refuses tags or favorite on a kind that does not declare it, and a favorite or tags of the wrong shape, naming each path", async () => {
@@ -569,4 +657,90 @@ describe("a newer version of the plugin", () => {
       favorite: true,
     });
   });
+
+  it(
+    "restores the mapping of a plugin whose newer version no longer declares a stored member or kind, leaving those out and keeping the rest",
+    async () => {
+      const { held } = await installedWith({
+        issue: { tags: true, favorite: true },
+        comment: { favorite: true },
+      });
+      const choices = {
+        issue: { tags: "none", favorite: false },
+        comment: { favorite: false, tier: "library" },
+      };
+      await saved(held, 0, { ...choices, extra: { target_type: held.card } });
+      const stored = await saved(held, 1, {
+        ...choices,
+        extra: { tier: "library" },
+      });
+      expect(stored.version).toBe(2);
+      const asked = await owner.rewriteConnectorItems(held.name, {
+        kinds: ["extra"],
+      });
+      expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+
+      const newer = bundleOf(
+        held,
+        { issue: { favorite: true }, comment: { favorite: true } },
+        "1.0.1",
+      );
+      newer.connector.kinds = newer.connector.kinds.filter(
+        (kind: { name: string }) => kind.name !== "extra",
+      );
+      const upgraded = await owner.installPlugin(newer);
+      expect(upgraded.status, JSON.stringify(upgraded.error)).toBe(200);
+      const read = await mapping(held);
+      expect(read.kinds.issue).not.toHaveProperty("tags");
+      expect(read.kinds).not.toHaveProperty("extra");
+
+      const archive = await owner.exportArchive({ state: "any" });
+      expect(archive.status).toBe(200);
+      // The witness: the export holds the stored member, the stored kind and the former target the dropped kind was mapped onto.
+      const line = archiveLines<{
+        connector_mapping?: {
+          plugin: string;
+          kinds: Record<string, any>;
+          former_targets: Record<string, string[]>;
+        };
+      }>(archive.data, "instance").find(
+        (entry) => entry.connector_mapping?.plugin === held.name,
+      );
+      expect(line?.connector_mapping?.kinds.issue?.tags).toBe("none");
+      expect(line?.connector_mapping?.kinds).toHaveProperty("extra");
+      expect(line?.connector_mapping?.former_targets).toEqual({
+        extra: [held.card],
+      });
+
+      const target = await bootFreshServer("connector-mapping-choices-newer");
+      try {
+        const restored = await local(target).restoreArchive(archive.data);
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        const after = await local(target).getConnectorMapping(held.name);
+        expect(after.status, JSON.stringify(after.error)).toBe(200);
+        expect(after.data.version).toBe(2);
+        expect(after.data.kinds.issue).not.toHaveProperty("tags");
+        expect(after.data.kinds.issue?.favorite).toBe(false);
+        expect(after.data.kinds.comment).toMatchObject({
+          favorite: false,
+          tier: "library",
+        });
+        expect(after.data.kinds).not.toHaveProperty("extra");
+        expect(after.data.rewrites).toEqual([
+          expect.objectContaining({ kinds: ["extra"] }),
+        ]);
+
+        // The member is left out of the stored mapping: declaring it again answers its default.
+        const back = await local(target).installPlugin(
+          bundleOf(held, { issue: { tags: true, favorite: true } }, "1.0.2"),
+        );
+        expect(back.status, JSON.stringify(back.error)).toBe(200);
+        const again = await local(target).getConnectorMapping(held.name);
+        expect(again.data.kinds.issue?.tags).toBe("marfa");
+      } finally {
+        await target.stop();
+      }
+    },
+    2 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });

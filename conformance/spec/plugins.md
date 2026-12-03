@@ -286,19 +286,19 @@ When `POST /plugins` sends a later version of an installed plugin whose connecto
 
 ### `plugins/connector-default-mapping`
 
-If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `enabled`, `tier`, `status_overrides` and `fields`, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `connector.kinds.<index>.default_mapping`.
+If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `enabled`, `tier`, `status_overrides` and `fields`, such as `tags` or `favorite`, or an `enabled` that is not a boolean, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `connector.kinds.<index>.default_mapping`.
 
 **Reason:** a default lands a kind on its own type, where the key's type map alone decides what the connector writes (`plugins/reach-own-types`). A default the server takes is the one it answers, gives tiers by and reaches by, so the three never disagree. A default that turns the kind off is judged by shape alone, as a saved kind that is off is (`plugins/mapping-disabled-shape`). The owner's `tags` and `favorite` are not a default: a kind that does not want them does not declare them (`plugins/connector-kind-flags`).
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses at install a default_mapping that names a target type or a member a kind's mapping does not hold, or a field its own type refuses, naming each path`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses at install a default_mapping that names a target type or a member a kind's mapping does not hold, or a field its own type refuses, naming each path`, `compliance/connector-mapping-choices.test.ts › refuses at install a default_mapping holding tags, favorite or an enabled that is not a boolean, naming each path`, `› answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
 
 ### `plugins/connector-kind-flags`
 
-If a kind in a bundle's `connector.kinds` gives `tags` or `favorite` that is not a boolean, or a `default_mapping` that holds `tags`, `favorite` or an `enabled` that is not a boolean, then the server MUST answer `400 validation_error` with `details.errors` naming each path, such as `connector.kinds.<index>.tags` or `connector.kinds.<index>.default_mapping.favorite`.
+If a kind in a bundle's `connector.kinds` gives `tags` or `favorite` that is not a boolean, then the server MUST answer `400 validation_error` with `details.errors` naming each path, such as `connector.kinds.<index>.tags`.
 
 **Reason:** `tags` and `favorite` on a kind say that the kind brings the person's own tags and favorite flag, so the owner's mapping offers a choice for each (`plugins/mapping-tags-default`).
 
-**Tests:** `compliance/connector-mapping-choices.test.ts › refuses at install a kind whose tags or favorite is not a boolean, and a default_mapping holding tags, favorite or an enabled that is not a boolean, naming each path`.
+**Tests:** `compliance/connector-mapping-choices.test.ts › refuses at install a kind whose tags or favorite is not a boolean, naming each path`.
 
 ### `plugins/connector-refused-nothing`
 
@@ -1382,11 +1382,43 @@ When a caller holding `connectors.manage` sends `PUT /plugins/{name}/connector/m
 
 ### `plugins/mapping-save-defaults`
 
-When `PUT /plugins/{name}/connector/mapping` leaves out a kind, or a member of a kind's entry, the server MUST store that kind or member as its default (`plugins/mapping-default`) gives it, including `enabled` as the plugin's default gives it, and `tags` `"marfa"` and `favorite` `true` for a kind that declares them, except that, in an entry whose `target_type` is not the kind's own type, `fields` left out are `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares, and `status_overrides` left out are `{}`, and `fields` left out never hold the field the entry's `tags` names.
+When `PUT /plugins/{name}/connector/mapping` leaves out a kind, or a member of a kind's entry, the server MUST store that kind or member as its default (`plugins/mapping-default`) gives it, including `enabled` as the plugin's default gives it, other than where `plugins/mapping-save-fields-fill`, `plugins/mapping-save-overrides-fill` or `plugins/mapping-save-tags-fields` says otherwise.
 
-**Reason:** a kind's default `fields` and `status_overrides` are made for its own type, and on another target they would name fields and status words that type may not declare. A field `tags` fills has one writer (`plugins/mapping-tags-field-once`).
+**Reason:** a save is the whole mapping, so a member it leaves out does not keep the value an earlier save gave it.
 
-**Tests:** `compliance/connector-mapping.test.ts › saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`, `› stores the fields both types declare for a target type a saved kind names without fields, and its own defaults once it lands back`, `› stores no status overrides for a target type a saved kind names without them, and its own defaults once it lands back`, `compliance/connector-mapping-choices.test.ts › stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+**Tests:** `compliance/connector-mapping.test.ts › saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`, `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+
+### `plugins/mapping-save-tags-default`
+
+When `PUT /plugins/{name}/connector/mapping` leaves out `tags` or `favorite` of a kind that declares it, the server MUST store `tags` as `"marfa"` and `favorite` as `true`, whatever an earlier save stored.
+
+**Reason:** the owner's choice is what the save names, as for any member (`plugins/mapping-save-defaults`), and an app that does not know the members resets them rather than keeps them.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out`.
+
+### `plugins/mapping-save-fields-fill`
+
+When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `target_type` is not the kind's own type, the server MUST store `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares.
+
+**Reason:** a kind's default `fields` are made for its own type, and on another target they would name fields that type may not declare.
+
+**Tests:** `compliance/connector-mapping.test.ts › stores the fields both types declare for a target type a saved kind names without fields, and its own defaults once it lands back`.
+
+### `plugins/mapping-save-overrides-fill`
+
+When `PUT /plugins/{name}/connector/mapping` leaves out `status_overrides` in an entry whose `target_type` is not the kind's own type, the server MUST store `status_overrides` as `{}`.
+
+**Reason:** a kind's default `status_overrides` name status words of its own type, which another target type may not declare.
+
+**Tests:** `compliance/connector-mapping.test.ts › stores no status overrides for a target type a saved kind names without them, and its own defaults once it lands back`.
+
+### `plugins/mapping-save-tags-fields`
+
+When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `tags` is `{ "field": <name> }`, the server MUST store `fields` without an entry for `<name>`, whether `fields` would be the plugin's own `default_mapping.fields` or the fields both types declare.
+
+**Reason:** a field has one writer (`plugins/mapping-tags-field-once`), so a save that sent no `fields` is never refused for the field its tags fill. A save that names `<name>` in `fields` is refused.
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › leaves the tags field out of the fields a save that sends none gets, a plugin's own default fields included, and still refuses a save that names it`, `› stores a tags field and a favorite choice, fills fields without the field tags names, and stores the defaults for a save that leaves each out`.
 
 ### `plugins/mapping-stale`
 
@@ -1481,6 +1513,14 @@ While no mapping has been saved for a plugin, the server MUST answer each kind's
 **Reason:** an author may ship a kind turned off, such as one that brings the pictures of a bookmark, for the owner to turn on.
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › answers the kind off at version 0, judges its default by shape alone, and stores the default for an enabled a save leaves out`.
+
+### `plugins/mapping-default-kept`
+
+When a later version of an installed plugin changes a kind's `default_mapping` after the owner saved a mapping, the server MUST keep answering that kind's entry as the owner saved it.
+
+**Reason:** a saved mapping is the owner's choice, so a plugin's new default reaches only a kind no mapping holds. The same change does change the answer for a plugin with no saved mapping (`plugins/mapping-default`).
+
+**Tests:** `compliance/connector-mapping-choices.test.ts › keeps the entry the owner saved as it was, and changes the answer where no mapping was saved`.
 
 ### `plugins/mapping-tags-default`
 
@@ -1944,7 +1984,7 @@ If `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugin
 
 ### `plugins/preview-draft-kept`
 
-When `POST /plugins/{name}/connector/previews` holds a `mapping` the server takes, the server MUST store and answer it as the entry of `kind` that a save would store (`plugins/mapping-save-defaults`).
+When `POST /plugins/{name}/connector/previews` holds a `mapping` the server takes, the server MUST store and answer it as the entry of `kind` that a save would store (`plugins/mapping-save-defaults`, `plugins/mapping-save-tags-default`, `plugins/mapping-save-fields-fill`, `plugins/mapping-save-overrides-fill` and `plugins/mapping-save-tags-fields`).
 
 **Tests:** `compliance/connector-control.test.ts › stores a preview pending, lists it to the connector's key and not to another plugin's key, and keeps the connector's answer as given`, `› stores a draft naming another target type without fields or status overrides as a save would store it`.
 
