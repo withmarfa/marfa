@@ -1442,11 +1442,13 @@ fn lowered(refusal: &Refused) -> String {
 }
 
 /// An edge the copy may not hold is left out without a word, so a repeat of the write owes nothing
-/// to what was left out.
+/// to what was left out. A `references` edge to an item in `unnamed` is left out too: a body link
+/// made it, and the copy's body no longer holds the link.
 pub(crate) fn copy_edges(
     writing: &Writing<'_, '_, '_>,
     original: &Item,
     copy: &Item,
+    unnamed: &[String],
 ) -> Result<()> {
     let writing = &Writing::of(writing.unit, writing.catalog, None);
     let store = writing.store();
@@ -1466,6 +1468,7 @@ pub(crate) fn copy_edges(
             || on_delete == OnDelete::Block
             || (outbound && on_delete == OnDelete::Cascade)
             || (outbound && kind.id == DERIVED_FROM)
+            || (outbound && kind.id == REFERENCES && unnamed.contains(other))
         {
             continue;
         }

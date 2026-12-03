@@ -23,27 +23,67 @@ enum Named {
     Ambiguous,
 }
 
-/// The ids of the items `copy`'s body links to, once each, in the order of their first link, as a
-/// device reads the same body on `original`. A link that names no item, or more than one, or the
-/// item the body is part of, names none.
-pub(crate) fn named_by_body(
+/// What the links in a keep-both copy's body and in the bodies its edges were made from name.
+pub(crate) struct CopyLinks {
+    /// The items the copy's own body names.
+    pub named: Vec<String>,
+    /// The items the original's body before the write, or the body the write was made against,
+    /// names and the copy's body does not.
+    pub dropped: Vec<String>,
+}
+
+/// The copy's links, and the links of `original` and of `base_body` that the copy's body dropped.
+pub(crate) fn copy_links(
+    unit: &Unit<'_, '_>,
+    catalog: &Catalog,
+    copy: &Item,
+    original: &Item,
+    base_body: Option<&str>,
+) -> Result<CopyLinks> {
+    let rules = &catalog.rules;
+    let text_of = |item: &Item| -> Result<String> {
+        Ok(parsed(&item.properties)?
+            .get(rules.body_property(&item.type_id))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string())
+    };
+    let (own, held) = (text_of(copy)?, text_of(original)?);
+    let texts = [own.as_str(), held.as_str(), base_body.unwrap_or_default()];
+    let mut named = named_by_bodies(unit, catalog, copy, &original.id, &texts)?.into_iter();
+    let (own, held, base) = (
+        named.next().unwrap_or_default(),
+        named.next().unwrap_or_default(),
+        named.next().unwrap_or_default(),
+    );
+    let mut dropped: Vec<String> = Vec::new();
+    for id in held.into_iter().chain(base) {
+        if !own.contains(&id) && !dropped.contains(&id) {
+            dropped.push(id);
+        }
+    }
+    Ok(CopyLinks {
+        named: own,
+        dropped,
+    })
+}
+
+/// For each of `texts`, the ids of the items its links name, once each, in the order of their first
+/// link, as a device reads the same body on `original`. A link that names no item, or more than one,
+/// or the item the body is part of, names none.
+pub(crate) fn named_by_bodies(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
     copy: &Item,
     original: &str,
-) -> Result<Vec<String>> {
+    texts: &[&str],
+) -> Result<Vec<Vec<String>>> {
     let rules = &catalog.rules;
-    let properties = parsed(&copy.properties)?;
-    let Some(text) = properties
-        .get(rules.body_property(&copy.type_id))
-        .and_then(Value::as_str)
-    else {
-        return Ok(Vec::new());
-    };
-    let links = body::body_links(text);
-    if links.is_empty() || unit.caller.require_reach().is_err() {
-        return Ok(Vec::new());
+    let links: Vec<_> = texts.iter().map(|text| body::body_links(text)).collect();
+    if links.iter().all(Vec::is_empty) || unit.caller.require_reach().is_err() {
+        return Ok(vec![Vec::new(); texts.len()]);
     }
+    let properties = parsed(&copy.properties)?;
     let tx = unit.tx();
     let reach =
         Reach::within_own(tx, &unit.caller, catalog)?.narrowed(|type_id| !is_hidden(type_id));
@@ -86,25 +126,29 @@ pub(crate) fn named_by_body(
             _ => Named::Ambiguous,
         })
     };
-    let mut found: Vec<String> = Vec::new();
-    for link in links {
-        let typed = Typed::new(&link.target);
-        if typed.name.is_empty() {
-            continue;
-        }
-        let Named::Item(id) = resolve(&typed.name)? else {
-            continue;
-        };
-        if typed.raw != typed.name && !is_id(&typed.name) {
-            match resolve(&typed.raw)? {
-                Named::Item(whole) if whole != id => continue,
-                Named::Own | Named::Ambiguous => continue,
-                _ => {}
+    let mut named = Vec::with_capacity(links.len());
+    for links in links {
+        let mut found: Vec<String> = Vec::new();
+        for link in links {
+            let typed = Typed::new(&link.target);
+            if typed.name.is_empty() {
+                continue;
+            }
+            let Named::Item(id) = resolve(&typed.name)? else {
+                continue;
+            };
+            if typed.raw != typed.name && !is_id(&typed.name) {
+                match resolve(&typed.raw)? {
+                    Named::Item(whole) if whole != id => continue,
+                    Named::Own | Named::Ambiguous => continue,
+                    _ => {}
+                }
+            }
+            if !found.contains(&id) {
+                found.push(id);
             }
         }
-        if !found.contains(&id) {
-            found.push(id);
-        }
+        named.push(found);
     }
-    Ok(found)
+    Ok(named)
 }

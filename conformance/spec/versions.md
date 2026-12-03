@@ -982,7 +982,7 @@ When the server writes a conflicted copy, the server MUST give it the original's
 
 ### `versions/copy-edges-own`
 
-When the server writes a conflicted copy, the server MUST give it a copy of each outbound edge of the original whose type is written from its from end or from neither end and each inbound edge whose type is written from its to end, that no other rule of this section withholds.
+When the server writes a conflicted copy, the server MUST give it a copy of each outbound edge of the original whose type is written from its from end or from neither end and each inbound edge whose type is written from its to end, that no other rule of this section withholds, or `versions/copy-edges-dropped-links`.
 
 **Reason:** a track names its album, so the copy takes the album's place under its parent and what the album is about, and is not made the album of the tracks. A copy with no edges and no tags sits outside every project, tag and view the original was in, which is where nobody looks for it. An edge no file writes, such as a file's place in a folder, stays with the item it leaves, so the copy has a place too.
 
@@ -1005,6 +1005,14 @@ When the server writes a conflicted copy, the server MUST NOT give it an edge th
 When the server writes a conflicted copy, the server MUST NOT give it an edge whose other end is in the bin.
 
 **Tests:** `sync/conflict.test.ts › gives the conflicted copy no edge its writer could not have made, and none to an item in the bin`, `› gives the conflicted copy only the edges the original's own file writes, none that cascade or block`.
+
+### `versions/copy-edges-dropped-links`
+
+When the server writes a conflicted copy, the server MUST NOT give it a `references` edge to an item that a link names, read as `items/conflicted-copy-link-names` reads a copy's body, in the original's body before the write or in the body of the version the write was made against, unless a link in the copy's body names the item too.
+
+**Reason:** a device writes the edges of a body to the item and deletes those of a link a write takes out, but it takes both out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so the copy would keep an edge for a link its body no longer holds. The server holds no mark of which `references` edge a body made, since a body's edge and one a client wrote are the same edge, so a body's name decides, as for a device that takes a link out (`device/body-link-removed` and `device/body-link-removed-only`). A `references` edge to an item no such body names, an edge of another type, and an edge made by a link the server does not read (`items/conflicted-copy-link-names`) stay as `versions/copy-edges-own` says.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › gives a conflicted copy no references edge to an item its body dropped, and keeps an edge no body names and one of another type`, `› gives a conflicted copy no references edge to an item the other writer's body linked and its own does not name`, `› gives a conflicted copy no references edge to an item the other writer's body dropped while the original still holds its edge`.
 
 ### `versions/copy-edges-stored`
 

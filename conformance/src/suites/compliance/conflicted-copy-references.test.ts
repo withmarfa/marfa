@@ -15,7 +15,8 @@ import { awaitStreamCursor, collectUntil } from "../../utils/stream.js";
 /**
  * A conflicted copy holds the body of the write that lost, so the items that
  * body names are linked to the copy as they would be to any item that holds
- * it. No client queues those edges: the owner never wrote the copy directly.
+ * it, and the items it no longer names are not. No client queues either: the
+ * owner never wrote the copy directly.
  */
 
 let client: MarfaClient;
@@ -91,6 +92,64 @@ async function conflict(
 async function referenced(copy: string): Promise<string[]> {
   const edges = await client.listItemEdges(copy, { edge_type: "references" });
   expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
+  return edges.data.data.map((edge) => edge.to_id).sort();
+}
+
+async function titleOf(id: string): Promise<string> {
+  return (await client.getItem(id)).data.item.properties.title as string;
+}
+
+/**
+ * An original written with the base body and given `edges`, as a device or a
+ * client leaves them. The winner then writes `winner`, and a stale write of
+ * `loser` over the base resolves into a conflicted copy.
+ */
+async function staleCopy(input: {
+  base: string;
+  winner: string;
+  loser: string;
+  edges: { type: string; to: string }[];
+}): Promise<{ original: string; copy: string }> {
+  const made = await client.createItem({
+    type: "core.note",
+    source: ctx.source,
+    properties: { title: named("edited"), body: input.base },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const original = made.data.item.id;
+  trackItem(ctx, original);
+  for (const edge of input.edges) {
+    const linked = await client.createEdge({
+      from_id: original,
+      to_id: edge.to,
+      edge_type: edge.type,
+    });
+    expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+    trackEdge(ctx, linked.data.edge.id);
+  }
+  const { version } = made.data.item;
+  const winner = await client.updateItem(original, {
+    properties: { body: input.winner },
+    version,
+  });
+  expect(winner.ok, JSON.stringify(winner.error)).toBe(true);
+  const resolved = await client.rawRequest<{
+    conflict_resolution?: { conflicted_copy_id?: string };
+  }>(`/items/${original}?conflict=auto`, {
+    method: "PATCH",
+    body: { properties: { body: input.loser }, version },
+  });
+  expect(resolved.ok, JSON.stringify(resolved.error)).toBe(true);
+  const copy = resolved.data.conflict_resolution?.conflicted_copy_id ?? "";
+  expect(copy).not.toBe("");
+  trackItem(ctx, copy);
+  return { original, copy };
+}
+
+async function typed(id: string, edgeType: string): Promise<string[]> {
+  const edges = await client.listItemEdges(id, { edge_type: edgeType });
+  expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
+  for (const edge of edges.data.data) trackEdge(ctx, edge.id);
   return edges.data.data.map((edge) => edge.to_id).sort();
 }
 
@@ -356,5 +415,87 @@ describe("a conflicted copy's references", () => {
     } finally {
       await stream.close();
     }
+  });
+
+  it("gives a conflicted copy no references edge to an item its body dropped, and keeps an edge no body names and one of another type", async () => {
+    const [dropped, kept, unnamed] = await Promise.all([
+      note(named("dropped")),
+      note(named("kept")),
+      note(named("unnamed")),
+    ]);
+    const [droppedTitle, keptTitle] = await Promise.all([
+      titleOf(dropped),
+      titleOf(kept),
+    ]);
+
+    const { original, copy } = await staleCopy({
+      base: `[[${droppedTitle}]] and [[${keptTitle}]]`,
+      winner: `[[${droppedTitle}]] and [[${keptTitle}]] and more`,
+      loser: `only [[${keptTitle}]] now`,
+      edges: [
+        { type: "references", to: dropped },
+        { type: "references", to: kept },
+        // No body names this item, so a client wrote the edge directly.
+        { type: "references", to: unnamed },
+        // A body makes only `references`.
+        { type: "about", to: dropped },
+      ],
+    });
+
+    // The witnesses: the edge the body still names, the one no body names and
+    // the one of another type to the dropped item are all inherited.
+    expect(await typed(copy, "references")).toEqual([kept, unnamed].sort());
+    expect(await typed(copy, "about")).toEqual([dropped]);
+    // The original's own edges are not the copy's to change.
+    expect(await typed(original, "references")).toEqual(
+      [dropped, kept, unnamed].sort(),
+    );
+  });
+
+  it("gives a conflicted copy no references edge to an item the other writer's body linked and its own does not name", async () => {
+    const [shared, added] = await Promise.all([
+      note(named("shared")),
+      note(named("added")),
+    ]);
+    const [sharedTitle, addedTitle] = await Promise.all([
+      titleOf(shared),
+      titleOf(added),
+    ]);
+
+    const { copy } = await staleCopy({
+      base: `[[${sharedTitle}]]`,
+      winner: `[[${sharedTitle}]] and [[${addedTitle}]]`,
+      loser: `[[${sharedTitle}]] edited`,
+      edges: [
+        { type: "references", to: shared },
+        { type: "references", to: added },
+      ],
+    });
+
+    expect(await typed(copy, "references")).toEqual([shared]);
+  });
+
+  it("gives a conflicted copy no references edge to an item the other writer's body dropped while the original still holds its edge", async () => {
+    const [shared, gone] = await Promise.all([
+      note(named("shared")),
+      note(named("gone")),
+    ]);
+    const [sharedTitle, goneTitle] = await Promise.all([
+      titleOf(shared),
+      titleOf(gone),
+    ]);
+
+    const { original, copy } = await staleCopy({
+      base: `[[${goneTitle}]] and [[${sharedTitle}]]`,
+      winner: `[[${sharedTitle}]]`,
+      loser: `[[${sharedTitle}]] edited`,
+      edges: [
+        { type: "references", to: gone },
+        { type: "references", to: shared },
+      ],
+    });
+
+    expect(await typed(copy, "references")).toEqual([shared]);
+    expect(await typed(original, "references")).toEqual([gone, shared].sort());
   });
 });

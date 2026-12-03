@@ -854,6 +854,8 @@ struct Settled {
     properties: Map<String, Value>,
     /// What the version a stale write was made against named.
     base: Option<BTreeSet<String>>,
+    /// The body the version a stale write was made against held.
+    base_body: Option<String>,
     fields: ItemFields,
     resolution: Option<Value>,
     copy: Option<Item>,
@@ -1273,6 +1275,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                     &Settled {
                         properties,
                         base: None,
+                        base_body: None,
                         fields: ItemFields::default(),
                         resolution: None,
                         copy: None,
@@ -1712,9 +1715,15 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         }
         if let Some(copy) = &settled.copy {
             self.announce("item.created", copy)?;
-            edges::copy_edges(&self.edge_writing(), row, copy)?;
-            let named = super::named_by_body(self.unit, &self.catalog, copy, &row.id)?;
-            edges::copy_references(&self.edge_writing(), copy, &named)?;
+            let links = super::copy_links(
+                self.unit,
+                &self.catalog,
+                copy,
+                row,
+                settled.base_body.as_deref(),
+            )?;
+            edges::copy_edges(&self.edge_writing(), row, copy, &links.dropped)?;
+            edges::copy_references(&self.edge_writing(), copy, &links.named)?;
         }
         self.announce("item.updated", &item)?;
         let item = self.with_inline(item, writing.edges.as_ref())?;
@@ -1772,6 +1781,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             return Ok(Settled {
                 properties: self.judged(row, resulting, writing, &current, result)?,
                 base: None,
+                base_body: None,
                 fields: writing.fields(),
                 resolution: None,
                 copy: None,
@@ -1844,6 +1854,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(Settled {
             properties: self.judged(row, resulting, writing, &current, properties)?,
             base: Some(references::digests(&held)),
+            base_body: copy.is_some().then(|| {
+                held.get(self.catalog.rules.body_property(&ancestor.type_id))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            }),
             fields: detection.changed_fields,
             resolution,
             copy,
