@@ -282,6 +282,7 @@ async function waitForHealth(
       );
     }
     if (!url && existsSync(p.log)) {
+      // A restart appends to the log: only complete records from this boot identify its listener, as an old port may now belong to anyone.
       const lines = readFileSync(p.log)
         .subarray(started.logStart)
         .toString("utf8")
@@ -408,6 +409,7 @@ async function startServer(args: BootOptions): Promise<Started> {
     );
   cleanupControlDirectory(args.state);
   mkdirSync(p.blobs, { recursive: true });
+  // The folder holds the server's keys and `--state` takes any name, so it ignores itself rather than rely on the root `.gitignore`.
   writeFileSync(resolve(args.state, ".gitignore"), "*\n");
 
   const named =
@@ -474,10 +476,12 @@ async function startServer(args: BootOptions): Promise<Started> {
   delete env.MARFA_TEST_RELEASE;
   delete env.MARFA_TEST_NO_LOCKS;
   delete env.MARFA_TEST_NETWORK_SHARE;
+  // A throwaway server reports nothing, whatever the shell sets; the server reads no `OTEL_*` name, so the command-line switch is not passed.
   silenceTelemetry(env);
   delete env.OTEL_SDK_DISABLED;
   if (hooks) env.MARFA_OTEL_RESOURCE_ATTRIBUTES = "deployment.environment=test";
   const defaultTuning = env.MARFA_TEST_TUNING;
+  // What the caller names wins over every default above, but for the tuning, which adds to the defaults, and only where hooks are on.
   Object.assign(env, args.env);
   const hooksOn = /^(true|1|yes|on)$/i.test(env.MARFA_TEST_HOOKS ?? "");
   if (
@@ -505,6 +509,7 @@ async function startServer(args: BootOptions): Promise<Started> {
   const errStart = existsSync(p.stderr) ? statSync(p.stderr).size : 0;
   const logFd = openSync(p.log, "a");
   const errFd = openSync(p.stderr, "a");
+  // The supervisor leads the group and the server joins it, so the group id is still the pid file's; the supervisor adds the server's exit status.
   const child = spawn(process.execPath, [RUN_SERVER, p.exit, program], {
     cwd: args.state,
     env,
@@ -700,6 +705,7 @@ export async function bootServer(args: BootOptions): Promise<void> {
     managementKey = management.body.key;
   }
   if (status.body.claimed !== true && hookFreeRun()) {
+    // Through the private local process: these settings need no recent sign-in there.
     const set = await controlRequest(controlSocket, "/config", {
       method: "PATCH",
       body: {
@@ -805,6 +811,7 @@ export async function stopServer(args: BootOptions): Promise<void> {
     cleanupControlDirectory(args.state);
     return;
   }
+  // The server was spawned detached, so its pid is its process group; a group gone between the check and the signal is the outcome wanted.
   signalGroup(pid, "SIGTERM");
   if (!(await waitUntilGone(pid, Date.now() + SHUTDOWN_BUDGET_MS))) {
     console.log(

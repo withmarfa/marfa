@@ -797,6 +797,7 @@ export interface PerfResult {
   ops_per_sec?: number;
 }
 
+// Teardown reads 404 as already gone, and these deletes answer 404 to a credential that cannot see the resource: delete through `createdBy`, or a wrong credential reports a clean cleanup and the resource stays.
 export interface TrackedResource {
   id: string;
   createdBy?: unknown;

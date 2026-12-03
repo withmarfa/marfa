@@ -94,6 +94,7 @@ export default defineConfig({
           ...ciRetry,
           include: ["src/suites/sync/**/*.test.ts"],
           exclude: exclude("src/suites/sync/**/*.decision.test.ts"),
+          // A body opens an event stream and waits for a frame its own write produces, so the budget covers a subscribe, a round trip and a delivery.
           testTimeout: 120_000,
           hookTimeout: 120_000,
         },
@@ -110,6 +111,7 @@ export default defineConfig({
             "src/utils/registry.ts",
           ],
           exclude: exclude("src/suites/device/**/*.decision.test.ts"),
+          // Process startup and engine calls need the same budget as the network suites.
           testTimeout: 120_000,
           hookTimeout: 120_000,
         },
@@ -136,6 +138,7 @@ export default defineConfig({
           setupFiles: [REMOVE_AFTER_FILE],
           include: ["src/suites/hydration/**/*.test.ts"],
           globalSetup: [RUN_FOLDERS, "src/utils/keychain.ts"],
+          // A device fills a large image library from tens of thousands of items, so the budget is the run's, not a request's.
           testTimeout: 3_600_000,
           hookTimeout: 3_600_000,
         },

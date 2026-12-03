@@ -109,6 +109,7 @@ export async function folder(): Promise<void> {
   const bench: FolderBench = { folderId, key, dir, registry, notes };
   writeFileSync(benchFile(), JSON.stringify(bench));
 
+  // The clock starts before `folders add`, so the figure is what a person waits from naming the folder to having it pushed.
   const started = performance.now();
   const left = () =>
     Math.max(1_000, FIRST_SYNC_LIMIT_MS - (performance.now() - started));
@@ -166,6 +167,7 @@ export async function folder(): Promise<void> {
 
   const endedAt = performance.now();
 
+  // Counted on the server, not taken from the commands' own reports.
   const stats = await api(
     "GET",
     `/items/stats?source=${encodeURIComponent(FOLDER_SOURCE)}&type=core.note`,

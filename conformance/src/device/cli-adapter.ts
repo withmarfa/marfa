@@ -122,6 +122,7 @@ export interface HeldCommand {
    * Ctrl-C only asks for a stop, which the command sets a moment later: wait for this before releasing a held answer after `interrupt`.
    * Rejects if the command ends first, as a binary that is not a debug build does.
    */
+  // Ctrl-C only asks: a thread in the command sets its stop a moment later, so a fixture that releases a held answer straight after `interrupt` can win the race and waits here.
   stopRaised: () => Promise<void>;
   closeStdout: () => void;
   stop: () => Promise<void>;
@@ -208,6 +209,7 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<HydrateReport>([
       "hydrate",
       ...this.server(),
+      // An empty list reaches the device as one empty type, which it refuses.
       ...(types.length === 0
         ? ["--type", ""]
         : types.flatMap((type) => ["--type", type])),
@@ -508,6 +510,7 @@ export class CliDevice implements DeviceUnderTest {
       "--properties",
       JSON.stringify(edit.properties),
     ];
+    // Absent rather than sent empty, so a fixture asserting that an update with no version is refused drives the same command a caller would.
     if (edit.version !== undefined)
       args.push("--version", String(edit.version));
     if (edit.asRead === true) args.push("--as-read");
@@ -569,6 +572,7 @@ export class CliDevice implements DeviceUnderTest {
   }
 
   async forget(ids?: string[]): Promise<Outcome<number>> {
+    // The command clears every answered write when it is given no `--id`, so an empty list is not sent.
     if (ids?.length === 0) return { ok: true, value: 0 };
     return this.json<number>([
       "forget",

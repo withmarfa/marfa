@@ -150,6 +150,7 @@ export async function bulk(): Promise<void> {
     `the atomic page took ${Math.round(atomic.written.ms)} ms; reading memory after 10 s and after a minute`,
   );
 
+  // The server hands memory back soon after bulk work stops, so the first reading is 10 s after the page ends: at rest plus a margin.
   await sleep(TEN_SECONDS_MS);
   const soon = readServerMemory(supervisorPid());
   recorder.add(
@@ -185,6 +186,7 @@ export async function bulk(): Promise<void> {
       `the best-effort page left ${edges.length} new items to link, not ${EDGE_PAGE}`,
     );
   }
+  // Each edge runs from an item the page above created to one the seed made, so none repeats an edge the instance holds, none is a loop, and both ends exist.
   const edgeBody = JSON.stringify({ edges, mode: "upsert", atomic: false });
   const edgeRun = await withReaders(ids, () =>
     sendPage("/edges/bulk", edgeBody, EDGE_PAGE),

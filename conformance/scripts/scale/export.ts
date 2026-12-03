@@ -135,6 +135,7 @@ export async function exportArchive(): Promise<void> {
     log(
       `the export ${timedOut ? "did not finish" : `exited with ${exit}`}: ${stderr}`,
     );
+  // Nothing writes between here and the export's end, so the count the server gives now is the one the archive was cut from.
   const stats = await api("GET", "/items/stats");
   const problem = completed
     ? await archiveProblem(

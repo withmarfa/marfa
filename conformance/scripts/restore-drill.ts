@@ -317,6 +317,7 @@ async function deletePrefix(prefix: string): Promise<number> {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  // Fails before the bucket is touched.
   serverProgram();
   if (!args.folder) requireBucketEnv();
 

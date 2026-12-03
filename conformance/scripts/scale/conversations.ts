@@ -277,6 +277,7 @@ export async function conversations(): Promise<void> {
     started.starting(stateA);
     await bootServer({ state: stateA, env: settings });
     const connection = connectionOf(stateA, "MARFA_API_KEY");
+    // A key may make 4,000 requests a minute, which this run exceeds in seconds.
     mustOk(
       "turning the rate limiter off",
       await send(
