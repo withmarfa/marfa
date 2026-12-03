@@ -198,6 +198,11 @@ stays because that thing is what it checks.
   build that ships a field on a type, below which a registered type declares the
   field in another shape, holds a conflict: every door and a restore refuse one,
   and no fault ships a build.
+- `compliance/type-conflicts-thumbnail.test.ts` moves registered types below
+  `core.bookmark` and `core.entity` in the stored database while the server is
+  stopped. Only a build that ships a thumbnail on a type, below which a
+  registered type declares one of its own, holds a second thumbnail: every door
+  and a restore refuse one, and no fault ships a build.
 - `compliance/type-standing-conflicts.test.ts` writes the stored fields of a
   type below another. A build that ships a field, a status word or a thumbnail
   above a registered type leaves it holding what its chain refuses; every door
