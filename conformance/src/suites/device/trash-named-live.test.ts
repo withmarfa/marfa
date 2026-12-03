@@ -20,6 +20,7 @@ import { requireBinary } from "./harness.js";
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
+let blocks: string;
 const proxies: Server[] = [];
 
 beforeAll(async () => {
@@ -27,6 +28,15 @@ beforeAll(async () => {
     "device",
     "trash-named-live",
   ));
+  blocks = `mock.device-block.${ctx.runId}`;
+  const registered = await client.registerEdgeType({
+    id: blocks,
+    label: "Device block",
+    cardinality: "many-to-many",
+    cascade_on_delete: "block",
+  });
+  expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+  trackEdgeType(ctx, blocks);
 });
 
 afterAll(async () => {
@@ -180,6 +190,12 @@ async function hung() {
   return { held, child, part, path, key, store, device };
 }
 
+/** The items the device's copy shows in the bin, which `get` does not answer. */
+async function binned(device: CliDevice): Promise<string[]> {
+  const listed = value(await device.list({ state: "trashed" }));
+  return listed.map((item) => item.id);
+}
+
 async function row(
   device: CliDevice,
   queued: QueuedWrite,
@@ -202,7 +218,7 @@ describe("a delete a device queues for one item alone", () => {
     const queued = value(await offline.trashNamedItem(held.id));
     expect(queued.kind).toBe("trash_named_item");
     expect(queued.base_version).toBe(held.version);
-    expect(value(await offline.get(held.id)).state).toBe("trashed");
+    expect(await binned(offline)).toEqual([held.id]);
     for (const kept of [child.id, part.id])
       expect(value(await offline.get(kept)).state).toBe("active");
 
@@ -238,16 +254,8 @@ describe("a delete a device queues for one item alone", () => {
 
   it("reports a block edge that refuses it, and keeps the item", async () => {
     const { held, child, path, device } = await hung();
-    const blocks = `mock.device-block.${ctx.runId}`;
-    const registered = await client.registerEdgeType({
-      id: blocks,
-      label: "Device block",
-      cardinality: "many-to-many",
-      cascade_on_delete: "block",
-    });
-    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
-    trackEdgeType(ctx, blocks);
     await link(held.id, child.id, blocks);
+    value(await device.catchUp());
     const queued = value(await device.trashNamedItem(held.id));
 
     value(await device.drain());

@@ -876,7 +876,9 @@ describe("a server restored behind work this device sent it", () => {
       // the item was trashed.
       expect((await sent(w.device)).answered).toBe(1);
       value(await w.device.catchUp());
-      expect(value(await w.device.get(held.id)).state).toBe("trashed");
+      expect(
+        value(await w.device.list({ state: "trashed" })).map((item) => item.id),
+      ).toEqual([held.id]);
 
       await w.restore(image);
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
