@@ -868,6 +868,50 @@ describe("rows and the life of an item", () => {
       ]);
     });
 
+    it("queues no recording for a write that leaves text with no recorded reference alone", async () => {
+      const type = await register(
+        typeId("unrecorded-quiet"),
+        columns("string"),
+      );
+      const item = (await itemOf(type)).id;
+      const [row] = (
+        await put(item, [
+          { amount: 1, about: "plain text" },
+          { amount: 2, about: "more plain text" },
+        ])
+      ).results.map((result) => result.id);
+      await toItem(type);
+      const management = getManagementClient();
+      const job = async () =>
+        (await management.listHousekeeping()).data.data.find(
+          (found) => found.name === "table-row-cleanup",
+        )!;
+      // Once the job has walked the column and found nothing to record, it waits for its interval.
+      for (;;) {
+        const found = await job();
+        if (
+          !found.running_since &&
+          found.last_finished_at &&
+          Date.parse(found.next_run_at) > Date.now() + 60_000
+        ) {
+          break;
+        }
+        if (!found.running_since) {
+          await management.runHousekeeping("table-row-cleanup");
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const waiting = await job();
+
+      const patched = await client.writeRows(item, "lines", {
+        operations: [{ op: "patch", id: row!, values: { amount: 10 } }],
+      });
+      expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+      const after = await job();
+      expect(after.next_run_at).toBe(waiting.next_run_at);
+      expect(after.last_started_at).toBe(waiting.last_started_at);
+    });
+
     it(
       "records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile",
       async () => {
