@@ -5356,7 +5356,7 @@ export interface components {
         /** @description A type in the list of types: its own definition, with the roles it declares and the roles it plays. */
         ListedType: components["schemas"]["TypeDefinition"] & {
             provenance: components["schemas"]["TypeProvenance"] & unknown;
-            /** @description The fields this type declares in another shape than a type above it, and each thumbnail it declares under another name than the one a type above it declares. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable. */
+            /** @description The fields this type declares in another shape than a type above it, and each second thumbnail under another name. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable. */
             conflicts?: components["schemas"]["TypeConflict"][];
             /** @description The structural roles the type declares itself, without those it only inherits. Empty if it declares none. */
             own_roles: components["schemas"]["TypeRole"][];
@@ -10040,7 +10040,7 @@ export interface components {
              * @enum {string}
              */
             direction: "in" | "out" | "both";
-            /** @description How the owner's mapping starts for this kind, until they change it. It may set only `enabled`, `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save of the mapping would take. `enabled` `false` ships the kind turned off, and the owner turns it on in the mapping. */
+            /** @description How the owner's mapping starts for this kind. It may set only `enabled`, `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save would take. `enabled` `false` ships the kind turned off until the owner turns it on. */
             default_mapping?: {
                 [key: string]: unknown;
             };
@@ -10697,7 +10697,7 @@ export interface components {
                 [key: string]: components["schemas"]["ConnectorMappingField"];
             };
             /**
-             * @description Where the tags the service brings land: `marfa` as Marfa tags, `none` to keep none, or `{ "field": <field> }` to keep them in that list of text of the target type, which `fields` must not also fill. Present only on a kind whose plugin declares `tags`, and a save to any other kind is refused.
+             * @description Where the service's tags land: `marfa` as Marfa tags, `none` to keep none, or `{ "field": <field> }` for a list of text on the target type, which `fields` must not fill. Only on a kind that declares `tags`; a save to any other kind is refused.
              * @default marfa
              */
             tags: ("marfa" | "none") | {
