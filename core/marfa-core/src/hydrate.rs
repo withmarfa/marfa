@@ -1317,7 +1317,6 @@ fn declare_on_instance(
     Ok(done)
 }
 
-// The declaration with `revision` as its own, and as it is where there is none to name.
 fn naming(definition: &str, revision: Option<String>) -> String {
     match (serde_json::from_str(definition), revision) {
         (Ok(serde_json::Value::Object(mut row)), Some(revision)) => {

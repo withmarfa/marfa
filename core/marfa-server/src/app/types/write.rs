@@ -159,7 +159,6 @@ pub struct Merge {
 }
 
 enum Replacement {
-    // Overwrites what is stored, so it names the `revision` the writer read.
     Whole {
         definition: Obj,
         revision: Option<String>,

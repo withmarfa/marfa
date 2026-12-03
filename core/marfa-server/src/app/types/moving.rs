@@ -187,7 +187,6 @@ fn settings_of(item: &items::Item) -> Result<Map<String, Value>> {
     }
 }
 
-// `held` with only `fields` as `moved` has them.
 fn keeping(
     held: &Map<String, Value>,
     moved: &Map<String, Value>,
