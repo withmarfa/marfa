@@ -8,11 +8,6 @@ import type { Outcome } from "../../device/protocol.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A slice of every type (`device/hydrate-every-type`) against a real server
- * and the real binary.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;

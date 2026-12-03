@@ -27,7 +27,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** The folder's files, its own state left out. */
 function filesIn(harness: FolderHarness, dir = harness.dir): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.name !== ".marfa")
@@ -45,11 +44,6 @@ function deletes(harness: FolderHarness): string[] {
     .map((request) => request.pathname);
 }
 
-/**
- * A folder whose notes were scanned and sent as one pass does before its
- * pull, so the pull is the next thing to reach them, and the door that
- * stands in for another device.
- */
 async function sentNotNamed(
   label: string,
   notes: Record<string, string>,
@@ -260,7 +254,6 @@ describe("a file moved or deleted between a pass's scan and its pull", () => {
       "gone.md": note("Gone", "words"),
       "here.md": note("Here", "words"),
     });
-    // Both ids written back, so the next pass starts at rest.
     expect((await harness!.folder.pull()).ok).toBe(true);
     expect((await harness!.folder.scan()).ok).toBe(true);
     rmSync(join(harness!.dir, "gone.md"));
@@ -288,7 +281,6 @@ describe("a file moved or deleted between a pass's scan and its pull", () => {
     expect(existsSync(join(harness!.dir, "gone.md"))).toBe(false);
     expect(pulled.value.unwritten).toBe(1);
 
-    // Journaled, its item's change in content it shows brings it back.
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
@@ -312,7 +304,6 @@ describe("a file moved or deleted between a pass's scan and its pull", () => {
     });
     expect((await harness!.folder.pull()).ok).toBe(true);
     expect((await harness!.folder.scan()).ok).toBe(true);
-    // Deleted and brought back, the file holds only what the pull rendered.
     rmSync(join(harness!.dir, "gone.md"));
     edges.logItem(
       "item.updated",

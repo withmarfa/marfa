@@ -70,7 +70,6 @@ describe("folders on one Mac", () => {
     ).folders;
   }
 
-  /** Moves a folder's directory aside and puts an empty one in its place. */
   function replaceWithEmpty(h: FolderHarness): string {
     const away = `${realpathSync(h.dir)}-away`;
     renameSync(h.dir, away);
@@ -78,9 +77,6 @@ describe("folders on one Mac", () => {
     return away;
   }
 
-  /** Stands an empty directory where the second folder was added, then
-   *  reads or writes the registry at `site` and checks the folder stays
-   *  listed. */
   async function emptyStandsInPlace(
     site: "list" | "add" | "pass",
   ): Promise<void> {
@@ -149,7 +145,6 @@ describe("folders on one Mac", () => {
       expect(dirs()).toEqual(both);
     }
 
-    // The folder is where it was, and the listing never lost it.
     rmSync(b.dir, { recursive: true });
     renameSync(away, b.dir);
     const back = await b.folder.list();
@@ -221,7 +216,6 @@ describe("folders on one Mac", () => {
     ).toBe(true);
     expect(new Set(roots).size, "two folders share one identity").toBe(2);
 
-    // The identity is in `folders list --json`.
     const shown = await a.folder.list();
     expect(shown.ok, JSON.stringify(shown)).toBe(true);
     expect(
@@ -229,9 +223,6 @@ describe("folders on one Mac", () => {
       "folders list does not show the identity of each directory",
     ).toEqual([...roots].sort());
 
-    // An entry without one is judged by what its path holds: its folder
-    // stays while the state is there and goes once the state is removed, so
-    // it is not listed forever, and does not hold up the other folders.
     const written = JSON.parse(readFileSync(a.registry, "utf8")) as {
       folders: Array<{ dir: string; folder: string; root?: string }>;
     };
@@ -251,8 +242,6 @@ describe("folders on one Mac", () => {
       "an entry that records no directory stayed listed after its state was removed",
     ).toEqual([b.settings.id]);
 
-    // A pass records the identity, and a directory that then replaces the
-    // folder's is not taken for it.
     expect((await b.folder.push()).ok).toBe(true);
     expect(
       registryEntries(a.registry).find(
@@ -316,7 +305,6 @@ describe("folders on one Mac", () => {
     expect(deletesOf(a.server, gone)).toBe(1);
   });
 
-  /** `a` remembers `b`, which is removed, leaving its directory. */
   async function rememberingGone(
     label: string,
     ids: [string, string],
@@ -327,7 +315,6 @@ describe("folders on one Mac", () => {
     return { a, b };
   }
 
-  /** `a` remembers `b`, still listed. */
   async function remembering(
     label: string,
     ids: [string, string],
@@ -347,7 +334,6 @@ describe("folders on one Mac", () => {
       before,
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // Holding this delete for the other folder makes this one remember it.
     rmSync(join(a.dir, "First.md"));
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
@@ -358,7 +344,6 @@ describe("folders on one Mac", () => {
     return { a, b };
   }
 
-  /** Takes `b` off the registry it shares with `a`, leaving its state. */
   function unlist(b: FolderHarness): void {
     const listing = JSON.parse(readFileSync(b.registry, "utf8")) as {
       folders: Array<{ dir: string }>;
@@ -416,7 +401,6 @@ describe("folders on one Mac", () => {
       chmodSync(b.dir, 0o755);
     }
 
-    // Gone from a volume that is mounted reads as a volume that is not.
     rmSync(b.dir, { recursive: true });
     const missing = await a.folder.push();
     expect(
@@ -456,7 +440,6 @@ describe("folders on one Mac", () => {
       expect(deletesOf(a.server, held)).toBe(0);
       await heldUnsure(a);
 
-      // The directory, now with no folder state, does not settle the hold.
       rmSync(join(b.dir, ".marfa"), { recursive: true, force: true });
       const swept = await a.folder.push();
       expect(swept.ok && swept.value.scan.trashed).toEqual([]);
@@ -487,7 +470,6 @@ describe("folders on one Mac", () => {
     expect(deletesOf(a.server, held)).toBe(0);
     await heldUnsure(a);
 
-    // A command at its new directory lists the folder there.
     const there = new CliFolder(moved, {
       binary: requireBinary(),
       url: a.server.url,
@@ -505,12 +487,10 @@ describe("folders on one Mac", () => {
       "a scan settled a held delete",
     ).toEqual([]);
     await heldUnsure(a);
-    // Read at its new directory, the folder holds no file of the item.
     await trashHeldFiles(a, ["Held.md"]);
     expect(deletesOf(a.server, held)).toBe(1);
   });
 
-  /** `a` holds `Held.md` for `b`, a folder no longer listed whose directory is gone. */
   async function heldForGone(
     label: string,
     ids: [string, string],
@@ -542,14 +522,12 @@ describe("folders on one Mac", () => {
       `the folder ${there} cannot be reached, and the registry no longer lists it; if its volume is not mounted, mount it, and if it is gone, \`folders forget\` it`,
     );
 
-    // A path no folder remembers changes nothing and is said so.
     const never = await a.folder.forgetText(`${there}-never`, { yes: true });
     expect(never.ok, JSON.stringify(never)).toBe(true);
     expect(never.ok && never.value.exit).toBe(0);
     expect(never.ok && never.value.text).toContain(
       `no folder on this computer remembers ${there}-never`,
     );
-    // Another case in the part that is gone is another path, only pointed out.
     const cased = join(dirname(there), basename(there).toUpperCase());
     const near = await a.folder.forget(cased, { yes: true });
     expect(near.ok, JSON.stringify(near)).toBe(true);
@@ -562,8 +540,6 @@ describe("folders on one Mac", () => {
       exit: 0,
     });
 
-    // Without --yes and off a terminal, it shows what it would do and does
-    // nothing, a trailing slash naming the same directory.
     const shown = await a.folder.forget(`${there}/`);
     expect(shown.ok, JSON.stringify(shown)).toBe(true);
     if (!shown.ok) return;
@@ -613,8 +589,6 @@ describe("folders on one Mac", () => {
     const again = await a.folder.forget(there, { yes: true });
     expect(again.ok && again.value.folders).toEqual([]);
 
-    // The next pass decides the file as any missing file: no other folder is
-    // on the Mac, so its delete is sent.
     const sent = await a.folder.push();
     expect(sent.ok && sent.value.scan.trashed).toEqual(["Held.md"]);
     expect(deletesOf(a.server, held)).toBe(1);
@@ -649,8 +623,7 @@ describe("folders on one Mac", () => {
     expect(kept.ok && kept.value.scan.trashed).toEqual([]);
     expect(deletesOf(a.server, held)).toBe(0);
 
-    // An empty directory, as an unmounted volume's mount point leaves, but
-    // for what the Mac writes there by itself.
+    // An empty directory, as an unmounted volume's mount point leaves, but for the .DS_Store the Mac writes there itself.
     writeFileSync(join(there, ".DS_Store"), "finder\n");
     mkdirSync(join(there, ".Spotlight-V100"));
     const forgotten = await a.folder.forget(there, { yes: true });
@@ -670,7 +643,6 @@ describe("folders on one Mac", () => {
       "01a00000-0000-7000-8000-0000000035ed",
       held,
     ]);
-    // Listed, the copy takes the place of the folder it was copied from.
     const copy = join(tempFolder("forget-copy-c"), "copy");
     mkdirSync(copy);
     cpSync(join(b.dir, ".marfa"), join(copy, ".marfa"), { recursive: true });
@@ -732,7 +704,6 @@ describe("folders on one Mac", () => {
       expect(deletesOf(a.server, held)).toBe(0);
       await heldUnsure(a);
 
-      // Where no folder can be read, each is named and nothing is forgotten.
       const own = join(a.dir, ".marfa");
       const state = join(third.dir, ".marfa");
       chmodSync(own, 0o000);
@@ -774,7 +745,6 @@ describe("folders on one Mac", () => {
         ]),
       ).toEqual([[realpathSync(a.dir), ["Held.md"]]]);
 
-      // Decided again, the file is held while the third folder is listed.
       const again = await a.folder.push();
       expect(
         again.ok && again.value.scan.trashed,
@@ -820,8 +790,6 @@ describe("folders on one Mac", () => {
       registry: a.registry,
     });
     try {
-      // Holding this delete for both other folders makes this one remember
-      // them.
       expect((await a.folder.pull()).ok).toBe(true);
       rmSync(join(a.dir, "First.md"));
       expect((await a.folder.push()).ok).toBe(true);
@@ -838,7 +806,6 @@ describe("folders on one Mac", () => {
     const second = realpathSync(third.dir);
     rmSync(first, { recursive: true });
     rmSync(second, { recursive: true });
-    // Neither other folder can be reached, so the delete waits on both.
     await deletedByHand(a);
     expect((await a.folder.push()).ok).toBe(true);
     expect(deletesOf(a.server, held)).toBe(0);
@@ -859,7 +826,6 @@ describe("folders on one Mac", () => {
 
     const bound = await openBindingFolder(a);
     try {
-      // Shown as staying held on the first, before the first is forgotten.
       const staying = await bound.device.remembering(second);
       expect(staying.ok, JSON.stringify(staying)).toBe(true);
       if (!staying.ok) return;
@@ -932,13 +898,11 @@ describe("folders on one Mac", () => {
       held,
     ]);
     const there = realpathSync(b.dir);
-    // Listed and mounted, its own files stand there.
     const mounted = await a.folder.forget(there, { yes: true });
     expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
     if (!mounted.ok) return;
     expect([mounted.value.listed, mounted.value.exit]).toEqual([true, 3]);
     expect(mounted.value.forgotten).toEqual([]);
-    // Still listed, its volume is not mounted.
     rmSync(b.dir, { recursive: true });
     await deletedByHand(a);
     const kept = await a.folder.push();
@@ -969,8 +933,6 @@ describe("folders on one Mac", () => {
     expect(deletesOf(a.server, held)).toBe(0);
     await heldUnsure(a);
 
-    // Removed after a preview that read it listed, nothing is changed, and
-    // the answer is the registry as the folder was changed.
     const self = realpathSync(a.dir);
     const bound = await openBindingFolder(a);
     try {
@@ -978,7 +940,6 @@ describe("folders on one Mac", () => {
       expect(shown.ok, JSON.stringify(shown)).toBe(true);
       if (!shown.ok) return;
       expect(shown.value.listed).toBe(true);
-      // As the hold and the refusal advise: remove it, then forget it.
       expect((await b.folder.remove()).ok).toBe(true);
       const stale = await bound.device.forgetRemembered(shown.value);
       expect(stale.ok, JSON.stringify(stale)).toBe(true);
@@ -1002,7 +963,6 @@ describe("folders on one Mac", () => {
     expect(sent.ok && sent.value.scan.trashed).toEqual(["Held.md"]);
     expect(deletesOf(a.server, held)).toBe(1);
 
-    // Listed and remembered by no folder, it is still not forgotten.
     const unremembered = join(tempFolder("forget-listed-alone"), "gone");
     const listing = JSON.parse(readFileSync(a.registry, "utf8")) as {
       folders: Array<Record<string, unknown>>;
@@ -1047,7 +1007,6 @@ describe("folders on one Mac", () => {
       expect(shown.ok, JSON.stringify(shown)).toBe(true);
       if (!shown.ok) return;
       expect(shown.value.listed).toBe(true);
-      // Removed, and a file left where the folder was.
       expect((await b.folder.remove()).ok).toBe(true);
       mkdirSync(there);
       writeFileSync(join(there, "Held.md"), "moved in\n");
@@ -1102,7 +1061,6 @@ describe("folders on one Mac", () => {
         ]),
       ).toEqual([[self, ["Held.md"]]]);
 
-      // The folder's store is replaced by a copy of it since it was shown.
       const state = join(a.dir, ".marfa");
       cpSync(state, `${state}-copy`, { recursive: true });
       rmSync(state, { recursive: true });
@@ -1152,7 +1110,6 @@ describe("folders on one Mac", () => {
       expect(
         before.value.folders.map((folder) => folder.held.map((f) => f.path)),
       ).toEqual([["Held.md"]]);
-      // Kept, written back and deleted again: held anew, since a later time.
       const written = await a.folder.keepHeld(["Held.md"], { writeBack: true });
       expect(written.ok, JSON.stringify(written)).toBe(true);
       await deletedByHand(a);
@@ -1216,7 +1173,6 @@ describe("folders on one Mac", () => {
       const confirmed = await a.folder.confirm();
       expect(confirmed.ok, JSON.stringify(confirmed)).toBe(true);
       if (!confirmed.ok) return;
-      // Read in part, the folder proves no file gone.
       expect(confirmed.value.deleted).toBe(0);
       expect(confirmed.value.unsure.map((file) => file.path)).toContain(
         "sub/Note 4.md",
@@ -1234,7 +1190,6 @@ describe("folders on one Mac", () => {
         ).toEqual(["held", "unsure"]);
       };
       await unsure();
-      // A file whose own path can be read stays a removal to confirm again.
       const status = await a.folder.status();
       expect(
         status.ok &&
@@ -1255,9 +1210,6 @@ describe("folders on one Mac", () => {
       chmodSync(sub, 0o755);
     }
 
-    // Read whole, the file put back ends its hold. A held file is no part of
-    // a removal, so the two files found nowhere stay under the threshold,
-    // and past the grace they are held too, since another folder is on the Mac.
     const whole = await a.folder.push();
     expect(whole.ok && whole.value.scan.paused).toBe(0);
     await pastTheGrace();
@@ -1303,7 +1255,6 @@ describe("folders on one Mac", () => {
 
     chmodSync(sub, 0o000);
     try {
-      // The second confirm finds no row the first left for the unread path.
       for (const confirm of ["first", "second"]) {
         const confirmed = await a.folder.confirm();
         expect(confirmed.ok, JSON.stringify(confirmed)).toBe(true);
@@ -1485,7 +1436,6 @@ describe("folders on one Mac", () => {
       expect(held.ok && held.value.scan.unsure.map((it) => it.path)).toEqual([
         "sub/Gone.md",
       ]);
-      // Back while its directory cannot be read, and the grace runs out.
       writeFileSync(file, bytes);
       chmodSync(sub, 0o000);
       try {
@@ -1557,7 +1507,6 @@ describe("folders on one Mac", () => {
       "an edit in one of the two files did not reach the item",
     ).toEqual(["from the first folder\n", "from the other folder\n"]);
 
-    // Each folder owns its copy before either file disappears.
     rmSync(join(a.dir, "Shared.md"));
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
@@ -1654,7 +1603,6 @@ describe("folders on one Mac", () => {
       [confirmed.value.moved, confirmed.value.deleted],
       "a confirmed removal trashed files another folder on the Mac now holds",
     ).toEqual([3, 0]);
-    // The file found nowhere could still have gone where no folder reads.
     expect(confirmed.value.unsure.map((file) => file.path)).toEqual([
       "Note 3.md",
     ]);
@@ -1718,7 +1666,6 @@ describe("folders on one Mac", () => {
     const ids = [0, 1, 2, 3, 4, 5].map(
       (n) => `01a00000-0000-7000-8000-0000000043e${String(n)}`,
     );
-    // Alone on the Mac, so a removal found nowhere is a delete.
     const edges = new EdgeDoor();
     harness = await folderHarness("confirm-changed-alone", {
       settings: {
@@ -1837,8 +1784,7 @@ describe("folders on one Mac", () => {
       },
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // Untidy files in the other folder: UTF-16 with and without a byte-order
-    // mark, and Latin-1.
+    // Untidy files in the other folder: UTF-16 with and without a byte-order mark, and Latin-1.
     const wide = "---\nmarfa_id: not-ours\n---\nwide\n";
     writeFileSync(
       join(b.dir, "utf16.md"),
@@ -1882,8 +1828,6 @@ describe("folders on one Mac", () => {
   });
 
   it("trashes an unchanged file item's missing file from a scan with no server, whose bytes it no longer holds", async () => {
-    // `folders scan` reaches no server, and a pull keeps no blob it wrote,
-    // so only what the binding recorded tells whether the item changed.
     const kept = "01a00000-0000-7000-8000-0000000044b1";
     const gone = "01a00000-0000-7000-8000-0000000044b2";
     const bytesOf = (name: string) => Buffer.from(`the bytes of ${name}\n`);
@@ -2089,7 +2033,6 @@ describe("folders on one Mac", () => {
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    // Held only because another folder is on the Mac, not for a read error.
     expect(deletesOf(a.server, gone)).toBe(0);
     expect(
       swept.value.scan.unsure.map((file) => [file.path, file.reason]),
@@ -2108,7 +2051,6 @@ describe("folders on one Mac", () => {
     expect(readFileSync(join(a.dir, "wide.md"))).toEqual(wide);
     expect(readFileSync(join(b.dir, "wide.md"))).toEqual(wide);
 
-    // Saved as UTF-8, it is sent as any new file is.
     const before = sentTitles(a).length;
     put(a, "wide.md", "---\ntitle: Wide\n---\nwide\n");
     expect((await a.folder.push()).ok).toBe(true);
@@ -2130,8 +2072,6 @@ describe("folders on one Mac", () => {
       },
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // Saved again by an editor, so neither the file's identity nor its bytes
-    // are the ones this folder knew; only its id says where it came from.
     const text = readFileSync(join(a.dir, "Moved.md"), "utf8");
     expect(text).toContain(`marfa_id: ${moved}`);
     rmSync(join(a.dir, "Moved.md"));

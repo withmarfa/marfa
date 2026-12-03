@@ -24,7 +24,6 @@ export async function pastTheGrace(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 6_000));
 }
 
-/** The creates the server was sent from the `from`th request on. */
 export function createsSince(
   server: ScriptedServer,
   from: number,
@@ -37,7 +36,6 @@ export function createsSince(
     .map((request) => JSON.parse(request.body) as Record<string, unknown>);
 }
 
-/** The deletes the server was sent for an item. */
 export function deletesOf(server: ScriptedServer, id: string): number {
   return server.requests.filter(
     (request) =>
@@ -45,13 +43,6 @@ export function deletesOf(server: ScriptedServer, id: string): number {
   ).length;
 }
 
-/**
- * Two folders on one Mac: one server, one registry, each folder with its
- * own settings, directory and store. The first holds `items`; the item
- * doors and the stream are the shared server's. `attachments` are
- * `attached-to` edges the server holds already, drawn on their sources.
- * `SAME_FOLDER` makes the second a directory following the first's folder.
- */
 export function oneMacKeeping(
   keep: (harness: FolderHarness, which: "first" | "second") => void,
 ) {
@@ -116,21 +107,13 @@ export function oneMacKeeping(
   };
 }
 
-/** The paths `folders held` lists for a folder, in order. */
 export async function heldIn(h: FolderHarness): Promise<string[]> {
   const held = await h.folder.held();
   expect(held.ok, JSON.stringify(held)).toBe(true);
   return held.ok ? held.value.held.map((file) => file.path).sort() : [];
 }
 
-/**
- * The folder a file left scans, unless it has seen the file gone already,
- * waits out the grace and scans again. It sends no delete of the moved
- * file's item and holds the file for the person, across a later scan too.
- * `Gone.md`, deleted for real, is the witness that deletes are sent: the
- * same sweep holds it, since another folder is on the Mac, and its delete
- * is sent once the person trashes it.
- */
+/** `Gone.md`, deleted for real, is the witness that deletes are sent: the same sweep holds it, since another folder is on the Mac. */
 export async function heldAfterMove(
   a: FolderHarness,
   moved: { id: string; path: string },
@@ -150,7 +133,6 @@ export async function heldAfterMove(
     moved.path,
   );
   expect(await heldIn(a)).toEqual(["Gone.md", moved.path].sort());
-  // Unconfirmed, the trash is refused.
   const unasked = await a.folder
     .device()
     .root(["folders", "held", a.dir, "--trash", "Gone.md"]);
@@ -167,7 +149,6 @@ export async function heldAfterMove(
   expect(await heldIn(a)).toEqual([moved.path]);
 }
 
-/** Trashes held files' items as the person would, and sends the deletes. */
 export async function trashHeldFiles(
   h: FolderHarness,
   paths: string[],
@@ -178,7 +159,6 @@ export async function trashHeldFiles(
   expect((await h.folder.push()).ok).toBe(true);
 }
 
-/** Keeps a held file's item, and checks no later scan trashes it. */
 export async function keptHeld(
   a: FolderHarness,
   moved: { id: string; path: string },
@@ -196,7 +176,6 @@ export async function keptHeld(
   expect(deletesOf(a.server, moved.id)).toBe(0);
 }
 
-/** Archives `item` on the server and tells the folders. */
 export function archive(
   door: FolderDoor,
   edges: EdgeDoor,

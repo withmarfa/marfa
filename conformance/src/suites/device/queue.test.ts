@@ -45,8 +45,6 @@ import {
 } from "./harness.js";
 import type { Harness } from "./harness.js";
 
-/** A request that writes: not a read, nor the lookup a keyed create waits on
- *  (`queue-and-verdicts/keyed-create-lookup`). */
 const isWrite = (request: { method: string; pathname: string }): boolean =>
   request.method !== "GET" && request.pathname !== "/items/lookup";
 
@@ -57,18 +55,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/**
- * "A device holds a working copy and a queue."
- *
- * The queue is what makes a device usable when the server is not there, and
- * every rule in it guards a way of losing a write that nobody can see: a write
- * sent without the version it read, a retry that spends a key, a write sent
- * before the item it depends on, a queue cleared by a re-hydration. A queue
- * that drops a write reports nothing, because the caller was already told the
- * write was queued.
- */
-
-/** An item the copy already holds, so an update has something to be based on. */
 const HELD = { id: "01a00000-0000-7000-8000-00000000000a", version: 3 };
 
 function held() {
@@ -85,7 +71,6 @@ function held() {
   };
 }
 
-/** An edge as the server answers one. */
 function edgeRow(
   id: string,
   source: string,
@@ -105,14 +90,12 @@ function edgeRow(
   };
 }
 
-/** A 200 body for a create, shaped as the server shapes one. */
 function createdBody(id: string): unknown {
   const answer = answers.created(wireItem({ id }));
   if (answer.kind !== "json") throw new Error("a json answer has a body");
   return answer.body;
 }
 
-/** The queue, or a failure naming what the device said instead. */
 async function queueOf(device: DeviceUnderTest): Promise<QueuedWrite[]> {
   const queued = await device.queue();
   expect(
@@ -123,7 +106,6 @@ async function queueOf(device: DeviceUnderTest): Promise<QueuedWrite[]> {
   return queued.value;
 }
 
-/** The ids of the items a POST carried, in the order they were sent. */
 function creates(harness: Harness): string[] {
   return harness.server.requests
     .filter((request) => request.method === "POST")
@@ -134,12 +116,6 @@ describe("the queue answers before there is anything in it", () => {
   it("reports an empty queue on a store that has never been written to", async () => {
     harness = await startHarness("queue-empty");
 
-    // Answerable without a hydration, and this is the case that says so. A
-    // caller asking what is outstanding is asking about what they queued,
-    // not about the copy: a device that made them hydrate first would
-    // refuse the question at the moment it matters most, which is when the
-    // server cannot be reached. The store is made and never hydrated, since
-    // a path with no store at all is refused (`cli/command-no-store`).
     expect((await harness.device.status()).ok).toBe(true);
     const queued = await harness.device.queue();
     expect(
@@ -183,8 +159,7 @@ describe("the queue keeps its order", () => {
     if (!drained.ok) return;
 
     const sent = creates(harness);
-    // The control on the assertion below: an order is not an order if only
-    // one request went.
+    // The control on the assertion below: an order is not an order if only one request went.
     expect(
       sent.length,
       "the drain sent fewer requests than the queue held, so the order below is the order of whatever happened to go",
@@ -207,8 +182,6 @@ describe("the queue keeps its order", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
 
-    // A second device over the same store file, which is what a restart is:
-    // the process that queued the write is gone and the store is not.
     const restarted = harness.device.reopen();
     const after = await queueOf(restarted);
     expect(
@@ -258,8 +231,6 @@ describe("every write names the version it read", () => {
       refused.ok,
       "an update with no version was queued, though the server refuses one",
     ).toBe(false);
-    // Refused before it is sent rather than by the server, so the rule does
-    // not depend on a server that might not refuse.
     expect(
       harness.server.requests.filter((request) => request.method !== "GET"),
       "the device sent a version-less update to the server instead of refusing it, so the refusal rests on a server that might take it",
@@ -269,12 +240,7 @@ describe("every write names the version it read", () => {
       "a refused update was queued anyway, so a drain would send it later",
     ).toEqual([]);
 
-    // **The witness for both absences above.** An empty queue and an empty
-    // request log are what a device that queues nothing and sends nothing
-    // also has, so neither assertion says anything on its own. The same
-    // update with a version queues, and draining it puts a non-GET on the
-    // server: both things the assertions above say did not happen are
-    // producible on this harness, in this case.
+    // The witness for both absences above: an empty queue and an empty request log are what a device that queues nothing and sends nothing also has, so the same update with a version must queue, and draining it must put a non-GET on the server.
     const accepted = await harness.device.update(HELD.id, {
       properties: { title: "with version" },
       version: HELD.version,
@@ -336,9 +302,7 @@ describe("every write names the version it read", () => {
       bodies[0]?.version,
       "the version reached the queue and not the wire, so the server was never asked to make the create conditional",
     ).toBe(7);
-    // The other arm, and it is the one that says the field is carried rather
-    // than always present: a create with no version must send none, because
-    // a version the device invented would be a version it minted.
+    // The other arm, which says the field is carried rather than always present: a create with no version must send none.
     expect(
       "version" in (bodies[1] ?? {}),
       "a create nobody gave a version to carried one anyway, which is a version the device minted",
@@ -387,8 +351,6 @@ describe("every write names the version it read", () => {
       items: held(),
     });
     const { device, server } = harness;
-    // Two creates of this device's own, each deleted before any drain, so
-    // each delete carries the version 0 an unanswered create holds.
     const repeated = await device.create({
       type: "core.note",
       properties: { title: "taken long ago", body: "taken long ago" },
@@ -413,9 +375,6 @@ describe("every write names the version it read", () => {
       deletes.map((deleted) => deleted.ok && deleted.value.base_version),
     ).toEqual([0, 0]);
 
-    // The server took the first create long ago and another device has
-    // edited the item since, so it answers the create as a repeat, with the
-    // item as it stands. The second is new to it.
     const door = new FolderDoor([]);
     door.create({
       id: repeatedId,
@@ -474,14 +433,6 @@ describe("every write names the version it read", () => {
     ).toBe("1");
   });
 
-  /**
-   * A keyed create, deleted before any drain, for a key the copy holds an item
-   * under, so the create names no tier. The server answers it with that item,
-   * as another writer has since left it: `answered`, a plain `200` upsert, and
-   * a keyed create sends no id to say the item was not made here. Answers
-   * whether the delete went to the server and the verdict it reached, beside a
-   * plain create deleted the same way, which went.
-   */
   async function deleteBehindKeyedCreate(
     label: string,
     answered: Record<string, unknown>,
@@ -642,8 +593,6 @@ describe("a write is answered once", () => {
       "the write was queued with no key, so the comparison below would hold however the attempts went",
     ).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
-    // The first attempt meets a 5xx, which retries and is not counted; the
-    // second is answered from the server's record.
     scriptWrites(harness.server, {
       read: [answers.updated(wireItem({ id }))],
       create: [
@@ -693,8 +642,6 @@ describe("a write is answered once", () => {
       created_at: createdAt,
       properties: { title: "timed", body: "timed" },
     });
-    // A gateway's failure names no contract, so the device cannot know
-    // whether the server made the item: the create stays sent.
     scriptWrites(harness.server, {
       create: [
         {
@@ -820,8 +767,6 @@ describe("a write waits for what it depends on", () => {
     if (!created.ok) return;
     const id = created.value.item_id ?? "a";
 
-    // The local item lands at a version the server never mints, so an update
-    // to it is an update to something the server has not seen.
     const edit = await harness.device.update(id, {
       properties: { title: "child" },
       version: 0,
@@ -836,7 +781,6 @@ describe("a write waits for what it depends on", () => {
       "the update does not name the create it waits for, so a drain has nothing to hold it by and sends it to a server with no such item",
     ).toEqual([created.value.id]);
 
-    // The create meets a network; the update must not go at all.
     scriptWrites(harness.server, { create: [{ kind: "drop" }] });
     const drained = await harness.device.drain();
     expect(drained.ok).toBe(true);
@@ -949,7 +893,6 @@ describe("what a drain sends and reports", () => {
       tier: "feed",
     });
     expect(edit.ok, JSON.stringify(edit)).toBe(true);
-    // The copy shows the move before it is sent, as it shows any edit.
     const local = await harness.device.get(HELD.id);
     expect(local.ok && local.value.type).toBe("core.bookmark");
 
@@ -980,8 +923,7 @@ describe("what a drain sends and reports", () => {
       (request) => request.method === "PATCH",
     );
     const body = JSON.parse(patch?.body ?? "{}") as Record<string, unknown>;
-    // A type without `retype` is a check the server refuses on a mismatch,
-    // not a move, so the pair is what makes this a retype.
+    // A type without `retype` is a check the server refuses on a mismatch, not a move, so the pair is what makes this a retype.
     expect(body.type).toBe("core.bookmark");
     expect(body.retype).toBe(true);
     expect(body.tier).toBe("feed");
@@ -1095,8 +1037,6 @@ describe("what a drain sends and reports", () => {
       "a catch-up put back the property a waiting whole edit clears, or hid the one another device added",
     ).toEqual({ title: "held", body: "rewritten", extra: "theirs" });
 
-    // One said to be read at the version before records nothing it read, so
-    // it cannot show what it clears.
     const read = await device.update(HELD.id, {
       properties: { title: "read earlier" },
       version: HELD.version,
@@ -1761,8 +1701,6 @@ describe("what a drain sends and reports", () => {
     ).toBe("library");
   });
 
-  /** A copy holding `parent-of` whole and the held item with a retype out
-   *  of the slice waiting, its edges read before the drain. */
   async function moving(label: string): Promise<Harness> {
     const beneath = {
       id: "kept-beneath",
@@ -1848,7 +1786,6 @@ describe("what a drain sends and reports", () => {
     harness = await moving("queue-move-refused-whole");
     scriptWrites(harness.server, {
       update: [refusal(400, "invalid_properties", "a bookmark needs a url")],
-      // Another device moved the item out of the slice meanwhile.
       read: [
         answers.updated(
           wireItem({ id: HELD.id, version: HELD.version, tier: "feed" }),
@@ -1930,9 +1867,7 @@ describe("what a drain sends and reports", () => {
       type: "core.nothing-registered",
     });
     expect(edit.ok).toBe(false);
-    // The refusal is the catalog's, not the command line's: a binary that
-    // cannot send a retype refuses the flag instead, which is a different
-    // failure with the same `ok`.
+    // The refusal is the catalog's, not the command line's: a binary that cannot send a retype refuses the flag instead, a different failure with the same `ok`.
     expect(edit.ok ? undefined : edit.refusal.code).toBe("unknown_type");
     const queue = await harness.device.queue();
     expect(queue.ok && queue.value.length).toBe(0);
@@ -1979,8 +1914,6 @@ describe("what a drain sends and reports", () => {
         `a write the drain sent was reported with no verdict at all: ${JSON.stringify(verdict)}`,
       ).not.toBeNull();
     }
-    // And the queue agrees with the report, because a caller reads one or
-    // the other and they are two accounts of the same thing.
     const queue = await queueOf(harness.device);
     expect(
       queue.map((row) => row.verdict),
@@ -2070,7 +2003,6 @@ describe("a refused write's content is kept", () => {
       "accepted",
       "accepted",
     ]);
-    // Queued after the drain, so the server has not answered it.
     const waiting = await harness.device.addTag(HELD.id, "three");
     expect(waiting.ok).toBe(true);
     if (!waiting.ok) return;
@@ -2176,8 +2108,7 @@ describe("a refused write's content is kept", () => {
     const tagged = await device.addTag(created.value.item_id ?? "", "waiting");
     expect(tagged.ok, JSON.stringify(tagged)).toBe(true);
     if (!tagged.ok) return;
-    // The create is refused and read back; the pass then ends at the edit,
-    // before it comes to the tag that waits on the create.
+    // The pass ends at the edit, before it comes to the tag that waits on the create.
     const edited = wireItem({
       id: HELD.id,
       version: HELD.version + 1,
@@ -2224,7 +2155,6 @@ describe("a refused write's content is kept", () => {
   });
 });
 
-/** The kinds a queue holds (`queue-and-verdicts/kinds-closed`). */
 const WRITE_KINDS = [
   "create_item",
   "update_item",
@@ -2266,11 +2196,7 @@ describe("what a queue holds", () => {
     if (!edge.ok) return;
     const edgeId = edge.value.edge_id ?? "e";
 
-    // Every kind this build can queue, once each.
-    // One at a time, and deliberately: each is its own process, and a
-    // device holds the writer handle for as long as its process lives — so
-    // twelve started at once would contend for it and eleven would be
-    // refused as readers.
+    // Every kind this build can queue, once each and one at a time: each is its own process and a device holds the writer handle while its process lives, so twelve started at once would contend and eleven would be refused as readers.
     const asked: Array<[string, () => Promise<{ ok: boolean }>]> = [
       [
         "update_item",
@@ -2315,25 +2241,19 @@ describe("what a queue holds", () => {
         `the queue holds a ${kind}, which is not one of the kinds the contract names: a store carrying a kind outside the set is one no drain can send`,
       ).toContain(kind);
     }
-    // The other direction, and the one that matters: every kind this build
-    // can queue was queued, so the set is not merely not-exceeded.
+    // The other direction: every kind this build can queue was queued, so the set is not merely not-exceeded.
     const unreachable = WRITE_KINDS.filter((kind) => !kinds.includes(kind));
     expect(
       unreachable,
       "kinds the contract names are unreachable through this device, so the closed set is a list rather than a description of what the device does",
     ).toEqual([]);
 
-    // One kind per item, never two. The kind is what decides the door, so a
-    // item that was two kinds would be a write sent to one and read as the
-    // other.
     for (const row of queue) {
       expect(
         typeof row.kind === "string" && row.kind.length > 0,
         `a queued row carries no kind at all: ${JSON.stringify(row)}`,
       ).toBe(true);
     }
-    // And a purge is not among them (`device/purge-unqueued`): the binary offers no
-    // command for one, so no queue can hold one.
     expect(
       WRITE_KINDS,
       "a purge is a kind the queue holds, and purging is the server's alone",
@@ -2344,9 +2264,6 @@ describe("what a queue holds", () => {
     harness = await hydratedHarness("queue-own-writes", { items: held() });
     const { device } = harness;
 
-    // A create naming tags. They are not part of an item's fields, so they
-    // do not ride in the create's body: each is queued on its own, waiting
-    // on the create.
     const created = await device.create({
       type: "core.note",
       properties: { title: "tagged", body: "tagged" },
@@ -2389,8 +2306,6 @@ describe("what a queue holds", () => {
       ).toEqual([created.value.id]);
     }
 
-    // Nothing was dropped and nothing rode inline: the create's body carries
-    // no tags, and the copy holds them.
     harness.server.copyAnswer(
       "GET",
       /^\/edges\/[^/]+$/,
@@ -2437,19 +2352,7 @@ describe("what a queue holds", () => {
 });
 
 describe("a write that is not about an item's fields", () => {
-  /**
-   * Every kind whose door answers with something other than an item.
-   *
-   * Ten of the fourteen kinds are in here. Read against the item
-   * shape instead, a tag, an edge, a metadata write, an extension and a
-   * delete all come back as an answer the device cannot read: the server
-   * does the work, the device counts a refusal, sends it again, and kills
-   * it on the fifth pass, silently, until the item goes `dead`.
-   *
-   * So each door is scripted with the body its own door returns. Scripting
-   * them all item-shaped is a shape no server gives, and it makes every one
-   * of these pass against a device that can read none of them.
-   */
+  /** Each door is scripted with the body its own door returns: scripting them all item-shaped is a shape no server gives, and makes every one of these pass against a device that can read none of them. */
   it("reads the answer its own door gives, not an item's", async () => {
     harness = await hydratedHarness("queue-shapes", { items: held() });
     const { device } = harness;
@@ -2469,8 +2372,7 @@ describe("a write that is not about an item's fields", () => {
     if (!edge.ok) return;
     const edgeId = edge.value.edge_id ?? "e";
 
-    // One of each remaining kind, queued in an order that leaves the item
-    // alive at the end.
+    // One of each remaining kind, queued in an order that leaves the item alive at the end.
     const queued: Array<[string, () => Promise<{ ok: boolean }>]> = [
       ["add_tag", () => device.addTag(HELD.id, "alpha")],
       ["remove_tag", () => device.removeTag(HELD.id, "alpha")],
@@ -2495,7 +2397,6 @@ describe("a write that is not about an item's fields", () => {
       expect(outcome.ok, `could not queue a ${kind}`).toBe(true);
     }
 
-    // Each door answering exactly what it answers.
     harness.server.copyAnswer(
       "GET",
       /^\/edges\/[^/]+$/,
@@ -2553,13 +2454,11 @@ describe("a write that is not about an item's fields", () => {
       drained.value.verdicts.every((verdict) => verdict.verdict === "accepted"),
       `a door the server answered plainly took a verdict other than accepted: ${JSON.stringify(drained.value.verdicts)}`,
     ).toBe(true);
-    // The control: every kind actually went. Without it the absence above
-    // is satisfied by a drain that sent nothing.
+    // The control: every kind actually went. Without it the absence above is satisfied by a drain that sent nothing.
     expect(
       drained.value.answered,
       "the drain did not send every queued write, so the verdicts above are about a subset",
     ).toBe(queued.length + 2);
-    // And none of them counted a refusal, which is what the wrong shape did.
     expect(
       drained.value.verdicts.map((verdict) => verdict.refusals),
       "a write the server answered counted a refusal against itself",
@@ -2588,8 +2487,6 @@ describe("offline, reconnect and re-hydration", () => {
       `a drain against an unreachable server refused rather than leaving the queue where it was: ${JSON.stringify(drained)}`,
     ).toBe(true);
     if (!drained.ok) return;
-    // An unreachable server cannot say which instance it is, so the pass
-    // ends before anything is sent, and says why (`device/instance-unconfirmed` and `device/instance-unconfirmed-says`).
     expect(drained.value.answered).toBe(0);
     expect(drained.value.undelivered).toBe(1);
     expect(drained.value.unavailable).toContain("which instance");
@@ -2629,11 +2526,7 @@ describe("offline, reconnect and re-hydration", () => {
     expect(during.ok).toBe(true);
     if (!during.ok) return;
 
-    // The connection dies under every create while the outage lasts, so the
-    // drain that sent them is the one the reconnect follows: without it,
-    // nothing was ever attempted and the order below is just the order they
-    // were made. The root still answers, so the drain can confirm the
-    // instance and send.
+    // The connection dies under every create while the outage lasts, so the drain that sent them is the one the reconnect follows; the root still answers, so the drain can confirm the instance and send.
     let outage = true;
     const accepting = createDoor(harness.server);
     harness.server.answer("POST", "/items", (request) => {
@@ -2747,8 +2640,6 @@ describe("offline, reconnect and re-hydration", () => {
       update: [answers.updated(wireItem({ id: HELD.id, version: 4 }))],
     });
 
-    // Another instance takes the address, and the copy is built from it
-    // without a drain first learning of it.
     instance = replaced;
     const rebuilt = await device.hydrate(["core.note"], "library");
     expect(rebuilt.ok, JSON.stringify(rebuilt)).toBe(true);
@@ -2770,7 +2661,6 @@ describe("offline, reconnect and re-hydration", () => {
       "a write queued against one instance was sent to another",
     ).toEqual([]);
 
-    // A write made against the instance now there is sent as any other.
     const fresh = await device.create({
       type: "core.note",
       properties: { title: "fresh", body: "fresh" },
@@ -2784,7 +2674,6 @@ describe("offline, reconnect and re-hydration", () => {
     expect((await device.drain()).ok).toBe(true);
     expect(creates(harness)).toEqual([fresh.value.item_id]);
 
-    // A held write can be withdrawn instead of sent.
     expect(await device.withdraw(edited.value.id)).toEqual({
       ok: true,
       value: [edited.value.id],
@@ -2861,8 +2750,6 @@ describe("offline, reconnect and re-hydration", () => {
     expect(first.ok && second.ok, JSON.stringify([first, second])).toBe(true);
     if (!first.ok || !second.ok) return;
     const before = await queueOf(device);
-    // Another instance took the address after the drain confirmed this one,
-    // so the root still names it and the write is what meets the other.
     let elsewhere = true;
     let made = 0;
     scriptWrites(server, {
@@ -3013,8 +2900,6 @@ describe("offline, reconnect and re-hydration", () => {
                   }),
                 ),
       ],
-      // No item holds the key where the copy was hydrated; one does on the
-      // instance that is there now.
       lookup: [
         (_request) =>
           phase !== "here"
@@ -3032,8 +2917,6 @@ describe("offline, reconnect and re-hydration", () => {
           answers.updated(wireItem({ id: request.pathname.split("/")[2] })),
       ],
     });
-    // Sent to the instance the copy came from, which could not say what it
-    // did with it.
     await device.drain();
     phase = "elsewhere";
     const refused = await device.drain();
@@ -3082,8 +2965,6 @@ describe("offline, reconnect and re-hydration", () => {
       create: [answers.created(wireItem({ id: queued.value.item_id ?? "a" }))],
     });
 
-    // A restart is when another instance appears at the address, so a root
-    // that cannot answer is no confirmation.
     restarting = true;
     const waited = await device.drain();
     expect(waited.ok, JSON.stringify(waited)).toBe(true);
@@ -3117,8 +2998,6 @@ describe("offline, reconnect and re-hydration", () => {
     expect(queued.ok).toBe(true);
     if (!queued.ok) return;
 
-    // A re-hydration clears the working copy: items, edges, tags and the
-    // search index all go. The queue is not part of the copy and must not.
     const again = await harness.device.hydrate(["core.note"], "library");
     expect(
       again.ok,
@@ -3138,9 +3017,7 @@ describe("offline, reconnect and re-hydration", () => {
 
   it("shows an unanswered local write to a local read", async () => {
     harness = await hydratedHarness("queue-local-read", { items: held() });
-    // The title and the body carry different words on purpose: the index
-    // holds both, so a search for a word the body still says would find the
-    // item whether or not the title was reindexed.
+    // The title and the body carry different words on purpose: the index holds both, so a search for a word the body still says would find the item whether or not the title was reindexed.
     const queued = await harness.device.create({
       type: "core.note",
       properties: { title: "unanswered", body: "a body that does not change" },
@@ -3157,9 +3034,6 @@ describe("offline, reconnect and re-hydration", () => {
     if (!read.ok) return;
     expect(read.value.properties.title).toBe("unanswered");
 
-    // Findable, not merely readable by an id the caller happens to hold. A
-    // item that can only be reached by its id is an item a person cannot find,
-    // and the id is the one thing they did not choose.
     const found = await harness.device.search("unanswered");
     expect(
       found.ok,
@@ -3171,8 +3045,6 @@ describe("offline, reconnect and re-hydration", () => {
       "an item the device wrote and nobody has answered is not in the local index, so a person searching for what they just wrote is told it is not there",
     ).toEqual([id]);
 
-    // And an edit nobody has answered is findable by what it changed, not
-    // only by what the item said before.
     const edited = await harness.device.update(id, {
       properties: { title: "reworded" },
       version: 0,
@@ -3185,8 +3057,7 @@ describe("offline, reconnect and re-hydration", () => {
       afterEdit.value.map((hit) => hit.item.id),
       "an edit nobody has answered is not in the local index, so the index answers what the item used to say",
     ).toEqual([id]);
-    // The control: the words it no longer carries no longer find it, so the
-    // index was rewritten rather than merely added to.
+    // The control: the words it no longer carries no longer find it, so the index was rewritten rather than merely added to.
     const stale = await harness.device.search("unanswered");
     expect(stale.ok).toBe(true);
     if (!stale.ok) return;
@@ -3199,10 +3070,6 @@ describe("offline, reconnect and re-hydration", () => {
       "the local item carries a version the server mints, so nothing can tell it from an item the server has answered for",
     ).toBe(0);
 
-    // And it is reconciled to the server's item when the verdict arrives,
-    // which is the other half of the statement.
-    // Both doors: the edit above is queued too, so a drain sends a create
-    // and then the update that depends on it.
     scriptWrites(harness.server, {
       read: [
         answers.updated(
@@ -3264,7 +3131,6 @@ describe("offline, reconnect and re-hydration", () => {
 });
 
 describe("an answer the device applies keeps what it has not had answered", () => {
-  /** A create door that takes whatever it is sent, at version 1. */
   function acceptCreates(harnessUnderTest: Harness): void {
     scriptWrites(harnessUnderTest.server, {
       create: [createDoor(harnessUnderTest.server)],
@@ -3297,9 +3163,7 @@ describe("an answer the device applies keeps what it has not had answered", () =
     expect((await device.addTag(id, "favorite")).ok).toBe(true);
     expect((await device.deleteItem(binnedId)).ok).toBe(true);
 
-    // The creates are answered and nothing after them is: every later door
-    // fails the way an environment fails, so those writes are still
-    // unanswered when the drain returns.
+    // The creates are answered and nothing after them is: every later door fails the way an environment fails, so those writes are still unanswered when the drain returns.
     acceptCreates(harness);
     scriptWrites(server, {
       update: [answers.serverFault()],
@@ -3341,8 +3205,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
         : undefined,
     ).toBe("trashed");
 
-    // Waiting as `queue-and-verdicts/waiting-over-answer` means it:
-    // unanswered, or held behind a write ahead of it that is.
     const waiting = (await queueOf(device)).filter(
       (row) => row.verdict === null || row.verdict === "blocked",
     );
@@ -3363,8 +3225,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       },
     });
     const { device, server } = harness;
-    // A create carrying the natural key of an item the server holds, and the
-    // writes queued on the item it made here before it was answered.
     const created = await device.create({
       type: "core.note",
       properties: { title: "the same note", body: "b" },
@@ -3405,7 +3265,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
             : answers.updated(row);
         },
       ],
-      // The server resolves the pair onto the item it holds.
       create: [
         (request) => {
           const sent = JSON.parse(request.body) as {
@@ -3483,9 +3342,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("refuses a create whose natural key names an item, and moves the copy onto that item", async () => {
-    // Another device's create landed under the same natural key after this
-    // copy last read, so the create here, conditional on nothing being there,
-    // is refused, and the envelope names the item that is (`versions/create-names-item`).
     const OTHER = { id: "01a00000-0000-7000-8000-00000000000b", version: 1 };
     const THEIRS = { id: "01a00000-0000-7000-8000-0000000000c1", version: 2 };
     harness = await hydratedHarness("queue-create-refused-onto-held", {
@@ -3541,7 +3397,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
           0,
         ),
       ],
-      // The item read by the id the envelope named, to hold it.
       read: [answers.updated(wireItem(theirs))],
       update: [
         (request) =>
@@ -3604,7 +3459,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       sent.map((request) => `${request.method} ${request.pathname}`),
     ).toEqual(["POST /items", `POST /items/${THEIRS.id}/tags`, "POST /edges"]);
 
-    // One item, the server's, as the server holds it.
     expect(
       (await device.get(local)).ok,
       "the item minted here is still held beside the one the server named, so the copy holds one note twice",
@@ -3614,7 +3468,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
     if (!holding.ok) return;
     expect(holding.value.version).toBe(THEIRS.version);
     expect(holding.value.properties.title).toBe("theirs");
-    // The queue keeps the reason the drain reported (`queue-and-verdicts/refused-contract`), which is what a caller reads after the pass.
     const kept = (await queueOf(device)).find(
       (row) => row.id === created.value.id,
     );
@@ -3623,8 +3476,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       "ancestor_unavailable",
     ]);
 
-    // And a write after it does not wait on the refused create: it is sent,
-    // on the version the copy holds.
     const later = await device.update(THEIRS.id, {
       properties: { title: "edited after" },
       version: THEIRS.version,
@@ -3644,7 +3495,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("preserves a refused create while its natural-key target cannot be read", async () => {
-    // The original receipt settles while identity adoption awaits a current readable target.
     const GONE = "01a00000-0000-7000-8000-0000000000c9";
     const current = {
       id: GONE,
@@ -3758,8 +3608,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
           0,
         ),
       ],
-      // The item the key named has gone from the server since, into the bin
-      // or past what the key reads.
       read: [
         (request) =>
           request.pathname === `/items/${HELD.id}`
@@ -3795,8 +3643,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
     const queue = await queueOf(device);
     const of = (id: string) => queue.find((row) => row.id === id);
     expect(of(unrelated.value.id)?.verdict).toBe("accepted");
-    // The refused create keeps what it carried, and the tag waiting on it
-    // waits still, rather than going to an item nobody can read.
     expect([
       of(created.value.id)?.verdict,
       of(created.value.id)?.reason,
@@ -3808,8 +3654,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
     expect(
       server.requests.filter((request) => request.pathname.endsWith("/tags")),
     ).toEqual([]);
-    // And in a later drain, still unable to read that item, a write queued
-    // since goes too.
     const later = await device.update(HELD.id, {
       properties: { title: "again" },
       version: HELD.version + 1,
@@ -3851,7 +3695,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
           0,
         ),
       ],
-      // Another write landed between the refusal and the read.
       read: [
         answers.updated(
           wireItem({
@@ -3922,8 +3765,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   it("discards a refused create no read can land, refusing unsent the writes waiting on it", async () => {
     const { device, server, created, local, tagged, edited, linked, theirs } =
       await heldBehindUnfoundLanding("queue-landed-absent-discard", true);
-    // Waits on the edge's create, not on the create discarded, so it is
-    // refused in turn.
     const annotated = await device.updateEdge(linked.edge_id ?? "", {
       properties: { note: "waits on the edge" },
       version: 0,
@@ -4056,7 +3897,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("reads the item a create landed on again after a failure that clears on its own", async () => {
-    // Failed reads retry without resending or changing the settled refusal.
     const THEIRS = "01a00000-0000-7000-8000-0000000000c8";
     const current = {
       id: THEIRS,
@@ -4090,8 +3930,7 @@ describe("an answer the device applies keeps what it has not had answered", () =
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     scriptWrites(server, {
-      // First an answer the device cannot read, which is counted, so the
-      // count below is one that moves on this item.
+      // First an answer the device cannot read, which is counted, so the count below is one that moves on this item.
       create: [
         { kind: "json", status: 200, body: "not an answer" },
         answers.ancestorUnavailable(current, 0),
@@ -4193,8 +4032,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("refuses a create whose natural key names an item somebody trashed, and forgets its item", async () => {
-    // The server acknowledges such a create with the item in the bin and
-    // writes nothing (`versions/create-trashed-version`).
     const BINNED = "01a00000-0000-7000-8000-0000000000b1";
     harness = await hydratedHarness("queue-create-onto-trashed");
     const { device, server } = harness;
@@ -4273,10 +4110,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("refuses the writes behind a landed create that would take from the item, and sends those that add", async () => {
-    // Each was made against the item this device created. On the item another
-    // device made, one that replaces, removes or moves its state would do
-    // to that device's item what was meant for this one; one that adds
-    // takes nothing away.
     const OTHER = { id: "01a00000-0000-7000-8000-00000000000b", version: 1 };
     const THEIRS = "01a00000-0000-7000-8000-0000000000c7";
     harness = await hydratedHarness("queue-landed-takes", {
@@ -4364,19 +4197,15 @@ describe("an answer the device applies keeps what it has not had answered", () =
       ],
       "a write that takes from the item went to another device's item",
     ).toEqual(Array(7).fill("refused"));
-    // Only the tag and the edge went out after the create.
     expect(
       server.requests
         .filter(isWrite)
         .map((request) => `${request.method} ${request.pathname}`),
     ).toEqual(["POST /items", `POST /items/${THEIRS}/tags`, "POST /edges"]);
-    // And the copy holds the other device's item as it is, not deleted.
     const holding = await device.get(THEIRS);
     expect(holding.ok && holding.value.state).toBe("active");
   });
 
-  // The second create's edge only adds to the item another device made, so it
-  // follows the first create there, naming that item in its edges.
   async function drawnToLanded(
     name: string,
     landing: (theirs: {
@@ -4457,7 +4286,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       undefined,
       { references: [THEIRS] },
     ]);
-    // The copy holds the server's edge to the item, and none to the minted id.
     const edges = await device.edgesTo(THEIRS);
     expect(edges.ok && edges.value.map((edge) => edge.from_id)).toEqual([
       DRAWN,
@@ -4487,9 +4315,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 
   it("holds a write still waiting behind a landed create on the item it landed on", async () => {
-    // The tag waited on the create and follows it onto the item another
-    // device made; its own answer has not come, so a read of that item shows
-    // it laid over the item as the server holds it (`queue-and-verdicts/landed-waiting-laid-over`), rather than the tag seeming gone until it lands.
     const THEIRS = "01a00000-0000-7000-8000-0000000000c6";
     harness = await hydratedHarness("queue-landed-waiting-tag", {
       items: held(),
@@ -4639,8 +4464,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       ).ok,
     ).toBe(true);
 
-    // The server's rules: a create naming an id is written under it, and one
-    // naming none is given an id the server mints.
     const minted = "01a00000-0000-7000-8000-0000000000f1";
     const currentRows = new Map<string, ReturnType<typeof wireItem>>();
     scriptWrites(server, {
@@ -4948,8 +4771,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
     const read = await device.get(HELD.id);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    // The refusal was reconciled, so the item took the server's copy and lost
-    // the refused tag.
     expect(
       read.value.tags,
       "the refused tag was not reconciled away, so nothing here is about a reconcile",
@@ -5085,8 +4906,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       ).ok,
     ).toBe(true);
 
-    // The server has since moved the held item on elsewhere, and nothing the
-    // hydration pulls answers any of the writes above.
     rows["core.note"] = [
       {
         item: {
@@ -5216,7 +5035,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
       [kept, null],
     ]);
 
-    // Along a type the slice holds whole, the source does not matter.
     expect(
       (
         await device.hydrate(["core.note"], "library", {
@@ -5245,10 +5063,6 @@ describe("an answer the device applies keeps what it has not had answered", () =
   });
 });
 
-/**
- * The reads a refusal by dependency reconciles against: the server holds no
- * item the device made and never sent, and no edge from it.
- */
 function holdsNoneOfIt(harnessUnderTest: Harness): void {
   harnessUnderTest.server.copyAnswer(
     "GET",
@@ -5268,7 +5082,6 @@ function holdsNoneOfIt(harnessUnderTest: Harness): void {
 }
 
 describe("an upload is a queued write", () => {
-  /** An answer to `POST /blobs` naming what it was sent, or `named`. */
   function uploaded(named?: string): Responder {
     return (request) =>
       writeAnswers.uploaded(
@@ -5295,8 +5108,7 @@ describe("an upload is a queued write", () => {
       "the upload does not name the bytes it carries, so nothing can ask what is outstanding for them",
     ).toBe(hashOf(bytes));
     expect(queued.value.verdict).toBeNull();
-    // An empty file is refused where it is asked for, since the server holds
-    // no empty blob; the upload above is the witness that files are taken.
+    // An empty file is refused where it is asked for, since the server holds no empty blob; the upload above is the witness that files are taken.
     const empty = await device.putBlob(fileOf("empty.txt", ""));
     expect(
       empty.ok,
@@ -5307,8 +5119,6 @@ describe("an upload is a queued write", () => {
       "upload_blob",
     ]);
 
-    // The bytes were held when the upload was queued: the file the person
-    // named is gone before the drain, and the upload still sends them.
     rmSync(file);
     acceptUploads(harness.server);
     const drained = await device.drain();
@@ -5344,8 +5154,7 @@ describe("an upload is a queued write", () => {
     const queued = await device.putBlob(fileOf("note.txt", bytes));
     expect(queued.ok, JSON.stringify(queued)).toBe(true);
     if (!queued.ok) return;
-    // Nowhere in the store at all, in any table, before anything else put
-    // the text there: the file and its log, read as bytes.
+    // Nowhere in the store at all, in any table, before anything else put the text there: the file and its log, read as bytes.
     const inTheStore = () =>
       [device.store, `${device.store}-wal`]
         .filter((path) => existsSync(path))
@@ -5354,8 +5163,7 @@ describe("an upload is a queued write", () => {
       inTheStore(),
       "the upload's bytes are somewhere in the store itself",
     ).toBe(false);
-    // Beside it, a create whose body carries the same text, so the scans
-    // below are shown to find what the store does hold.
+    // Beside it, a create whose body carries the same text, so the scans below are shown to find what the store does hold.
     const control = await device.create({
       type: "core.note",
       properties: { title: "control", body: marker },
@@ -5363,9 +5171,7 @@ describe("an upload is a queued write", () => {
     expect(control.ok, JSON.stringify(control)).toBe(true);
     if (!control.ok) return;
 
-    // What each queue row holds, read from the store itself: the queue's
-    // own report is a projection, and bytes could sit in a column it leaves
-    // out.
+    // Read from the store itself: the queue's own report is a projection, and bytes could sit in a column it leaves out.
     const store = new DatabaseSync(device.store, { readOnly: true });
     let rows: Array<Record<string, unknown>>;
     try {
@@ -5404,7 +5210,6 @@ describe("an upload is a queued write", () => {
       inTheStore(),
       "the store scan did not find text a create put in the store",
     ).toBe(true);
-    // What the item carries is the name and the type, and nothing else.
     expect(
       JSON.parse(String(upload.payload)),
       "the upload's payload carries something besides the bytes' name and type",
@@ -5414,7 +5219,6 @@ describe("an upload is a queued write", () => {
       holdsTheBytes(upload),
       "the upload's queue row holds the bytes themselves, so a queue of photos is a copy of every photo in the store",
     ).toBe(false);
-    // Where they are held: beside the store, under their hash.
     expect(
       readFileSync(
         `${device.store}.blobs/${hashOf(bytes).slice("sha256:".length)}`,
@@ -5716,13 +5520,11 @@ describe("an upload is a queued write", () => {
     const { device, server } = harness;
     const gone = Buffer.from("taken away before the drain\n");
     const kept = Buffer.from("still held\n");
-    // Attached, so a file item and an edge wait on the upload that cannot go.
     expect((await device.attach(HELD.id, fileOf("gone.txt", gone))).ok).toBe(
       true,
     );
     expect((await device.putBlob(fileOf("kept.txt", kept))).ok).toBe(true);
 
-    // Beside the store, in the folder named for it (`device/upload-copied`).
     const heldAt = `${device.store}.blobs/${hashOf(gone).slice("sha256:".length)}`;
     expect(
       existsSync(heldAt),
@@ -5764,8 +5566,7 @@ describe("an upload is a queued write", () => {
     const bytes = Buffer.from("held and locked for now\n");
     expect((await device.putBlob(fileOf("locked.txt", bytes))).ok).toBe(true);
     const heldAt = `${device.store}.blobs/${hashOf(bytes).slice("sha256:".length)}`;
-    // First an answer naming other bytes, which is counted, so the count
-    // the locked drain leaves is one that moves on this item.
+    // First an answer naming other bytes, which is counted, so the count the locked drain leaves is one that moves on this item.
     server.answer(
       "POST",
       "/blobs",
@@ -5973,7 +5774,6 @@ describe("an upload is a queued write", () => {
       "POST",
       "/blobs",
       uploaded(`sha256:${"b".repeat(64)}`),
-      // A success that names nothing at all is no more readable.
       (request) => ({
         kind: "json",
         status: 201,
@@ -6011,9 +5811,7 @@ describe("an upload is a queued write", () => {
 });
 
 describe("an edit behind an edit of the same item", () => {
-  /** A second item the copy holds, for a fixture that needs one nobody else touches. */
   const QUIET = { id: "01a00000-0000-7000-8000-00000000000b", version: 7 };
-  /** An item held under a natural key, for a create that lands on it. */
   const KEYED = {
     id: "01a00000-0000-7000-8000-00000000000c",
     version: 3,
@@ -6021,7 +5819,6 @@ describe("an edit behind an edit of the same item", () => {
   };
   const EDGE = "01a00000-0000-7000-8000-0000000000e1";
 
-  /** The three items as the hydration serves them, the edge on the first. */
   function rows(): Record<
     string,
     Array<{ item: Parameters<typeof wireItem>[0] }>
@@ -6055,7 +5852,6 @@ describe("an edit behind an edit of the same item", () => {
     };
   }
 
-  /** The item doors deciding as the server does, holding what `rows` serves. */
   function newDoor(linkField: string | null = null): FolderDoor {
     return new FolderDoor(
       [HELD, QUIET, KEYED].map(({ id, version }) => [
@@ -6075,18 +5871,6 @@ describe("an edit behind an edit of the same item", () => {
     );
   }
 
-  /**
-   * The item doors, deciding as the server does (`FolderDoor`, which
-   * `fidelity.test.ts` holds to the server's decisions): an edit on the
-   * version an item is at lands, one on a version it has left is merged against
-   * that version, and a collision on a keep-both property writes a conflicted
-   * copy.
-   *
-   * `refuse` answers an edit in the door's place where it answers anything,
-   * given the edit's place among the edits of its item. `between` runs after
-   * each edit the door answers and before the next is sent, which is where a
-   * fixture has another device write.
-   */
   function scriptDoor(
     harnessUnderTest: Harness,
     options: {
@@ -6096,7 +5880,6 @@ describe("an edit behind an edit of the same item", () => {
         door: FolderDoor,
       ) => Answer | undefined;
       between?: (door: FolderDoor, id: string, nth: number) => void;
-      /** The field the items' type names as its `link_field`. */
       linkField?: string;
     } = {},
   ): FolderDoor {
@@ -6125,17 +5908,11 @@ describe("an edit behind an edit of the same item", () => {
           return answer;
         },
       ],
-      // Each settled write is reconciled against a fresh current item.
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
     });
     return door;
   }
 
-  /**
-   * The edge door as the server keeps it: an edit on the version the edge is
-   * at is merged into its properties and moves it on, and one on any other is
-   * refused naming the edge as it stands (`edges/update-stale-answer`).
-   */
   function scriptEdgeDoor(harnessUnderTest: Harness): {
     version: number;
     properties: Record<string, unknown>;
@@ -6182,7 +5959,6 @@ describe("an edit behind an edit of the same item", () => {
     return edge;
   }
 
-  /** Another device's edit of an item the door holds, on the version it is at. */
   function elsewhere(
     door: FolderDoor,
     id: string,
@@ -6195,7 +5971,6 @@ describe("an edit behind an edit of the same item", () => {
     door.update(id, { properties, version: row.version });
   }
 
-  /** The versions the edits sent to `path` went out on, in the order they went. */
   function sentOn(harnessUnderTest: Harness, path: string): unknown[] {
     return harnessUnderTest.server.requests
       .filter(
@@ -6207,7 +5982,6 @@ describe("an edit behind an edit of the same item", () => {
       );
   }
 
-  /** What a drain reported for the edits of one item or edge, in order. */
   function verdictsOf(
     report: DrainReport,
     kind: string,
@@ -6218,7 +5992,6 @@ describe("an edit behind an edit of the same item", () => {
       .map((entry) => entry.verdict);
   }
 
-  /** The body each conflicted copy the door holds carries. */
   function copies(door: FolderDoor): unknown[] {
     return door.conflictedCopies().map(([, row]) => row.properties.body);
   }
@@ -6255,8 +6028,7 @@ describe("an edit behind an edit of the same item", () => {
   it("sends a second edit of an item on the version the first was answered with", async () => {
     harness = await hydratedHarness("edit-behind-edit", { items: rows() });
     const { device } = harness;
-    // Both made before any drain, so both are based on the version the copy
-    // holds: an edit waiting in the queue does not move it.
+    // Both made before any drain, so both are based on the version the copy holds: an edit waiting in the queue does not move it.
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     const door = scriptDoor(harness);
@@ -6330,7 +6102,6 @@ describe("an edit behind an edit of the same item", () => {
     expect(note.ok).toBe(true);
     if (!note.ok) return;
     const id = note.value.item_id ?? "a";
-    // Based on the placeholder the copy holds for an unanswered create.
     await edit(device, id, { body: "first" }, 0);
     await edit(device, id, { body: "second" }, 0);
     const door = scriptDoor(harness);
@@ -6378,10 +6149,6 @@ describe("an edit behind an edit of the same item", () => {
     await editEdge(device, { weight: 2 }, 1);
     await editEdge(device, { weight: 3 }, 1);
 
-    // The item's first edit goes out and its connection dies, so it has no
-    // answer, and the pass ends there, leaving the edge's first edit waiting
-    // unsent. An unreachable server would see none go out: the drain cannot
-    // confirm its instance.
     const door = scriptDoor(harness, {
       refuse: (_id, nth) => (nth === 1 ? { kind: "drop" } : undefined),
     });
@@ -6420,10 +6187,6 @@ describe("an edit behind an edit of the same item", () => {
   it("holds an edit behind one the server failed to answer, even one queued while that was blocked", async () => {
     harness = await hydratedHarness("edit-behind-failure", { items: rows() });
     const { device, server } = harness;
-    // The first drain meets a refused credential, which blocks the whole
-    // queue. The next fails the first edit of the item, which ends the pass
-    // before the edge's goes out (`queue-and-verdicts/environmental-ends-pass`), and the one
-    // after takes whatever it is sent, as the server decides.
     const door = newDoor();
     let itemEdits = 0;
     server.answer(
@@ -6487,8 +6250,7 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     await editEdge(device, { weight: 2 }, 1);
     expect((await device.drain()).ok).toBe(true);
-    // Queued behind blocked edits, so neither waits on the one ahead
-    // through a dependency.
+    // Queued behind blocked edits, so neither waits on the one ahead through a dependency.
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     await editEdge(device, { weight: 3 }, 1);
     expect((await device.drain()).ok).toBe(true);
@@ -6556,10 +6318,6 @@ describe("an edit behind an edit of the same item", () => {
         expect(queued.ok, JSON.stringify(queued)).toBe(true);
       }
     }
-    // One edge has moved on elsewhere, so every edit of it on 1 is refused
-    // as stale and blocked. The first edit of the other is refused outright,
-    // and the second meets a busy server. A refusal is reconciled against
-    // the edges the server holds.
     server.copyAnswer("GET", `/edges/${other}`, {
       kind: "json",
       status: 200,
@@ -6596,8 +6354,7 @@ describe("an edit behind an edit of the same item", () => {
       [other, "refused", "validation_error"],
       [other, null, null],
     ]);
-    // The queue names the write ahead of each second edit, so the two
-    // going out is the rule and not edits the queue never ordered.
+    // The queue names the write ahead of each second edit, so the two going out is the rule and not edits the queue never ordered.
     expect(edits.map((row) => row.follows)).toEqual([
       null,
       edits[0]?.id,
@@ -6611,8 +6368,6 @@ describe("an edit behind an edit of the same item", () => {
       [1, 1],
       [1, 1],
     ]);
-    // The refused edit was reconciled away and the one still waiting behind
-    // it laid back over what the server holds.
     const held = await device.edgesFrom(HELD.id);
     expect(held.ok).toBe(true);
     expect(
@@ -6642,16 +6397,12 @@ describe("an edit behind an edit of the same item", () => {
         ],
       },
     });
-    // Another device's edit of the edge, which the copy takes in once its
-    // own two edits are blocked.
     const moved = { ...edge, version: 2, properties: { weight: 5 } };
     server.copyAnswer(
       "GET",
       "/events",
       copyReplay("11", [edgeEvent("11", "edge.updated", moved)]),
     );
-    // The edge door as the server keeps it: an edit on the version the edge
-    // is at is taken, and one on any other is refused naming the edge.
     const held = { version: 2, properties: { weight: 5 } };
     server.copyAnswer("GET", `/edges/${EDGE}`, () =>
       writeAnswers.edge(
@@ -6719,8 +6470,6 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     const deleted = await device.deleteItem(HELD.id);
     expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
-    // The first drain fails the first edit; the next takes everything, and
-    // a delete puts the item in the bin, where an edit finds nothing.
     const door = scriptDoor(harness, {
       refuse: (_id, nth) => (nth === 1 ? answers.serverFault() : undefined),
     });
@@ -6741,8 +6490,6 @@ describe("an edit behind an edit of the same item", () => {
       ["update_item", "blocked", "awaiting_dependency"],
       ["delete_item", "blocked", "awaiting_dependency"],
     ]);
-    // What holds each: the write ahead of it to the item, which the queue
-    // names.
     expect(writes.map((row) => [row.depends_on, row.follows])).toEqual([
       [[], null],
       [[], writes[0]?.id],
@@ -6774,8 +6521,7 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     await editEdge(device, { weight: 2 }, 1);
     await editEdge(device, { weight: 3 }, 1);
-    // A success whose body names no item: an answer the device cannot read,
-    // counted each time, until the ceiling makes the first edits dead.
+    // A success whose body names no item: an answer the device cannot read, counted each time until the ceiling makes the first edits dead.
     const unreadable: Answer = {
       kind: "json",
       status: 200,
@@ -6825,8 +6571,6 @@ describe("an edit behind an edit of the same item", () => {
       "the edit behind a dead one moved off its own base, onto a version nothing this device read says the item reached",
     ).toEqual([3, 3, 3, 3, 3, 3]);
     expect(door.rows.get(HELD.id)?.properties.body).toBe("second");
-    // And an edge's: behind a dead edit it goes as it stands, and meets the
-    // same unreadable answer.
     const edges = (await queueOf(device)).filter(
       (row) => row.kind === "update_edge",
     );
@@ -6845,16 +6589,12 @@ describe("an edit behind an edit of the same item", () => {
     const { device } = harness;
     await edit(device, HELD.id, { title: "one" }, HELD.version);
     await edit(device, HELD.id, { body: "two" }, HELD.version);
-    // The title keeps it an edit of the item rather than of the copy the
-    // second one makes.
     await edit(
       device,
       HELD.id,
       { title: "three", body: "three" },
       HELD.version,
     );
-    // Once the first edit lands, another device changes the body, so the
-    // second comes back conflicted.
     const door = scriptDoor(harness, {
       between: (scripted, id, nth) => {
         if (nth === 1) elsewhere(scripted, id, { body: "elsewhere" });
@@ -6872,8 +6612,6 @@ describe("an edit behind an edit of the same item", () => {
       sent[1],
       "the edit behind an accepted one did not move onto its answer, so the next assertion says nothing about a conflict",
     ).toBe(HELD.version + 1);
-    // The third was made against the second's body, which the answer to the
-    // first does not hold, so it stayed on the version it read.
     expect(
       sent[2],
       "the edit behind a conflicted one moved onto a version holding a body it never read, where the server takes it over the other device's body as though this device had read it",
@@ -6894,10 +6632,6 @@ describe("an edit behind an edit of the same item", () => {
       await edit(device, id, { title: "two" }, version);
       await edit(device, id, { body: "three" }, version);
     }
-    // After each item's first edit lands, another device changes its body.
-    // The second edit of the first item is then refused as naming a version
-    // no snapshot covers, naming the item as it now stands, and the second
-    // edit of the other item is refused outright.
     const door = scriptDoor(harness, {
       between: (scripted, id, nth) => {
         if (nth === 1) elsewhere(scripted, id, { body: "elsewhere" });
@@ -6994,10 +6728,6 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, QUIET.id, { body: "first" }, QUIET.version);
     await edit(device, QUIET.id, { body: "second" }, QUIET.version);
     const door = scriptDoor(harness);
-    // Before anything is sent, another device changes the body of the first
-    // item, which this copy never reads. The device's first edit changes the
-    // title alone, so the server merges it over that change and answers it
-    // accepted, a version past the one after its base.
     elsewhere(door, HELD.id, { body: "elsewhere" });
     const report = await drained(device);
 
@@ -7028,9 +6758,6 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     const door = scriptDoor(harness);
-    // Before anything is sent, another device changes the title, which
-    // neither edit carries. The first edit is merged over it and answered
-    // accepted, a version past the one after its base.
     elsewhere(door, HELD.id, { title: "elsewhere" });
     const report = await drained(device);
 
@@ -7067,8 +6794,6 @@ describe("an edit behind an edit of the same item", () => {
     harness = await startHarness("replay-after-catch-up");
     const { device, server } = harness;
     scriptHydration(server, { head: "10", items: rows() });
-    // The server took the edit at 4 and another device wrote 5; the device
-    // hears of both from the stream while its own answer is still lost.
     const door = newDoor();
     door.update(HELD.id, { properties: { body: "first" }, version: 3 });
     const firstAnswer = answers.updated(door.wire(HELD.id));
@@ -7087,9 +6812,6 @@ describe("an edit behind an edit of the same item", () => {
         copyItemEvent("12", "item.updated", five),
       ]),
     );
-    // The first send is cut off; the second is answered from the server's
-    // record, with the item as it was at 4; the edit behind it meets a busy
-    // server once; the rest reach the door.
     server.copyAnswer("GET", `/items/${HELD.id}`, () => door.read(HELD.id));
     let sends = 0;
     server.answer("PATCH", /^\/items\/[^/]+$/, (request) => {
@@ -7135,8 +6857,6 @@ describe("an edit behind an edit of the same item", () => {
       HELD.version + 2,
       { title: "elsewhere", body: "first", notes: "behind" },
     ]);
-    // The edit behind the replayed one went out on its answer, 4, and lands
-    // on the item the other device moved on.
     const behind = await drained(device);
     expect(verdictsOf(behind, "update_item", HELD.id)).toEqual(["accepted"]);
     expect(sentOn(harness, `/items/${HELD.id}`)).toEqual([
@@ -7145,7 +6865,6 @@ describe("an edit behind an edit of the same item", () => {
       HELD.version + 1,
       HELD.version + 1,
     ]);
-    // An edit made now is based on the item the copy holds, and lands on it.
     await edit(device, HELD.id, { body: "third" }, HELD.version + 3);
     const report = await drained(device);
     expect(verdictsOf(report, "update_item", HELD.id)).toEqual(["accepted"]);
@@ -7160,7 +6879,6 @@ describe("an edit behind an edit of the same item", () => {
     harness = await hydratedHarness("edit-drops-unchanged", { items: rows() });
     const { device } = harness;
     await edit(device, HELD.id, { body: "first" }, HELD.version);
-    // The second carries the title at the value it read, which is no change.
     await edit(
       device,
       HELD.id,
@@ -7168,9 +6886,6 @@ describe("an edit behind an edit of the same item", () => {
       HELD.version,
     );
     const door = scriptDoor(harness);
-    // Before anything is sent, another device retitles the item, which the
-    // first edit does not touch, so it is merged over that and answered a
-    // version past the one after its base.
     elsewhere(door, HELD.id, { title: "elsewhere" });
     const report = await drained(device);
 
@@ -7209,9 +6924,6 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { title: "mine" }, HELD.version);
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     const door = scriptDoor(harness);
-    // Another device retitles the item first, so the device's own title
-    // collides and the server resolves it by the last writer: an answer of
-    // `merged`, not `accepted`, naming the title.
     elsewhere(door, HELD.id, { title: "elsewhere" });
     const report = await drained(device);
 
@@ -7278,8 +6990,6 @@ describe("an edit behind an edit of the same item", () => {
       items: rows(),
     });
     const { device, server } = harness;
-    // A create under the natural key of an item the copy holds, which lands on
-    // the item, then an edit of that item, and an edit of the create.
     const keyed = await device.create({
       type: "core.note",
       source: SERVED_SOURCE,
@@ -7291,7 +7001,6 @@ describe("an edit behind an edit of the same item", () => {
     if (!keyed.ok) return;
     await edit(device, KEYED.id, { body: "first" }, KEYED.version);
     await edit(device, keyed.value.item_id ?? "k", { body: "second" }, 0);
-    // The edit of the item meets a busy server; the rest reach the door.
     server.answer("PATCH", /^\/items\/[^/]+$/, answers.serverFault());
     scriptDoor(harness);
     expect((await device.drain()).ok).toBe(true);
@@ -7321,8 +7030,6 @@ describe("an edit behind an edit of the same item", () => {
       items: rows(),
     });
     const { device, server } = harness;
-    // An edit of the item the key names, then a create under that key, which
-    // the server will land on the same item.
     await edit(device, KEYED.id, { body: "first" }, KEYED.version);
     const keyed = await device.create({
       type: "core.note",
@@ -7333,7 +7040,6 @@ describe("an edit behind an edit of the same item", () => {
     });
     expect(keyed.ok, JSON.stringify(keyed)).toBe(true);
     if (!keyed.ok) return;
-    // The first drain finds the server busy; the next reaches the door.
     const door = scriptDoor(harness, {
       refuse: (_id, nth) => (nth === 1 ? answers.serverFault() : undefined),
     });
@@ -7355,8 +7061,6 @@ describe("an edit behind an edit of the same item", () => {
       ),
     ).toEqual([]);
 
-    // With the edit answered, the create goes after it, and lands on the
-    // item the edit moved on.
     const report = await drained(device);
     expect(verdictsOf(report, "create_item", KEYED.id)).toEqual(["accepted"]);
     expect(
@@ -7390,7 +7094,6 @@ describe("an edit behind an edit of the same item", () => {
     expect(keyed.ok, JSON.stringify(keyed)).toBe(true);
     if (!keyed.ok) return;
     await edit(device, KEYED.id, { body: "first" }, KEYED.version);
-    // The create meets a busy server; the edit would reach the door.
     server.answer("POST", "/items", answers.serverFault());
     scriptDoor(harness);
     expect((await device.drain()).ok).toBe(true);
@@ -7417,8 +7120,6 @@ describe("an edit behind an edit of the same item", () => {
       items: rows(),
     });
     const { device, server } = harness;
-    // A create under the natural key of an item the copy holds, claiming there
-    // is no item, then an edit of that item, and a tag on the create.
     const created = await device.create({
       type: "core.note",
       source: SERVED_SOURCE,
@@ -7432,8 +7133,6 @@ describe("an edit behind an edit of the same item", () => {
     expect((await device.addTag(created.value.item_id ?? "", "kept")).ok).toBe(
       true,
     );
-    // The item's edit meets a busy server, and the create is refused, its
-    // envelope naming the item, which the device reads (39).
     scriptWrites(server, {
       update: [answers.serverFault()],
       read: [
@@ -7487,8 +7186,6 @@ describe("an edit behind an edit of the same item", () => {
             ? request.pathname === pathname
             : pathname.test(request.pathname)),
       ).length;
-    // The create and the item's edit went out, the edit to meet the busy
-    // server, and no tag went anywhere.
     expect(
       [sent("POST", "/items"), sent("PATCH", `/items/${KEYED.id}`)],
       "the create or the item's edit went out other than once, so the tag is not waiting on the one edit that had no answer",
@@ -7500,8 +7197,6 @@ describe("an edit behind an edit of the same item", () => {
     harness = await startHarness("edge-replay-after-catch-up");
     const { device, server } = harness;
     scriptHydration(server, { head: "10", items: rows() });
-    // The server took the edit at 2 and another device wrote 3; the device
-    // hears of both from the stream while its own answer is still lost.
     server.copyAnswer(
       "GET",
       "/events",
@@ -7601,7 +7296,6 @@ describe("an edit behind an edit of the same item", () => {
       },
       200,
     );
-    // A read that lags the stream answers the edge as it was at 2.
     server.copyAnswer("GET", `/edges/${EDGE}`, atTwo);
     let sends = 0;
     server.answer("PATCH", /^\/edges\/[^/]+$/, () => {
@@ -7640,7 +7334,6 @@ describe("an edit behind an edit of the same item", () => {
         200,
       );
     server.answer("PATCH", `/edges/${EDGE}`, edge(2, { weight: 2 }));
-    // Another device wrote between the answer and the read.
     server.copyAnswer(
       "GET",
       `/edges/${EDGE}`,
@@ -7683,7 +7376,6 @@ describe("an edit behind an edit of the same item", () => {
         copyItemEvent("12", "item.updated", five),
       ]),
     );
-    // A read that lags the stream answers the item as it was at 4.
     server.copyAnswer("GET", `/items/${HELD.id}`, answers.updated(atFour));
     let sends = 0;
     server.answer("PATCH", /^\/items\/[^/]+$/, () => {
@@ -7713,9 +7405,6 @@ describe("an edit behind an edit of the same item", () => {
     await edit(device, HELD.id, { title: "second" }, HELD.version);
     expect(first.ok, JSON.stringify(first)).toBe(true);
     if (!first.ok) return;
-    // The first edit's key is answered as spent, which blocks it, so the
-    // second goes as it stands and meets a busy server. Released, the first
-    // goes again under a fresh key and lands at 4.
     let currentRow = wireItem({
       id: HELD.id,
       version: HELD.version,
@@ -7849,8 +7538,6 @@ describe("an edit behind an edit of the same item", () => {
     harness = await startHarness("edit-after-catch-up-behind-conflict");
     const { device, server } = harness;
     scriptHydration(server, { head: "10", items: rows() });
-    // Another device's body, which the copy takes in while its own first
-    // edit of the body is still waiting, and lays that edit back over.
     const { edges: _edges, ...theirs } = wireItem({
       id: HELD.id,
       version: HELD.version + 1,
@@ -7870,8 +7557,6 @@ describe("an edit behind an edit of the same item", () => {
     expect(
       shown.ok ? [shown.value.version, shown.value.properties.body] : [],
     ).toEqual([HELD.version + 1, "first"]);
-    // It also sets the title, which the server did not set aside, so it is
-    // an edit of the item rather than of the copy the first one makes.
     await edit(
       device,
       HELD.id,
@@ -7914,8 +7599,6 @@ describe("an edit behind an edit of the same item", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     expect((await device.catchUp()).ok).toBe(true);
-    // Made on the version the catch-up brought, and carrying nothing the
-    // first edit carries, so everything it carries it read from the server.
     await edit(device, HELD.id, { title: "second" }, HELD.version + 1);
     const door = scriptDoor(harness);
     elsewhere(door, HELD.id, { body: "theirs" });
@@ -7936,8 +7619,6 @@ describe("an edit behind an edit of the same item", () => {
   it("sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item", async () => {
     harness = await hydratedHarness("edit-follows-copy", { items: rows() });
     const { device } = harness;
-    // Both made before any drain, the second against the first's body laid
-    // over the copy.
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     await edit(device, HELD.id, { body: "second" }, HELD.version);
     const door = scriptDoor(harness);
@@ -8002,8 +7683,6 @@ describe("an edit behind an edit of the same item", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     expect((await device.catchUp()).ok).toBe(true);
-    // Made on the version the catch-up brought, each against the body of the
-    // edit before it laid over the copy.
     await edit(device, HELD.id, { body: "second" }, HELD.version + 1);
     await edit(device, HELD.id, { body: "third" }, HELD.version + 1);
     const door = scriptDoor(harness);
@@ -8049,8 +7728,6 @@ describe("an edit behind an edit of the same item", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     expect((await device.catchUp()).ok).toBe(true);
-    // Said to be read on the version the first edit was made on, so the copy
-    // cannot tell whether its editor read the first edit's body.
     const queued = await device.update(HELD.id, {
       properties: { body: "second" },
       version: HELD.version,
@@ -8078,7 +7755,6 @@ describe("an edit behind an edit of the same item", () => {
     theirs: Record<string, unknown>;
     second: Edit;
     follows: boolean;
-    /** The field the type names as its `link_field`, which is also kept in both copies. */
     link?: string;
   }> = [
     // The witness: the same edit with none of the conditions below.
@@ -8136,7 +7812,6 @@ describe("an edit behind an edit of the same item", () => {
     },
   ];
 
-  /** The scripted catalog with `core.note` naming `field` as its link. */
   function catalogLinkedBy(field: string): Answer {
     return {
       kind: "json",
@@ -8202,8 +7877,6 @@ describe("an edit behind an edit of the same item", () => {
       expect(queued.ok, JSON.stringify(queued)).toBe(true);
     }
     if (!first.ok || !deleted.ok) return;
-    // The first write goes out and its answer is lost, which ends the pass
-    // before the delete goes (`queue-and-verdicts/environmental-ends-pass`).
     scriptWrites(server, { tags: [answers.dropped()] });
     server.answer("DELETE", /^\/items\/[^/]+$/, answers.dropped());
     expect((await device.drain()).ok).toBe(true);
@@ -8243,8 +7916,7 @@ describe("an edit behind an edit of the same item", () => {
     });
     expect(first.ok, JSON.stringify(first)).toBe(true);
     if (!first.ok) return;
-    // Five answers the device cannot read make the first dead; the next
-    // send of it, after its release, is cut off.
+    // Five answers the device cannot read make the first dead; the next send of it, after its release, is cut off.
     const unreadable: Answer = {
       kind: "json",
       status: 200,
@@ -8262,7 +7934,6 @@ describe("an edit behind an edit of the same item", () => {
       (row) => row.id === first.value.id,
     );
     expect(dead?.verdict).toBe("dead");
-    // Queued behind the dead edit, which a release can send again.
     await edit(device, HELD.id, { title: "second" }, HELD.version);
     const released = await device.release({ id: first.value.id });
     expect(released.ok, JSON.stringify(released)).toBe(true);
@@ -8292,8 +7963,6 @@ describe("an edit behind an edit of the same item", () => {
       HELD.version,
     );
     const door = scriptDoor(harness);
-    // Another device sets notes, the second of the two properties the later
-    // edit changed, and the first edit is merged over it.
     elsewhere(door, HELD.id, { notes: "theirs" });
     const report = await drained(device);
 
@@ -8442,8 +8111,6 @@ describe("an edit behind an edit of the same item", () => {
     harness = await startHarness("edit-after-catch-up");
     const { device, server } = harness;
     scriptHydration(server, { head: "10", items: rows() });
-    // Another device's edit, which the copy takes in while its own first
-    // edit is still waiting.
     server.copyAnswer(
       "GET",
       "/events",
@@ -8462,8 +8129,6 @@ describe("an edit behind an edit of the same item", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     await edit(device, HELD.id, { body: "first" }, HELD.version);
     expect((await device.catchUp()).ok).toBe(true);
-    // Made on the copy as it now stands: the other device's title, and the
-    // first edit laid over it.
     await edit(device, HELD.id, { body: "second" }, HELD.version + 1);
     const door = scriptDoor(harness);
     elsewhere(door, HELD.id, { title: "elsewhere" });
@@ -8488,8 +8153,6 @@ describe("an edit behind an edit of the same item", () => {
       items: rows(),
     });
     const { device } = harness;
-    // A create carrying the natural key of an item the copy holds, conditional
-    // on the version it holds, and a whole-document edit of it behind.
     const keyed = await device.create({
       type: "core.note",
       source: SERVED_SOURCE,
@@ -8517,10 +8180,6 @@ describe("an edit behind an edit of the same item", () => {
       0,
     );
     const door = scriptDoor(harness);
-    // Before anything is sent, another device sets the item's notes, which
-    // the edit sets too. The create changes the body alone, so the server
-    // merges it over that and answers it accepted, a version past the one
-    // after its base.
     elsewhere(door, KEYED.id, { notes: "elsewhere" });
     const report = await drained(device);
 
@@ -8536,8 +8195,6 @@ describe("an edit behind an edit of the same item", () => {
       sentOn(harness, `/items/${KEYED.id}`),
       "the edit behind a create the server merged over another device's write moved onto that answer, which holds notes this device never read, so the server took the edit's notes over them",
     ).toEqual([KEYED.version]);
-    // The other device's notes survive, and so does the create's body: the
-    // edit's changes to both are set aside in a copy.
     expect(
       door.rows.get(KEYED.id)?.properties,
       "the other device's notes were overwritten by an edit that never read them",
@@ -8565,8 +8222,6 @@ describe("an edit behind an edit of the same item", () => {
     if (!keyed.ok) return;
     await edit(device, keyed.value.item_id ?? "k", { body: "edited" }, 0);
     const door = scriptDoor(harness);
-    // A write the edit does not touch, so the answer to the create still holds
-    // what the edit was made against.
     elsewhere(door, KEYED.id, { notes: "elsewhere" });
     const report = await drained(device);
 
@@ -8618,8 +8273,6 @@ describe("an edit behind an edit of the same item", () => {
       "the item the create was queued as was not held, so its absence below says nothing",
     ).toBe(true);
 
-    // Another device has moved the item on twice since this copy read it,
-    // and the server still holds the version the create was based on.
     const theirs = {
       id: KEYED.id,
       version: KEYED.version + 2,
@@ -8674,9 +8327,7 @@ describe("an edit behind an edit of the same item", () => {
       type: "core.note",
       properties: { title: "made here", body: "made here" },
     });
-    // The control: a create carrying a natural key and no version, which
-    // lands on the item the key names and is answered at that item's next
-    // version.
+    // The control: a create carrying a natural key and no version, which lands on the item the key names and is answered at that item's next version.
     const keyed = await device.create({
       type: "core.note",
       source: SERVED_SOURCE,
@@ -8688,8 +8339,6 @@ describe("an edit behind an edit of the same item", () => {
     const id = note.value.item_id ?? "n";
     await edit(device, id, { title: "made here", body: "edited" }, 0);
     await edit(device, keyed.value.item_id ?? "k", { body: "edited" }, 0);
-    // And an edge made here, edited before its create is answered, of a type
-    // other than the held edge between the same items.
     const link = await device.createEdge({
       source: HELD.id,
       target: QUIET.id,
@@ -8703,9 +8352,6 @@ describe("an edit behind an edit of the same item", () => {
       version: 0,
     });
     expect(linkEdit.ok, JSON.stringify(linkEdit)).toBe(true);
-    // The server took this create long ago and another device has edited
-    // the item since, so it answers the create as a repeat, with the item as
-    // it stands and nothing written.
     const door = scriptDoor(harness);
     door.create({
       id,
@@ -8713,9 +8359,6 @@ describe("an edit behind an edit of the same item", () => {
       properties: { title: "made here", body: "made here" },
     });
     elsewhere(door, id, { title: "elsewhere" });
-    // The edge likewise: taken long ago, edited twice since elsewhere, and
-    // answered as a repeat with the edge as it stands. An edit of it on any
-    // other version is refused naming the edge.
     const linkNow = {
       id: linkId,
       from_id: HELD.id,
@@ -8751,8 +8394,6 @@ describe("an edit behind an edit of the same item", () => {
         (row) => row.kind === "update_edge" && row.edge_id === linkId,
       )?.reason,
     ).toBe("conflict_unresolved");
-    // Both repeats are reported as answered from what the server already
-    // held; the upsert beside them, which wrote, is not.
     const replayed = (kind: string, itemId: string): boolean | undefined =>
       report.verdicts.find(
         (entry) => entry.kind === kind && entry.item_id === itemId,
@@ -8778,13 +8419,8 @@ describe("an edit behind an edit of the same item", () => {
   });
 
   describe("an edit made against an earlier read", () => {
-    /** The item at 4, retitled by another device, as the copy catches it up. */
     const AT_FOUR = { title: "theirs", body: "held" };
 
-    /**
-     * A copy that read the item at 3 and has caught up to 4, and a door where
-     * `change` is what the other device wrote to make 4.
-     */
     async function caughtUp(
       label: string,
       change: Record<string, unknown>,
@@ -8823,7 +8459,6 @@ describe("an edit behind an edit of the same item", () => {
       const { run, device, door } = await caughtUp("edit-as-read", {
         title: AT_FOUR.title,
       });
-      // What the editor holds: the item as read at 3, its body changed.
       const read = { title: "held", body: "mine" };
 
       // The witness: not said to be read, the same edit on 3 is refused,
@@ -8910,8 +8545,6 @@ describe("an edit behind an edit of the same item", () => {
         asRead: true,
       });
       expect(first.ok, JSON.stringify(first)).toBe(true);
-      // The next save is based on the version the copy holds, with the first
-      // laid over it, as any edit is.
       await edit(
         device,
         HELD.id,
@@ -8937,8 +8570,6 @@ describe("an edit behind an edit of the same item", () => {
       const { run, device, door } = await caughtUp("edit-as-read-behind-edit", {
         title: AT_FOUR.title,
       });
-      // An edit on the version the copy holds, then one the editor says it
-      // made against what it read at 3, the title as it read it.
       await edit(device, HELD.id, { body: "first" }, HELD.version + 1);
       const queued = await device.update(HELD.id, {
         properties: { title: "held", body: "mine" },
@@ -8984,11 +8615,6 @@ describe("an edit behind an edit of the same item", () => {
       expect(door.rows.get(HELD.id)?.properties.body).toBe("second");
     });
 
-    /**
-     * A note made in the copy and read there at version 0, its create then
-     * answered at 1 and the answer cleared from the queue, as an app clears
-     * what it has read. A catch-up replays what `later` holds by then.
-     */
     async function madeAndAnswered(
       label: string,
       later: SseFrame[] = [],
@@ -9092,12 +8718,6 @@ describe("an edit behind an edit of the same item", () => {
       ).toEqual(["mine"]);
     });
 
-    /**
-     * A note made in the copy and read there at version 0, its create
-     * committed and its answer lost, so the copy still waits on it. A repeat
-     * of the create is acknowledged with the item as it stands. A catch-up
-     * replays what `later` holds by then.
-     */
     async function madeAndUnanswered(
       label: string,
       later: SseFrame[],
@@ -9282,12 +8902,6 @@ describe("an edit behind an edit of the same item", () => {
   });
 });
 
-/**
- * A create refused onto an item its natural key names that no read finds, with
- * a tag, an edit and an edge made to the create's item after the refusal, each
- * held for it. `readable` lets the next read find the item. With `pinned`, the
- * create's item is pinned before the create is sent.
- */
 async function heldBehindUnfoundLanding(name: string, pinned = false) {
   const theirs = "01a00000-0000-7000-8000-0000000000cb";
   harness = await hydratedHarness(name, { items: held() });
@@ -9336,8 +8950,6 @@ async function heldBehindUnfoundLanding(name: string, pinned = false) {
   }
   const first = await device.drain();
   if (!first.ok) throw new Error(JSON.stringify(first));
-  // Made after the refusal, against the item the copy still shows under the
-  // id it minted.
   const tagged = await device.addTag(local, "later");
   const edited = await device.update(local, {
     properties: { title: "later" },
@@ -9390,7 +9002,6 @@ function edgeCreateDoor(
   };
 }
 
-/** A create door with an independently readable current item map. */
 function createDoor(
   server: ScriptedServer,
 ): Extract<Responder, (...args: never[]) => unknown> {
@@ -9474,7 +9085,6 @@ describe("drains that overlap", () => {
 
 describe("a create the slice does not hold", () => {
   const FEED = "01a00000-0000-7000-8000-0000000000f1";
-  /** What the next catch-up's stream answers. */
   let stream: Answer = copyHeadRead("10");
 
   async function feedSlice(
@@ -9629,8 +9239,6 @@ describe("a create the slice does not hold", () => {
     expect(after.ok && after.value.pinned).not.toContain(inside.value.item_id);
   });
 
-  /** Answers every create under the id it names, or one it mints, and every
-   *  read of an item it made, which `rows` then holds. */
   function keyedCreateDoor(
     server: ScriptedServer,
     rows = new Map<string, ReturnType<typeof wireItem>>(),
@@ -9659,7 +9267,6 @@ describe("a create the slice does not hold", () => {
     };
   }
 
-  /** Answers a lookup by natural key with the items `rows` holds under it. */
   function lookupDoor(rows: Map<string, ReturnType<typeof wireItem>>) {
     return (request: { body: string }) => {
       const asked = JSON.parse(request.body) as {
@@ -9755,8 +9362,6 @@ describe("a create the slice does not hold", () => {
       shown.ok && shown.value.tier,
       "the second create was not shown at the tier of the create it follows",
     ).toBe("library");
-    // The first is refused, so the second makes the item, and no item holds
-    // the key when the device asks.
     const rows = new Map<string, ReturnType<typeof wireItem>>();
     const door = keyedCreateDoor(server, rows);
     scriptWrites(server, {
@@ -9779,8 +9384,6 @@ describe("a create the slice does not hold", () => {
   it("asks the server about a create's natural key before it sends it, and sends no tier where an item holds the key", async () => {
     harness = await feedSlice("queue-keyed-create-lookup");
     const { device, server } = harness;
-    // An item a person moved to the library, which a copy of the feed does
-    // not hold.
     const rows = new Map<string, ReturnType<typeof wireItem>>();
     const moved = wireItem({
       id: "01a00000-0000-7000-8000-0000000000f7",
@@ -9829,8 +9432,6 @@ describe("a create the slice does not hold", () => {
     ).toEqual(["none", "feed"]);
   });
 
-  /** Queues one keyed create naming no tier per key, under `source`, or
-   *  naming none where it is `null`. */
   async function keyedCreates(
     device: Harness["device"],
     keys: string[],
@@ -9979,7 +9580,6 @@ describe("a create the slice does not hold", () => {
     ]);
     expect(sentTiers(server)).toEqual(["feed"]);
 
-    // A signed-in app's token: the door that names the source refuses it.
     const app = await startHarness("queue-keyed-create-no-source");
     try {
       scriptHydration(app.server, {

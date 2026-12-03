@@ -12,14 +12,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * An item a device writes shows its properties in the order the server answers
- * them (`items/property-order-create`, `items/property-order-merge` and
- * `items/property-order-replace`), before the server has answered and after:
- * run against a real server and the real binary, through an offline create, a
- * merging edit, a whole edit and the drains that send them.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -31,8 +23,7 @@ beforeAll(async () => {
     "device",
     "order",
   ));
-  // A subtype whose parent declares two fields and which declares two more
-  // and one of its parent's again, none in alphabetical order.
+  // A subtype whose parent declares two fields and which declares two more and one of its parent's again, none in alphabetical order.
   const suffix = ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase();
   const parent = `user.order_parent_${suffix}`;
   type = `user.order_child_${suffix}`;
@@ -103,7 +94,6 @@ it("shows a create in the order the server answers it, before the answer and aft
   const queued = value(await device.create({ type, properties: sent }));
   const id = queued.item_id ?? "";
   trackItem(ctx, id);
-  // The declared fields first, then the rest as sent.
   const order = ["zeta", "alpha", "beta", "extra1", "extra0"];
   // The witness: the order sent is neither this one nor alphabetical.
   expect(Object.keys(sent)).not.toEqual(order);
@@ -135,8 +125,6 @@ it("holds a property named by a number in the order it was written, as the serve
   const queued = value(await device.create({ type, propertiesText }));
   const id = queued.item_id ?? "";
   trackItem(ctx, id);
-  // The declared field first, then the rest as sent: no name moves ahead
-  // of another for reading as a number.
   const order = ["beta", "10", "2", "extra"];
   expect(
     writtenOrder(value(await device.getText(id)), names),
@@ -162,8 +150,6 @@ it("shows an edit in the order the server answers it, before the answer and afte
   const created = value(await device.get(id));
   expect(Object.keys(created.properties)).toEqual(["beta", "extra1"]);
 
-  // A merge moves no key the item holds, and a declared field it adds goes
-  // after them as any other does.
   value(
     await device.update(id, {
       properties: { anchor: "n", zeta: "z" },
@@ -176,7 +162,6 @@ it("shows an edit in the order the server answers it, before the answer and afte
   expect(await answered(id)).toEqual(merged);
   expect(await shown(id)).toEqual(merged);
 
-  // A whole edit holds the properties in the order it sends them.
   const read = value(await device.get(id));
   value(
     await device.update(id, {
@@ -204,7 +189,6 @@ it("keeps a whole edit's order through a hydration and onto an answer ahead of i
   value(await device.drain());
   const read = value(await device.get(id));
 
-  // A whole edit laid back over the refilled copy keeps the order it sends.
   value(
     await device.update(id, {
       properties: { mid: "m", extra1: "x", beta: "b2" },
@@ -219,8 +203,6 @@ it("keeps a whole edit's order through a hydration and onto an answer ahead of i
   expect(await answered(id)).toEqual(sent);
   expect(await shown(id)).toEqual(sent);
 
-  // Two whole edits made before a drain: the second, moved onto the first's
-  // answer, still goes in the order it was made in.
   const again = value(await device.get(id));
   value(
     await device.update(id, {

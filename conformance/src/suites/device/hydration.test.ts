@@ -38,15 +38,7 @@ import {
   type SseFrame,
 } from "../../device/scripted-server.js";
 
-/**
- * "Hydration subscribes first, then reads."
- *
- * The ordering is the whole rule. A device that reads the items and then asks
- * where the log has reached names a resume point past every write that landed
- * during the read, and those writes are then in neither the snapshot nor the
- * replay. Nothing reports them missing: the copy is simply wrong, by exactly
- * the writes somebody made while it was being built.
- */
+/** Hydration subscribes first, then reads: a device that reads the items and then asks where the log has reached names a resume point past writes that landed during the read. */
 
 let harness: Harness | undefined;
 
@@ -87,8 +79,7 @@ describe("what a hydration declares", () => {
       "the device went to the server before deciding it had nothing to ask for, so a refusal costs a round trip and a log line on every one",
     ).toEqual([]);
 
-    // The control. The same device with a real type list has to hydrate, or
-    // the refusals above are a device that cannot hydrate at all.
+    // The control: the same device with a real type list has to hydrate, or the refusals above are a device that cannot hydrate at all.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
   });
 
@@ -166,13 +157,9 @@ describe("what a hydration declares", () => {
       "the refused hydration changed the queue",
     ).toEqual(queued);
 
-    // A type the key reads hydrates under the same key, so the refusal
-    // above is the unreadable type's and not the key's.
+    // A type the key reads hydrates under the same key, so the refusal above is the unreadable type's and not the key's.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
 
-    // A credential that is not a key cannot read its own map, so the device
-    // asks the listing for the first page of each named type, and the
-    // listing's refusal is taken before anything is cleared.
     server.copyAnswer("GET", "/items", (request) =>
       request.query.get("type") === "core.bookmark"
         ? refusal(
@@ -279,8 +266,6 @@ describe("what a hydration declares", () => {
       }
     }
 
-    // An edge type to hold whole that the server does not hold is refused
-    // the same way, before the copy is cleared.
     const listedEdges = () =>
       server.requests.filter((request) => request.pathname === "/edges").length;
     const edgesBefore = listedEdges();
@@ -302,9 +287,7 @@ describe("what a hydration declares", () => {
       expect(unheldEdge.refusal.code).toBe("unknown_type");
     }
 
-    // The control, on the same server: a well-formed name it holds
-    // hydrates, so the refusals above are about the names rather than the
-    // door.
+    // The control, on the same server: a well-formed name it holds hydrates, so the refusals above are about the names rather than the door.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
   });
 });
@@ -327,8 +310,7 @@ describe("the order a hydration reads in", () => {
           ),
         ]),
       ),
-      // The catch-up asks from the event before 11, the last the copy took
-      // (`device/stream-asks-before-last`), and is carried 11 again.
+      // The catch-up asks from the event before 11, the last the copy took (`device/stream-asks-before-last`), and is carried 11 again.
       atCursor(
         "10",
         copyReplay("11", [
@@ -365,9 +347,6 @@ describe("the order a hydration reads in", () => {
       "the snapshot was taken before the cursor, so every write that lands while the snapshot is being read falls between the two and reaches the copy through neither",
     ).toBeLessThan(firstRow);
 
-    // And the consequence, rather than only the ordering: a write that landed
-    // while the snapshot was being read reaches the copy, and the next replay
-    // starts where hydration finished.
     expect((await device.catchUp()).ok).toBe(true);
     const held = await device.list();
     expect(held.ok).toBe(true);
@@ -466,9 +445,7 @@ describe("what a hydration leaves behind", () => {
   });
 
   it("walks past an empty page that still carries a cursor", async () => {
-    // A page the server thinned to nothing for this credential can arrive
-    // empty with more to follow; a walk that stopped there would leave the
-    // copy short and call it complete.
+    // A page the server thinned to nothing for this credential can arrive empty with more to follow; a walk that stopped there would leave the copy short.
     harness = await startHarness("empty-page");
     const { server, device } = harness;
     server.copyAnswer("GET", "/events", copyHeadRead("7"));
@@ -782,8 +759,7 @@ describe("how a hydration completes", () => {
           copyItemEvent("11", "item.created", wireItem({ id: "during" })),
         ]),
       ),
-      // From the event before 11, the last the copy took
-      // (`device/stream-asks-before-last`).
+      // From the event before 11, the last the copy took (`device/stream-asks-before-last`).
       atCursor(
         "10",
         copyReplay("12", [
@@ -869,8 +845,6 @@ describe("how a hydration completes", () => {
       head: "10",
       items: { "core.note": [{ item: { id: "held" } }] },
     });
-    // The first hydration takes the scripted listing; the next two take a
-    // page cut short and then a whole one.
     server.copyAnswer(
       "GET",
       "/items",
@@ -889,8 +863,6 @@ describe("how a hydration completes", () => {
       expect(refused.refusal.raw).toContain("/items");
     }
     const status = await device.status();
-    // Under way, as after any hydration that ends other than expired: the
-    // caller asks again, and the copy is not owed a hydration it cannot have.
     expect(status.ok && status.value.hydration).toBe("in_progress");
 
     // The witness: the same door answered whole is taken.
@@ -927,16 +899,6 @@ describe("how a hydration completes", () => {
   });
 });
 
-/**
- * "An interrupted hydration resumes from the page it reached."
- *
- * A large slice is read a page at a time, and a phone that sleeps, loses its
- * network or is killed partway through would otherwise read every page again
- * from the first. The pages it took are kept with where the walk had reached
- * and the head it started from, so the next hydration of the same slice
- * reads only the rest and replays what changed meanwhile. Where that would
- * give a copy other than a whole hydration's, it starts again and says why.
- */
 describe("an interrupted hydration", () => {
   const NOTES = ["a", "b", "c"];
 
@@ -969,11 +931,6 @@ describe("an interrupted hydration", () => {
     };
   }
 
-  /**
-   * A device whose hydration of three notes, a page each, took the first two
-   * and died asking for the third. `options` script the server beyond that,
-   * read as the fixture changes them.
-   */
   async function interrupted(
     label: string,
     options: Partial<Parameters<typeof scriptHydration>[1]> & {
@@ -1066,8 +1023,7 @@ describe("an interrupted hydration", () => {
           ? copyReplay("12", log)
           : copyReplay(cursor, []),
     });
-    // Items the walk already took change after it took them; the third page
-    // is read after the changes, as a server answers it.
+    // Items the walk already took change after it took them; the third page is read after the changes.
     log = [
       copyItemEvent("11", "item.updated", changed),
       copyItemEvent("12", "item.trashed", gone),
@@ -1098,8 +1054,7 @@ describe("an interrupted hydration", () => {
   it("keeps the queue and the pinned items across a resume", async () => {
     harness = await startHarness("resume-queue");
     const { server, device } = harness;
-    // Read by id before the listings: the pinned item, and the item a queued
-    // create made, which the server does not hold yet.
+    // Read by id before the listings: the pinned item, and the item a queued create made, which the server does not hold yet.
     server.copyAnswer("GET", "/items/pinned", {
       kind: "json",
       status: 200,
@@ -1122,8 +1077,7 @@ describe("an interrupted hydration", () => {
         return dropped;
       },
     });
-    // A pin is taken on a whole copy, so the hydration interrupted is the
-    // copy's second.
+    // A pin is taken on a whole copy, so the hydration interrupted is the copy's second.
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     const created = await device.create({
       type: "core.note",
@@ -1161,7 +1115,6 @@ describe("an interrupted hydration", () => {
   it("resumes after the process running it was killed", async () => {
     harness = await startHarness("resume-killed");
     const { server, device } = harness;
-    // The third page never answers the first process.
     server.copyAnswer(
       "GET",
       "/items",
@@ -1200,10 +1153,7 @@ describe("an interrupted hydration", () => {
     expect(resumed.ok, JSON.stringify(resumed)).toBe(true);
     if (!resumed.ok) return;
     expect(resumed.value.resumed).toBe(true);
-    // The walk asks for the next page before it writes the one it holds, so
-    // the kill that follows the third request can land before or after the
-    // second page's cursor is saved. Resuming starts from the last one saved:
-    // the second page again, or the third.
+    // The walk asks for the next page before it writes the one it holds, so the kill after the third request can land before or after the second page's cursor is saved.
     const asked = listed(server);
     expect(asked.slice(0, 3)).toEqual([null, "1", "2"]);
     const savedSecond = asked[3] === "2";
@@ -1229,21 +1179,15 @@ describe("an interrupted hydration", () => {
       version: 2,
       properties: { title: "changed during the replay", body: "changed" },
     });
-    // An item of a type the catalog does not name sends the replay to read
-    // the catalog again, which tells the fixture the event before it landed.
     const unnamed = wireItem({ id: "late", type: "user.late" });
     const log = [
       copyItemEvent("11", "item.updated", changed),
       copyItemEvent("12", "item.created", unnamed),
     ];
 
-    /** A device with a whole copy and a pin, and a fixture to replay `log`. */
     async function pinned(label: string, gate: () => boolean) {
       const started = await startHarness(label);
       const { server, device } = started;
-      // The pinned item is gone from the server once pinned, so a hydration
-      // holds no item for it and reads it again each time it walks its pins
-      // (`device/pin-gone-kept`).
       const replay = { log: false, held: false };
       server.copyAnswer("GET", "/items/pinned", () =>
         replay.log
@@ -1429,8 +1373,7 @@ describe("an interrupted hydration", () => {
     expect(resumed.ok, JSON.stringify(resumed)).toBe(true);
     if (!resumed.ok) return;
     expect(resumed.value.resumed).toBe(true);
-    // Whether the last page landed before the stop was seen decides whether
-    // the resume reads it; either way it reads nothing before it.
+    // Whether the last page landed before the stop was seen decides whether the resume reads it; either way it reads nothing before it.
     expect(listed(server).slice(3)).toEqual(
       resumed.value.pages === 0 ? [] : ["2"],
     );
@@ -1556,8 +1499,6 @@ describe("an interrupted hydration", () => {
   it("starts again from the first page when the key's reach changed", async () => {
     let refused = true;
     const { server, device } = await interrupted("restart-reach", {
-      // The server refuses a stream resumed under a reach that is no longer
-      // the key's (`reach/copy-reach-refused`).
       replay: (cursor) => {
         if (cursor !== "10" || !refused) return copyReplay(cursor, []);
         refused = false;
@@ -1572,8 +1513,6 @@ describe("an interrupted hydration", () => {
       "reach_changed",
     ]);
     expect(listed(server)).toEqual([null, "1", "2", null, "1", "2"]);
-    // The head and the catalog read before the refusal are of the reach
-    // that went, so the walk from the first page waits for both again.
     const requests = server.requests;
     const refusedAt = requests.findIndex(
       (request) =>
@@ -1662,14 +1601,12 @@ describe("an interrupted hydration", () => {
   });
 
   it("ends a hydration whose first page from the start is refused too, rather than start again twice", async () => {
-    // Every later read of the third page is refused, whatever its cursor.
     const { server, device } = await interrupted("restart-cursor-once", {
       third: () => refusal(400, "validation_error", "cursor not recognized"),
     });
     const again = await device.hydrate(["core.note"], "library");
     expect(again.ok).toBe(false);
-    // Refused on resuming and again on the walk from the first page: a
-    // device that started again for every refusal would never end.
+    // Refused on resuming and again on the walk from the first page: a device that started again for every refusal would never end.
     expect(listed(server)).toEqual([null, "1", "2", "2", null, "1", "2"]);
   });
 });

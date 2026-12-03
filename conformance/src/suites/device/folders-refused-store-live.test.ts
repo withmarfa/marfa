@@ -22,13 +22,6 @@ import {
 import { requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A folder's store that another build of the core made, at another schema
- * version: the folder's own commands upgrade it in place where this build
- * upgrades its version, replace it where it holds nothing unsent, and leave
- * it, and the folder's files, where it does.
- */
-
 const WAIT = { timeout: 30_000, interval: 100 };
 const REPLACED = "replaced the saved state of";
 
@@ -61,14 +54,12 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A directory for the test's folders and the registry of their machine. */
 function machine(label: string): { base: string; registry: string } {
   const base = tempFolder(`marfa-${label}-`);
   bases.push(base);
   return { base, registry: join(base, "folders.json") };
 }
 
-/** A folder added to a new `system.folder` and hydrated, holding `files`. */
 async function added(
   at: { base: string; registry: string },
   name: string,
@@ -104,9 +95,7 @@ const ownNotes = () => ({
   filter: `source eq "${ctx.source}"`,
 });
 
-/** A query for the notes that carry a tag of their own, and defaults that
- *  give it to each note the folder sends, so the folder holds no other
- *  test's notes. */
+/** Each note the folder sends carries a tag of its own, so the folder holds no other test's notes. */
 function ownTag(name: string): {
   query: Record<string, unknown>;
   defaults: Record<string, unknown>;
@@ -122,7 +111,6 @@ function note(title: string, body: string): string {
   return `---\ntitle: ${title}\n---\n${body}\n`;
 }
 
-/** The notes this run's key wrote, tracked for clean-up. */
 async function serverNotes(): Promise<
   Array<{ id: string; properties: Record<string, unknown> }>
 > {
@@ -136,7 +124,6 @@ async function serverNotes(): Promise<
   return listed.data.data;
 }
 
-/** The one note the server holds with `title`, never two. */
 async function serverNote(
   title: string,
 ): Promise<{ id: string; properties: Record<string, unknown> } | undefined> {
@@ -147,8 +134,6 @@ async function serverNote(
   return found[0];
 }
 
-/** Gives the note at `path` a new body, keeping its frontmatter and so the
- *  ID line Marfa wrote there, as an editor does. */
 function rewrite(path: string, body: string): void {
   const text = readFileSync(path, "utf8");
   const end = text.indexOf("\n---\n", 4);
@@ -156,7 +141,6 @@ function rewrite(path: string, body: string): void {
   writeFileSync(path, `${text.slice(0, end + 5)}${body}\n`);
 }
 
-/** The writes the store holds that the server has not taken. */
 function untaken(store: string): number {
   const db = new DatabaseSync(store, { readOnly: true });
   try {
@@ -181,8 +165,6 @@ function misshape(folder: CliFolder): void {
   }
 }
 
-/** Records `release` in the folder's store as the release that last saved it,
- *  or removes the record for `null`, as a build that recorded none left it. */
 function savedBy(folder: CliFolder, release: string | null): void {
   const db = new DatabaseSync(folder.store);
   try {
@@ -198,7 +180,6 @@ function savedBy(folder: CliFolder, release: string | null): void {
   }
 }
 
-/** The value the folder's store holds in its meta under `key`. */
 function meta(store: string, key: string): string | undefined {
   const db = new DatabaseSync(store, { readOnly: true });
   try {
@@ -210,26 +191,21 @@ function meta(store: string, key: string): string | undefined {
   }
 }
 
-/** The item the ID line of the file at `path` names. */
 function idLine(path: string): string {
   const found = /^marfa_id: (\S+)$/m.exec(readFileSync(path, "utf8"));
   expect(found, readFileSync(path, "utf8")).not.toBeNull();
   return found![1]!;
 }
 
-/** Sends the item `id` to the bin, as another device does. */
 async function binned(id: string): Promise<void> {
   const deleted = await client.deleteItem(id);
   expect(deleted.ok, JSON.stringify(deleted.error)).toBe(true);
 }
 
-/** Waits past the grace a missing file is given before its deletion is
- *  sent, in which a move would have shown up. */
 async function pastRenameGrace(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 6_000));
 }
 
-/** Every file in the folder outside `.marfa`, with its bytes. */
 function filesOf(dir: string): Record<string, string> {
   const found: Record<string, string> = {};
   const walk = (at: string, prefix: string): void => {
@@ -245,12 +221,10 @@ function filesOf(dir: string): Record<string, string> {
   return found;
 }
 
-/** The bytes of the folder's store file. */
 function storeBytes(folder: CliFolder): string {
   return readFileSync(folder.store).toString("base64");
 }
 
-/** What the watch said of its folder, one JSON value to a line. */
 function said(watch: HeldCommand): Array<Record<string, unknown>> {
   return watch.stdout
     .split("\n")
@@ -314,8 +288,6 @@ it("replaces a folder's store another build made that holds nothing unsent, and 
   const edited = await serverNote(titles.edited);
   expect(JSON.stringify(edited?.properties)).toContain(`after ${ctx.runId}`);
   expect(await serverNote(titles.added)).toBeDefined();
-  // Matched again, not sent again: the notes that were there are the same
-  // items, and nothing was made twice.
   const after = await serverNotes();
   expect(after.map((row) => row.id).sort()).toEqual(
     [
@@ -333,11 +305,8 @@ it("replaces a folder's store another build made that holds nothing unsent, and 
     ),
   ).toEqual([]);
 
-  // The new store follows the same `system.folder`, and asks for no new
-  // first sync.
   expect(meta(folder.store, "folder_id")).toBe(followed);
   expect(value(await folder.status()).first_sync).toBeUndefined();
-  // The new store opens, and is never replaced again.
   const again = await exited(folder.hold(["folders", "push", folder.dir]));
   expect(again.exitCode(), again.stderr).toBe(0);
   expect(again.stderr).not.toContain(REPLACED);
@@ -415,9 +384,7 @@ it("leaves a folder's store another build made while it holds a delete the serve
   expect(value(await folder.scan()).missing).toBe(1);
   await pastRenameGrace();
   value(await folder.scan());
-  // A delete the server gave up on, as the build that made the store leaves
-  // one: its file is gone, so no file records it. The end of the note's
-  // placement, queued with it, was taken.
+  // A delete the server gave up on, as the build that made the store leaves one: its file is gone, so no file records it. The end of the note's placement, queued with it, was taken.
   const db = new DatabaseSync(folder.store);
   try {
     const ended = db
@@ -617,7 +584,6 @@ it("leaves a folder's store another build made whose unsent writes cannot be cou
   expect(storeBytes(folder)).toBe(state);
 });
 
-/** A folder's store another build made that holds a change still to be sent, saved by `release`. */
 async function refusedSavedBy(name: string, release: string) {
   const at = machine(name);
   const folder = await added(at, "notes", ownNotes(), {
@@ -678,8 +644,6 @@ it("keeps a file deleted while its store was refused deleted, and sends the dele
   value(await folder.push());
   expect(await serverNote(titles.deleted)).toBeDefined();
   rmSync(join(folder.dir, "Deleted.md"));
-  // The scan finds the file missing, and the deletion waits on the grace a
-  // move is given.
   expect(value(await folder.scan()).missing).toBe(1);
   misshape(folder);
   await pastRenameGrace();
@@ -713,7 +677,6 @@ it("replaces a store whose record of missing files has the same columns and othe
   expect(await serverNote(titles.deleted)).toBeDefined();
   rmSync(join(folder.dir, "Deleted.md"));
   expect(value(await folder.scan()).missing).toBe(1);
-  // Model a journal with this build's columns and a narrower check.
   const db = new DatabaseSync(folder.store);
   try {
     db.exec(`
@@ -821,8 +784,6 @@ it("keeps holding a file the server refused because its note is in the bin, and 
   const id = idLine(path);
   await binned(id);
   rewrite(path, `edited ${ctx.runId}`);
-  // The server refuses the edit of a note in the bin, so the folder holds
-  // the file and records why.
   const held = await exited(folder.hold(["folders", "push", folder.dir]));
   expect(held.exitCode(), held.stderr).toBe(0);
   expect(`${held.stdout}${held.stderr}`).toContain("item_not_found");
@@ -956,9 +917,7 @@ it("leaves a refused store whose record of its files is of another shape, and sa
   expect(storeBytes(folder)).toBe(state);
 });
 
-/** Gives the folder's store the shape release 0.0.111 made, schema version
- *  11, keeping each row of its record of missing files; callers must first
- *  close every writer. */
+/** Gives the folder's store the shape release 0.0.111 made, schema version 11; callers must first close every writer. */
 function asSchema11(folder: CliFolder): void {
   const db = new DatabaseSync(folder.store);
   try {
@@ -1015,8 +974,6 @@ function schemaVersion(folder: CliFolder): number {
   }
 }
 
-/** Each file the folder's record holds as missing, with its item and how it
- *  is held. */
 function journaled(folder: CliFolder): string[] {
   const db = new DatabaseSync(folder.store, { readOnly: true });
   try {
@@ -1050,7 +1007,6 @@ it("upgrades a folder's store at schema 11 in place, keeping each held file, and
   rmSync(join(folder.dir, "Held.md"));
   expect(value(await folder.scan()).missing).toBe(1);
   await pastRenameGrace();
-  // Another folder is on the machine, so the delete is held for the person.
   expect(value(await folder.scan()).unsure.map((file) => file.path)).toEqual([
     "Held.md",
   ]);
@@ -1081,7 +1037,6 @@ it("upgrades a folder's store at schema 11 in place, keeping each held file, and
   expect(schemaVersion(folder)).toBe(currentSchema);
   expect(journaled(folder)).toEqual(expect.arrayContaining(before));
   await pastRenameGrace();
-  // The peer, not yet upgraded, cannot be read, so this delete is held too.
   const swept = value(await folder.scan());
   const later = swept.unsure.find((file) => file.path === "Later.md");
   expect(later?.reason, JSON.stringify(swept)).toContain(peer.dir);

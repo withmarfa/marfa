@@ -5,11 +5,6 @@ import { describe, expect, it } from "vitest";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { NO_KEYCHAIN, marfa } from "./types-scaffold.shared.js";
 
-/**
- * A plugin's source folder judged, built into a bundle and listed in an
- * index, by the binary with no server.
- */
-
 interface Verdict {
   ok: boolean;
   problems: { path: string; code: string; message: string }[];
@@ -38,7 +33,6 @@ const definition = (id: string) =>
     fields: { reporter: { type: "string" } },
   });
 
-/** A source folder with `plugin.json` and each of `types` in `types/`. */
 function source(types: Record<string, string>, extra: object = {}): string {
   const folder = tempFolder("marfa-plugin-check-");
   mkdirSync(join(folder, "types"));
@@ -72,7 +66,6 @@ describe("a plugin's source folder from the terminal", () => {
     expect(verdict.types).toEqual([
       expect.objectContaining({ file: "types/common.ticket.json", ok: true }),
     ]);
-    // `types check` judges as `POST /types` does, which refuses a new `common.*` type.
     const commonAsRegistered = await marfa(
       ["--json", "types", "check", join(common, "types")],
       NO_KEYCHAIN,
@@ -171,7 +164,6 @@ describe("a plugin's source folder from the terminal", () => {
     expect(bundled.code).not.toBe(0);
     expect(bundled.stderr).toContain("edge-types/first.json");
     expect(codeOf(bundled.stderr)).toBe("file_name_mismatch");
-    // No server listens: the install stops at the folder, before any request.
     const unserved = {
       MARFA_API_URL: "http://127.0.0.1:9",
       MARFA_API_KEY: "mrf_unused",

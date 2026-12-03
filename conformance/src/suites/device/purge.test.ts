@@ -10,13 +10,6 @@ import { BUILT_FOR, type Answer } from "../../device/scripted-server.js";
 import { scriptHydration, scriptWrites, startHarness } from "./harness.js";
 import type { Harness } from "./harness.js";
 
-/**
- * A purge through a working copy against a scripted server (the device
- * chapter's section "Purging"): the refusals the copy makes before sending
- * anything, the instance it confirms first, and a purge whose answer never
- * comes.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -28,7 +21,6 @@ afterEach(async () => {
 const TRASHED = "01900000-0000-7000-8000-0000000000a1";
 const ACTIVE = "01900000-0000-7000-8000-0000000000a2";
 
-/** A copy holding one item in the bin, at version 3, and one outside it. */
 async function holding(
   label: string,
   instance: () => string = () => SCRIPTED_INSTANCE,
@@ -159,8 +151,6 @@ describe("a device sends a purge only for an item it holds in the bin", () => {
 });
 
 describe("a device purges no item a blocked write still names", () => {
-  /** Deletes the item outside the bin and drains it into `blocked` with
-   *  `answer`, the copy still showing the item in the bin. */
   async function blockedDelete(
     label: string,
     answer: Answer,
@@ -286,10 +276,7 @@ describe("a purge refusal names the exits a waiting write has", () => {
     const deleted = await harness.device.deleteItem(ACTIVE);
     expect(deleted.ok, JSON.stringify(deleted)).toBe(true);
     if (!deleted.ok) return;
-    // A key the server reports in flight counts once the server's claim on it
-    // has lapsed. The first drain starts the count; the store's clock is then
-    // put seven minutes on, so each of the five drains after it counts, and the
-    // fifth makes the write dead.
+    // The first drain starts the count; the store's clock is then put seven minutes on, so each of the five drains after it counts, and the fifth makes the write dead.
     harness.server.answer(
       "DELETE",
       `/items/${ACTIVE}`,

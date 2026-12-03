@@ -36,17 +36,6 @@ import {
   sentTitles,
 } from "./folders.shared.js";
 
-/**
- * "A device sends the creates that wait in pages."
- *
- * A first sync of a folder, or an import, queues thousands of creates. Sent
- * one at a time, each costs its write and its read-back, and a server that
- * limits requests stops the sync long before it ends. Each fixture here
- * scripts a server that holds what it is sent, as the real one does, so a
- * create sent twice, once in a page and once on its own door, is answered
- * as the repeat it is.
- */
-
 let harness: Harness | undefined;
 let folder: FolderHarness | undefined;
 
@@ -57,8 +46,6 @@ afterEach(async () => {
   folder = undefined;
 });
 
-/** An item the server holds before the fixture starts, the target of every
- *  edge the fixtures create. */
 const HELD = "01a00000-0000-7000-8000-0000000000aa";
 
 interface ItemEntry {
@@ -77,39 +64,19 @@ interface PageResult {
   error?: { code: string; message: string };
 }
 
-/**
- * The item and edge doors, holding what they write. A create naming an id
- * the door holds is a repeat, acknowledged with the item as it stands
- * (`items/create-repeat` and `edges/id-repeat`); a page entry naming one is
- * skipped as `duplicate_id` (`items/bulk-create-only-id`).
- */
 class Door {
   readonly items = new Map<string, Record<string, unknown>>();
   readonly edges = new Map<string, WireEdgeOptions>();
   readonly tags = new Map<string, string[]>();
-  /** The items a delete of an item takes into the bin with it, through a
-   *  cascading edge (`items/trash-cascade`). */
   readonly cascades = new Map<string, string[]>();
-  /** An answer standing in for a whole page's, where it gives one. */
   page?: (request: RecordedRequest) => Answer | undefined;
-  /** A result standing in for one page entry's, where it gives one. */
   entry?: (entry: ItemEntry, index: number) => PageResult | undefined;
-  /** An answer standing in for a single create's, where it gives one. */
   single?: (entry: ItemEntry) => Answer | undefined;
-  /** An answer standing in for a read by id's, where it gives one. */
   reading?: (id: string) => Answer | undefined;
-  /** An answer standing in for a read of an edge by id's, where it gives one. */
   edgeReading?: (id: string) => Answer | undefined;
-  /** Edges a read of their source leaves out of its first page, as one
-   *  past the first page of its type is. */
   readonly unlisted = new Set<string>();
-  /** The edges of one type a read of their source holds in its first page,
-   *  with a cursor to the rest (`edges/hydrate-cap`); all of them where not
-   *  set. */
   hydrateCap?: number;
-  /** A result standing in for one edge page entry's, where it gives one. */
   edgeEntry?: (edge: WireEdgeOptions, index: number) => PageResult | undefined;
-  /** An answer standing in for a single edge create's, where it gives one. */
   edgeSingle?: (edge: WireEdgeOptions) => Answer | undefined;
 
   constructor(
@@ -200,8 +167,6 @@ class Door {
         }),
       );
     });
-    // A bulk read by id is answered from these reads, one for each id
-    // (`items/bulk-get`).
     server.copyAnswer("GET", /^\/items\/[^/]+$/, (request) => {
       const id = request.pathname.split("/").at(-1) ?? "";
       const standIn = this.reading?.(id);
@@ -235,7 +200,6 @@ class Door {
     });
   }
 
-  /** The requests to a door, in the order sent. */
   requests(method: string, pathname: string): RecordedRequest[] {
     return this.harness.server.requests.filter(
       (request) => request.method === method && request.pathname === pathname,
@@ -254,20 +218,16 @@ class Door {
     return item;
   }
 
-  /** Whether an end of `edge` is gone, as a delete leaves it: a create
-   *  naming it is refused (`edges/create-end-in-bin`). */
   private endMissing(edge: WireEdgeOptions): boolean {
     return !this.items.has(edge.from_id) || !this.items.has(edge.to_id);
   }
 
-  /** The edges the door lists from `source`, those a read of it can reach. */
   private listed(source: string): WireEdgeOptions[] {
     return [...this.edges.values()].filter(
       (edge) => edge.from_id === source && !this.unlisted.has(edge.id),
     );
   }
 
-  /** The edges a read of `source` hydrates, the first page of each type. */
   private edgesFrom(source: string): Record<string, unknown> {
     const byType: Record<string, WireEdgeOptions[]> = {};
     for (const edge of this.listed(source)) {
@@ -304,16 +264,12 @@ function value<T>(outcome: Outcome<T>): T {
   return outcome.value;
 }
 
-/** Queues `count` creates of notes titled `Note 0` on, and, where `edges`,
- *  an edge from each to the held item. */
 async function queue(
   harness: Harness,
   count: number,
   options: {
     edges?: boolean;
     tags?: string[];
-    /** Notes created in a state, which a page entry cannot carry, so they
-     *  go on their own doors. */
     alone?: (at: number) => boolean;
   } = {},
 ): Promise<{ notes: QueuedWrite[]; edges: QueuedWrite[] }> {
@@ -348,7 +304,6 @@ async function drain(harness: Harness): Promise<DrainReport> {
   return value(await harness.device.drain());
 }
 
-/** The ids a bulk read named, one list for each request. */
 function bulkReads(door: Door): string[][] {
   return door
     .requests("POST", "/items/bulk-get")
@@ -399,7 +354,6 @@ describe("creates in pages", () => {
       atomic: itemPage.atomic,
       enable_fanout: itemPage.enable_fanout,
     }).toEqual({ mode: "create_only", atomic: false, enable_fanout: true });
-    // A bulk door takes no key (`items/idempotency-operations`).
     expect(itemPages[0]?.headers["idempotency-key"]).toBeUndefined();
     const edgePage = JSON.parse(edgePages[0]?.body ?? "{}") as {
       edges: WireEdgeOptions[];
@@ -420,7 +374,6 @@ describe("creates in pages", () => {
     ).toEqual(new Set(notes.map((note) => note.item_id)));
     const reads = bulkReads(door);
     expect(reads.map((ids) => ids.length)).toEqual([100, 10, 100, 10]);
-    // Nothing went on a single door: no create and no read by id.
     expect(door.requests("POST", "/items")).toHaveLength(0);
     expect(door.requests("POST", "/edges")).toHaveLength(0);
     expect(
@@ -482,8 +435,6 @@ describe("creates in pages", () => {
 
     const second = await drain(harness);
 
-    // Each went in a page again: a write the server may have taken would
-    // have gone on its own door, under its key.
     const pages = door.requests("POST", "/items/bulk");
     expect(pages).toHaveLength(2);
     expect(
@@ -501,7 +452,6 @@ describe("creates in pages", () => {
     const { door } = made;
     const { notes } = await queue(harness, 52);
     const [repeated, refused] = notes as [QueuedWrite, QueuedWrite];
-    // An earlier page the device never heard the answer to took this one.
     door.items.set(
       repeated.item_id ?? "",
       wireItem({ id: repeated.item_id ?? "" }),
@@ -645,8 +595,7 @@ describe("creates in pages", () => {
     door.reading = () => {
       if (held) return undefined;
       held = true;
-      // Answered only once the test ends: a server that holds the page's
-      // bulk read for longer than anyone waits.
+      // Answered only once the test ends: a server that holds the page's bulk read for longer than anyone waits.
       return { kind: "gated", until, then: answers.itemNotFound() };
     };
     const draining = harness.device.hold(["drain"]);
@@ -703,8 +652,7 @@ describe("creates in pages", () => {
     door.reading = () => {
       if (held) return undefined;
       held = true;
-      // Answered only once the test ends: a server that holds the page's
-      // bulk read for longer than anyone waits.
+      // Answered only once the test ends: a server that holds the page's bulk read for longer than anyone waits.
       return { kind: "gated", until, then: answers.itemNotFound() };
     };
     const draining = harness.device.hold(["drain"]);
@@ -767,7 +715,6 @@ describe("creates in pages", () => {
     door.page = (request) => {
       if (lost) return undefined;
       lost = true;
-      // The server took the page and the answer never came back.
       for (const entry of (JSON.parse(request.body) as { items: ItemEntry[] })
         .items)
         door.hold(entry);
@@ -840,8 +787,6 @@ describe("creates in pages", () => {
     const { door } = made;
     const { notes, edges } = await queue(harness, 52, { edges: true });
     const [skipped, errored] = notes as [QueuedWrite, QueuedWrite];
-    // An earlier page the device never heard the answer to took this one,
-    // so this page skips it.
     door.items.set(
       skipped.item_id ?? "",
       wireItem({ id: skipped.item_id ?? "" }),
@@ -868,8 +813,6 @@ describe("creates in pages", () => {
         JSON.parse(edgePages[0]?.body ?? "{}") as { edges: WireEdgeOptions[] }
       ).edges.map((edge) => edge.id),
     ).toEqual(edges.slice(2).map((edge) => edge.edge_id));
-    // The edge from the skipped note went on its own door once the walk
-    // answered the note; the one from the refused note went nowhere.
     expect(
       door
         .requests("POST", "/edges")
@@ -1223,7 +1166,6 @@ describe("creates in pages", () => {
       if (request.pathname !== "/edges/bulk") return undefined;
       pages += 1;
       if (pages !== 2) return undefined;
-      // The server took the page and the answer never came back.
       for (const edge of (
         JSON.parse(request.body) as { edges: WireEdgeOptions[] }
       ).edges)
@@ -1281,7 +1223,6 @@ describe("creates in pages", () => {
     expect(second.unavailable, JSON.stringify(second)).toBeNull();
     expect(door.requests("POST", "/items/bulk")).toHaveLength(1);
     expect(door.requests("POST", "/items")).toHaveLength(0);
-    // The read the first drain owed, made in bulk.
     expect(bulkReads(door).at(-1)).toEqual(notes.map((note) => note.item_id));
     const queued = value(await harness.device.queue());
     expect(queued.map((row) => row.verdict)).toEqual(
@@ -1308,8 +1249,6 @@ describe("creates in pages", () => {
     expect(refused).toBe(true);
     expect(first.stopped, JSON.stringify(first)).not.toBeNull();
     expect(first.answered).toBe(0);
-    // A write sent on its own door would meet the same refusal under a key
-    // the server never saw, and could go in no page after.
     expect(door.requests("POST", "/items")).toHaveLength(0);
     expect(door.items.size).toBe(1);
 
@@ -1369,7 +1308,6 @@ describe("creates in pages", () => {
     const third = await drain(harness);
 
     expect(third.unavailable, JSON.stringify(third)).toBeNull();
-    // Still owed after the refusal, so this drain made it.
     expect(bulkReads(door).at(2)).toEqual(notes.map((note) => note.item_id));
     expect(door.requests("POST", "/items/bulk")).toHaveLength(1);
     const queued = value(await harness.device.queue());
@@ -1440,8 +1378,6 @@ describe("creates in pages", () => {
     expect(bulkReads(door).at(-1)).toContain(unread.item_id ?? "");
     expect(readsBefore).toEqual([1]);
     expect(door.requests("POST", "/edges")).toHaveLength(0);
-    // Settled on the version the page made, so the edit behind it is sent
-    // on that version.
     expect(patches).toEqual([1]);
     const queued = value(await harness.device.queue());
     expect(queued.find((row) => row.id === unread.id)?.verdict).toBe(
@@ -1517,8 +1453,6 @@ describe("creates in pages", () => {
     const third = await drain(harness);
 
     expect(third.unavailable, JSON.stringify(third)).toBeNull();
-    // Still owed after the refusal, so this drain made the read again, and
-    // the server answered it.
     expect(refusals).toBe(refused);
     expect(door.requests("GET", `/edges/${edgeId}`).length).toBeGreaterThan(
       readsBefore,
@@ -1533,7 +1467,6 @@ describe("creates in pages", () => {
 
     const fourth = await drain(harness);
 
-    // Settled by that read: nothing is owed to be read a fourth time.
     expect(fourth.unavailable, JSON.stringify(fourth)).toBeNull();
     expect(door.requests("GET", `/edges/${edgeId}`).length).toBe(readsAfter);
   });
@@ -1588,7 +1521,6 @@ describe("creates in pages", () => {
       /the server is limiting requests/,
     );
     expect(patches).toEqual([]);
-    // Another device edits the item between the page and its owed read.
     const created = door.items.get(id) ?? {};
     door.items.set(id, {
       ...created,
@@ -1659,8 +1591,7 @@ describe("a folder's first sync", () => {
         }),
       ]),
     });
-    // A server taking larger requests than a page's 1 MiB, so the large file
-    // is not held.
+    // A server taking larger requests than a page's 1 MiB, so the large file is not held.
     const held = folder;
     held.server.copyAnswer("GET", "/", () =>
       answers.root(held.server.contract, undefined, 4 * 1_048_576),
@@ -1670,8 +1601,7 @@ describe("a folder's first sync", () => {
     const titles = Array.from({ length: 50 }, (_, at) => `Note ${String(at)}`);
     for (const title of titles)
       put(folder, `${title}.md`, `---\ntitle: ${title}\n---\ntext\n`);
-    // Each quote doubles as it is encoded: 600,000 characters, within the
-    // type's limit, send as 1.2 MB, over the 1 MiB a single request may carry.
+    // Each quote doubles as it is encoded: 600,000 characters, within the type's limit, send as 1.2 MB, over the 1 MiB a single request may carry.
     put(
       folder,
       "Large.md",
@@ -1713,7 +1643,6 @@ describe("a folder's first sync", () => {
       (JSON.parse(request.body) as { properties: { title?: string } })
         .properties.title === title;
 
-    /** A folder of notes and long texts, its creates answered by `creating`. */
     async function sized(
       name: string,
       creating?: (answer: Answer, request: RecordedRequest) => Answer,
@@ -1731,7 +1660,6 @@ describe("a folder's first sync", () => {
       return folder;
     }
 
-    /** Has the root name what `limit` says, or nothing where it says none. */
     function naming(held: FolderHarness, limit: () => number | undefined) {
       held.server.copyAnswer("GET", "/", () =>
         answers.root(held.server.contract, undefined, limit() ?? null),
@@ -1794,7 +1722,6 @@ describe("a folder's first sync", () => {
       expect(creates(held, "First")).toHaveLength(0);
 
       limit = 1_000_000;
-      // Held for what the root said: nothing changes but what it says now.
       expect((await held.folder.push()).ok).toBe(true);
       expect(creates(held, "First")).toHaveLength(1);
 
@@ -1876,7 +1803,6 @@ describe("a folder's first sync", () => {
       expect(creates(held, "Large")).toHaveLength(0);
     });
 
-    /** The file with `length` characters under the lines a pull wrote. */
     function saved(held: FolderHarness, name: string, length: number) {
       const text = readFileSync(join(held.dir, name), "utf8");
       put(

@@ -15,12 +15,6 @@ import {
 import { requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A device holds a write to the bounds the server holds it to on the names it
- * carries: a tag and a property name. Run against a real server and the real
- * binary, so the verdicts each side gives are the same ones.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let device: CliDevice;
@@ -29,7 +23,6 @@ let row: string;
 let store: string;
 let scratch: string;
 
-/** Refused by the server on every door that takes a tag. */
 const REFUSED_TAGS: Array<[string, string]> = [
   ["", "empty"],
   ["   ", "blank"],
@@ -41,7 +34,6 @@ const REFUSED_TAGS: Array<[string, string]> = [
   ["..", "two dots, which a URL path cannot name as a segment"],
 ];
 
-/** Taken by the server, and so by the device. */
 const ACCEPTED_TAGS: Array<[string, string]> = [
   ["a".repeat(128), "128 characters"],
   ["\u{1F600}".repeat(128), "128 emoji, one character each"],
@@ -86,7 +78,6 @@ afterAll(async () => {
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 });
 
-/** Each write a drain did not have accepted, with the reason it names. */
 function refusedWrites(verdicts: DrainVerdict[]) {
   return verdicts
     .filter((verdict) => verdict.verdict !== "accepted")
@@ -98,7 +89,6 @@ function refusedWrites(verdicts: DrainVerdict[]) {
     }));
 }
 
-/** Refused as the server refuses: the `validation` class, carrying its code. */
 function expectRefusedAsTheServerDoes(
   outcome: Outcome<unknown>,
   what: string,
@@ -308,8 +298,7 @@ it("refuses a write naming more than 100 tags, or leaving an item more than 100 
   );
   expect(await device.get(id), "a write past 100 tags was saved").toEqual(held);
 
-  // A hundred is taken, and an item holding a hundred still takes a tag it
-  // holds already and sheds one.
+  // A hundred is taken, and an item holding a hundred still takes a tag it holds already and sheds one.
   const created = await device.create({
     type,
     properties: { title: "a hundred" },

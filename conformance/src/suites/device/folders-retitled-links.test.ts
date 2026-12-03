@@ -28,14 +28,6 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 
-// A wiki link to an item retitled since it was written is rewritten in the
-// folder's file to name the item by its new title, as Obsidian does
-// (`folder-documents/body-link-retitled`), once the server took the title
-// (`folder-documents/body-link-retitled-waits`), never over bytes the person changed
-// (`folder-documents/body-link-retitled-edit`), by id where the title names another
-// item too (`folder-documents/body-link-retitled-id`), and unflagged while it waits
-// (`folder-documents/body-link-retitled-unflagged`).
-
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;
 afterEach(async () => {
@@ -68,12 +60,7 @@ interface Linked {
   host: string;
 }
 
-/** A folder whose push made `Old.md` and `Host.md`, which links to it
- *  three ways in its body and once in a frontmatter line. `joining` runs
- *  before the push, so another folder can join and hear the creates; it is
- *  given a second folder item, scripted before the item doors, whose read
- *  would answer for any id. `text` is what `Host.md` holds, `HOST` unless
- *  given. */
+/** `joining` runs before the push so another folder can join and hear the creates; its second folder item is scripted before the item doors, whose read would answer for any id. */
 async function linked(
   label: string,
   update?: (
@@ -121,7 +108,6 @@ async function linked(
   return { door: door!, edges, held, old, host };
 }
 
-/** Another machine retitles `id`, and the event stream carries it. */
 function retitleElsewhere(
   { door, edges, held }: Linked,
   id: string,
@@ -135,7 +121,6 @@ function retitleElsewhere(
   edges.logItem("item.updated", answer);
 }
 
-/** The rewrites of `id`'s body sent, as each was conditioned. */
 function rewrites(
   mac: FolderHarness,
   id: string,
@@ -148,17 +133,12 @@ function rewrites(
     }));
 }
 
-/** Hears the server's log, then brings the directory to the copy, sending
- *  nothing. */
 async function caughtUp(mac: FolderHarness) {
   const heard = await mac.folder.device().catchUp();
   expect(heard.ok, JSON.stringify(heard)).toBe(true);
   return mac.folder.pull();
 }
 
-/** Pushes, and expects it to send and write nothing more. A placement's
- *  form alone says how the file is written, not what its links name, and is
- *  sent at most once. */
 async function settled(mac: FolderHarness): Promise<void> {
   const host = read(mac, "Host.md");
   const naming = (request: RecordedRequest): boolean =>
@@ -190,14 +170,12 @@ describe("a body link to a retitled item", () => {
     expect(pushed.value.pull?.relinked).toBe(1);
     expect(existsSync(join(harness!.dir, "New.md"))).toBe(true);
     expect(bodyOf(harness!, "Host.md")).toBe(REWRITTEN);
-    // The line names the edge's item, which the pull renders by its title.
     expect(frontOf(harness!, "Host.md")).toContain('about: ["[[New]]"]');
     expect(frontOf(harness!, "Host.md")).not.toContain("references");
     expect(rewrites(harness!, made.host)).toEqual([
       { body: REWRITTEN, version_match: "exact" },
     ]);
     expect(made.held.get(made.host)?.properties.body).toBe(REWRITTEN);
-    // The links name the same item, so no edge moves.
     expect(sentEdgeWrites(harness!).sort()).toEqual(
       [
         `create ${made.host} references ${made.old}`,
@@ -260,7 +238,6 @@ describe("a body link to a retitled item", () => {
     expect(read(harness!, "Host.md")).toContain("[[Old]], [[Old|the plan]]");
     expect(read(harness!, "Host.md")).toContain("A thought.\n");
     expect(rewrites(harness!, made.host)).toEqual([]);
-    // Waiting, the link names the item still, and nothing is flagged.
     const flagged =
       waiting.ok && waiting.value.scan.flagged.map((flag) => flag.reason);
     expect(flagged).toEqual([]);
@@ -305,7 +282,6 @@ describe("a body link to a retitled item", () => {
       );
       expect(bodyOf(harness!, "Host.md")).toBe(rewritten);
       expect(made.held.get(made.host)?.properties.body).toBe(rewritten);
-      // The links name the item still, so its edge stands.
       expect(heldEdges(made.edges)).toContain(
         `${made.host} references ${made.old}`,
       );
@@ -395,7 +371,6 @@ describe("a body link to a retitled item", () => {
     expect(heard.ok, JSON.stringify(heard)).toBe(true);
     expect(existsSync(join(harness!.dir, "Old.md"))).toBe(true);
 
-    // A newcomer takes the old name, so only the standing edge settles it.
     put(harness!, "Newcomer.md", "---\ntitle: Old\n---\nA newcomer.\n");
     edit(
       harness!,
@@ -410,8 +385,6 @@ describe("a body link to a retitled item", () => {
     expect(heldEdges(made.edges)).toContain(`${made.host} about ${gamma}`);
     expect(existsSync(join(harness!.dir, "New.md"))).toBe(true);
 
-    // The file has the new name now, and the newcomer gives the old one up,
-    // so it names nothing.
     edit(harness!, "Newcomer.md", "title: Old", "title: Newest");
     expect((await harness!.folder.push()).ok).toBe(true);
     edit(
@@ -456,10 +429,8 @@ describe("a body link to a retitled item", () => {
     );
     expect((await caughtUp(second!)).ok).toBe(true);
     expect(bodyOf(second!, "Host.md")).toBe(BODY);
-    // A folder that has joined sends where it lays its files out first.
     expect((await second!.folder.push()).ok).toBe(true);
     retitleElsewhere(made, made.old, "New");
-    // Both rewrite before either sends, and only one rewrite lands.
     expect((await caughtUp(harness!)).ok).toBe(true);
     expect((await caughtUp(second!)).ok).toBe(true);
     expect(bodyOf(harness!, "Host.md")).toBe(REWRITTEN);
@@ -477,7 +448,6 @@ describe("a body link to a retitled item", () => {
     expect(made.held.get(made.host)?.version).toBe(2);
     expect(made.held.get(made.host)?.properties.body).toBe(REWRITTEN);
     expect(bodyOf(second!, "Host.md")).toBe(REWRITTEN);
-    // The losing copy took the winner's, and nothing waits.
     const queue = await second!.folder.device().queue();
     expect(
       queue.ok && queue.value.filter((write) => write.answered_at === null),
@@ -503,9 +473,7 @@ describe("a body link to a retitled item", () => {
     expect((await caughtUp(harness!)).ok).toBe(true);
     expect((await caughtUp(second!)).ok).toBe(true);
     expect(bodyOf(second!, "Host.md")).toBe(REWRITTEN);
-    // The other machine's rewrite lands first.
     expect((await harness!.folder.push()).ok).toBe(true);
-    // The person writes behind this machine's rewrite before it is sent.
     put(second!, "Host.md", `${read(second!, "Host.md")}A thought.\n`);
     const scanned = await second!.folder.scan();
     expect(scanned.ok, JSON.stringify(scanned)).toBe(true);

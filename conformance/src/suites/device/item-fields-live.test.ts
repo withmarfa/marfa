@@ -15,18 +15,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * The fields a working copy writes and queries, against a real server and the
- * real binary: each answer the device gives is compared with the server's own
- * for the same question (`device/list-source`, `device/list-updated-range`,
- * `device/search-tier`, `device/search-own-time`, `device/sort-property`), and
- * a draft carrying a state, a capture location and edges is drained to the
- * server (`device/create-fields-one-write`, `device/create-edges-replaced`,
- * `device/create-edges-kept-short`, `device/create-edges-read-rest`,
- * `device/edge-write-waits-projected`, `device/create-edges-unread-refused` and
- * `device/create-edges-refused-whole`).
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let device: CliDevice;
@@ -40,7 +28,6 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-/** A run of items this file made, found by the one property they share. */
 function ours(extra?: string): string {
   const own = `properties.run eq "${ctx.runId}"`;
   return extra ? `${own} AND ${extra}` : own;
@@ -76,9 +63,7 @@ beforeAll(async () => {
   const context = await createTestContext("device", "item-fields");
   ({ client, ctx, apiUrl } = context);
   otherSource = `${ctx.source}-other`;
-  // Four library items a day apart, then a feed item, then one under another
-  // source; each is written a moment after the one before it, so that no two
-  // share a change time.
+  // Four library items a day apart, then a feed item, then one under another source; each is written a moment after the one before it, so that no two share a change time.
   for (const day of ["01", "02", "03", "04"]) {
     const row = await make({ occurred_at: `2026-03-${day}T00:00:00.000Z` });
     dated.push({ id: row.id, at: row.occurred_at, updated: row.updated_at });
@@ -103,7 +88,6 @@ afterAll(async () => {
   if (ctx) await cleanup(ctx);
 });
 
-/** Both answers to one list, in the order each gave them. */
 async function listed(filters: ListFilters, extra?: string) {
   const { updatedAfter, updatedBefore, occurredAfter, occurredBefore } =
     filters;
@@ -149,13 +133,11 @@ it("lists by source as the server does", async () => {
 it("lists by a change-time range as the server does, from either end", async () => {
   const [first, second, third, fourth] = dated;
   const cases: [string, ListFilters, string[]][] = [
-    // The lower bound is inclusive and the list then runs oldest change first.
     [
       "after alone",
       { updatedAfter: second.updated },
       [second.id, third.id, fourth.id, fed, foreign],
     ],
-    // The upper bound is exclusive; alone, it leaves the default order.
     ["before alone", { updatedBefore: third.updated }, [second.id, first.id]],
     [
       "both",
@@ -168,8 +150,6 @@ it("lists by a change-time range as the server does, from either end", async () 
     expect(answers.served, name).toEqual(expected);
     expect(answers.local, name).toEqual(expected);
   }
-  // Its own order, named whole or by either half, is taken by both; another
-  // order, named by either half, is refused by both.
   const orders: [ListFilters, boolean][] = [
     [{ sort: "updated_at", direction: "asc" }, true],
     [{ sort: "updated_at" }, true],
@@ -218,7 +198,6 @@ it("narrows a list and a search by a range of own time from either end, leaving 
   ];
   for (const [name, filters, expected] of cases) {
     const answers = await listed(filters, `source eq "${ctx.source}"`);
-    // The foreign item has no own time in March, so no case reaches it.
     expect(answers.served, name).toEqual(expected);
     expect(answers.local, name).toEqual(expected);
     const searched = await client.search(ctx.runId, {
@@ -424,7 +403,6 @@ it("drains a draft carrying a state, a capture location and edges as one write",
   trackItem(ctx, id);
   expect(value(await device.queue())).toHaveLength(1);
 
-  // Before the server has answered, the copy already shows all three.
   const waiting = value(await device.get(id));
   expect(waiting.state).toBe("archived");
   expect([waiting.capture_latitude, waiting.capture_longitude]).toEqual([
@@ -448,7 +426,6 @@ it("drains a draft carrying a state, a capture location and edges as one write",
   const serverEdges = edges.data.data.map((edge) => edge.id).sort();
   expect(serverEdges).toHaveLength(2);
 
-  // After, the copy holds the server's edges and not the ones it drew.
   const held = value(await device.edgesFrom(id));
   expect(held.map((edge) => edge.id).sort()).toEqual(serverEdges);
   const read = value(await device.get(id));
@@ -459,7 +436,6 @@ it("drains a draft carrying a state, a capture location and edges as one write",
   ]);
 });
 
-/** Every edge of `type` the server holds from `id`, walked to the end. */
 async function servedEdges(id: string, type: string) {
   const all: { id: string; to_id: string; version: number }[] = [];
   let cursor: string | undefined;
@@ -476,11 +452,7 @@ async function servedEdges(id: string, type: string) {
   return all;
 }
 
-/**
- * A created item drawn to sixty targets, drained: more than the fifty an
- * item's answer carries inline for one edge type, so the answer's block is
- * cut and names a cursor for the rest.
- */
+/** A created item drawn to sixty targets, drained: more than the fifty an item's answer carries inline for one edge type, so the answer's block is cut and names a cursor for the rest. */
 async function drainedWithSixtyEdges(body: string) {
   const targets: string[] = [];
   for (let n = 0; n < 60; n++) targets.push((await make({})).id);
@@ -499,8 +471,6 @@ async function drainedWithSixtyEdges(body: string) {
   ).toEqual(["accepted"]);
   const served = await servedEdges(id, "references");
   expect(served).toHaveLength(60);
-  // The targets a read of the item leaves out of its block, as the create's
-  // answer did.
   const read = await client.getItem(id);
   expect(read.ok, JSON.stringify(read.error)).toBe(true);
   const block = read.data.item.edges?.references;
@@ -514,8 +484,7 @@ async function drainedWithSixtyEdges(body: string) {
 
 it("reads the rest of a create's edges the answer cuts off, before the drain returns", async () => {
   const { id, targets, served } = await drainedWithSixtyEdges("many edges");
-  // Every target shows one edge, and each is the server's own: the ten the
-  // answer left out were read while the create settled.
+  // Every target shows one edge, and each is the server's own: the ten the answer left out were read while the create settled.
   const shown = value(await device.edgesFrom(id));
   expect(shown.map((edge) => edge.to_id).sort()).toEqual([...targets].sort());
   expect(shown.map((edge) => edge.id).sort()).toEqual(
@@ -538,7 +507,6 @@ it("sends a delete of an edge the create's answer cut off to the server's edge",
   const after = await servedEdges(id, "references");
   expect(after).toHaveLength(59);
   expect(after.map((row) => row.to_id)).not.toContain(gone);
-  // The delete stays done on the device too.
   value(await device.catchUp());
   const shown = value(await device.edgesFrom(id));
   expect(shown.map((row) => row.to_id)).not.toContain(gone);
@@ -571,8 +539,6 @@ it("sends an edit of an edge the create's answer cut off to the server's edge", 
 
 it("refuses a waiting delete of an edge no read of the created item brings, without sending it", async () => {
   const target = (await make({})).id;
-  // A key whose source filter leaves out the source it writes under, so the
-  // create's answer and every read of the item's edges hold none.
   const filtered = await client.createKey({
     label: `${ctx.source}-unread`,
     source: `${ctx.source}-unread`,
@@ -618,7 +584,6 @@ it("refuses a waiting delete of an edge no read of the created item brings, with
       (row) => row.kind === "delete_edge",
     );
     expect(write?.verdict).toBe("refused");
-    // Refused on the device: the server never answered it.
     expect(write?.answer, JSON.stringify(write)).toBeNull();
     expect(value(await unread.edgesFrom(id))).toEqual([]);
   } finally {
@@ -642,14 +607,11 @@ it("keeps a draft whose edges name a missing item, refused whole, and shows none
     (verdict) => verdict.verdict,
   );
   expect(verdicts).toEqual(["refused"]);
-  // The server made neither the item nor the edge to the item that exists.
   const served = await client.getItem(id);
   expect(served.ok).toBe(false);
   const edges = await client.listItemEdges(present);
   expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
   expect(edges.data.data).toEqual([]);
-  // What the person made stays in the queue, with its edges; the copy shows
-  // neither the item nor an edge drawn for it.
   const write = value(await device.queue()).find((row) => row.item_id === id);
   expect(write?.verdict).toBe("refused");
   expect(JSON.stringify(write?.body)).toContain(missing);
@@ -685,7 +647,6 @@ it("sets and clears an item's own time through an edit", async () => {
       clearOccurredAt: true,
     }),
   );
-  // An item with none of its own is placed at its creation time.
   expect(value(await device.get(row.id)).occurred_at).toBe(created.created_at);
   value(await device.drain());
   const cleared = (await client.getItem(row.id)).data.item;
@@ -703,8 +664,6 @@ it("clears the own time of an item whose create still waits to the server's crea
   );
   const id = queued.item_id ?? "";
   trackItem(ctx, id);
-  // An edit queued behind the create names a time too, and the clear takes
-  // both out.
   value(
     await device.update(id, {
       properties: {},
@@ -812,9 +771,7 @@ it("refuses a create the server would refuse for its state, location or edges be
   const before = value(await device.queue()).length;
   const valid = "01900000-0000-7000-8000-000000000002";
   const base = { type: "core.note", properties: { body: "refused" } };
-  // The device names each refusal by its class and carries the code the
-  // server answers the same body with. A command line carries no NaN, so the
-  // binary refuses that one as usage, and no server body matches it.
+  // A command line carries no NaN, so the binary refuses that one as usage, and no server body matches it.
   const refused: [
     Parameters<typeof device.create>[0],
     string,

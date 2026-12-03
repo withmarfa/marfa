@@ -15,17 +15,6 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 
-/**
- * A watch that cannot watch part of a directory says so, looks at just that
- * part on an interval shorter than a full pass, and stops saying so once it
- * can watch the part.
- *
- * A debug build lets a fixture refuse the registration of the directories
- * whose names end the lines of a file (`watch-refuse`), standing for the
- * system's limit on watches, and set the interval (`unwatched-every`, in
- * milliseconds).
- */
-
 const WAIT = { timeout: 30_000, interval: 100 };
 const UNWATCHED = "unwatched-dir";
 const SHORT = 400;
@@ -40,7 +29,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** A folder with a directory the watch will be refused. */
 async function folderWithUnwatched(
   label: string,
 ): Promise<{ made: FolderHarness; refusal: string }> {

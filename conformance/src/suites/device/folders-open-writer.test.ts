@@ -37,7 +37,6 @@ afterEach(async () => {
 
 const id = "01a00000-0000-7000-8000-0000000000c1";
 
-/** A folder holding `Note.md`, written by a pull at version 1. */
 async function noteFolder(name: string): Promise<FolderHarness> {
   harness = await folderHarness(name, {
     items: {
@@ -59,7 +58,6 @@ async function noteFolder(name: string): Promise<FolderHarness> {
   return harness;
 }
 
-/** `noteFolder`, with the door another machine edits the note through. */
 async function noteFolderEditedElsewhere(name: string): Promise<{
   harness: FolderHarness;
   door: () => FolderDoor;
@@ -94,8 +92,6 @@ async function noteFolderEditedElsewhere(name: string): Promise<{
   return { harness, door: () => door!, editElsewhere };
 }
 
-/** A program that holds `Note.md` open for writing, as a log or an editor
- *  that writes in place does. */
 function holdOpen(harness: FolderHarness): void {
   program = openSync(join(harness.dir, "Note.md"), "a");
 }
@@ -116,13 +112,10 @@ async function push(harness: FolderHarness): Promise<PushReport> {
   return pushed.value;
 }
 
-/** A push whose edit lands, so its pull would write the version line,
- *  where the device cannot tell whether a program writes the file. */
 async function setAsideUnknown(harness: FolderHarness): Promise<PushReport> {
   return withFault("writers-unknown", () => push(harness));
 }
 
-/** Makes the folder's kept-file records ones it cannot read. */
 function unreadRecord(harness: FolderHarness): void {
   const db = new DatabaseSync(harness.folder.store);
   try {
@@ -218,8 +211,7 @@ describe("a file a program holds open for writing", () => {
       "what a program wrote to a file set aside was not put back",
     ).toContain("first half\nsecond half\n");
     expect(lastSentBody(harness)).toContain("second half");
-    // The pull moved only the version line past the device's own edit, so
-    // what the program wrote goes on that edit's version.
+    // The pull moved only the version line past the device's own edit, so what the program wrote goes on that edit's version.
     expect(sentUpdates(harness).at(-1)?.body.version).toBe(2);
     expect(keptNames(harness)).toEqual([]);
   });

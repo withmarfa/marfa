@@ -43,14 +43,7 @@ import type {
   StreamFeed,
 } from "../../device/scripted-server.js";
 import type { WireEdgeOptions } from "../../device/marfa-answers.js";
-/**
- * What the folder fixtures in this directory share: the scripted server's doors
- * and the helpers that read and write a folder. It is not a test file, so the
- * `include` globs in `vitest.config.ts` do not run it.
- */
 
-/** Content writes: every request but a read, the bulk read by id, which is
- *  sent as a `POST`, and the exact health-report door. */
 export function isContentWrite(request: RecordedRequest): boolean {
   return (
     request.method !== "GET" &&
@@ -62,7 +55,6 @@ export function isContentWrite(request: RecordedRequest): boolean {
   );
 }
 
-/** An edge update that changes only a placement's form. */
 export function isFormOnly(request: RecordedRequest): boolean {
   if (request.method !== "PATCH" || !request.pathname.startsWith("/edges/")) {
     return false;
@@ -74,8 +66,7 @@ export function isFormOnly(request: RecordedRequest): boolean {
   return changed.length === 1 && changed[0] === "form";
 }
 
-/** The status report a folder last sent, with its problems in the order of
- *  their codes: the order a device lists them in is not a rule. */
+/** The status report a folder last sent, with its problems in the order of their codes: the order a device lists them in is not a rule. */
 export function lastReport(harness: FolderHarness): {
   sequence: number;
   pending_uploads: number;
@@ -93,7 +84,6 @@ export function lastReport(harness: FolderHarness): {
   return report;
 }
 
-/** A file in the folder. */
 export function put(
   harness: FolderHarness,
   name: string,
@@ -109,16 +99,10 @@ export function read(harness: FolderHarness, name: string): string {
   return readFileSync(join(harness.dir, name), "utf8");
 }
 
-/** The folder's settings file. */
 export function settingsFile(harness: FolderHarness): string {
   return join(harness.dir, ".marfa", "folder.yaml");
 }
 
-/**
- * The folder door's change, as the server takes it at the version the item
- * is at: each named setting replaced whole. `answer` overrides, for a
- * refusal.
- */
 export function scriptFolderChanges(
   harness: FolderHarness,
   answer?: Answer,
@@ -146,14 +130,11 @@ export function scriptFolderChanges(
   return sent;
 }
 
-/** The `marfa_id` a file's frontmatter carries, if any. */
 export function idIn(harness: FolderHarness, name: string): string | undefined {
   return /marfa_id:\s*(\S+)/.exec(read(harness, name))?.[1];
 }
 
-/** Replaces a file as an editor's atomic save does: the bytes are written
- *  beside it and renamed over it, so the path holds a new inode with a new
- *  birth time. */
+/** Replaces a file as an editor's atomic save does: the path holds a new inode with a new birth time. */
 export function saveAtomically(
   harness: FolderHarness,
   name: string,
@@ -164,11 +145,7 @@ export function saveAtomically(
   renameSync(beside, join(harness.dir, name));
 }
 
-/**
- * Runs a command with a fault a debug build injects (`fault.rs` in the
- * core): a crash, or another process's change, at the one moment a fixture
- * cannot time from outside.
- */
+/** Runs a command with a fault a debug build injects (`fault.rs` in the core), at the one moment a fixture cannot time from outside. */
 export async function withFault<T>(
   fault: string,
   run: () => Promise<T>,
@@ -181,33 +158,16 @@ export async function withFault<T>(
   }
 }
 
-/**
- * Answers for every door a folder's drain can reach, the item doors deciding
- * as the real server does (`FolderDoor`, which `fidelity.test.ts` holds to the
- * server's decisions).
- *
- * Returns what the door holds for each item, so a fixture can ask what each
- * ended up holding rather than only what was sent.
- */
 export function scriptFolderWrites(
   harness: FolderHarness,
   options: {
-    /** Handed the door, for a fixture that has another machine write. */
     door?: (door: FolderDoor) => void;
-    /** The edge door, for a fixture that reads what it holds. */
     edges?: EdgeDoor;
-    /** An answer standing in for the tag doors', a refusal say. */
     tagging?: (request: RecordedRequest) => Answer | undefined;
-    /** The answer a create is given in place of the door's own, which it is
-     *  handed: a gated one, say. */
     creating?: (answer: Answer, request: RecordedRequest) => Answer;
-    /** The answer the read of an item is given in place of the door's own,
-     *  which it is handed: a refusal under a reach that changed, say. */
     reading?: (answer: Answer, request: RecordedRequest) => Answer;
   } = {},
 ): Map<string, DoorItem> {
-  // What the hydration served, so a write to one of those items is answered
-  // with what the real server keeps rather than a default.
   const door = new FolderDoor(
     Object.values(harness.items)
       .flat()
@@ -251,14 +211,12 @@ export function scriptFolderWrites(
         return answer;
       },
     ],
-    // Reconciliation reads the current server item after each settled write.
     read: [
       (request) => {
         const answer = door.read(request.pathname.split("/").at(-1) ?? "");
         return options.reading?.(answer, request) ?? answer;
       },
     ],
-    // The tags an item holds move as the tag doors are told.
     tags: [
       (request) => {
         const standIn = options.tagging?.(request);
@@ -294,8 +252,7 @@ export function scriptFolderWrites(
             },
           ),
         )
-      : // A fixture standing in for the create door means each create to
-        // meet it, so the page is refused whole and each goes on its own.
+      : // A fixture standing in for the create door means each create meets it, so the page is refused whole and each goes on its own.
         refusal(400, "validation_error", "Not a page this fixture answers"),
   );
   harness.server.answer("DELETE", /^\/items\/[^/]+$/, (request) => {
@@ -312,11 +269,6 @@ export function scriptFolderWrites(
   return door.rows;
 }
 
-/**
- * A page of creates answered entry by entry from what each entry's own door
- * answered (`items/bulk-answer`, `edges/bulk-answer`): a create as
- * `created`, a repeat as `skipped` and anything else as `errored`.
- */
 function pageOf(answered: Answer[]): Answer {
   const results = answered.map((answer, index) => {
     const body = (answer.kind === "json" ? answer.body : {}) as {
@@ -342,42 +294,21 @@ function pageOf(answered: Answer[]): Answer {
   return { kind: "json", status: 200, body: { counts, results } };
 }
 
-/**
- * The edge doors, holding what they are sent as the server does: a create
- * answered at version 1 and refused where the same edge is held already, an
- * update on the version held moving it on, and moving an end where the end
- * that stays holds one, and each change, with the item writes it is told of,
- * logged as the event the stream would carry.
- */
 export class EdgeDoor {
   readonly edges = new Map<string, WireEdgeOptions & { version: number }>();
   /** Every change as its event, ids counting on from the head read's `1`. */
   readonly events: SseFrame[] = [];
-  /** What the door held after each change, as `heldEdges` reads it, so a
-   *  fixture can ask whether any reader could have found an end empty. */
   readonly history: string[][] = [];
-  /** An answer standing in for the server's to an edge written or
-   *  changed, a refusal say; the door decides where it answers `undefined`. */
   placing?: (edge: WireEdgeOptions) => Answer | undefined;
-  /** The same, for an edge's delete. */
   deleting?: (edge: WireEdgeOptions) => Answer | undefined;
-  /** Listings of an item's edges still to fail, as a server failing now. */
   failListings = 0;
-  /** An answer standing in for the server's to a listing of an item's
-   *  edges, a refusal say; the door answers where it gives `undefined`. */
   listing?: (source: string) => Answer | undefined;
-  /** The same, for the read of one edge by id: a refusal under a reach
-   *  that changed, say. */
   reading?: (id: string) => Answer | undefined;
-  /** Edges an item's listing serves as they were, once each: a read answered
-   *  before a change the copy has since taken (`device.md`, What the real
-   *  server cannot be made to produce). */
+  /** Edges an item's listing serves as they were, once each: a read answered before a change the copy has since taken. */
   readonly behind = new Map<string, WireEdgeOptions & { version: number }>();
-  /** Whether the item door holds an item, which an end moved to must be. */
   holds: (id: string) => boolean = () => true;
   private minted = 0;
 
-  /** An edge the server holds already, one a hydration serves. */
   hold(edge: WireEdgeOptions): this {
     this.edges.set(edge.id, {
       ...edge,
@@ -387,12 +318,9 @@ export class EdgeDoor {
     return this;
   }
 
-  /** A create, as `POST /edges` decides it. */
   create(body: WireEdgeOptions): Answer {
     const standIn = this.placing?.(body);
     if (standIn !== undefined) return standIn;
-    // The id of an edge the door holds is a repeat of the create that made
-    // it (`edges/id-repeat`).
     const repeated = this.edges.get(body.id);
     if (repeated !== undefined) return writeAnswers.edgeRepeated(repeated);
     const held = [...this.edges.values()].some(
@@ -408,7 +336,6 @@ export class EdgeDoor {
         edge_type: body.edge_type ?? "references",
       });
     }
-    // One parent a child, as the server refuses a second (`edges/card-to-held`).
     if (
       body.edge_type === "parent-of" &&
       [...this.edges.values()].some(
@@ -533,7 +460,6 @@ export class EdgeDoor {
     });
   }
 
-  /** Another machine moving an item's placement in a folder to `path`. */
   relocate(source: string, folderId: string, path: string): void {
     const held = [...this.edges.values()].find(
       (edge) =>
@@ -552,7 +478,6 @@ export class EdgeDoor {
     this.log("edge.updated", edge);
   }
 
-  /** The folder's placements, as `path` by source. */
   placements(folderId: string): Map<string, unknown> {
     return new Map(
       [...this.edges.values()]
@@ -563,8 +488,6 @@ export class EdgeDoor {
     );
   }
 
-  /** The stream as the server's log serves it: a head read where no cursor
-   *  is named, and every change after the cursor otherwise. */
   stream(): (request: RecordedRequest) => Answer {
     return (request) => {
       const after = request.headers["last-event-id"];
@@ -577,8 +500,6 @@ export class EdgeDoor {
     };
   }
 
-  /** `stream`, held open on `feed` once it has sent every change after the
-   *  cursor, as a watch's stream is. */
   held(feed: StreamFeed): (request: RecordedRequest) => Answer {
     return (request) => {
       const after = Number(request.headers["last-event-id"] ?? "0");
@@ -595,7 +516,6 @@ export class EdgeDoor {
     };
   }
 
-  /** An item write the door's server took, logged as its event. */
   logItem(kind: string, answer: Answer): void {
     if (answer.kind !== "json" || answer.status >= 300) return;
     const { item, metadata } = answer.body as {
@@ -624,11 +544,6 @@ export class EdgeDoor {
   }
 }
 
-/**
- * The server's refusal of a move of an edge's end, where the end that stays
- * holds more than one of its type or both ends move; `undefined` where it
- * moves nothing or may move.
- */
 export function moveRefusal(
   held: WireEdgeOptions,
   ends: { from_id: string; to_id: string },
@@ -656,7 +571,6 @@ export function moveRefusal(
   );
 }
 
-/** The creates the folder sent, on the items door or in pages, parsed. */
 export function sentCreates(
   harness: FolderHarness,
 ): Array<Record<string, unknown>> {
@@ -671,15 +585,12 @@ export function sentCreates(
   });
 }
 
-/** The titles the folder's creates carried, in the order sent, on their
- *  own doors or in pages. */
 export function sentTitles(harness: FolderHarness): string[] {
   return sentCreates(harness).map((sent) =>
     String((sent.properties as Record<string, unknown>).title),
   );
 }
 
-/** The item updates the folder sent, each with the id it went to. */
 export function sentUpdates(
   harness: FolderHarness,
 ): Array<{ id: string; body: Record<string, unknown> }> {
@@ -694,8 +605,6 @@ export function sentUpdates(
     }));
 }
 
-/** A queue without the folder's placements, for a fixture about the other
- *  writes a file makes (`folder-files/placement-create`). */
 export function withoutPlacements(
   harness: FolderHarness,
   rows: QueuedWrite[],
@@ -705,23 +614,18 @@ export function withoutPlacements(
   );
 }
 
-/** The verdicts on writes of items, without the placements a push also
- *  sends (`folder-sync/push-send-placement`). */
 export function itemVerdicts(verdicts: DrainVerdict[]): DrainVerdict[] {
   return verdicts.filter((entry) => !entry.kind.endsWith("_edge"));
 }
 
-/** The frontmatter a file opens with, fences and all. */
 export function frontOf(harness: FolderHarness, name: string): string {
   return /^---\n[\s\S]*?\n---\n/.exec(read(harness, name))?.[0] ?? "";
 }
 
-/** What follows a file's frontmatter. */
 export function bodyOf(harness: FolderHarness, name: string): string {
   return read(harness, name).slice(frontOf(harness, name).length);
 }
 
-/** The edges the door holds, placements aside, as `source type target`. */
 export function heldEdges(door: EdgeDoor): string[] {
   return [...door.edges.values()]
     .filter((edge) => edge.edge_type !== "in-folder")
@@ -732,7 +636,6 @@ export function heldEdges(door: EdgeDoor): string[] {
     .sort();
 }
 
-/** The edge writes the folder sent, placements aside, in order. */
 export function sentEdgeWrites(harness: FolderHarness): string[] {
   return harness.server.requests.flatMap((request) => {
     if (
@@ -769,7 +672,6 @@ export function sentEdgeWrites(harness: FolderHarness): string[] {
   });
 }
 
-/** Replaces a line of a file's text, failing where it is not there. */
 export function edit(
   harness: FolderHarness,
   name: string,
@@ -784,11 +686,7 @@ export function edit(
   writeFileSync(join(harness.dir, name), next);
 }
 
-/**
- * Moves the folder onto a volume that keeps names differing only in case
- * apart: a case-sensitive APFS image on a Mac, the temporary folder's own
- * file system elsewhere.
- */
+/** Moves the folder onto a volume that keeps names differing only in case apart: a case-sensitive APFS image on a Mac, the temporary folder's own file system elsewhere. */
 export async function onCaseSensitiveVolume(
   moved: FolderHarness,
 ): Promise<void> {

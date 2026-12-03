@@ -16,13 +16,7 @@ import {
 } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Where a folder's directory sits: iCloud Drive, a cloud service's synced
- * location, a network file system. Each case builds a home of its own in a
- * temporary directory and runs the binary with `HOME` set to it, so the
- * synced locations are made there and the person's real home is never read
- * or written.
- */
+/** Each case builds a home of its own in a temporary directory and runs the binary with `HOME` set to it, so the person's real home is never read or written. */
 
 const WAIT = { timeout: 30_000, interval: 100 };
 const SETTINGS: FolderSettings = { query: { types: ["core.note"] } };
@@ -43,7 +37,6 @@ interface Machine {
   home: string;
   registry: string;
   server: ScriptedServer;
-  /** A folder at `below` in the home, bound to a `system.folder` of its own. */
   folder: (below: string) => Placed;
 }
 
@@ -51,9 +44,7 @@ interface Placed {
   dir: string;
   folder: CliFolder;
   id: string;
-  /** `folders add`, run under the machine's home. */
   add: (flags?: string[]) => Promise<Ran>;
-  /** A command on the folder under the machine's home, left running. */
   hold: (args: string[], at?: "root" | "text") => HeldCommand;
 }
 
@@ -131,12 +122,10 @@ async function machine(label: string): Promise<Machine> {
   };
 }
 
-/** The warnings in what a command printed to standard error. */
 function warnings(stderr: string): string[] {
   return stderr.split("\n").filter((line) => line.startsWith(WARNING));
 }
 
-/** What a watch has printed, one JSON value a line. */
 function linesOf(watch: HeldCommand): Array<Record<string, unknown>> {
   return watch.stdout
     .split("\n")
@@ -157,7 +146,6 @@ function watching(watch: HeldCommand, dir: string): number {
   ).length;
 }
 
-/** `folders add` of a folder at `below`: the one warning, the add done. */
 async function addWarns(below: string, says: string): Promise<void> {
   const machined = await machine("add");
   const placed = machined.folder(below);
@@ -167,8 +155,6 @@ async function addWarns(below: string, says: string): Promise<void> {
   expect(said, added.stderr).toHaveLength(1);
   expect(said[0]).toContain(placed.dir);
   expect(said[0]).toContain(says);
-  // Nothing else on standard error, and standard output is the one JSON
-  // document of the add.
   expect(added.stderr.trim().split("\n")).toEqual(said);
   expect(JSON.parse(added.stdout)).toMatchObject({
     dir: placed.dir,
@@ -180,7 +166,6 @@ async function addWarns(below: string, says: string): Promise<void> {
   ]);
 }
 
-/** `folders watch` of a folder at `below`: the one warning, first, and the watch running. */
 async function watchWarns(below: string, says: string): Promise<void> {
   const machined = await machine("watch");
   const placed = machined.folder(below);
@@ -197,7 +182,6 @@ async function watchWarns(below: string, says: string): Promise<void> {
     "the warning came after the watch had started",
   ).toBeLessThan(watch.stderr.indexOf("watching "));
   expect(watch.running(), watch.stderr).toBe(true);
-  // Under --json, standard output stays one JSON value a line.
   linesOf(watch);
 }
 
@@ -299,9 +283,7 @@ describe("a watch of every folder", () => {
     expect(warned(plain.dir), watch.stderr).toHaveLength(0);
     expect(warnings(watch.stderr), watch.stderr).toHaveLength(2);
 
-    // The watch of the iCloud folder ends and starts again in the same run.
-    // Its directory is taken away first, since a watch holds a folder and
-    // only an unlisted one is let go.
+    // The watch of the iCloud folder ends and starts again in the same run; its directory is taken away first, since a watch holds a folder and only an unlisted one is let go.
     renameSync(icloud.dir, `${icloud.dir}-away`);
     const removed = await icloud.folder.remove();
     expect(removed.ok, JSON.stringify(removed)).toBe(true);
@@ -338,10 +320,7 @@ describe("a watch of every folder", () => {
       join(waiting.dir, "Waits.md"),
       "---\ntitle: Waits\n---\nwaits for the first sync\n",
     );
-    // The file is sent once the first sync goes; the server refuses it, which
-    // ends that folder's watch and is nothing this fixture asserts on.
     machined.server.answer("POST", "/items", answers.unauthorized());
-    // Without --yes and at no terminal, the add leaves the first sync waiting.
     const added = waiting.hold([
       "folders",
       "add",
@@ -367,7 +346,6 @@ describe("a watch of every folder", () => {
         ).toHaveLength(1),
       WAIT,
     );
-    // The watch has not started, so there is nothing to warn of yet.
     expect(warnings(watch.stderr), watch.stderr).toHaveLength(0);
     // The witness: once the first sync is let go, the watch starts and warns.
     expect((await waiting.folder.confirm()).ok).toBe(true);

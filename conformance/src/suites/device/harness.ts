@@ -46,20 +46,9 @@ import {
 } from "../../device/marfa-answers.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A device and the server it talks to, both under the fixture's control.
- *
- * Fixtures drive the engine through the `marfa` binary or the Node binding.
- * A separate reference implementation would only compare two implementations
- * owned by this suite.
- */
-
 export const KEY = "device-fixture-key";
 
-/**
- * The write an edge edit queued, for a fixture whose edit changes something.
- * An edit that changes nothing queues none, and fails the fixture here.
- */
+/** An edit that changes nothing queues none, and fails the fixture here. */
 export function queuedEdit(
   outcome: Outcome<QueuedWrite | null>,
 ): Outcome<QueuedWrite> {
@@ -70,7 +59,6 @@ export function queuedEdit(
   return { ok: true, value: outcome.value };
 }
 
-/** How many requests read item `id`: alone by id, or in a bulk read by id. */
 export function readsOf(server: ScriptedServer, id: string): number {
   return server.requests.filter(
     (request) =>
@@ -97,11 +85,7 @@ export function requireBinary(): string {
   return binary;
 }
 
-/**
- * The built Node module the binding fixtures drive, a debug build: they hold
- * the engine at a point and move the clock it waits by, which a release
- * build leaves out.
- */
+/** A debug build: the binding fixtures hold the engine at a point and move the clock it waits by, which a release build leaves out. */
 export function requireModule(): string {
   const module = process.env.MARFA_DEVICE_MODULE;
   if (module === undefined || module === "") {
@@ -112,8 +96,7 @@ export function requireModule(): string {
   refuseIfStale({
     artifact: module,
     name: "MARFA_DEVICE_MODULE",
-    // The module is compiled from the binding's crate and the engine, and
-    // not from the command's.
+    // The module is compiled from the binding's crate and the engine, and not from the command's.
     crates: ["marfa-rules", "marfa-core", "bindings/node"],
     rebuild:
       "`pnpm --ignore-workspace run build:debug` under core/bindings/node/",
@@ -121,19 +104,10 @@ export function requireModule(): string {
   return module;
 }
 
-/**
- * Refuses an artifact older than the source it was built from.
- *
- * **This suite tests an artifact, not a checkout.** Nothing in the local
- * chain rebuilds it, so a run after an edit exercises the previous build.
- * The false alarm that costs an hour is the mild direction; the dangerous
- * one is the false pass, where a change that breaks the device is measured
- * against a build that predates it and reads as green.
- */
+/** This suite tests an artifact, not a checkout: nothing in the local chain rebuilds it, so a run after an edit exercises the previous build and a change that breaks the device reads as green. */
 function refuseIfStale(options: {
   artifact: string;
   name: string;
-  /** The crates under `core/` it is compiled from, and no others. */
   crates: string[];
   rebuild: string;
 }): void {
@@ -150,10 +124,7 @@ function refuseIfStale(options: {
     fileURLToPath(new URL(".", import.meta.url)),
     "../../../../core",
   );
-  // A binding beside these crates, or a test under a crate's `tests/`, is not
-  // in the binary, so counting it would refuse a binary that
-  // `cargo build -p marfa-cli` has no reason to relink. The module is the
-  // other way about, and names the binding.
+  // A binding beside these crates, or a test under a crate's `tests/`, is not in the binary, so counting it would refuse a binary that `cargo build -p marfa-cli` has no reason to relink.
   const sources = crates
     .map((crate) => join(core, crate, "src"))
     .filter((source) => existsSync(source));
@@ -178,8 +149,6 @@ function refuseIfStale(options: {
       }
     }
   };
-  // With no source tree beside the suite there is nothing to be stale
-  // against, and nothing is walked.
   for (const source of sources) walk(source);
   if (newest > built) {
     throw new Error(
@@ -207,12 +176,7 @@ export async function startHarness(label: string): Promise<Harness> {
   return {
     server,
     device,
-    /**
-     * Stopping is also where a door nobody scripted is reported. An unscripted
-     * door answers 501, a device reads that as one more refusal, and a fixture
-     * then reads it as the refusal it was testing for; this is the one place
-     * that difference is visible.
-     */
+    /** Stopping is where a door nobody scripted is reported: it answers 501, a device reads that as one more refusal, and a fixture then reads it as the refusal it was testing for. */
     stop: async () => {
       const unscripted = [...server.unmatchedRequests];
       await server.stop();
@@ -225,23 +189,13 @@ export async function startHarness(label: string): Promise<Harness> {
   };
 }
 
-/** A binding and the server it talks to, both under the fixture's control. */
 export interface BindingHarness {
   server: ScriptedServer;
   device: BindingDevice;
-  /**
-   * Another binding, in a process of its own, that opens the same store to
-   * read it only. It is closed with the harness.
-   */
   reader: () => Promise<BindingDevice>;
   stop: () => Promise<void>;
 }
 
-/**
- * The device as a binding: the module `MARFA_DEVICE_MODULE` names, in a
- * process of its own (`binding-adapter.ts`), against a scripted server. Like
- * the command's harness it reports a door nobody scripted when it stops.
- */
 export async function startBindingHarness(
   label: string,
   options: { server?: boolean } = {},
@@ -282,64 +236,25 @@ export async function startBindingHarness(
   };
 }
 
-/**
- * The script a plain hydration needs: a head cursor, the catalog, and one page
- * per declared type.
- *
- * Answers for a door are consumed in order and the last one repeats, so a
- * fixture writes the whole sequence before the device runs. Appending an
- * answer after the device has already been through a door queues it behind
- * the one that is still answering, which reads as the new answer being
- * ignored.
- * `items` is keyed by type, and a type with no entry
- * answers an empty page rather than going unscripted, because an unscripted
- * door answers 501 and the device would report that instead of the thing
- * under test.
- */
+/** Answers for a door are consumed in order and the last one repeats, so a fixture writes the whole sequence before the device runs: an answer appended after the device has been through a door queues behind the one still answering. */
 export function scriptHydration(
   server: ScriptedServer,
   options: {
-    /** The log's head, as each read of it answers. */
     head: string | (() => string);
-    /** What a replay from `cursor` answers, the log holding nothing after
-     *  the head unless named. */
     replay?: (cursor: string) => Answer;
-    /** Folder report responses; defaults to accepting the observed sequence. */
     statusReport?: Responder[];
     instance?: () => string;
     items?: Record<string, Array<{ item: WireItemOptions; tags?: string[] }>>;
-    /** What `GET /edges` lists, by edge type; scripted only where named. */
     edges?: Record<string, WireEdgeOptions[]>;
-    /** The catalog every read of `/types` answers, the scripted one unless named. */
     catalog?: Responder;
-    /** What `GET /edge-types` answers, the shipped types unless named. */
     edgeTypes?: Responder;
-    /** A call to `POST /items/titles` naming a name this answers is answered
-     *  with that answer, as a refusal of the call. */
     lookup?: (text: string) => Answer | undefined;
-    /** What `GET /keys/current` answers, a key reading and writing every
-     *  type unless named. */
     key?: Responder[];
-    /** Items to a page of the item listing, each page naming the next by its
-     *  offset; one page holds them all unless named. */
     pageSize?: number;
-    /** Whether the page at an offset dies unanswered, as the page of an
-     *  interrupted hydration does, or what it answers in place of its items,
-     *  such as a refusal of its cursor. Asked of every page but the first. */
     drop?: (offset: number) => boolean | Answer;
-    /** Holds the counts a hydration reads before it marks itself in
-     *  progress until this settles, as a server slow to answer a first
-     *  hydration does. */
     statsHeldUntil?: Promise<void>;
-    /** Holds the first page of each listing until this settles, which a
-     *  hydration has marked itself in progress by, as a server slow to
-     *  answer a page does. */
     pagesHeldUntil?: Promise<void>;
-    /** Drops the connection on the first page of each listing, as a server
-     *  that cannot be reached does. */
     firstPageDropped?: boolean;
-    /** A reading of a filter the scripted one does not read, such as a
-     *  `status_group` term, which needs the catalog the fixture serves. */
     reading?: FilterReading;
   },
 ): void {
@@ -447,39 +362,26 @@ export function scriptHydration(
   };
   server.copyAnswer("GET", "/items", (request) => {
     const type = request.query.get("type");
-    // No type is every type the key reads, which leaves hidden types out.
     const forType =
       type === null
         ? Object.values(items)
             .flat()
             .filter((row) => !isHiddenType(row.item.type ?? ""))
         : (items[type] ?? []);
-    // The state parameter is honored rather than ignored, because a
-    // scripted server more generous than the real one lets a device that
-    // stopped asking for every state stay green while a real copy silently
-    // holds only active items (`device/list-default-active`). `any` is the only value
-    // hydration sends, so anything else narrows the same way the server's
-    // listing does.
-    // A copy narrowed by its folder's query names its states as a list.
+    // The state parameter is honored rather than ignored: a scripted server more generous than the real one lets a device that stopped asking for every state stay green (`device/list-default-active`).
     const asked = inStates(request.query.get("state") ?? "active");
-    // The tier is honored for the same reason: `all`, or none, is both.
     const tier = request.query.get("tier");
     const allOf = (request.query.get("tags") ?? "")
       .split(",")
       .filter((tag) => tag !== "");
     const filter = request.query.get("filter");
     const byId = filter === null ? null : /^id eq "([^"]*)"$/.exec(filter);
-    // A folder's own filter is evaluated as the server would, so a copy
-    // that lists less than it should goes red (`device/hydrate-listing-query`).
     const matches =
       filter === null || byId !== null
         ? null
         : (options.reading?.(filter) ?? scriptedFilter(filter));
     if (matches === undefined)
       return refusal(400, "validation_error", `no scripted filter: ${filter}`);
-    // A folder narrowed beneath an item lists only what the item reaches by
-    // `parent-of`, as the server does, so a copy that asks for less than it
-    // holds goes red.
     const reached = beneathOf(request.query.get("beneath"), edges ?? {});
     const inState = forType
       .filter(
@@ -514,7 +416,6 @@ export function scriptHydration(
         ),
       );
     }
-    // A pin that a read by id answers 404 asks the bin for the item this way.
     return itemsPage(
       inState
         .filter((row) => row.item.id === byId[1])
@@ -524,10 +425,6 @@ export function scriptHydration(
   scriptTitles(server, items, options.lookup, options.catalog);
 }
 
-/** An item with the scripted edges it is the source of, as the server's
- *  `include=edges` draws them, unless the fixture drew its own. Only a
- *  listing narrowed beneath an item draws them, which is the one listing a
- *  catch-up holds a moved branch from. */
 function withOwnEdges(
   item: WireItemOptions,
   edges: Record<string, WireEdgeOptions[]>,
@@ -545,8 +442,6 @@ function withOwnEdges(
   return { ...item, edges: drawn };
 }
 
-/** The ids `beneath` reaches: the root and every target of a scripted
- *  `parent-of` edge from an id already reached, or `null` with no root. */
 function beneathOf(
   root: string | null,
   edges: Record<string, WireEdgeOptions[]>,
@@ -566,29 +461,18 @@ function beneathOf(
   return reached;
 }
 
-/** Whether an item's state is one a listing's `state` parameter names:
- *  `any`, one state, or a comma-separated list of them. */
 function inStates(asked: string): (state: string) => boolean {
   if (asked === "any") return () => true;
   const states = asked.split(",");
   return (state) => states.includes(state);
 }
 
-/** An item as a scripted filter reads it. */
 type FilteredItem = { item: WireItemOptions; tags?: string[] };
 
-/** Which items a filter selects, or `undefined` where it is not read. */
 export type FilterReading = (
   filter: string,
 ) => ((row: FilteredItem) => boolean) | undefined;
 
-/**
- * The scripted server's reading of a filter a folder narrows its copy by:
- * terms on `tags`, `source`, `id` and `properties.<name>`, joined by `AND`
- * and `OR` (AND binding tighter). Anything else is `undefined`, which the
- * listing refuses, so a fixture never passes on a filter the scripted
- * server did not read.
- */
 export function scriptedFilter(
   filter: string,
 ): ((row: FilteredItem) => boolean) | undefined {
@@ -654,8 +538,7 @@ function scriptedTerm(
 /** The white space Unicode names, which the server trims from a name. */
 const WHITE_SPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
-/** A name as the server folds it for `POST /items/titles`: trimmed, in NFC,
- *  lowercased one code point at a time, and in NFC again. */
+/** A name as the server folds it for `POST /items/titles`: trimmed, in NFC, lowercased one code point at a time, and in NFC again. */
 export function foldedName(text: string): string {
   let lowered = "";
   for (const point of text.replace(WHITE_SPACE, "").normalize("NFC"))
@@ -663,7 +546,6 @@ export function foldedName(text: string): string {
   return lowered.normalize("NFC");
 }
 
-/** A type under `system` or `app`, which listings, counts and titles leave out. */
 function isHiddenType(type: string): boolean {
   return type.startsWith("system.") || type.startsWith("app.");
 }
@@ -671,13 +553,6 @@ function isHiddenType(type: string): boolean {
 /** The items one name answers with, as the server lists at most. */
 const TITLES_PER_NAME = 20;
 
-/**
- * What `POST /items/titles` answers for the items a fixture scripts: for each
- * name, the active and archived items of no hidden type whose folded title
- * is the name's folded, the first `TITLES_PER_NAME` of them, by id. `lookup`
- * answers a call that names a name it recognises with its own answer, as a
- * server that refuses the call would.
- */
 export function scriptTitles(
   server: ScriptedServer,
   items: Record<string, Array<{ item: WireItemOptions }>>,
@@ -690,8 +565,6 @@ export function scriptTitles(
       const standIn = lookup?.(name);
       if (standIn !== undefined) return standIn;
     }
-    // The property an item's type is titled by: the nearest `title_field`
-    // up its chain, else `title`, as the server keys it.
     const declared = new Map(
       (
         (typeof catalog === "function" ? catalog(request) : catalog) as {
@@ -757,14 +630,6 @@ export function scriptTitles(
   });
 }
 
-/**
- * What `GET /items/stats` answers for the items a fixture scripts, which a
- * hydration reads once for the count it reports while it fills
- * (`device/report-items-expected`). It counts as the server does: by type
- * under `by=type`, at the tier named, every state where none is named, and
- * hidden types only under `include=hidden`. A request that carries the reach
- * is refused, as the server refuses one on a read that is not conditional.
- */
 export function scriptStats(
   server: ScriptedServer,
   items: Record<string, Array<FilteredItem>> = {},
@@ -812,12 +677,6 @@ export function scriptStats(
   });
 }
 
-/**
- * What `GET /keys/current` answers, which a hydration reads to refuse a type
- * the key cannot read (`device/hydrate-unreadable-type`): a key reading and writing every type
- * unless answers are named. For a fixture that scripts a hydration's doors
- * itself.
- */
 export function scriptKey(server: ScriptedServer, ...key: Responder[]): void {
   server.copyAnswer(
     "GET",
@@ -828,24 +687,14 @@ export function scriptKey(server: ScriptedServer, ...key: Responder[]): void {
   );
 }
 
-/**
- * A harness whose device has hydrated, which every write fixture needs.
- *
- * A write refuses on a store that has never pulled a slice, so a fixture
- * asserting something about a write would otherwise be asserting the
- * hydration refusal. `items` seeds the copy so an update has something to be
- * based on.
- */
+/** A write refuses on a store that has never pulled a slice, so a fixture asserting something about a write would otherwise be asserting the hydration refusal. */
 export async function hydratedHarness(
   label: string,
   options: {
     head?: string;
     items?: Record<string, Array<{ item: WireItemOptions; tags?: string[] }>>;
     types?: string[];
-    /** Types the catalog lists beside the scripted ones. */
     registered?: ReadonlyArray<Record<string, unknown>>;
-    /** The catalog in place of the scripted one, for a fixture that changes
-     *  a scripted type's definition. */
     catalog?: Responder;
   } = {},
 ): Promise<Harness> {
@@ -872,24 +721,13 @@ export async function hydratedHarness(
   return harness;
 }
 
-/**
- * The door a write goes to, and the answers it gets, in order.
- *
- * A door is scripted only where the fixture names one. An unscripted door
- * answers 501, and a device reads that as one more refusal — which a fixture
- * asserting a refusal would then read as the refusal it was testing for, so
- * the harness collects the unmatched requests and throws them at `stop`.
- */
+/** An unscripted door answers 501, and a device reads that as one more refusal, so the harness collects the unmatched requests and reports them. */
 export interface ScriptedWrites {
   create?: Responder[];
-  /** The lookup a keyed create naming no tier waits on
-   *  (`queue-and-verdicts/keyed-create-lookup`). Where creates are scripted
-   *  and this is not, no item holds any key. */
+  /** Where creates are scripted and this is not, no item holds any key. */
   lookup?: Responder[];
   update?: Responder[];
-  /** The certified single-item read used to reconcile a settled write. */
   read?: Responder[];
-  /** The tag doors, which each answer the item's tags. */
   tags?: Responder[];
   extensions?: Responder[];
   edges?: Responder[];
@@ -909,8 +747,7 @@ export function scriptWrites(
     );
   if (options.update !== undefined)
     server.answer("PATCH", /^\/items\/[^/]+$/, ...options.update);
-  // A receipt cannot establish present read access (`device/read-back-keeps-verdict`), so
-  // reconciliation after an accepted or refused write needs a certified read.
+  // A receipt cannot establish present read access (`device/read-back-keeps-verdict`), so reconciliation after an accepted or refused write needs a certified read.
   if (options.read !== undefined)
     server.copyAnswer("GET", /^\/items\/[^/]+$/, ...options.read);
   if (options.tags !== undefined) {
@@ -930,37 +767,24 @@ export function scriptWrites(
   }
 }
 
-/**
- * A folder, its directory and the server it talks to.
- *
- * The directory is real and temporary: a folder's rules are about paths,
- * inodes and birth times, and none of them can be asserted against anything
- * but a filesystem.
- */
+/** The directory is real and temporary: a folder's rules are about paths, inodes and birth times, which only a filesystem can assert. */
 export interface FolderHarness {
   server: ScriptedServer;
   folder: CliFolder;
   dir: string;
-  /** The `system.folder` this folder follows, as the server holds it: a
-   *  fixture changes it to stand for another device changing the settings. */
   settings: FolderItem;
-  /** What the hydration served, so a scripted write door knows those items. */
   items: Record<string, Array<{ item: WireItemOptions; tags?: string[] }>>;
-  /** The folder registry of the machine it is on (`folder-setup/registry-lists-folders`). */
   registry: string;
-  /** What the add reported, including what the first sync will do. */
   added: AddedFolder;
   stop: () => Promise<void>;
 }
 
-/** A `system.folder` the scripted server holds. */
 export interface FolderItem {
   id: string;
   version: number;
   settings: FolderSettings;
 }
 
-/** The item a `system.folder` read answers, as the server holds it. */
 export function folderItem(row: FolderItem): Record<string, unknown> {
   return wireItem({
     id: row.id,
@@ -970,10 +794,7 @@ export function folderItem(row: FolderItem): Record<string, unknown> {
   });
 }
 
-/**
- * Serves a `system.folder` by id, as its current settings. Scripted before
- * any fixture's own read door, so the first-matching route is this one.
- */
+/** Scripted before any fixture's own read door, so the first-matching route is this one. */
 export function scriptFolderItem(
   server: ScriptedServer,
   settings: FolderSettings,
@@ -985,83 +806,33 @@ export function scriptFolderItem(
   return row;
 }
 
-/**
- * A folder on a scripted server, added and hydrated.
- *
- * `items` seeds what the hydration answers, so a fixture about an item
- * becoming a file has an item to start from.
- */
 export async function folderHarness(
   label: string,
   options: {
-    /** The settings its `system.folder` holds; a folder of notes unless named. */
     settings?: FolderSettings;
-    /** What `GET /edges` lists, by edge type, for a query holding one whole. */
     edges?: Record<string, WireEdgeOptions[]>;
-    /**
-     * Another harness's server, for two folders on one server, and the key
-     * this folder's machine holds.
-     */
     sharing?: { server: ScriptedServer; key: string };
-    /** A `system.folder` the shared server already holds, for a second
-     *  machine bound to the same folder. */
     folder?: FolderItem;
     head?: string;
     statusReport?: Responder[];
     items?: Record<string, Array<{ item: WireItemOptions; tags?: string[] }>>;
-    /** What `GET /keys/current` answers, a key placing files unless named. */
     key?: Responder[];
-    /** Skip the hydration, for the cases that are about a folder before one. */
     hydrate?: boolean;
-    /**
-     * Confirm the first sync at the add, as a script does with `--yes`. False
-     * leaves it waiting, for the cases about the first sync itself.
-     */
     confirm?: boolean;
-    /** Files already in the directory when the folder is added, by name. */
     files?: Record<string, string>;
-    /**
-     * Another folder's registry, for two folders on one machine. Unnamed, a
-     * folder has a registry of its own, as a machine of its own would.
-     */
     registry?: string;
-    /** A home whose own registry the binary finds, in place of either. */
     home?: string;
-    /** The type catalog the server serves, the scripted one unless named. */
     catalog?: Responder;
-    /** What `GET /edge-types` answers, the shipped types unless named. */
     edgeTypes?: Responder;
-    /** A call to `POST /items/titles` naming a name this answers is answered
-     *  with that answer, as a refusal of the call. */
     lookup?: (text: string) => Answer | undefined;
-    /**
-     * Event-stream answers for the catch-ups after the hydration.
-     *
-     * Scripted here rather than by the fixture, because a door with one
-     * answer left repeats it: an answer appended after the hydration has
-     * been through the stream queues behind the head read that is still
-     * answering, and the catch-up reads that instead — which looks exactly
-     * like the device ignoring the events.
-     */
+    /** Scripted here rather than by the fixture, because a door with one answer left repeats it: an answer appended after the hydration queues behind the head read still answering, which looks like the device ignoring the events. */
     events?: Responder[];
-    /** Items to a page of the item listing, as `scriptHydration` takes it. */
     pageSize?: number;
-    /** Scripts what the add itself reads, such as an item a waiting first
-     *  sync's plan reads by id. */
     beforeAdd?: (server: ScriptedServer) => void;
-    /** Whether a page of the item listing dies unanswered, as
-     *  `scriptHydration` takes it. */
     drop?: (offset: number) => boolean;
-    /** Holds the counts a hydration reads first until this settles, as
-     *  `scriptHydration` takes it, for a first hydration the server is slow
-     *  to answer. */
     statsHeldUntil?: Promise<void>;
-    /** Holds the first page of each listing, as `scriptHydration` takes it. */
     pagesHeldUntil?: Promise<void>;
-    /** Drops the first page of each listing, as `scriptHydration` takes it. */
     firstPageDropped?: boolean;
-    /** A reading of a filter the scripted one does not read, as
-     *  `scriptHydration` takes it. */
     reading?: FilterReading;
   } = {},
 ): Promise<FolderHarness> {
@@ -1092,15 +863,12 @@ export async function folderHarness(
       );
     }
   };
-  // Before the add, which reads the catalog. A shared server's doors are
-  // its owner's; a second folder hydrates from what the owner scripted, and
-  // sees the items the owner's fixture adds.
+  // Before the add, which reads the catalog; a shared server's doors are its owner's.
   if (options.sharing === undefined) {
     scriptHydration(server, {
       head: options.head ?? "1",
       statusReport: options.statusReport,
       items: options.items,
-      // A folder holds whole every edge type a file may write at its target.
       edges: options.edges ?? {},
       catalog: options.catalog,
       edgeTypes: options.edgeTypes,
@@ -1150,19 +918,12 @@ export async function folderHarness(
   };
 }
 
-/** The name a blob's bytes go by: `sha256:` and the hex of their digest. */
 export function hashOf(bytes: Buffer): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/** The hashes each scripted server already answers a link for. */
 const scriptedBlobs = new WeakMap<ScriptedServer, Set<string>>();
 
-/**
- * A blob the server holds: its link door answers a link on this server, and
- * the link serves `served`, which is the blob's own bytes unless a fixture
- * wants the link to lie. Answers the hash.
- */
 export function scriptBlob(
   server: ScriptedServer,
   bytes: Buffer,
@@ -1189,19 +950,12 @@ export function scriptBlob(
   return hash;
 }
 
-/** A file on disk, for a fixture that uploads or attaches one. */
 export function fileOf(name: string, contents: string | Buffer): string {
   const path = join(tempFolder("marfa-file-"), name);
   writeFileSync(path, contents);
   return path;
 }
 
-/**
- * `POST /blobs` answered as the server answers it, naming what it was sent.
- * The server then holds those bytes, so a read of their link is answered as
- * well (`scriptBlob`) unless the fixture scripted that blob itself; the link
- * of bytes nobody uploaded stays unscripted.
- */
 export function acceptUploads(server: ScriptedServer): void {
   server.answer("POST", "/blobs", (request) => {
     const hash = hashOf(request.raw);
@@ -1214,11 +968,7 @@ export function acceptUploads(server: ScriptedServer): void {
   });
 }
 
-/**
- * Overwrites the page of a device's store that holds `table`'s rows, as a
- * failing disk or a copy taken while it was written leaves it. No door or
- * fault damages a store.
- */
+/** Overwrites the page of a device's store that holds `table`'s rows, as a failing disk or a copy taken while it was written leaves it. */
 export function damageTable(store: string, table: string): void {
   const db = new DatabaseSync(store, { readOnly: true });
   let size: number;

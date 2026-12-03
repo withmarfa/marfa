@@ -10,13 +10,6 @@ import {
   sentTitles,
 } from "./folders.shared.js";
 
-/**
- * "A folder can hold new files its query would not hold": with
- * `outside_query` set to `hold`, a new file whose item the query would not
- * hold is left on the disk, unsent and without an item, until it matches or
- * the setting is `send`.
- */
-
 const made: FolderHarness[] = [];
 
 afterEach(async () => {
@@ -32,7 +25,6 @@ const holding: FolderSettings = {
 const note = (title: string, state: "active" | "archived" = "active"): string =>
   `---\ntitle: ${title}\nstate: ${state}\n---\nbody\n`;
 
-/** An empty folder past its first sync. */
 async function prepared(
   label: string,
   settings: FolderSettings,

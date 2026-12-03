@@ -11,11 +11,6 @@ import {
   sentTitles,
 } from "./folders.shared.js";
 
-/**
- * A person can pause one directory's sync and let it go on, without removing
- * the folder it follows.
- */
-
 const SEED = "01a00000-0000-7000-8000-00000000b0a1";
 const WAIT = { timeout: 30_000, interval: 100 };
 
@@ -28,7 +23,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** A folder holding one item the server has, in step with a quiet directory. */
 async function seeded(label: string): Promise<FolderHarness> {
   const made = await folderHarness(label, {
     items: {

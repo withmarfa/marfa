@@ -16,14 +16,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * The items a working copy pins outside its slice, and how long a create's pin
- * lasts, against a real server (`device/hydrate-pins-batched`,
- * `device/pin-read-on-hydration`, `device/pin-gone-kept` and
- * `device/pin-create-lasts`), through a proxy that records every request the
- * device sends.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -57,7 +49,6 @@ interface Sent {
   body: string;
 }
 
-/** A proxy in front of the server that records every request it passes on. */
 async function recording(): Promise<{
   url: string;
   sent: Sent[];
@@ -127,7 +118,6 @@ async function recording(): Promise<{
   };
 }
 
-/** A read of one item by id, which a hydration must not send for a pin. */
 const readById = (request: Sent): boolean =>
   request.method === "GET" &&
   /^\/items\/[^/]+$/.test(request.path) &&
