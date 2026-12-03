@@ -59,9 +59,35 @@ Guidance, not rules:
 
 - Public prose (a README, an issue, a pull request) follows the Google developer documentation style guide. Docs are organized by Diátaxis: tutorials, how-to guides, reference and explanation kept apart.
 - A change that a reader of the docs at docs.marfa.so would notice, or a fault found in them, opens an issue on `withmarfa/docs` saying what changed or is wrong, why and for whom, and which release carries it. Do not edit the docs: they are rewritten from those issues after each release.
-- A code comment stays only if it says what the code cannot: a constraint from outside, a reason that is not obvious, a trap. Never what the code does, history, removed code, an issue or a person. When in doubt, it goes.
+- Code comments follow `## Comments`.
 - An instruction file such as this one holds only what an agent cannot work out from the code. A procedure is a skill, and reference sits beside the code it describes.
 - `GLOSSARY.md` fixes the vocabulary and the fifteen permission names. A pull request is checked against it.
+
+## Comments
+
+The code is the source of truth. Code that reads well matters more than explanation around it. A comment says only what the code cannot, and when in doubt, it goes.
+
+A comment stays for these four reasons only, each in as few lines as it needs:
+
+1. **A constraint from outside:** a platform, library, protocol or vendor behavior we cannot change. Check the claim for the version in use before you write it (the crate or package source the lockfile names, current docs or a quick test), and name the version or link the source. A claim that cannot be settled cheaply is not written, unless it guards working code. Then one line says what not to replace that code with, and the claim goes to an issue.
+2. **A trap the code cannot carry:** an ordering, a transaction boundary, a lock, a check and write that must stay one step, a retry, a wait or a workaround that a competent agent reading only the code would "fix" and break. Try a name, a type, an assertion or a test first. In tests and fixtures, this includes why a wait, a count, an order, a clock move or a server of its own is needed, the reason above every `{ retry: 0 }` (`conformance/AGENTS.md`), and the witness of a test that asserts absence.
+3. **Public API docs:** on a `pub` item of the core that the bindings or the command line use, and the TypeScript client's TSDoc. Each is a one-line summary, then a refusal, a unit, a sentinel or another condition a caller needs. A name that says everything gets no doc. The bindings carry no copy of text the Swift package's DocC or the TypeScript client already owns. Items inside the server, and private items anywhere, get no doc comment; a trap there is a plain `//` line.
+4. **A comment a tool requires:** `// SAFETY:` on every `unsafe` block, a lint suppression's `reason = "..."`, a directive such as `eslint-disable` or `@ts-expect-error` with its reason.
+
+Everything else has a better home, and one fact lives in one place:
+
+| What                                                      | Where                                             |
+| --------------------------------------------------------- | ------------------------------------------------- |
+| What the code does                                        | The code: names, types and structure              |
+| What must stay true                                       | A type, an assertion or a test                    |
+| What Marfa promises                                       | The contract, in `conformance/spec/`              |
+| Why it was built, and what is left to do                  | The issue                                         |
+| How a change was made, and a reviewer's question answered | The pull request and its commits                  |
+| A convention or trap across the repository                | This file, or the nested `AGENTS.md` for its area |
+
+So never: narration or restating, history ("previously", "no longer", "used to"), our issue numbers, people, `TODO` or `FIXME` (file an issue), a paragraph where one line does, a contract statement's text (its ID alone, where the code already names IDs), or text repeated between layers. Generated files are never edited by hand: fix their text where it is generated, which for API text is the server's API descriptions.
+
+`scripts/check-comments.ts`, run by `ci.yml`'s `Quick checks`, fails a change whose added whole-line comments carry one of our issue or pull request numbers, `TODO` or `FIXME`, "previously" or "used to be", or that leave a doc paragraph (`///`, `//!` or a `/** */` block) of more than four lines. Lists and code blocks do not count as paragraphs. Generated files, Markdown and agent files are not checked, and `scripts/check-comments.test.ts` pins the rules. A pattern cannot catch everything this section bans, so review holds the rest.
 
 ## Versions
 
@@ -95,6 +121,7 @@ The nested files `core/marfa-server/AGENTS.md` and `conformance/AGENTS.md` add r
 
 - **Done.** The acceptance criteria are met, the change was run for real in the conditions it will meet and not only compiled, new behavior has a test that was seen failing first, and what the pull request claims is true. A test that asserts absence has a witness: the same path with the condition removed produces the thing.
 - **True.** A comment, doc, instruction file or contract statement the change touches or leaves untrue is a finding, fixed in the same change. New prose follows the standard under Writing for its kind. A claim of completeness ("all callers updated") is checked by searching, not accepted.
+- **Comments.** A comment that Comments bans is a finding, and so is an explanation added to answer a review: the answer belongs in the pull request. So is a cut comment that guarded a trap, an outside constraint or a condition a caller needs.
 - **Nothing left behind.** Dead code, shims, old names and references to removed things.
 - **Every path.** A permission, check or interpretation of a value holds at every operation, including one the change adds, and in every copy of the logic: the server and the working copy, a fallback, a retry. Nothing is exempted by a name or field someone else controls.
 - **Check and write are one step.** A decision is made on the state the write commits, with no wait, retry or asynchronous boundary between. Intent kept for a retry is captured, unchangeable, when it is sent, and announcements follow the order the writes were admitted.

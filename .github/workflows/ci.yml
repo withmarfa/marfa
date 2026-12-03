@@ -104,9 +104,14 @@ jobs:
           done
           echo "::error::Could not fetch the newest release tag."
           exit 1
-      - run: pnpm vitest run ci/ci-required.test.ts ci/no-vendor-in-product.test.ts ci/released-migrations.test.ts
+      - run: pnpm vitest run ci/ci-required.test.ts ci/no-vendor-in-product.test.ts ci/released-migrations.test.ts scripts/check-comments.test.ts
       - working-directory: conformance
         run: pnpm exec vitest run --project generators src/utils/spec-citations.test.ts
+      - name: Check the comments a change adds
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: node scripts/check-comments.ts
 
   typecheck:
     needs: changes
