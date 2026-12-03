@@ -81,7 +81,6 @@ fn parse(arguments: impl Iterator<Item = String>) -> Result<Command, String> {
     })
 }
 
-/// Reads one file and prints what it read. Returns whether the file was read.
 fn read_one(file: &Path, mime: Option<&str>, options: &Options) -> Result<bool, u8> {
     let Some(mime) = mime.or_else(|| common::guess_type(file)) else {
         eprintln!("cannot tell the type of {}: use --type", file.display());

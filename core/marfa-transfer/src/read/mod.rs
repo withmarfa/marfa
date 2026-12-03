@@ -88,7 +88,6 @@ impl Default for Limits {
     }
 }
 
-/// What a reader may still build: cells, and bytes of text that each cell holds its own copy of.
 pub(crate) struct Budget {
     cells: usize,
     bytes: u64,

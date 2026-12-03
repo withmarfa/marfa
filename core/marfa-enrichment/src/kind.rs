@@ -18,7 +18,6 @@ pub(crate) fn needs_native() -> impl Iterator<Item = &'static str> {
     std::iter::once(PDF).chain(OCR_IMAGES)
 }
 
-/// The family of a spreadsheet, which decides how `calamine` opens it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sheet {
     Xlsx,
@@ -27,7 +26,6 @@ pub(crate) enum Sheet {
     Ods,
 }
 
-/// A document in a zip package, read part by part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Document {
     Docx,
@@ -58,7 +56,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Whether the reader holds the whole file in memory.
     pub(crate) fn loads_whole_file(self) -> bool {
         !matches!(self, Self::Media { .. })
     }

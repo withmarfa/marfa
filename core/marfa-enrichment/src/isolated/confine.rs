@@ -10,8 +10,6 @@ use super::EXIT_BY_SIGNAL;
 use super::calls;
 use crate::Sandbox;
 
-/// The descriptors a child may hold: three standard ones, the sandbox's while it is
-/// set up, and one model file at a time.
 const MOST_DESCRIPTORS: u64 = 16;
 
 /// Address space a child may hold past `max_memory_bytes`, on top of the program's
@@ -44,8 +42,6 @@ pub(super) type LimitKind = libc::__rlimit_resource_t;
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub(super) type LimitKind = libc::c_int;
 
-/// Everything that needs no number from the parent: no core file, no file written, no
-/// descriptor of the parent's kept.
 pub(super) fn let_go_of_what_was_inherited() {
     no_crash_reports();
     close_descriptors_above_stderr();
@@ -59,7 +55,6 @@ pub(super) fn let_go_of_what_was_inherited() {
     };
 }
 
-/// Processor time and, where the kernel enforces it, address space.
 pub(super) fn take_limits(time_limit: Duration, max_memory: u64) {
     // SIGXCPU at the soft limit, which the parent reads as out of time. The hard limit
     // a second later is for code that catches it. Rounded up, because the limit is in
@@ -78,7 +73,6 @@ pub(super) fn take_limits(time_limit: Duration, max_memory: u64) {
     let _ = max_memory;
 }
 
-/// The program's size counts against its address space, and carries the OCR models.
 #[cfg(target_os = "linux")]
 fn program_size() -> u64 {
     std::fs::metadata("/proc/self/exe").map_or(256 * 1024 * 1024, |file| file.len())
@@ -98,8 +92,6 @@ fn close_descriptors_above_stderr() {
     close_listed_descriptors("/dev/fd");
 }
 
-/// A listing costs one call per open descriptor where a count through the limit could
-/// cost a million. Without one, the loop is all that is left, kept to a sane length.
 fn close_listed_descriptors(folder: &str) {
     let close = |fd: libc::c_int| {
         // SAFETY: nothing in this process holds a descriptor above 2 at this point.
@@ -117,7 +109,6 @@ fn close_listed_descriptors(folder: &str) {
     }
 }
 
-/// Ends the process with the signal in its exit code.
 #[cfg(target_os = "macos")]
 extern "C" fn end_without_a_report(signal: libc::c_int) {
     // SAFETY: _exit is safe to call in a signal handler, and ends the process.
@@ -171,7 +162,6 @@ pub(super) fn start_no_more_processes() {
     lower(libc::RLIMIT_NPROC, 0, 0);
 }
 
-/// The calls a child will be held to, made and tried before its second thread exists.
 #[cfg(target_os = "linux")]
 pub(super) struct CallFilter {
     program: Option<seccompiler::BpfProgram>,
@@ -205,7 +195,6 @@ impl CallFilter {
     }
 }
 
-/// macOS's sandbox holds everything a call filter would.
 #[cfg(not(target_os = "linux"))]
 pub(super) struct CallFilter;
 
@@ -220,7 +209,6 @@ impl CallFilter {
     }
 }
 
-/// Allows only reading `data_dir`. Linux has this through Landlock.
 #[cfg(target_os = "linux")]
 pub(super) fn deny_files_and_network(data_dir: Option<&Path>) -> Sandbox {
     use landlock::{

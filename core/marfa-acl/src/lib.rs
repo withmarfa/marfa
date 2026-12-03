@@ -231,7 +231,6 @@ mod darwin {
         fn mbr_uuid_to_id(uuid: *const u8, id: *mut libc::id_t, id_type: *mut c_int) -> c_int;
     }
 
-    /// An ACL or a qualifier, freed when dropped.
     struct Freed(*mut c_void);
 
     impl Drop for Freed {
@@ -444,7 +443,6 @@ fn read_fd_xattr(fd: libc::c_int, name: &std::ffi::CStr) -> std::io::Result<Opti
     xattr(|value, size| unsafe { libc::fgetxattr(fd, name.as_ptr(), value, size) })
 }
 
-/// `get` is asked for the size with a null buffer, then for the value.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn xattr(get: impl Fn(*mut libc::c_void, usize) -> isize) -> std::io::Result<Option<Vec<u8>>> {
     loop {
@@ -738,7 +736,6 @@ pub mod testing {
         set_posix_acl(folder, name, &entries)
     }
 
-    /// False when this file system keeps no POSIX ACLs.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(crate) fn set_posix_acl(
         path: &Path,

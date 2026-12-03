@@ -86,7 +86,6 @@ pub fn is_blank(cell: &Cell) -> bool {
     }
 }
 
-/// Checks the header row: none empty, none repeated.
 pub(crate) fn check_headers(headers: &[String]) -> Result<(), crate::Refusal> {
     for (index, header) in headers.iter().enumerate() {
         if header.trim().is_empty() {

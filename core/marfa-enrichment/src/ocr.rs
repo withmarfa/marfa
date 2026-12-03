@@ -64,14 +64,12 @@ pub(crate) enum Error {
     Failed(String),
 }
 
-/// What reading one image gave.
 pub(crate) struct Recognized {
     pub(crate) text: String,
     /// The deadline passed before every line was read.
     pub(crate) cut_short: bool,
 }
 
-/// An engine with its models loaded, which reads one image at a time.
 pub(crate) struct Engine {
     raw: NonNull<Raw>,
 }
@@ -83,9 +81,6 @@ fn message_of(buffer: &[u8]) -> String {
 }
 
 impl Engine {
-    /// Loads `languages` (names joined by `+`). A model in `data_dir`, if the folder
-    /// holds one, is used in place of the program's own; a language neither has is
-    /// a setup error. Nothing is written to disk.
     pub(crate) fn open(languages: &str, data_dir: Option<&Path>) -> Result<Self, Error> {
         let languages = CString::new(languages)
             .map_err(|_| Error::Setup("the OCR languages hold a NUL".into()))?;
@@ -190,7 +185,6 @@ impl Drop for Engine {
     }
 }
 
-/// The model the program carries for `language`.
 #[cfg(test)]
 pub(crate) fn carried(language: &str) -> Option<&'static [u8]> {
     models::MODELS
@@ -214,8 +208,6 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Reads one picture within what is left of the time budget. With none left
-    /// it reads nothing and says it was cut short.
     pub(crate) fn read(
         &mut self,
         image: &GrayImage,

@@ -61,8 +61,6 @@ fn date(value: &ExcelDateTime) -> String {
     }
 }
 
-/// A cell's text: strings, numbers and dates. Booleans and errors say nothing a
-/// search would look for.
 fn cell_text(value: &DataRef<'_>) -> Option<String> {
     match value {
         DataRef::String(text) => Some(text.clone()),
@@ -100,9 +98,6 @@ fn start_sheet(sink: &mut Sink, name: &str) -> Rows {
     Rows { row: None }
 }
 
-/// The names of the sheets of an Open XML or binary 2007 workbook that hold
-/// cells. Reading a chart sheet as cells fails the whole workbook. A legacy
-/// workbook reads one without a fault, and its cells are the chart's data.
 fn cell_sheets<RS: std::io::Read + std::io::Seek, R: Reader<RS>>(workbook: &R) -> Vec<String> {
     workbook
         .sheets_metadata()
@@ -224,7 +219,6 @@ fn read_xls(bytes: &[u8], options: &Options, sink: &mut Sink) -> Result<(), Refu
     Ok(())
 }
 
-/// The part of each worksheet, by the worksheet's name.
 fn worksheet_parts(package: &mut Package<'_>) -> Result<Vec<(String, String)>, Refusal> {
     let workbook = package
         .relationships("")?
@@ -254,7 +248,6 @@ fn worksheet_parts(package: &mut Package<'_>) -> Result<Vec<(String, String)>, R
     }
 }
 
-/// The words in a worksheet's print headers and footers.
 fn print_text(package: &mut Package<'_>, part: &str) -> Result<Option<String>, Refusal> {
     let Some(mut xml) = package.xml(part)? else {
         return Ok(None);
@@ -290,9 +283,6 @@ fn print_text(package: &mut Package<'_>, part: &str) -> Result<Option<String>, R
     Ok((!found.trim().is_empty()).then(|| found.trim().to_owned()))
 }
 
-/// A header or footer string without the codes Excel puts in it: `&L`, `&C` and
-/// `&R` name the section, `&P` the page number, `&"Arial,Bold"` a font and `&12`
-/// a size. `&&` is an ampersand.
 fn print_words(code: &str) -> String {
     let mut out = String::new();
     let mut chars = code.chars().peekable();

@@ -1,6 +1,5 @@
 use super::*;
 
-/// A fixture's file, type, seconds and picture size.
 type Stated = (&'static str, &'static str, f64, Option<(u32, u32)>);
 
 const FIXTURES: &[Stated] = &[
@@ -72,7 +71,6 @@ fn other_kinds_of_sound_and_video_stay_unsupported() {
     }
 }
 
-/// The top-level boxes of an MP4 file.
 fn boxes(bytes: &[u8]) -> Vec<&[u8]> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -169,7 +167,6 @@ fn text_that_claims_to_be_a_sound_is_malformed() {
     }
 }
 
-/// A small, fixed sequence of numbers: the same mutations on every run.
 struct Numbers(u64);
 
 impl Numbers {
@@ -218,7 +215,6 @@ fn damaged_files_never_crash_or_hang() {
     assert!(started.elapsed() < std::time::Duration::from_secs(120));
 }
 
-/// A Matroska element: its id, then its size in eight bytes, then its body.
 fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
     let mut size = vec![0x01];
     size.extend_from_slice(&(body.len() as u64).to_be_bytes()[1..]);
@@ -371,7 +367,6 @@ fn a_picture_of_no_size_is_no_picture() {
     assert_eq!(reading.dimensions, None);
 }
 
-/// A cluster that starts at `millis`, with `blocks` blocks a millisecond apart.
 fn live_cluster(millis: u32, blocks: i16, open: bool) -> Vec<u8> {
     let blocks: Vec<Vec<u8>> = (0..blocks).map(|at| block(&[0xA3], at)).collect();
     let body = [element(&[0xE7], &millis.to_be_bytes()), blocks.concat()].concat();
@@ -382,7 +377,6 @@ fn live_cluster(millis: u32, blocks: i16, open: bool) -> Vec<u8> {
     }
 }
 
-/// A live recording: clusters that state no size, and no duration.
 fn live_recording(seconds: u32, blocks: i16) -> Vec<u8> {
     let clusters: Vec<u8> = (0..seconds)
         .flat_map(|second| live_cluster(second * 1000, blocks, true))

@@ -418,7 +418,6 @@ impl Convert {
         }
     }
 
-    /// The instant a reading of the wall clock names in the zone, refused when a clock change skips or repeats it.
     fn instant(&self, wall: i64, shown: &str) -> Result<Value, String> {
         let zone = self.zone.as_ref().ok_or("The time has no time zone.")?;
         let zone_name = &self.zone_name;
@@ -505,7 +504,6 @@ fn day_text(days: i64) -> String {
 /// The latest serial of a workbook: 31 December 9999.
 const LAST_SERIAL: f64 = 2_958_465.999_99;
 
-/// The day (days since 1970-01-01) and the seconds into it that a workbook date holds.
 fn serial_day(serial: &Serial) -> Result<(i64, i64), String> {
     if serial.duration {
         return Err("holds a length of time, not a date.".into());
@@ -709,7 +707,6 @@ fn boolean(cell: &Cell) -> Result<Value, String> {
     }
 }
 
-/// Reads JSON text that names each member once, as a list or an object.
 pub(crate) fn json_text(source: &str) -> Result<Value, String> {
     if marfa_rules::json_text::too_deep(source.as_bytes()) {
         return Err("is nested too deeply.".into());

@@ -11,8 +11,6 @@ enum Pending {
     Newline,
 }
 
-/// Collects text up to a little past the limit, and tells its reader when to
-/// stop.
 pub(crate) struct Sink {
     text: String,
     length: usize,
@@ -32,8 +30,6 @@ impl Sink {
         }
     }
 
-    /// Whether more text would be dropped. A reader stops reading when this is
-    /// true.
     pub(crate) fn is_full(&self) -> bool {
         self.overflowed
     }
@@ -59,8 +55,6 @@ impl Sink {
         self.pending = Pending::Nothing;
     }
 
-    /// Text as written, whitespace and all, for a file that is itself text.
-    /// Control characters other than tab and line breaks are dropped.
     pub(crate) fn push_raw(&mut self, text: &str) {
         for c in text.chars() {
             if self.overflowed {
@@ -76,8 +70,6 @@ impl Sink {
         }
     }
 
-    /// Words: each run of whitespace becomes one space, or one line break when
-    /// it holds a line break and `keep_lines` is set.
     pub(crate) fn push_words(&mut self, text: &str, keep_lines: bool) {
         for c in text.chars() {
             if self.overflowed {
@@ -96,7 +88,6 @@ impl Sink {
         }
     }
 
-    /// Ends a line, once however many times it is called.
     pub(crate) fn break_line(&mut self) {
         self.pending = Pending::Newline;
     }
@@ -109,8 +100,6 @@ impl Sink {
         }
     }
 
-    /// The text trimmed and cut to `max_text_chars` characters, and whether anything
-    /// was cut off.
     pub(crate) fn finish(self, max_text_chars: usize) -> (String, bool) {
         let mut text = self.text;
         let end = text.trim_end().len();

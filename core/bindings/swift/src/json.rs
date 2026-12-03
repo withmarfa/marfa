@@ -5,9 +5,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::MarfaError;
 
-/// The deepest nesting a value may cross into the core. The core refuses a
-/// write whose whole body nests deeper than this, counting the body's own
-/// levels; this stops a value too deep to be one before it is converted.
+/// The deepest nesting a value may cross into the core.
 const NESTING_LIMIT: usize = marfa_core::MAX_JSON_DEPTH;
 
 /// One JSON value.
@@ -17,9 +15,7 @@ pub enum JsonValue {
     Bool(bool),
     /// A number with no fraction or exponent that fits 64 bits.
     Integer(i64),
-    /// Any other number. An integer too large for `Integer` arrives here,
-    /// rounded to the nearest `f64`; a number sent to the core must be
-    /// finite.
+    /// Any other number.
     Number(f64),
     String(String),
     Array(Vec<JsonValue>),
@@ -72,8 +68,7 @@ impl From<Map<String, Value>> for JsonObject {
 }
 
 impl JsonValue {
-    /// Refused `Invalid` for a number that is not finite and for nesting
-    /// deeper than the core reads.
+    /// Refused `Invalid` for a number that is not finite and for nesting deeper than the core reads.
     pub fn into_value(self) -> Result<Value, MarfaError> {
         self.value_at(0)
     }
@@ -104,8 +99,7 @@ impl JsonValue {
 }
 
 impl JsonObject {
-    /// Refused `Invalid` for a key that repeats, as the bytes of its UTF-8,
-    /// and for what `JsonValue::into_value` refuses.
+    /// Refused `Invalid` for a key that repeats, as the bytes of its UTF-8, and for what `JsonValue::into_value` refuses.
     pub fn into_map(self) -> Result<Map<String, Value>, MarfaError> {
         self.map_at(0)
     }
@@ -134,8 +128,7 @@ fn nested(depth: usize) -> Result<(), MarfaError> {
     Ok(())
 }
 
-/// A body the core kept as text, as the value it holds. A body that is not
-/// JSON, such as a gateway's page, stands as its text, a string.
+/// A body the core kept as text, as the value it holds.
 pub fn answer(text: &str) -> JsonValue {
     serde_json::from_str::<Value>(text).map_or_else(|_| JsonValue::String(text.into()), Into::into)
 }

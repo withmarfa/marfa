@@ -57,10 +57,7 @@ pub struct TableHold {
     pub r#type: String,
     pub table: String,
     pub was_held: bool,
-    /// `None` where another call held the stream or the copy was not
-    /// hydrated: the table is left owed, as `fill_tables` leaves it, for a
-    /// follow or catch-up to fill. With none, and no later fill, it stays
-    /// owed in the store.
+    /// `None` where another call held the stream or the copy was not hydrated: the table is left owed, as `fill_tables` leaves it, for a follow or catch-up to fill.
     pub fill: Option<TableFill>,
 }
 
@@ -247,10 +244,7 @@ fn answer(value: serde_json::Value) -> Result<JsonObject, MarfaError> {
 guarded! {
     #[uniffi::export]
     impl Core {
-        /// Holds the table named `table` of every item of `type_id`, a pattern as
-        /// a hydration reads it, and fills it. Where another call holds the
-        /// stream, or the copy is not hydrated, it leaves the table owed, as
-        /// `fill_tables` does, and never waits.
+        /// Holds the table named `table` of every item of `type_id`, a pattern as a hydration reads it, and fills it.
         pub fn hold_table(
             &self,
             type_id: String,
@@ -268,8 +262,7 @@ guarded! {
             })
         }
 
-        /// Releases a choice, keeping the tables another choice holds; answers
-        /// whether it was held.
+        /// Releases a choice, keeping the tables another choice holds; answers whether it was held.
         pub fn let_go_table(&self, type_id: String, table: String) -> Result<bool, MarfaError> {
             Ok(self.inner.let_go_table(&type_id, &table)?)
         }
@@ -278,15 +271,12 @@ guarded! {
             held(self.inner.held_tables()?)
         }
 
-        /// Fills each table the copy holds that is not whole. Where another
-        /// call holds the stream it never waits: it answers `nil` and leaves
-        /// the tables owed.
+        /// Fills each table the copy holds that is not whole.
         pub fn fill_tables(&self, stop: Option<Arc<Stop>>) -> Result<Option<TableFill>, MarfaError> {
             Ok(self.inner.fill_tables(&flag_of(stop))?.map(Into::into))
         }
 
-        /// A page of rows, from the copy where it holds the table whole and from
-        /// the server otherwise, with `held` saying which.
+        /// A page of rows, from the copy where it holds the table whole and from the server otherwise, with `held` saying which.
         #[uniffi::method(default(asked = None))]
         pub fn table_rows(
             &self,
@@ -298,8 +288,7 @@ guarded! {
             answer(self.inner.table_rows(&item_id, &table, &asked)?)
         }
 
-        /// One row, from the copy where it holds the table whole; `columns`
-        /// names the only columns its `values` and `withheld` hold.
+        /// One row, from the copy where it holds the table whole; `columns` names the only columns its `values` and `withheld` hold.
         #[uniffi::method(default(columns = None))]
         pub fn table_row(
             &self,
@@ -340,8 +329,7 @@ guarded! {
             )
         }
 
-        /// Queues one batch of row operations, laid over the copy where it
-        /// holds the table whole.
+        /// Queues one batch of row operations, laid over the copy where it holds the table whole.
         pub fn write_rows(
             &self,
             item_id: String,
@@ -355,8 +343,7 @@ guarded! {
             queued(self.inner.write_rows(&item_id, &table, &operations)?)
         }
 
-        /// Queues an undo of a batch; no held row changes until the server's
-        /// `rows.changed` arrives.
+        /// Queues an undo of a batch; no held row changes until the server's `rows.changed` arrives.
         pub fn undo_rows(
             &self,
             item_id: String,
@@ -385,8 +372,7 @@ mod tests {
     const BATCH: &str = "019a0000-0000-7000-8000-0000000000d4";
     const UNDO: &str = "019a0000-0000-7000-8000-0000000000e5";
 
-    /// A server holding one item of `test.steps`, its `steps` table and one
-    /// row, which takes row writes and undoes.
+    /// A server holding one item of `test.steps`, its `steps` table and one row, which takes row writes and undoes.
     struct Steps {
         url: String,
         /// Each request's method and path.

@@ -10,7 +10,6 @@ use crate::error::Refusal;
 use crate::read::{Budget, Limits};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
-/// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
 struct Strict(Value);
 
 impl<'de> Deserialize<'de> for Strict {
@@ -75,7 +74,6 @@ fn parse<T: de::DeserializeOwned>(text: &str) -> Result<T, String> {
     serde_json::from_str(text).map_err(|error| error.to_string())
 }
 
-/// One JSON value, with a repeated key refused.
 pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
     parse::<Strict>(text).map(|Strict(value)| value)
 }
@@ -100,7 +98,6 @@ fn cell(value: Value) -> Cell {
     }
 }
 
-/// Builds the sheet from objects with the position of each.
 fn sheet(objects: Vec<(Position, Map<String, Value>)>, limits: &Limits) -> Result<Sheet, Refusal> {
     if objects.len() > limits.max_records {
         return Err(Refusal::TooManyRecords {

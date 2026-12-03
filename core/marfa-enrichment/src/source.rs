@@ -27,7 +27,6 @@ impl<'a> Source<'a> {
         self.len
     }
 
-    /// All of the file, or `None` when memory for it cannot be had.
     pub(crate) fn read_all(&self) -> io::Result<Option<Vec<u8>>> {
         let Ok(len) = usize::try_from(self.len) else {
             return Ok(None);

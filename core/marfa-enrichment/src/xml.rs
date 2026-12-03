@@ -57,7 +57,6 @@ impl<R: BufRead> Xml<R> {
     }
 }
 
-/// The value of the attribute named `name`, without its prefix.
 pub(crate) fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
     start
         .attributes()
@@ -67,8 +66,6 @@ pub(crate) fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
         .map(|attribute| unescape(&attribute.value))
 }
 
-/// Text with its predefined and numeric references replaced. A reference to an
-/// entity the document declares is dropped.
 pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -92,8 +89,6 @@ pub(crate) fn unescape(text: &str) -> String {
     out
 }
 
-/// The character a reference names: one of the five predefined entities or a
-/// number.
 pub(crate) fn reference(name: &str) -> Option<char> {
     match name {
         "amp" => Some('&'),

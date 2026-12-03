@@ -79,14 +79,11 @@ const BRANDS: &[&[u8; 4]] = &[
     b"avif", b"avis",
 ];
 
-/// One box of an ISO base media file: its type and what it holds.
 struct Piece<'a> {
     kind: [u8; 4],
     body: &'a [u8],
 }
 
-/// The boxes laid end to end in `data`. A box that runs past the end, or states
-/// a size too small to hold its own header, ends the list.
 fn boxes(mut data: &[u8]) -> impl Iterator<Item = Piece<'_>> {
     std::iter::from_fn(move || {
         let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as u64;
@@ -110,7 +107,6 @@ fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes(data).find(|b| &b.kind == kind).map(|b| b.body)
 }
 
-/// A HEIC, HEIF or AVIF image's size: the `ispe` property of its primary item.
 fn heif(data: &[u8]) -> Option<(u32, u32)> {
     let ftyp = find(data, b"ftyp")?;
     // The major brand, then the version, then the compatible brands.
@@ -156,7 +152,6 @@ fn heif(data: &[u8]) -> Option<(u32, u32)> {
     size_of(wanted?)
 }
 
-/// The property indices `ipma` associates with `item`.
 fn associated(properties: &[u8], item: u32) -> Option<Vec<u16>> {
     let body = find(properties, b"ipma")?;
     let version = *body.first()?;

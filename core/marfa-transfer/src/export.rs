@@ -31,7 +31,6 @@ pub struct Written {
     pub guarded: u64,
 }
 
-/// Whether a spreadsheet may read a text value as a formula.
 fn formula_like(text: &str) -> bool {
     text.starts_with(['=', '+', '-', '@', '\t', '\r'])
 }

@@ -31,8 +31,7 @@
 use marfa_core::{Item, ItemState, Shown, Tier};
 use serde_json::{Map, Value};
 
-/// The layout's version. A change to the layout, or to `Item` or `JsonValue`,
-/// changes it, and the Swift package refuses a buffer of another version.
+/// The layout's version.
 pub(crate) const FORMAT: u32 = 3;
 
 pub(crate) fn pack(rows: &[(Item, Shown)]) -> Vec<u8> {
@@ -49,8 +48,6 @@ struct Packer(Vec<u8>);
 
 impl Packer {
     fn count(&mut self, count: usize) {
-        // A listing's rows, a row's tags and a value's members are each far
-        // below `u32::MAX`, as is any text the server takes.
         let count = u32::try_from(count).expect("a count beyond u32 in a listing");
         self.0.extend_from_slice(&count.to_le_bytes());
     }
@@ -169,8 +166,7 @@ impl Packer {
     }
 }
 
-/// Reads what `pack` wrote, for the binding's own tests, refusing what the
-/// Swift package's reader refuses.
+/// Reads what `pack` wrote, for the binding's own tests, refusing what the Swift package's reader refuses.
 #[cfg(test)]
 pub(crate) fn unpack(bytes: &[u8]) -> Vec<crate::Item> {
     let mut reader = Reader(bytes, 0);
@@ -444,9 +440,7 @@ mod tests {
         assert_eq!(pack(&[plain()]), expected);
     }
 
-    /// The bytes the Swift package's `PackedListing.fullBytes` holds: every
-    /// value tag, every optional present, `f64`s, tags, and the state and
-    /// tier codes the plain item leaves out.
+    /// The bytes the Swift package's `PackedListing.fullBytes` holds: every value tag, every optional present, `f64`s, tags, and the state and tier codes the plain item leaves out.
     #[test]
     fn the_layout_of_a_full_item_is_the_one_the_swift_package_reads() {
         let mut expected = vec![3, 0, 0, 0, 1, 0, 0, 0];

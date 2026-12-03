@@ -214,7 +214,6 @@ const GONE: &str = "It was removed, or its key now belongs to another item, sinc
 const NO_ANSWER: &str = "No answer came, and Marfa could not be read to find out whether it was written. Check it before importing again.";
 const IN_FLIGHT: &str = "The request that carried it had no answer yet when the import was cut off, so it may or may not have been saved. Check it before importing again.";
 
-/// What to send for one record.
 #[derive(Debug, Clone)]
 struct Dispatch {
     id: String,
@@ -299,7 +298,6 @@ impl Reader {
         Some(request)
     }
 
-    /// Takes a page. True when there is no page left.
     fn take(&mut self, body: &Value) -> Result<bool, String> {
         let unreadable = || "Marfa's answer to a read was not what the API describes.".to_string();
         match &self.source {
@@ -444,7 +442,6 @@ enum Pending {
     Done,
 }
 
-/// What an answer means for a request.
 enum Verdict {
     Ok(Value),
     /// Nothing was done; send it again after this many seconds.
@@ -689,7 +686,6 @@ impl Machine {
         report
     }
 
-    /// The records of the request still waiting for its answer.
     fn in_flight(&self) -> Vec<usize> {
         match &self.pending {
             Pending::Write { batch, .. }
@@ -1205,7 +1201,6 @@ impl Machine {
         Step::Send(request)
     }
 
-    /// Nothing more is sent: the items changed are read once more for the versions they now hold.
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
             let ids: Vec<String> = self
@@ -1432,7 +1427,6 @@ impl Machine {
         self.next_batch()
     }
 
-    /// What an item entry's refusal says about the world since the preview, where it says it changed.
     fn changed_since(
         &self,
         index: usize,
@@ -1582,7 +1576,6 @@ impl Machine {
         Step::Done(Box::new(self.report()))
     }
 
-    /// Ends the import early. The items it changed are still read for the versions they hold.
     fn stop(&mut self, message: String) -> Step {
         self.halt(message);
         self.drained()

@@ -11,8 +11,7 @@ use crate::{BodyLinks, Core, Edge, Listing, MarfaError, edge, listing};
 pub struct CopyChanges {
     /// Where the next call starts from.
     pub cursor: String,
-    /// True where the changes cannot be named one by one, and the five lists
-    /// are empty: read the whole copy again.
+    /// True where the changes cannot be named one by one, and the five lists are empty: read the whole copy again.
     pub everything: bool,
     /// Each changed item the copy holds, in the bin or out.
     pub items: Vec<String>,
@@ -43,9 +42,7 @@ impl From<marfa_core::CopyChanges> for CopyChanges {
 guarded! {
     #[uniffi::export]
     impl Core {
-        /// `get` for each id, under one snapshot: each item the copy holds, once
-        /// each, in the order named. An id the copy does not hold is left out,
-        /// and so is an item in the bin unless `include_bin`.
+        /// `get` for each id, under one snapshot: each item the copy holds, once each, in the order named.
         pub fn get_items(&self, ids: Vec<String>, include_bin: bool) -> Result<Listing, MarfaError> {
             Ok(listing(self.inner.get_items_kept(&ids, include_bin)?))
         }
@@ -68,8 +65,7 @@ guarded! {
                 .collect())
         }
 
-        /// `body_links` for each item the copy holds outside the bin and can
-        /// read, by id; any other id is left out.
+        /// `body_links` for each item the copy holds outside the bin and can read, by id; any other id is left out.
         pub fn body_links_of(
             &self,
             ids: Vec<String>,
@@ -82,11 +78,7 @@ guarded! {
                 .collect())
         }
 
-        /// The items and edges changed since `cursor`, or `everything` where
-        /// they cannot be named one by one, such as with no cursor or more than
-        /// `most` changed. Throws `HydrationIncomplete` where the copy is not
-        /// whole, as every read of edges does. Take the cursor before reading
-        /// what it covers, and keep the earlier cursor until that read succeeds.
+        /// The items and edges changed since `cursor`, or `everything` where they cannot be named one by one, such as with no cursor or more than `most` changed.
         pub fn changes_since(
             &self,
             cursor: Option<String>,

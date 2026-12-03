@@ -50,11 +50,7 @@ pub enum Hydration {
     Stale,
 }
 
-/// Whether a local list or search was read from a whole copy; from one a
-/// hydration is still filling, which holds only the rows that have arrived;
-/// or from one the server's event log no longer reaches, which holds the rows
-/// it held then, some since changed or gone on the server, until a hydration
-/// has filled it again.
+/// Whether a local list or search was read from a whole copy; from one a hydration is still filling, which holds only the rows that have arrived; or from one the server's event log no longer reaches, which holds the rows it held then, some since changed or gone on the server, until a hydration has filled it again.
 #[napi(string_enum = "snake_case")]
 pub enum Completeness {
     Complete,
@@ -101,17 +97,14 @@ pub struct Edge {
     pub updated_at: String,
 }
 
-/// Narrowing for a search: the states and types a list takes, tags, a
-/// listing-grammar expression and `beneath`, each read as the list reads it.
+/// Narrowing for a search: the states and types a list takes, tags, a listing-grammar expression and `beneath`, each read as the list reads it.
 #[napi(object)]
 #[derive(Default)]
 pub struct SearchFilters {
-    /// The states to answer; unset answers the active state. An empty list
-    /// is refused, and so is a list beside `allStates`.
+    /// The states to answer; unset answers the active state.
     pub states: Option<Vec<ItemState>>,
     pub all_states: Option<bool>,
-    /// The types to answer, each with its subtree: up to ten. An empty list
-    /// is refused.
+    /// The types to answer, each with its subtree: up to ten.
     pub types: Option<Vec<String>>,
     /// One tier; unset answers both.
     pub tier: Option<Tier>,
@@ -120,18 +113,13 @@ pub struct SearchFilters {
     pub occurred_after: Option<String>,
     /// Exclusive upper bound on the item's own time.
     pub occurred_before: Option<String>,
-    /// An expression in the server's listing grammar, answered as the server
-    /// answers `filter` and refused `validation_error` where it refuses it.
-    /// A `backref` condition is refused `invalid`.
+    /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     pub filter: Option<String>,
-    /// An item id: that item and every item it reaches along `parent-of`
-    /// edges, as far as the copy holds them.
+    /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
 }
 
-/// Narrowing for a list. Leaving `states` unset answers the active state, as
-/// the server does; `allStates` lifts that. An empty `states` or `types` is
-/// refused, as is `states` beside `allStates` and more than ten types.
+/// Narrowing for a list.
 #[napi(object)]
 #[derive(Default)]
 pub struct ListFilters {
@@ -144,18 +132,13 @@ pub struct ListFilters {
     pub occurred_before: Option<String>,
     /// Only the items stamped with this source.
     pub source: Option<String>,
-    /// Inclusive lower bound on the time the item was last changed. The list
-    /// is then ordered by that time and id, oldest first, and a `sort` whose
-    /// field or direction names another order is refused `validation_error`.
+    /// Inclusive lower bound on the time the item was last changed.
     pub updated_after: Option<String>,
     /// Exclusive upper bound on the time the item was last changed.
     pub updated_before: Option<String>,
-    /// An expression in the server's listing grammar, answered as the server
-    /// answers `filter` and refused `validation_error` where it refuses it.
-    /// A `backref` condition is refused `invalid`.
+    /// An expression in the server's listing grammar, answered as the server answers `filter` and refused `validation_error` where it refuses it.
     pub filter: Option<String>,
-    /// An item id: that item and every item it reaches along `parent-of`
-    /// edges, as far as the copy holds them.
+    /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     pub beneath: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
@@ -163,12 +146,7 @@ pub struct ListFilters {
 
 #[napi(object)]
 pub struct Sort {
-    /// The server's own names: `created_at`, `updated_at`, `occurred_at` or
-    /// `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`. A
-    /// property orders numbers and booleans (`false` before `true`) first,
-    /// then text, with items lacking it last in either direction; ties go by
-    /// id, oldest first. Left out, `created_at`, or `updated_at` beside
-    /// `updatedAfter`.
+    /// The server's own names: `created_at`, `updated_at`, `occurred_at` or `properties.<name>`, the name `a` to `z`, `0` to `9` and `_`.
     #[napi(ts_type = "\"created_at\" | \"updated_at\" | \"occurred_at\" | `properties.${string}`")]
     pub field: Option<String>,
     /// Left out, descending, or ascending beside `updatedAfter`.
@@ -191,8 +169,7 @@ pub struct Listing {
     pub completeness: Completeness,
 }
 
-/// The hits a local search answers, best match first, and whether the copy
-/// was whole.
+/// The hits a local search answers, best match first, and whether the copy was whole.
 #[napi(object)]
 pub struct Found {
     pub hits: Vec<SearchHit>,
@@ -206,33 +183,24 @@ pub struct HydrateReport {
     pub edge_types: Vec<String>,
     pub items: i64,
     pub edges: i64,
-    /// The listing pages this call read, those of a walk it then started
-    /// again from the first page included.
+    /// The listing pages this call read, those of a walk it then started again from the first page included.
     pub pages: i64,
-    /// The listing pages the hydration read in all, those of the interrupted
-    /// calls it resumed included.
+    /// The listing pages the hydration read in all, those of the interrupted calls it resumed included.
     pub pages_total: i64,
-    /// Whether this call carried on from the page an interrupted hydration
-    /// of the same slice had reached.
+    /// Whether this call carried on from the page an interrupted hydration of the same slice had reached.
     pub resumed: bool,
-    /// Why an interrupted hydration was filled again from the first page
-    /// rather than resumed, such as `slice_changed` or `head_aged_out`.
+    /// Why an interrupted hydration was filled again from the first page rather than resumed, such as `slice_changed` or `head_aged_out`.
     pub restarted: Option<String>,
-    /// Whether the copy was filled again over the rows it held, which it
-    /// answered marked stale meanwhile, rather than cleared first: so it is
-    /// filled when the event log let its cursor go and the instance, the reach
-    /// and the slice are those it was built under.
+    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the event log let its cursor go and the instance, the reach and the slice are those it was built under.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
     pub registered_types: Vec<String>,
     /// Declared types the instance did not hold and would not take.
     pub unregistered_types: Vec<UnregisteredType>,
-    /// Declared `app.*` types the instance held in another definition and now
-    /// holds as declared.
+    /// Declared `app.*` types the instance held in another definition and now holds as declared.
     pub replaced_types: Vec<String>,
-    /// Declared `app.*` types the instance holds in another definition and
-    /// would not replace; they stay as the server holds them.
+    /// Declared `app.*` types the instance holds in another definition and would not replace; they stay as the server holds them.
     pub unreplaced_types: Vec<UnregisteredType>,
 }
 
@@ -258,8 +226,7 @@ pub struct UnsentWrite {
     pub verdict: Option<String>,
 }
 
-/// The writes a store holds that the server has not taken, and the
-/// confirmation `removeStore` takes to lose exactly these.
+/// The writes a store holds that the server has not taken, and the confirmation `removeStore` takes to lose exactly these.
 #[napi(object)]
 pub struct UnsentWrites {
     /// In queue order.
@@ -279,18 +246,9 @@ pub struct SetAside {
     pub unread: i64,
     /// The id of each unread write whose id could be read.
     pub unread_ids: Vec<String>,
-    /// Whether every write the old queue holds was found, and every record
-    /// that decides how a carried write is sent, and of the bytes an earlier
-    /// set-aside keeps, was read; where not, or where a write did not read,
-    /// the store set aside may hold more, and every byte the cache held as
-    /// it was set aside stays until that store is removed or moved from
-    /// where the set-aside put it.
+    /// Whether every write the old queue holds was found, and every record that decides how a carried write is sent, and of the bytes an earlier set-aside keeps, was read; where not, or where a write did not read, the store set aside may hold more, and every byte the cache held as it was set aside stays until that store is removed or moved from where the set-aside put it.
     pub whole: bool,
-    /// The carried writes held blocked `record_unread`, because a record that
-    /// decides how each is sent could not be read; release one to send it
-    /// without that record. Where the store is built from another instance
-    /// than the one the write was made for, or that one cannot be told, a
-    /// release holds it `instance_changed` instead.
+    /// The carried writes held blocked `record_unread`, because a record that decides how each is sent could not be read; release one to send it without that record.
     pub record_unread: i64,
 }
 
@@ -310,13 +268,11 @@ pub struct CatchUpReport {
     /// Rows a read of `read_only` changed, which no event brought.
     pub read_only_held: i64,
     pub cursor: String,
-    /// The catch-up changed the catalog the copy holds. A catch-up that
-    /// fails says the same on its error, as `catalogChanged`.
+    /// The catch-up changed the catalog the copy holds.
     pub catalog_changed: bool,
     /// The fill of the tables the copy holds that were not whole.
     pub tables: tables::TableFill,
-    /// The tables whose state or rows the catch-up changed, its fill and the
-    /// events it applied included.
+    /// The tables whose state or rows the catch-up changed, its fill and the events it applied included.
     pub changed_tables: Vec<tables::ChangedTable>,
 }
 
@@ -337,8 +293,7 @@ impl From<marfa_core::CatchUpReport> for CatchUpReport {
 /// How the cache of fetched files chooses its budget.
 #[napi(string_enum = "snake_case")]
 pub enum FileBudgetKind {
-    /// The larger of 2 GiB and a tenth of the volume, held to what leaves a
-    /// twentieth of the volume free and never below 256 MiB.
+    /// The larger of 2 GiB and a tenth of the volume, held to what leaves a twentieth of the volume free and never below 256 MiB.
     Default,
     /// `bytes` bytes.
     Bytes,
@@ -349,8 +304,7 @@ pub enum FileBudgetKind {
 #[napi(object)]
 pub struct FileBudget {
     pub kind: FileBudgetKind,
-    /// The byte count, for `bytes` alone: a whole number from zero to
-    /// `Number.MAX_SAFE_INTEGER`.
+    /// The byte count, for `bytes` alone: a whole number from zero to `Number.MAX_SAFE_INTEGER`.
     pub bytes: Option<f64>,
 }
 
@@ -361,19 +315,15 @@ pub struct FileCache {
     pub setting: FileBudget,
     /// The budget in force, in bytes; null while every file fetched is kept.
     pub budget: Option<i64>,
-    /// The bytes of the files kept now; null where the cache could not be
-    /// read.
+    /// The bytes of the files kept now; null where the cache could not be read.
     pub held: Option<i64>,
     /// Why `held` is unknown; absent when it is known.
     pub held_unreadable: Option<String>,
     /// The default budget is 2 GiB because the disk could not be read.
     pub volume_unreadable: bool,
-    /// Why the files fetched last could not be kept out of backups; absent
-    /// once a fetched file is marked.
+    /// Why the files fetched last could not be kept out of backups; absent once a fetched file is marked.
     pub backup_mark_failure: Option<String>,
-    /// The files attached to items the copy holds, which stay on the device
-    /// outside the budget; absent from the start of a hydration until one
-    /// completes, for a folder's copy, and where the cache could not be read.
+    /// The files attached to items the copy holds, which stay on the device outside the budget; absent from the start of a hydration until one completes, for a folder's copy, and where the cache could not be read.
     pub attachments: Option<Attachments>,
 }
 
@@ -382,14 +332,11 @@ pub struct FileCache {
 pub enum NotHeldReason {
     /// No fetch of them has been asked for since they became an attachment.
     NotFetched,
-    /// The volume had no room for them, or for an attachment before them in
-    /// the same fetch.
+    /// The volume had no room for them, or for an attachment before them in the same fetch.
     NoRoom,
-    /// The server, or the link it gave, could not be reached, or the link
-    /// stopped sending part way.
+    /// The server, or the link it gave, could not be reached, or the link stopped sending part way.
     Unreachable,
-    /// The server asked for a wait longer than a fetch of attachments
-    /// makes, before them or an attachment before them in the same fetch.
+    /// The server asked for a wait longer than a fetch of attachments makes, before them or an attachment before them in the same fetch.
     RateLimited,
     /// The server holds no bytes by that hash.
     Absent,
@@ -429,8 +376,7 @@ pub struct Attachments {
 /// What a fetch of the attachments did.
 #[napi(object)]
 pub struct KeptFetch {
-    /// The files whose bytes it fetched, counted once for files that share
-    /// them.
+    /// The files whose bytes it fetched, counted once for files that share them.
     pub fetched: i64,
     pub fetched_bytes: i64,
     /// The attachments after it, as the state report gives them.
@@ -449,19 +395,14 @@ pub struct Status {
     pub event_cursor: Option<String>,
     pub hydration: Hydration,
     pub items: i64,
-    /// While a hydration fills the copy, how many items its slice held on the
-    /// server when it started; absent where the server did not count them.
+    /// While a hydration fills the copy, how many items its slice held on the server when it started; absent where the server did not count them.
     pub items_expected: Option<i64>,
-    /// While a hydration fills the copy, how many rows its listings have
-    /// brought, the figure to set against `items_expected`.
+    /// While a hydration fills the copy, how many rows its listings have brought, the figure to set against `items_expected`.
     pub items_listed: Option<i64>,
     pub edges: i64,
-    /// Moves each time a refresh changes the catalog; absent where the copy
-    /// has never held one.
+    /// Moves each time a refresh changes the catalog; absent where the copy has never held one.
     pub catalog_version: Option<i64>,
-    /// When the copy last finished a pull from the server without error, an
-    /// RFC 3339 UTC timestamp; absent where it has not since the store was
-    /// made or a hydration last cleared it.
+    /// When the copy last finished a pull from the server without error, an RFC 3339 UTC timestamp; absent where it has not since the store was made or a hydration last cleared it.
     pub synced_at: Option<String>,
     pub file_cache: FileCache,
 }
@@ -474,12 +415,10 @@ pub struct TypeField {
     #[napi(js_name = "type")]
     pub type_: String,
     pub required: bool,
-    /// The name an app shows for the field: the nearest one its type's chain
-    /// names, else one made from its name, such as `Due At` for `due_at`.
+    /// The name an app shows for the field: the nearest one its type's chain names, else one made from its name, such as `Due At` for `due_at`.
     pub label: String,
     pub description: Option<String>,
-    /// The type that declares it: the type itself, or the nearest one it
-    /// inherits the field from.
+    /// The type that declares it: the type itself, or the nearest one it inherits the field from.
     pub declared_by: String,
     /// The definition whole, as the server answers it.
     #[napi(ts_type = "Record<string, unknown>")]
@@ -507,15 +446,12 @@ pub struct TypePlugin {
 pub struct ItemType {
     pub id: String,
     pub label: Option<String>,
-    /// The name an app shows for more than one item of the type, such as
-    /// `People`: the type's own, else one made from its label.
+    /// The name an app shows for more than one item of the type, such as `People`: the type's own, else one made from its label.
     pub plural: String,
     pub description: Option<String>,
     pub parent: Option<String>,
     pub version: i64,
-    /// The `revision` the server last answered for the type, to send back as the `revision` of a
-    /// `PUT` or `DELETE /types/{id}` (`types/revision-put-current`). It changes when the copy
-    /// syncs a changed type. Absent where the catalog carries none, such as a type Marfa ships.
+    /// The `revision` the server last answered for the type, to send back as the `revision` of a `PUT` or `DELETE /types/{id}` (`types/revision-put-current`).
     pub revision: Option<String>,
     pub fields: Vec<TypeField>,
     /// Each table the type declares or inherits, by name.
@@ -523,8 +459,7 @@ pub struct ItemType {
     pub tables: serde_json::Value,
     pub title_field: Option<String>,
     pub body_field: Option<String>,
-    /// False where an item's body does not name it, such as a highlight's
-    /// passage (`types/item-name-fields`).
+    /// False where an item's body does not name it, such as a highlight's passage (`types/item-name-fields`).
     pub name_from_body: bool,
     /// The Iconify icon ID, `<set>:<name>`, such as `lucide:book-open`.
     pub icon: Option<String>,
@@ -536,9 +471,7 @@ pub struct ItemType {
     pub origin: TypeOrigin,
     /// The plugin that installed the type, absent for any other origin.
     pub plugin: Option<TypePlugin>,
-    /// Whether a person can create items of the type. `false` for a `system.*` or `app.*` type and
-    /// for one connectors hold read only; it restricts no write and says nothing of what this
-    /// credential may write.
+    /// Whether a person can create items of the type.
     pub creatable: bool,
 }
 
@@ -575,15 +508,13 @@ pub struct EdgeType {
     pub cascade_on_delete: String,
     pub properties: Vec<TypeField>,
     pub shipped: bool,
-    /// Whether the server refuses an edge of this type that closes a cycle
-    /// through other edges of the type.
+    /// Whether the server refuses an edge of this type that closes a cycle through other edges of the type.
     pub acyclic: bool,
     /// Whether the server refuses a source its own target constraints admit.
     pub flat: bool,
 }
 
-/// An item to name and preview: its type and properties, and its id where
-/// the copy may hold it, so a part is named after its host.
+/// An item to name and preview: its type and properties, and its id where the copy may hold it, so a part is named after its host.
 #[napi(object)]
 pub struct ItemDisplayInput {
     #[napi(js_name = "type")]
@@ -593,8 +524,7 @@ pub struct ItemDisplayInput {
     pub id: Option<String>,
 }
 
-/// How a device shows an item: its name and a line of preview text, each
-/// null where the item has nothing to show.
+/// How a device shows an item: its name and a line of preview text, each null where the item has nothing to show.
 #[napi(object)]
 pub struct ItemDisplay {
     pub name: Option<String>,
@@ -705,19 +635,13 @@ pub enum BlockedReason {
     KeySpent,
     AncestorUnavailable,
     ConflictUnresolved,
-    /// The write keeps meeting an environmental failure while the server
-    /// answers other writes.
+    /// The write keeps meeting an environmental failure while the server answers other writes.
     FailingAlone,
-    /// The write was queued against an instance other than the one the copy
-    /// has been built from since, and is sent only once released.
+    /// The write was queued against an instance other than the one the copy has been built from since, and is sent only once released.
     InstanceChanged,
-    /// The write was carried from a store set aside where a record that
-    /// decides how it is sent could not be read, and is sent only once
-    /// released.
+    /// The write was carried from a store set aside where a record that decides how it is sent could not be read, and is sent only once released.
     RecordUnread,
-    /// The device queued the write to put back what it held that a server
-    /// restored to an earlier point no longer holds, and it is sent only once
-    /// released.
+    /// The device queued the write to put back what it held that a server restored to an earlier point no longer holds, and it is sent only once released.
     ServerRestored,
 }
 
@@ -728,8 +652,7 @@ pub enum Handle {
     Reader,
 }
 
-/// What the server made of a write: one of six, and absent while the write
-/// is unanswered.
+/// What the server made of a write: one of six, and absent while the write is unanswered.
 #[napi(discriminant = "verdict", discriminant_case = "camelCase")]
 pub enum Verdict {
     Accepted,
@@ -747,15 +670,12 @@ pub enum Verdict {
     Refused {
         refusal: Refusal,
     },
-    /// Stopped until something outside the queue changes. A write held
-    /// behind another that has no answer yet is not blocked: it has no
-    /// verdict, and its `waiting` says so.
+    /// Stopped until something outside the queue changes.
     Blocked {
         reason: BlockedReason,
         refusal: Option<Refusal>,
     },
-    /// Refused until the ceiling; released by id. The row's `answer` holds
-    /// the last answer it got.
+    /// Refused until the ceiling; released by id.
     Dead,
 }
 
@@ -763,8 +683,7 @@ pub enum Verdict {
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {
-    /// The server's code verbatim, or the sentence naming the write this one
-    /// waited on where that write was refused.
+    /// The server's code verbatim, or the sentence naming the write this one waited on where that write was refused.
     pub reason: String,
     /// The code in the server's envelope, where the server refused it.
     pub code: Option<String>,
@@ -840,13 +759,10 @@ pub struct Draft {
     /// Where it was captured, in degrees. Both or neither.
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// Edge type to the ids of the items it points at. They are queued and
-    /// sent with the create as one write: if the server refuses any, it makes
-    /// none, and the create stays in the queue as refused.
+    /// Edge type to the ids of the items it points at.
     #[napi(ts_type = "Record<string, string[]>")]
     pub edges: Option<std::collections::HashMap<String, Vec<String>>>,
-    /// The version this create is conditional on, where its natural key
-    /// resolves a row the server holds.
+    /// The version this create is conditional on, where its natural key resolves a row the server holds.
     pub base_version: Option<i64>,
 }
 
@@ -863,20 +779,10 @@ pub struct Edit {
     /// When the item's content happened.
     pub occurred_at: Option<String>,
     /// Gives the item no time of its own again, so it is its creation time.
-    /// Refused beside `occurredAt`.
     pub clear_occurred_at: Option<bool>,
-    /// Properties to remove from the item. Every other property stays as the
-    /// row holds it. A name the item lacks is not an error; one also in
-    /// `properties`, or a field the type requires, is refused before anything
-    /// is queued.
+    /// Properties to remove from the item.
     pub clear_properties: Option<Vec<String>>,
-    /// The server refuses the change, merging none of it, where the item has
-    /// moved past `baseVersion`: the queued write is refused with the reason
-    /// `version_conflict`, and the copy shows the item as the server holds
-    /// it. A `baseVersion` older than the copy holds throws `version_conflict`
-    /// and queues nothing, except `0` read behind this copy's own create that
-    /// the server has yet to answer: it is queued on the version that create
-    /// made, and the server refuses it if the item has moved since.
+    /// The server refuses the change, merging none of it, where the item has moved past `baseVersion`: the queued write is refused with the reason `version_conflict`, and the copy shows the item as the server holds it.
     pub exact: Option<bool>,
 }
 
@@ -891,8 +797,7 @@ pub struct EdgeDraft {
     pub id: Option<String>,
 }
 
-/// A change to an edge's properties, a move of one of its ends, or both,
-/// and the version it was read at.
+/// A change to an edge's properties, a move of one of its ends, or both, and the version it was read at.
 #[napi(object)]
 pub struct EdgeEdit {
     #[napi(ts_type = "Record<string, unknown>")]
@@ -924,16 +829,13 @@ pub struct QueuedWrite {
     pub idempotency_key: String,
     /// The writes this one cannot go without, and is refused with.
     pub depends_on: Vec<String>,
-    /// The write ahead of this one to the same item or edge, which it goes
-    /// out after and is not refused with.
+    /// The write ahead of this one to the same item or edge, which it goes out after and is not refused with.
     pub follows: Option<String>,
     /// Absent while the server has not answered it.
     pub verdict: Option<Verdict>,
-    /// Held behind a write that has no answer yet: `depends_on` and
-    /// `follows` say which.
+    /// Held behind a write that has no answer yet: `depends_on` and `follows` say which.
     pub waiting: bool,
-    /// The body the write sends, or sent: a refused write's content stays
-    /// readable here until it is discarded.
+    /// The body the write sends, or sent: a refused write's content stays readable here until it is discarded.
     #[napi(ts_type = "Record<string, unknown>")]
     pub body: serde_json::Value,
     /// The server's answer, whole, as it arrived.
@@ -949,16 +851,11 @@ pub struct QueuedWrite {
     pub batched_with: Option<String>,
     /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
-    /// The write's queue number, given when it was queued: higher than that of
-    /// every write the store queued before it, never given twice and never
-    /// changed. Not the order writes are sent in, which a hydration changes
-    /// when it puts kept row writes first.
+    /// The write's queue number, given when it was queued: higher than that of every write the store queued before it, never given twice and never changed.
     pub seq: i64,
     pub queued_at: String,
     pub answered_at: Option<String>,
-    /// The highest `seq` the store had given when the answer was stored, so
-    /// a write was queued before the answer when its `seq` is no higher.
-    /// Absent while unanswered, and for an answer stored before it was kept.
+    /// The highest `seq` the store had given when the answer was stored, so a write was queued before the answer when its `seq` is no higher.
     pub answered_after_seq: Option<i64>,
 }
 
@@ -978,16 +875,14 @@ fn row_conflicts(conflicts: Vec<marfa_core::RowConflict>) -> Vec<RowConflict> {
         .collect()
 }
 
-/// What a write met that was no answer to it: the HTTP status, absent where
-/// nothing answered, and the start of the answer's body when it is text.
+/// What a write met that was no answer to it: the HTTP status, absent where nothing answered, and the start of the answer's body when it is text.
 #[napi(object)]
 pub struct LastFailure {
     pub status: Option<u32>,
     pub text: Option<String>,
 }
 
-/// How a file is attached. Every field has a default: the MIME type from the
-/// file's extension, the title from its name, the type from the MIME type.
+/// How a file is attached.
 #[napi(object)]
 #[derive(Default)]
 pub struct Attachment {
@@ -998,15 +893,13 @@ pub struct Attachment {
     pub tier: Option<Tier>,
 }
 
-/// The three writes an attachment is, in the order they go out, and the
-/// text that embeds the file in the item's body.
+/// The three writes an attachment is, in the order they go out, and the text that embeds the file in the item's body.
 #[napi(object)]
 pub struct Attached {
     pub upload: QueuedWrite,
     pub item: QueuedWrite,
     pub edge: QueuedWrite,
-    /// `![[title]]`; absent where the file's title cannot name it alone
-    /// among the item's attachments.
+    /// `![[title]]`; absent where the file's title cannot name it alone among the item's attachments.
     pub embed: Option<String>,
 }
 
@@ -1020,8 +913,7 @@ pub struct DrainVerdict {
     pub edge_id: Option<String>,
     pub verdict: Option<Verdict>,
     pub refusals: i64,
-    /// The server answered from its record of this idempotency key rather
-    /// than writing again.
+    /// The server answered from its record of this idempotency key rather than writing again.
     pub replayed: bool,
     /// What a `conflicted` row write replaced unseen.
     pub conflicts: Vec<RowConflict>,
@@ -1033,27 +925,18 @@ pub struct DrainReport {
     /// Writes the server answered this drain, whatever it answered.
     pub answered: i64,
     pub held: i64,
-    /// Writes it could not deliver, each still waiting, uncounted, for the
-    /// next drain.
+    /// Writes it could not deliver, each still waiting, uncounted, for the next drain.
     pub undelivered: i64,
-    /// Writes it gave a verdict without sending them: refused for a write
-    /// they waited on or for bytes no longer held, or settled by another
-    /// write's answer.
+    /// Writes it gave a verdict without sending them: refused for a write they waited on or for bytes no longer held, or settled by another write's answer.
     pub unsent: i64,
-    /// Writes whose request could not be made: each is counted against its
-    /// write and waits for the next drain, or is dead at the ceiling. The
-    /// writes a refused credential parks are counted in `stopped`.
+    /// Writes whose request could not be made: each is counted against its write and waits for the next drain, or is dead at the ceiling.
     pub unmade: i64,
-    /// Why the drain ended before the queue was through: the server could
-    /// not be reached, failed, or asked to be left alone for a while.
+    /// Why the drain ended before the queue was through: the server could not be reached, failed, or asked to be left alone for a while.
     pub unavailable: Option<String>,
     pub verdicts: Vec<DrainVerdict>,
-    /// Why the drain stopped: the server refused the credential, and every
-    /// write waits until it is replaced.
+    /// Why the drain stopped: the server refused the credential, and every write waits until it is replaced.
     pub stopped: Option<String>,
-    /// The sources the server said this credential's key does not claim,
-    /// where a create naming one was refused for it: every create naming
-    /// one is blocked `credential_refused` until the key claims it.
+    /// The sources the server said this credential's key does not claim, where a create naming one was refused for it: every create naming one is blocked `credential_refused` until the key claims it.
     pub unclaimed_sources: Vec<String>,
     pub retry_after_seconds: Option<i64>,
 }
@@ -1206,8 +1089,7 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 impl TryFrom<FileBudget> for marfa_core::FileBudget {
     type Error = marfa_core::CoreError;
 
-    /// Checked as a JavaScript number, before any conversion: napi's integer
-    /// conversion truncates a fraction and reads NaN and infinity as zero.
+    /// Checked as a JavaScript number, before any conversion: napi's integer conversion truncates a fraction and reads NaN and infinity as zero.
     fn try_from(budget: FileBudget) -> std::result::Result<Self, Self::Error> {
         match (budget.kind, budget.bytes) {
             (FileBudgetKind::Default, None) => Ok(marfa_core::FileBudget::Default),
@@ -1452,17 +1334,14 @@ fn object(value: Option<serde_json::Value>) -> Result<serde_json::Map<String, se
     }
 }
 
-/// A link in a text, as `linkParts` reads it. Every position is a range of
-/// UTF-16 code units in the text, as a JavaScript string counts them.
+/// A link in a text, as `linkParts` reads it.
 #[napi(object)]
 pub struct LinkParts {
     /// As it appears in the text, brackets included.
     pub text: String,
     pub start: i64,
     pub end: i64,
-    /// The text between the brackets, trimmed, with an escaped pipe in a table
-    /// cell read as the bar: what the link is bound by and what
-    /// `linkCandidates` takes.
+    /// The text between the brackets, trimmed, with an escaped pipe in a table cell read as the bar: what the link is bound by and what `linkCandidates` takes.
     pub target: String,
     /// What the link names. Empty for a link to a heading of the same text.
     pub name: LinkPart,
@@ -1487,8 +1366,7 @@ pub enum LinkState {
     Bound,
     /// More than one item the copy holds answers to it.
     Ambiguous,
-    /// No item, or one the copy cannot tell is the only one, since it holds a
-    /// slice: the server's lookup decides.
+    /// No item, or one the copy cannot tell is the only one, since it holds a slice: the server's lookup decides.
     Unresolved,
 }
 
@@ -1500,9 +1378,7 @@ pub struct LinkCandidates {
     pub state: LinkState,
     /// The item it names, where `state` is `bound`.
     pub item: Option<String>,
-    /// Every item outside the bin the copy holds that answers to the link's
-    /// name, by id, title or file path, without regard to case or Unicode
-    /// form; and the bound item.
+    /// Every item outside the bin the copy holds that answers to the link's name, by id, title or file path, without regard to case or Unicode form; and the bound item.
     pub candidates: Vec<String>,
 }
 
@@ -1514,8 +1390,7 @@ fn link_part(part: marfa_core::LinkPart) -> LinkPart {
     }
 }
 
-/// Every link in `text` in order, repeats included, split as Marfa reads it,
-/// with each part's place in the text. Needs no store.
+/// Every link in `text` in order, repeats included, split as Marfa reads it, with each part's place in the text.
 #[napi]
 pub fn link_parts(text: String) -> Vec<LinkParts> {
     marfa_core::link_parts(&text)
@@ -1666,8 +1541,7 @@ fn error_object<'env>(env: &'env Env, error: &marfa_core::CoreError) -> Result<O
     Ok(thrown)
 }
 
-/// In `compute`, on a thread that cannot make a JS value: the core's error is
-/// kept for `reject`, which can, and the plain message goes meanwhile.
+/// In `compute`, on a thread that cannot make a JS value: the core's error is kept for `reject`, which can, and the plain message goes meanwhile.
 fn record(slot: &mut Option<marfa_core::CoreError>, error: marfa_core::CoreError) -> Error {
     let plain = Error::new(napi::Status::GenericFailure, describe(&error).0);
     *slot = Some(error);
@@ -1878,13 +1752,10 @@ pub struct Thumbnail {
     pub bytes: Buffer,
 }
 
-/// What a held stream changed in the copy, what became of the server, or
-/// what became of the queue it drained then, told apart by `kind`; and, from
-/// a watch only, a save or a failure. `cursor` is the cursor held after it.
+/// What a held stream changed in the copy, what became of the server, or what became of the queue it drained then, told apart by `kind`; and, from a watch only, a save or a failure.
 #[napi(discriminant = "kind", discriminant_case = "camelCase")]
 pub enum Change {
-    /// An event the stream applied, by the event's type, with the item or
-    /// edge it was about.
+    /// An event the stream applied, by the event's type, with the item or edge it was about.
     Applied {
         event: String,
         item_id: Option<String>,
@@ -1895,27 +1766,19 @@ pub enum Change {
     CatalogChanged { cursor: String },
     /// No stream can be had, for `reason`; told once until one is had again.
     ServerUnreachable { reason: String, cursor: String },
-    /// A stream is had again. Where a drain has work queued, the follow
-    /// drains once and tells `queueDrained` or `queueNotDrained`.
+    /// A stream is had again.
     ServerReachable { cursor: String },
-    /// The queue was drained once a stream was had again, and what that
-    /// drain did, as `drain` returns it.
+    /// The queue was drained once a stream was had again, and what that drain did, as `drain` returns it.
     QueueDrained { report: DrainReport, cursor: String },
-    /// The drain started once a stream was had again ended with an error:
-    /// `code` is the same word a thrown error carries, and `reason` its
-    /// message. The answers it had recorded stay recorded.
+    /// The drain started once a stream was had again ended with an error: `code` is the same word a thrown error carries, and `reason` its message.
     QueueNotDrained {
         code: String,
         reason: String,
         cursor: String,
     },
-    /// Told by a watch of a reading handle: another process saved to the
-    /// store, which now has this data version.
+    /// Told by a watch of a reading handle: another process saved to the store, which now has this data version.
     Saved { data_version: i64, cursor: String },
-    /// Told by a watch, once, when what feeds it fails: `code` is the same
-    /// word a thrown error carries, and `reason` its message. A follow that
-    /// failed holds no stream until the next hydration or catch-up; a reading
-    /// handle's reads go on, and the first that works is told as `saved`.
+    /// Told by a watch, once, when what feeds it fails: `code` is the same word a thrown error carries, and `reason` its message.
     WatchFailed {
         code: String,
         reason: String,
@@ -1947,8 +1810,6 @@ impl From<&marfa_core::Change> for Change {
             marfa_core::ChangeEvent::ServerReachable => Change::ServerReachable { cursor },
             marfa_core::ChangeEvent::QueueDrained(report) => match report_of(report.clone()) {
                 Ok(report) => Change::QueueDrained { report, cursor },
-                // A report whose verdict cannot be read is told as a drain
-                // that failed with that error.
                 Err(error) => not_drained(&error, cursor),
             },
             marfa_core::ChangeEvent::QueueNotDrained(error) => not_drained(error, cursor),
@@ -1983,9 +1844,7 @@ enum Told {
     End(Option<marfa_core::CoreError>),
 }
 
-/// A held stream or a place in a store's watch, stopped by `stop` or by being
-/// collected. A follow ends within a quarter second of either, and `onEnd` is
-/// called once it has.
+/// A held stream or a place in a store's watch, stopped by `stop` or by being collected.
 #[napi]
 pub struct Subscription {
     ending: Ending,
@@ -2007,22 +1866,14 @@ impl Subscription {
     }
 }
 
-/// The follow's thread holds the core, and with it the writer's claim on
-/// the store, so a subscription nobody holds any more must end it. Node
-/// drops it when it is collected and when its environment is torn down, a
-/// worker's included, so either ends the follow. A place in a watch is
-/// left the same way.
+/// The follow's thread holds the core, and with it the writer's claim on the store, so a subscription nobody holds any more must end it.
 impl Drop for Subscription {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-/// Both callbacks of a listener on one queue, so `onEnd` runs after every
-/// `onChange` sent before it; two would keep no order between them. Its own
-/// function does nothing: each call is made here, where a throw can be caught
-/// and `stop` called, and `onEnd` is then given an error whose `code` is
-/// `listener_threw`. Neither callback keeps the process alive.
+/// Both callbacks of a listener on one queue, so `onEnd` runs after every `onChange` sent before it; two would keep no order between them.
 fn told_by(
     env: Env,
     on_change: Function<Change, ()>,
@@ -2090,13 +1941,7 @@ pub struct MarfaCore {
     inner: Arc<marfa_core::Core>,
 }
 
-/// Raised to end a `hydrate`, `catchUp` or `drain` it was given to, soon
-/// after, with an error coded `canceled`. What the call had taken is
-/// consistent: a hydration left unfinished answers lists and searches marked
-/// partial, and takes writes only to the rows it holds and new ones, and no edge writes, until a hydration completes (the next one of the same slice carries on from the page it reached where it can), a catch-up keeps the cursor it reached, and a drain leaves what it had not sent queued, and
-/// an upload or item or edge write it had in flight queued as sent, for the
-/// next drain to send again under the same key. A raised `Stop` stays raised, so a call given one
-/// afterwards ends at once.
+/// Raised to end a `hydrate`, `catchUp` or `drain` it was given to, soon after, with an error coded `canceled`.
 #[napi]
 pub struct Stop {
     flag: Arc<AtomicBool>,
@@ -2398,8 +2243,7 @@ pub struct FetchBlob {
 
 #[napi]
 impl Task for FetchBlob {
-    /// Holds the bytes from every trim until the promise resolves: the
-    /// JavaScript thread may be busy long after the work is done.
+    /// Holds the bytes from every trim until the promise resolves: the JavaScript thread may be busy long after the work is done.
     type Output = marfa_core::BlobPath;
     type JsValue = String;
 
@@ -2440,8 +2284,7 @@ impl Task for Drain {
 
 #[napi]
 impl MarfaCore {
-    /// Opens a store another process writes, to read it only: never the
-    /// writer, never a write, and a path with no store is refused.
+    /// Opens a store another process writes, to read it only: never the writer, never a write, and a path with no store is refused.
     #[napi(factory)]
     pub fn open_reader(env: Env, path: String) -> Result<MarfaCore> {
         let core = marfa_core::Core::open_reader(path).map_err(|error| failure(env, error))?;
@@ -2571,13 +2414,7 @@ impl MarfaCore {
         })
     }
 
-    /// Replaces the store at `path` that `open` refuses with `wrong_schema`
-    /// by an empty one, and opens it. Refuses with `reading_handle` while
-    /// another process writes the store, with `wrong_schema` and its `unsent`
-    /// count while it holds a write the server has not taken, and with
-    /// `invalid` where `open` would not refuse it, leaving the store as it is.
-    /// The new store keeps only the old store's file budget, so what else
-    /// only the old store held, such as pins, is lost: read it first.
+    /// Replaces the store at `path` that `open` refuses with `wrong_schema` by an empty one, and opens it.
     #[napi(factory)]
     pub fn replace_refused(
         env: Env,
@@ -2621,9 +2458,7 @@ impl MarfaCore {
         marfa_core::Core::remove_store_losing_all(path).map_err(|error| failure(env, error))
     }
 
-    /// Lists the unsent writes of a store of any build, a refused one
-    /// included, with the confirmation `removeStore` takes; see BINDINGS.md
-    /// for refusals.
+    /// Lists the unsent writes of a store of any build, a refused one included, with the confirmation `removeStore` takes; see BINDINGS.md for refusals.
     #[napi]
     pub fn read_unsent(env: Env, path: String) -> Result<UnsentWrites> {
         let unsent = marfa_core::Core::read_unsent(path).map_err(|error| failure(env, error))?;
@@ -2643,30 +2478,13 @@ impl MarfaCore {
         })
     }
 
-    /// Reads every page of the store at `path`, and checks each index against
-    /// its rows. Refuses with `store_damaged`, naming it and how many writes
-    /// its queue holds that the server has not taken as `unsent`, where
-    /// SQLite cannot read it, with `wrong_schema`
-    /// where another build made it, and with `reading_handle` while another
-    /// process, or another `MarfaCore` in this one, writes it. Changes
-    /// nothing, and reads the whole file, so it takes longer the larger the
-    /// store.
+    /// Reads every page of the store at `path`, and checks each index against its rows.
     #[napi]
     pub fn check_store(env: Env, path: String) -> Result<()> {
         marfa_core::Core::check_store(path).map_err(|error| failure(env, error))
     }
 
-    /// Sets aside the store at `path`, which `open` refuses with
-    /// `store_damaged`: moves it and its logs to `<path>.damaged-<n>` beside
-    /// it (beside the file a symbolic link at `path` leads to), never deleting them, and makes a new store at `path` that carries
-    /// every write its queue lets be read, under its id and idempotency key,
-    /// with its body, base version and verdict, and the server and instance it
-    /// was built from. Close every `MarfaCore` on the store first. The new
-    /// store holds no copy: hydrate it, then drain, to send what it carries.
-    /// Refuses with `invalid` a store that opens as it is or a folder's store,
-    /// with `wrong_schema` a store another build made, and with
-    /// `reading_handle` while another process writes it. One that stopped
-    /// part way is finished by calling again.
+    /// Sets aside the store at `path`, which `open` refuses with `store_damaged`: moves it and its logs to `<path>.damaged-<n>` beside it (beside the file a symbolic link at `path` leads to), never deleting them, and makes a new store at `path` that carries every write its queue lets be read, under its id and idempotency key, with its body, base version and verdict, and the server and instance it was built from.
     #[napi]
     pub fn set_aside_damaged(env: Env, path: String) -> Result<SetAside> {
         let done =
@@ -2681,12 +2499,7 @@ impl MarfaCore {
         })
     }
 
-    /// Replaces the local copy with the declared types at `tier`, one tier or
-    /// `all` for both. `["*"]` alone is every type but the hidden ones (`system.*`
-    /// and `app.*`), hydrated in
-    /// one pass with no need to read the catalog and name its types first;
-    /// beside hidden types it adds them, and beside any other type it is
-    /// refused `invalid`.
+    /// Replaces the local copy with the declared types at `tier`, one tier or `all` for both.
     #[napi]
     pub fn hydrate(
         &self,
@@ -2742,8 +2555,7 @@ impl MarfaCore {
         })
     }
 
-    /// Stops holding a row by id; one the slice does not take goes, unless
-    /// writes to it still wait.
+    /// Stops holding a row by id; one the slice does not take goes, unless writes to it still wait.
     #[napi]
     pub fn unpin(&self, env: Env, id: String) -> Result<PinReport> {
         Ok(PinReport {
@@ -2845,11 +2657,7 @@ impl MarfaCore {
             .map(item))
     }
 
-    /// What each of `targets`, the text between a link's brackets as
-    /// `linkParts` gives it, could name from the copy alone, in order. With
-    /// `item`, each is read as a link in that item's body: `bound` where
-    /// saving it there would make its edge. Refuses `item_not_found` for an
-    /// item the copy does not hold.
+    /// What each of `targets`, the text between a link's brackets as `linkParts` gives it, could name from the copy alone, in order.
     #[napi]
     pub fn link_candidates(
         &self,
@@ -2908,8 +2716,7 @@ impl MarfaCore {
             .collect())
     }
 
-    /// The ID of the item a conflicted copy was made from, or `null` where
-    /// `id` is not a held conflicted copy outside the bin.
+    /// The ID of the item a conflicted copy was made from, or `null` where `id` is not a held conflicted copy outside the bin.
     #[napi]
     pub fn original_of_conflicted_copy(&self, env: Env, id: String) -> Result<Option<String>> {
         self.inner
@@ -2917,8 +2724,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// The held conflicted copies made from `id` that are outside the bin,
-    /// oldest link first.
+    /// The held conflicted copies made from `id` that are outside the bin, oldest link first.
     #[napi]
     pub fn conflicted_copies_of(&self, env: Env, id: String) -> Result<Vec<Item>> {
         Ok(self
@@ -2979,13 +2785,7 @@ impl MarfaCore {
         })
     }
 
-    /// Declares the types this app saves, each an object with its `id`, its
-    /// `fields` and whatever else a type carries. A copy that has never
-    /// reached a server checks what it queues against them and the types
-    /// Marfa ships, and a hydration registers the ones the instance
-    /// lacks, where the key may. An app declares only types under `app.`, and a
-    /// set that names another is refused. The call is the app's whole set and
-    /// replaces every earlier declaration.
+    /// Declares the types this app saves, each an object with its `id`, its `fields` and whatever else a type carries.
     #[napi]
     pub fn declare_types(
         &self,
@@ -2997,9 +2797,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// The declarations this copy holds, by id, with the empty `fields` and
-    /// the `version` a registration needs filled in where the app left them
-    /// out.
+    /// The declarations this copy holds, by id, with the empty `fields` and the `version` a registration needs filled in where the app left them out.
     #[napi(ts_return_type = "Record<string, unknown>[]")]
     pub fn declared_types(&self, env: Env) -> Result<Vec<serde_json::Value>> {
         self.inner
@@ -3029,10 +2827,7 @@ impl MarfaCore {
         ))
     }
 
-    /// The name and preview text of each item, in order, by the copy's
-    /// held catalog and rows. An unknown type is named by the fallback fields. An
-    /// item given with its id is named after its host where it is a part
-    /// the copy holds a host for.
+    /// The name and preview text of each item, in order, by the copy's held catalog and rows.
     #[napi]
     pub fn item_displays(
         &self,
@@ -3081,9 +2876,7 @@ impl MarfaCore {
         ))
     }
 
-    /// The server's item types and edge types, read from it now, so a caller
-    /// can choose a slice before a first hydration. Nothing in the copy
-    /// changes. `no_server` for a copy with no server.
+    /// The server's item types and edge types, read from it now, so a caller can choose a slice before a first hydration.
     #[napi]
     pub fn server_catalog(&self, stop: Option<&Stop>) -> AsyncTask<ReadServerCatalog> {
         AsyncTask::new(ReadServerCatalog {
@@ -3093,8 +2886,7 @@ impl MarfaCore {
         })
     }
 
-    /// Which handle this process holds: the one that may write, or a second
-    /// opener that reads and refuses every write.
+    /// Which handle this process holds: the one that may write, or a second opener that reads and refuses every write.
     #[napi]
     pub fn held_handle(&self) -> Handle {
         match self.inner.handle() {
@@ -3141,9 +2933,7 @@ impl MarfaCore {
         )
     }
 
-    /// Changes an item in the local copy and queues the change, based on a
-    /// version read before the one the copy holds now, which the server
-    /// merges the change against.
+    /// Changes an item in the local copy and queues the change, based on a version read before the one the copy holds now, which the server merges the change against.
     #[napi]
     pub fn update_item_as_read(&self, env: Env, id: String, edit: Edit) -> Result<QueuedWrite> {
         let edit = edit_of(edit)?;
@@ -3166,9 +2956,7 @@ impl MarfaCore {
         )
     }
 
-    /// Takes an item out of the bin and queues the restore: locally where the
-    /// copy holds it, and by id where it does not, the item arriving once the
-    /// server answers where the slice takes it.
+    /// Takes an item out of the bin and queues the restore: locally where the copy holds it, and by id where it does not, the item arriving once the server answers where the slice takes it.
     #[napi]
     pub fn restore_item(&self, env: Env, id: String) -> Result<QueuedWrite> {
         queued(
@@ -3179,9 +2967,7 @@ impl MarfaCore {
         )
     }
 
-    /// Moves an item to another lifecycle state. With `from`, the state the
-    /// person saw it in, throws `state_conflict` and queues nothing where the
-    /// copy shows another.
+    /// Moves an item to another lifecycle state.
     #[napi]
     pub fn transition_item(
         &self,
@@ -3198,9 +2984,7 @@ impl MarfaCore {
         )
     }
 
-    /// Throws the error `createEdge` would throw for `draft` now, and
-    /// queues nothing. Returning is not the server's verdict, which a queued
-    /// edge still meets.
+    /// Throws the error `createEdge` would throw for `draft` now, and queues nothing.
     #[napi]
     pub fn check_edge(&self, env: Env, draft: EdgeDraft) -> Result<()> {
         let draft = marfa_core::EdgeDraft {
@@ -3215,10 +2999,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// Throws the error `updateEdge` would throw for a move of edge `id`'s
-    /// end now, whatever version the edit would carry, and queues nothing. A
-    /// move onto the end the edge holds already changes nothing and returns.
-    /// Returning is not the server's verdict, which a queued move still meets.
+    /// Throws the error `updateEdge` would throw for a move of edge `id`'s end now, whatever version the edit would carry, and queues nothing.
     #[napi]
     pub fn check_edge_move(&self, env: Env, id: String, moves: EdgeMove) -> Result<()> {
         let end = match moves.end {
@@ -3248,8 +3029,7 @@ impl MarfaCore {
         )
     }
 
-    /// Answers `null` for an edit that names no property and no new end, which
-    /// queues no write.
+    /// Answers `null` for an edit that names no property and no new end, which queues no write.
     #[napi]
     pub fn update_edge(&self, env: Env, id: String, edit: EdgeEdit) -> Result<Option<QueuedWrite>> {
         let (from_id, to_id) = match edit.moves {
@@ -3319,9 +3099,7 @@ impl MarfaCore {
         )
     }
 
-    /// Writes one extension namespace, as its own write. `readRevision` is
-    /// the namespace's `revision` as a read answered it; the server then
-    /// refuses the write if the namespace changed since.
+    /// Writes one extension namespace, as its own write.
     #[napi]
     pub fn write_extension(
         &self,
@@ -3379,8 +3157,6 @@ impl MarfaCore {
     }
 
     /// Holds a file's bytes beside the working copy and queues their upload.
-    /// Off the JavaScript thread, because the whole file is copied and
-    /// hashed.
     #[napi(ts_return_type = "Promise<QueuedWrite>")]
     pub fn put_blob(&self, path: String, mime_type: Option<String>) -> AsyncTask<PutBlob> {
         AsyncTask::new(PutBlob {
@@ -3391,9 +3167,7 @@ impl MarfaCore {
         })
     }
 
-    /// Attaches a file to an item: its upload, a file item naming the bytes,
-    /// and an `attached-to` edge, three queued writes. Off the JavaScript
-    /// thread, for the reason `putBlob` is.
+    /// Attaches a file to an item: its upload, a file item naming the bytes, and an `attached-to` edge, three queued writes.
     #[napi(ts_return_type = "Promise<Attached>")]
     pub fn attach(
         &self,
@@ -3416,11 +3190,7 @@ impl MarfaCore {
         })
     }
 
-    /// Where a blob's bytes are held, fetching them first where this store
-    /// does not hold them yet. Refused `bytes_absent` where they can be
-    /// neither read nor fetched. No trim in this process takes the bytes
-    /// before the promise resolves; after that a trim may, so open the path
-    /// at once.
+    /// Where a blob's bytes are held, fetching them first where this store does not hold them yet.
     #[napi(ts_return_type = "Promise<string>")]
     pub fn blob(&self, hash: String) -> AsyncTask<FetchBlob> {
         AsyncTask::new(FetchBlob {
@@ -3430,8 +3200,7 @@ impl MarfaCore {
         })
     }
 
-    /// The cache of fetched files: its setting, the budget in force and the
-    /// bytes held.
+    /// The cache of fetched files: its setting, the budget in force and the bytes held.
     #[napi]
     pub fn file_cache(&self, env: Env) -> Result<FileCache> {
         self.inner
@@ -3440,9 +3209,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// Chooses the cache's budget, trims to it at once and answers the bytes
-    /// the trim took. Refused `invalid` for a budget that is not one, keeping
-    /// the setting, and refused to a reading handle.
+    /// Chooses the cache's budget, trims to it at once and answers the bytes the trim took.
     #[napi]
     pub fn set_file_budget(&self, env: Env, budget: FileBudget) -> Result<i64> {
         marfa_core::FileBudget::try_from(budget)
@@ -3452,7 +3219,6 @@ impl MarfaCore {
     }
 
     /// Trims the cache to its budget now and answers the bytes it took.
-    /// Refused to a reading handle.
     #[napi]
     pub fn trim_files(&self, env: Env) -> Result<i64> {
         self.inner
@@ -3461,12 +3227,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// Removes every file the cache holds that can be fetched again and
-    /// answers the bytes it took, leaving the budget as it was. Keeps the
-    /// files of attachments, queued uploads and reads in progress, and the
-    /// part of a file a fetch is writing. Takes nothing and fails where the
-    /// cache, the queue or the attachments cannot be read. Refused to a
-    /// reading handle.
+    /// Removes every file the cache holds that can be fetched again and answers the bytes it took, leaving the budget as it was.
     #[napi]
     pub fn remove_fetched_files(&self, env: Env) -> Result<i64> {
         self.inner
@@ -3475,14 +3236,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// Fetches the bytes of every file attached to an item the copy holds
-    /// that the cache does not hold whole, smallest first, and answers what
-    /// it fetched and the attachments after it, resuming the part of one an
-    /// earlier fetch left. Waits out a server that asks for a wait of a
-    /// minute or less, and stops at the first the disk has no room for, once
-    /// the server cannot be reached, or once it asks for a longer wait; one
-    /// that fails otherwise is passed over. Run after a hydration and after
-    /// a catch-up. Refused to a reading handle and for a folder's copy.
+    /// Fetches the bytes of every file attached to an item the copy holds that the cache does not hold whole, smallest first, and answers what it fetched and the attachments after it, resuming the part of one an earlier fetch left.
     #[napi]
     pub fn fetch_kept(&self, stop: Option<&Stop>) -> AsyncTask<FetchKept> {
         AsyncTask::new(FetchKept {
@@ -3500,10 +3254,7 @@ impl MarfaCore {
             .map_err(|error| failure(env, error))
     }
 
-    /// The thumbnail an item carries, from the copy with no request; null
-    /// where its type declares none or it carries none. An item the copy does
-    /// not hold throws `not_found` naming `not_held`, and a held value that is
-    /// not a thumbnail throws `decoding` naming the item.
+    /// The thumbnail an item carries, from the copy with no request; null where its type declares none or it carries none.
     #[napi]
     pub fn thumbnail(&self, env: Env, id: String) -> Result<Option<Thumbnail>> {
         Ok(self
@@ -3516,10 +3267,7 @@ impl MarfaCore {
             }))
     }
 
-    /// Sends a blocked or dead write again. It keeps its idempotency key unless
-    /// it was blocked `key_spent`, `conflict_unresolved` or
-    /// `ancestor_unavailable`, which go under a fresh one. Answers whether the
-    /// row was one a release applies to.
+    /// Sends a blocked or dead write again.
     #[napi]
     pub fn release(&self, env: Env, id: String) -> Result<bool> {
         self.inner.release(&id).map_err(|error| failure(env, error))
@@ -3553,8 +3301,7 @@ impl MarfaCore {
         })
     }
 
-    /// Clears the writes the server has answered, and says how many went. A
-    /// refused write that carried content stays until it is discarded.
+    /// Clears the writes the server has answered, and says how many went.
     #[napi]
     pub fn forget_answered(&self, env: Env) -> Result<i64> {
         Ok(count(
@@ -3564,10 +3311,7 @@ impl MarfaCore {
         ))
     }
 
-    /// Clears only the named writes, under the rules `forgetAnswered` keeps,
-    /// and says how many went. Every other answered write stays, so an app
-    /// clears just the answers it has read; an id that names no write, or
-    /// one not answered, is ignored.
+    /// Clears only the named writes, under the rules `forgetAnswered` keeps, and says how many went.
     #[napi]
     pub fn forget_answered_ids(&self, env: Env, ids: Vec<String>) -> Result<i64> {
         Ok(count(
@@ -3577,11 +3321,7 @@ impl MarfaCore {
         ))
     }
 
-    /// Clears what `forgetAnswered` clears and returns each write it took,
-    /// as `queue` showed it, in one step: two callers taking at once never
-    /// both get one answer, and none is cleared unreturned. A refused write
-    /// that carried content stays until it is discarded. Off the JavaScript
-    /// thread, because it waits for any other call holding the store.
+    /// Clears what `forgetAnswered` clears and returns each write it took, as `queue` showed it, in one step: two callers taking at once never both get one answer, and none is cleared unreturned.
     #[napi(ts_return_type = "Promise<Array<QueuedWrite>>")]
     pub fn take_answered(&self) -> AsyncTask<TakeAnswered> {
         AsyncTask::new(TakeAnswered {
@@ -3591,11 +3331,6 @@ impl MarfaCore {
     }
 
     /// Takes a refused write out of the queue, with the content it carried.
-    /// Answers whether the row was one a discard takes: refused, and with no
-    /// write still waiting on it, or a create refused onto a row its natural
-    /// key names that no read has found, whose waiting writes it refuses
-    /// unsent. A create's discard first waits for a drain already running to
-    /// end, which is why it is off the JavaScript thread.
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn discard(&self, id: String) -> AsyncTask<Discard> {
         AsyncTask::new(Discard {
@@ -3683,8 +3418,7 @@ impl Task for TakeAnswered {
     }
 }
 
-/// What a debug build lets a test hold and move. A release build has none of
-/// it, so the module an app ships offers nothing here.
+/// What a debug build lets a test hold and move.
 #[cfg(debug_assertions)]
 pub mod test_controls {
     use std::time::Duration;
@@ -3726,8 +3460,7 @@ pub mod test_controls {
         }
     }
 
-    /// Registers a listener that attempts hydration and catch-up on the
-    /// engine's dispatcher thread, where a synchronous binding calls back.
+    /// Registers a listener that attempts hydration and catch-up on the engine's dispatcher thread, where a synchronous binding calls back.
     #[napi(namespace = "testHooks")]
     pub fn probe_reentry(env: napi::Env, core: &super::MarfaCore) -> napi::Result<ReentryProbe> {
         Ok(ReentryProbe {
@@ -3743,20 +3476,17 @@ pub mod test_controls {
     pub struct ClockWait {
         /// What the engine asked to wait, in milliseconds.
         pub asked_ms: f64,
-        /// How many milliseconds the clock has yet to be advanced by, or
-        /// null for a wait too long to add to the clock.
+        /// How many milliseconds the clock has yet to be advanced by, or null for a wait too long to add to the clock.
         pub left_ms: Option<f64>,
     }
 
-    /// Makes the engine wait at `point` the next time it reaches it, until
-    /// `release`.
+    /// Makes the engine wait at `point` the next time it reaches it, until `release`.
     #[napi(namespace = "testHooks")]
     pub fn hold(point: String) {
         marfa_core::fault::arm(&point);
     }
 
-    /// Makes the engine fail at `point` each time it reaches it, until
-    /// `fail` is called with false. Only the points the engine names fail.
+    /// Makes the engine fail at `point` each time it reaches it, until `fail` is called with false.
     #[napi(namespace = "testHooks")]
     pub fn fail(point: String, on: Option<bool>) {
         marfa_core::fault::set_failing(&point, on.unwrap_or(true));
@@ -3786,16 +3516,13 @@ pub mod test_controls {
         u32::try_from(marfa_core::fault::waiting(&point)).unwrap_or(u32::MAX)
     }
 
-    /// Sets the clock the engine waits by to one that moves only where
-    /// `advance` moves it, or goes back to the system clock. Set it before the
-    /// calls whose waits it is to read.
+    /// Sets the clock the engine waits by to one that moves only where `advance` moves it, or goes back to the system clock.
     #[napi(namespace = "testClock")]
     pub fn manual(on: Option<bool>) {
         marfa_core::clock::set_manual(on.unwrap_or(true));
     }
 
-    /// Moves the manual clock forward by `ms` milliseconds and ends the waits
-    /// it reaches.
+    /// Moves the manual clock forward by `ms` milliseconds and ends the waits it reaches.
     #[napi(namespace = "testClock")]
     pub fn advance(ms: f64) -> napi::Result<()> {
         if !ms.is_finite() || ms < 0.0 {
@@ -3808,8 +3535,7 @@ pub mod test_controls {
         Ok(())
     }
 
-    /// The waits asked of the manual clock that it has not reached, in the
-    /// order they were asked.
+    /// The waits asked of the manual clock that it has not reached, in the order they were asked.
     #[napi(namespace = "testClock")]
     pub fn waits() -> Vec<ClockWait> {
         marfa_core::clock::waits()

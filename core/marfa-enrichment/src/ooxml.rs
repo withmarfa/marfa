@@ -15,7 +15,6 @@ const WORD_TEXT: &[&str] = &["t"];
 /// modern one as DrawingML runs.
 const COMMENT_TEXT: &[&str] = &["text", "t"];
 
-/// Whether the element and everything in it is left unread.
 fn skipped(start: &BytesStart<'_>) -> bool {
     match start.local_name().into_inner() {
         // Text a reviewer deleted or moved away, and what a field computes
@@ -30,7 +29,6 @@ fn skipped(start: &BytesStart<'_>) -> bool {
     }
 }
 
-/// Reads the character data of the elements named in `names` from one part.
 fn read_part(
     package: &mut Package<'_>,
     name: &str,
@@ -90,7 +88,6 @@ fn read_part(
     Ok(())
 }
 
-/// The package's main part, which its root relationships name.
 fn main_part(package: &mut Package<'_>, conventional: &str) -> Result<String, Refusal> {
     Ok(package
         .relationships("")?
@@ -109,8 +106,6 @@ fn targets<'r>(
         .map(|r| r.target.as_str())
 }
 
-/// Word: the body, then footnotes, endnotes, comments, headers, footers and the
-/// text of diagrams.
 pub(crate) fn read_docx(package: &mut Package<'_>, sink: &mut Sink) -> Result<(), Refusal> {
     let main = main_part(package, "word/document.xml")?;
     if !package.has(&main) {
@@ -136,8 +131,6 @@ pub(crate) fn read_docx(package: &mut Package<'_>, sink: &mut Sink) -> Result<()
     Ok(())
 }
 
-/// PowerPoint: each slide in the order the presentation puts them, followed by
-/// that slide's diagrams, notes and comments.
 pub(crate) fn read_pptx(package: &mut Package<'_>, sink: &mut Sink) -> Result<(), Refusal> {
     let main = main_part(package, "ppt/presentation.xml")?;
     let order = {
@@ -181,8 +174,6 @@ pub(crate) fn read_pptx(package: &mut Package<'_>, sink: &mut Sink) -> Result<()
     Ok(())
 }
 
-/// The `r:id` of a sheet or slide entry, which shares its local name with the
-/// entry's own numeric `id`.
 pub(crate) fn qualified_id(start: &BytesStart<'_>) -> Option<String> {
     start
         .attributes()

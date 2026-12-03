@@ -26,7 +26,6 @@ pub(crate) struct Media {
     pub(crate) size: Option<(u32, u32)>,
 }
 
-/// A duration from zero up to `MAX_DURATION_SECONDS`; negative zero becomes zero.
 pub(crate) fn checked_duration(seconds: f64) -> Result<f64, Refusal> {
     if (0.0..=MAX_DURATION_SECONDS).contains(&seconds) {
         Ok(if seconds == 0.0 { 0.0 } else { seconds })
@@ -45,7 +44,6 @@ pub(crate) fn read(mut source: Source, matroska: bool) -> Result<Media, Refusal>
     }
 }
 
-/// MP3, WAV, FLAC, Ogg and MP4, through Symphonia.
 fn containers(source: Source) -> Result<Media, Refusal> {
     let stream = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
     let tags = MetadataOptions::default()

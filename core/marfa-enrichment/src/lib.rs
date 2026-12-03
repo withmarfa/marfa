@@ -40,7 +40,6 @@ use source::Source;
 
 pub use isolated::{read, serve_child_if_asked};
 
-/// What one reading may use.
 #[derive(Clone, Debug)]
 pub struct Options {
     /// The most characters of text kept, counted as Unicode scalar values. A reader
@@ -65,8 +64,6 @@ pub struct Options {
     pub time_budget: Option<Duration>,
 }
 
-/// The share of `Options::time_limit` a reading spends before it stops reading
-/// pictures, when `Options::time_budget` does not say.
 const SOFT_SHARE_OF_LIMIT: f64 = 0.75;
 
 impl Default for Options {
@@ -86,7 +83,6 @@ impl Default for Options {
 /// models the program carries that most files need.
 pub const DEFAULT_OCR_LANGUAGES: &str = "eng+deu+fra+spa";
 
-/// Whether this build can read text from pictures and PDFs.
 pub const NATIVE: bool = cfg!(feature = "native");
 
 /// The types this build reads no text from, for want of the native readers.
@@ -99,7 +95,6 @@ pub fn unread_types() -> Vec<&'static str> {
     }
 }
 
-/// Whether any build reads text from this type.
 pub fn has_text_reader(mime: &str) -> bool {
     matches!(
         Kind::of(mime),
@@ -114,27 +109,22 @@ pub fn has_text_reader(mime: &str) -> bool {
     )
 }
 
-/// Whether this build reads anything from this type: text, a size or a length.
 pub fn has_reader(mime: &str) -> bool {
     Kind::of(mime).is_some_and(|kind| NATIVE || kind != Kind::Pdf)
 }
 
-/// Whether a file of this type is held whole in memory to be read.
 pub fn loads_whole_file(mime: &str) -> bool {
     Kind::of(mime).is_none_or(Kind::loads_whole_file)
 }
 
-/// Whether OCR can give text for this type: a decodable image or a PDF.
 pub fn ocr_applies(mime: &str) -> bool {
     matches!(Kind::of(mime), Some(Kind::Image { ocr: true } | Kind::Pdf))
 }
 
-/// Whether the type is that of an image, whatever its bytes are.
 pub fn is_image(mime: &str) -> bool {
     matches!(Kind::of(mime), Some(Kind::Image { .. }))
 }
 
-/// How OCR reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OcrOptions {
     /// The languages to read, as Tesseract names them, joined by `+`. A model for
@@ -155,7 +145,6 @@ impl Default for OcrOptions {
     }
 }
 
-/// What a file held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
     /// The text, trimmed and cut to `Options::max_text_chars` without splitting
@@ -193,7 +182,6 @@ pub(crate) enum Sandbox {
     Off,
 }
 
-/// A picture's size in pixels, as the file's header states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dimensions {
     pub width: u32,
@@ -268,7 +256,6 @@ fn panicked() -> Refusal {
     Refusal::Malformed("the reader failed on this file".into())
 }
 
-/// The time budget of one reading.
 pub(crate) struct Clock {
     end: Option<Instant>,
 }
@@ -280,7 +267,6 @@ impl Clock {
         }
     }
 
-    /// The time left, or none when there is no budget. Zero when it has run out.
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
     pub(crate) fn remaining(&self) -> Option<Duration> {
         self.end

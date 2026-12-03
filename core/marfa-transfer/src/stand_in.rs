@@ -84,7 +84,6 @@ impl Item {
 /// The own time of an item that names none.
 pub const CREATED: &str = "2026-10-03T09:30:00.000Z";
 
-/// An own time as the server stores it: in UTC to the millisecond.
 fn stored_time(entry: &Value) -> Option<String> {
     let at = entry["occurred_at"].as_str()?;
     Some(marfa_rules::time::epoch_ms(at).map_or_else(|| at.to_string(), marfa_rules::time::written))
@@ -387,7 +386,6 @@ impl Server {
         )
     }
 
-    /// The item an entry's natural key resolves.
     fn by_key(&self, entry: &Value) -> Option<String> {
         let (source, source_id) = (entry["source"].as_str()?, entry["source_id"].as_str()?);
         self.items

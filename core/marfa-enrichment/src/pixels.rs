@@ -27,9 +27,6 @@ pub(crate) const OCR_DPI: u32 = 300;
 /// tall as the result.
 const SCALING_BYTES_PER_PIXEL: f64 = 16.0;
 
-/// What a picture may take to decode and scale, out of the memory a reading has. The
-/// file itself stays held, and the rest of the limit is left to the allocator and the
-/// program.
 pub(crate) fn budget(max_memory: u64, file_bytes: usize) -> u64 {
     max_memory.saturating_sub(file_bytes as u64) / 4 * 3
 }
@@ -50,8 +47,6 @@ fn peak_bytes(decoded: u64, pixels: u64) -> u64 {
         .saturating_add(scaling)
 }
 
-/// Decodes `bytes` for OCR. A picture that would take more than `max_bytes` on the way
-/// is `OverLimit` without being decoded; one that cannot be decoded is `Malformed`.
 pub(crate) fn decode(bytes: &[u8], max_bytes: u64) -> Result<GrayImage, Refusal> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -124,7 +119,6 @@ fn flatten(image: DynamicImage) -> GrayImage {
     gray
 }
 
-/// The picture reduced, with its proportions, to at most `MAX_OCR_PIXELS`.
 pub(crate) fn scale_down(gray: &GrayImage) -> GrayImage {
     let pixels = f64::from(gray.width()) * f64::from(gray.height());
     let factor = (MAX_OCR_PIXELS as f64 / pixels).sqrt();

@@ -12,8 +12,7 @@ fn not_a_model(error: serde_json::Error) -> Error {
     Error::new(Status::InvalidArg, format!("not a filter model: {error}"))
 }
 
-/// The expression's text in the listing grammar, thrown as the server's
-/// `validation_error` where the server would refuse it.
+/// The expression's text in the listing grammar, thrown as the server's `validation_error` where the server would refuse it.
 #[napi]
 pub fn encode_filter(
     env: Env,
@@ -28,9 +27,7 @@ pub fn encode_filter(
         .map_err(|error| failure(env, error.into()))
 }
 
-/// The expression a text in the listing grammar holds, thrown as the
-/// server's `validation_error`, with its message, where the server refuses
-/// it.
+/// The expression a text in the listing grammar holds, thrown as the server's `validation_error`, with its message, where the server refuses it.
 #[napi(
     ts_return_type = "{ join: \"all\" | \"any\"; conditions: { field: { kind: \"system\"; name: \"state\" | \"type\" | \"source\" | \"occurred_at\" | \"created_at\" | \"updated_at\" | \"tier\" | \"version\" | \"id\" | \"source_id\" } | { kind: \"property\"; name: string } | { kind: \"member\"; field: string; member: string } | { kind: \"tags\" } | { kind: \"status_group\" } | { kind: \"part\" } | { kind: \"edge\"; edge_type: string; direction: \"outbound\" | \"backref\" }; operator: \"eq\" | \"neq\" | \"gt\" | \"gte\" | \"lt\" | \"lte\" | \"contains\" | \"starts_with\" | \"exists\" | \"not_exists\"; value?: string | number | boolean }[] }"
 )]

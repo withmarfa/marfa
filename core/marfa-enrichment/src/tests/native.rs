@@ -47,7 +47,6 @@ fn jpeg_of(gray: &GrayImage) -> Vec<u8> {
     out
 }
 
-/// A PDF of `objects`, numbered from 1, with its cross-reference table.
 fn assemble(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
@@ -79,8 +78,6 @@ fn stream(dictionary: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A PDF with one page for each entry of `contents`, all `media` points across and
-/// down, with Helvetica as `/F1` and `image` as `/Im1` when given.
 fn pdf_of(contents: &[&str], media: (f64, f64), image: Option<(&GrayImage, &[u8])>) -> Vec<u8> {
     let first_page = 5;
     let kids: String = (0..contents.len())
@@ -511,8 +508,6 @@ fn thousands_of_pages_are_read_until_the_text_limit() {
     assert_eq!(read_ocr(&blank, PDF).text, "");
 }
 
-/// Reads the file named by `MARFA_MEASURE_FILE` and prints what came out. Run it
-/// under `/usr/bin/time -l` to see the peak memory of one reading.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn measure() {

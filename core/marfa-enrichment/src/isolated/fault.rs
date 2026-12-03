@@ -16,7 +16,6 @@ use crate::Sandbox;
 
 const MARK: &[u8] = b"MARFA-ENRICHMENT-FAULT:";
 
-/// The longest fault, in bytes. What follows a name on its first line is its argument.
 const OPENING: usize = 256;
 
 #[cfg(feature = "native")]
@@ -31,10 +30,8 @@ fn parse(bytes: &[u8]) -> Option<(&str, &str)> {
     Some(line.split_once(' ').unwrap_or((line, "")))
 }
 
-/// What a child's parent sets to make confinement fail.
 pub(super) const UNCONFINED: &str = "MARFA_FAULT_UNCONFINED";
 
-/// The state a child reports: `Off` when its parent asked for confinement to fail.
 pub(super) fn weaken(state: Sandbox) -> Sandbox {
     if std::env::var_os(UNCONFINED).is_some() {
         Sandbox::Off
@@ -43,7 +40,6 @@ pub(super) fn weaken(state: Sandbox) -> Sandbox {
     }
 }
 
-/// The start of the file, where a fault is named.
 pub(super) fn opening(file: &File, len: u64) -> Vec<u8> {
     let mut bytes = vec![0u8; usize::try_from(len).unwrap_or(OPENING).min(OPENING)];
     let mut filled = 0;
@@ -57,7 +53,6 @@ pub(super) fn opening(file: &File, len: u64) -> Vec<u8> {
     bytes
 }
 
-/// Does what the marked bytes ask. A probe gives back the text to answer with.
 pub(super) fn act(opening: &[u8]) -> Option<String> {
     let (fault, argument) = parse(opening)?;
     match fault {
@@ -246,7 +241,6 @@ pub(super) fn act(opening: &[u8]) -> Option<String> {
     }
 }
 
-/// Writes `bytes` as all the child has to say, and ends.
 fn say(bytes: &[u8]) -> ! {
     let _ = std::io::stdout().write_all(bytes);
     let _ = std::io::stdout().flush();
@@ -258,7 +252,6 @@ fn path(argument: &str) -> std::ffi::CString {
     std::ffi::CString::new(Path::new(argument).as_os_str().as_bytes()).expect("no NUL in a path")
 }
 
-/// What a libc call's result means, in the words the tests read.
 fn said(result: libc::c_int) -> String {
     if result == 0 {
         "done".to_owned()
@@ -279,7 +272,6 @@ fn fail(layout: std::alloc::Layout) -> ! {
     std::alloc::handle_alloc_error(layout)
 }
 
-/// Fills memory for as long as it is given.
 fn eat_memory() -> ! {
     const CHUNK: usize = 16 * 1024 * 1024;
     let mut held: Vec<Vec<u8>> = Vec::new();
@@ -298,7 +290,6 @@ fn flood(out: &mut impl Write) -> ! {
     }
 }
 
-/// What the child holds, for the tests to judge: `name=value` words.
 fn report() -> String {
     let mut words = Vec::new();
     for (name, resource) in limits() {

@@ -16,31 +16,26 @@ use super::{CHILD_ARG, EXIT_BY_SIGNAL, EXIT_DEADLINE, EXIT_OVER_MEMORY, footprin
 use crate::kind::Kind;
 use crate::{Limit, NATIVE, Options, Reading, Refusal, Sandbox};
 
-/// How often a running child's memory is looked at, and the longest the loop sleeps.
 const TICK: Duration = Duration::from_millis(10);
 
 /// The most of what a child writes to stderr that is kept: the end of it, which is
 /// where a fatal message is.
 const STDERR_KEPT: usize = 4096;
 
-/// How much of stderr goes into a reason.
 const STDERR_REPORTED: usize = 512;
 
-/// Room in a child's answer for everything but the text.
 const ANSWER_OVERHEAD: usize = 2 * wire::MAX_REASON_BYTES + 4096;
 
 /// The most bytes one character of text takes in the JSON a child writes: six,
 /// as a `\uXXXX` escape.
 const JSON_BYTES_PER_CHAR: usize = 6;
 
-/// The longest MIME type taken. A real one is far shorter.
 const MAX_MIME_BYTES: usize = 1024;
 
 /// A time limit past this means nothing to a file, and is held here so the deadline
 /// always fits a clock.
 const LONGEST_TIME_LIMIT: Duration = Duration::from_hours(24);
 
-/// The name a child shows in a process listing.
 const CHILD_NAME: &str = "marfa-enrichment-child";
 
 /// The start of what Rust's standard library writes before it aborts for an allocation
@@ -126,7 +121,6 @@ fn refuse_without_a_child(
     Ok((kind, len))
 }
 
-/// The soft budget stops OCR with time left to send what it read before the deadline.
 fn soft_budget(options: &Options, time_limit: Duration) -> Duration {
     options
         .time_budget
@@ -134,7 +128,6 @@ fn soft_budget(options: &Options, time_limit: Duration) -> Duration {
         .min(time_limit)
 }
 
-/// The request, as the one argument that carries it to the child.
 fn request(
     len: u64,
     mime: &str,
@@ -174,21 +167,16 @@ fn resolved(dir: &Path) -> Vec<u8> {
     real.as_os_str().as_bytes().to_vec()
 }
 
-/// How the loop ended.
 #[derive(Clone, Copy, Debug)]
 enum End {
     Deadline,
     OverMemory(u64),
     TooMuchOutput,
-    /// What wrote the first line is no reader of this program's.
     BadFrame,
-    /// The child's first line says something other than a full sandbox holds it.
     NotConfined,
-    /// The child ended by itself.
     Exited,
 }
 
-/// The line a child writes before it reads the file.
 #[derive(Clone, Copy, Debug)]
 enum FirstLine {
     Awaited,
@@ -196,10 +184,8 @@ enum FirstLine {
     Bad,
 }
 
-/// What a child wrote.
 struct Said {
     first_line: FirstLine,
-    /// What came after the first line.
     stdout: Vec<u8>,
     cap: usize,
     stderr: Vec<u8>,
@@ -243,7 +229,6 @@ impl Said {
         }
     }
 
-    /// The end of stderr, fit for a log.
     fn stderr_for_a_log(&self) -> String {
         let text = String::from_utf8_lossy(&self.stderr);
         let start = text
@@ -272,7 +257,6 @@ struct Watched {
 }
 
 impl Watched {
-    /// The file is the child's stdin and the request its last argument.
     fn start(
         program: &Path,
         request: &str,
@@ -321,7 +305,6 @@ impl Watched {
         Ok(watched)
     }
 
-    /// Runs until the child ends or has to be ended.
     fn run(&mut self, said: &mut Said, max_memory: u64, deadline: Instant) -> End {
         let mut next_sample = Instant::now();
         let mut idle = Duration::from_millis(1);
@@ -411,7 +394,6 @@ impl Watched {
             )
     }
 
-    /// Reads what is there now, and notes each pipe that has closed.
     fn drain(&mut self, said: &mut Said) {
         let mut chunk = [0u8; 64 * 1024];
         if let Some(stdout) = self.stdout.as_mut() {
@@ -444,7 +426,6 @@ impl Watched {
         unsafe { libc::kill(-self.pid, libc::SIGKILL) };
     }
 
-    /// Ends the child if it has not ended, and collects it.
     fn reap(&mut self) -> Option<ExitStatus> {
         self.kill();
         self.reaped = true;
@@ -460,7 +441,6 @@ impl Drop for Watched {
     }
 }
 
-/// The one setting a fault-injection child keeps.
 #[cfg(feature = "fault-injection")]
 fn fault_environment() -> Option<(&'static str, std::ffi::OsString)> {
     let name = super::fault::UNCONFINED;
@@ -472,7 +452,6 @@ fn fault_environment() -> Option<(&'static str, std::ffi::OsString)> {
     None
 }
 
-/// Reads until the pipe has nothing, closes, or `take` says stop. Whether it closed.
 fn drain_pipe(pipe: &mut impl Read, chunk: &mut [u8], mut take: impl FnMut(&[u8]) -> bool) -> bool {
     loop {
         match pipe.read(chunk) {
@@ -500,10 +479,8 @@ fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Waits up to `wait` for either pipe, and says which has something to do.
 fn wait_for(wanted: &[Option<(RawFd, libc::c_short)>; 2], wait: Duration) -> [bool; 2] {
     let mut fds: [libc::pollfd; 2] = [libc::pollfd {
-        // A negative descriptor is one poll skips.
         fd: -1,
         events: 0,
         revents: 0,

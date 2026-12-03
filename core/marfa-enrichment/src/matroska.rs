@@ -54,7 +54,6 @@ impl<'a, 'b> Input<'a, 'b> {
         self.len
     }
 
-    /// Moves to `to`, keeping what is buffered when `to` is inside it.
     fn skip_to(&mut self, to: u64) -> io::Result<()> {
         let from = self.reader.stream_position()?;
         let distance = i64::try_from(to.abs_diff(from)).map_err(|_| invalid("a skip too long"))?;
@@ -79,7 +78,6 @@ impl Seek for Input<'_, '_> {
     }
 }
 
-/// How a walk ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Walked {
     /// It reached the end it was given, or a stop it was allowed.
@@ -88,7 +86,6 @@ enum Walked {
     Cut,
 }
 
-/// An element's id and size; the size is none when unstated.
 struct Header {
     id: u32,
     size: Option<u64>,
@@ -227,7 +224,6 @@ fn walk(source: &mut Input, found: &mut Found, end: u64, first: bool) -> io::Res
     Ok(Walked::Done)
 }
 
-/// Where the last cluster's data starts, searched back from `end` within `TAIL_SEARCH_BYTES`.
 fn last_cluster_from_the_end(
     source: &mut Input,
     floor: u64,
@@ -267,7 +263,6 @@ fn last_cluster_from_the_end(
     Ok(None)
 }
 
-/// Where the data of the cluster at `at` starts, if it opens with a timecode.
 fn opens_a_cluster(source: &mut Input, at: u64) -> io::Result<Option<u64>> {
     source.seek(SeekFrom::Start(at))?;
     let Ok(Some(cluster)) = header(source) else {
@@ -284,7 +279,6 @@ fn opens_a_cluster(source: &mut Input, at: u64) -> io::Result<Option<u64>> {
     .then_some(cluster.data))
 }
 
-/// A block starts with its track number, then its time from the start of its cluster.
 fn block(source: &mut Input, element: &Header, found: &mut Found) -> io::Result<()> {
     let size = element.size.unwrap_or(0);
     let (_, track_length) = vint(source)?.ok_or(ErrorKind::UnexpectedEof)?;
@@ -300,7 +294,6 @@ fn block(source: &mut Input, element: &Header, found: &mut Found) -> io::Result<
     skip(source, element)
 }
 
-/// Reads an element id, then its size; `None` at the end of the file.
 fn header(source: &mut Input) -> io::Result<Option<Header>> {
     let Some((id, id_length)) = vint(source)? else {
         return Ok(None);
@@ -321,7 +314,6 @@ fn header(source: &mut Input) -> io::Result<Option<Header>> {
     }))
 }
 
-/// A variable-length integer: its value with the length marker still in, and its length.
 fn vint(source: &mut Input) -> io::Result<Option<(u64, u32)>> {
     let mut first = [0u8; 1];
     if source.read(&mut first)? == 0 {
@@ -384,7 +376,6 @@ fn invalid(why: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, why.to_owned())
 }
 
-/// A file that ends early is read as far as it goes.
 fn ending_early(walked: io::Result<Walked>) -> Result<Walked, Refusal> {
     match walked {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Walked::Done),
