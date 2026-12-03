@@ -126,15 +126,17 @@ impl Judge<'_> {
             return Ok(Judged::Shown(data));
         }
         if kind == Kind::Rows {
-            return Ok(match crate::app::tables::judged_event(self.caller, body) {
-                Some(body) => {
-                    let mut data = Map::new();
-                    data.insert("event_type".into(), entry.event_type.into());
-                    data.extend(body);
-                    Judged::Shown(data)
-                }
-                None => Judged::Unreadable,
-            });
+            return Ok(
+                match crate::app::tables::judged_event(self.caller, self.own, body) {
+                    Some(body) => {
+                        let mut data = Map::new();
+                        data.insert("event_type".into(), entry.event_type.into());
+                        data.extend(body);
+                        Judged::Shown(data)
+                    }
+                    None => Judged::Unreadable,
+                },
+            );
         }
         let shown = match kind {
             Kind::Item => self.item(entry, &mut body)?,
