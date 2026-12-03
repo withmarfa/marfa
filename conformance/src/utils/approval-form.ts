@@ -1,9 +1,3 @@
-/**
- * A small reader of the HTML an approval page sends, for fixtures that ask
- * what a person sees and what the form would post, by roles, field names and
- * visible text and never by class names or tag shapes.
- */
-
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
   "&lt;": "<",
@@ -21,7 +15,6 @@ export function decodeEntities(text: string): string {
   );
 }
 
-/** The text a person reads: tags and scripts gone, entities decoded, space collapsed. */
 export function visibleText(html: string): string {
   return decodeEntities(
     html
@@ -49,14 +42,11 @@ export interface OptionRead {
 
 export interface ControlRead {
   tag: "select" | "input" | "button";
-  /** The input's type, or "select". */
   type: string;
   name: string;
   value: string;
   role?: string;
-  /** The accessible name given as aria-label. */
   label?: string;
-  /** The ids of the elements that describe it, as aria-describedby gives them. */
   describedby?: string;
   id?: string;
   checked: boolean;
@@ -64,7 +54,6 @@ export interface ControlRead {
   options: OptionRead[];
 }
 
-/** Every select, input and button in the page, as a form would see it. */
 export function readControls(html: string): ControlRead[] {
   const controls: ControlRead[] = [];
   const pattern =
@@ -129,7 +118,6 @@ export function readControls(html: string): ControlRead[] {
   return controls;
 }
 
-/** The values a browser would post for `name` if the person changed nothing. */
 export function defaultSubmission(html: string, name: string): string[] {
   const out: string[] = [];
   for (const c of readControls(html)) {
@@ -145,7 +133,6 @@ export function defaultSubmission(html: string, name: string): string[] {
   return out;
 }
 
-/** Every literal a person could post for `name`: each option, switch and hidden value. */
 export function offeredValues(html: string, name: string): string[] {
   const out: string[] = [];
   for (const c of readControls(html)) {
@@ -156,16 +143,10 @@ export function offeredValues(html: string, name: string): string[] {
   return [...new Set(out.filter((v) => v !== ""))];
 }
 
-/** The access the app held when the page was drawn, which its form posts as `held`. */
 export function heldOn(html: string): string {
   return defaultSubmission(html, "held")[0] ?? "";
 }
 
-/**
- * What a person posts who allows everything the page offers: every scope it
- * offers, the admin level it starts at, which holds every power asked, and
- * the access the page was drawn on.
- */
 export function everythingOffered(html: string): [string, string][] {
   return [
     ["held", heldOn(html)],
@@ -180,16 +161,12 @@ export function everythingOffered(html: string): [string, string][] {
   ];
 }
 
-/** A row of the page that offers its types one by one. */
 export type TypeRow = "*" | "content";
 
-/** What `row` posts in `scopes` when it is set to choose types. */
 export const chooseTypes = (row: TypeRow) => `choose-types:${row}`;
 
-/** The field the types under `row` post. */
 export const typesField = (row: TypeRow) => `types:${row}`;
 
-/** What the types under `row` post. */
 export function typesUnder(
   row: TypeRow,
   values: readonly string[],
@@ -197,7 +174,6 @@ export function typesUnder(
   return values.map((value) => [typesField(row), value]);
 }
 
-/** What a browser posts from the page if the person changes nothing. */
 export function asDrawn(html: string): [string, string][] {
   return [
     "held",
@@ -213,15 +189,9 @@ export function asDrawn(html: string): [string, string][] {
 
 export interface RowRead {
   control: ControlRead;
-  /** The text a person reads beside the control: everything since the control before it. */
   text: string;
 }
 
-/**
- * The controls a person chooses with, each with the text that precedes it.
- * A row is a title and its lines followed by its control, so the text before
- * a control is that row's. Hidden fields have no row.
- */
 export function readRows(html: string): RowRead[] {
   const rows: RowRead[] = [];
   const pattern =
@@ -230,7 +200,6 @@ export function readRows(html: string): RowRead[] {
   for (const match of html.matchAll(pattern)) {
     const control = readControls(match[0])[0];
     const end = (match.index ?? 0) + match[0].length;
-    // The confirm dialog's password field is on the same page as the rows.
     if (
       control &&
       control.type !== "hidden" &&

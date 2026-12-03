@@ -1,7 +1,3 @@
-/**
- * The restore drill's pure piece, held here because the drill itself runs
- * only in its own job: the comparison must be able to say "different".
- */
 import { describe, it, expect } from "vitest";
 import { same } from "./drill.js";
 

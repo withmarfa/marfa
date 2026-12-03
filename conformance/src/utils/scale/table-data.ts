@@ -17,7 +17,6 @@ export function rowOf(n: number, buckets: number): GeneratedRow {
 
 export const readingCents = (n: number) => (n * 7919) % 100_000;
 
-/** The number a generated row was made from, or null for values that are not one. */
 export function rowNumber(values: unknown, buckets: number): number | null {
   if (typeof values !== "object" || values === null) return null;
   const note = (values as { note?: unknown }).note;
@@ -41,7 +40,6 @@ export interface Expected {
   cents: number;
 }
 
-/** What the generated rows `0..count-1` that `select` keeps hold in all. */
 export function expectedTotals(
   count: number,
   select: (n: number) => boolean = () => true,
@@ -56,7 +54,6 @@ export function expectedTotals(
   return { rows, cents };
 }
 
-/** Why a totals answer is not the expected one, or null when it is. */
 export function judgeTotals(
   body: unknown,
   expected: Expected,
@@ -86,7 +83,6 @@ export interface Row {
   updated_at?: string;
 }
 
-/** Why rows read back are not the expected ones, in order, or null when they are. */
 export function judgeRows(
   actual: unknown,
   ids: string[],

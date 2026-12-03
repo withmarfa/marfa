@@ -31,12 +31,10 @@ import listRunFolders from "./temp-folder-run.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const helper = resolve(here, "temp-folder.ts");
 
-/** A folder this test owns outright, outside the helper under test. */
 function bare(): string {
   return realpathSync(mkdtempSync(join(tmpdir(), "marfa-temp-folder-test-")));
 }
 
-/** What a fixture leaves that a plain `rm -rf` cannot take. */
 function locked(root: string): void {
   const shut = join(root, "shut");
   mkdirSync(shut);
@@ -53,12 +51,9 @@ function locked(root: string): void {
 
 describe("removing what a run made", () => {
   it("cannot be done by a plain removal when a fixture locked what it made", () => {
-    // The witness: the same tree resists `rmSync`, so the next test proves
-    // the unlocking and not an easy case.
     const root = bare();
     try {
       locked(root);
-      // Permissions do not bind a superuser, so there is nothing to resist.
       if (process.getuid?.() !== 0) {
         expect(() => rmSync(root, { recursive: true })).toThrow();
       }
@@ -152,17 +147,11 @@ describe("removing what a run made", () => {
       removeTempFolders();
       expect(attached()).toBe(false);
       expect(existsSync(root)).toBe(false);
-      // Nothing mounted there: nothing to do.
       detachImage(mount);
     },
   );
 });
 
-/**
- * Runs `body` in a process that has made a folder, and resolves with that
- * folder's name once the process is gone. With `signal`, sends it once the
- * body says `ready`.
- */
 function run(body: string, signal?: NodeJS.Signals): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn(
@@ -217,7 +206,6 @@ setInterval(() => undefined, 1000);`,
 });
 
 describe("a run's own process that is interrupted", () => {
-  /** Whether the run folder still existed when a handler of the process's own ran after the helper's. */
   async function keptAtSignal(joined: boolean): Promise<boolean> {
     const marker = join(bare(), "seen");
     const folder = await run(
@@ -245,7 +233,6 @@ setInterval(() => undefined, 1000);`,
 });
 
 describe("the run's check that nothing is left", () => {
-  /** Runs the run's setup and teardown as the runner does, apart from this run's own. */
   function runOnce(leave: boolean): () => void {
     const own = process.env[RUN_LIST_VARIABLE];
     const teardown = listRunFolders();

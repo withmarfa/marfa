@@ -96,8 +96,6 @@ describe("the closed validator", () => {
   });
 
   it("closes the one allOf-rooted success in the committed document", () => {
-    // The one `allOf`-rooted success. The `allOf` assertion keeps this from
-    // passing against a document that stopped composing the response.
     const schema =
       committed.paths["/items/{id}"]?.patch?.responses["200"]?.content[
         "application/json"
@@ -164,7 +162,6 @@ describe("inline", () => {
   });
 
   it("expands one component named twice side by side", () => {
-    // The witness for the cycle guard: a repeat that is not a cycle passes.
     expect(
       inline(
         {
@@ -250,7 +247,6 @@ describe("pageDoors", () => {
   });
 
   it("judges each status and each media type on its own", () => {
-    // Half a page on each of two answers is not a page on either.
     const split = (
       first: [string, string],
       second: [string, string],
@@ -286,7 +282,6 @@ describe("pageDoors", () => {
         },
       }),
     ).toEqual([]);
-    // The witness: the same answers with a whole page on one are a page.
     expect(
       pageDoors({
         paths: {
@@ -379,8 +374,6 @@ describe("pageDoors", () => {
     expect(pages).toContain("GET /items/{id}/tables");
     expect(pages).toContain("GET /items/{id}/tables/{table}/rows");
     expect(pages).toContain("GET /items/{id}/tables/{table}/batches");
-    // An extension read answers `data` without a cursor: published, and
-    // not a page.
     expect(
       committed.paths["/items/{id}/extensions/{namespace}"]?.get,
     ).toBeDefined();

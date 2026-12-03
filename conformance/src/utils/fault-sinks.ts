@@ -2,42 +2,16 @@ import { createServer, type Server } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { expect } from "vitest";
 
-/**
- * Where a server or the command line under test reports an unhandled fault,
- * in the places a fixture can read: the log records, spans and metrics it exports over
- * OTLP, and the exceptions the server sends to error tracking. One receiver on
- * the loopback address is all three, so a fixture boots its server with
- * {@link FaultSinks.serverEnv}, or runs the command line with
- * {@link FaultSinks.env}, and reads what arrived. The server posts a batch to
- * PostHog's capture v1.
- */
 export interface FaultSinks {
-  /**
-   * The command line's settings that point its reports at the receiver. They
-   * name the switch too, since a test run tells the command line to send
-   * nothing unless a fixture says otherwise.
-   */
   env(): Record<string, string>;
-  /**
-   * The seeds of a booted test server's stored settings that point its three
-   * reports at the receiver.
-   */
   serverEnv(): Record<string, string>;
-  /** What it was sent as OTLP traces, as OTLP log records, as OTLP metrics and as error tracking's events. */
   readonly traces: Record<string, unknown>[];
   readonly logRecords: Record<string, unknown>[];
   readonly metrics: Record<string, unknown>[];
   readonly trackedErrors: Record<string, unknown>[];
-  /** Bodies posted to any other path, so a fixture can show nothing else was sent. */
   readonly elsewhere: Record<string, unknown>[];
-  /** The headers of each batch the server posted to capture v1, in order. */
   readonly trackedHeaders: Record<string, string | string[] | undefined>[];
-  /**
-   * When each batch the server posted to capture v1 reached the receiver, as
-   * `performance.now()` read on the request, parallel to `trackedErrors`.
-   */
   readonly trackedArrivals: number[];
-  /** Each OTLP post, of any signal, with its headers, in order. */
   readonly exports: {
     signal: "traces" | "logs" | "metrics";
     headers: Record<string, string | string[] | undefined>;
@@ -53,7 +27,6 @@ export interface FaultSinks {
     attributes: Record<string, unknown>;
     events: { name: string; attributes: Record<string, unknown> }[];
   }[];
-  /** The `$exception` events error tracking was sent. */
   sentExceptions(): {
     event: string;
     uuid?: string;
@@ -72,14 +45,9 @@ export interface FaultSinks {
   close(): Promise<void>;
 }
 
-/**
- * How long a batching exporter may take to send: spans leave on a few
- * seconds' delay and exceptions on a longer one.
- */
 export const COLLECTOR_BUDGET_MS = 60_000;
 export const COLLECTOR_TEST_TIMEOUT_MS = COLLECTOR_BUDGET_MS + 15_000;
 
-/** Where the server posts its exceptions under the PostHog host: capture v1. */
 export const CAPTURE_V1 = "/i/v1/analytics/events";
 
 type OtlpValue = {
@@ -92,7 +60,6 @@ type OtlpValue = {
 };
 type OtlpAttribute = { key: string; value: OtlpValue };
 
-/** An OTLP value as the plain value it stands for. */
 function plain(value: OtlpValue): unknown {
   if (value.kvlistValue !== undefined)
     return attributesOf(value.kvlistValue.values);
@@ -254,7 +221,6 @@ export async function startFaultSinks(): Promise<FaultSinks> {
   };
 }
 
-/** Polls `read` until it answers something other than `undefined`. */
 export async function until<T>(
   what: string,
   read: () => T | undefined | Promise<T | undefined>,
@@ -269,11 +235,6 @@ export async function until<T>(
   }
 }
 
-/**
- * Holds a report to the rule: the fixed failure and its SQLite code, and none
- * of what the statement or the driver said. `forbidden` is what this fault's
- * statement and driver would have put in it.
- */
 export function expectFixedFailure(
   reported: string,
   code: string,

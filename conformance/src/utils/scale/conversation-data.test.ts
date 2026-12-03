@@ -75,7 +75,6 @@ describe("generated messages", () => {
 });
 
 describe("MessageWalk", () => {
-  // Ids rise with the number unless a test names another rank.
   const rows = (numbers: number[], rank = (n: number) => n) =>
     numbers.map((n) => ({
       id: `id-${String(rank(n) + 1000).padStart(5, "0")}`,

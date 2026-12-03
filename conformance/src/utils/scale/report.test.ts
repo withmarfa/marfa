@@ -27,7 +27,6 @@ const run = {
   host: "Example CPU 7763, 4 CPUs",
 };
 
-/** Fragments from every expected step, all within their ceilings. */
 function healthyFragments() {
   return EXPECTED_STEPS.map((step) =>
     step === "seed"
@@ -131,7 +130,6 @@ describe("the verdict", () => {
     const known = { rss_at_rest: 2609 };
     expect(verdictOf(file, known).passed).toBe(true);
     expect(renderSummary(file, null, known)).toContain("over, #2609 open");
-    // The witness: without the entry the same figure fails.
     expect(verdictOf(file, {}).passed).toBe(false);
   });
 
@@ -190,7 +188,6 @@ describe("the verdict", () => {
     const accepted = verdictOf(mergeFragments(fragments, run));
     expect(KNOWN_OVER).toEqual({});
     expect(accepted.failedFigures).toEqual([]);
-    // The witness: a figure a little past each ceiling fails the night.
     fragments[1] = fragmentOf("restart", [
       scalar("folder_first_sync", "s", over(400)),
       scalar("folder_edit_to_server", "ms", over(2_000)),
@@ -222,7 +219,6 @@ describe("the verdict", () => {
   });
 });
 
-/** A whole seed's figures, for a runner this many times slower than a fast night. */
 function seedAt(factor: number) {
   return [
     scalar("items_target", "count", 250_000),
@@ -472,7 +468,6 @@ describe("reading a step's fragment", () => {
   });
 });
 
-/** Twenty samples of one value: enough for a ceiling to be judged. */
 const steady = (value: number) => Array.from({ length: 20 }, () => value);
 
 function fileWith(

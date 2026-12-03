@@ -1,11 +1,5 @@
 import { deflateSync } from "node:zlib";
 
-/**
- * Small avatar files for fixtures about the owner's avatar. Each header
- * declares the size it is asked for; `png` also carries pixel data, so a
- * browser can draw it.
- */
-
 const CRC_TABLE = (() => {
   const table: number[] = [];
   for (let n = 0; n < 256; n += 1) {
@@ -44,7 +38,6 @@ function pngHeader(width: number, height: number): Buffer {
   return header;
 }
 
-/** A solid-color PNG whose header and pixel data agree. */
 export function png(width = 8, height = 8, shade = 0x7f): Buffer {
   const row = Buffer.alloc(1 + width * 3, shade);
   row[0] = 0;
@@ -57,10 +50,7 @@ export function png(width = 8, height = 8, shade = 0x7f): Buffer {
   ]);
 }
 
-/**
- * A PNG of exactly `size` bytes: `png()` with a private ancillary chunk of
- * zeros before the end, which every PNG reader skips.
- */
+/** A PNG of exactly `size` bytes: `png()` with a private ancillary chunk of zeros before the end, which every PNG reader skips. */
 export function pngPadded(size: number, width = 8, height = 8): Buffer {
   const whole = png(width, height);
   const end = whole.length - 12;
@@ -73,10 +63,6 @@ export function pngPadded(size: number, width = 8, height = 8): Buffer {
   ]);
 }
 
-/**
- * A JPEG whose frame header declares `width` by `height`, under the frame
- * marker `kind`: 0xc0 is baseline, 0xc1 extended sequential, 0xc2 progressive.
- */
 export function jpeg(width = 8, height = 8, kind = 0xc0): Buffer {
   const app0 = Buffer.from([
     0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
@@ -122,7 +108,6 @@ function riff(fourcc: string, data: Buffer): Buffer {
   return Buffer.concat([out, body]);
 }
 
-/** A lossless WebP whose header declares `width` by `height`. */
 export function webp(width = 8, height = 8): Buffer {
   const data = Buffer.alloc(5);
   data[0] = 0x2f;
@@ -140,7 +125,6 @@ export function gif(): Buffer {
   );
 }
 
-/** The start of an AVIF file: an ISO base media `ftyp` box. */
 export function avif(): Buffer {
   return Buffer.concat([
     Buffer.from([0x00, 0x00, 0x00, 0x1c]),

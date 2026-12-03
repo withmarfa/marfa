@@ -5,7 +5,6 @@ import { awaitStreamCursor, collectUntil } from "./stream.js";
 const frame = (id: string, event: string, data: unknown) =>
   `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
-/** A stream that delivers each chunk as its own read, then stays open. */
 function streamOf(chunks: Uint8Array[]): EventStream {
   let next = 0;
   const body = new ReadableStream<Uint8Array>({
@@ -62,7 +61,6 @@ describe("stream reads", () => {
     const six = frame("6", "item.created", { n: 6 });
     const seven = frame("7", "item.created", { text: "caf\u00e9" });
     const bytes = encode(six + seven);
-    // The two bytes of the e with an acute accent, split between reads.
     const split = bytes.indexOf(0xc3) + 1;
     const stream = streamOf([bytes.slice(0, split), bytes.slice(split)]);
 

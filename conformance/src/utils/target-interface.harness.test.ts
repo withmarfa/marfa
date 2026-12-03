@@ -10,25 +10,12 @@ import { QUIET_SCHEDULE, runJob } from "./moved-clock.js";
 import { readRequestLog } from "./status-declarations.js";
 import { tempFolder } from "./temp-folder.js";
 
-/**
- * The target interface as the harness uses it (`conformance/TARGET-INTERFACE.md`): a
- * restart that keeps the data and the clock, a clock that only moves
- * forward, faults that last no longer than the process, and a log that holds
- * the server's JSON lines and nothing else. Each case runs the adapter
- * command a fixture runs, against a server of its own.
- */
-
 const HOUR_MS = 3_600_000;
 
-// Moving the clock makes a job's first run due, and the scheduler claims it at
-// once, so a run these cases ask for can meet `409 housekeeping_job_running`.
-// `runJob` asks again until the earlier run has ended, and the quiet schedule
-// keeps every later run a year away.
+// Moving the clock makes a job's first run due and the scheduler claims it at once, so a run asked for can meet `409 housekeeping_job_running`; `runJob` asks again until the earlier run has ended.
 
 let scratch: string;
 let server: FreshServer;
-/** Preloaded into the server: a Node warning and a line on stderr, and on
- *  stdout too when `PROBE_STDOUT` is set. */
 let preload: string;
 
 beforeAll(async () => {
@@ -53,7 +40,6 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** When the server says a run of a housekeeping job started: its clock. */
 async function serverNow(target: FreshServer = server): Promise<number> {
   const run = await runJob(target, "audit-cleanup");
   return Date.parse(run.started_at);
@@ -84,7 +70,6 @@ describe("the clock", () => {
   );
 
   it("moves forward, refuses a step back, and survives a restart", async () => {
-    // The witness: the server reads the system clock until it is moved.
     expect(Math.abs((await serverNow()) - Date.now())).toBeLessThan(10_000);
 
     await server.advanceClock(HOUR_MS);
@@ -94,8 +79,6 @@ describe("the clock", () => {
     await expect(server.advanceClock(1.5)).rejects.toThrow(/a whole number/);
     expect((await serverNow()) - Date.now()).toBeLessThan(HOUR_MS + 10_000);
 
-    // A move past the largest offset a restart accepts is refused, and the
-    // clock stays where it was.
     await expect(server.advanceClock(3_153_600_000_000)).rejects.toThrow(
       /ahead/,
     );
@@ -104,7 +87,6 @@ describe("the clock", () => {
     await server.restart();
     const after = (await serverNow()) - Date.now();
     expect(after).toBeGreaterThan(HOUR_MS - 10_000);
-    // The offset is carried, not added again.
     expect(after).toBeLessThan(HOUR_MS + 10_000);
 
     await server.advanceClock(HOUR_MS);
@@ -176,7 +158,6 @@ describe("a fault", () => {
   });
 
   it("is gone after a restart, and a held run is waited for until it is cleared", async () => {
-    // The witness: the fault is armed before the restart.
     expect(await server.faults()).not.toEqual([]);
     await server.restart();
     expect(await server.faults()).toEqual([]);
@@ -240,7 +221,6 @@ describe("the server log", () => {
 
   it("holds JSON lines only, and what else the process prints goes to its own file", async () => {
     const log = readRequestLog(stateLog("server.log"));
-    // The witness: the log holds requests the gate reads, and the probe ran.
     expect(log.lines.length).toBeGreaterThan(0);
     expect(stateLog("server.stderr")).toContain("probe warning");
     expect(stateLog("server.stderr")).toContain("probe stderr line");
@@ -261,13 +241,11 @@ describe("the working files", () => {
 
   it("names the files the server holds in its working folder, and none when it holds none", async () => {
     expect(await server.scratch()).toEqual([]);
-    // The witness: a file in the folder is named.
     mkdirSync(folder(), { recursive: true });
     writeFileSync(join(folder(), "b"), "");
     writeFileSync(join(folder(), "a"), "");
     try {
       expect(await server.scratch()).toEqual(["a", "b"]);
-      // A folder in it is not a file, and the target is asked while stopped.
       mkdirSync(join(folder(), "c"));
       let stopped: string[] = [];
       await server.restart({

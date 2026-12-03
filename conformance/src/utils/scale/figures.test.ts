@@ -17,7 +17,6 @@ describe("a distribution", () => {
     expect(figure.value).toBe(figure.p95);
     expect(figure.samples).toBe(100);
     expect(figure.ceiling).toBe(CEILINGS.get_item?.ceiling);
-    // 95 ms is over the 50 ms budget.
     expect(figure.passed).toBe(false);
   });
 
@@ -66,7 +65,6 @@ describe("a distribution", () => {
   it("has no verdict of its own when the table names no ceiling, but still fails on errors", () => {
     const quiet = distribution("search_rare", "ms", [900, 1000]);
     expect(quiet.ceiling).toBeNull();
-    // Nothing is judged, so few samples are no fault.
     expect(quiet.passed).toBe(true);
     expect(distribution("search_rare", "ms", [1], { errors: 1 }).passed).toBe(
       false,

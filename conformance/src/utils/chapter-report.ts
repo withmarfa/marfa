@@ -2,21 +2,8 @@ import type { FileWindows } from "./file-windows.js";
 import type { SpecIndex } from "./spec-references.js";
 import { citationsIn, statementText } from "./spec-statements.js";
 
-/**
- * Passes by contract chapter, from a Vitest JSON report: the statements in a
- * chapter whose cited tests all passed, and the cited tests by outcome. The
- * whole run's figures are Vitest's own, and a report that disagrees with them
- * is refused. A failed test file is sorted by whether it reached an operation
- * the published document declares and the target has no route for.
- */
-
-/**
- * `failed` and `passed` are Vitest's. A test Vitest skipped is `blocked` when
- * its file failed around it, in a hook or at import, and `skipped` otherwise.
- */
 export type Outcome = "passed" | "failed" | "blocked" | "skipped";
 
-/** The part of Vitest's JSON report this reads. */
 export interface VitestJson {
   numTotalTests: number;
   numPassedTests: number;
@@ -37,19 +24,15 @@ export interface VitestJson {
 }
 
 export interface RunTest {
-  /** By path under `src/suites/`, as the chapters cite it. */
   file: string;
-  /** The describe titles, outermost first, then the test's own. */
   titles: string[];
   outcome: Outcome;
 }
 
 export interface RunFile {
-  /** The absolute path, as the file windows name it. */
   path: string;
   file: string;
   failed: boolean;
-  /** The file's own error and every failed test's, in order. */
   messages: string[];
 }
 
@@ -58,7 +41,6 @@ export interface Run {
   tests: RunTest[];
 }
 
-/** A fixture's path under `src/suites/`, from the absolute path Vitest reports. */
 function suitePath(name: string): string {
   const at = name.lastIndexOf("/src/suites/");
   return at < 0 ? name : name.slice(at + "/src/suites/".length);
@@ -117,26 +99,20 @@ export interface Counts {
 export interface ChapterRow {
   chapter: string;
   statements: number;
-  /** Statements whose Tests paragraph cites no fixture. */
   uncited: number;
-  /** Statements with at least one citation, every cited test of which passed. */
   passed: number;
   tests: Counts;
-  /** Citations that name a test or file the run does not hold. */
   citedNotInRun: number;
 }
 
 export interface ChapterReport {
   chapters: ChapterRow[];
-  /** Tests in the run that no statement cites. */
   uncitedTests: Counts;
   totals: {
     statements: number;
     uncited: number;
     passed: number;
-    /** Every test in the run, once. */
     tests: Counts;
-    /** Citations that name a test or file the run does not hold. */
     citedNotInRun: number;
   };
 }
@@ -149,11 +125,6 @@ function count(outcomes: Iterable<Outcome>): Counts {
 
 const keyOf = (test: RunTest) => [test.file, ...test.titles].join(" › ");
 
-/**
- * A citation names a file, or a file and a test or describe title in it,
- * as `spec-citations.test.ts` holds them; a describe title cites every test
- * under it.
- */
 export function chapterReport(index: SpecIndex, run: Run): ChapterReport {
   const byFile = new Map<string, RunTest[]>();
   for (const test of run.tests) {
@@ -223,26 +194,18 @@ export function chapterReport(index: SpecIndex, run: Run): ChapterReport {
   };
 }
 
-/** One request a target logged. */
 export interface RequestRecord {
   at: number;
   method: string;
   path: string;
-  /** Absent when no route answered. */
   route?: string;
 }
 
-/**
- * A target's request log. The run's own server's records are placed by
- * their timestamps. A server a fixture booted for itself belongs wholly to
- * the file running when its log was kept (`at`).
- */
 export interface RequestLog {
   records: RequestRecord[];
   at?: number;
 }
 
-/** The request records of a log's text; log records and stray lines are left out. */
 export function requestRecords(text: string): RequestRecord[] {
   const out: RequestRecord[] = [];
   for (const line of text.split("\n")) {
@@ -267,14 +230,12 @@ export function requestRecords(text: string): RequestRecord[] {
   return out;
 }
 
-/** An operation the published document declares. */
 export interface Operation {
   name: string;
   method: string;
   matches: RegExp;
 }
 
-/** The operations of a document's `paths`, each with what its path matches. */
 export function operationsOf(document: {
   paths: Record<string, Record<string, unknown>>;
 }): Operation[] {
@@ -298,20 +259,13 @@ export function operationsOf(document: {
   });
 }
 
-/**
- * Where the harness reaches the target outside the published document. A
- * refusal here is often the test's point, as a test hook refused on the HTTP
- * listener is, so a door counts as lacking only if the run never reached it.
- */
 const CONTROL_DOORS = "/_control/";
 
 export interface FailedFile {
   file: string;
   failedTests: number;
   blockedTests: number;
-  /** Operations it asked for and the target has no route for, by how often. */
   lacking: string[];
-  /** The first thing its failure says. */
   firstMessage: string;
 }
 
@@ -340,7 +294,6 @@ function lackingDoors(
     .map(([name, times]) => `${name} (${String(times)})`);
 }
 
-/** Two files at once leave a request belonging to either of them. */
 function assertOneAtATime(windows: FileWindows): void {
   const ordered = Object.entries(windows).sort(
     ([, a], [, b]) => a.start - b.start,
@@ -355,12 +308,6 @@ function assertOneAtATime(windows: FileWindows): void {
   }
 }
 
-/**
- * Sorts the failed files. A file that reached an operation the target has no
- * route for is one a door would change; it may also fail for other reasons,
- * which nothing here can tell. A file that reached none failed inside what
- * the target serves.
- */
 export function sortFailedFiles(
   run: Run,
   logs: readonly RequestLog[],

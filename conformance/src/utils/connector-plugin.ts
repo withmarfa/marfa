@@ -3,23 +3,14 @@ import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import type { FreshServer } from "./fresh-server.js";
 
-/**
- * A plugin with a connector of two kinds, its connector's key, and the
- * owner's ticket type a mapping lands on, for the fixtures of a connector's
- * mapping and its reach. Every name holds a part no earlier run used, so a
- * test body runs again on the same server.
- */
 export interface ConnectorPlugin {
   name: string;
-  /** The connector's source, which is also the root of the plugin's types. */
   source: string;
   issue: string;
   comment: string;
-  /** The owner's type, with a required `reporter`, that a mapping targets. */
   ticket: string;
 }
 
-/** A part of a name no earlier run of a test body on this server used. */
 export function fresh(): string {
   return randomUUID().replaceAll("-", "").slice(0, 8);
 }
@@ -31,7 +22,6 @@ export function local(server: FreshServer): MarfaClient {
   });
 }
 
-/** A key minted by local authority, holding exactly what it names. */
 export async function mint(
   server: FreshServer,
   source: string,
@@ -109,7 +99,6 @@ export function connectorBundle(
   };
 }
 
-/** The owner's ticket type: a task with a required reporter, a table and fields of several kinds. */
 export function ticketType(id: string): Record<string, unknown> {
   return {
     id,
@@ -125,10 +114,6 @@ export function ticketType(id: string): Record<string, unknown> {
   };
 }
 
-/**
- * Registers the owner's ticket type and installs the plugin, both as `owner`,
- * with `shape` given the bundle to change before it is sent.
- */
 export async function installed(
   owner: MarfaClient,
   shape: (
@@ -162,11 +147,6 @@ export interface MintedKey {
   host: MarfaClient;
 }
 
-/**
- * The plugin's connector key, minted by a connector host the plugin is
- * assigned to and returned with that host's client, holding what the mint
- * gave it.
- */
 export async function hostMinted(
   server: FreshServer,
   plugin: Pick<ConnectorPlugin, "name">,
@@ -195,11 +175,6 @@ export async function hostMinted(
   };
 }
 
-/**
- * The plugin's connector key as `hostMinted` gives it, then set by local
- * authority to purge, to write the plugin's types and every edge type and
- * metadata, with `changes` over that.
- */
 export async function connectorKey(
   server: FreshServer,
   plugin: ConnectorPlugin,
@@ -217,7 +192,6 @@ export async function connectorKey(
   return minted;
 }
 
-/** The mapping that lands `issue` on the owner's ticket type. */
 export function onTickets(
   plugin: ConnectorPlugin,
   version: number,

@@ -8,7 +8,6 @@ export interface CoverageRow {
   fixtures: string[];
 }
 
-/** Every operation row in `spec/coverage.md`, as the referee's inventory. */
 export function coverageRows(): CoverageRow[] {
   const table = readFileSync(
     resolve(process.cwd(), "spec/coverage.md"),

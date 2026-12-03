@@ -12,14 +12,6 @@ import {
 } from "./spec-references.js";
 import { citationsInText, withoutDefinitions } from "./spec-statements.js";
 
-/**
- * Every citation in `spec/` must name a fixture that exists: a file under
- * `src/suites/` and, when a title is given, a test or describe title in it.
- * A statement whose citation does not resolve is a statement nothing asserts.
- */
-
-// From this file rather than from the working directory, which is the package
-// root only when the run was started there.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const specDir = resolve(root, "spec");
 const suitesDir = resolve(root, "src/suites");
@@ -47,7 +39,6 @@ function titlesIn(file: string): string[] {
   return fixtureTitles(text, true);
 }
 
-/** The citations whose title is not a test or describe title in its file. */
 function unresolvedTitles(
   cited: Citation[],
   titlesOf: (file: string) => string[],
@@ -90,24 +81,11 @@ describe("specification citations", () => {
       checked += found.checked;
       dangling.push(...found.problems);
     }
-    // The positive control. A zero count would pass the assertion below for
-    // the wrong reason, and these are read out of prose by a regex that has
-    // to keep matching.
+    // The positive control: a zero count would pass the assertion below for the wrong reason.
     expect(checked).toBeGreaterThan(20);
     expect(dangling).toEqual([]);
   });
 
-  /**
-   * The same check, over every other file in the repository: the code, its
-   * comments and tests, and the documents.
-   *
-   * A comment citing a statement reads as authority, because it is how the
-   * next person finds the rule a piece of code exists for, so one that
-   * resolves to nothing sends them somewhere else entirely.
-   *
-   * This catches a statement that does not exist. It cannot catch one that
-   * exists and is the wrong one; that needs a reader.
-   */
   it("every reference outside the contract names a statement that exists", () => {
     const index = readIndex();
     let checked = 0;
@@ -118,8 +96,6 @@ describe("specification citations", () => {
       checked += found.checked;
       dangling.push(...found.problems);
     }
-    // The positive control. These are read out of comments by a regex, and
-    // a zero count passes the assertion below for the wrong reason.
     expect(
       checked,
       "no reference was found outside the contract at all, so the assertion below is about nothing",
@@ -127,15 +103,7 @@ describe("specification citations", () => {
     expect(dangling).toEqual([]);
   });
 
-  /**
-   * A statement is referred to by its ID, which survives a rule being
-   * reworded, moved or split. A number names a place in a list that no
-   * longer exists, so a reference by number points at nothing, or at
-   * whatever a reader guesses it meant.
-   */
   it("no file in the repository refers to a statement by number", () => {
-    // The positive control: the walk reached the contract, the code and the
-    // documents, so an empty list below is every file read.
     const paths = repository.map((file) => file.path);
     for (const expected of [
       "conformance/spec/items.md",
@@ -164,12 +132,6 @@ describe("specification citations", () => {
   });
 });
 
-/**
- * Witnesses for the checks above, on chapters written here. A check that
- * asserts there is nothing wrong needs a case that is wrong and is seen.
- * Backticks are escaped in every text below so that no source file in the
- * walk cites a chapter that does not exist.
- */
 describe("the reference checks see what they are for", () => {
   const sample = [
     "# Sample",
@@ -208,18 +170,11 @@ describe("the reference checks see what they are for", () => {
   });
 
   it("does not read a path or a fixture as an ID", () => {
-    // `sample` is a chapter, so the first would be read as an ID if the
-    // grammar let a dot through; the second names a directory of another
-    // name altogether.
     expect(
       check("See \`sample/x.test.ts\` and \`routes/auth-pages\`."),
     ).toEqual({ checked: 0, problems: [] });
   });
 
-  /**
-   * The references below are put together at run time, so that this file's
-   * own text, which the check reads, holds none of them.
-   */
   describe("a reference by number", () => {
     const md = ".md";
     const word = "state" + "ment";
@@ -258,8 +213,6 @@ describe("the reference checks see what they are for", () => {
     });
 
     it("passes an ID, another file and a number, and a section of an RFC", () => {
-      // The witness for each: a chapter, and a number near it, that are not
-      // a reference by number.
       for (const text of [
         "See \`sample/first-rule\`.",
         `See README${md} 5.`,

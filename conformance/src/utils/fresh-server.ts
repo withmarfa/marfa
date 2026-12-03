@@ -27,191 +27,67 @@ import { onCleanup, tempFolder } from "./temp-folder.js";
 
 export type { ServerExit, StopSignal };
 
-/**
- * A server of the fixture's own, booted from this checkout into a state
- * directory nothing else has touched, through the same script the run boots
- * its shared server with.
- *
- * The run's server is shared by every file and lives for the whole run, so
- * a door whose answer is the instance's whole history, rather than items a
- * file can isolate under its own key, cannot be asserted against it: the
- * first file to reach the door decides what every later one sees, and a
- * re-run against the same server sees the last run. A boot here buys a
- * story that starts at the beginning.
- */
 export interface FreshServer {
   apiUrl: string;
-  /** Ordinary key explicitly holding management permissions and no content maps. */
   managementKey: string;
   controlSocket: string;
-  /** Throws for a target with no owner sign-in. */
   ownerCookie: string;
-  /** Ordinary key holding all content maps and the seven content/app permissions. */
   workingKey: string;
-  /** The SQLite file this server writes to, so a fixture about the write
-   *  lock can hold it from outside the process. */
   sqlitePath: string;
-  /** The directory holding the SQLite file, the blob folder, the log and the
-   *  env file. */
   stateDir: string;
-  /**
-   * Sends `name` to the server's process group and returns without waiting.
-   * Which signal ended the server is for the fixture to say, so a stop
-   * that is the subject of the test is not the harness's `SIGTERM`.
-   */
   signal(name: StopSignal): void;
-  /**
-   * Waits for the server to end, however it did, and says how. For a server
-   * that was signaled through `signal` or that stopped of its own accord;
-   * rejects when it is still running after the grace a stopped server gets.
-   */
   exit(): Promise<ServerExit>;
-  /**
-   * Stops the server's process without removing its state, runs
-   * `whileStopped` while nothing is writing to the database file, and boots
-   * the server again on the same state. The keys and the data stay; the port
-   * does not, so `apiUrl` is the new one when this resolves.
-   *
-   * A boot that finds an emptied database mints its keys again, so
-   * `managementKey` is read afresh and `workingKey` is minted again when the
-   * management key changed.
-   *
-   * Takes the callback alone, or `{ signal, whileStopped, env }` to stop the
-   * server with a signal other than `SIGTERM` or to boot it again under
-   * another setting. Resolves with how the stopped
-   * server ended. For a state the doors refuse to produce, which a fixture
-   * arranges in the stored file and the next boot reads.
-   */
   restart(
     arg?: (() => void | Promise<void>) | RestartOptions,
   ): Promise<ServerExit>;
-  /**
-   * Moves the server's clock forward by `ms`, through the target interface's
-   * `clock advance`. Resolves with the output of the command; rejects when
-   * the target refuses the step, as it does a negative one. The offset
-   * survives `restart`, and the clock does not come back until `stop`.
-   */
   advanceClock(ms: number): Promise<string>;
-  /** Pauses or resumes real-time drift and returns the target's current instant. */
   pauseClock(paused: boolean): Promise<number>;
-  /**
-   * The boot offset plus the steps `advanceClock` has taken: how far the target's clock
-   * is ahead of this machine's, give or take the milliseconds the two differ
-   * by. Clients use it for protocol timestamps and sign-in age.
-   */
   clockOffsetMs: number;
-  /**
-   * Arms a fault, through `fault set`: `hold:<point>[=<arg>]` waits at a point until
-   * cleared, `fail:<point>[=<arg>]` fails the target at a point once,
-   * `deadline:<job>=<ms>` shortens a job's run deadline,
-   * `free:<volume>=<bytes>` sets the reported free space,
-   * `lose:blob=<hashes>` and `damage:blob=<hashes>` make the disk store read
-   * those blobs as absent or with a changed first byte,
-   * `damage:blob-unreadable=<hashes>` makes a read of them fail,
-   * `hide:event=<first>[-<last>]` and `hide:webhook-position` make the
-   * webhook sender read events, or its place in the log, as absent,
-   * `store-check-deadline=<ms>` shortens how long a blob store may go
-   * unanswered, `release:<point>` clears `hold:<point>` as the next
-   * `GET /health` arrives. `resolve:<hostname>=<answers>` scripts DNS for
-   * webhooks, MCP file fetches and client ID metadata documents.
-   * `trust:<hostname>=<PEM certificate>` has metadata document fetches from
-   * that host accept that certificate alone, still checked for the host name
-   * and validity period. The points are
-   * stated in `conformance/TARGET-INTERFACE.md`, "Faults".
-   * The fault is cleared by `clearFault`, by `restart`, and by `stop`, so
-   * none outlives the fixture that set it.
-   */
+  /** The fault is cleared by `clearFault`, `restart` and `stop`, so none outlives the fixture that set it. */
   setFault(spec: string): Promise<void>;
-  /** Clears one fault, or every fault when no name is given. */
   clearFault(name?: string): Promise<void>;
-  /** The faults armed now, and how many callers wait at each hold. */
   faults(): Promise<ArmedFault[]>;
-  /**
-   * Waits until `count` callers wait at the `hold:` fault named, as
-   * `faults()` reports. Rejects after `timeoutMs` (60 seconds by default).
-   */
   waitForHold(name: string, count?: number, timeoutMs?: number): Promise<void>;
-  /**
-   * Waits until the writer holds, admitted and not yet started, `count`
-   * writes for the audit action named, as `fault list` reports in
-   * `queued_writes`. Rejects after `timeoutMs` (60 seconds by default).
-   */
   waitForQueuedWrite(
     action: string,
     count?: number,
     timeoutMs?: number,
   ): Promise<void>;
-  /**
-   * Copies the server's data directory as it stands at one instant, through
-   * `image`, into a new directory it answers with: what a volume snapshot
-   * takes while the instance is writing. The caller removes the directory.
-   */
   image(): Promise<string>;
-  /** Everything the server has written so far: its log, then what it printed to stderr. */
   output(): Promise<string>;
-  /**
-   * The files in the server's own working folder now, through `scratch`:
-   * what an upload, an export or a backup spools there while it is in
-   * flight, removed once the work ends. Names are sorted.
-   */
   scratch(): Promise<string[]>;
-  /** Stops the server and removes its state. Safe to call twice. */
   stop(): Promise<void>;
 }
 
-/** A fault the target has armed. */
 export interface ArmedFault {
   name: string;
   arg: string | null;
-  /** Callers waiting at a `hold:` fault now. */
   waiting: number;
-  /**
-   * Times a `fail:` fault has acted, a `resolve:` fault has answered, a `trust:` fault has been
-   * used or a `release:` fault has released its hold.
-   */
   fired: number;
-  /**
-   * For a `release:` fault once the `GET /health` it released for has
-   * answered: the `hold:` faults with a caller waiting then.
-   */
   held_when_answered?: string[];
 }
 
 export interface RestartOptions {
   signal?: StopSignal;
   whileStopped?: () => void | Promise<void>;
-  /** Environment for this boot alone, over what the server was first booted
-   *  with: a data directory started again under another setting. The boot
-   *  after this one is back to the first. */
   env?: Record<string, string>;
 }
 
-/** A SHA-256 of each file SQLite keeps for one database, `absent` for a
- *  file that does not exist, so a boot that creates one shows. */
 export interface DatabaseFiles {
   db: string;
   wal: string;
   shm: string;
 }
 
-/** A boot that ended instead of serving. */
 export interface RefusedBoot extends ServerExit {
-  /** Everything the server wrote: its log, then what it printed to stderr. */
   output: string;
   stateDir: string;
   sqlitePath: string;
-  /** The database's files as `prepare` left them. */
   before: DatabaseFiles;
-  /** The database's files once the server had ended. */
   after: DatabaseFiles;
-  /** Removes the state. Safe to call twice. */
   stop(): Promise<void>;
 }
 
-/**
- * The folder under the run's state directory where a fixture's own server
- * leaves its request log on the way out, for `check:statuses` to read.
- */
 export const FRESH_SERVER_LOGS = "fresh-server-logs";
 
 const conformanceRoot = resolve(
@@ -220,19 +96,12 @@ const conformanceRoot = resolve(
   "..",
 );
 
-/** Past the script's own health budget, so its failure is reported rather
- *  than cut off. */
 const BOOT_BUDGET_MS = 240_000;
 
-/** Budgeted per script run a hook may wait on (a failed boot runs two), past
- *  the script's own bound and the mint, so the script's diagnostics are kept. */
 export const FRESH_SERVER_TIMEOUT_MS = BOOT_BUDGET_MS + 30_000;
 
-/** Every server booted or booting and not yet stopped, so a file's teardown
- *  can stop one whose boot outlived the hook that started it. */
 const unstopped = new Set<() => Promise<void>>();
 
-/** Stop every fixture server this file started, reporting every failure. */
 export async function stopFreshServers(): Promise<void> {
   const stopped = await Promise.allSettled([...unstopped].map((s) => s()));
   const failures = stopped.flatMap((r) =>
@@ -244,8 +113,6 @@ export async function stopFreshServers(): Promise<void> {
   }
 }
 
-/** Not blocking: a worker held for a boot cannot retire its pooled
- *  connections, and the run's server closes one under the next request. */
 export function runScript(
   command: string,
   args: readonly string[],
@@ -297,20 +164,13 @@ async function mintWorkingKey(
   return body.key;
 }
 
-/**
- * The environment the adapter script is started in: the caller's own, with
- * the port left to the kernel and the limiter and enrichment pinned off.
- * The settings a fixture names reach the target as `--env` arguments, which
- * win over these pins.
- */
+/** Settings a fixture names reach the target as `--env` arguments, which win over these pins. */
 function serverEnv(program?: string): NodeJS.ProcessEnv {
   return {
-    // The script pins the port to `MARFA_PORT` when one is set, and the run's
-    // own server may already hold it. The limiter is pinned off for the
-    // same kind of reason and in the same place: a fixture that does not
-    // ask for it should not inherit one from whoever started the run.
     ...process.env,
+    // The script pins the port to `MARFA_PORT` when one is set, and the run's own server may already hold it.
     MARFA_PORT: "",
+    // Pinned off so a fixture that does not ask for the limiter inherits none from whoever started the run.
     MARFA_RATE_LIMIT_ENABLED: "false",
     MARFA_ENRICHMENT_ENABLED: "false",
     MARFA_ENRICHMENT_OCR_ENABLED: "false",
@@ -318,7 +178,6 @@ function serverEnv(program?: string): NodeJS.ProcessEnv {
   };
 }
 
-/** `--env K=V` for each setting, the way the target interface names them. */
 function envArgs(settings: Record<string, string>): string[] {
   return Object.entries(settings).flatMap(([name, value]) => [
     "--env",
@@ -336,13 +195,7 @@ function tsxBinary(): string {
 
 const SERVER_SCRIPT = resolve(conformanceRoot, "scripts/marfa-server.ts");
 
-/**
- * Everything a server booted into `state` wrote: its log, the JSON lines on
- * its stdout, then what it printed to stderr, as the adapter's `log` command
- * prints it. A fixture that holds the server to what it must not log reads
- * both, because the server warns on stderr. Not blocking, so a fake server in
- * the same process keeps answering while it runs.
- */
+/** Stdout and stderr both, as the server warns on stderr. Not blocking, so a fake server in the same process keeps answering while it runs. */
 export async function serverOutput(state: string): Promise<string> {
   const logged = await runScript(
     tsxBinary(),
@@ -355,9 +208,7 @@ export async function serverOutput(state: string): Promise<string> {
   return logged.output;
 }
 
-/** Before `down`, which clears the log with the rest of the state. The run's
- *  server boots from the same checkout, so what this one answered is held to
- *  the same document. */
+/** Before `down`, which clears the log with the rest of the state. */
 export function keepStatusLog(state: string): void {
   const destination = process.env.MARFA_STATUS_LOGS;
   const log = join(state, "server.log");
@@ -372,19 +223,7 @@ export function keepStatusLog(state: string): void {
 
 export async function bootFreshServer(
   label: string,
-  /**
-   * Extra environment for the server this boots, merged over the
-   * script's own.
-   *
-   * A behavior that only appears under a setting cannot be asserted
-   * against the shared server, and a fixture that tries either races the
-   * default or changes it for every other file on the same instance.
-   */
   extraEnv: Record<string, string> = {},
-  /**
-   * The server program to start in place of the run's own, a copy of it
-   * that a fixture has put where it needs it.
-   */
   program?: string,
 ): Promise<FreshServer> {
   const tsx = tsxBinary();
@@ -406,21 +245,17 @@ export async function bootFreshServer(
       ],
       serverEnv(program),
     );
-  /** One of the adapter's commands that takes no setting. */
   const adapter = (...words: string[]) =>
     runScript(tsx, [SERVER_SCRIPT, ...words, "--state", state], serverEnv());
-  /** Whether a fault may be armed, so `stop` clears it before it stops. */
   let armed = false;
 
   const booting = run("up");
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
-      // `down` finds the server through the pid file `up` writes, so one
-      // still booting is waited for rather than left to come up after.
+      // `down` finds the server through the pid file `up` writes, so one still booting is waited for rather than left to come up after.
       await booting;
-      // A held run would keep the server from stopping, and a fault is the
-      // fixture's own: none outlives it.
+      // A held run would keep the server from stopping.
       if (armed) await adapter("fault", "clear").catch(() => undefined);
       keepStatusLog(state);
       const down = await run("down");
@@ -434,9 +269,7 @@ export async function bootFreshServer(
     return stopping;
   };
   unstopped.add(stop);
-  // A fixture that failed, or a run that was interrupted, did not get to
-  // `stop`; `down` ends the server and removes its control folder, which
-  // lies outside the run folder.
+  // A failed fixture or an interrupted run did not reach `stop`; `down` ends the server and removes its control folder, which lies outside the run folder.
   onCleanup(() => {
     if (!unstopped.has(stop)) return;
     spawnSync(
@@ -474,8 +307,6 @@ export async function bootFreshServer(
     throw err;
   }
 
-  // When the last signal went out, so that `ServerExit.ms` can say how long
-  // the stop took.
   let signaledAt: number | undefined;
   let signaledWith: StopSignal | undefined;
   const signal = (name: StopSignal): void => {
@@ -531,7 +362,6 @@ export async function bootFreshServer(
       const options: RestartOptions =
         typeof arg === "function" ? { whileStopped: arg } : (arg ?? {});
       const name = options.signal ?? "SIGTERM";
-      // The new process starts with no fault armed.
       armed = false;
       let ended: ServerExit;
       let again: { status: number | null; output: string };
@@ -677,14 +507,7 @@ export async function bootFreshServer(
 
 const DATABASE_SUFFIXES = { db: "", wal: "-wal", shm: "-shm" } as const;
 
-/** What `bootRefused` takes. */
 export interface RefusedBootOptions {
-  /**
-   * Arranges the state before the server is started: `sqlitePath` is where
-   * it will look for its database, which a fixture fills, damages or leaves
-   * out. A fixture about a setting leaves it out and the server finds no
-   * database at all.
-   */
   prepare?: (sqlitePath: string, stateDir: string) => void | Promise<void>;
   extraEnv?: Record<string, string>;
 }
@@ -703,16 +526,6 @@ function fingerprint(sqlitePath: string): DatabaseFiles {
   };
 }
 
-/**
- * Starts a server of the fixture's own that is meant to refuse to start, and
- * waits for it to end, which `bootFreshServer` cannot do: it waits for
- * `/health` and a server that ended is an error there.
- *
- * Resolves with how it ended, what it logged, and the database's files from
- * before and after, so a fixture can say both what the refusal was and that
- * it changed nothing. No credential is minted. Rejects when the server is
- * still up a minute in.
- */
 export async function bootRefused(
   label: string,
   options: RefusedBootOptions = {},
@@ -764,7 +577,6 @@ export async function bootRefused(
   }
 }
 
-/** What the token door answers a device code's poll. */
 export interface DevicePoll {
   status: number;
   body: {
@@ -776,46 +588,19 @@ export interface DevicePoll {
   };
 }
 
-/**
- * An app's device authorization flow, started on a server of the fixture's
- * own and held between its steps, so a fixture can ask the token door at each
- * of them.
- */
 export interface DeviceFlow {
-  /** The client the app registered for itself. */
   clientId: string;
-  /** The scope the registration answered. The registration names no scope. */
   registeredScope: string;
-  /** Seconds a poller must leave between polls, as the initiation answered. */
   interval: number;
-  /** One poll of the token door, as an app makes it: no credential. */
   poll(): Promise<DevicePoll>;
-  /**
-   * The owner signs in on the sign-in surface's own origin, confirms the code
-   * on the check page and approves everything the consent screen offers.
-   */
   approve(): Promise<void>;
-  /** The owner signs in, confirms the code and denies it on the consent screen. */
   deny(): Promise<void>;
-  /** The code a device's own request carries. */
   deviceCode: string;
-  /** The code the device shows the person. */
   userCode: string;
-  /** The link carrying the code, `verification_uri_complete`. */
   link: string;
-  /** The sign-in surface's origin, where the person enters and approves the code. */
   origin: string;
 }
 
-/**
- * Registers a native app and requests a device code for the claimed owner to approve.
- * Without explicit scopes it requests content and seven permissions, every
- * permission but `instance.read`, `instance.maintain`, `connectors.manage`,
- * `blobs.manage`, `backups.manage`, `sign_ins.manage` and `keys.manage`,
- * which a fixture names when it needs them.
- * The app registers the device grant and the refresh grant, no redirect URI
- * and no response type, unless `options` names others.
- */
 export async function startDeviceFlow(
   server: FreshServer,
   scopes?: readonly string[],
@@ -823,7 +608,6 @@ export async function startDeviceFlow(
     grantTypes?: readonly string[];
     redirectUris?: readonly string[];
     responseTypes?: readonly string[];
-    /** The scope the client registers with; the server's default when left out. */
     registeredScope?: string;
   } = {},
 ): Promise<DeviceFlow> {
@@ -919,8 +703,7 @@ export async function startDeviceFlow(
     },
     async approve() {
       const cookie = await ownerSession();
-      // Redirects are not followed, so a refusal, such as the per-address
-      // lookup limit, fails here rather than as a pending poll later.
+      // Redirects are not followed, so a refusal fails here rather than as a pending poll later.
       await checkDeviceCode(origin, origin, cookie, code.user_code);
       const consent = await fetch(
         `${origin}/auth/device/consent?user_code=${encodeURIComponent(code.user_code)}`,
@@ -932,7 +715,6 @@ export async function startDeviceFlow(
         );
       }
       const html = await consent.text();
-      // The owner approves everything the device asked for.
       const form = new URLSearchParams([
         ["user_code", code.user_code],
         ["decision", "approve"],
@@ -948,7 +730,6 @@ export async function startDeviceFlow(
         },
         body: form,
       });
-      // A page drawn again or a denial is not an approval.
       const answer = await approved.text();
       if (
         approved.status !== 200 ||
@@ -984,16 +765,6 @@ export async function startDeviceFlow(
   };
 }
 
-/**
- * An access token of the kind an app holds once a person approves it, on a
- * server of the fixture's own, with the client that holds it.
- *
- * Reached the way a person reaches one: `startDeviceFlow`, the owner's
- * approval, and the client's poll, answered. A token like this is the one
- * credential a fixture can hold that an app holds, so a door that treats an
- * app differently from a key is asserted through it.
- *
- */
 export async function approvedApp(
   server: FreshServer,
   scopes?: readonly string[],
@@ -1001,7 +772,6 @@ export async function approvedApp(
 ): Promise<{ token: string; clientId: string; refreshToken?: string }> {
   const flow = await startDeviceFlow(server, scopes, { registeredScope });
   await flow.approve();
-  // The code's first poll, so no polling interval applies to it yet.
   const answer = await flow.poll();
   if (answer.body.access_token === undefined) {
     throw new Error("the approved device flow answered no access token");
@@ -1013,10 +783,6 @@ export async function approvedApp(
   };
 }
 
-/**
- * The access token an app's refresh token is exchanged for: a new token
- * under the same grant. The app must have asked for `offline_access`.
- */
 export async function refreshedAppToken(
   server: FreshServer,
   clientId: string,
@@ -1040,7 +806,6 @@ export async function refreshedAppToken(
   return body.access_token;
 }
 
-/** The access token of `approvedApp`, for a fixture that needs no client id. */
 export async function approvedAppToken(
   server: FreshServer,
   scopes?: readonly string[],

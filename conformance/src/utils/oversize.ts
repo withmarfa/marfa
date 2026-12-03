@@ -1,14 +1,6 @@
 import { request, type IncomingHttpHeaders } from "node:http";
 
-/**
- * What a request answers that declares a body larger than the cap, with no
- * body behind the declaration.
- *
- * A request whose whole body is sent races the answer: the server refuses on
- * the declared length, closes the connection, and the client, still writing,
- * is reset more often than not before it reads the status. Declaring the
- * length and sending nothing leaves the server to answer on the header alone.
- */
+/** Declaring the length and sending nothing leaves the server to answer on the header alone: a request whose whole body is sent usually gets reset before it reads the status. */
 export function declareOversizeBody(
   url: string,
   options: {

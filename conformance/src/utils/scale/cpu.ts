@@ -1,22 +1,10 @@
-/**
- * CPU time of a process and the children it started, read from `/proc` on
- * Linux or `ps` elsewhere. Pure parsing and bookkeeping, so a run on any
- * machine is judged the same way; the step reads the files.
- */
-
 export interface StatReading {
   pid: number;
   ppid: number;
-  /** User plus system time, in clock ticks. */
   ticks: number;
 }
 
-/**
- * One `/proc/<pid>/stat` line. The name in brackets can hold spaces and
- * brackets, so the fields are counted from its last closing bracket: the
- * state is first after it, then the parent, and the user and system times are
- * the 12th and 13th fields after the state (fields 14 and 15 of the line).
- */
+/** The name in brackets can hold spaces and brackets, so the fields are counted from its last closing bracket. */
 export function parseProcStat(text: string): StatReading | null {
   const open = text.indexOf("(");
   const close = text.lastIndexOf(")");
@@ -51,7 +39,6 @@ export function parsePsCpuTime(text: string): number | null {
   );
 }
 
-/** Every process below `root`, however deep, in no particular order. */
 export function descendantsOf(
   root: number,
   processes: readonly { pid: number; ppid: number }[],
@@ -70,18 +57,12 @@ export function descendantsOf(
   return found;
 }
 
-/**
- * The CPU a tree of processes used between its first reading and its last.
- * Each process counts for the most it was ever seen to have used, so a child
- * that ends between two readings keeps what it used, and one that starts
- * later counts from nothing.
- */
+/** Each process counts for the most it was ever seen to have used, so a child that ends between two readings keeps what it used. */
 export class CpuMeter {
   private first = new Map<number, number>();
   private latest = new Map<number, number>();
   private reads = 0;
 
-  /** Seconds used so far by each live process of the tree. */
   read(seconds: ReadonlyMap<number, number>): void {
     for (const [pid, used] of seconds) {
       if (this.reads === 0 && !this.first.has(pid)) this.first.set(pid, used);

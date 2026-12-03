@@ -1,16 +1,9 @@
 import { writeFileSync } from "node:fs";
 import type { Reporter, TestModule } from "vitest/node";
 
-/** When a test file started and ended, hooks included, by its path. */
 export type FileWindows = Record<string, { start: number; end: number }>;
 
-/**
- * Writes each test file's window to the file `MARFA_FILE_WINDOWS` names.
- *
- * Vitest's JSON report cannot place a request in a file: its `startTime` and
- * `endTime` bound the tests alone, so `beforeAll` and `afterAll` fall outside
- * them, and a file whose `beforeAll` failed has the run's own start for both.
- */
+// Not Vitest's JSON report (5.1.2): its `startTime` and `endTime` bound the tests alone, so `beforeAll` and `afterAll` fall outside them, and a file whose `beforeAll` failed has the run's start for both.
 export default class FileWindowsReporter implements Reporter {
   private readonly windows: FileWindows = {};
 

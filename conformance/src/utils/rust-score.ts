@@ -2,7 +2,6 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { RUN_APART } from "./shard-weights.js";
 
-/** The projects whose files are the contract the Rust server is held to. */
 export const CONTRACT_PROJECTS = [
   "correctness",
   "compliance",
@@ -13,7 +12,6 @@ export const CONTRACT_PROJECTS = [
 
 export type ContractProject = (typeof CONTRACT_PROJECTS)[number];
 
-/** The part of Vitest's JSON report the score reads. */
 export interface VitestReport {
   testResults: {
     name: string;
@@ -22,11 +20,7 @@ export interface VitestReport {
   }[];
 }
 
-/**
- * A test as Vitest's JSON report lists it, with the metadata `platform.ts` sets.
- * The report has no retry count: a test that failed and then passed on a retry
- * is `passed` with the failure of the first try still in `failureMessages`.
- */
+/** Vitest's JSON report has no retry count: a test that failed and then passed is `passed`, with the first try's failure still in `failureMessages`. */
 export interface ReportedTest {
   status: string;
   fullName?: string;
@@ -34,22 +28,13 @@ export interface ReportedTest {
   meta?: { onlyOn?: unknown; unobservable?: unknown };
 }
 
-/** A test that failed and then passed on its retry. */
 export interface RetriedTest {
-  /** By path from `conformance/`. */
   file: string;
   title: string;
-  /** The first line of the failure of the first try. */
   failure: string;
 }
 
-/**
- * The first line of what a test that passed on its retry failed with, or
- * `undefined` when it passed on its first try. The JSON report names each
- * failed try in `failureMessages`, so the score reads the retry from it and
- * from the reports of every job at once, where Vitest's `diagnostic().flaky`
- * is only in the process that ran the test.
- */
+/** `diagnostic().flaky` exists only in the process that ran the test, so the retry is read from `failureMessages` across every job's reports. */
 export function retryFailure(test: ReportedTest): string | undefined {
   if (test.status !== "passed") return undefined;
   const first: unknown = test.failureMessages?.[0];
@@ -59,11 +44,6 @@ export function retryFailure(test: ReportedTest): string | undefined {
   return line === "" ? "no message" : line.slice(0, 200);
 }
 
-/**
- * Why a test was skipped for the machine alone, or `undefined` when it was
- * not: it runs only on another platform than the one `platform` names, or it
- * says this machine cannot show what it asserts. Any other skip does not pass.
- */
 export function excuse(
   test: ReportedTest,
   platform: string,
@@ -80,22 +60,14 @@ export function excuse(
 }
 
 export interface FileScore {
-  /** By path from `conformance/`. */
   file: string;
   project: string;
-  /** Tests that passed. A skipped, todo or failed test is not one. */
   passed: number;
-  /** The tests its report lists, less the tests skipped for the machine alone. */
   total: number;
-  /** The tests skipped for the machine alone, by name, with the reason. */
   excused: string[];
-  /** The tests that passed only on a retry. They count as passing. */
   retried: RetriedTest[];
-  /** Whether a report names the file. */
   reported: boolean;
-  /** Whether the file failed to load or a hook failed around its tests. */
   broken: boolean;
-  /** Whether the file is one the run owes: it is on disk in a scored project. */
   judged: boolean;
 }
 
@@ -113,26 +85,20 @@ export interface Score {
   passed: number;
   total: number;
   filesPassing: number;
-  /** The files that did not pass whole, with the reason. */
   failures: string[];
-  /** Every test that passed only on a retry, by file and title. */
   retried: RetriedTest[];
-  /** The platform whose tests the reports hold. */
   platform: string;
 }
 
 export interface ScoreOptions {
-  /** The platform the reports were written on, as `process.platform` names it. */
   platform: string;
 }
 
-/** A fixture's path from `conformance/`, from the absolute path Vitest reports. */
 export function fixturePath(name: string): string {
   const at = name.lastIndexOf("/src/suites/");
   return at < 0 ? name : name.slice(at + 1);
 }
 
-/** Every contract test file under `root`, by path from `root`. */
 export function contractFiles(root: string): string[] {
   const found: string[] = [];
   const walk = (directory: string): void => {
@@ -153,7 +119,6 @@ export function contractFiles(root: string): string[] {
   return found.sort();
 }
 
-/** Whether a contract file is in one of the projects. */
 export function inProjects(
   file: string,
   projects: readonly ContractProject[],
@@ -161,15 +126,7 @@ export function inProjects(
   return projects.some((project) => file.startsWith(`src/suites/${project}/`));
 }
 
-/**
- * The contract files of a run of some of the projects, for the score to
- * judge: only theirs. The reports must name
- * nothing else. A report of another project's file is a shard that ran and
- * would go unjudged, so the projects asked for and the shards that ran
- * disagree, and the score cannot say which is right. A file in `RUN_APART`
- * is a file no shard runs, so a run that did not start its job (`runApart`
- * false) does not owe it.
- */
+/** A report of another project's file is a shard that ran and would go unjudged, so the reports must name nothing else. */
 export function scopeToProjects(
   reports: readonly VitestReport[],
   files: readonly string[],
@@ -204,19 +161,6 @@ const whole = (file: FileScore): boolean =>
   (file.total > 0 || file.excused.length > 0) &&
   file.passed === file.total;
 
-/**
- * The score of a run of the contract: tests passing out of all the tests the
- * reports list, by test file. A test Vitest skipped, left todo or failed does
- * not pass, but for a test skipped for the machine alone ({@link excuse}),
- * which is left out of the count and listed. `files` are the fixture files the
- * run owes (`contractFiles`): each fails the score unless a report names it
- * and every test in it passed, so a file no shard reported fails, and a file
- * that did not load fails. A report lists every test of a file that loaded,
- * skipped ones included, so a file never lists fewer tests than it holds. A
- * report of a file outside the five projects is ignored. A test that passed
- * on a retry counts as passing and is listed in `retried`; one that failed on
- * both tries is `failed` and does not pass.
- */
 export function scoreRun(
   reports: readonly VitestReport[],
   files: readonly string[],
@@ -307,7 +251,6 @@ export function scoreRun(
 const share = (part: number, whole: number): string =>
   whole === 0 ? "0%" : `${((100 * part) / whole).toFixed(1)}%`;
 
-/** The score as Markdown for the job summary. */
 export function renderScore(score: Score): string {
   const lines = [
     `## Rust contract score (${score.platform})`,
@@ -366,14 +309,9 @@ export function renderScore(score: Score): string {
   return lines.join("\n");
 }
 
-/** Escapes a value for a workflow command, so a newline or `%` cannot end it. */
 const annotate = (value: string): string =>
   value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-/**
- * One GitHub warning annotation for each test that passed only on a retry,
- * anchored to its file from the repository root.
- */
 export function retryAnnotations(score: Score): string[] {
   return score.retried.map(
     (test) =>

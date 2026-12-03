@@ -1,9 +1,3 @@
-/**
- * Asks `probe` until it answers something other than `undefined`, and
- * answers that, or throws `what` when `timeoutMs` has passed. For a state the
- * server reaches on its own clock, such as a copy its scheduler places after
- * an upload, where there is no request whose answer says it is done.
- */
 export async function waitFor<T>(
   what: string,
   probe: () => Promise<T | undefined>,

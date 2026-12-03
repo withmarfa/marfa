@@ -25,7 +25,6 @@ describe("waiting for a server's process group to end", () => {
     groups.push(group);
     const [code] = await once(leader, "exit");
     expect(code).toBe(0);
-    // The witness that the leader is gone, so the group is held by the other.
     expect(() => process.kill(group, 0)).toThrow();
 
     expect(await waitUntilGone(group, Date.now() + 500)).toBe(false);
@@ -44,7 +43,6 @@ describe("the group a pid file names", () => {
     );
     const group = leader.pid!;
     groups.push(group);
-    // The witness: the same group, signalable, is a running server.
     expect(await recordedGroupAlive(group)).toBe(true);
 
     const refused = vi.spyOn(process, "kill").mockImplementation(() => {

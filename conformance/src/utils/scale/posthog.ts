@@ -1,7 +1,3 @@
-/**
- * The one event a scheduled night sends to PostHog, so a drift in the figures
- * shows in an insight and not only in a run's summary.
- */
 import type { Unit } from "./figures.js";
 import { failedCount, verdictOf, type FiguresFile } from "./report.js";
 
@@ -17,7 +13,6 @@ const SUFFIX: Record<Unit, string> = {
   cpu_s_per_min: "cpu_s_per_min",
 };
 
-/** `get_item_p95_ms` for a distribution's p95, `rss_at_rest_mb` for a scalar. */
 export function propertyName(
   name: string,
   unit: Unit,
@@ -56,8 +51,7 @@ export function benchmarkEvent(
     not_judged: verdict.notJudged.join(", "),
   };
   for (const figure of file.figures) {
-    // A figure that took no measurement has no value to send: its zero would
-    // read as the fastest night, and it is the verdict above that fails.
+    // A figure that took no measurement has no value to send: its zero would read as the fastest night.
     if (figure.samples === 0 || !Number.isFinite(figure.value)) continue;
     if (figure.p95 !== null && figure.p50 !== null) {
       properties[propertyName(figure.name, figure.unit, "p50")] = figure.p50;

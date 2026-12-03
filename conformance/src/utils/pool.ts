@@ -1,5 +1,4 @@
 export interface PoolResult<T> {
-  /** One slot per task; a task that threw leaves `undefined` and an error. */
   results: (T | undefined)[];
   errors: Error[];
   durationMs: number;

@@ -1,16 +1,4 @@
-/**
- * Seconds each file ran in CI, for splitting a project over its shards
- * (`shard-sequencer.ts`). Only files that run for 20 seconds or more are
- * named. A file not named is weighed at `UNKNOWN_SECONDS`, so a new file is
- * still run, by exactly one shard, and a stale number costs balance and never
- * a file.
- *
- * Each number is the mean of one file's time over six green full runs, read
- * off the per-file lines of the shard logs and rounded to 5 seconds.
- * The `Compare each file's time with its weight` step of `ci.yml` compares
- * them with every shard's own times and writes the table to the job summary,
- * so a number that has drifted shows there.
- */
+/** A file not named is weighed at `UNKNOWN_SECONDS`, so a new file still runs, by exactly one shard, and a stale number costs balance and never a file. */
 export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/compliance/approval-screens.test.ts": 110,
   "src/suites/compliance/backup-faults.test.ts": 35,
@@ -88,20 +76,10 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/working-copy.test.ts": 30,
 };
 
-/**
- * What a file not named above is weighed at: the median of every file of the
- * two split projects, named or not (4.9 seconds when it was measured). The
- * median of the named files alone is 45 seconds, which would weigh each of the
- * 340 small files that way and balance the shards by file count again.
- */
+/** The median of every file of the two split projects, not of the named ones (45 seconds), which would balance the shards by file count again. */
 export const UNKNOWN_SECONDS = 5;
 
-/**
- * Files no shard runs, because a job of its own does: `--shard` leaves them
- * out of every split, and a run without `--shard` still includes them. The
- * compliance fixture that runs the program a release ships needs the build
- * without test hooks, which the shards do not wait for.
- */
+/** Files no shard runs, because a job of its own does: `--shard` leaves them out of every split. */
 export const RUN_APART: readonly string[] = [
   "src/suites/compliance/hook-free-server.test.ts",
 ];

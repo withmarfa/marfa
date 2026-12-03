@@ -1,12 +1,4 @@
-/**
- * Registers each value with GitHub Actions as a secret, so no later line of
- * the job shows it. The values reach `GITHUB_ENV`, and Actions prints that
- * file's variables at the head of every later step's log.
- *
- * Actions reads a workflow command to the end of its line and unescapes `%`,
- * so the value is escaped, and each of its lines is registered too, since a
- * log prints a value with a line break one line at a time.
- */
+/** Actions reads a workflow command to the end of its line and unescapes `%`, so each value is escaped and each of its lines registered too: a log prints a value with a line break one line at a time. */
 export function maskInActions(...values: string[]): void {
   if (process.env.GITHUB_ACTIONS !== "true") return;
   const masks = new Set<string>();
@@ -41,17 +33,10 @@ export interface TargetCredentials {
   apiKey: string;
   managementKey: string;
   controlSocket: string;
-  /** Absent for a target with no owner sign-in. */
   ownerCookie?: string;
   authSecret?: string;
 }
 
-/**
- * The env file, one `KEY=value` per line, readable by a shell `source` and
- * appendable to a GitHub Actions `GITHUB_ENV` unchanged. `blobPath` is the
- * disk store the booted server keeps its bytes in, for the fixture that
- * corrupts a copy on disk to see the integrity check strike it.
- */
 export function renderEnvFile(
   apiUrl: string,
   credentials: TargetCredentials,
@@ -75,7 +60,6 @@ export function renderEnvFile(
   ].join("\n");
 }
 
-/** Parse the env file back, for a `status` call or a second `up`. */
 export function parseEnvFile(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split("\n")) {

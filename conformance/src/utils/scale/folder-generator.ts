@@ -1,14 +1,4 @@
-/**
- * A deterministic notes folder shaped like a real one: Markdown notes in
- * nested area and topic folders that link to each other with `[[wikilinks]]`
- * and hold the odd task list. The same position always makes the same note.
- * Nothing in it is personal.
- *
- * A title ends in `f<position>`, so no note's title is another's, and none is
- * the title of an item `generator.ts` seeds, which would make a link
- * ambiguous. Attachments are left out: they are blobs, which the booted
- * server may have no store for.
- */
+/** A title ends in `f<position>`, so no note's title is another's, and none is the title of an item `generator.ts` seeds, which would make a link ambiguous. */
 
 const WORDS = (
   "marfa note idea plan draft review sync folder device server rust swift " +
@@ -55,12 +45,10 @@ export function folderNoteTitle(n: number): string {
 }
 
 export interface FolderNote {
-  /** Relative to the folder's root, with `/` between its parts. */
   path: string;
   text: string;
 }
 
-/** The note at position `n`, from 1. */
 export function folderNote(n: number): FolderNote {
   const r = rng(n);
   const area = AREAS[n % AREAS.length];

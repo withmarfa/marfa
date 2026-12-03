@@ -8,10 +8,8 @@ const mod = (n: number, size: number) => ((n % size) + size) % size;
 
 const TIE_SIZE = 4;
 
-/** Messages of one group share a `sent_at`, so a read must break the tie by id. */
 export const tieGroup = (n: number) => Math.floor(n / TIE_SIZE);
 
-// Negative numbers model late arrivals that belong before the messages already held.
 export function messageOf(
   n: number,
   files: readonly string[],
@@ -58,7 +56,6 @@ export interface MessagePlan {
   first: number;
   direction: Direction;
   total: number;
-  /** Messages the conversation holds, when the walk reads only the first of them. */
   held?: number;
   limit: number;
 }
@@ -219,7 +216,6 @@ export class ActivityLog {
   }
 }
 
-/** Judges each page of a listing, and stops a walk that repeats a cursor or runs past the known count. */
 export class ListingWalk {
   readonly items: { id: string; last_activity_at: string }[] = [];
   private readonly cursors = new Set<string>();
@@ -274,7 +270,6 @@ export function judgeBlob(
   return null;
 }
 
-// Appends can share a millisecond, so their receipt order does not determine the listing.
 export function judgeListing(
   listed: readonly { id: string; last_activity_at: string }[],
   expected: ReadonlyMap<string, string>,

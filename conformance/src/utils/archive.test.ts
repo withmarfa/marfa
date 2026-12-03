@@ -1,12 +1,3 @@
-/**
- * The tar reader and writer, against inputs the fixtures do not reach.
- *
- * Fixtures mostly ask for `manifest.json`, which the server writes first, so
- * the walk that skips a member by its size, the answer for a name the archive
- * does not carry, and the size fields other tars write are exercised nowhere
- * else. A reader that answered `null` for a member that is present would make
- * an assertion about the manifest pass by default.
- */
 import { describe, it, expect } from "vitest";
 import { randomBytes } from "node:crypto";
 import {
@@ -24,7 +15,6 @@ import {
   tar,
 } from "./archive.js";
 
-/** The same archive with the first entry's size field written differently. */
 function rewriteFirstSize(archive: Uint8Array, field: Buffer): Uint8Array {
   const bytes = Buffer.from(archive);
   bytes.fill(0, 124, 136);
@@ -34,8 +24,6 @@ function rewriteFirstSize(archive: Uint8Array, field: Buffer): Uint8Array {
 
 const three = [
   { name: "manifest.json", body: '{"version":2}' },
-  // Exactly one block, so the next header sits at the boundary rather than
-  // after padding.
   { name: "notes.txt", body: "x".repeat(512) },
   lineFile("edges", ""),
 ];

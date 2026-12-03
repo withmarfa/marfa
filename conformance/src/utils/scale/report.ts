@@ -1,7 +1,3 @@
-/**
- * Merging a night's fragments into one file, comparing it with the previous
- * night's, and judging it. Pure: the steps and the final script do the I/O.
- */
 import {
   explainedBySlowRunner,
   isSlowRunner,
@@ -15,10 +11,6 @@ import {
   type Unit,
 } from "./figures.js";
 
-/**
- * The steps a night runs, in order. A step in this list that left no
- * fragment crashed or timed out, and fails the night by name.
- */
 export const EXPECTED_STEPS = [
   "seed",
   "restart",
@@ -38,13 +30,10 @@ export interface FiguresFile {
   runId: string;
   date: string;
   profile: string;
-  /** The machine the night ran on: its CPU model and how many CPUs. */
   host: string;
-  /** The instance's real size, counted by the seed step; null if it never reported. */
   items: number | null;
   figures: Figure[];
   missingSteps: string[];
-  /** Faults in the recording itself, such as two steps writing one name. */
   problems: string[];
 }
 
@@ -67,8 +56,7 @@ export function mergeFragments(
   const problems: string[] = [];
   let items: number | null = null;
 
-  // What a step recorded before it crashed counts only for a step that left
-  // no whole fragment, and never makes that step look finished.
+  // What a step recorded before it crashed counts only for a step that left no whole fragment, and never makes that step look finished.
   const whole = new Set(fragments.map((fragment) => fragment.step));
   const kept = [
     ...fragments,
@@ -101,16 +89,13 @@ export function mergeFragments(
 export interface Verdict {
   passed: boolean;
   failedFigures: string[];
-  /** Over a time ceiling on a slow runner: shown, and failing nothing. */
   notJudged: string[];
-  /** How many times slower than a fast night the seed ran; null when it cannot say. */
   runnerFactor: number | null;
   slowRunner: boolean;
   missingSteps: string[];
   problems: string[];
 }
 
-/** The issue that excuses a figure's miss tonight, or null when none does. */
 export function knownOverIssue(
   figure: Figure,
   known: Readonly<Record<string, number>> = KNOWN_OVER,
@@ -146,7 +131,6 @@ export function verdictOf(
   };
 }
 
-/** How many things failed, for the event: figures, missing steps and faults. */
 export function failedCount(file: FiguresFile): number {
   const verdict = verdictOf(file);
   return (
@@ -178,11 +162,6 @@ function isFigure(value: unknown): value is Figure {
   );
 }
 
-/**
- * A step's fragment file. A step killed while writing leaves it cut off, which
- * is no fragment, so the merge names the step. A figure whose value was not a
- * number comes back with a null value and must stay: it fails the night.
- */
 export function parseFragment(text: string): Fragment | null {
   let raw: unknown;
   try {
@@ -207,10 +186,6 @@ export function parseFragment(text: string): Fragment | null {
   };
 }
 
-/**
- * The previous night's file, read from an artifact that may be unreadable or
- * from an older shape. Anything that is not a usable file is no previous night.
- */
 export function parseFiguresFile(text: string): FiguresFile | null {
   let raw: unknown;
   try {
@@ -296,12 +271,10 @@ function verdictCell(
   return figure.ceiling === null ? "recorded" : "pass";
 }
 
-/** How the night's seed compares with a fast night's. */
 export function slowRunnerReason(factor: number): string {
   return `factor ${factor.toFixed(2)}: the seed reached ${(SEED_RATE_REFERENCE / factor).toFixed(1)} items a second, against ${SEED_RATE_REFERENCE} on a fast night`;
 }
 
-/** Whether every ceiling was judged tonight, and if not, which were not and why. */
 function runnerLine(verdict: Verdict): string {
   const factor = verdict.runnerFactor;
   if (factor === null) {
@@ -317,7 +290,6 @@ function runnerLine(verdict: Verdict): string {
   return `**Slow runner:** ${slowRunnerReason(factor)}, over the ${SLOW_RUNNER_FACTOR} that counts as slow. ${missed} A figure over a time ceiling is not judged up to ${(factor * NOT_JUDGED_MARGIN).toFixed(2)} times that ceiling, and fails past it. A figure with errors or no measurement, a memory or size figure and \`seed_errors\` are judged as on any night.`;
 }
 
-/** The Markdown the run's summary shows. */
 export function renderSummary(
   tonight: FiguresFile,
   previous: FiguresFile | null,

@@ -1,39 +1,16 @@
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-/**
- * An archive at version 1, read and built here rather than taken from the server.
- *
- * An archive is a plain tar: `manifest.json`, then `files.ndjson.gz`,
- * `instance.ndjson.gz`, `items.ndjson.gz`, `versions.ndjson.gz`,
- * `edges.ndjson.gz` and `rows.ndjson.gz`, each a gzip-compressed line file,
- * then a raw `blobs/<hex>` entry for each file it carries.
- *
- * Most archive fixtures post back what `GET /export?format=archive` produced,
- * which keeps the round trip honest. A few preconditions cannot be arranged
- * that way, such as an item under a source no key may hold, an item in a state its
- * type's lifecycle cannot produce, or a blob larger than the request cap that
- * nothing on the instance names yet, so those archives are built here.
- *
- * USTAR, written out rather than taken from a dependency: the suite carries no
- * tar library and needs a few entries with no links, no directories and no
- * long names.
- */
-
 const BLOCK = 512;
 
-/** One regular file in the tar. */
 export interface ArchiveFile {
-  /** Path inside the archive, such as `manifest.json`. */
   name: string;
   body: string | Uint8Array;
 }
 
-/** The six line files, each written as `<name>.ndjson.gz`. */
 export type LineFile =
   "files" | "instance" | "items" | "versions" | "edges" | "rows";
 
-/** The line files in the order an archive carries them. */
 export const LINE_FILES: LineFile[] = [
   "files",
   "instance",
@@ -43,31 +20,19 @@ export const LINE_FILES: LineFile[] = [
   "rows",
 ];
 
-/** The version a restore reads, and the build that wrote the archive. */
 export const ARCHIVE_VERSION = 1;
 
-/** The version `GET /export?format=archive` writes (`archive/archive-version`). */
 export const WRITTEN_ARCHIVE_VERSION = 5;
 
-/** What every manifest names itself as. */
 export const ARCHIVE_FORMAT = "marfa-archive";
 
-/** One `files.ndjson.gz` line: a file the archive names. */
 export interface ArchiveFileLine {
   hash: string;
   mime_type: string | null;
   size_bytes: number | null;
-  /** `carried` with a `blobs/` entry, `not_carried` without, or `lost` where
-   *  no store gave the bytes when a backup was taken. */
   state: "carried" | "not_carried" | "lost";
 }
 
-/**
- * A manifest a restore accepts for an archive holding nothing, with `fields`
- * laid over it: the counts every manifest carries, each zero, from version 2
- * the plugin and vendor counts, and from version 3 the connector settings and
- * mapping counts.
- */
 export function emptyManifest(
   fields: Record<string, unknown> = {},
 ): Record<string, unknown> {
@@ -100,7 +65,6 @@ export function emptyManifest(
   };
 }
 
-/** The manifest's count of each line file's lines, for those it counts. */
 const COUNTED: Partial<Record<LineFile, string>> = {
   files: "file_count",
   items: "item_count",
@@ -109,7 +73,6 @@ const COUNTED: Partial<Record<LineFile, string>> = {
   rows: "row_count",
 };
 
-/** Each kind of instance line, with the manifest field that counts it. */
 const INSTANCE_KINDS: Record<string, string> = {
   type: "type_count",
   edge_type: "edge_type_count",
@@ -125,7 +88,6 @@ const INSTANCE_KINDS: Record<string, string> = {
   connector_mapping: "connector_mapping_count",
 };
 
-/** The manifest's count of each kind of line in `instance.ndjson.gz`. */
 function instanceCounts(text: string): Record<string, number> {
   const counts = Object.fromEntries(
     Object.values(INSTANCE_KINDS).map((field) => [field, 0]),
@@ -156,8 +118,6 @@ function header(file: ArchiveFile, size: number): Buffer {
   block.write(octal(0, 8), 116, 8, "ascii");
   block.write(octal(size, 12), 124, 12, "ascii");
   block.write(octal(Math.floor(Date.now() / 1000), 12), 136, 12, "ascii");
-  // The checksum is the sum of every header byte, with its own field read as
-  // eight spaces.
   block.write("        ", 148, 8, "ascii");
   block.write("0", 156, 1, "ascii");
   block.write("ustar\0", 257, 6, "ascii");
@@ -168,7 +128,6 @@ function header(file: ArchiveFile, size: number): Buffer {
   return block;
 }
 
-/** A plain tar carrying `files`, in the order given. */
 export function tar(files: ArchiveFile[]): Uint8Array {
   const parts: Buffer[] = [];
   for (const file of files) {
@@ -185,11 +144,6 @@ export function tar(files: ArchiveFile[]): Uint8Array {
   return new Uint8Array(Buffer.concat(parts));
 }
 
-/**
- * The first `entries` members of an archive and nothing after them, with no
- * closing blocks: the archive as a connection that dropped between two files
- * leaves it, or `into` bytes further for one that dropped inside the next.
- */
 export function cutAfter(
   archive: Uint8Array,
   entries: number,
@@ -204,7 +158,6 @@ export function cutAfter(
   return new Uint8Array(bytes.subarray(0, offset + into));
 }
 
-/** The line file `name`, holding `body`, as an archive carries it. */
 export function lineFile(
   name: LineFile,
   body: string | Uint8Array,
@@ -213,16 +166,10 @@ export function lineFile(
   return { name: `${name}.ndjson.gz`, body: new Uint8Array(gzipSync(bytes)) };
 }
 
-/** Lines of JSON, one per value, ending with a newline when there is any. */
 export function ndjson(values: unknown[]): string {
   return values.map((value) => `${JSON.stringify(value)}\n`).join("");
 }
 
-/**
- * The size field of a header: octal digits, ended by a NUL or a space and
- * perhaps left-padded with spaces, or for a member of 8 GiB or more, the
- * base-256 form, whose first byte has its top bit set.
- */
 function sizeOf(name: string, field: Buffer): number {
   const first = field[0] ?? 0;
   if (first & 0x80) {
@@ -240,7 +187,6 @@ function sizeOf(name: string, field: Buffer): number {
   return size;
 }
 
-/** Every member of an archive, in the order it carries them. */
 export function listEntries(
   archive: Uint8Array,
 ): { name: string; body: Buffer }[] {
@@ -249,7 +195,6 @@ export function listEntries(
   let offset = 0;
   while (offset + BLOCK <= bytes.length) {
     const block = bytes.subarray(offset, offset + BLOCK);
-    // A header whose name is empty is the first of the two closing blocks.
     const name = block.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
     if (name === "") break;
     const size = sizeOf(name, block.subarray(124, 136));
@@ -260,16 +205,11 @@ export function listEntries(
   return entries;
 }
 
-/**
- * The named member as text, or null for a name the archive does not carry, so
- * the caller can say so rather than read a member it did not ask for.
- */
 export function readEntry(archive: Uint8Array, name: string): string | null {
   const found = listEntries(archive).find((entry) => entry.name === name);
   return found ? found.body.toString("utf8") : null;
 }
 
-/** The text of a line file, decompressed, or null where the archive lacks it. */
 export function readLineFile(
   archive: Uint8Array,
   name: LineFile,
@@ -280,11 +220,6 @@ export function readLineFile(
   return found ? gunzipSync(found.body).toString("utf8") : null;
 }
 
-/**
- * The archive with one line file's text replaced by what `edit` makes of it,
- * and the manifest's counts of that file's lines kept in step, every other
- * member kept as it was, in its place.
- */
 export function editLineFile(
   archive: Uint8Array,
   name: LineFile,
@@ -320,7 +255,6 @@ export function editLineFile(
   );
 }
 
-/** Each line of a line file, parsed. */
 export function archiveLines<T = Record<string, unknown>>(
   archive: Uint8Array,
   name: LineFile,
@@ -331,14 +265,12 @@ export function archiveLines<T = Record<string, unknown>>(
     .map((line) => JSON.parse(line) as T);
 }
 
-/** The parsed manifest, or an empty object where the archive has none. */
 export function archiveManifest<T = Record<string, unknown>>(
   archive: Uint8Array,
 ): T {
   return JSON.parse(readEntry(archive, "manifest.json") ?? "{}") as T;
 }
 
-/** One `items.ndjson.gz` line: the item, and the metadata layer beside it. */
 export interface ArchiveItem {
   id: string;
   type: string;
@@ -353,7 +285,6 @@ export interface ArchiveItem {
   occurred_at?: string;
 }
 
-/** The fields every item line carries besides its identity and properties. */
 export function itemFields(
   created_at = new Date().toISOString(),
 ): Required<
@@ -381,34 +312,21 @@ function whole(item: ArchiveItem): ArchiveItem {
   return { ...itemFields(item.created_at), ...item };
 }
 
-/** A blob entry: its bytes, under the name the restore checks them against. */
 export interface ArchiveBlob {
   data: Uint8Array;
   mime_type: string;
-  /** The name the entry carries when it is not the bytes' own hash: an
-   *  entry the restore must leave out. */
   named?: string;
 }
 
-/** `sha256:<hex>` over the bytes, the name a blob entry carries. */
 export function blobHash(data: Uint8Array): string {
   return `sha256:${createHash("sha256").update(data).digest("hex")}`;
 }
 
-/** The name of the entry that carries the blob `hash` names: its hex, with no colon. */
 export function blobEntry(hash: string): string {
   return `blobs/${hash.replace(/^sha256:/, "")}`;
 }
 
-/**
- * A minimal archive: `items`, and the `blobs`, type registrations and
- * `versions` given. Each line file is written even when empty, so a restore
- * can tell a damaged archive from an empty one. `reshape` takes the manifest
- * as built and answers the one written, for a case that needs a manifest the
- * server would not write. `listed` adds lines to `files.ndjson.gz` with no
- * `blobs/` entry behind them, such as a file listed as carried whose bytes the
- * archive lacks.
- */
+/** Each line file is written even when empty, so a restore can tell a damaged archive from an empty one. */
 export function itemsArchive(
   items: ArchiveItem[],
   blobs: ArchiveBlob[] = [],
@@ -434,8 +352,6 @@ export function itemsArchive(
     blob_count: blobs.length,
     type_count: types.length,
   });
-  // Each item lends what it names among the blobs carried, as an export
-  // writes an item whose writer sent the bytes.
   const carried = blobs.map((blob) => blob.named ?? blobHash(blob.data));
   return tar([
     {
@@ -466,12 +382,10 @@ export function itemsArchive(
   ]);
 }
 
-/** Each line of `files.ndjson.gz`, parsed. */
 export function archiveFiles(archive: Uint8Array): ArchiveFileLine[] {
   return archiveLines<ArchiveFileLine>(archive, "files");
 }
 
-/** What `files.ndjson.gz` says of a file besides its hash and state. */
 export interface ListedFile {
   mime_type: string | null;
   size_bytes: number | null;
@@ -491,17 +405,14 @@ function filesIn(
   );
 }
 
-/** The files an archive carries, by hash. */
 export function carriedFiles(archive: Uint8Array): Record<string, ListedFile> {
   return filesIn(archive, (file) => file.state === "carried");
 }
 
-/** The files an archive names and does not carry, lost or not, by hash. */
 export function notCarried(archive: Uint8Array): Record<string, ListedFile> {
   return filesIn(archive, (file) => file.state !== "carried");
 }
 
-/** The hashes of the files a backup names as lost. */
 export function lostFiles(archive: Uint8Array): string[] {
   return archiveFiles(archive)
     .filter((file) => file.state === "lost")

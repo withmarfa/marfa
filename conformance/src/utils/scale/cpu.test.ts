@@ -7,7 +7,6 @@ import {
   parsePsCpuTime,
 } from "./cpu.js";
 
-// A /proc/<pid>/stat line: pid, (comm), state, ppid, ... utime (14), stime (15).
 function statLine(
   pid: number,
   comm: string,
@@ -110,7 +109,6 @@ describe("the CPU a process tree used", () => {
         [11, 3],
       ]),
     );
-    // 11 is gone; its 3 s was used and must not leave the total.
     meter.read(new Map([[10, 3]]));
     expect(meter.usedSinceFirstRead()).toBeCloseTo(2 + 3);
   });

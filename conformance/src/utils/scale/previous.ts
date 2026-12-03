@@ -1,17 +1,4 @@
-/**
- * Finding the previous night's `scale-figures` artifact: the workflow's runs
- * on `main` are listed first, and a run's own artifacts are looked at only
- * when its turn comes. Listing artifacts across the repository instead would
- * be crowded out by other branches' runs and other artifacts.
- */
-
-/**
- * The completed runs on `main` other than this one, newest first as the API
- * lists them. A failed night counts: its figures are the ones a change is
- * judged against, and a run that fails every night would otherwise never have
- * a previous one. The listing is asked for with `branch=main`, and each run's
- * branch is checked again here.
- */
+/** A failed night counts: its figures are the ones a change is judged against, and a run that fails every night would otherwise never have a previous one. */
 export function pickPreviousRuns(
   listing: unknown,
   currentRunId: string,
@@ -32,7 +19,6 @@ export function pickPreviousRuns(
   return ids;
 }
 
-/** The first `scale-figures` artifact of one run's listing that has not expired. */
 export function pickLiveArtifact(listing: unknown): number | null {
   const artifacts = (listing as { artifacts?: unknown } | null)?.artifacts;
   if (!Array.isArray(artifacts)) return null;

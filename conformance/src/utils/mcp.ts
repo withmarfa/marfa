@@ -4,15 +4,10 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/client";
 
-/**
- * How a client picks the protocol revision: pinned to 2026-07-28, which
- * fails rather than falling back, or the 2025-11-25 `initialize` handshake.
- */
 export type McpRevision = "2026-07-28" | "2025-11-25";
 
 export interface McpConnection {
   client: Client;
-  /** The JSON-RPC methods the client sent, in order. */
   methods: string[];
   close(): Promise<void>;
 }
@@ -21,7 +16,6 @@ export async function connectMcp(
   apiUrl: string,
   credential: string,
   revision: McpRevision = "2026-07-28",
-  /** The endpoint: `/mcp`, `/mcp/schema` or `/mcp/admin`. */
   path = "/mcp",
 ): Promise<McpConnection> {
   const methods: string[] = [];
@@ -54,12 +48,10 @@ export async function toolNames(connection: McpConnection): Promise<string[]> {
 
 export interface ToolAnswer {
   isError: boolean;
-  /** The JSON the text carries, or `{}` when it is plain text. */
   body: Record<string, unknown>;
   text: string;
 }
 
-/** Calls a tool and reads the JSON its one text block carries. */
 export async function callTool(
   connection: McpConnection,
   name: string,
@@ -74,13 +66,10 @@ export async function callTool(
   let body: Record<string, unknown> = {};
   try {
     body = JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    // An answer the protocol gives, such as refused arguments, is plain text.
-  }
+  } catch {}
   return { isError: result.isError === true, body, text };
 }
 
-/** The error a tool answered with; fails when the tool succeeded. */
 export function toolError(answer: ToolAnswer): Record<string, unknown> {
   if (!answer.isError) {
     throw new Error(`the tool succeeded: ${JSON.stringify(answer.body)}`);
@@ -88,7 +77,6 @@ export function toolError(answer: ToolAnswer): Record<string, unknown> {
   return answer.body.error as Record<string, unknown>;
 }
 
-/** What a tool answered with; fails when the tool refused. */
 export function toolResult(answer: ToolAnswer): Record<string, unknown> {
   if (answer.isError) {
     throw new Error(`the tool failed: ${JSON.stringify(answer.body)}`);
@@ -114,7 +102,6 @@ export const READ_TOOLS = [
   "marfa_read_rows",
 ];
 
-/** The tools `/mcp/schema` adds for a credential that may use each. */
 export const SCHEMA_TOOLS = [
   "marfa_bulk_save",
   "marfa_move_items",
@@ -125,7 +112,6 @@ export const SCHEMA_TOOLS = [
   "marfa_sources",
 ];
 
-/** The tools `/mcp/schema` adds for every credential. */
 export const EVERY_CREDENTIAL_SCHEMA_TOOLS = [
   "marfa_name_source",
   "marfa_search_docs",
@@ -134,7 +120,6 @@ export const EVERY_CREDENTIAL_SCHEMA_TOOLS = [
 
 const KEY_TOOLS = ["marfa_keys", "marfa_manage_key", "marfa_revoke_key"];
 
-/** The tools `/mcp/admin` lists to a credential that holds each permission. */
 export const ADMIN_TOOLS_BY_PERMISSION: Readonly<Record<string, string[]>> = {
   "audit.read": ["marfa_audit"],
   "backups.manage": [
@@ -170,12 +155,10 @@ export const ADMIN_TOOLS_BY_PERMISSION: Readonly<Record<string, string[]>> = {
   "webhooks.manage": ["marfa_manage_webhook", "marfa_webhooks"],
 };
 
-/** The tools `/mcp/admin` adds for a credential that holds every permission. */
 export const ADMIN_TOOLS = [
   ...new Set(Object.values(ADMIN_TOOLS_BY_PERMISSION).flat()),
 ].sort();
 
-/** The tools `/mcp/admin` adds for a credential that holds these permissions. */
 export function adminToolsFor(permissions: readonly string[]): string[] {
   return [
     ...new Set(

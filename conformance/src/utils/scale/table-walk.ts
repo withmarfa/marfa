@@ -4,37 +4,20 @@ import { readingCents, rowNumber, type Row } from "./table-data.js";
 export type Ordering = "id" | "updated_at" | "reading" | "bucket";
 
 export interface WalkPlan {
-  /** The page size the walk asked for. */
   limit: number;
-  /** The table holds the generated rows `0..rows-1`. */
   rows: number;
   buckets: number;
   order: Ordering;
-  /** The generated rows a filter keeps; every row when absent. */
   keep?: (n: number) => boolean;
 }
 
-export type Ending =
-  /** The server answered no cursor. */
-  | "end"
-  /** The walk stopped on its time budget, so only what it read is judged. */
-  | "budget"
-  /** The walk read as many pages as the table can hold and a cursor remained. */
-  | "pages"
-  /** A page was refused; that is counted where it happened. */
-  | "failed";
+export type Ending = "end" | "budget" | "pages" | "failed";
 
 const KEPT_PROBLEMS = 10;
 
-/**
- * Judges a walk over a table's pages, one page at a time, and leaves the
- * timing of each request to the caller: a page is judged after its answer was
- * timed.
- */
 export class WalkChecker {
   readonly problems: string[] = [];
   problemCount = 0;
-  /** Per page, how many rows it held and the cents they read in all. */
   readonly pageSums: { rows: number; cents: number }[] = [];
   private readonly seen: Uint8Array;
   private readonly cursors = new Set<string>();
@@ -51,7 +34,6 @@ export class WalkChecker {
     return this.count;
   }
 
-  /** A hash of the ids read, in the order read. */
   digest(): string {
     return this.hash.copy().digest("hex");
   }
@@ -80,7 +62,6 @@ export class WalkChecker {
     return false;
   }
 
-  /** Judges one page; `cursor` is the one the request carried, null for the first. */
   page(body: unknown, cursor: string | null): void {
     const { limit, buckets, keep } = this.plan;
     const answer = body as { data?: unknown; next_cursor?: unknown } | null;
@@ -140,7 +121,6 @@ export class WalkChecker {
     this.pages++;
   }
 
-  /** Judges what the whole walk covered; call once, after the last page. */
   finish(ending: Ending): void {
     if (ending === "pages") {
       this.fail("the walk did not end within the pages the table fills");

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The process a state directory's pid file names, if it is running. */
 export function liveServerIn(state: string): number | null {
   let pid: number;
   try {
@@ -18,11 +17,9 @@ export function liveServerIn(state: string): number | null {
   }
 }
 
-/** The servers one run started, so that it stops those and no other. */
 export class StartedServers {
   private readonly states: string[] = [];
 
-  /** Refuses a state directory a server is already running in. */
   free(state: string): void {
     const pid = liveServerIn(state);
     if (pid !== null) {

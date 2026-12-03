@@ -3,22 +3,12 @@ import { join } from "node:path";
 import { FRESH_SERVER_LOGS } from "./fresh-server.js";
 
 export interface Shards {
-  /** Every request log the shards kept: each shard's server, then the servers its fixtures booted. */
   logs: string[];
-  /** The document the servers served; every shard served the same. */
   document: unknown;
   shards: number;
 }
 
-/**
- * Reads the folder a run's shard artifacts were downloaded into, one folder
- * for each: the log of the server that shard drove, the logs of the servers
- * its fixtures booted, and the document it served.
- *
- * Refuses what would let a check pass for the wrong reason: no shards at all,
- * a shard without a log, and shards that served different documents, since
- * one document is held to every log.
- */
+/** Refuses what would let a check pass for the wrong reason: no shards, a shard without a log, and shards that served different documents. */
 export function readShards(dir: string): Shards {
   const names = existsSync(dir)
     ? readdirSync(dir, { withFileTypes: true })

@@ -1,10 +1,3 @@
-/**
- * Every route the server serves outside its private control socket and does
- * not publish has a row in the "Served but unpublished" table of
- * `spec/coverage.md`. The server's own list of those routes, `UNPUBLISHED`
- * in `document.rs`, is read from its source, so a route added to the server
- * and not to the table fails here.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +8,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const suites = resolve(root, "src/suites");
 const CONTROL_PREFIX = "/_control/";
 
-/** The route of each entry of `UNPUBLISHED`, as the server lists it. */
 function unpublishedRoutes(): string[] {
   const source = readFileSync(
     resolve(root, "../core/marfa-server/src/http/document.rs"),
@@ -41,7 +33,6 @@ describe("the routes the server serves and does not publish", () => {
   const rowed = new Set(rows.map((row) => `${row.method} ${row.path}`));
 
   it("are read from the server's list, which holds the routes the chapter names", () => {
-    // The witness: the list read is the whole list, a private route and a public one among them.
     expect(unpublishedRoutes().length).toBeGreaterThan(served.length);
     expect(served).toContain("POST /mcp");
     expect(served).toContain("GET /auth/sign-in");

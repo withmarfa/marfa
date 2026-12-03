@@ -10,21 +10,11 @@ import {
   type Chapter,
 } from "./spec-statements.js";
 
-/**
- * References to the contract's statements, from the chapters and from
- * everything else in the repository. A statement is referred to by its ID
- * in code font, and by nothing else.
- */
-
-/** A reference to an ID: one code span, `<chapter>/<slug>`. */
 const ID_REFERENCE = /`([a-z][a-z-]*)\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)`/g;
 
 export interface SpecIndex {
-  /** Every Markdown file in `spec/`, by file name. */
   files: Map<string, string>;
-  /** The chapters, by name without `.md`. */
   chapters: Map<string, Chapter>;
-  /** Every ID the chapters state. */
   ids: Set<string>;
 }
 
@@ -61,21 +51,11 @@ function lineOf(text: string, offset: number): number {
   return text.slice(0, offset).split("\n").length;
 }
 
-/** What one text cites, and which of it points at nothing. */
 export interface Checked {
-  /** How many references were read. */
   checked: number;
   problems: string[];
 }
 
-/**
- * Every ID reference in `text`, held to the statements that exist.
- *
- * A code-font `a/b` is read as a reference only where `a` is a chapter,
- * because it is as often a path, and only outside the places that define
- * one when `definitions` is `false`: a chapter's ID headings, and the fenced
- * examples in `README.md`.
- */
 export function checkReferences(
   where: string,
   text: string,
@@ -97,12 +77,6 @@ export function checkReferences(
   return { checked, problems };
 }
 
-/**
- * The ways a statement used to be referred to by number: a chapter's file
- * name and a number (`<chapter>.md 5`, in code font or not, perhaps with
- * the word statement between them), a chapter's name and a number in
- * parentheses, and the word statement and a number.
- */
 function numberedPatterns(chapters: readonly string[]): RegExp[] {
   const names = chapters.map((name) => name.replace(/-/g, "\\-")).join("|");
   return [
@@ -114,19 +88,10 @@ function numberedPatterns(chapters: readonly string[]): RegExp[] {
   ];
 }
 
-/** What opens a line of a comment, read as a gap. */
 const LINE_MARKER = /^\s*(?:\/\/[/!]?|\/?\*+|#+|--|<!--)?\s*/;
 
-/** A list item, whose number or mark is the list's, not a statement's. */
 const LIST_ITEM = /^(?:\d+[.)]|[-+])\s/;
 
-/**
- * The lines of `text` that refer to a statement by number, 1-based. The
- * chapters are the ones the contract has, so a file that names another
- * Markdown file and a number is not read as a reference. A reference wrapped
- * onto the next line is read too, with that line's comment marker taken off,
- * and is named by the line it starts on.
- */
 export function numberedReferences(
   text: string,
   chapters: readonly string[] = chapterNames(),
@@ -151,15 +116,9 @@ export function numberedReferences(
   return out;
 }
 
-/** The repository's root, from this file. */
 export const REPOSITORY_ROOT = resolve(SPEC_DIR, "..", "..");
 
-/**
- * Every file Git tracks in the repository that reads as text, by path from
- * its root. Read from Git rather than by walking the tree, so what a
- * checkout ignores, such as dependencies, build output and other worktrees,
- * is never read.
- */
+/** Read from Git, not by walking the tree, so ignored dependencies, build output and other worktrees are never read. */
 export function trackedTextFiles(
   root = REPOSITORY_ROOT,
 ): { path: string; text: string }[] {
@@ -175,7 +134,6 @@ export function trackedTextFiles(
     try {
       bytes = readFileSync(resolve(root, path));
     } catch {
-      // Listed by Git and deleted in the working tree.
       continue;
     }
     if (bytes.includes(0)) continue;

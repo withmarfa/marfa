@@ -1,7 +1,5 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
-/** A zip of `files`, each deflated, written by hand so a fixture needs no
- *  library to build a document the server must refuse. */
 function zip(files: Record<string, Buffer>): Buffer {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];
@@ -45,8 +43,6 @@ function zip(files: Record<string, Buffer>): Buffer {
 export const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-/** A Word document whose body is `body`, which is where a fixture puts the
- *  amplification. */
 export function docx(body: Buffer): Buffer {
   const text = (value: string) => Buffer.from(value);
   return zip({
@@ -66,8 +62,6 @@ export function docx(body: Buffer): Buffer {
   });
 }
 
-/** One paragraph of `characters` copies of one letter: small on the wire,
- *  and all of it in memory once read. */
 export function longParagraph(characters: number): Buffer {
   return Buffer.concat([
     Buffer.from("<w:p><w:r><w:t>"),
@@ -76,8 +70,6 @@ export function longParagraph(characters: number): Buffer {
   ]);
 }
 
-/** `count` paragraphs of a few words: many small elements, which fill a
- *  heap without inflating far. */
 export function manyParagraphs(count: number): Buffer {
   return Buffer.from("<w:p><w:r><w:t>word</w:t></w:r></w:p>".repeat(count));
 }

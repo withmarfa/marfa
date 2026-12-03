@@ -15,7 +15,6 @@ describe("runBounded", () => {
         .length;
     const before = timers();
     await expect(runBounded(["x"], {}, 600_000)).rejects.toThrow(/ENOENT/);
-    // A timer still waiting out the limit would hold the step open.
     expect(timers()).toBe(before);
   });
 });

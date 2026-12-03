@@ -1,12 +1,3 @@
-/**
- * The status checker's own witness.
- *
- * A gate that reads a log and a document has to be shown both answers: a
- * log naming a status the document does not declare, which it must catch,
- * and the same log with the declaration in place, which it must pass. Held
- * here rather than against a live server, because a live server cannot be
- * asked to answer a status it has no code path for.
- */
 import { describe, it, expect } from "vitest";
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +17,6 @@ import {
 import { FRESH_SERVER_LOGS } from "./fresh-server.js";
 import { tempFolder } from "./temp-folder.js";
 
-/** A document declaring one door, the way the server's does. */
 function documentDeclaring(statuses: number[]) {
   return {
     paths: {
@@ -42,7 +32,6 @@ function documentDeclaring(statuses: number[]) {
   };
 }
 
-/** The same door, each status declaring the refusal codes given. */
 function documentRefusing(byStatus: Record<number, string[]>) {
   return {
     paths: {
@@ -506,7 +495,6 @@ describe("the status checker", () => {
     });
     const report = reportStatuses(parseRequestLines(OBSERVED_200), document);
 
-    // The 503 also declares a door's own code, so it is not the harness's.
     expect(report.unanswered).toEqual([
       "GET /items/{id} 404",
       "GET /items/{id} 503",
@@ -563,8 +551,6 @@ describe("the status checker", () => {
     ]);
   });
 
-  // A request that matched no route carries no `route`, so there is no
-  // operation to hold it to and it is not one.
   it("skips a line with no route", () => {
     expect(
       parseRequestLines(
@@ -626,7 +612,6 @@ describe("the status checker", () => {
     );
     expect(race.unanswered).toEqual([]);
 
-    // A door's own code beside the race's is still held to a fixture.
     const mixed = reportStatuses(
       parseRequestLines(OBSERVED_200),
       documentRefusing({
@@ -682,7 +667,6 @@ describe("the status checker", () => {
       ["", OBSERVED_200, logRecord, unrouted, OBSERVED_403].join("\n"),
     );
     expect(read.unreadable).toEqual([]);
-    // The unrouted request is read and belongs to no operation.
     expect(read.lines.map((line) => line.status)).toEqual([200, 403]);
   });
 
@@ -726,8 +710,6 @@ describe("the status checker", () => {
       expect(read.unreadable, line).toHaveLength(1);
       expect(read.unreadable[0]).toMatchObject({ line: 2 });
       expect(read.unreadable[0]?.reason, line).toContain(reason);
-      // The witness: the same log without the line reads clean, so the one
-      // line is what is reported.
       const without = readRequestLog(good.join("\n"));
       expect(without.unreadable, line).toEqual([]);
       expect(without.lines).toHaveLength(2);
@@ -742,9 +724,6 @@ describe("the status checker", () => {
   });
 
   it("exits end to end on each thing it refuses, and 0 on a clean run", async () => {
-    // The script is the shell CI runs, so its exit paths are what a red
-    // check rests on. Driven against hand-written logs and a server that
-    // serves only the document.
     const script = resolve(
       dirname(fileURLToPath(import.meta.url)),
       "..",
@@ -828,11 +807,9 @@ describe("the status checker", () => {
       expect(stray.stderr).toContain("server.log:2: not JSON");
       expect(stray.stderr).toContain(WARNING);
       expect(stray.status).toBe(1);
-      // The witness: the same log without that line is clean.
       const strayRemoved = await run(stateWith([OBSERVED_200, OBSERVED_403]));
       expect(strayRemoved.stderr).toBe("");
       expect(strayRemoved.status).toBe(0);
-      // A line in a fixture server's log is held to the same format.
       const strayInFresh = await run(
         stateWith([OBSERVED_200], [OBSERVED_403, WARNING]),
       );
@@ -912,8 +889,6 @@ describe("the sign-in routes", () => {
       },
     ]);
 
-    // The witness: a declared status passes, and so do the limiter's and the
-    // write lock's, which no route answers on its own account.
     const passed = reportStatuses(
       parseRequestLines(
         [consentLine(400), consentLine(429), consentLine(503)].join("\n"),
@@ -937,9 +912,7 @@ describe("the sign-in routes", () => {
         [
           refused("/auth/verify-password"),
           refused("/auth/not-a-route/"),
-          // A served route spelled with a percent-escape, logged decoded.
           refused("/auth/change-password"),
-          // The witness: a served route under the pattern is still held.
           consentLine(418),
         ].join("\n"),
       ),
@@ -1034,7 +1007,6 @@ describe("the sign-in routes", () => {
       documentDeclaring([200]),
     );
     expect(report.undeclared).toEqual([]);
-    // Witness: a status the route does not declare is reported under it.
     const invalid = reportStatuses(
       parseRequestLines(JSON.stringify({ ...line, status: 418 })),
       documentDeclaring([200]),
@@ -1042,7 +1014,6 @@ describe("the sign-in routes", () => {
     expect(invalid.undeclared.map((entry) => entry.operation)).toEqual([
       "POST /auth/sign-out",
     ]);
-    // A path no sign-in route names stays named by its path.
     const other = reportStatuses(
       parseRequestLines(
         JSON.stringify({ ...line, path: "/auth/other/1", status: 200 }),

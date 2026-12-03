@@ -1,10 +1,3 @@
-/**
- * What a person gets from a page, read the way they read it: the words they
- * see and the fields they fill in. The contract holds Marfa's pages to
- * these, never to the class names or tags a stylesheet happens to use, so a
- * restyle cannot fail it.
- */
-
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
   "&lt;": "<",
@@ -17,7 +10,6 @@ function decode(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e] ?? e);
 }
 
-/** The words on the page, with scripts, styles and markup gone and spaces collapsed. */
 export function visibleText(html: string): string {
   return decode(
     html
@@ -36,7 +28,6 @@ export interface PageField {
   value: string | undefined;
 }
 
-/** Every named input, select and textarea, in the order the page lists them. */
 export function pageFields(html: string): PageField[] {
   const fields: PageField[] = [];
   for (const tag of html.matchAll(
@@ -60,12 +51,10 @@ export function pageFields(html: string): PageField[] {
   return fields;
 }
 
-/** The field a form posts under `name`, or `undefined` when the page has none. */
 export function pageField(html: string, name: string): PageField | undefined {
   return pageFields(html).find((field) => field.name === name);
 }
 
-/** The words of each element the field with this id names in `aria-describedby`. */
 export function describedWords(html: string, fieldId: string): string[] {
   const field = new RegExp(`<input\\b[^>]*\\sid="${fieldId}"[^>]*>`, "i").exec(
     html,
@@ -83,7 +72,6 @@ export function describedWords(html: string, fieldId: string): string[] {
     });
 }
 
-/** Whether the page marks the field with this id as holding a wrong value. */
 export function markedInvalid(html: string, fieldId: string): boolean {
   const field = new RegExp(`<input\\b[^>]*\\sid="${fieldId}"[^>]*>`, "i").exec(
     html,
