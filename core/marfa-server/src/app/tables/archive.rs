@@ -185,9 +185,8 @@ pub(crate) struct Restoring<'a, 'u, 'c> {
     catalog: &'a Catalog,
     run: Option<Run>,
     types: Types,
-    /// The highest version a row of the archive carried, which later versions go above.
     highest: i64,
-    /// The one version given to rows whose archive carries none.
+    // Given to every row of an archive whose lines carry no version.
     given: Option<i64>,
     pub imported: usize,
     pub skipped: usize,
@@ -207,7 +206,6 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
         }
     }
 
-    /// `versioned` where the archive's version carries each row's own.
     pub fn row(&mut self, line: &Value, key: RowKey, written: bool, versioned: bool) -> Result<()> {
         if !written {
             self.skipped += 1;

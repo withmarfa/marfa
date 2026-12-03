@@ -471,7 +471,6 @@ fn invalid() -> CoreError {
     crate::reach::invalid()
 }
 
-/// A row to hold, as an answer, an event or a waiting write says it is.
 pub(crate) struct RowState<'a> {
     pub values: &'a Map<String, Value>,
     pub withheld: &'a [String],

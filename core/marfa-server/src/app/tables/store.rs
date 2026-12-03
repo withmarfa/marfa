@@ -24,9 +24,8 @@ pub(super) struct Held {
     pub version: i64,
 }
 
-/// The columns `held` reads, in this order.
+// The columns `held` reads, in this order.
 pub(super) const COLUMNS: &str = "r.id, r.updated_at, json(r.body), json(r.refs), r.version";
-/// Where a page's sort key follows `COLUMNS`.
 const KEY_AT: usize = 5;
 
 pub(super) fn printed_len(values: &Map<String, Value>) -> i64 {
@@ -140,8 +139,8 @@ pub(super) fn version_of(tx: &Transaction<'_>, table: i64, id: &str) -> Result<O
         .optional()?)
 }
 
-/// Above every version given, and not below the time of the write in milliseconds, so a server
-/// restored from a backup gives none it gave after the backup.
+// Above every version given, and not below the time of the write in milliseconds, so a server
+// restored from a backup gives none it gave after the backup.
 pub(super) fn next_version(tx: &Transaction<'_>, at_ms: i64) -> Result<i64> {
     Ok(tx
         .prepare_cached(
@@ -151,7 +150,6 @@ pub(super) fn next_version(tx: &Transaction<'_>, at_ms: i64) -> Result<i64> {
         .query_row([at_ms], |row| row.get(0))?)
 }
 
-/// Keeps the next version above one a restore wrote.
 pub(super) fn raise_version(tx: &Transaction<'_>, version: i64) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO row_version (only, last) VALUES (1, ?1) \

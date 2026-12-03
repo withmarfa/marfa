@@ -272,7 +272,6 @@ pub(crate) enum Changed {
     Deleted,
 }
 
-/// What an operation did, and the version it left the row at where it left one.
 struct Landed {
     id: String,
     outcome: Outcome,
@@ -289,7 +288,7 @@ impl Landed {
     }
 }
 
-/// Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
+// Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
 fn refuse_stale(ops: &[Op], before: &HashMap<String, i64>) -> Result<()> {
     let stale: Vec<Value> = ops
         .iter()
@@ -391,7 +390,6 @@ struct Batch<'a, 'c> {
     batch_id: String,
     undoes: Option<String>,
     batch_seq: Option<i64>,
-    /// The version every row the batch changes takes, given at its first change.
     version: Option<i64>,
     /// Capture each row only before its first change in the batch.
     logged: HashSet<String>,

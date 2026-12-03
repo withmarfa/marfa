@@ -36,7 +36,6 @@ pub use spool::Sealed;
 use spool::{Lines, Spooled};
 
 pub const VERSION: u64 = 6;
-/// The first version whose row lines carry the row's version.
 pub const ROW_VERSIONS_SINCE: u64 = 6;
 pub const FORMAT: &str = "marfa-archive";
 pub const LINE_CAP: usize = 64 * 1024 * 1024;

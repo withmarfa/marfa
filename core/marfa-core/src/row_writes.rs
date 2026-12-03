@@ -518,7 +518,6 @@ pub(crate) fn undo(
     Ok(queued)
 }
 
-/// One write laid over a row.
 struct Laid {
     seq: i64,
     ops: Vec<Op>,

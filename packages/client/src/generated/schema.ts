@@ -8987,7 +8987,7 @@ export interface components {
                 };
             };
         };
-        /** @description One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. Copy streams never receive it. */
+        /** @description One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. A copy stream receives it for every item whose type you can read, whatever the source filter. */
         RowsChangedFrame: {
             /**
              * @description The event, which is also the frame's `event:`.
