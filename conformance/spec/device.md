@@ -7588,7 +7588,7 @@ When the server's item arrives in the bin, a device MUST hold the server's `tras
 
 ### `device/bin-restored-at`
 
-A device MUST hold each item's `restored_at` as the server answered it.
+When a device takes an item from the server, a device MUST hold its `restored_at` as the server answered it.
 
 **Reason:** an app reads from the copy whether feed expiry leaves the item alone (`items/restored-at`), offline as online.
 
