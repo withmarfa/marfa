@@ -84,7 +84,6 @@ pub fn request(command: &SourcesCommand) -> Request {
     }
 }
 
-/// What the source is now shown as.
 fn described(answer: &Value) -> String {
     let text = |name: &str| answer.get(name).and_then(Value::as_str).unwrap_or("");
     match (text("name"), text("mark")) {

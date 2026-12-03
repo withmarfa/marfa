@@ -12,7 +12,6 @@ use crate::output::{Printer, printable};
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
-/// How long the stream waits for a frame before it looks for an interrupt.
 const INTERRUPT_POLL: Duration = Duration::from_millis(100);
 
 /// Read the instance's event stream, one frame per line.
@@ -147,11 +146,7 @@ pub fn run(args: EventsArgs, remote: &Remote, out: &Printer) -> Result<(), CliEr
     }
 }
 
-/// The server answers `200` and says in the last frame that it will not
-/// stream from the cursor (`events/cursor-ahead`, `events/catchup-too-old`) or
-/// can no longer deliver (`events/incomplete-closes`), so the status says
-/// nothing of the refusal and a script reads it here. The frame's name alone
-/// decides, whatever its data holds.
+/// A `200` stream can end in a frame that refuses (`events/cursor-ahead`, `events/catchup-too-old`, `events/incomplete-closes`); the frame's name alone decides.
 fn terminal_refusal(frame: &Frame) -> Option<CliError> {
     let data: Value = serde_json::from_str(&frame.data).unwrap_or(Value::Null);
     let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or("unknown");

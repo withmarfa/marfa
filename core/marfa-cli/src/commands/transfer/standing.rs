@@ -1,6 +1,3 @@
-//! A server on a local port that answers an import's requests as the transfer
-//! crate's stand-in does, and keeps what it was asked.
-
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -15,7 +12,6 @@ pub const TABLE: &str = "wines";
 pub const TABLE_ITEM: &str = "01900000-0000-7000-8000-00000000c0de";
 pub const TABLE_TYPE: &str = "app.cellar";
 
-/// The definition the front serves for a type it holds.
 fn definition(id: &str) -> Option<Value> {
     match id {
         TABLE_TYPE => Some(json!({
@@ -38,7 +34,6 @@ fn definition(id: &str) -> Option<Value> {
 
 struct Inner {
     server: Server,
-    /// Every write is answered with this status, before the stand-in sees it.
     refuse_writes: Option<u16>,
 }
 
@@ -71,7 +66,6 @@ fn request_of(received: &Received) -> Request {
     }
 }
 
-/// What a request got: the status and the body.
 pub struct Answered {
     pub request: Received,
     pub status: u16,
@@ -101,7 +95,6 @@ fn respond(
 }
 
 impl Stand {
-    /// A front that answers as a server holding one item, with an empty table.
     pub fn start() -> Stand {
         let mut server = Server::new();
         server.items.insert(
@@ -146,7 +139,6 @@ impl Stand {
                         }
                         return;
                     }
-                    // Every view lists the books.
                     if request.path.starts_with("/views/") && request.path.ends_with("/items") {
                         request.path = "/items".into();
                         request.query.push(("type".into(), "book".into()));
@@ -175,7 +167,6 @@ impl Stand {
         }
     }
 
-    /// Every write from now on is refused with `status`.
     pub fn refuse_writes(&self, status: u16) {
         self.inner.lock().unwrap().refuse_writes = Some(status);
     }
@@ -188,7 +179,6 @@ impl Stand {
         std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
-    /// What each request got, in the order they were answered.
     pub fn take_answers(&self) -> Vec<Answered> {
         std::mem::take(&mut *self.answered.lock().unwrap())
     }

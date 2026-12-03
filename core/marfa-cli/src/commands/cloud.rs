@@ -96,27 +96,18 @@ pub struct UnlinkArgs {
     confirm_address_change: bool,
 }
 
-/// What the service is called in what the commands say, while it is in alpha.
 const SERVICE: &str = "Marfa Cloud (alpha)";
 
-/// Said once before `cloud link` starts, while the service is in alpha.
 const ALPHA_NOTICE: &str = "Marfa Cloud is in alpha: it may change, and may sometimes be unavailable. Your data stays on this machine.";
 
 const UNCONFIRMED: &str = "sign_in_address_change_unconfirmed";
 
-/// How often the link is read while waiting on it.
 const POLL: Duration = Duration::from_secs(2);
 
-/// How long a link that is made but whose sign-in address is still moving is
-/// read before the result is printed with the move still pending.
 const SETTLE: Duration = Duration::from_secs(20);
 
-/// How long the server may fail to answer, one read after another, counted
-/// in real time from the first read that failed, before the wait gives up and
-/// says how to resume.
 const OUTAGE: Duration = Duration::from_secs(60);
 
-/// How often the stop is looked for between two reads.
 const TICK: Duration = Duration::from_millis(100);
 
 pub fn status_request() -> Request {
@@ -135,13 +126,9 @@ pub fn unlink_request(confirmed: bool) -> Request {
     Request::delete(&["cloud", "link"]).query_flag("confirm_sign_in_address_change", confirmed)
 }
 
-/// What the wait needs of the process: arming the stop once the wait begins,
-/// and pausing between two reads.
 trait Waiter {
     fn arm(&mut self);
-    /// Pauses, and says whether the person stopped the command meanwhile.
     fn stopped_after(&mut self, pause: Duration) -> bool;
-    /// How long the server may fail to answer before the wait gives up.
     fn outage(&self) -> Duration;
 }
 
@@ -194,13 +181,10 @@ fn sign_in_state(link: &Value) -> &str {
         .map_or("", |address| text(address, "state"))
 }
 
-/// Whether the answer is the server's refusal to move the sign-in address
-/// until it is confirmed.
 fn is_unconfirmed(error: &CliError) -> bool {
     matches!(error, CliError::Refused { status: 409, code, .. } if code == UNCONFIRMED)
 }
 
-/// The consequences a refusal lists, one sentence each.
 fn consequences(error: &CliError) -> Vec<String> {
     let CliError::Refused {
         details: Some(details),
@@ -242,10 +226,6 @@ fn ask(sentences: &[String], question: &str) -> Result<bool, CliError> {
     Ok(agrees(&answer))
 }
 
-/// Sends the request, and where the server wants the sign-in address change
-/// confirmed asks the person at a terminal and sends it again confirmed.
-/// Without a terminal the server's refusal stands, and carries the
-/// consequences.
 fn confirming(
     remote: &Remote,
     confirmed: bool,
@@ -312,8 +292,6 @@ fn link(
     let local = remote.is_local();
     out.record(&pending, |link| approval_text(link, Stream::Out))?;
     if out.json {
-        // Standard output is the server's answer alone, so the person is
-        // told what to check where they will read it.
         crate::errln!(
             "{}",
             said(&pending, |link| approval_text(link, Stream::Err))
@@ -325,8 +303,6 @@ fn link(
     follow(remote, out, waiter)
 }
 
-/// The approval page is opened for a link this command started, on the
-/// instance's own machine, and only where it is a web page.
 fn open_approval(link: &Value) {
     let page = link
         .get("linking")
@@ -393,7 +369,6 @@ fn failure_sentence(failure: &Value) -> String {
 
 const SOCKET_UNAVAILABLE: &str = "the private tunnel socket could not be opened. Check the server log and free the socket or restore its directory permissions";
 
-/// Why a connector in state `failed` cannot run, and what to do about it.
 fn connector_failure(reason: &str) -> String {
     match reason {
         "missing" => "no connector program can be run. It belongs beside the server's own program, or at the path the server's connector setting names; once it is in place, the server runs it on its next try".to_string(),
@@ -481,8 +456,6 @@ pub fn status_text(link: &Value) -> String {
     lines.join("\n")
 }
 
-/// Whether a failure is the server or the network being away, which reading
-/// again can clear.
 fn transient(error: &CliError) -> bool {
     error.exit() == Exit::Environment
 }
@@ -493,8 +466,7 @@ fn follow(remote: &Remote, out: &Printer, waiter: &mut impl Waiter) -> Result<()
         "Waiting for approval. Ctrl-C leaves the link pending; `marfa cloud link` waits on it again."
     );
     let mut settled = Duration::ZERO;
-    // When the first of the reads now failing began, so a read that hangs
-    // counts for as long as it took.
+    // Set at the first failing read, so a read that hangs counts for as long as it took.
     let mut away_since: Option<Instant> = None;
     loop {
         let asked = Instant::now();
@@ -861,8 +833,6 @@ mod tests {
         assert!(waiter.pauses > 1, "one failed read is not an outage");
     }
 
-    /// A server that takes every connection and never answers, and how many
-    /// it took.
     fn hanging() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

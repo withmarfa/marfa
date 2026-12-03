@@ -2205,11 +2205,9 @@ mod dispatch {
             assert_eq!(received[0].method(), method, "{argv:?}");
             assert_eq!(received[0].path(), path, "{argv:?}");
         }
-        // Without a version, none is sent.
         let (ran, received) = sent(&["marfa", "items", "trash", "i"], 1);
         ran.unwrap();
         assert_eq!(received[0].path(), "/items/i");
-        // A version names one item's version.
         let (ran, received) = sent(&["marfa", "items", "trash", "i", "j", "--version", "3"], 0);
         assert!(matches!(ran, Err(CliError::Usage(_))));
         assert!(received.is_empty());
@@ -2228,7 +2226,6 @@ mod dispatch {
         // Replacing with no tag clears them; adding with none is refused.
         assert!(crate::Cli::try_parse_from(["marfa", "items", "tags", "replace", "i"]).is_ok());
         assert!(crate::Cli::try_parse_from(["marfa", "items", "tags", "add", "i"]).is_err());
-        // The old names are gone.
         for old in [
             ["marfa", "items", "tag", "i", "t"],
             ["marfa", "metadata", "tags", "i", "t"],
@@ -2866,8 +2863,6 @@ struct ExportProbe {
     args: export::ExportArgs,
 }
 
-/// What each listing door sends as `state` for the flags given, or the
-/// refusal it makes before any request.
 fn states_sent(door: &str, flags: &[&str]) -> Result<Option<String>, CliError> {
     use clap::Parser;
     let argv = ["marfa"].into_iter().chain(flags.iter().copied());
@@ -2960,7 +2955,6 @@ fn a_key_minted_through_the_socket_must_name_its_access() {
         body(&remote),
         &json!({ "label": "bare", "source": "bare-1" })
     );
-    // Naming only a tier or an expiry names no access.
     assert!(
         named(keys::KeyCreateArgs {
             default_tier: Some(Tier::Feed),

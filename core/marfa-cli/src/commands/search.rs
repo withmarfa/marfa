@@ -60,7 +60,6 @@ pub struct SearchArgs {
     pub page: PageArgs,
 }
 
-/// A search sort as the server takes it: `relevance`, or any sort `items list` takes.
 fn parse_sort(text: &str) -> Result<String, String> {
     if text == "relevance" {
         return Ok(text.to_owned());

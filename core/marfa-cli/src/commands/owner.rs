@@ -107,7 +107,6 @@ fn input(stdin: bool) -> Result<Value, CliError> {
     Ok(json!({"password":rpassword::prompt_password("New owner password: ")?}))
 }
 
-/// The current password and the new one, which a person types twice.
 fn passwords(stdin: bool) -> Result<Value, CliError> {
     if stdin {
         return stdin_object();
@@ -133,9 +132,6 @@ fn require_local(remote: &Remote) -> Result<(), CliError> {
     }
 }
 
-/// Sets the sign-in address before the link or the claim that depends on it,
-/// on an instance that is not claimed. Giving the address is the confirmation
-/// of the move; an owner's instance keeps the address its owner signs in at.
 fn set_address(remote: &Remote, address: Option<&str>, out: &Printer) -> Result<(), CliError> {
     let Some(address) = address else {
         return Ok(());

@@ -1,5 +1,3 @@
-//! Duplicate checking before file uploads.
-
 use std::fs::File;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -46,13 +44,10 @@ impl Matches {
 
 #[derive(Debug)]
 pub enum Added<T> {
-    /// The file was uploaded. `found` is a match for those bytes.
     Uploaded { uploaded: T, found: Option<Matches> },
-    /// Nothing was uploaded. `found` matches the bytes that were read.
     Held(Matches),
 }
 
-/// The file's name as a line may carry it.
 pub fn shown(file: &Path) -> String {
     printable(&file.display().to_string())
 }
@@ -84,7 +79,6 @@ fn named(file: &Path, error: io::Error) -> CliError {
     ))
 }
 
-/// Holders of `hash` when the answer is the one entry `items/blobs` describes.
 fn matches_in(answer: &Value, hash: &str) -> Result<Matches, CliError> {
     let entries = answer
         .get("data")
@@ -181,7 +175,6 @@ enum Source {
     Stream,
 }
 
-/// A directory or a missing file fails here, before any request.
 fn source(file: &Path) -> Result<Source, CliError> {
     if names_descriptor(file) {
         return Ok(Source::Stream);
@@ -244,7 +237,6 @@ fn interactive(json: bool) -> bool {
     !json && io::stdin().is_terminal() && crate::output::stderr_is_terminal()
 }
 
-/// `true` where the file should be uploaded despite `found`.
 fn add_despite(
     file: &Path,
     mode: IfDuplicate,
@@ -532,7 +524,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    /// A server for `requests` requests: `act` answers each.
     fn serve(
         requests: usize,
         mut act: impl FnMut(usize, &Received) -> Option<Answer> + Send + 'static,
@@ -585,7 +576,6 @@ mod tests {
         ))
     }
 
-    /// Lookups answer `held`, `change` rewrites the file, and the upload reads the path.
     fn run_changing(
         mode: IfDuplicate,
         held: fn(usize) -> bool,

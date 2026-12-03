@@ -865,8 +865,6 @@ pub fn update_request(
     ))
 }
 
-/// One id with no digest is a plain trash; several, or a digest, go through
-/// the door that moves them all to the bin in one step or none.
 pub fn trash_request(ids: &[String], digest: Option<&str>, version: Option<i64>) -> Request {
     match (ids, digest) {
         ([id], None) => {
@@ -1155,7 +1153,6 @@ pub fn bulk_action_request(command: &BulkActionCommand) -> Result<Request, CliEr
             ]));
         }
     };
-    // A dry run counts what the action would change and changes nothing.
     let dry_run = body.get("dry_run") == Some(&Value::Bool(true));
     let request = Request::post(&["items", "bulk-actions"]).json(body);
     Ok(if dry_run { request.reading() } else { request })
@@ -1399,7 +1396,6 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
     }
 }
 
-/// The item's `web_url` or `app_url`, as its server answers it, printed or opened.
 fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     marfa_rules::validation::id("id", id).map_err(|_| {
         CliError::Invalid(format!(
@@ -1459,7 +1455,6 @@ fn item_link(item: &Value, name: &str, schemes: &[&str]) -> Result<String, CliEr
     }
 }
 
-/// The type's field definitions, read only when a `--prop` was given.
 fn field_definitions(
     remote: &Remote,
     properties: &PropertyArgs,
@@ -1488,7 +1483,6 @@ fn type_of_item(remote: &Remote, id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Empties the bin batch by batch; a batch of unknown outcome stops the run.
 fn empty_bin(confirm: &str, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     bin_request(&BinCommand::Empty {
         confirm: confirm.to_string(),
@@ -1571,8 +1565,6 @@ fn is_unconfirmed(failure: &Value) -> bool {
         == Some("unknown")
 }
 
-/// The edge page carries only the other end's id, so the plain listing
-/// reads each one's title.
 fn edges(
     args: &ItemEdgesArgs,
     inbound: bool,
@@ -1600,8 +1592,6 @@ fn edges(
     out.line(&output::edges_from(&page, inbound, &titles))
 }
 
-/// A run that stops partway leaves the earlier steps standing; the blob is
-/// content-addressed, so a retry uploads nothing new.
 fn attach(args: &AttachArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     let mime_type = mime_type_for(&args.file, args.mime_type.as_deref());
     let ((blob, hash), duplicates) =

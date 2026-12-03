@@ -1076,7 +1076,6 @@ mod driving {
                 matches!(&error, CliError::Refused { status: found, .. } if *found == status),
                 "{error:?}"
             );
-            // The server said no: nothing was saved, and nothing is left unknown.
             assert_eq!(report.failed.len(), 2, "{status}: {:?}", report.failed);
             assert!(
                 report.unsettled.is_empty(),

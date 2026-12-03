@@ -1,6 +1,3 @@
-//! What an import or an export writes to or reads from, read from the
-//! instance: a table's columns or a type's fields.
-
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value};
 

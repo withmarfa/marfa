@@ -21,7 +21,6 @@ fn text<'a>(concern: &'a Value, field: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// Each concern as its kind and title, with what is wrong and what it refers to beneath.
 fn describe(answer: &Value) -> String {
     let concerns = answer
         .get("data")
