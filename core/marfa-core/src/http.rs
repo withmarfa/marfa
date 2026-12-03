@@ -33,70 +33,44 @@ fn connection_refused(cause: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
-/// The page asked of the item listing, the most it answers
-/// (`search-and-filters/limit-listing`). A hydration reads a page per round
-/// trip, so a larger page fills a copy sooner over a slow link. A server
-/// before v0.0.48 refuses a `limit` above 200; none is supported.
+/// The page asked of the item listing (`search-and-filters/limit-listing`).
 pub const ITEM_PAGE_LIMIT: u32 = 500;
 
-/// The page asked of the edge listings, the most they answer
-/// (`edges/list-limit`). A hydration reads a page per round trip, so a larger
-/// page fills a copy sooner over a slow link.
+/// The page asked of the edge listings (`edges/list-limit`).
 pub const EDGE_PAGE_LIMIT: u32 = 500;
 
 /// The most ids `POST /items/bulk-get` takes in one request
 /// (`items/bulk-get-cap`).
 pub const BULK_GET_LIMIT: usize = 100;
 
-/// The most ids a read of the bin names in one request: the conditions a
-/// `filter` takes (`search-and-filters/filter-max-conditions`).
+/// The most ids a bin read names: the filter's condition cap (`search-and-filters/filter-max-conditions`).
 pub const BIN_READ_IDS: usize = 10;
 
-/// The server's cap on a request's body unless its instance names another,
-/// past which it answers `413 request_too_large` and closes the connection.
-/// The root says what an instance set (`store::request_limit`); this is what
-/// a device goes by where it has not said.
+/// The server's default cap on a request body, past which it answers `413 request_too_large` and closes the connection.
 pub const REQUEST_LIMIT: usize = 1_048_576;
 
 /// The most values `POST /items/lookup` takes in one request
 /// (`search-and-filters/lookup-values-cap`).
 pub const LOOKUP_LIMIT: usize = 500;
 
-/// The most bytes one lookup's body carries, well under the server's default
-/// cap on a JSON body; a server that caps lower answers `413`, and the keys
-/// are asked again in halves.
+/// Well under the server's default JSON body cap; a server that caps lower answers `413` and the keys are asked again in halves.
 pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
 
-/// How long a server may take to begin an answer, and to send the body of
-/// one read whole.
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 
-/// The longest a write that carries an `Idempotency-Key` stays on the wire,
-/// from connecting to the end of the answer: a request body at `REQUEST_LIMIT`
-/// on a link of 28 kilobits a second still fits. Sending a body has no budget
-/// of its own, and the server claims the key only once it has read the whole
-/// body, so without this a request could keep uploading and be claimed long
-/// after the core stamped its send. Nothing is claimed later than this after
-/// the call starts, which bounds the claim a send can leave
-/// (`store::claim_lapse_millis`).
+// The server claims the key only once it has read the whole body and sending has no budget, so without this a keyed write could be claimed long after the core stamped its send (`store::claim_lapse_millis`).
 pub(crate) const KEYED_WRITE_DEADLINE: Duration = Duration::from_secs(300);
 
 /// How long an upload that asked `Expect: 100-continue` waits for `100`, as RFC 9110 allows, before sending its body.
 const AWAIT_100: Duration = Duration::from_secs(2);
 
-/// The rows of an item page a body budget is set for. The budget bounds the
-/// whole read of a body, so a page of more rows is given more of it in
-/// proportion (`Http::page_budget`), and a page of large notes on a slow link
-/// is not cut off for being larger than it used to be.
 const ROWS_PER_BODY_BUDGET: u32 = 200;
 
 thread_local! {
     static ENDS_BY: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// While held, every request its thread starts ends by the deadline: its
-/// connection, its answer's headers and its body alike.
 pub(crate) struct EndsBy(Option<Instant>);
 
 impl EndsBy {
@@ -110,7 +84,6 @@ impl EndsBy {
         Self(before)
     }
 
-    /// The thread's deadline, to hold on a thread it hands a request to.
     pub(crate) fn here() -> Option<Instant> {
         ENDS_BY.get()
     }
@@ -127,7 +100,6 @@ impl Drop for EndsBy {
     }
 }
 
-/// The least of `budget` and what is left of the thread's deadline.
 fn global_budget(budget: Option<Duration>) -> Result<Option<Duration>, ureq::Error> {
     let Some(deadline) = ENDS_BY.get() else {
         return Ok(budget);
@@ -139,8 +111,6 @@ fn global_budget(budget: Option<Duration>) -> Result<Option<Duration>, ureq::Err
     Ok(Some(budget.map_or(left, |budget| budget.min(left))))
 }
 
-/// A server's address as the core keeps it: no trailing slash, query or
-/// fragment.
 fn base_of(url: &str) -> Result<Url, CoreError> {
     let mut base = Url::parse(url)?;
     if base.cannot_be_a_base() {
@@ -169,46 +139,29 @@ pub fn origin_of(url: &str) -> Result<String, CoreError> {
 #[derive(Clone)]
 pub struct Http {
     agent: Agent,
-    /// Builds the agent a streamed call runs on, from that call's refusal
-    /// deadline, over the same connector as `agent`.
     stream_agent: StreamAgent,
     base: Url,
     authorization: Arc<RwLock<String>>,
     renew: Arc<OnceLock<Renew>>,
     renewed: Arc<OnceLock<Renewed>>,
-    /// Held while a renewal runs, so two calls refused at once renew once.
     renewing: Arc<Mutex<()>>,
-    /// Raised by `let_go`: no request or renewal starts after it.
     let_go: Arc<AtomicBool>,
-    /// Asked before each request and renewal whether the caller still wants the read.
     wanted: Option<Wanted>,
     relocation: Arc<OnceLock<Mutex<Relocation>>>,
     /// Keeps what `keep` writes through, the writer lock among it, alive.
     /// `to_let_go` drops it, so a transport left running frees the lock.
     keeps: Option<Arc<dyn std::any::Any + Send + Sync>>,
     reach: Option<String>,
-    /// The instance a write names (`X-Marfa-Instance-Id`), so another
-    /// instance at the address refuses it rather than writing it.
     instance: Option<String>,
     confirmation: Option<Arc<Confirmation>>,
     call_budget: Option<Duration>,
-    /// How long a write that carries an `Idempotency-Key` may take whole.
     keyed_write_deadline: Duration,
-    /// How long a streamed call waits for the answer to begin, in place of the
-    /// agent's response budget.
     stream_wait: Option<Duration>,
-    /// What to tell a person to check when a call that waits on the server's
-    /// work ends without an answer (`Http::working`).
     working: Option<String>,
-    /// Whether a `401` on a kept token renews it and sends the call again.
     renews: bool,
-    /// Whether a write on this transport is announced: a folder's health
-    /// report, which changes no data, is not.
     announces: bool,
 }
 
-/// Called with the server's origin before each request that can change
-/// data, so a command line can say which server it writes to.
 static ON_WRITE: OnceLock<fn(&str)> = OnceLock::new();
 
 /// Sets what is called before each credentialed request that can change data,
@@ -226,13 +179,9 @@ struct Relocation {
     verified: bool,
 }
 
-/// The instance one operation's requests are for. The server's root is read
-/// before the operation's first credentialed request and again whenever the
-/// credential has changed since, so nothing the copy holds is sent to another
-/// instance that answers at its address. Not kept past the operation.
+/// Read before the first credentialed request and again whenever the credential changes, so nothing the copy holds is sent to another instance at its address.
 pub(crate) struct Confirmation {
     instance: String,
-    /// A digest of the authorization the instance was last confirmed under.
     confirmed_under: Mutex<Option<u64>>,
 }
 
@@ -256,7 +205,6 @@ impl Confirmation {
         &self.instance
     }
 
-    /// The next request reads the root again.
     pub(crate) fn owe(&self) {
         *self
             .confirmed_under
@@ -278,10 +226,8 @@ type StreamAgent = Arc<dyn Fn(Arc<RwLock<Option<std::time::Instant>>>) -> Agent 
 /// can tell whether another process has rotated it already.
 pub type Renew = Box<dyn Fn(&str) -> Result<String, CoreError> + Send + Sync>;
 
-/// Handed the header a renewal replaced and the one that replaced it.
 pub(crate) type Renewed = Box<dyn Fn(&str, &str) + Send + Sync>;
 
-/// Whether the caller of a read still wants its answer.
 pub(crate) type Wanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
 type Response = ureq::http::Response<ureq::Body>;
@@ -410,16 +356,11 @@ fn names_the_caller(name: &str) -> bool {
     ) || name.starts_with("x-marfa-")
 }
 
-/// Which of the agent's time budgets a call is held to.
 #[derive(Clone)]
 enum Budget {
     Whole,
     Stream(Arc<RwLock<Option<std::time::Instant>>>),
-    /// A file is sent whole and the server may work on all of it before it
-    /// answers, as a restore does.
     Upload,
-    /// The server does its work before it answers, so there is no limit on
-    /// how long the answer takes to begin.
     Working,
 }
 
@@ -491,12 +432,10 @@ pub struct ItemsQuery<'a> {
     pub r#type: Option<&'a str>,
     /// `all` lists both tiers.
     pub tier: SliceTier,
-    /// A slice query's narrowing; `None` lists every state.
     pub(crate) narrowing: Option<&'a crate::slice::Listing>,
     pub cursor: Option<&'a str>,
 }
 
-/// The keys a slice query's narrowing adds to a listing or a count.
 fn narrowed<'a>(params: &mut Vec<(&'a str, &'a str)>, narrowing: &'a crate::slice::Listing) {
     params.push(("state", &narrowing.state));
     if let Some(filter) = &narrowing.filter {
@@ -575,7 +514,6 @@ impl Answer {
         self.contract_named && self.status == 409 && self.code == INSTANCE_CHANGED
     }
 
-    /// The server's answer, without the device's interpretation.
     pub(crate) fn server_answer(&self) -> Box<ServerAnswer> {
         let envelope = serde_json::from_str::<WireErrorEnvelope>(&self.body).ok();
         Box::new(ServerAnswer {
@@ -588,7 +526,6 @@ impl Answer {
         })
     }
 
-    /// The error for `instance_changed`, which carries the server's answer.
     pub(crate) fn instance_changed_error(&self) -> CoreError {
         CoreError::CopyExpired {
             reason: INSTANCE_CHANGED.into(),
@@ -597,7 +534,6 @@ impl Answer {
     }
 }
 
-/// A read by id: the row, or the server's answer that it is gone.
 pub(crate) enum ByIdRead<T> {
     Row(T),
     Absent(Option<Box<ServerAnswer>>),
@@ -666,34 +602,26 @@ pub enum Replacement {
     Refused { code: String, message: String },
 }
 
-/// The names `POST /items/titles` takes in one call.
 pub(crate) const TITLE_LOOKUP_NAMES: usize = 200;
 
-/// An item `POST /items/titles` found for a name.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct TitledItem {
     pub id: String,
     pub r#type: String,
-    /// The title as the server holds it, which the caller compares itself.
     pub title: String,
-    /// Whether the item's `blob_ref` holds a blob digest.
     pub has_blob: bool,
 }
 
-/// What `POST /items/titles` answers for one name.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct TitledName {
     pub items: Vec<TitledItem>,
-    /// Whether more items matched than `items` lists.
     pub more: bool,
 }
 
-/// What `POST /types/normalize` answers, the two definitions it compares.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct NormalizedType {
     #[serde(rename = "type")]
     pub declared: serde_json::Value,
-    /// `None` where the instance holds no type of the declared id.
     pub registered_type: Option<serde_json::Value>,
 }
 
@@ -736,11 +664,7 @@ impl Http {
         Http::with_timeouts(url, key, RESPONSE_BUDGET, BODY_BUDGET)
     }
 
-    /// `recv_response` bounds the wait for an answer to begin, counted from
-    /// when the request has been sent, and `recv_body` the reading of one. A
-    /// streamed answer is outside `recv_body`, and an upload's answer outside
-    /// both. Sending a body has no budget, so a good upload on a slow link is
-    /// not cut off.
+    /// `recv_response` bounds the wait for an answer to begin, `recv_body` the reading of one. Sending a body has no budget, so a good upload on a slow link is not cut off.
     pub fn with_timeouts(
         url: &str,
         key: &str,
@@ -766,10 +690,7 @@ impl Http {
         Self::with_connector(url, key, config, DefaultConnector::default)
     }
 
-    /// Reaches the server through a caller-supplied connector, retaining the
-    /// contract and response checks. `connector` builds one for the agent of
-    /// whole reads and one for each streamed call, so a streamed call reaches
-    /// the same place as every other.
+    /// Reaches the server through a caller-supplied connector, retaining the contract and response checks.
     pub fn with_connector<C: Connector>(
         url: &str,
         key: &str,
@@ -866,8 +787,6 @@ impl Http {
         })
     }
 
-    /// This transport for a read its caller may stop waiting on, which
-    /// `let_go` then lets go of without a credential half renewed.
     pub(crate) fn to_let_go(&self) -> Self {
         Self {
             let_go: Arc::new(AtomicBool::new(false)),
@@ -876,8 +795,6 @@ impl Http {
         }
     }
 
-    /// This transport for a read whose requests and renewals start only while
-    /// `wanted` answers true.
     pub(crate) fn wanted_while(&self, wanted: Wanted) -> Self {
         Self {
             wanted: Some(wanted),
@@ -885,11 +802,7 @@ impl Http {
         }
     }
 
-    /// Starts no request or renewal after this, and returns once a renewal
-    /// already under way has finished: a refresh token is spent when the
-    /// server answers it, so a process that ended between that answer and
-    /// keeping the new one would be signed out. A request already sent runs
-    /// to its answer, which nobody reads.
+    /// A refresh token is spent when the server answers it, so a process that ended between that answer and keeping the new one would be signed out: this returns once a renewal under way has finished.
     pub(crate) fn let_go(&self) {
         self.let_go.store(true, Ordering::SeqCst);
         drop(
@@ -906,8 +819,6 @@ impl Http {
         }
     }
 
-    /// This transport for one operation's requests, each sent only once the
-    /// server's root names the instance `confirmation` is for.
     pub(crate) fn confirming(&self, confirmation: &Arc<Confirmation>) -> Self {
         Self {
             confirmation: Some(Arc::clone(confirmation)),
@@ -915,8 +826,6 @@ impl Http {
         }
     }
 
-    /// Reads the root now, whether or not the instance was confirmed under
-    /// this credential.
     pub(crate) fn confirm_again(&self) -> Result<(), CoreError> {
         let Some(confirmation) = &self.confirmation else {
             return Ok(());
@@ -929,15 +838,12 @@ impl Http {
         self.confirmation.as_ref()
     }
 
-    /// The next request reads the root again.
     pub(crate) fn owe_confirmation(&self) {
         if let Some(confirmation) = &self.confirmation {
             confirmation.owe();
         }
     }
 
-    /// Takes `instance`, named by a root or a log head just read under this
-    /// credential, as the confirmation, so it is read no second time.
     pub(crate) fn admit(&self, instance: &str) -> Result<(), CoreError> {
         let Some(confirmation) = &self.confirmation else {
             return Ok(());
@@ -986,8 +892,6 @@ impl Http {
         Ok(())
     }
 
-    /// This transport for writes that name `instance`: every request but a
-    /// `GET` carries it.
     pub(crate) fn naming(&self, instance: &str) -> Self {
         Self {
             instance: Some(instance.into()),
@@ -995,8 +899,6 @@ impl Http {
         }
     }
 
-    /// What a `GET` of `segments` answers, whole, or `None` where it is
-    /// answered `404`.
     pub(crate) fn read_whole(
         &self,
         segments: &[&str],
@@ -1029,7 +931,6 @@ impl Http {
         let _ = self.renew.set(renew);
     }
 
-    /// Set once; a second is ignored.
     pub(crate) fn on_renewed(&self, renewed: Renewed) {
         let _ = self.renewed.set(renewed);
     }
@@ -1050,9 +951,6 @@ impl Http {
         }));
     }
 
-    /// Whether this origin is the copy's: the one it records, or one whose
-    /// anonymous root `confirm_origin` found serving the copy's instance.
-    /// Asks nothing, and answers no while a confirmation is under way.
     pub(crate) fn origin_admitted(&self) -> bool {
         self.relocation.get().is_none_or(|relocation| {
             relocation
@@ -1100,10 +998,7 @@ impl Http {
         Ok(())
     }
 
-    /// A read run on a thread of its own, such as a hydration's next page and
-    /// the edges past its rows' blocks, may send several requests; once its
-    /// caller has let it go or no longer wants it, none after the one in
-    /// flight is sent.
+    // Once its caller has let it go or no longer wants it, no request after the one in flight is sent.
     fn refuse_if_let_go(&self) -> Result<(), CoreError> {
         if self.let_go.load(Ordering::SeqCst) || !self.still_wanted() {
             Err(CoreError::Canceled)
@@ -1123,8 +1018,6 @@ impl Http {
             .clone()
     }
 
-    /// Only an attributed credential refusal leaves the original `401` as
-    /// the answer. Local credential failures have no server verdict.
     fn renewed(&self, sent: &str, before: Before<'_>) -> Result<Option<String>, CoreError> {
         match self.renewal(sent, before) {
             Ok(fresh) => Ok(fresh),
@@ -1140,7 +1033,6 @@ impl Http {
         }
     }
 
-    /// `false` where the copy holds a key or the renewal ended the sign-in.
     pub(crate) fn renew_for_ended_stream(&self, sent: &str) -> Result<bool, CoreError> {
         if !self.renews {
             return Ok(false);
@@ -1230,9 +1122,7 @@ impl Http {
         Ok(response)
     }
 
-    /// Every refusal the core reads becomes an error here, and the one rule
-    /// is that a refusal naming no contract is not the server's: a gateway's
-    /// `401` is no word on the key, nor a proxy's `404` on a row.
+    /// A refusal naming no contract is not the server's: a gateway's `401` is no word on the key, nor a proxy's `404` on a row.
     pub(crate) fn refused(
         &self,
         status: u16,
@@ -1269,9 +1159,7 @@ impl Http {
         origin_of_base(&self.base)
     }
 
-    /// A transport failure, naming the server by scheme, host and port only:
-    /// a gateway's path prefix, a key or a token is never in what a person
-    /// is shown. A refused connection is its own error, carrying the origin.
+    /// Names the server by scheme, host and port only: a gateway's path prefix, a key or a token is never in what a person is shown.
     fn unreached(&self, cause: impl std::error::Error + 'static) -> CoreError {
         let origin = self.base.origin().ascii_serialization();
         if connection_refused(&cause) {
@@ -1281,9 +1169,7 @@ impl Http {
         }
     }
 
-    /// A call that waits on the server's work and ended without an answer.
-    /// Only a connection that was never made is a plain failure: any other
-    /// end leaves the work possibly running.
+    /// Only a connection never made is a plain failure: any other end leaves the work possibly running.
     fn unanswered(&self, cause: ureq::Error, check: &str) -> CoreError {
         if matches!(
             cause,
@@ -1298,12 +1184,10 @@ impl Http {
         ))
     }
 
-    /// `GET /items/{id}/tables`, as the server answers it.
     pub(crate) fn item_tables(&self, id: &str) -> Result<serde_json::Value, CoreError> {
         self.get_json(&["items", id, "tables"], &[])
     }
 
-    /// `GET /items/{id}/tables/{table}/rows`, as the server answers it.
     pub(crate) fn table_rows(
         &self,
         id: &str,
@@ -1358,9 +1242,7 @@ impl Http {
         Ok(page.data)
     }
 
-    /// The catalogs answer whole: `GET /types` and `GET /edge-types` take no
-    /// `cursor`, so a page that names a next one is not this contract, and
-    /// reading on from it would drop the rest without saying so.
+    /// The catalogs answer whole, with no `cursor`: a page naming a next one is not this contract.
     fn whole_catalog(&self, next_cursor: Option<String>, what: &str) -> Result<(), CoreError> {
         match next_cursor {
             None => Ok(()),
@@ -1393,9 +1275,7 @@ impl Http {
         self.get_page_json(&params)
     }
 
-    /// Whether the key may list `declared` at `tier`: a one-row listing, so
-    /// the answer, not the rows, is what is asked for. It asks for metadata
-    /// all the same, since a listing under a reach is refused without it.
+    /// Whether the key may list `declared` at `tier`: a one-row listing, asked with metadata since a listing under a reach is refused without it.
     pub fn lists(&self, declared: &str, tier: SliceTier) -> Result<(), CoreError> {
         self.get_json::<serde_json::Value>(
             &["items"],
@@ -1410,8 +1290,6 @@ impl Http {
         .map(drop)
     }
 
-    /// `lists` for a listing narrowed by a slice query, `None` naming every
-    /// type the key reads.
     pub(crate) fn lists_narrowed(
         &self,
         declared: Option<&str>,
@@ -1427,10 +1305,7 @@ impl Http {
             .map(drop)
     }
 
-    /// `GET /items/stats?by=type`: the rows at `tier`, counted by type, of
-    /// every state or of those `narrowing` names and filters, with
-    /// hidden types counted only where `hidden` asks for it. The count is not
-    /// a conditional read, so a transport under a reach is refused it.
+    /// `GET /items/stats?by=type`. Not a conditional read, so a transport under a reach is refused it.
     pub(crate) fn counts_by_type(
         &self,
         tier: SliceTier,
@@ -1447,9 +1322,7 @@ impl Http {
         self.get_json(&["items", "stats"], &params)
     }
 
-    /// A page of the bin: `GET /items?state=trashed`, newest binned first,
-    /// with each row's tags and hidden rows (`items/hidden-types-bin`).
-    /// `filter` is the listing grammar's.
+    /// A page of the bin, `GET /items?state=trashed`, newest first (`items/hidden-types-bin`).
     pub fn bin_page(
         &self,
         r#type: Option<&str>,
@@ -1475,8 +1348,7 @@ impl Http {
         self.get_json(&["items"], &params)
     }
 
-    /// The row the server holds in the bin under `id`, which a read by id
-    /// answers `404` as it answers a row that is gone (`items/get-missing`).
+    /// The row the server holds in the bin under `id`, which a read by id answers `404` (`items/get-missing`).
     pub fn trashed_item(&self, id: &str) -> Result<Option<WireItemWithMetadata>, CoreError> {
         let filter = format!("id eq {}", serde_json::Value::String(id.to_string()));
         Ok(self
@@ -1486,10 +1358,7 @@ impl Http {
             .find(|row| row.item.id == id && row.item.state == "trashed"))
     }
 
-    /// The rows of `ids` the server holds in the bin, in one read: a filter
-    /// takes ten conditions joined by `OR` (`search-and-filters/filter-max-conditions`),
-    /// so `ids` is at most `BIN_READ_IDS`. An id it holds nowhere in the bin
-    /// is left out.
+    /// At most `BIN_READ_IDS` ids: a filter takes ten conditions joined by `OR`.
     pub fn trashed_items(&self, ids: &[&str]) -> Result<Vec<WireItemWithMetadata>, CoreError> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -1554,9 +1423,7 @@ impl Http {
         Ok(page.data)
     }
 
-    /// `POST /items/{id}/purge` at the version the caller read
-    /// (`items/purge-version`), so a row that moved since is refused `409`
-    /// rather than destroyed.
+    /// `POST /items/{id}/purge` at the version the caller read (`items/purge-version`): a row that moved since is refused `409`.
     pub fn purge_item(&self, id: &str, version: i64) -> Result<(), CoreError> {
         let version = version.to_string();
         let reply = self.call(Call {
@@ -1674,7 +1541,6 @@ impl Http {
         self.served().map(|served| served.instance_id)
     }
 
-    /// What the server's root answers to anyone about the instance.
     pub(crate) fn served(&self) -> Result<Served, CoreError> {
         self.confirm_origin()?;
         self.refuse_if_let_go()?;
@@ -1742,11 +1608,6 @@ impl Http {
         })
     }
 
-    /// `POST /items/titles` for at most `TITLE_LOOKUP_NAMES` names: for each,
-    /// in the order asked, the active and archived items the key reads whose
-    /// folded title is the name's, and whether more than the server lists
-    /// matched. The answer is read, not conditional, so it is asked of no
-    /// reach.
     pub(crate) fn item_titles(&self, names: &[String]) -> Result<Vec<TitledName>, CoreError> {
         #[derive(serde::Deserialize)]
         struct Answer {
@@ -1784,7 +1645,6 @@ impl Http {
         }
     }
 
-    /// The row with its edges and metadata, or the server's `404` for it.
     pub(crate) fn item_with_edges(
         &self,
         id: &str,
@@ -1812,7 +1672,6 @@ impl Http {
         Ok(self.item_answered_checked(id, before)?.row())
     }
 
-    /// `item`, keeping the server's `404` where the row is gone.
     pub(crate) fn item_answered(
         &self,
         id: &str,
@@ -1838,12 +1697,7 @@ impl Http {
         }
     }
 
-    /// `POST /items/bulk-get` for at most `BULK_GET_LIMIT` ids, each row with
-    /// its metadata, the first page of its edges of each type and, under a
-    /// reach, `listed`. It asks for `hidden` because a pin can name a
-    /// hidden row, which the door otherwise leaves out
-    /// (`items/bulk-get-system`). An id the answer leaves out names no row
-    /// the key may read outside the bin (`items/bulk-get-omits`).
+    /// Asks for `hidden` because a pin can name a hidden row, which the door otherwise leaves out (`items/bulk-get-system`); an id the answer leaves out names no row the key may read outside the bin (`items/bulk-get-omits`).
     pub(crate) fn items_by_id(
         &self,
         ids: &[String],
@@ -1855,7 +1709,6 @@ impl Http {
             .collect())
     }
 
-    /// Reads counts for distinct IDs in request order.
     pub(crate) fn item_counts(
         &self,
         ids: &[&String],
@@ -1875,8 +1728,6 @@ impl Http {
         decode_item_counts(&answer, ids, linked)
     }
 
-    /// `POST /items/bulk-get` for at most `BULK_GET_LIMIT` ids, answering only
-    /// what each row says of `read_only`.
     pub(crate) fn read_only_of(&self, ids: &[String]) -> Result<Vec<WireReadOnly>, CoreError> {
         #[derive(serde::Deserialize)]
         struct Answer {
@@ -1891,7 +1742,6 @@ impl Http {
         Ok(answer.data)
     }
 
-    /// `items_by_id`, with each item as the server wrote it beside it.
     pub(crate) fn items_by_id_whole(
         &self,
         ids: &[String],
@@ -1966,11 +1816,7 @@ impl Http {
         Ok(rows)
     }
 
-    /// Which of `source_ids` under `source` name a row on the server, in any
-    /// state, by `POST /items/lookup`. A row of a type the credential may not
-    /// read, and a hidden row, are left out of the answer
-    /// (`search-and-filters/lookup-unreadable-left-out` and
-    /// `search-and-filters/lookup-system-left-out`).
+    /// A row of a type the credential may not read, and a hidden row, are left out (`search-and-filters/lookup-unreadable-left-out`, `search-and-filters/lookup-system-left-out`).
     pub(crate) fn keys_held(
         &self,
         r#type: &str,
@@ -2007,8 +1853,6 @@ impl Http {
             .collect())
     }
 
-    /// The row the server holds under the natural key, as the lookup answers
-    /// it, or `None`.
     pub(crate) fn item_by_key(
         &self,
         r#type: &str,
@@ -2030,16 +1874,12 @@ impl Http {
         }))
     }
 
-    /// Redirects, contract mismatches, transport or renewal failures and a
-    /// refusal from another instance than the one named are errors. Other
-    /// responses retain their status and code together for the drain to
-    /// classify; `refusal()` drops the status.
+    /// Redirects, contract mismatches, transport or renewal failures and a refusal from another instance are errors; other responses keep status and code together for the drain to classify.
     pub fn send(&self, outgoing: &Outgoing<'_>) -> Result<Answer, CoreError> {
         self.write(outgoing, Some(outgoing.idempotency_key))
     }
 
-    /// A page of writes to a bulk door, which takes no `Idempotency-Key`
-    /// (`items/idempotency-operations`), answered as `send` answers one.
+    /// A bulk door takes no `Idempotency-Key` (`items/idempotency-operations`).
     pub(crate) fn send_page(&self, segments: &[&str], body: &str) -> Result<Answer, CoreError> {
         self.write(
             &Outgoing {
@@ -2134,12 +1974,7 @@ impl Http {
         Ok(answer)
     }
 
-    /// Registers a type the app declared, as `POST /types` takes one. A type
-    /// the instance holds already is held, whatever its shape: the caller
-    /// compares it with `normalized_type` and replaces it with
-    /// `replace_type`. A refusal the server names is the answer, where one
-    /// that names no contract, or a failure to reach it, is an error the
-    /// caller can try again.
+    /// A type the instance holds already is held, whatever its shape: the caller compares it with `normalized_type`. A refusal the server names is the answer; one naming no contract, or a failure to reach it, is an error to try again.
     pub fn register_type(&self, definition: &str) -> Result<Registration, CoreError> {
         let reply = self.call(Call {
             method: Method::Post,
@@ -2170,11 +2005,7 @@ impl Http {
         Ok(Registration::Refused { code, message })
     }
 
-    /// Replaces a registered type with the app's declaration, as
-    /// `PUT /types/{id}` takes one. A refusal the server names leaves the
-    /// type as the server holds it and is the answer; one that names no
-    /// contract, or a failure to reach the server, is an error the caller can
-    /// try again.
+    /// A refusal the server names leaves the type as it is and is the answer; one naming no contract, or a failure to reach the server, is an error to try again.
     pub fn replace_type(&self, id: &str, definition: &str) -> Result<Replacement, CoreError> {
         let reply = self.call(Call {
             method: Method::Put,
@@ -2198,10 +2029,7 @@ impl Http {
         Ok(Replacement::Refused { code, message })
     }
 
-    /// `POST /types/normalize`: a declaration and the registered type of its
-    /// id, each as the server normalizes it, so that two definitions which
-    /// mean the same compare equal. A read sent as a `POST`, asked of no
-    /// reach.
+    /// `POST /types/normalize`: a read sent as a `POST`, asked of no reach.
     pub fn normalized_type(&self, definition: &str) -> Result<NormalizedType, CoreError> {
         let plain = Self {
             reach: None,
@@ -2210,9 +2038,6 @@ impl Http {
         plain.read_json(&["types", "normalize"], &[], Some(definition))
     }
 
-    /// The code and message of a refusal the server named, or the error the
-    /// caller can try again: a server that failed or asked to be tried later
-    /// has not refused the type.
     fn type_refusal(refused: CoreError) -> Result<(String, String), CoreError> {
         match refused {
             error if error.is_environmental() => Err(error),
@@ -2270,10 +2095,7 @@ impl Http {
         Ok(Box::new(response.into_body().into_reader()))
     }
 
-    /// A call refused `401` is sent again under a renewed credential, except
-    /// one whose body is a reader, which the first send spent: the credential
-    /// is renewed for the calls after it, and its caller sends it again.
-    /// Every answer is read whole, a streamed call's included.
+    /// A `401` is sent again under a renewed credential, except for a reader body, which the first send spent: the caller sends it again.
     pub fn call(&self, mut call: Call<'_>) -> Result<Reply<String>, CoreError> {
         call.stream = false;
         if call.credential && call.method != Method::Get {
@@ -2301,11 +2123,7 @@ impl Http {
         })
     }
 
-    /// `call`, with a streamed call's success handed back as a reader, and
-    /// with `held` false for the one read that must see an answer on another
-    /// contract: the root and the health door are what say a server speaks
-    /// one. A redirect is an error either way. Every other door is read held,
-    /// so an answer this build cannot read is never decoded.
+    /// `held` false only for the root and the health door, which say which contract a server speaks; every other door is read held, so an answer this build cannot read is never decoded.
     pub fn fetch(&self, call: Call<'_>, held: bool) -> Result<Reply, CoreError> {
         self.confirm_origin()?;
         self.refuse_if_let_go()?;
@@ -2453,10 +2271,7 @@ impl Http {
         })
     }
 
-    /// The agent's budgets are for an answer read whole. A streamed answer
-    /// lasts as long as the server keeps it, and a caller that must not wait
-    /// on a stream gone silent bounds its reads itself. An upload's answer
-    /// waits on the server's work.
+    /// A streamed answer lasts as long as the server keeps it; a caller that must not wait on a silent stream bounds its reads itself.
     fn dispatch<S: ureq::AsSendBody>(
         &self,
         request: ureq::http::Request<S>,
@@ -2499,8 +2314,7 @@ impl Http {
         }
     }
 
-    /// A redirect is never followed, since a followed one could carry the
-    /// credential to another host, and is refused whole.
+    /// A redirect is never followed: a followed one could carry the credential to another host.
     fn refuse_redirect<B>(
         &self,
         response: &ureq::http::Response<B>,
@@ -2579,9 +2393,6 @@ impl Http {
         self.read_json_within(segments, params, None, None, before)
     }
 
-    /// The time a page of `ITEM_PAGE_LIMIT` rows may take to arrive: this
-    /// connection's body budget, set for `ROWS_PER_BODY_BUDGET` rows, scaled
-    /// to the page.
     fn page_budget(&self) -> Option<Duration> {
         self.agent
             .config()
@@ -2590,14 +2401,11 @@ impl Http {
             .map(|budget| budget * ITEM_PAGE_LIMIT / ROWS_PER_BODY_BUDGET)
     }
 
-    /// `get_json` for a page of the item listing, given `page_budget`.
     fn get_page_json<T: DeserializeOwned>(&self, params: &[(&str, &str)]) -> Result<T, CoreError> {
         self.read_json_within(&["items"], params, None, self.page_budget(), None)
     }
 
-    /// A read, sent as a `GET`, or as a `POST` of `body` for a read whose
-    /// question is a body. Under a reach it is a conditional read: the
-    /// answer has to carry the reach back.
+    /// Under a reach a read is conditional: the answer has to carry the reach back.
     fn read_json<T: DeserializeOwned>(
         &self,
         segments: &[&str],
@@ -2607,7 +2415,6 @@ impl Http {
         self.read_json_within(segments, params, body, None, None)
     }
 
-    /// `read_json`, with `budget` in place of the connection's body budget.
     fn read_json_within<T: DeserializeOwned>(
         &self,
         segments: &[&str],
@@ -2724,11 +2531,7 @@ impl Http {
 }
 
 impl Http {
-    /// An answer read whole, past ureq's default 10 MiB, which a page of 500
-    /// rows, a bulk read of 100 or an export can pass. A text answer that is
-    /// not UTF-8, such as a proxy's page, is read with its bad bytes
-    /// replaced, so its status still reaches the caller; JSON is read
-    /// strictly. The body budget still bounds how long the read may take.
+    /// Read whole past ureq's default 10 MiB. Non-UTF-8 text such as a proxy's page is read with bad bytes replaced so its status still reaches the caller; JSON is read strictly.
     fn whole(&self, body: ureq::Body) -> Result<String, CoreError> {
         body.into_with_config()
             .limit(u64::MAX)
@@ -2772,10 +2575,7 @@ pub fn header_value<'a>(lines: impl IntoIterator<Item = &'a [u8]>) -> Option<Str
     }
 }
 
-/// RFC 9110 allows a count of seconds or an HTTP-date. The date form is read
-/// against the response's own `Date` header where it has one, so a local
-/// clock that disagrees with the server's does not turn a short wait into a
-/// long one.
+/// The HTTP-date form is read against the response's own `Date` header, so a local clock that disagrees with the server's does not turn a short wait into a long one.
 fn retry_after<B>(response: &ureq::http::Response<B>) -> Option<u64> {
     let header = |name: &str| {
         response
@@ -2835,16 +2635,11 @@ fn http_date(raw: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
-/// What a device reads from the root each time it confirms the instance.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct Served {
     pub instance_id: String,
-    /// The release the server runs, `None` from a root that names none or
-    /// names it as something other than text.
     #[serde(default, deserialize_with = "published_release")]
     pub version: Option<String>,
-    /// `None` from a server that publishes no limit, or none a device can use,
-    /// which says nothing of what it takes.
     #[serde(default, deserialize_with = "published_limit")]
     pub max_request_bytes: Option<usize>,
 }
@@ -2885,7 +2680,6 @@ fn unconfirmed(error: CoreError) -> CoreError {
     }
 }
 
-/// Only for an answer that names the server's contract.
 fn refusal(
     status: u16,
     text: &str,
@@ -2960,7 +2754,6 @@ fn refusal(
     }
 }
 
-/// The copy's credential ended, said by the server's own `401`.
 fn credential_ended(refused: &CoreError) -> CoreError {
     CoreError::CopyExpired {
         reason: "credential_ended".into(),
@@ -3046,10 +2839,7 @@ fn decode_item_counts(
 mod tests {
     use super::*;
 
-    /// Whether the server answers this write, sent again under its key, from
-    /// its record of the first: its operation takes an `Idempotency-Key` in the
-    /// document the server is described by. A drain lets go at a stop of every
-    /// write it sends, so each door it sends to has to be one.
+    /// A drain lets go at a stop of every write it sends, so each door it sends to has to take an `Idempotency-Key`.
     fn answered_by_key(method: Method, segments: &[String]) -> bool {
         crate::contract::KEYED_WRITES
             .iter()
@@ -3210,7 +3000,6 @@ mod tests {
             }));
             let http = if renews { http } else { http.without_renewal() };
             assert!(http.item("x").is_err());
-            // The witness is the transport that renews: it renews and sends again.
             let (sent, renewed) = if renews { (2, 1) } else { (1, 0) };
             assert_eq!(server.seen("/items/x").len(), sent, "renews: {renews}");
             assert_eq!(renewals.load(Ordering::SeqCst), renewed, "renews: {renews}");
@@ -3319,7 +3108,6 @@ mod tests {
             Err(CoreError::Unauthorized { code, .. }) if code == "insufficient_user_authentication"
         ));
         assert_eq!(renewals.load(std::sync::atomic::Ordering::SeqCst), 0);
-        // The witness: a plain 401 is renewed.
         server.on(
             "/items/x",
             vec![crate::scripted::refusal(401, "unauthorized")],
@@ -3357,7 +3145,6 @@ mod tests {
                 assert!(refused.is_environmental());
             }
         }
-        // The witness: the same refusals naming the contract are the server's.
         server.on(
             "/items/x",
             vec![crate::scripted::refusal(401, "unauthorized")],
@@ -3616,8 +3403,6 @@ mod tests {
         ));
     }
 
-    /// An answer sent a byte at a time, each inside the response budget and
-    /// the whole outside the body budget.
     fn trickling(stream: bool) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3701,8 +3486,6 @@ mod tests {
         }
     }
 
-    /// Reads a request's head, answers `413` and closes with the rest of the
-    /// body unread, as the server does for a body over its cap.
     fn serve_closing_early() -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3720,7 +3503,6 @@ mod tests {
         (url, serving)
     }
 
-    /// Far past what the system's socket buffers take without the peer reading.
     const LONG_BODY: usize = 32 * 1024 * 1024;
 
     fn post_items(body: &str) -> Call<'_> {
@@ -3784,7 +3566,6 @@ mod tests {
         assert_eq!(reply.status, 413);
     }
 
-    /// The chunked body that follows a request's head, read to its end.
     fn read_chunked_body(socket: &mut std::net::TcpStream) -> String {
         let mut body = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -3796,8 +3577,6 @@ mod tests {
         String::from_utf8_lossy(&body).into_owned()
     }
 
-    /// Reads one request's head, then, never sending `100 Continue`, waits for
-    /// its body and answers `201`. Hands back when the body arrived.
     fn serve_without_continue() -> (String, std::thread::JoinHandle<std::time::Duration>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3969,7 +3748,6 @@ mod tests {
             (413, "request_too_large", true)
         );
 
-        // The witness: the same cut in any other answer stays a failure.
         let (url, serving) = serve(
             format!(
                 "HTTP/1.1 200 OK\r\n{CONTRACT_HEADER}: {CONTRACT_VERSION}\r\nContent-Length: 100\r\n\r\n{{"
@@ -3987,8 +3765,6 @@ mod tests {
         assert!(matches!(&sent, Err(CoreError::Network(_))), "{sent:?}");
     }
 
-    /// Answers one request with `answer`, written as it is, once the request
-    /// has been read whole, and hands back the address and the server.
     fn serve(answer: Vec<u8>) -> (String, std::thread::JoinHandle<std::io::Result<()>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -4017,8 +3793,6 @@ mod tests {
         (url, serving)
     }
 
-    /// Serves `body` once as a `200` naming the contract, with its length or
-    /// in chunks.
     fn serve_once(
         body: String,
         chunked: bool,
@@ -4045,8 +3819,6 @@ mod tests {
         serve(answer)
     }
 
-    /// A proxy in front of the server answers in its own words, which need
-    /// not be UTF-8, and its status and wait are still the answer.
     #[test]
     fn a_proxy_page_that_is_not_utf8_keeps_its_status_and_wait() {
         let page = || {
@@ -4107,7 +3879,6 @@ mod tests {
         assert!(reply.body.contains("indisponible"), "{}", reply.body);
         serving.join().unwrap().unwrap();
 
-        // JSON is read strictly: a byte that is not UTF-8 is no answer.
         let body = b"{\"data\":[],\"next_cursor\":\"\xe0\"}".to_vec();
         let mut answer = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{CONTRACT_HEADER}: {CONTRACT_VERSION}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -4126,9 +3897,6 @@ mod tests {
         serving.join().unwrap().unwrap();
     }
 
-    /// A page of 500 rows, a bulk read of 100 and a write's answer can each
-    /// be larger than ureq's default 10 MiB, and an answer cut off there
-    /// would fail every hydration that holds such rows.
     #[test]
     fn every_whole_read_takes_an_answer_over_ten_mib() {
         let row = |at: usize| {
@@ -4215,7 +3983,6 @@ mod tests {
         let mut text = String::new();
         reader.read_to_string(&mut text).unwrap();
         assert_eq!(text, "0123456789");
-        // The witness: the same trickle, read whole, runs out of its budget.
         assert!(matches!(
             budgets(&trickling(false)).call(get(&["items"], false)),
             Err(CoreError::Network(_))
@@ -4255,7 +4022,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
-    /// A server that takes the connection and then neither reads nor answers.
     fn holding_the_connection() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -4267,8 +4033,6 @@ mod tests {
         url
     }
 
-    /// How a keyed write to `url` with a body of `size` bytes ended, and when,
-    /// as the caller would see it, or `None` if it had not ended in `within`.
     fn keyed_write_ending(
         url: &str,
         size: usize,
@@ -4312,8 +4076,6 @@ mod tests {
         assert!(matches!(answer, Err(CoreError::Network(_))), "{answer:?}");
     }
 
-    /// A server that reads the request, then answers after `pause` or, with
-    /// `answer` false, hangs up without answering.
     fn works_for(pause: Duration, answer: bool) -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -4360,7 +4122,6 @@ mod tests {
             .fetch(post(&["restore"]), true);
         assert_eq!(waited.unwrap().status, 200);
         serving.join().unwrap();
-        // The witness: the same slow answer, on a call that is not marked, runs out of its budget.
         let (url, serving) = works_for(Duration::from_millis(1_200), true);
         assert!(matches!(
             budgets(&url).fetch(post(&["restore"]), true),
@@ -4391,7 +4152,6 @@ mod tests {
         serving.join().unwrap();
         assert!(said.contains("may still be working"), "{said}");
         assert!(said.ends_with("Check with the check."), "{said}");
-        // The witness: a call never marked says only that the request failed.
         let (url, serving) = works_for(Duration::from_millis(100), false);
         let Err(CoreError::Network(plain)) = Http::new(&url, "k")
             .unwrap()
@@ -4434,7 +4194,6 @@ mod tests {
         serving.join().unwrap();
     }
 
-    /// Reads a byte at a time, slowly.
     struct Slow(std::ops::Range<u8>);
 
     impl Read for Slow {
@@ -4501,16 +4260,13 @@ mod tests {
                 stream: false,
             })
         };
-        // Sending takes 1.5 seconds against budgets of half of one.
         assert_eq!(upload(&serving(Duration::ZERO)).unwrap().status, 201);
-        // A server that works on the file as long again before it answers.
         assert_eq!(
             upload(&serving(Duration::from_millis(1_500)))
                 .unwrap()
                 .status,
             201
         );
-        // The witness: the same late answer to a call that sends no file runs out.
         let late = serving(Duration::from_millis(1_500));
         assert!(matches!(
             late.call(Call {
@@ -4696,7 +4452,6 @@ mod tests {
         let http = Http::new(&server.url(), "k").unwrap();
         assert!(matches!(http.types(), Err(CoreError::Decoding(_))));
         assert!(matches!(http.edge_types(), Err(CoreError::Decoding(_))));
-        // Neither read went on to ask for a page the doors do not have.
         assert_eq!(server.seen("/types").len(), 1);
         assert_eq!(server.seen("/edge-types").len(), 1);
     }
@@ -4776,7 +4531,6 @@ mod tests {
         let agents = Agents::new(Agent::config_builder);
         let start = "http://redirect.example.test:9/start";
 
-        // First prove that the proxy can observe a request for the local address.
         let witness = agents.proxied.get(&local).call();
         assert!(witness.is_err(), "the proxy refused the local address");
         assert!(
@@ -5030,7 +4784,6 @@ mod tests {
             }
         });
         let agents = Agents::new(Agent::config_builder);
-        // The witness: a redirect with no user info is followed.
         let plain = agents.get(&format!("http://127.0.0.1:{target}/plain"), &[], 2);
         assert_eq!(plain.unwrap().status().as_u16(), 200);
         let refused = agents.get(&format!("http://127.0.0.1:{target}/carrying"), &[], 2);

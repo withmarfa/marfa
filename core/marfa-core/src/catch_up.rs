@@ -30,32 +30,19 @@ use marfa_rules::wire::WireCatalog;
 const STREAM_HARD_BOUND: Duration = Duration::from_secs(120);
 const CREDENTIAL_ENDED: &str = "credential_ended";
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(15);
-// The server budgets its head read at five seconds before it announces the
-// cursor, so this has to outlast that budget.
+// The server budgets its head read at five seconds before announcing the cursor; this must outlast that.
 const HEAD_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pace {
     pub(crate) stop_poll: Duration,
     pub(crate) silence: Duration,
-    /// Doubles to `reconnect_most`. A stream that stayed open at least
-    /// `reconnect_most` resets it, so the client's own bound on a stream is
-    /// followed by an immediate reopen, while a server that ends every
-    /// stream at once is asked at most every `reconnect_most`.
+    /// Doubles to `reconnect_most`; a stream open at least that long resets it.
     pub(crate) reconnect_first: Duration,
     pub(crate) reconnect_most: Duration,
-    /// The least time between two records of when a follow at the head of the
-    /// log last synced, so a busy stream does not write one per event.
     pub(crate) synced_every: Duration,
-    /// How long a copy goes between holding its rows to the server's `read_only`,
-    /// which no event says has changed.
     pub(crate) read_only_every: Duration,
-    /// The most rows one write of a `read_only` answer moves, so a read of the
-    /// copy gets through between two of them however many rows the answer moves.
     pub(crate) read_only_page: usize,
-    /// How long a stream stayed open is read from this clock, so a test can
-    /// hold it still and a slow machine cannot make a stream that ended at
-    /// once look like one that was held.
     pub(crate) clock: &'static (dyn Fn() -> Instant + Sync),
 }
 
@@ -98,12 +85,8 @@ const ITEM_CHANGES: [&str; 6] = [
     "metadata.changed",
 ];
 
-/// A type the catalog was read again for, and the property where an image
-/// under it was the reason.
 type Unexplained = (String, Option<String>);
 
-/// What an event names that the catalog may be stale about: an unknown type,
-/// or an image under a property that is not the type's thumbnail.
 fn unexplained(
     catalog: &Catalog,
     slice: &Slice,
@@ -116,9 +99,7 @@ fn unexplained(
         return None;
     }
     let item = payload.item.as_ref()?;
-    // A row of a tier the slice does not hold leaves the copy whatever its
-    // type is, but a `system.*` row, which `store::slice_takes` holds at
-    // either tier.
+    // A `system.*` row is held at either tier (`store::slice_takes`).
     if !pinned
         && !store::is_system(&item.r#type)
         && !slice
@@ -147,7 +128,6 @@ fn unexplained(
         .find(|named| !refreshed.contains(named))
 }
 
-/// A follow or watch notification with the cursor held after the change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub event: ChangeEvent,
@@ -156,9 +136,6 @@ pub struct Change {
     pub cursor: String,
 }
 
-/// Written as text with the event's name; for an unreachable server, a queue
-/// not drained or a watch that failed, why as its sentence; for a queue
-/// drained, the drain's report; and for a save, the data version.
 impl Serialize for Change {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -204,34 +181,16 @@ impl Serialize for Change {
     }
 }
 
-/// The event or local change reported by a follow or watch.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChangeEvent {
-    /// An event the stream applied, by the event's type, or a change to the
-    /// copy no event brought, by the type of event that would have.
     Applied(String),
-    /// A stream it opened read a catalog that differs from the one held.
     CatalogChanged,
-    /// No stream can be had, or an event it sends cannot be taken, for this
-    /// failure: the network failing, a rate limit, a failing server or a
-    /// refusal naming no contract.
     ServerUnreachable(CoreError),
     ServerReachable,
-    /// The queue was drained once a stream was had again, and what that
-    /// pass did (`device/follow-drains-reachable`).
     QueueDrained(DrainReport),
-    /// The drain started once a stream was had again ended with this
-    /// error. The answers it had recorded stay recorded.
     QueueNotDrained(CoreError),
-    /// Told by a watch of a reading handle: another process saved to the
-    /// store, which now has this data version (`Core::data_version`).
     Saved(i64),
-    /// Told by a watch, once, when what feeds it fails with this error. A
-    /// follow that failed holds no stream until the next hydration or
-    /// catch-up; a reading handle's reads go on, and the first that works is
-    /// told as `Saved`.
     WatchFailed(CoreError),
-    /// The follow finished filling this table or found it over the cap.
     TableFilled(String),
 }
 
@@ -259,19 +218,12 @@ impl fmt::Display for ChangeEvent {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FollowReport {
-    /// Events, never the rows a read of `read_only` moved.
     pub applied: u64,
     pub skipped: u64,
-    /// Rows a read of `read_only` changed, which no event brought.
     pub read_only_held: u64,
-    /// Empty where the follow was stopped before it read the copy's cursor.
     pub cursor: String,
-    /// Streams asked for after the first, for any reason.
     pub reconnects: u64,
-    /// Counts failed reads an event needed (a row entering the slice, a
-    /// table's rows) as well as failed asks for a stream.
     pub failed_opens: u64,
-    /// Tables whose read failed, each left to the next stream.
     pub tables_failed: u64,
     pub last_failure: Option<String>,
 }
@@ -282,14 +234,7 @@ fn start(core: &Core) -> Result<(Slice, String)> {
     start_build(&conn)
 }
 
-/// A copy talks to its server only under the reach a completed hydration
-/// gave it: refused `HydrationIncomplete` part way through one, `NoCursor`
-/// where none has completed, and expired where its cursor has gone. A copy
-/// kept stale for a refill answers that its cursor aged out until the refill
-/// completes, whether or not one has started. Asked before anything is
-/// sent, so the refusal is the same offline. A copy expired already is
-/// refused as it stands: expiring it again would move its generation, and
-/// with it every call begun on the copy, for nothing.
+/// Asked before anything is sent, so the refusal is the same offline. An expired copy is not expired again: that would move its generation, and with it every call begun on the copy.
 pub(crate) fn refuse_unless_current(conn: &mut rusqlite::Connection) -> Result<()> {
     if store::refilling(conn)? {
         return Err(CoreError::CopyExpired {
@@ -338,13 +283,7 @@ fn pinned_row(core: &Core, payload: &EventPayload) -> Result<bool> {
     }
 }
 
-/// Written only where it differs from the one held, so a reader told of every
-/// save is not told of this. `changed` is set once a changed catalog is
-/// committed. A slice whose query reads a type's status field holds the rows
-/// the old field admitted, and no event says which the new one does, so a
-/// change to the fields ends the copy `catalog_changed`
-/// (`device/catch-up-query-catalog`). The expiry commits with the catalog, so
-/// a retry never finds the new catalog held and the copy left standing.
+/// `device/catch-up-query-catalog`: the expiry commits with the catalog, so a retry never finds the new catalog held and the copy left standing.
 fn adopt(
     core: &Core,
     context: &Context,
@@ -381,14 +320,9 @@ fn adopt(
     }
 }
 
-/// The reading thread outlives a caller that lets the frames go: it learns
-/// they are unwanted only when it next has a frame to hand on, so it keeps
-/// the connection, and nothing of the store, until the server's next
-/// keepalive or the stream's `bound`.
+/// The reading thread keeps the connection until the server's next keepalive or `bound`, after the frames are let go.
 fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Receiver<io::Result<Frame>>> {
-    // Every type the key reads, not the slice's alone: the server narrows a
-    // stream by the type a row has now, so one narrowed to the slice never
-    // carries the frame of a row retyped out of it.
+    // Every type the key reads, not the slice's alone: the server narrows a stream by a row's current type.
     let reader = http.open_events(Some(cursor), bound)?;
     let (sender, frames) = mpsc::sync_channel::<io::Result<Frame>>(256);
     thread::spawn(inheriting(move || {
@@ -411,16 +345,12 @@ fn open(http: &Http, cursor: &str, bound: Duration) -> Result<Receiver<io::Resul
     Ok(frames)
 }
 
-/// What one event changed: its own change, and the tables a purge's re-read
-/// changed.
 struct Taken {
     change: Option<Change>,
     rows: Vec<Change>,
-    /// Defers the cursor until the caller commits the skipped batch.
     behind: bool,
 }
 
-/// Retries the whole transaction without repeating server reads.
 #[allow(clippy::too_many_arguments)]
 fn take(
     core: &Core,
@@ -441,9 +371,7 @@ fn take(
             behind: true,
         });
     }
-    // A held stream spans ordinary pin changes and can hold for hours, so each
-    // event's reads take the pins as they are now and confirm the instance
-    // afresh, on the stream's copy.
+    // Each event's reads take the pins as they are now and confirm the instance afresh: a held stream outlives pin changes.
     let operation = {
         let conn = core.conn()?;
         context.same_copy(&conn)?;
@@ -491,8 +419,7 @@ fn take(
                 behind,
             });
         }
-        // Judged outside the transaction: a row held or pinned since is taken
-        // as any held row is, and judged again once taken.
+        // Judged outside the transaction, and again once taken.
         let outside = entering.outside
             && match &payload.item {
                 Some(item) => !store::item_held(&tx, &item.id)? && !store::pinned(&tx, &item.id)?,
@@ -562,9 +489,7 @@ fn untouched(
     store::holds_nothing_of(&*core.conn()?, &item.id)
 }
 
-/// Frames the filter or the credential withheld are never sent, so the
-/// replay's marker is the only word this reader has that it is past them.
-/// Never moves the cursor back.
+/// Withheld frames are never sent, so the replay's marker is the only sign this reader is past them. Never moves the cursor back.
 fn pass_withheld(
     core: &Core,
     context: &Context,
@@ -663,7 +588,6 @@ pub(crate) fn unless_stopped<T>(result: Result<T>, stop: &AtomicBool) -> Result<
     result
 }
 
-/// A wait for the next frame that looks at `stop` every `PACE.stop_poll`.
 fn next_frame<T>(
     frames: &Receiver<T>,
     wait: Duration,
@@ -983,14 +907,11 @@ fn replay(
     Ok(report)
 }
 
-/// Bounds crash replay without committing every skipped event.
 const SKIPPED_PER_COMMIT: usize = 1_000;
 
 #[derive(Default)]
 struct Behind {
     last: Option<String>,
-    /// What the event at `last` named, which the cursor's commit keeps as the
-    /// anchor.
     print: Option<String>,
     count: usize,
 }
@@ -1016,16 +937,10 @@ fn commit_cursor(
 }
 
 const AGED_OUT: &str = "the event log no longer holds the cursor";
-/// The reason a stale copy answers after the one that made it stale.
 pub(crate) const CATCHUP_TOO_OLD: &str = "catchup_too_old";
-/// How every reason that names a server restored to an earlier point ends,
-/// which `divergence` reads.
 pub(crate) const RESTORED: &str = "as a server restored from an earlier point does";
 
-/// Why a frame says the server's log does not continue from `held`: the log
-/// has aged past it, or ends behind it, as a server restored from an earlier
-/// point does. A position the server names that is behind `held` is the
-/// second, whichever frame names it.
+/// A position behind `held`, whichever frame names it, is a server restored to an earlier point.
 pub(crate) fn diverged(kind: &str, payload: &EventPayload, held: &str) -> Option<String> {
     let behind = |head: Option<&str>| {
         let (Ok(head), Ok(have)) = (head?.parse::<u64>(), held.parse::<u64>()) else {
@@ -1052,7 +967,6 @@ pub(crate) fn diverged(kind: &str, payload: &EventPayload, held: &str) -> Option
     }
 }
 
-/// Which of the two `diverged` named, from the reason it gave.
 pub(crate) fn divergence(reason: &str) -> Option<crate::model::HydrateRestart> {
     if reason.starts_with(AGED_OUT) || reason == CATCHUP_TOO_OLD {
         Some(crate::model::HydrateRestart::HeadAgedOut)
@@ -1063,15 +977,7 @@ pub(crate) fn divergence(reason: &str) -> Option<crate::model::HydrateRestart> {
     }
 }
 
-/// For a call that sends or takes rows for a copy that names its instance:
-/// a write sent to another instance at the origin would land on rows the
-/// copy never held. A copy that names none learns it at its next hydration,
-/// which a catch-up sends it to. A server that cannot be asked is an error
-/// like any other, so nothing is sent while the instance is unconfirmed.
-/// A reading handle refuses another instance without expiring the copy and
-/// stores nothing; the writer expires it on its own next call. Answers
-/// `http` holding that confirmation, so the call's later requests read the
-/// root again only after a credential renewal.
+/// Nothing is sent while the instance is unconfirmed. A reading handle refuses another instance without expiring the copy; the writer expires it on its next call.
 pub(crate) fn refuse_another_instance(core: &Core, http: &Http) -> Result<Http> {
     refuse_another_instance_until(core, http, &crate::NEVER_STOPPED)
 }
@@ -1080,7 +986,6 @@ pub(crate) fn refuse_an_old_server(http: &Http, stop: &AtomicBool) -> Result<cra
     ask_unless_stopped(stop, http, Http::served)
 }
 
-/// The error a `stream_incomplete` frame is.
 pub(crate) fn stream_ended(payload: &EventPayload) -> CoreError {
     CoreError::StreamIncomplete {
         reason: payload.reason.clone().unwrap_or_default(),
@@ -1088,13 +993,10 @@ pub(crate) fn stream_ended(payload: &EventPayload) -> CoreError {
     }
 }
 
-/// Whether the stream ended because its credential did.
 pub(crate) fn credential_ended_the_stream(ended: &CoreError) -> bool {
     matches!(ended, CoreError::StreamIncomplete { reason, .. } if reason == CREDENTIAL_ENDED)
 }
 
-/// `Ok` once the sign-in the stream was opened under is renewed; `ended` where
-/// the copy holds a key or the renewal ended the sign-in.
 pub(crate) fn renew_for_ended_stream(
     http: &Http,
     stop: &AtomicBool,
@@ -1128,9 +1030,7 @@ pub(crate) fn confirm_each_attempt<'a>(
     }
 }
 
-/// `GET /items/<id>` through the stop, refused before an attempt when the root
-/// names another instance. The copy's generation and instance are checked, and
-/// any expiry written, on the calling thread once the request returns.
+/// The copy's generation and instance are checked, and any expiry written, on the calling thread once the request returns.
 pub(crate) fn item_checked_unless_stopped(
     core: &Core,
     http: &Http,
@@ -1172,8 +1072,6 @@ pub(crate) fn item_checked_unless_stopped(
     asked
 }
 
-/// Ended with `Canceled` as soon as `stop` is raised, even while the root is
-/// still being asked.
 pub(crate) fn refuse_another_instance_until(
     core: &Core,
     http: &Http,
@@ -1192,7 +1090,6 @@ pub(crate) fn refuse_another_instance_until(
     Ok(confirmed)
 }
 
-/// The generation of a copy that names its instance.
 fn held_generation(core: &Core) -> Result<Option<u64>> {
     let conn = core.conn()?;
     if store::meta_get(&conn, store::META_INSTANCE_ID)?.is_none() {
@@ -1209,15 +1106,8 @@ fn confirm_served(core: &Core, served: &crate::http::Served, generation: u64) ->
     }
 }
 
-/// Runs a request on a thread holding only the transport and ends with
-/// `Canceled` as soon as `stop` is raised, so a call stopped while a request
-/// waits on a server that does not answer, one still being connected to
-/// among them, ends then rather than when the request gives up. The request
-/// in flight may still reach the server after the call has ended, and its
-/// answer is dropped: only for a read, or a write the caller marked sent
-/// first that its idempotency key, or its content, lets it send again. No
-/// request starts after the stop. A credential renewal the request started
-/// is finished first, and none starts after.
+/// The request in flight may still reach the server after the call ends, its answer dropped: use only for a read, or a write marked sent first whose idempotency key or content lets it be sent again.
+/// No request starts after the stop; a credential renewal started is finished first.
 pub(crate) fn ask_unless_stopped<T: Send + 'static>(
     stop: &AtomicBool,
     http: &Http,
@@ -1227,21 +1117,15 @@ pub(crate) fn ask_unless_stopped<T: Send + 'static>(
     Pending::start(http, read).answer(stop)
 }
 
-/// A request running on a thread of its own, as `ask_unless_stopped` runs
-/// one, whose caller does other work before it waits for the answer. One
-/// stopped, or dropped before its answer came, is let go.
 pub(crate) struct Pending<T> {
     http: Http,
     answer: Receiver<Sent<T>>,
-    /// Raised once the caller waits in `answer`, where it answers `Wanted`.
     waiting: Arc<AtomicBool>,
     answered: bool,
 }
 
 enum Sent<T> {
     Answer(Result<T>),
-    /// Asks the caller whether it still wants the read, which the caller
-    /// answers from its own `stop` at once.
     Wanted(SyncSender<bool>),
 }
 
@@ -1319,8 +1203,6 @@ impl<T> Drop for Pending<T> {
     }
 }
 
-/// `http` naming the copy's instance on what it writes, where the copy names
-/// one, and the generation of the copy that was read from.
 pub(crate) fn naming_instance(core: &Core, http: &Http) -> Result<(Http, u64)> {
     let conn = core.conn()?;
     let generation = reach::generation(&conn)?;
@@ -1336,9 +1218,7 @@ pub(crate) fn naming_instance(core: &Core, http: &Http) -> Result<(Http, u64)> {
     Ok((named, generation))
 }
 
-/// Expires the copy whose instance another instance's refusal of a write
-/// said is no longer at the origin, and answers the error that tells it. A
-/// copy hydrated again since `generation` is left as it is.
+/// A copy hydrated again since `generation` is left as it is.
 pub(crate) fn expire_for_another_instance(
     tx: &rusqlite::Transaction<'_>,
     generation: u64,
@@ -1357,9 +1237,6 @@ pub(crate) fn expire_for_another_instance(
     })
 }
 
-/// Sends one request naming the copy's instance. Where another instance at
-/// the origin refuses it, the call ends `copy_expired` with the reason
-/// `instance_changed`, and a writer expires the copy.
 pub(crate) fn write_naming_instance<T>(
     core: &Core,
     http: &Http,
@@ -1369,8 +1246,6 @@ pub(crate) fn write_naming_instance<T>(
     expiring_for_another_instance(core, generation, write(&named))
 }
 
-/// `result`, where it is another instance's `instance_changed` and the core
-/// writes, with the copy expired.
 pub(crate) fn expiring_for_another_instance<T>(
     core: &Core,
     generation: u64,
@@ -1390,11 +1265,6 @@ pub(crate) fn expiring_for_another_instance<T>(
     }
 }
 
-/// Runs `read` for a call that holds no copy's context, its requests sent
-/// only once the server's root names the copy's instance. Where another
-/// instance answers at the origin, the call ends `copy_expired` with the
-/// reason `instance_changed`, and a writer expires the copy. A store that
-/// names no instance has nothing to confirm.
 pub(crate) fn read_confirming<T>(
     core: &Core,
     http: &Http,
@@ -1435,27 +1305,14 @@ fn same_instance(core: &Core, served: &str, generation: u64) -> Result<()> {
     Err(CoreError::expired(crate::http::INSTANCE_CHANGED))
 }
 
-/// How a follow starts, beyond the stop that ends it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FollowAs {
-    /// The caller was last told `server.unreachable`, so the first stream to
-    /// take an event or go live is told `server.reachable`.
     pub(crate) told_unreachable: bool,
-    /// The first stream is drained to, though no one was told the server was
-    /// lost.
     pub(crate) owes_drain: bool,
-    /// It drains the queue each time it says `server.reachable`.
     pub(crate) drains: bool,
     pub(crate) pace: Pace,
 }
 
-/// `stop` is looked at at least every `PACE.stop_poll`, including while a
-/// stream is being asked for: that request runs on a thread holding only the
-/// transport, so it cannot keep the store once this has returned. The thread
-/// reading the last stream may hold its connection a while longer (`open`).
-/// `on_contact` is called each time a stream is had, or a refusal answers one,
-/// except while an event cannot be taken: then when a stream takes an event or
-/// goes live.
 pub(crate) fn follow(
     core: &Core,
     http: Arc<Http>,
@@ -1506,10 +1363,7 @@ fn follow_paced(
     let look_halt = AtomicBool::new(false);
     let (looked, looks) = mpsc::channel();
     let mut result = thread::scope(|scope| -> Result<FollowReport> {
-        // The drains watch the caller's own stop, so none sends a write once
-        // it is raised; raised here too, so a follow that ends on an error
-        // sends no further write either. A folder's watch, which does not
-        // drain, keeps its stop for its own pass.
+        // The drains watch the caller's own stop, so none sends a write once it is raised; raised here too so a follow that ends on an error sends none either.
         let _halt = drains.then(|| Raise(stop));
         let _look_halt = Raise(&look_halt);
         let mut look = Look {
@@ -1535,10 +1389,7 @@ fn follow_paced(
         let mut report = FollowReport::default();
         let mut backoff = pace.reconnect_first;
         let mut asked = false;
-        // So a type the server will not describe costs one reopen rather than one
-        // per event. Kept across a reopen for one of these, and forgotten on any
-        // other end, so the next stream reads again for a property its type has
-        // since made its thumbnail.
+        // Kept across a reopen for one of these ends, forgotten on any other, so a later stream rereads for a property its type has since made its thumbnail.
         let mut refreshed = HashSet::new();
         let mut told = Told {
             reachable: told_unreachable.then_some(false),
@@ -1679,15 +1530,8 @@ fn follow_paced(
     result.map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }
 
-/// What a follow last told its caller of the server: `reachable` is `None`
-/// until the first stream is asked for, so a follow that never reaches the
-/// server says so, and one that does says nothing, unless its caller was last
-/// told the server could not be reached.
 struct Told<'a> {
     reachable: Option<bool>,
-    /// A stream had is no sign the outage the caller was told has ended,
-    /// such as an event a stream could not take, so `server.reachable` waits
-    /// until a stream takes an event or goes live.
     stalled: bool,
     contact: &'a mut dyn FnMut(),
 }
@@ -1727,7 +1571,6 @@ impl Told<'_> {
     }
 }
 
-/// Raises its flag when dropped, unwinding included.
 struct Raise<'a>(&'a AtomicBool);
 
 impl Drop for Raise<'_> {
@@ -1736,23 +1579,14 @@ impl Drop for Raise<'_> {
     }
 }
 
-/// Whether a drain a follow started is running, and whether a stream was
-/// had again while it ran.
 #[derive(Default)]
 struct Asked {
     running: bool,
     again: bool,
 }
 
-/// The drain a follow starts when its server is reachable again
-/// (`device/follow-drains-reachable`), on a thread of its own: a drain sends
-/// its writes one at a time, each waiting on the server's answer, and the
-/// stream is read meanwhile. It waits for any drain under way to end, so
-/// one runs at a time; a stream had again while the follow's own drain runs
-/// drains once more after it, so each time the server comes back is drained
-/// once and none is lost to a drain that ended before it.
+/// `device/follow-drains-reachable`: waits for a drain under way, so one runs at a time; a stream had again meanwhile drains once more after it.
 struct Recovery<'scope, 'env> {
-    /// `None` where the follow does not drain.
     scope: Option<&'scope thread::Scope<'scope, 'env>>,
     core: &'env Core,
     stop: &'env AtomicBool,
@@ -1801,7 +1635,6 @@ impl Recovery<'_, '_> {
         }));
     }
 
-    /// What the drains it started have told since it last looked.
     fn tell(&self, cursor: &str, on_change: &mut dyn FnMut(&Change)) {
         for event in self.heard.try_iter() {
             on_change(&Change {
@@ -1814,15 +1647,12 @@ impl Recovery<'_, '_> {
     }
 }
 
-/// What a look at `read_only` beside a stream came to.
 struct Looked {
     held: u64,
     ended: Result<()>,
 }
 
 impl Looked {
-    /// Adds the rows it moved to `report`, tells them as an item change no
-    /// event brought, and answers what of its end goes on to the follow.
     fn tell(
         self,
         report: Option<&mut FollowReport>,
@@ -1844,20 +1674,13 @@ impl Looked {
     }
 }
 
-/// Holds the copy to the server's `read_only` once `read_only_every` has gone
-/// by, on a thread of its own: the read is a request the stream must not wait
-/// on, and the rows it moves take many writes. A frame that lands while it runs
-/// can be overtaken by its answer, and the next look puts that right.
-/// `asked` paces the asking, so a server that keeps failing the read is asked
-/// no more often than one that answers it.
+/// A frame that lands while it runs can be overtaken by its answer, and the next look puts that right.
 struct Look<'scope, 'env> {
     scope: &'scope thread::Scope<'scope, 'env>,
     core: &'env Core,
     context: &'env Context,
     http: &'env Http,
     pace: &'env Pace,
-    /// Raised as the follow ends, whatever ended it. A follow that does not
-    /// drain keeps its stop, so this is not that.
     halt: &'env AtomicBool,
     told: Sender<Looked>,
     heard: &'env Receiver<Looked>,
@@ -1879,7 +1702,6 @@ impl Look<'_, '_> {
         self.asked = Some(at);
         self.running = true;
         let (core, context) = (self.core, self.context);
-        // A look is an operation of its own, however long the stream has held.
         let http = self
             .http
             .confirming(&crate::http::Confirmation::new(&context.instance));
@@ -1903,7 +1725,6 @@ impl Look<'_, '_> {
         Ok(())
     }
 
-    /// What the look it started has come to, since it last looked.
     fn tell(
         &mut self,
         report: &mut FollowReport,
@@ -1918,7 +1739,6 @@ impl Look<'_, '_> {
     }
 }
 
-/// `None` where no work was left for a drain, or the follow ended first.
 fn recover(core: &Core, stop: &AtomicBool) -> Option<ChangeEvent> {
     match core.drain_what_remains(stop)? {
         Ok(report) => Some(ChangeEvent::QueueDrained(report)),
@@ -1930,14 +1750,11 @@ fn recover(core: &Core, stop: &AtomicBool) -> Option<ChangeEvent> {
 #[derive(Debug, PartialEq)]
 enum Ended {
     Stopped,
-    /// The catalog could not explain an event; reopen at once.
     Behind,
-    /// An event could not be taken for a reason that clears on its own.
     Stalled(CoreError),
     Over,
 }
 
-/// Silence is measured on `now` so a test can hold time still.
 #[allow(clippy::too_many_arguments)]
 fn read_stream(
     core: &Core,
@@ -2036,7 +1853,6 @@ fn read_stream(
             // A change of this device's own, or the answer to one, owes a
             // settle no event may follow.
             unsettled = unsettled.max(1);
-            // A heartbeat at the head says the copy is still current.
             if live_confirmed {
                 mark_synced_while_live(core, context, pace, now, synced, stop)?;
                 look.start_if_owed(now)?;
@@ -2175,10 +1991,7 @@ fn read_stream(
     }
 }
 
-/// Settles the slice's `beneath` for a follow, telling a settle that changed
-/// the rows held as an edge change, a settle that failed after a page
-/// committed included. A failure ends the stream; the settle stays owed, so
-/// the next stream makes it.
+/// A failure ends the stream; the settle stays owed, so the next stream makes it.
 fn settle_following(
     core: &Core,
     context: &Context,
@@ -2236,11 +2049,8 @@ fn mark_synced_while_live(
     Ok(())
 }
 
-/// The catalog and the stream of the instance the copy was built from.
 type Reached = Result<(WireCatalog, Receiver<io::Result<Frame>>)>;
 
-/// `None` when `stop` was set first. The stream's open is a stoppable read:
-/// its thread asks this one before each request and renewal.
 fn reach(http: &Http, cursor: &str, stop: &AtomicBool) -> Option<Reached> {
     if stop.load(Ordering::Relaxed) {
         return None;
@@ -2269,8 +2079,6 @@ fn in_slice(catalog: &Catalog, slice: &Slice, item: &WireItem) -> Result<bool> {
     ))
 }
 
-/// Whether the slice takes the row, or keeps it as a row the copy holds
-/// (`store::slice_keeps_held`).
 fn keeps(
     tx: &rusqlite::Connection,
     catalog: &Catalog,
@@ -2290,13 +2098,10 @@ fn keeps(
         ))
 }
 
-/// What a row entering the copy brings that its frame does not: the edges it
-/// draws, and its tags where the frame carries none.
 #[derive(Default)]
 struct Entering {
     edges: Vec<WireEdge>,
     tags: Option<Vec<String>>,
-    /// The query does not take the row, or its tags could not be read.
     outside: bool,
 }
 
@@ -2309,12 +2114,7 @@ impl Entering {
     }
 }
 
-/// Read outside the transaction. A created row's edges need no read: they
-/// follow as frames. Under a query, a row the query does not take is read
-/// for nothing. Where the query has a filter, a row whose frame carries no
-/// tags is read by id for them first, from the bin for a row the frame
-/// binned, unless the event cannot bring it in
-/// (`device/catch-up-unknown-tags`, `device/catch-up-unknown-tags-unread`).
+/// Read outside the transaction (`device/catch-up-unknown-tags`, `device/catch-up-unknown-tags-unread`).
 fn entering_row(
     core: &Core,
     context: &Context,
@@ -2395,9 +2195,6 @@ fn entering_row(
     })
 }
 
-/// Whether the copy would hold the row as the frame leaves it, judged on
-/// the row staged and rolled back. `tags` replaces the row's tags where
-/// given; `None` leaves those the copy holds.
 fn query_takes(
     core: &Core,
     catalog: &Catalog,
@@ -2422,40 +2219,15 @@ fn query_takes(
     Ok(takes == Some(true))
 }
 
-/// Whether an event of `kind` may change the `parent-of` edges, and so owe
-/// the slice's `beneath` a settle (`store::META_BENEATH_SETTLE`).
 fn may_owe(kind: &str) -> bool {
     kind.starts_with("edge.") || kind == "item.purged"
 }
 
-/// So many events that may owe a settle (`may_owe`) are settled together,
-/// and no more, before the stream is read on.
 const SETTLE_EVERY: usize = 500;
 
-/// So many ids are let go of, or written to the reach, in one transaction of
-/// a settle.
 const SETTLE_PAGE: usize = 500;
 
-/// Settles the slice's `beneath` where a change to the `parent-of` edges
-/// owes it one (`device/catch-up-beneath-enters`,
-/// `device/catch-up-beneath-leaves`): walks the edges held now from the root
-/// once, lets go of each held row the walk no longer reaches, reads by id,
-/// a hundred to a request, each row it now reaches that the copy does not
-/// hold, and writes the walk as the reach rows are judged by until the next
-/// settle (`beneath_reach`). Only the walk's two ends are judged, so a
-/// branch moved out and back between two settles lets nothing go and is read
-/// for nothing, whatever order its edges arrived in.
-///
-/// A whole settle (`store::META_BENEATH_WHOLE`), the first after a
-/// hydration's listings, judges every row the copy holds against the walk
-/// and reads every row it reaches that the hydration did not answer.
-///
-/// Each page is written in a transaction of its own, the reach with it, so a
-/// settle stopped or failed part way keeps what it wrote and the next settle
-/// does the rest. `stop` is looked at before each page and request. The
-/// count of changes is cleared only where no change was made while the
-/// settle ran. Adds to `changed` each row it held or let go of, as its page
-/// commits, so a caller learns of them even where a later page fails.
+/// `device/catch-up-beneath-enters`, `device/catch-up-beneath-leaves`. Each page is written in its own transaction with its reach, so a settle stopped part way keeps what it wrote; the count of changes is cleared only where no change was made while it ran.
 fn settle_beneath(
     core: &Core,
     context: &Context,
@@ -2589,8 +2361,6 @@ fn settle_beneath(
     })
 }
 
-/// `settle_beneath` once a hydration has listed the edges: the slice, its
-/// catalog and the reach as the store holds them.
 pub(crate) fn settle_listed(
     core: &Core,
     context: &Context,
@@ -2604,20 +2374,11 @@ pub(crate) fn settle_listed(
     settle_beneath(core, context, http, &catalog, &slice, stop, &mut 0)
 }
 
-/// Whether the copy holds the row as the server last answered it: a refill
-/// keeps the rows it held until its sweep, which takes out one its walk or
-/// its replay did not answer.
 fn holds_answered(conn: &rusqlite::Connection, id: &str) -> Result<bool> {
     Ok(store::item_held(conn, id)? && !(store::refilling(conn)? && !reach::answered(conn, id)?))
 }
 
-/// Holds each of `rows` the slice takes and the copy does not hold as
-/// answered: a held row is as new as the stream has brought it, and a read
-/// may be older. Of the edges each row taken draws, those of a type the copy
-/// does not hold whole are held; a `parent-of` edge comes from the stream
-/// alone, which a read can run ahead of. `reached` joins the reach in the
-/// same transaction, and each row taken is then judged by the query as held.
-/// How many rows it took and kept.
+/// Of the edges each row draws, those of a type the copy does not hold whole are held; a `parent-of` edge comes from the stream alone, which a read can run ahead of.
 #[allow(clippy::too_many_arguments)]
 fn hold_beneath(
     core: &Core,
@@ -2672,7 +2433,6 @@ fn hold_beneath(
     })
 }
 
-/// `read_tags` stands in for the tags of a frame that carries none.
 fn apply(
     tx: &rusqlite::Connection,
     catalog: &Catalog,
@@ -2712,8 +2472,7 @@ fn apply(
                     .map(|metadata| metadata.tags.as_slice())
                     .or(read_tags);
                 let taken = store::take_server_item(tx, item, tags, catalog)?;
-                // Judged on the row as taken, so the copy and the folder read
-                // it alike (`device/catch-up-query-takes`).
+                // `device/catch-up-query-takes`.
                 if taken && slice.query.is_some() {
                     store::let_go_unless_kept(tx, catalog, &item.id)?;
                 }
@@ -2817,17 +2576,12 @@ mod tests {
         clock: &frozen,
     };
 
-    /// A clock that never moves, so no stream is held for `reconnect_most`
-    /// however slowly the machine runs: a test that needs a held stream says
-    /// so with a clock of its own.
     fn frozen() -> Instant {
         static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         *AT.get_or_init(Instant::now)
     }
 
-    /// For a stream the test holds open with no keepalive while it looks at
-    /// what was told: with `QUICK`'s silence, a slow run would end that
-    /// stream on its own and tell the server lost and back again.
+    // With `QUICK`'s silence a slow run would end a held stream on its own.
     const STILL: Pace = Pace {
         silence: Duration::from_secs(60),
         ..QUICK
@@ -3030,8 +2784,6 @@ mod tests {
         }
     }
 
-    /// Records each wait between streams rather than sleeping it, and sets
-    /// `stop` on the `stop_on_wait`th.
     fn follow_on(core: &Arc<Core>, pace: Pace, stop_on_wait: Option<usize>) -> Run {
         let (told, changes) = mpsc::channel();
         let mut run = follow_telling(core, pace, stop_on_wait, move |change| {
@@ -3127,8 +2879,6 @@ mod tests {
             run.ended().unwrap();
             heard.try_iter().collect::<Vec<_>>()
         };
-        // The witness: a follow told nothing says nothing of a server it has
-        // at once.
         assert_eq!(events(false), Vec::<ChangeEvent>::new());
         assert_eq!(
             events(true),
@@ -3291,7 +3041,6 @@ mod tests {
             );
             assert_eq!(server.seen("/items/n11").len(), 1);
             if !replaced {
-                // The witness: the second event's read is sent.
                 assert_eq!(ended.unwrap().applied, 2);
                 assert_eq!(server.seen("/items/n12").len(), 1);
                 continue;
@@ -3310,8 +3059,6 @@ mod tests {
         }
     }
 
-    /// A copy of one row at the head of a held stream, its last look at
-    /// `read_only` too long ago, whose server answers each look in turn.
     fn owing_a_look(
         server: &Scripted,
         keepalive: Option<Duration>,
@@ -3605,8 +3352,6 @@ mod tests {
         assert!(store::read_only_owed(&core.conn().unwrap(), QUICK.read_only_every).unwrap());
     }
 
-    /// Queues a create of a note and answers the read-back its answer
-    /// makes, giving the row's id and the receipt the server sends for it.
     fn queued_note(core: &Core, server: &Scripted, title: &str) -> (String, Answer) {
         let created = core
             .create_item(&crate::Draft {
@@ -3648,7 +3393,6 @@ mod tests {
         stream(vec![], held())
     }
 
-    /// The bodies of the creates the server was sent, in order.
     fn creates(server: &Scripted) -> Vec<serde_json::Value> {
         server
             .seen("/items")
@@ -3719,7 +3463,6 @@ mod tests {
                 .all(|row| row.verdict == Some(crate::model::Verdict::Accepted)),
             "{queue:?}"
         );
-        // Nothing more is sent while the stream stays held.
         thread::sleep(MS(100));
         assert_eq!(creates(&server).len(), 2);
         run.stop();
@@ -3739,7 +3482,6 @@ mod tests {
         thread::sleep(MS(150));
         run.stop();
         run.ended().unwrap();
-        // The witness that a drain would send it is the test above.
         assert_eq!(
             creates(&server).len(),
             0,
@@ -3763,7 +3505,6 @@ mod tests {
         thread::sleep(MS(150));
         run.stop();
         run.ended().unwrap();
-        // The witness, a drain told with writes queued, is the first test.
         assert!(
             run.changes.try_iter().next().is_none(),
             "a queue with nothing to send was told of"
@@ -3849,8 +3590,6 @@ mod tests {
         thread::sleep(MS(200));
         run.stop();
         run.ended().unwrap();
-        // The witness, a follow that drains what is left once the drain
-        // under way ends, is the test above.
         assert_eq!(creates(&server).len(), 1, "a write was sent twice");
         assert!(
             run.changes.try_iter().next().is_none(),
@@ -3876,8 +3615,6 @@ mod tests {
                 took_second,
             ],
         );
-        // The stream ends, and its reopening is refused, only once the
-        // first write is in flight.
         let in_flight = Arc::new(AtomicBool::new(false));
         server.on(
             "/events",
@@ -4005,8 +3742,6 @@ mod tests {
                 run.changes.try_iter().next().is_none(),
                 "a drain of nothing sendable was told for {verdict:?} {reason:?}"
             );
-            // The witness: released, the same write is drained at the next
-            // return.
             assert!(core.release(&row).unwrap());
             back_again.store(true, Ordering::SeqCst);
             let (_, report) = drained(&run);
@@ -4051,7 +3786,6 @@ mod tests {
         let (_dir, core) = hydrated(&server);
         let (first, took_first) = queued_note(&core, &server, "first");
         let (second, took_second) = queued_note(&core, &server, "second");
-        // The second write finds the server gone, and goes when it is back.
         server.on(
             "/items",
             vec![took_first, refusal(503, "unavailable"), took_second],
@@ -4083,7 +3817,6 @@ mod tests {
         second_back.store(true, Ordering::SeqCst);
         let (_, report) = drained(&run);
         assert_eq!((report.answered, report.undelivered), (1, 0), "{report:?}");
-        // The third return finds nothing to send.
         wait_until("the stream was not held a third time", || {
             server.seen("/events").len() >= 6
         });
@@ -4135,8 +3868,6 @@ mod tests {
             ],
         );
         let gone = || refusal(503, "unavailable");
-        // The server is lost again only once the first drain's write is in
-        // flight, so the second return comes while that drain runs.
         let in_flight = Arc::new(AtomicBool::new(false));
         server.on(
             "/events",
@@ -4227,7 +3958,6 @@ mod tests {
                 .any(|event| matches!(event, ChangeEvent::QueueNotDrained(_))),
             "a stop was told as a drain that failed: {told:?}"
         );
-        // The witness: unstopped, the second write goes.
         assert_eq!(core.drain().unwrap().answered, 1);
     }
 
@@ -4274,10 +4004,6 @@ mod tests {
         let ended = || stream(vec![], Then::End);
         server.on("/events", vec![ended(), ended(), ended(), ended()]);
         let (_dir, core) = hydrated(&server);
-        // `follow_paced` reads the clock once when a stream opens and once
-        // after it ends, and not for an open that failed, so the sixth read
-        // is the end of the third stream. It shows that stream as open for
-        // the most wait; every other read shows none.
         let reads = AtomicUsize::new(0);
         let still = frozen();
         let most = QUICK.reconnect_most;
@@ -4693,9 +4419,6 @@ mod tests {
                 r#"{{"event_type":"edge.created","edge":{{"id":"{id}","from_id":"{source}","to_id":"original","edge_type":"derived-from","properties":{{}},"version":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}}}"#
             )
         };
-        // The copy does not hold the original. A row made from it and not
-        // tagged a conflicted copy, one with only the link, is the witness that the
-        // tag is asked.
         server.on(
             "/events",
             vec![stream(
@@ -4937,8 +4660,6 @@ mod tests {
                 .pop()
                 .map(|item| item.tier)
         };
-        // Held at the feed, then moved to the library: the feed's copy lets
-        // it go, which is the witness that the move is one a slice can see.
         for (tier, at_feed, after_move) in [
             (
                 SliceTier::All,
@@ -5049,7 +4770,6 @@ mod tests {
             Ok(FollowReport::default())
         );
         assert!(server.seen("/types").is_empty());
-        // Witness: the same store, its hydration finished, reads the catalog.
         {
             let conn = core.conn().unwrap();
             store::meta_delete(&conn, store::META_HYDRATE_STATE).unwrap();
@@ -5061,9 +4781,6 @@ mod tests {
         );
     }
 
-    /// A store that names its server and holds nothing else, and a server
-    /// that hydrates it to the cursor `10` and then holds a stream carrying
-    /// `n1` at `11`.
     fn never_hydrated(server: &Scripted) -> (tempfile::TempDir, Arc<Core>) {
         use crate::scripted::copy_marker;
         unhydrated(
@@ -5082,7 +4799,6 @@ mod tests {
         )
     }
 
-    /// The same store, with `events` answering every stream asked for.
     fn unhydrated(server: &Scripted, events: Vec<Answer>) -> (tempfile::TempDir, Arc<Core>) {
         use crate::scripted::{certified, edge_types, json};
         server.on(
@@ -5114,9 +4830,6 @@ mod tests {
         (dir, Arc::new(core))
     }
 
-    /// The generation a store is left at, and the `/events` asked for, when
-    /// its first hydration's replay finds the log aged past its head; with a
-    /// follow opened before the hydration where `following`, and how it ended.
     fn first_hydration_expired(
         following: bool,
     ) -> (
@@ -5165,7 +4878,6 @@ mod tests {
             matches!(ended, Some(Ok(Err(CoreError::CopyExpired { .. })))),
             "a follow waiting when its hydration expired the copy did not end copy_expired: {ended:?}"
         );
-        // The witness: the hydration's own expiry moves the generation.
         assert!(alone > 0);
         assert_eq!(
             followed, alone,
@@ -5198,7 +4910,6 @@ mod tests {
             server.seen("/events").is_empty() && server.seen("/types").is_empty(),
             "a follow waiting for a hydration asked the server"
         );
-        // The hydration runs beside the waiting follow, on the same store.
         core.hydrate(&[NOTE.into()], SliceTier::Library).unwrap();
         let change = changes
             .recv_timeout(Duration::from_secs(5))
@@ -5229,7 +4940,6 @@ mod tests {
         assert!(asked.elapsed() < Duration::from_secs(1));
         assert_eq!(ended, Ok(FollowReport::default()));
         assert!(server.seen("/events").is_empty());
-        // The witness: the same store refuses a catch-up, which does not wait.
         assert_eq!(core.catch_up(), Err(CoreError::NoCursor));
     }
 
@@ -5255,7 +4965,6 @@ mod tests {
             first.recv_timeout(Duration::from_secs(5)).unwrap(),
             Ok(FollowReport::default())
         );
-        // The witness: with the first follow gone, a follow waits again.
         let (stop, again) = follow_for_real(&core);
         assert!(again.recv_timeout(MS(400)).is_err());
         stop.store(true, Ordering::Relaxed);
@@ -5288,7 +4997,6 @@ mod tests {
             );
             assert!(server.seen("/events").is_empty(), "{holder:?}");
             drop(claim);
-            // The witness: let go, the stream is the follow's.
             server.wait_for("/events", 1, Duration::from_secs(5));
             stop.store(true, Ordering::Relaxed);
             done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
@@ -5312,7 +5020,6 @@ mod tests {
             );
         };
         followed();
-        // The witness: a copy that still held its reach is expired.
         let expired = generation();
         assert_ne!(expired, held);
         followed();
@@ -5375,8 +5082,6 @@ mod tests {
         )
     }
 
-    /// A copy of every type takes no `app.*` row by event, and takes the note
-    /// beside it.
     #[test]
     fn a_copy_of_every_type_takes_no_app_row() {
         let server = Scripted::start();
@@ -5420,7 +5125,6 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("12"));
     }
 
-    /// A copy naming a visible type takes no hidden subtype of it by event.
     #[test]
     fn a_copy_naming_a_visible_type_takes_no_hidden_subtype_of_it() {
         let server = Scripted::start();
@@ -5462,8 +5166,6 @@ mod tests {
         );
     }
 
-    /// A copy of every type takes no `system.*` row by event, unless the row
-    /// is pinned, which keeps taking its updates whatever the slice.
     #[test]
     fn a_copy_of_every_type_takes_no_system_row_that_is_not_pinned() {
         let server = Scripted::start();
@@ -5491,8 +5193,6 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("13"));
     }
 
-    /// A copy of every type made before `app.*` was hidden holds app rows,
-    /// one with a queued edit. Their updates reach them; neither leaves.
     #[test]
     fn a_copy_keeps_the_app_rows_it_held_before_they_were_hidden() {
         let server = Scripted::start();
@@ -5567,7 +5267,6 @@ mod tests {
             },
         )
         .unwrap();
-        // The old slice declared the row, so its edit pinned nothing.
         store::unpin(&core.conn().unwrap(), "edited").unwrap();
 
         core.catch_up().unwrap();
@@ -5672,8 +5371,6 @@ mod tests {
         }
     }
 
-    /// The failure of a catch-up whose `/types` and `/events` answer as
-    /// given, raising `stop` once the stream has been asked for when told to.
     fn failed_catch_up(types: Vec<Answer>, events: Answer, stopped: bool) -> CatchUpFailed {
         let server = Scripted::start();
         server.on("/types", types);
@@ -5757,7 +5454,6 @@ mod tests {
                 "{path}: a catch-up that changed the catalog and then failed ({}) did not say the catalog changed",
                 failed.error
             );
-            // The witness: the same failure against the catalog the copy holds.
             let witness = failed_catch_up(vec![unchanged()], events, stopped);
             assert_eq!(
                 (witness.error.code(), witness.catalog_changed),
@@ -5771,8 +5467,6 @@ mod tests {
         store::meta_get(&core.conn().unwrap(), store::META_EVENT_CURSOR).unwrap()
     }
 
-    /// Event 11 is sent and 12 to 14 are withheld; the stream is held open
-    /// after its marker, as a real server does.
     fn withheld_head(live: Option<&str>) -> Answer {
         let mut frames = vec![
             stream_cursor("14"),
@@ -5802,8 +5496,6 @@ mod tests {
             .collect()
     }
 
-    /// Hands out `fresh-1`, `fresh-2` and so on, recording the bearer each
-    /// was asked to replace.
     fn renewing(core: &Core) -> Arc<Mutex<Vec<String>>> {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&asked);
@@ -5872,8 +5564,6 @@ mod tests {
             .into()
     }
 
-    /// Two events, then the end of the stream for its credential, and after
-    /// it the rest of the log.
     fn ended_after_two_events() -> Vec<Answer> {
         vec![
             stream(
@@ -5885,7 +5575,6 @@ mod tests {
                 ],
                 Then::End,
             ),
-            // Asked from the event before 12, the last the copy took.
             stream(
                 vec![
                     stream_cursor("14"),
@@ -5953,7 +5642,6 @@ mod tests {
         let unreachable = |core: &Core| {
             core.renew_credential_with(Box::new(|_| Err(CoreError::Network("offline".into()))));
         };
-        // The witness: the same script, renewed, reads on.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on("/events", ended_after_two_events());
@@ -6027,7 +5715,6 @@ mod tests {
 
     #[test]
     fn a_catch_up_stopped_while_it_renews_or_opens_again_ends_canceled() {
-        // During the renewal.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on("/events", ended_after_two_events());
@@ -6045,7 +5732,6 @@ mod tests {
         ));
         assert_eq!(server.seen("/events").len(), 1);
 
-        // While the root is asked again before the stream opens.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on("/events", ended_after_two_events());
@@ -6161,7 +5847,6 @@ mod tests {
 
     #[test]
     fn a_catch_up_ends_on_silence_before_a_marker_later_than_its_idle() {
-        // Witness for the test above: no comment while it reads.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on(
@@ -6201,8 +5886,6 @@ mod tests {
         assert_eq!(stored_cursor(core), None, "the cursor was kept");
     }
 
-    /// An event `item_payload` describes, whole or cut short so that no JSON
-    /// reader takes it.
     fn eleven(whole: bool) -> String {
         let payload = item_payload("item.created", "n1", NOTE, 11);
         let payload = if whole {
@@ -6213,9 +5896,6 @@ mod tests {
         event("11", "item.created", payload)
     }
 
-    /// An event that is not JSON says nothing against the copy's reach,
-    /// and reading it again fails the same way, so the run ends `decoding`
-    /// and leaves the copy and its cursor as they were.
     #[test]
     fn an_event_that_is_not_json_ends_a_catch_up_decoding_and_keeps_the_copy() {
         let server = Scripted::start();
@@ -6234,7 +5914,6 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("10"));
         assert!(!reach::expired(&core.conn().unwrap()).unwrap());
 
-        // The witness: the whole event is applied.
         server.on(
             "/events",
             vec![stream(
@@ -6263,7 +5942,6 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("10"));
         assert!(!reach::expired(&core.conn().unwrap()).unwrap());
 
-        // The witness: the whole event is applied.
         server.on(
             "/events",
             vec![stream(
@@ -6278,8 +5956,6 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("11"));
     }
 
-    /// Each is JSON that is not what the copy's stream carries, so the frame
-    /// is one the copy cannot accept and it expires.
     #[test]
     fn an_event_that_is_json_and_does_not_fit_expires_the_copy() {
         let marker = |kind: &str, field: &str| {
@@ -6335,8 +6011,6 @@ mod tests {
             let (_dir, core) = hydrated(&server);
             expired(core.catch_up(), &core, "9");
         }
-        // The witness: a log whose head is the cursor is one the copy is in
-        // step with.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on(
@@ -6379,7 +6053,6 @@ mod tests {
             )],
         );
         let (_dir, core) = hydrated(&server);
-        // The witness: the instance it was hydrated from catches up.
         core.catch_up().unwrap();
 
         let other = "00000000-0000-7000-8000-0000000000ff";
@@ -6415,7 +6088,6 @@ mod tests {
                 )],
             );
             let (_dir, core) = hydrated(&server);
-            // The witness: the instance the copy was built from is sent its cursor.
             core.catch_up().unwrap();
             assert_eq!(server.seen("/events").len(), 1);
 
@@ -6453,7 +6125,6 @@ mod tests {
             let run = follow_on(&core, QUICK, None);
             server.wait_for("/events", 1, Duration::from_secs(5));
             if !replaced {
-                // The witness: a lost stream is opened again with the cursor.
                 server.wait_for("/events", 2, Duration::from_secs(5));
                 run.stop();
                 run.ended().unwrap();
@@ -6599,7 +6270,6 @@ mod tests {
                 synced_at(&core).is_some()
             });
             let first = synced_at(&core);
-            // Heartbeats arrive every few milliseconds meanwhile.
             thread::sleep(MS(60));
             let after = synced_at(&core);
             run.stop();
@@ -6613,7 +6283,6 @@ mod tests {
             first, after,
             "heartbeats inside synced_every each wrote a record"
         );
-        // Witness: the same heartbeats, with no wait between records, move it.
         let (first, after) = heard(Duration::ZERO);
         assert!(
             after > first,
@@ -6774,8 +6443,6 @@ mod tests {
         let report = core.catch_up().unwrap();
         assert_eq!((report.applied, report.skipped), (0, 14));
         assert_eq!(stored_cursor(&core).as_deref(), Some("30"));
-        // From the event before the anchor, which the copy takes again only
-        // to compare.
         assert_eq!(
             server.seen("/events")[1].last_event_id.as_deref(),
             Some("15")

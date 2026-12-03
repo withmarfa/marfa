@@ -1,6 +1,3 @@
-//! Item writes: each is checked against the types the copy holds, then saved and
-//! queued in one step.
-
 use std::sync::MutexGuard;
 
 use rusqlite::Connection;
@@ -15,10 +12,6 @@ use crate::{
     Seen, TagsWrite, Tier, WriteKind, body, catch_up, edge_rules, store,
 };
 
-/// The names a write carries held to the server's bounds before anything is
-/// saved or queued, so the server's refusal is never the first anyone hears
-/// of an empty tag, an unnamed property or a whole number a float would
-/// change.
 pub(crate) fn refuse_invalid_names(
     tags: &[String],
     properties: &serde_json::Map<String, Value>,
@@ -28,9 +21,7 @@ pub(crate) fn refuse_invalid_names(
     Ok(marfa_rules::integers::refuse_in_value(properties)?)
 }
 
-/// The server refuses a `system.*` write through the item operations to every
-/// key (`items/system-types`), so one queued would show a change that never
-/// lands until a drain says so.
+/// The server refuses a `system.*` write through the item operations to every key (`items/system-types`).
 pub(crate) fn refuse_system_type(r#type: &str) -> Result<()> {
     if !store::is_system(r#type) {
         return Ok(());
@@ -49,18 +40,12 @@ pub(crate) fn refuse_system_type(r#type: &str) -> Result<()> {
     })
 }
 
-/// Whether the copy would take a new item made from `draft`, answered as
-/// `write_create` would refuse it, with nothing queued or saved. A draft
-/// naming a natural key is judged by the server, so it is not judged here.
-/// Judged against the `catalog` the caller loaded, so a caller judging
-/// many drafts keeps them to one revision.
 pub(crate) fn check_create(catalog: &marfa_rules::catalog::Catalog, draft: &Draft) -> Result<()> {
     refuse_unmakeable_create(catalog, draft)?;
     if draft.source_id.is_none() {
         catalog.validate_properties(&draft.r#type, &draft.properties, true)?;
     }
     if catalog.request_limit().is_some() {
-        // An id the queue mints is as long as this one.
         let id = draft.id.as_deref().unwrap_or(MINTED_ID_SHAPE);
         catalog.refuse_over_request_limit(&draft.payload(id)?)?;
     }
@@ -69,8 +54,6 @@ pub(crate) fn check_create(catalog: &marfa_rules::catalog::Catalog, draft: &Draf
 
 const MINTED_ID_SHAPE: &str = "00000000-0000-7000-8000-000000000000";
 
-/// What no copy could make an item of, whatever it holds: a name the server
-/// would refuse, an id that is no id, a system type, or a type it does not hold.
 fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Draft) -> Result<()> {
     refuse_invalid_names(&draft.tags, &draft.properties)?;
     if let Some(id) = &draft.id {
@@ -83,9 +66,7 @@ fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Dra
             message: format!("{} is not a type this copy holds", draft.r#type),
         });
     }
-    // The states a type's lifecycle reaches from `active`: a `system.*` type
-    // is refused above, and the rest reach every state but `revoked`
-    // (`items/initial-state-refused`).
+    // The states a type's lifecycle reaches from `active` (`items/initial-state-refused`).
     if draft.state == Some(ItemState::Revoked) {
         return Err(CoreError::Validation {
             server: None,
@@ -128,8 +109,6 @@ fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Dra
     Ok(())
 }
 
-/// An id is minted here, where the draft names none, so a queued row is
-/// readable locally before the server answers.
 pub(crate) fn queue_create(
     tx: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -138,9 +117,7 @@ pub(crate) fn queue_create(
     credential: Option<&str>,
 ) -> Result<QueuedWrite> {
     refuse_unmakeable_create(catalog, draft)?;
-    // A key naming no source is under the credential's own
-    // (`items/source-own`), as learned for the credential in use; where it
-    // is not known, the tier is chosen here and the drain asks.
+    // A key naming no source is under the credential's own (`items/source-own`).
     let key_source = match &draft.source_id {
         Some(_) => store::source_of(tx, draft.source.as_deref(), credential)?,
         None => None,
@@ -149,8 +126,6 @@ pub(crate) fn queue_create(
         (Some(source), Some(source_id)) => store::item_under_key(tx, source, source_id)?,
         _ => None,
     };
-    // The create lands on that row, under an ID the queue does not name.
-    // Where the key's source is not known, it may be any row under the key.
     if let Some(held) = &target {
         store::refuse_removing(tx, &held.id)?;
     } else if let (None, Some(source_id)) = (&key_source, &draft.source_id) {
@@ -175,9 +150,7 @@ pub(crate) fn queue_create(
     } else {
         draft.properties.clone()
     };
-    // Landing on a held row, the create is an update of it, and a value it
-    // sends back unchanged is not judged (`types/field-tightened-held`),
-    // whether or not the copy can judge its merged result.
+    // Landing on a held row, the create is an update of it, so a value it sends back unchanged is not judged (`types/field-tightened-held`).
     let landed = target.as_ref().filter(|held| held.r#type == draft.r#type);
     let written = match landed {
         Some(held) => marfa_rules::conflict::changed(&draft.properties, &held.properties),
@@ -204,14 +177,7 @@ pub(crate) fn queue_create(
             &catalog.coerced_properties(&draft.r#type, &draft.properties),
         ),
     );
-    // A key naming a row the server answered sends no tier, since the server
-    // leaves that row's tier as it stands (`items/tier-upsert`) and one sent
-    // would move it. A key naming a create still waiting takes that create's
-    // tier: if the create is refused, this one makes the row, and left out the
-    // tier would be the credential's default. A key naming no row the copy
-    // holds from the server may name one at a tier the slice leaves out, so
-    // the drain asks the server before it sends the tier chosen here
-    // (`queue-and-verdicts/keyed-create-lookup`).
+    // A key naming a row the server answered sends no tier: the server leaves that row's tier as it stands (`items/tier-upsert`). A key naming a create still waiting takes that create's tier. A key naming no row the copy holds from the server may name one at a tier the slice leaves out, so the drain asks the server first (`queue-and-verdicts/keyed-create-lookup`).
     let keyed_tier = target.as_ref().and_then(|held| held.tier);
     let mut chosen = None;
     if draft.tier.is_none() && unresolved {
@@ -221,8 +187,6 @@ pub(crate) fn queue_create(
     if draft.tier.is_none() && (unresolved || keyed_tier.is_none()) {
         let tier = match store::slice(tx)? {
             Some((_, tier)) => tier.create_tier(),
-            // Nothing has named a tier yet, so the copy saves at the one an
-            // app is reading unless it says otherwise.
             None if store::never_synced(tx)? => Tier::Library,
             None => return Err(CoreError::HydrationIncomplete),
         };
@@ -272,9 +236,7 @@ pub(crate) fn queue_create(
         Some(&draft.tags),
         &catalog.indexing(&draft.r#type),
     )?;
-    // Shown at once, as the edges of a write that waits, until the answer
-    // brings the server's. The server makes the item and every edge or
-    // none, so a refusal takes them out with the item.
+    // The server makes the item and every edge or none, so a refusal takes them out with the item.
     for edge in draft.projected_edges(&id, &row.updated_at) {
         store::upsert_edge(tx, &edge)?;
     }
@@ -335,7 +297,6 @@ pub(crate) fn queue_create(
     Ok(queued)
 }
 
-/// Pins the row `id` the copy holds where its slice does not declare it.
 pub(crate) fn pin_unless_declared(
     tx: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -367,8 +328,6 @@ pub(crate) fn pin_unless_declared(
     Ok(())
 }
 
-/// Whether a write reads the item's body as edges. A folder reads its own
-/// files' bodies, and keeps its own record of what each showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Body {
     Read,
@@ -378,7 +337,6 @@ pub(crate) enum Body {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Based {
     OnHeld,
-    /// The held version or an earlier one, which the server merges against.
     AsRead,
     /// The held version, which the server refuses `version_conflict` once
     /// the row has moved past it, rather than merging over another writer.
@@ -517,7 +475,6 @@ pub(crate) fn queue_update(
         base
     };
     let behind_own_create = own_create && base == 0 && store::own_create_untaken(tx, id)?;
-    // The copy already holds a later version, so the server would refuse it.
     if edit.exact && base < held.version && !behind_own_create {
         return Err(CoreError::Validation {
             server: None,
@@ -591,7 +548,6 @@ pub(crate) fn queue_update(
         })
     });
     let mut next = held.clone();
-    // Only an edit that read the copy knows which properties it cleared.
     if edit.replace_properties && read.is_some() {
         next.properties = projected.clone();
     } else {
@@ -626,7 +582,6 @@ pub(crate) fn queue_update(
     if let Some(occurred_at) = &edit.occurred_at {
         next.occurred_at = marfa_rules::time::projected(occurred_at);
     }
-    // Shown as a create naming no time is shown until its answer.
     if let Some(create) = &unsent_create {
         next.occurred_at.clone_from(&create.queued_at);
         next.created_at.clone_from(&create.queued_at);
@@ -711,10 +666,7 @@ impl Core {
         self.noting_limit_refusal(self.write_update(id, edit, Based::OnHeld, Body::Read))
     }
 
-    /// The base may be a version earlier than the one held, which the server
-    /// merges against, so another device's write that came in since is kept
-    /// rather than overwritten. A base of 0 on an item this copy created, and
-    /// has held since, is read as the version the server gave that create.
+    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create.
     pub fn update_item_as_read(&self, id: &str, edit: &Edit) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         self.noting_limit_refusal(self.write_update(id, edit, Based::AsRead, Body::Read))
@@ -756,22 +708,8 @@ impl Core {
         Ok(queued)
     }
 
-    /// Destroys a row in the bin on the server at once, and takes it, its edges
-    /// and its pin out of the copy once the server accepts it (the device
-    /// chapter's section "Purging"). Never queued. Sent at `version`, the
-    /// version the caller was shown, or else the version the copy holds;
-    /// refused, before anything is sent, `Validation` with `item_being_removed`
-    /// while a trash or another purge holds the row, `NotFound` with
-    /// `not_held` for a row the copy does not hold where no version is named,
-    /// `Validation` with `invalid_transition` for one the copy shows outside
-    /// the bin, and `Invalid` while a write to it waits, including a create
-    /// under its natural key; then `NoServer` for a copy with no
-    /// server. The root confirms the copy's instance first, which expires the
-    /// copy where another answers. Otherwise it is refused with what the server
-    /// or the network answered, the copy and the queue as they were:
-    /// `version_conflict` for a row that moved since it was read. A `Network`
-    /// failure after the request went out may follow a purge the server made,
-    /// which its `item.purged` event then shows.
+    /// Destroys a row in the bin on the server at once and takes it, its edges and its pin out of the copy once the server accepts it. Never queued. Sent at `version`, or else the version the copy holds.
+    /// Refused before anything is sent with `Validation` (`item_being_removed`, `invalid_transition`), `NotFound` (`not_held`), `Invalid` while a write to it waits, `NoServer`, or what the server answered (`version_conflict`). A `Network` failure after the request went out may follow a purge the server made, which its `item.purged` event then shows.
     pub fn purge_item(&self, id: &str, version: Option<i64>) -> Result<()> {
         self.lock.refuse_unless_writer()?;
         let (version, _held) = {
@@ -856,20 +794,13 @@ impl Core {
         self.transition_locally(id, WriteKind::DeleteItem, ItemState::Trashed, None, "{}")
     }
 
-    /// An item and the edges at it as the copy holds them, for a decision
-    /// about the item to be checked against when it is carried out. `None`
-    /// where the copy holds no such row.
     pub(crate) fn seen(&self, id: &str) -> Result<Option<Seen>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
         Seen::of(&conn, id)
     }
 
-    /// The same, only while the copy still holds what `seen` read of the
-    /// item, checked under the lock that queues the delete, so a change heard
-    /// after the caller decided, a tag or an edge included, is never trashed
-    /// with it. `None`, with nothing queued, where the row has moved on or
-    /// gone.
+    /// Only while the copy still holds what `seen` read of the item, checked under the lock that queues the delete, so a change heard after the caller decided is never trashed with it.
     pub(crate) fn delete_item_at(&self, id: &str, seen: &Seen) -> Result<Option<QueuedWrite>> {
         self.lock.refuse_unless_writer()?;
         let conn = self.conn()?;
@@ -889,10 +820,7 @@ impl Core {
         }
     }
 
-    /// A row the copy does not hold, such as one read from the bin, is
-    /// restored by id: queued, shown nowhere until the server answers, and
-    /// held once the answer's read or its `item.restored` event brings it
-    /// where the slice takes it (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered` and `queue-and-verdicts/restore-once`).
+    /// A row the copy does not hold, such as one read from the bin, is restored by id and shown nowhere until the server answers (`queue-and-verdicts/restore-by-id`, `queue-and-verdicts/restore-not-entered`, `queue-and-verdicts/restore-once`).
     pub fn restore_item(&self, id: &str) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -939,10 +867,7 @@ impl Core {
         Ok(queued)
     }
 
-    /// Only the server can move an item to `revoked`. With `from`, queued only
-    /// while the copy shows the item in that state
-    /// (`queue-and-verdicts/transition-from-held`), so a caller deciding on a
-    /// state it read earlier never moves a row that has moved on since.
+    /// Only the server can move an item to `revoked`. With `from`, queued only while the copy shows the item in that state (`queue-and-verdicts/transition-from-held`).
     pub fn transition_item_from(
         &self,
         id: &str,
@@ -984,9 +909,7 @@ impl Core {
         self.transition_held(conn, held, kind, state, from, payload)
     }
 
-    /// Under the lock `conn` holds since `held` was read, so the write is
-    /// queued against the row as read, and a transition names as `from` the
-    /// state that row shows (`queue-and-verdicts/transition-names-from`).
+    /// Under the lock `conn` holds since `held` was read, so the write is queued against the row as read (`queue-and-verdicts/transition-names-from`).
     fn transition_held(
         &self,
         mut conn: MutexGuard<'_, Connection>,
@@ -1020,7 +943,6 @@ impl Core {
             _ => payload.to_string(),
         };
         let payload = carried.as_str();
-        // Only the create, for the reason `queue_update` gives.
         let depends_on = store::untaken_creates_for_item(&conn, id)?;
         let tx = conn.transaction()?;
         store::hold_beneath_item(&tx, id)?;
@@ -1068,9 +990,6 @@ impl Core {
         })
     }
 
-    /// `admitted` are the tags the write adds, each held to the server's
-    /// bound before anything is saved or queued. `apply` changes the copy and
-    /// answers the payload to queue.
     fn tag_write(
         &self,
         id: &str,
@@ -1097,7 +1016,6 @@ impl Core {
         let before = store::tag_count(&tx, id)?;
         let payload = apply(&tx)?;
         marfa_rules::validation::tag_count(before, store::tag_count(&tx, id)?)?;
-        // The index holds a row's tags, so a tag changed here is changed there.
         store::reindex_item(&tx, id)?;
         let queued = store::enqueue(
             &tx,
@@ -1118,9 +1036,7 @@ impl Core {
         Ok(queued)
     }
 
-    /// Only the tags land locally; an extension namespace is not part of the
-    /// copy and is its own write. The replace names the tags the copy held,
-    /// this device's own earlier tag writes included.
+    /// Only the tags land locally; an extension namespace is not part of the copy and is its own write.
     pub fn replace_tags(&self, id: &str, write: &TagsWrite) -> Result<QueuedWrite> {
         self.tag_write(id, WriteKind::ReplaceTags, None, &write.tags, |tx| {
             let read = store::tags_held(tx, id)?;
@@ -1129,9 +1045,7 @@ impl Core {
         })
     }
 
-    /// Queued and not applied: the copy holds no extension namespaces, so
-    /// the caller names the namespace's `revision` it read, if any, for the
-    /// server to refuse the write over a namespace changed since.
+    /// The caller names the namespace's `revision` it read, if any, for the server to refuse the write over a namespace changed since.
     pub fn write_extension(
         &self,
         id: &str,

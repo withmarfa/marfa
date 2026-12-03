@@ -1,10 +1,3 @@
-//! How much of the volume the file cache may take, and keeping it out of
-//! backups.
-//!
-//! A person's files are fetched when opened and kept in a folder beside the
-//! store (`device/blob-kept-beside`). The budget bounds that folder; a trim
-//! (`blob::Cache::trim`) enforces it.
-
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -13,28 +6,21 @@ use serde::Serialize;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// What the default budget is never below, and what stands where the volume
-/// cannot be read.
+/// The default budget is never below this, and is this where the volume cannot be read.
 pub const DEFAULT_FLOOR: u64 = 2 * GIB;
 
-/// What the default budget is never below, however full the volume.
 pub(crate) const DEFAULT_MINIMUM: u64 = 256 * 1024 * 1024;
 
-/// The setting in the store's `meta` table; absent for the default.
 pub(crate) const META_BUDGET: &str = "file_budget";
 const KEEP_ALL: &str = "keep_all";
 
-/// Why the last bytes fetched could not be kept out of backups; absent once
-/// they could.
 pub(crate) const META_BACKUP_UNMARKED: &str = "file_backup_unmarked";
 
-/// How the cache's budget is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileBudget {
     /// The share of the volume the contract states (`device/file-budget-default`).
     Default,
-    /// This many bytes.
     Bytes(u64),
     /// No budget: every file fetched stays.
     KeepAll,
@@ -60,10 +46,8 @@ impl FileBudget {
     }
 }
 
-/// The cache as the state report gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileCache {
-    /// What was chosen.
     pub setting: FileBudget,
     /// The budget in force, in bytes; `None` while every file fetched is
     /// kept.
@@ -71,8 +55,6 @@ pub struct FileCache {
     /// The bytes of the files kept now; `None` where the cache could not be
     /// read, and `held_unreadable` says why. A cache not made yet holds 0.
     pub held: Option<u64>,
-    /// Why `held` is unknown: the cache's folder or an entry in it could not
-    /// be read.
     pub held_unreadable: Option<String>,
     /// Whether the default budget is the floor because the volume holding
     /// the cache could not be read, or read as a size of zero.
@@ -80,18 +62,12 @@ pub struct FileCache {
     /// Why the last bytes fetched could not be kept out of backups; `None`
     /// once they could, and off Apple platforms, where nothing is marked.
     pub backup_mark_failure: Option<String>,
-    /// The files attached to items the copy holds, which stay on the device
-    /// outside the budget; `None` from the start of a hydration until one
-    /// completes, since the copy's rows have not all arrived, for a folder's
-    /// copy, which holds its files in the folder, and where the cache could
-    /// not be read.
+    /// The files attached to items the copy holds, which stay on the device outside the budget; `None` from the start of a hydration until one completes, for a folder's copy, and where the cache could not be read.
     pub attachments: Option<Attachments>,
 }
 
-/// The files attached to items the copy holds (`device/attachment-kept`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Attachments {
-    /// The file items whose bytes the cache holds whole.
     pub held: u64,
     /// The bytes of those files, counted once for files that share them.
     /// They are in `FileCache::held`, and not counted against the budget.
@@ -99,45 +75,29 @@ pub struct Attachments {
     /// The bytes of partial files of attachments, which stay for a resume
     /// and are not counted against the budget either.
     pub partial_bytes: u64,
-    /// The attachments whose bytes the cache does not hold whole.
     pub not_held: u64,
     /// The bytes those attachments state, counted once for files that share
     /// them; an attachment that states no size adds none.
     pub not_held_bytes: u64,
-    /// The attachments not held, by why.
     pub not_held_by_reason: Vec<NotHeld>,
 }
 
-/// The attachments not held for one reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotHeld {
     pub reason: NotHeldReason,
     pub attachments: u64,
-    /// The bytes they state, counted once for files that share them.
     pub bytes: u64,
-    /// How many of them state no size, so add nothing to `bytes`.
     pub unstated: u64,
 }
 
-/// Why an attachment's bytes are not held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotHeldReason {
-    /// No fetch of them has been asked for since they became an attachment.
     NotFetched,
-    /// The volume had no room for them, or for an attachment before them in
-    /// the same fetch.
     NoRoom,
-    /// The server, or the link it gave, could not be reached, or the link
-    /// stopped sending part way.
     Unreachable,
-    /// The server asked the device to wait longer than a fetch of
-    /// attachments waits, before this attachment or one before it.
     RateLimited,
-    /// The server holds no bytes by that hash.
     Absent,
-    /// The fetch failed otherwise: the link answered what does not continue
-    /// or match the bytes, or the server answered what could not be read.
     Failed,
     /// The edge is held but its file item is not, since the slice holds
     /// `attached-to` edges whole and not the file's type, so the device
@@ -170,28 +130,20 @@ impl NotHeldReason {
     }
 }
 
-/// What a fetch of the attachments not held did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeptFetch {
-    /// The files whose bytes it fetched, counted once for files that share
-    /// them.
     pub fetched: u64,
     pub fetched_bytes: u64,
-    /// The attachments after it, as the state report gives them.
     pub attachments: Option<Attachments>,
 }
 
-/// The attachments that share one hash.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Group {
     pub(crate) files: u64,
-    /// The largest size any of them states.
     pub(crate) stated: Option<u64>,
-    /// How many of them state no size.
     pub(crate) unstated: u64,
 }
 
-/// The attachments, grouped by the hex of the hash of their bytes.
 pub(crate) fn by_bytes(
     found: &[crate::store::Attachment],
 ) -> std::collections::BTreeMap<String, Group> {
@@ -208,9 +160,6 @@ pub(crate) fn by_bytes(
     groups
 }
 
-/// The report of `found`, with `not_in_copy` edges whose file item the copy
-/// does not hold, the cache's entries by name and size in `entries`, and the
-/// reason the last fetch left each unheld by hex in `misses`.
 pub(crate) fn attachments_of(
     found: &[crate::store::Attachment],
     not_in_copy: u64,
@@ -277,30 +226,19 @@ pub(crate) fn attachments_of(
     report
 }
 
-/// The figures of the volume that holds the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Volume {
     pub(crate) size: u64,
     pub(crate) free: u64,
 }
 
-/// The budget in force, and what it was worked out from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InForce {
-    /// `None` while every file fetched is kept.
     pub(crate) bytes: Option<u64>,
-    /// Whether the default rule fell back to its floor because the volume
-    /// could not be read.
     pub(crate) volume_unreadable: bool,
 }
 
-/// What the default rule gives, with `held` bytes in the cache now.
-///
-/// The share is a tenth of the volume, never under the floor. A trim that
-/// reaches it must also leave a twentieth of the volume free, which the
-/// bytes already held count towards, since a trim hands them back. On a
-/// volume too full for that, the minimum still stands, so a fetch does not
-/// take every other file.
+/// The share is a tenth of the volume, never under the floor. A trim that reaches it must also leave a twentieth of the volume free, which the bytes already held count towards. On a volume too full for that, the minimum still stands, so a fetch does not take every other file.
 pub(crate) fn default_budget(volume: Volume, held: u64) -> u64 {
     let share = (volume.size / 10).max(DEFAULT_FLOOR);
     let room = held
@@ -309,9 +247,6 @@ pub(crate) fn default_budget(volume: Volume, held: u64) -> u64 {
     share.min(room).max(minimum())
 }
 
-/// A debug build reads `MARFA_TEST_FAULT` first: `budget-minimum=<bytes>`
-/// stands for the minimum, since a fixture cannot fetch 256 MiB to see the
-/// default budget trim.
 fn minimum() -> u64 {
     crate::fault::named("budget-minimum")
         .and_then(|bytes| bytes.parse().ok())
@@ -341,22 +276,12 @@ pub(crate) fn in_force(setting: FileBudget, volume: Option<Volume>, held: u64) -
     }
 }
 
-/// Where the cache is, for reading its volume.
 #[derive(Clone, Copy)]
 pub(crate) enum Place<'a> {
-    /// A directory held open: the cache's own folder, or the folder it is
-    /// made in before the first fetch makes it.
     Held(&'a File),
-    /// A path, or the nearest of its parents that exists, since the cache's
-    /// own folder is made by the first fetch.
     Named(&'a Path),
 }
 
-/// The volume at `place`; `None` where it cannot be read.
-///
-/// A debug build reads `MARFA_TEST_FAULT` first: `volume=<size>:<free>` in
-/// bytes stands for the volume, and `volume-unreadable` for a volume that
-/// cannot be read, since no fixture can choose its runner's disk.
 pub(crate) fn read_volume(place: Place<'_>) -> Option<Volume> {
     if crate::fault::named("volume-unreadable").is_some() {
         return None;
@@ -393,16 +318,7 @@ fn statvfs(_place: Place<'_>) -> Option<Volume> {
     None
 }
 
-/// Whether the folder at `place` has no room for the files SQLite keeps beside
-/// a store, which is not the same as a volume mounted read-only or a folder
-/// that refuses the account. APFS reports free space long after it refuses to
-/// make a file or to grow one, and it grows a file by a single byte at the end
-/// of a page more readily than by a run of zeros, so only making a file and
-/// growing it the way SQLite grows the index it keeps says.
-///
-/// A debug build also answers true where `MARFA_TEST_FAULT` names
-/// `volume-full`, or where the calling thread's test has made it fail, since
-/// no fixture can choose its runner's disk.
+/// The free space the volume reports is not enough: the probe makes a file and grows it the way SQLite grows the index it keeps.
 pub(crate) fn volume_is_full(place: Place<'_>) -> bool {
     #[cfg(debug_assertions)]
     if crate::fault::fails(|| "volume-full") || crate::fault::named("volume-full").is_some() {
@@ -432,22 +348,16 @@ const INDEX_PAGE: u64 = 4096;
 #[cfg(unix)]
 const INDEX_PAGES: u64 = 8;
 
-/// The names tried before the probe gives up on finding one no file has.
 #[cfg(unix)]
 const NAMES: u32 = 16;
 
 #[cfg(test)]
 thread_local! {
-    /// The folders the calling thread's probes made their file in: empty for
-    /// a folder held open.
     pub(crate) static PROBED: std::cell::RefCell<Vec<std::path::PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Makes a file of a name no other has in the folder `place` is in, grows it
-/// the way SQLite grows an index, and lets it go. A store reached through a
-/// link has its files beside the file the link leads to, so that is the folder
-/// probed.
+/// A store reached through a link has its files beside the file the link leads to, so that is the folder probed.
 #[cfg(unix)]
 fn probe(place: Place<'_>) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -482,7 +392,6 @@ fn probe(place: Place<'_>) -> io::Result<()> {
 
 /// The name goes as soon as the file is made, since the descriptor keeps the
 /// space until it is closed, so no failure after it can leave the file behind.
-/// A name that is taken is another's, so another is tried.
 #[cfg(unix)]
 fn probe_at(
     base: impl std::os::fd::AsFd,
@@ -518,17 +427,7 @@ fn volume_from(blocks: u64, available: u64, unit: u64) -> Option<Volume> {
     })
 }
 
-/// Marks the file `file` is open on as excluded from backups, through the
-/// resource value `isExcludedFromBackup` documents
-/// (`kCFURLIsExcludedFromBackupKey`). Does nothing off Apple platforms,
-/// where no backup reads the mark.
-///
-/// The mark is never taken off: a mark cleared soon after it was set can
-/// come back moments later, so a file that has to be in backups is made
-/// without one.
-///
-/// A debug build refuses the exclusion where `MARFA_TEST_FAULT` names
-/// `backup-mark-refused`, since no fixture can make the system refuse it.
+/// Marks the file `file` is open on as excluded from backups through the resource value `kCFURLIsExcludedFromBackupKey`. Does nothing off Apple platforms.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn exclude_from_backups(file: &File) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
@@ -613,8 +512,6 @@ pub(crate) mod tests {
             assert!(!volume_is_full(place));
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        // The witness: a folder that is not there fails the probe, so a probe
-        // that never made a file would not pass above.
         let missing = dir.path().join("none/store");
         assert!(probe(Place::Named(&missing)).is_err());
         assert!(!volume_is_full(Place::Named(&missing)));
@@ -631,7 +528,6 @@ pub(crate) mod tests {
         PROBED.with_borrow_mut(Vec::clear);
         assert!(!volume_is_full(Place::Named(&here.join("store"))));
         assert_eq!(PROBED.with_borrow(Clone::clone), vec![there]);
-        // The witness: a store that is no link is probed in its own folder.
         PROBED.with_borrow_mut(Vec::clear);
         assert!(!volume_is_full(Place::Named(&here.join("plain"))));
         assert_eq!(PROBED.with_borrow(Clone::clone), vec![here]);
@@ -647,7 +543,6 @@ pub(crate) mod tests {
         let mut next = names.iter();
         probe_at(&held, || next.next().unwrap().into()).unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        // The witness: a name that stays taken is not answered as room.
         let error = probe_at(&held, || "taken".into()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert!(!out_of_room(&error));
@@ -804,7 +699,6 @@ pub(crate) mod tests {
         assert!(volume.size > 0 && volume.free <= volume.size);
     }
 
-    /// Whether `tmutil` says Time Machine leaves `path` out.
     #[cfg(target_os = "macos")]
     pub(crate) fn excluded(path: &Path) -> bool {
         let said = std::process::Command::new("tmutil")
@@ -820,9 +714,6 @@ pub(crate) mod tests {
         said.contains("[Excluded]")
     }
 
-    /// Fetched bytes are left out of backups, and the bytes of an upload,
-    /// the only copy until the server has them, never are, nor the folder
-    /// that holds both.
     #[cfg(target_os = "macos")]
     #[test]
     fn fetched_bytes_are_kept_out_of_backups_and_upload_bytes_are_not() {
@@ -870,7 +761,6 @@ pub(crate) mod tests {
                 "tmutil does not see fetched bytes as excluded"
             );
 
-            // Bytes fetched and then queued as an upload are an upload's again.
             let again = area.path().join("again.txt");
             std::fs::write(&again, bytes).unwrap();
             cache

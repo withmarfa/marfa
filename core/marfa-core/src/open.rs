@@ -1,6 +1,3 @@
-//! Opening a working copy and the store files it is made from: opening,
-//! replacing, removing and reading what a refused or damaged store holds.
-
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -27,14 +24,11 @@ impl Core {
         Self::open_claimed(state, store_label, server, lock)
     }
 
-    /// The writer lock of the store in `state`, claimed apart from the
-    /// store, so a caller can go on holding it after the store closes.
     #[cfg(unix)]
     pub(crate) fn claim_directory(state: &directory::Directory) -> Result<lock::WriterLock> {
         lock::WriterLock::claim_directory(&directory_vfs::DirectoryVfs::new(state.file())?)
     }
 
-    /// A writer must hold the lock for this directory.
     #[cfg(unix)]
     pub(crate) fn open_claimed(
         state: &directory::Directory,
@@ -95,7 +89,7 @@ impl Core {
         ))
     }
 
-    /// Only the writer creates a missing store. The first request to a changed origin verifies the recorded instance.
+    /// Only the writer creates a missing store; the first request to a changed origin verifies the recorded instance.
     pub fn open(path: impl AsRef<Path>, server: Option<Server>) -> Result<Core> {
         let given = path.as_ref();
         let path = &lock::linked(given)?;
@@ -115,14 +109,7 @@ impl Core {
             .map_err(|error| damage::at_path(error, given))
     }
 
-    /// Reads every page of the store at `path`, and checks each index
-    /// against its rows. Refuses, leaving it as it is, with `StoreDamaged`,
-    /// its path and what its queue holds where SQLite cannot read it, with
-    /// `WrongSchema` where another build made it, and with `ReadingHandle`
-    /// while another process, or another `Core` in this one, holds the
-    /// writer role. Reads the whole file, so it takes
-    /// longer the larger the store: for a store a call refused
-    /// `StoreDamaged` without naming it.
+    /// Reads every page of the store at `path` and checks each index against its rows, so it takes longer the larger the store. Refuses with `StoreDamaged`, `WrongSchema` or `ReadingHandle`.
     pub fn check_store(path: impl AsRef<Path>) -> Result<()> {
         let given = path.as_ref();
         let path = &lock::linked(given)?;
@@ -137,14 +124,7 @@ impl Core {
         damage::check(path)
     }
 
-    /// The writes the store at `path` holds that the server has not taken,
-    /// whatever build made it, with the confirmation `remove_store` takes to
-    /// lose exactly these. A path with no store holds none, as a removal
-    /// counts it, and is read without making a writer lock there. Refuses
-    /// with `ReadingHandle` while another process holds the writer role, with
-    /// `StoreDamaged` while a set-aside of the store is unfinished or where
-    /// its file is empty while its log holds committed writes, and with
-    /// `Store` where the queue cannot be read.
+    /// The writes the store at `path` holds that the server has not taken, whatever build made it, with the confirmation `remove_store` takes to lose exactly these. Refuses with `ReadingHandle`, `StoreDamaged` or `Store`.
     pub fn read_unsent(path: impl AsRef<Path>) -> Result<UnsentWrites> {
         let given = path.as_ref();
         let path = &lock::linked(given)?;
@@ -174,9 +154,6 @@ impl Core {
         })
     }
 
-    /// The unsent writes at `path` as both `read_unsent` and a removal read
-    /// them, with the writer lock they were read under. `None` where they
-    /// cannot be read. A removal refuses a folder's store before reading.
     fn claim_unsent(path: &Path, refuse_folders: bool) -> Result<Unsent> {
         let holder = path
             .parent()
@@ -200,25 +177,8 @@ impl Core {
         Ok(Unsent::Held(lock, writes))
     }
 
-    /// Sets aside a store SQLite cannot read: moves the store file and its
-    /// logs to `<store>.damaged-<n>` beside it (beside the file a symbolic link
-    /// at `path` leads to), for the first `n` no file
-    /// holds, never deleting them, and makes a new store at `path` that
-    /// carries every write the old queue lets be read, under its id and
-    /// idempotency key, with its body, base version and verdict. The new
-    /// store keeps the server and instance the old one was built from, and
-    /// the fetched and uploaded bytes beside the file the path leads to, which are addressed by
-    /// content. Where it cannot read every write, every record that decides
-    /// how a carried write is sent, or every record of the bytes an earlier
-    /// set-aside keeps, every byte held beside the path as it sets the store
-    /// aside stays, whatever the file budget, until the store set aside is
-    /// removed or moved from where the set-aside put it. It holds no copy: a drain sends nothing until it is
-    /// hydrated, and a hydration from another instance holds the carried
-    /// writes, as for any store. Refuses with `Invalid` a store that opens
-    /// as it is and a folder's store, with `WrongSchema` a store another
-    /// build made, and with `ReadingHandle` while another process holds the
-    /// writer role. A set-aside that stopped part way is finished by asking
-    /// again, and until then a writer's open is refused `StoreDamaged`.
+    /// Moves a store SQLite cannot read to `<store>.damaged-<n>`, never deleting it, and makes a new store at `path` carrying every write the old queue lets be read. The new store holds no copy: a drain sends nothing until it is hydrated.
+    /// Refuses with `Invalid`, `WrongSchema` or `ReadingHandle`; a set-aside that stopped part way is finished by asking again.
     pub fn set_aside_damaged(path: impl AsRef<Path>) -> Result<SetAside> {
         let path = &lock::linked(path.as_ref())?;
         let lock = lock::WriterLock::claim(Some(path))?;
@@ -226,10 +186,6 @@ impl Core {
         damage::set_aside(path)
     }
 
-    /// For a writer, lets go of old changes of removed edges and takes what
-    /// a process that ended part way left in the cache, sparing the partial
-    /// files of attachments, and forgets the bytes kept for a store set
-    /// aside that is gone.
     fn swept(self) -> Core {
         if self.handle() != Handle::Writer {
             return self;
@@ -252,17 +208,8 @@ impl Core {
         self
     }
 
-    /// Replaces a store `open` refuses with `wrong_schema` by an empty one of
-    /// this build's shape, and opens it as the writer. Refuses, leaving the
-    /// store as it is, while another process holds the writer role, while
-    /// the store holds a write the server has not taken or one it cannot
-    /// count, and where `open` would not refuse it. The new store is empty,
-    /// so what only the old store held, such as pins, is lost: read it
-    /// first. The file budget's setting is kept, as far as the old store
-    /// gives it: where it holds none, or none that can be read, the new store
-    /// has the default. The blob cache is kept: it is addressed by content,
-    /// not by the store. Refuses with `Invalid` a folder's store, and with
-    /// `StoreDamaged` while a set-aside of the store is unfinished.
+    /// Replaces a store `open` refuses with `wrong_schema` by an empty one of this build's shape and opens it as the writer, so what only the old store held, such as pins, is lost: read it first. The file budget setting and the blob cache are kept.
+    /// Refuses with `Invalid` or `StoreDamaged`, and while another process holds the writer role or the store holds a write the server has not taken.
     pub fn replace_refused(path: impl AsRef<Path>, server: Option<Server>) -> Result<Core> {
         let given = path.as_ref();
         let path = &lock::linked(given)?;
@@ -308,22 +255,8 @@ impl Core {
         Self::from_connection(conn, server, Arc::new(lock), Some(cache)).map(Core::swept)
     }
 
-    /// Removes the store at `path`, of any build's shape: the store file,
-    /// its logs, the folder of fetched bytes beside it and its writer lock,
-    /// and nothing else. A symbolic link at one of those names is removed,
-    /// never what it leads to. `confirmation` is what `read_unsent` gave with
-    /// the writes the person agreed to lose. Refuses, leaving everything as
-    /// it is, with `ReadingHandle` while another process, or another `Core`
-    /// in this one, holds the writer role, with `UnsentDiffers` where the
-    /// writes it holds that the server has not taken are not, field for
-    /// field, those the confirmation was given with, or cannot be read, with
-    /// `Invalid` where the store is a folder's, bound or not, and with
-    /// `StoreDamaged` while a set-aside of the store is unfinished, which
-    /// asking for the set-aside again finishes. The writes are read and the
-    /// store removed under one hold of the writer lock. A process that only
-    /// reads the store does not hold the writer role, so it does not stop the
-    /// removal. A path with no store holds none, so a confirmation of no
-    /// writes takes any lock or bytes left there.
+    /// Removes the store file, its logs, the folder of fetched bytes beside it and its writer lock; a symbolic link at one of those names is removed, never what it leads to. `confirmation` is what `read_unsent` gave with the writes the person agreed to lose.
+    /// The writes are read and the store removed under one hold of the writer lock. Refuses with `ReadingHandle`, `UnsentDiffers`, `Invalid` or `StoreDamaged`.
     pub fn remove_store(path: impl AsRef<Path>, confirmation: &str) -> Result<()> {
         Self::remove_agreed(path.as_ref(), Some(confirmation))
     }
@@ -333,7 +266,6 @@ impl Core {
         Self::remove_agreed(path.as_ref(), None)
     }
 
-    /// `agreed` is `None` where every write is agreed to be lost.
     fn remove_agreed(path: &Path, agreed: Option<&str>) -> Result<()> {
         let differs = |held: Option<Vec<UnsentWrite>>| match agreed {
             None => match held {
@@ -373,10 +305,7 @@ impl Core {
         Ok(())
     }
 
-    /// Never claims the writer role, so a helper started before the app
-    /// cannot lock the app out of its own store, and refuses a path where no
-    /// store has been made rather than making one. `data_version` is how it
-    /// learns the writer saved.
+    /// Never claims the writer role, so a helper started before the app cannot lock the app out of its own store. Refuses a path where no store has been made.
     pub fn open_reader(path: impl AsRef<Path>) -> Result<Core> {
         let path = &lock::linked(path.as_ref())?;
         let conn = store::open_to_read(path)?;
@@ -444,8 +373,6 @@ impl Core {
             if lock.handle() == Handle::Writer {
                 keep_writer_origin(&conn, http.as_ref().map(http::Http::origin).as_deref())?;
             }
-            // A copy that has never reached a server holds the types Marfa
-            // ships, so an app can save before it has connected.
             if lock.handle() == Handle::Writer
                 && store::never_synced(&conn)?
                 && store::catalog_version(&conn)?.is_none()
@@ -535,7 +462,6 @@ fn keep_writer_origin(conn: &Connection, origin: Option<&str>) -> Result<()> {
 }
 
 enum Unsent {
-    /// The path's folder does not exist, so it holds no store and no lock.
     NoFolder,
     Held(lock::WriterLock, Option<Vec<UnsentWrite>>),
 }

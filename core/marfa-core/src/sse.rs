@@ -1,8 +1,6 @@
 use std::io::{self, BufRead, Read};
 
-/// Far past any event the server sends, which carries one row: a line
-/// longer than this is not an event, and holding it would take memory
-/// without end.
+/// A line longer than this is not an event, and holding it would take memory without end.
 pub const LINE_MOST: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +49,6 @@ impl<R: BufRead> Frames<R> {
                 return Ok(None);
             }
             if line.is_empty() {
-                // A frame with no data is no event, whatever else it names.
                 if !data.is_empty() {
                     return Ok(Some(Frame::Event {
                         id,
@@ -62,7 +59,6 @@ impl<R: BufRead> Frames<R> {
                 if let Some(text) = comment.take() {
                     return Ok(Some(Frame::Comment(text)));
                 }
-                // Nor does what it named reach the frame after it.
                 id = None;
                 name = None;
                 continue;
@@ -156,7 +152,6 @@ mod tests {
             }],
             "a frame the stream ended in was taken as sent"
         );
-        // The witness: the same frame with its blank line is taken.
         assert_eq!(frames(&format!("{text}\n\n")).len(), 2);
     }
 

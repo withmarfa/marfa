@@ -1,8 +1,3 @@
-//! Table rows a server restored to an earlier point has lost: the receipts of
-//! the row writes it took, the rows set aside with the copy, and the writes
-//! that put back what it lacks once a table is filled whole again
-//! (`device/expire-rows-lost` and `device/restored-rows-kept`).
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -21,7 +16,6 @@ fn floor() -> i64 {
     store::now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)
 }
 
-/// Whether the copy applied the batch's event before its answer came.
 pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
     Ok(conn
         .query_row_cached("SELECT 1 FROM rows_seen WHERE batch = ?1", [batch], |_| {
@@ -31,10 +25,6 @@ pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Keeps a receipt of each row `write` changed or removed in `batch`, at the
-/// server's time `at`. Each lets go of the receipts of the same row kept
-/// before it that it supersedes: a change those of removals, a removal those
-/// of changes. A change is not kept where the batch's event came first.
 pub(crate) fn keep_receipts(
     conn: &Connection,
     write: &QueuedWrite,
@@ -78,17 +68,11 @@ pub(crate) fn keep_receipts(
             write.id, item, table, id, batch, at, removal, now, seen
         ])?;
     }
-    // The server's time, which a row set aside with the write laid on keeps.
     conn.prepare_cached("UPDATE rows_laid SET at = ?2 WHERE batch = ?1")?
         .execute(params![batch, at])?;
     Ok(())
 }
 
-/// The batch's own event shows the server holds what it changed: a change
-/// is let go, and a removal kept as seen. An event that names no receipt may
-/// come before its answer, so it is kept as seen while a row write to the
-/// table awaits one, whatever the copy holds of the table. A row the event
-/// removes is not kept from the rows set aside: another writer removed it.
 pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
     let (item, table, batch) = (event.item.id.as_str(), event.table.as_str(), &event.batch);
     let changes = conn
@@ -107,8 +91,6 @@ pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
     Ok(())
 }
 
-/// Whether the table's rows are set aside to be compared, and if so whether
-/// a found restore set them aside.
 fn marked(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> {
     Ok(conn
         .query_row_cached(
@@ -119,13 +101,6 @@ fn marked(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> {
         .optional()?)
 }
 
-/// Lays what the server took of `write` on the rows set aside of its table,
-/// so the comparison judges them as the server last answered them: each
-/// operation at the server's time `at` where it changed the row, and at the
-/// row's own time where it did not. A put the server held already lets the
-/// row go, as the server holds it. With no `results`, the operations are laid
-/// on the rows set aside only. An undo answers no values, so each row it
-/// changed is let go.
 pub(crate) fn fold(
     conn: &Connection,
     write: &QueuedWrite,
@@ -202,11 +177,7 @@ pub(crate) fn fold(
     Ok(())
 }
 
-/// Whether `write` is a row write not yet sent to a table whose rows are set
-/// aside, which waits until they are compared, so the kept writes go ahead
-/// of it (`device/restored-rows-held`). Until a fill lists the item and its
-/// tables again the copy has no record of either, and the next fill lets go
-/// of a table it no longer holds (`let_go_unheld`).
+/// Waits until the rows set aside are compared, so the kept writes go ahead of it (`device/restored-rows-held`).
 pub(crate) fn holds_back(conn: &Connection, write: &QueuedWrite) -> Result<bool> {
     if !write.kind.rows() {
         return Ok(false);
@@ -288,16 +259,11 @@ fn earlier(server: &str, at: &str) -> bool {
     }
 }
 
-/// A page that does not read as rows is about this read alone.
 fn off_shape() -> CoreError {
     CoreError::Decoding("a page of table rows".into())
 }
 
-/// Reads the rows each receipt no event has shown names, for those answered
-/// before `before`, and answers whether the server has lost one: a change
-/// whose row it lacks or holds at an earlier time, or a removal whose row it
-/// holds from before it (`device/expire-rows-lost`). A table whose read says
-/// nothing of it has its receipts let go.
+/// Answers whether the server has lost a receipted change or removal (`device/expire-rows-lost`); a table whose read says nothing of it has its receipts let go.
 pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> Result<bool> {
     let mut tables: BTreeMap<(String, String), Vec<Unseen>> = BTreeMap::new();
     {
@@ -377,8 +343,6 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     Ok(false)
 }
 
-/// Lets go of the receipts of changes, whose rows are set aside, and keeps
-/// every removal as seen.
 pub(crate) fn forget_changes(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM row_receipts WHERE removal = 0", [])?;
     conn.execute("UPDATE row_receipts SET seen = 1 WHERE seen = 0", [])?;
@@ -415,8 +379,6 @@ fn hold_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> 
     Ok(())
 }
 
-/// The tables `hold_copy` and `hold_unseen` may set aside: those of an item
-/// no create waits for, which a key may write rows of, and not past the cap.
 fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> {
     let state: Option<String> = conn
         .query_row_cached(
@@ -436,10 +398,7 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
     Ok(Some(state == "filling" || state == "whole"))
 }
 
-/// Sets aside each row of every table the copy holds, as the server last
-/// answered it, and marks for comparison each table held or named by a
-/// removal this device made (`device/restored-rows-kept`). A row already set
-/// aside stays as it was first set aside.
+/// A row already set aside stays as it was first set aside (`device/restored-rows-kept`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     let tables: Vec<(String, String)> = conn
         .prepare(
@@ -476,9 +435,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// `hold_copy` for the rows the receipts no event has shown name, of the one
-/// table `only` names or of every table, so a clear of the copy's rows keeps
-/// what the server may have lost of them (`device/restored-checked-before-clear`).
+/// Keeps what the server may have lost of the rows a clear of the copy would take (`device/restored-checked-before-clear`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
     let named: Vec<(String, String, String, bool)> = conn
         .prepare_cached(
@@ -503,9 +460,6 @@ pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Resul
     Ok(())
 }
 
-/// Before a hydration of the same instance for another reason, owes again
-/// each table the receipts no event has shown name, which sets their rows
-/// aside, so a hydration in place still fills it from the server.
 pub(crate) fn hold_unseen(conn: &Connection) -> Result<()> {
     let named: Vec<(String, String)> = conn
         .prepare(
@@ -522,8 +476,6 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Lets go of what is set aside of a table the copy no longer holds, or holds
-/// past the cap, which is never compared.
 pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
     for table in ["held_rows", "held_tables"] {
         conn.execute(
@@ -539,10 +491,7 @@ pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Whether a row the server holds as `server` lacks the row set aside as
-/// `held`, each as `(values, withheld, updated_at)`. A row the server holds
-/// at a later time was moved on by another writer. One at the same time is
-/// the same row only with the same values: rows carry no version.
+/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values: rows carry no version.
 fn behind(held: (&Value, &Value, &str), server: Option<(&Value, &Value, &str)>) -> bool {
     let Some((values, withheld, at)) = server else {
         return true;
@@ -562,16 +511,7 @@ fn parsed(text: Option<&str>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// For a table just filled whole from the server's rows alone, before the
-/// writes waiting on it are laid over them: queues, blocked, a put of each
-/// row set aside that the server lacks or holds behind it, and a delete of
-/// each row this device removed that the server holds from before the
-/// removal (`device/restored-rows-kept`). Where a restore was found, a row a
-/// write sent with no answer yet names is judged with that write laid on, by
-/// its values alone: the server may hold the write already, at a time of its
-/// own. Where only receipts were checked, the row set aside is the copy's own
-/// and may lack another writer's change the server holds at the same time,
-/// so each row is judged by its time alone, as `lost` judges it.
+/// For a table just filled whole from the server's rows alone, before the writes waiting on it are laid over them (`device/restored-rows-kept`). Where a restore was found, a row a write sent with no answer yet names is judged with that write laid on, by its values alone: the server may hold the write already. Where only receipts were checked, each row is judged by its time alone, as `lost` judges it.
 pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()> {
     let Some(restored) = marked(conn, item, table)? else {
         return Ok(());
@@ -708,7 +648,6 @@ mod tests {
         .unwrap();
     }
 
-    /// What a fill from the server alone leaves before the table is whole.
     fn filled(conn: &Connection, rows: &[(&str, i64, &str)]) {
         conn.execute("DELETE FROM table_rows", []).unwrap();
         for (id, count, at) in rows {
@@ -740,7 +679,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Each kept write as its verdict, reason, what it follows and its operations.
     fn kept(conn: &Connection) -> Vec<(String, Option<String>, Option<String>, Value)> {
         conn.prepare(
             "SELECT verdict, reason, follows, payload FROM queue
@@ -768,7 +706,6 @@ mod tests {
         json!({ "op": "put", "id": id, "values": { "count": count } })
     }
 
-    /// A row id a queued write may name.
     const R: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70";
 
     fn noted(count: i64) -> Value {
@@ -779,7 +716,6 @@ mod tests {
         json!([{ "op": "patch", "id": R, "values": { "note": "later" } }])
     }
 
-    /// A row write of `ops`, laid over the copy as one waiting on its answer is.
     fn queued(conn: &Connection, id: &str, seq: i64, ops: Value, sent: bool) -> QueuedWrite {
         conn.execute(
             "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
@@ -798,7 +734,6 @@ mod tests {
         store::queued_write(conn, id).unwrap().unwrap()
     }
 
-    /// What the server holds of a row once the table is filled again.
     fn server_row(conn: &Connection, id: &str, values: Value, at: &str) {
         crate::tables::hold_row(
             conn,
@@ -835,8 +770,6 @@ mod tests {
         let conn = copy();
         row(&conn, R, 1, TEN);
         hold_copy(&conn).unwrap();
-        // Sent before the rows were set aside, and taken by the restored
-        // server, which held the row as it was before the backup.
         let write = queued(&conn, "w", 1, patch_note(), true);
         let results = [json!({ "id": R, "outcome": "patched" })];
         keep_receipts(&conn, &write, "batch", LATER, &results, false).unwrap();
@@ -845,7 +778,6 @@ mod tests {
             "UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid WHERE write_id = 'w';",
         )
         .unwrap();
-        // Restored again before the table was filled whole.
         hold_copy(&conn).unwrap();
 
         conn.execute("DELETE FROM table_rows", []).unwrap();
@@ -950,9 +882,6 @@ mod tests {
 
     #[test]
     fn a_row_set_aside_where_no_restore_was_found_is_judged_by_its_time_alone() {
-        // The copy's row is its own patch laid on a row that missed another
-        // writer's change to another column, which the server holds at the
-        // patch's time.
         let mine = json!({ "count": 2, "note": "mine" });
         let theirs = json!({ "count": 2, "note": "theirs" });
         for how in ["an expiry", "a check before a hydration"] {
@@ -969,8 +898,6 @@ mod tests {
             assert_eq!(kept(&conn), Vec::new(), "{how}");
         }
 
-        // The witness: rows a found restore set aside are judged by their
-        // values too, so the column the restored server lost is kept.
         let conn = copy();
         server_row(&conn, "a", mine.clone(), LATER);
         receipt(&conn, "a", LATER, false, false);
@@ -1057,8 +984,6 @@ mod tests {
             assert_eq!(left, 0, "{state}");
         }
 
-        // The witness: with no row write waiting on its answer, an event is
-        // another writer's, and nothing is taken as seen.
         let conn = copy();
         conn.execute("UPDATE item_tables SET state = 'online'", [])
             .unwrap();
@@ -1168,7 +1093,6 @@ mod tests {
     fn a_row_write_to_a_table_waiting_to_be_compared_is_held_back_until_it_is() {
         use crate::scripted::{Scripted, certified, json as answer};
         let path = "/items/item/tables/steps/rows";
-        // Unmarked first: the witness that the same write is sent.
         for marked in [false, true] {
             let server = Scripted::start();
             let core = crate::stop_tests::copy(&server);
@@ -1234,8 +1158,6 @@ mod tests {
         assert!(!behind(held, Some((&two, &none, LATER))));
         assert!(behind(held, None));
         assert!(behind(held, Some((&two, &none, BEFORE))));
-        // Rows carry no version: at the same time only the same values are
-        // the same row.
         assert!(behind(held, Some((&two, &none, TEN))));
         assert!(behind(held, Some((&one, &json!(["ref"]), TEN))));
         assert!(behind(held, Some((&one, &none, "not a time"))));
@@ -1276,7 +1198,6 @@ mod tests {
         seen_by(&conn, &event).unwrap();
         assert_eq!(receipts(&conn), vec![("b".into(), true, true)]);
 
-        // A row written again lets go of its removal.
         keep_receipts(
             &conn,
             &write,
@@ -1288,7 +1209,6 @@ mod tests {
         .unwrap();
         assert_eq!(receipts(&conn), vec![("b".into(), false, false)]);
 
-        // An answer that comes after its batch's event keeps no change.
         conn.execute("DELETE FROM row_receipts", []).unwrap();
         keep_receipts(&conn, &write, "late", LATER, &results, true).unwrap();
         assert_eq!(receipts(&conn), vec![("b".into(), true, true)]);
@@ -1411,7 +1331,6 @@ mod tests {
         let first = held(&conn);
         assert_eq!(first.len(), 2);
 
-        // A fill that read one page of the server's rows, then stopped.
         filled(&conn, &[("a", 0, BEFORE)]);
         conn.execute("UPDATE item_tables SET state = 'filling'", [])
             .unwrap();
@@ -1435,7 +1354,6 @@ mod tests {
         keep_lost(&conn, "item", "steps").unwrap();
         assert!(kept(&conn).is_empty());
 
-        // The witness: the same table with one row lost keeps it.
         row(&conn, "c", 3, TEN);
         hold_copy(&conn).unwrap();
         filled(&conn, &[("a", 1, TEN), ("b", 2, TEN)]);
@@ -1458,7 +1376,6 @@ mod tests {
         keep_lost(&conn, "item", "steps").unwrap();
         assert_eq!(kept(&conn)[0].3, json!([put("lost", 2)]));
 
-        // The witness: the server that lost the write is put back to it.
         let conn = copy();
         row(&conn, R, 1, TEN);
         hold_copy(&conn).unwrap();
@@ -1498,13 +1415,11 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(held(&conn), 0);
-        // The witness: the same table held whole is set aside.
         conn.execute("UPDATE item_tables SET state = 'whole'", [])
             .unwrap();
         hold_copy(&conn).unwrap();
         assert_eq!(held(&conn), 1);
 
-        // Past the cap after the hold, it is let go at the next fill.
         conn.execute("UPDATE item_tables SET state = 'online'", [])
             .unwrap();
         let_go_unheld(&conn).unwrap();
@@ -1660,7 +1575,6 @@ mod tests {
         let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
         let queue = store::queued_writes(&conn).unwrap();
         let sent_order: Vec<&str> = queue.iter().map(|write| write.id.as_str()).collect();
-        // The witness: the kept writes go ahead of the two queued before them.
         assert_eq!(
             sent_order,
             [kept[0].as_str(), kept[1].as_str(), "first", "second"]
@@ -1719,7 +1633,6 @@ mod tests {
         assert!(!holds(&conn), "a table not set aside holds nothing back");
         mark(&conn, "item", "steps", false).unwrap();
         assert!(holds(&conn));
-        // After a hydration clears the copy, before a fill lists the table.
         conn.execute("DELETE FROM item_tables", []).unwrap();
         assert!(holds(&conn));
         conn.execute(

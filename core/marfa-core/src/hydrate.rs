@@ -26,8 +26,7 @@ const HEAD_READ_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fill {
     Any,
-    /// Refused, leaving the copy as it was, where a stale copy cannot be
-    /// filled again in place (`device/refill-in-place-only`).
+    /// Refused where a stale copy cannot be filled in place (`device/refill-in-place-only`).
     InPlaceOnly,
 }
 
@@ -90,9 +89,7 @@ fn hydrate_inner(
                     server: None,
                 });
             }
-            // Only an attempt that would resume asks to start again, and one
-            // that starts again never resumes, so this goes round at most
-            // twice.
+            // A restart never resumes, so this goes round at most twice.
             Attempt::Again(reason) => restart = Some(reason),
         }
     }
@@ -101,8 +98,6 @@ fn hydrate_inner(
 enum Attempt {
     Done(Box<HydrateReport>),
     Again(HydrateRestart),
-    /// A fill asked to happen only in place that cannot, with the reason,
-    /// before the attempt changed the copy.
     NotInPlace(&'static str),
 }
 
@@ -115,12 +110,7 @@ enum Phase {
     Replay,
 }
 
-/// Every pinned row, each with the edges it was read with, as the server
-/// holds them now (`device/hydrate-pins-first`). They are read before the
-/// copy is replaced, so a row an app depends on, such as a folder's own, is
-/// never missing from it while the listings fill it, and a read that fails
-/// leaves the copy as it was. The walk of pins then skips them, so each pin is
-/// read once; a change after the read comes with the replay of the log.
+/// Read before the copy is replaced (`device/hydrate-pins-first`), so a failed read leaves the copy as it was; the walk of pins then skips them.
 fn read_pins(core: &Core, http: &Http, stop: &AtomicBool) -> Result<EarlyPins> {
     let ids = store::pins(&*core.conn()?)?;
     let mut read = Vec::new();
@@ -138,17 +128,12 @@ fn read_pins(core: &Core, http: &Http, stop: &AtomicBool) -> Result<EarlyPins> {
     Ok(EarlyPins { ids, rows: read })
 }
 
-/// What `read_pins` asked and what it was answered.
 struct EarlyPins {
     ids: Vec<String>,
     rows: Vec<(WireItemWithMetadata, Vec<WireEdge>)>,
 }
 
-/// Lays the rows `read_pins` read over the cleared copy. A row the server
-/// holds is marked answered, as the walk of pins marks what it reads, and
-/// every pin asked is marked early, so the walk does not read any of them
-/// again, a pin the answer left out included. The listings still count a row
-/// they bring as theirs once, which the early mark lets them tell.
+/// Marks every pin asked as early, a pin the answer left out included, so the walk does not read any again.
 fn take_pins(tx: &rusqlite::Connection, pins: &EarlyPins) -> Result<()> {
     let catalog = crate::catalog::load(tx)?;
     for id in &pins.ids {
@@ -168,15 +153,10 @@ fn take_pins(tx: &rusqlite::Connection, pins: &EarlyPins) -> Result<()> {
     Ok(())
 }
 
-/// Where a hydration has reached, kept in `store::META_HYDRATE_RESUME` in the
-/// transaction of each page it commits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Reached {
     phase: Phase,
-    /// The item listing (`listings` names them) or the edge type whose
-    /// listing is walked next.
     listing: Option<String>,
-    /// The page cursor to send next, `None` for the listing's first page.
     cursor: Option<String>,
     pages: u64,
 }
@@ -186,8 +166,6 @@ impl Reached {
         Self::after_items(types, edge_types, 0, 0)
     }
 
-    /// The first page of the listing at `index` of `types`, or of what
-    /// follows the item listings.
     fn after_items(types: &[String], edge_types: &[String], index: usize, pages: u64) -> Self {
         match types.get(index) {
             Some(listing) => Reached {
@@ -226,9 +204,6 @@ impl Reached {
         }
     }
 
-    /// The index of the item listing to walk next, and of the edge listing,
-    /// each past its end where the walk has gone beyond it. `None` where the
-    /// listing it names is not one the slice walks.
     fn indices(&self, types: &[String], edge_types: &[String]) -> Option<(usize, usize)> {
         let position = |listings: &[String]| {
             let named = self.listing.as_deref()?;
@@ -253,13 +228,9 @@ impl Reached {
 enum Start {
     Fresh(Option<HydrateRestart>),
     Resume(Reached),
-    /// Start again from the first page, under a head and catalog read again:
-    /// the ones read for this attempt are of a reach that has gone.
     Reread(HydrateRestart),
 }
 
-/// One walk of the slice, adding each listing page it reads to `pages`,
-/// which counts every page of the call.
 #[allow(clippy::too_many_arguments)]
 fn attempt(
     core: &Core,
@@ -299,7 +270,6 @@ fn attempt(
         )
     };
     // Before `expire_if_built_elsewhere`, which ends a stale copy built
-    // under another instance or reach.
     if let Some(reason) = refusal(&instance, &cursor, &fence)? {
         return Ok(Attempt::NotInPlace(reason));
     }
@@ -309,9 +279,7 @@ fn attempt(
     let mut catalog_rows = under_reach.catalog()?;
     let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
     if declared.changed {
-        // A registration or a replacement changes what the instance's reach
-        // certifies, so the head and the catalog read before it are of a reach
-        // that has gone.
+        // A registration or replacement changes the reach, so the head and catalog read before it are stale.
         (instance, cursor, fence) = read_head(&confirmed, stop)?;
         if let Some(reason) = refusal(&instance, &cursor, &fence)? {
             return Ok(Attempt::NotInPlace(reason));
@@ -351,18 +319,14 @@ fn attempt(
     }
     let (reached, restarted) = match start {
         Start::Reread(reason) => return Ok(Attempt::Again(reason)),
-        // Rows already taken were indexed by the catalog the copy holds, and
-        // a resumed walk would index the rest by another.
+        // Rows already taken were indexed by the catalog the copy holds; a resumed walk would index the rest by another.
         Start::Resume(_) if catalog_differs(core, &catalog_rows)? => {
             (None, Some(HydrateRestart::CatalogChanged))
         }
         Start::Resume(reached) => (Some(reached), None),
         Start::Fresh(reason) => (None, reason),
     };
-    // The key it reads names the source a write naming none is stamped with
-    // (`items/source-own`), so a copy's first such create finds the row it
-    // holds under it. A resume carries on under the reach its walk was
-    // allowed under, so it asks no first page again.
+    // `items/source-own`: the key it reads names the source a keyless create is stamped with.
     if reached.is_none()
         && let Some(query) = query.filter(|query| !query.nothing)
     {
@@ -389,10 +353,6 @@ fn attempt(
         None => {
             let counts = counted(plain, types, tier, query);
             let pinned = read_pins(core, http, stop)?;
-            // A log that ends before the head the refill began from, or
-            // before the cursor the copy held when it went stale, is a server
-            // restored to an earlier point, whose rows the later versions held
-            // would refuse.
             let built = Built {
                 instance: &instance,
                 cursor: &cursor,
@@ -405,10 +365,6 @@ fn attempt(
             crate::catch_up::refuse_if_stopped(stop)?;
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
-            // A copy whose cursor aged out is filled again over what it holds
-            // when the instance, the reach and the slice are those it was
-            // built under; anything else may hold rows the key no longer
-            // reads, so it is cleared first.
             let not_in_place = match restarted {
                 Some(HydrateRestart::HeadPastLog) => Some(HydrateRestart::HeadPastLog.as_str()),
                 _ => not_in_place(&tx, &built)?,
@@ -421,12 +377,9 @@ fn attempt(
             let in_place = not_in_place.is_none();
             let moved = store::meta_get(&tx, store::META_INSTANCE_ID)?
                 .is_some_and(|built| !built.is_empty() && built != instance);
-            // Writes made for another instance would land on rows the copy
-            // never held (`device/queue-other-instance-held`,
-            // `device/queue-other-origin-held`).
+            // `device/queue-other-instance-held`, `device/queue-other-origin-held`.
             store::block_for_another_instance(&tx, &instance, &http.origin())?;
             if moved {
-                // What the copy held is compared with no other instance.
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;
             } else if not_in_place == Some(HydrateRestart::HeadPastLog.as_str()) {
@@ -437,12 +390,7 @@ fn attempt(
                 == Some(instance.as_str())
                 && crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str())
             {
-                // A copy of this instance cleared or filled again for another
-                // reason still keeps what the server has lost of its writes
-                // (`device/restored-checked-before-clear`). One built under
-                // another reach is not checked, nor kept checking from an
-                // earlier attempt: a row its key no longer reads answers as
-                // a lost one does.
+                // `device/restored-checked-before-clear`; a copy built under another reach is not checked.
                 store::restored::hold_unseen(&tx)?;
             } else if !store::restored::restore_held(&tx)? {
                 store::restored::release_held_back(&tx)?;
@@ -482,8 +430,6 @@ fn attempt(
             store::owe_whole_settle(&tx)?;
             store::replace_catalog(&tx, &catalog_rows)?;
             take_pins(&tx, &pinned)?;
-            // A copy filling up answers reads, so it shows what is waiting
-            // from the start, as each row that arrives does.
             lay_queue_over(
                 &tx,
                 &crate::catalog::load(&tx)?,
@@ -502,8 +448,7 @@ fn attempt(
             let first = Reached::first(&listings, edge_types);
             first.keep(&tx)?;
             tx.commit()?;
-            // A drain waiting on the store would otherwise wait out the hold
-            // too, and never see that the copy it read has been replaced.
+            // Release the store so a waiting drain does not wait out the hold.
             drop(conn);
             #[cfg(debug_assertions)]
             crate::fault::hold(|| "hydration-replacing");
@@ -548,8 +493,6 @@ fn attempt(
             };
             crate::catch_up::refuse_if_stopped(stop)?;
             let first = match read(http, from.as_deref()) {
-                // Only a cursor an earlier call kept can be one the server has
-                // since stopped taking.
                 Err(CoreError::Validation { .. }) if resumed && from.is_some() => {
                     return Ok(Attempt::Again(HydrateRestart::CursorRefused));
                 }
@@ -561,7 +504,6 @@ fn attempt(
                 from,
                 with_overflow(http, stop, first)?,
                 |(page, _)| page.next_cursor.clone(),
-                // Ended by the transport's `let_go` once the walk stops waiting.
                 move |http, cursor| {
                     with_overflow(http, &crate::NEVER_STOPPED, read(http, Some(cursor))?)
                 },
@@ -570,10 +512,6 @@ fn attempt(
                     pages_total += 1;
                     store::with_page_write(&mut *core.conn()?, |tx| {
                         context.check(tx)?;
-                        // The expected count is of the slice's listings, so pinned
-                        // rows and queued creates, which `items` also counts, stay
-                        // out of this one, as do the conflicted copies a query
-                        // lists apart. A row two listings bring counts once.
                         let mut listed: u64 = store::meta_get(tx, store::META_ITEMS_LISTED)?
                             .and_then(|count| count.parse().ok())
                             .unwrap_or(0);
@@ -668,22 +606,12 @@ fn attempt(
             )?;
         }
 
-        // The listings held the rows the root reached as each page was
-        // read; the edges, whole now, say what it reaches.
+        // The listings held the rows the root reached; the edges, whole now, say what it reaches.
         crate::catch_up::settle_listed(core, &context, http, stop)?;
 
         if reached.phase != Phase::Replay {
-            // A pin the answer leaves out names no row the key may read
-            // outside the bin, and stays without one (`device/pin-gone-kept`).
-            // A pin the queue alone holds is a create whose answer may have
-            // been lost after the server took it, so only a row the listings
-            // or the early read answered is skipped, and a pin the early read
-            // asked is not asked again.
-            //
-            // A refill also reads each hidden row the copy holds, which no
-            // listing brings, so it keeps them at the server's versions as a
-            // catch-up would (`device/keep-held-hidden`). One the server no
-            // longer answers is left unmarked, and the sweep takes it out.
+            // `device/pin-gone-kept`; a pin only the queue holds is not skipped, as its create's answer may be lost.
+            // `device/keep-held-hidden`: a hidden row the server no longer answers stays unmarked and the sweep takes it.
             let (pinned, hidden): (Vec<String>, HashSet<String>) = {
                 let conn = core.conn()?;
                 let mut unheld = Vec::new();
@@ -741,10 +669,7 @@ fn attempt(
                     }
                     Ok(())
                 })?;
-                // The bulk read leaves out an item in the bin, which a
-                // catch-up keeps (`device/keep-held-hidden`): the hidden rows
-                // it did not answer are asked of the bin, as many to a read as
-                // a filter takes.
+                // `device/keep-held-hidden`: hidden rows the bulk read left out are asked of the bin.
                 let answered: HashSet<&str> = rows.iter().map(|row| row.item.id.as_str()).collect();
                 let unanswered: Vec<&str> = ids
                     .iter()
@@ -788,9 +713,6 @@ fn attempt(
             stop,
             &mut false,
         ) {
-            // The head a resumed hydration kept is older than this call, so
-            // the log may have let it go; filled again, the copy starts from
-            // a head read now.
             Err(CoreError::CopyExpired { reason, server }) if resumed => {
                 match crate::catch_up::divergence(&reason) {
                     Some(gap) => return Ok(Attempt::Again(gap)),
@@ -858,8 +780,6 @@ fn attempt(
     Ok(attempt)
 }
 
-/// What a hydration reads the copy against: the server's head and the slice
-/// it is asked for.
 struct Built<'a> {
     instance: &'a str,
     cursor: &'a str,
@@ -870,19 +790,9 @@ struct Built<'a> {
     query: Option<&'a SliceQuery>,
 }
 
-/// `None` where a fill of the copy under `built` would be in place: a stale
-/// copy whose cursor aged out, built under the same instance and reach and
-/// holding the same slice. A copy whose cursor aged out is filled again over
-/// what it holds only then; anything else may hold rows the key no longer
-/// reads, so it is cleared first. A log that ends before the cursor the copy
-/// held when it went stale is a server restored to an earlier point, whose
-/// rows the later versions held would refuse, as is a copy that set its rows
-/// aside on finding one. Otherwise why not, as a `copy_expired` reason.
+/// `None` where the fill would be in place: same instance, reach and slice. Anything else may hold rows the key no longer reads, so it is cleared first.
 fn not_in_place(conn: &rusqlite::Connection, built: &Built<'_>) -> Result<Option<&'static str>> {
     let Some(refill) = store::refill(conn)? else {
-        // An expiry keeps the instance a copy was built from, so a copy that
-        // is whole, or was expired by a drain that met another instance, is
-        // still told apart from one that is merely not stale.
         let elsewhere = store::meta_get(conn, store::META_INSTANCE_ID)?
             .is_some_and(|held| !held.is_empty() && held != built.instance);
         return Ok(Some(if elsewhere {
@@ -908,8 +818,6 @@ fn not_in_place(conn: &rusqlite::Connection, built: &Built<'_>) -> Result<Option
     })
 }
 
-/// Whether the copy declares the slice `built` asks for: its types, tier,
-/// edge types held whole and query.
 fn holds_built_slice(conn: &rusqlite::Connection, built: &Built<'_>) -> Result<bool> {
     Ok(
         store::meta_get(conn, store::META_SLICE_TYPES)?
@@ -921,9 +829,7 @@ fn holds_built_slice(conn: &rusqlite::Connection, built: &Built<'_>) -> Result<b
     )
 }
 
-/// The item listings a slice walks, in order: one for each declared type,
-/// and, under a query that leaves conflicted copies out of it, one more
-/// beside it for them (`device/hydrate-listing-conflicted`).
+/// `device/hydrate-listing-conflicted`.
 fn listings(types: &[String], query: Option<&SliceQuery>) -> Vec<String> {
     if query.is_some_and(|query| query.nothing) {
         return Vec::new();
@@ -939,8 +845,6 @@ fn listings(types: &[String], query: Option<&SliceQuery>) -> Vec<String> {
         .collect()
 }
 
-/// The declared type a listing walks, and whether it is the one of its
-/// conflicted copies.
 fn listing_of(key: &str) -> (&str, bool) {
     match key.strip_suffix(crate::slice::CONFLICTED_COPY_LISTING) {
         Some(declared) => (declared.trim_end(), true),
@@ -948,10 +852,6 @@ fn listing_of(key: &str) -> (&str, bool) {
     }
 }
 
-/// A query a copy can be narrowed by: one whose every filter term the row
-/// and its tags answer, so an event can be judged by the row it carries, and
-/// whose `beneath` the `parent-of` edges the copy holds whole answer, so an
-/// edge event can be judged by the edges held.
 fn declared_query(query: &SliceQuery, edge_types: &[String]) -> Result<()> {
     query.check()?;
     if query.relational()? {
@@ -972,9 +872,7 @@ fn declared_query(query: &SliceQuery, edge_types: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The server refuses a filter it cannot read only once asked to list by
-/// it, so one narrowed listing of a row is asked for before anything is
-/// cleared (`device/hydrate-query-refused`).
+/// Asked before anything is cleared: the server refuses an unreadable filter only on listing (`device/hydrate-query-refused`).
 fn refuse_unlisted_query(
     http: &Http,
     types: &[String],
@@ -988,12 +886,8 @@ fn refuse_unlisted_query(
     http.lists_narrowed(listing, listed_tier(listing, tier), &query.listing(false))
 }
 
-/// The `copy_expired` reason a fill asked to happen only in place gives a
-/// copy that is not waiting to be filled again.
 pub(crate) const NOT_STALE: &str = "not_stale";
 
-/// Whether the head `head` is at or past the cursor `held`: a log that ends
-/// before the cursor a copy held is a server restored to an earlier point.
 fn not_behind(head: &str, held: &str) -> bool {
     matches!(
         (crate::reach::cursor(head), crate::reach::cursor(held)),
@@ -1001,11 +895,7 @@ fn not_behind(head: &str, held: &str) -> bool {
     )
 }
 
-/// A whole or stale copy built under another instance or reach than the head
-/// names may hold rows the key no longer reads, so it stops answering at once,
-/// before a later step of the hydration can fail and leave it answering. The
-/// expiry takes the resume point too, so it answers why an interrupted refill
-/// it ended starts again.
+/// Stops answering at once, before a later step can fail and leave the copy answering.
 fn expire_if_built_elsewhere(
     core: &Core,
     instance: &str,
@@ -1044,11 +934,6 @@ fn expire_if_built_elsewhere(
     Ok(interrupted.then_some(reason))
 }
 
-/// Where an interrupted hydration of this slice reached, if it can carry on
-/// from there: under the same instance, reach and slice, with the head it
-/// started from still in the server's event log, so the replay after its
-/// pages can start there. The catalog is held to the copy's as the resume
-/// begins. Otherwise why it cannot, where there was one.
 fn resume_point(
     core: &Core,
     http: &Http,
@@ -1091,11 +976,7 @@ fn resume_point(
     })
 }
 
-/// Whether `catalog` differs from the one the copy holds in anything a row's
-/// index reads, leaving the copy's. A catalog that differs only in types' icons
-/// or in whether they are creatable is adopted on the spot: the rows taken are
-/// indexed as the rest would be, so the walk resumes under it
-/// (`device/hydrate-icon-only-catalog`).
+/// `device/hydrate-icon-only-catalog`: a catalog differing only in icons or creatability is adopted.
 fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
@@ -1109,16 +990,12 @@ fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
     }
 }
 
-/// Asks the log for the events after `head` and reads only as far as the
-/// frame after `stream_cursor`: `None` where the log would replay them, and
-/// otherwise why it cannot.
 fn head_held(http: &Http, head: &str, stop: &AtomicBool) -> Result<Option<HydrateRestart>> {
     let mut renewed = false;
     for _ in 0..HEAD_ATTEMPTS {
         crate::catch_up::refuse_if_stopped(stop)?;
         let asked = head.to_string();
-        // A stream resumed under a reach that is no longer the key's is
-        // refused before it starts (`reach/copy-reach-refused`).
+        // `reach/copy-reach-refused`.
         let reader = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
             http.open_events(Some(&asked), HEAD_READ_TIMEOUT)
         }) {
@@ -1163,8 +1040,6 @@ fn head_held(http: &Http, head: &str, stop: &AtomicBool) -> Result<Option<Hydrat
                             break;
                         }
                         "stream_cursor" if !opened => opened = true,
-                        // A replayed event or the end of the replay: the log
-                        // holds what follows the head.
                         _ if opened => return Ok(None),
                         _ => return Err(crate::reach::invalid()),
                     }
@@ -1179,9 +1054,6 @@ fn head_held(http: &Http, head: &str, stop: &AtomicBool) -> Result<Option<Hydrat
     })
 }
 
-/// The queue survives a hydration and the copy does not, so without this a
-/// create still waiting is a row a local read no longer finds, and an edit
-/// still waiting reads as undone.
 pub(crate) fn lay_queue_over(
     conn: &rusqlite::Connection,
     catalog: &Catalog,
@@ -1203,10 +1075,6 @@ pub(crate) fn lay_queue_over(
                 };
                 if !store::item_held(conn, &id)? {
                     let mut wire = draft.wire(&id);
-                    // A keyed create sent with no tier lands on the row its
-                    // key names, at that row's tier, and is shown until the
-                    // answer at the tier the slice chose where the copy does
-                    // not hold that row.
                     if draft.tier.is_none()
                         && let Some(source_id) = &draft.source_id
                     {
@@ -1264,19 +1132,15 @@ pub(crate) fn lay_queue_over(
     Ok(())
 }
 
-/// What a hydration did to the instance's types for the ones the app declared.
 #[derive(Default)]
 struct Declared {
     registered: Vec<String>,
     unregistered: Vec<UnregisteredType>,
     replaced: Vec<String>,
     unreplaced: Vec<UnregisteredType>,
-    /// Whether any call changed what the instance holds, which leaves the
-    /// catalog and the head the caller read stale.
     changed: bool,
 }
 
-/// The server takes a type only once it holds its parent and constraint types.
 fn registration_needs(id: &str, json: &str) -> Vec<String> {
     let Ok(definition) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
@@ -1310,11 +1174,8 @@ fn parent_need(id: &str, json: &str) -> Vec<String> {
         .collect()
 }
 
-/// A declared type's id and definition.
 type Row = (String, String);
 
-/// Stable: rows keep their order except where one needs another. Answers the
-/// rows in order, then those left waiting on each other, in the order they came.
 fn in_order_of_need(
     mut rows: Vec<Row>,
     needs: fn(&str, &str) -> Vec<String>,
@@ -1332,7 +1193,6 @@ fn in_order_of_need(
     (ordered, rows)
 }
 
-/// Types left waiting on each other can never be registered, whatever the order.
 fn in_order_of_registration(rows: Vec<(String, String)>) -> Result<Vec<(String, String)>> {
     let (ordered, left) = in_order_of_need(rows, registration_needs);
     if left.is_empty() {
@@ -1345,7 +1205,6 @@ fn in_order_of_registration(rows: Vec<(String, String)>) -> Result<Vec<(String, 
     Err(waiting_on_each_other(&left, &waits))
 }
 
-/// Names the rows on the loop that following each row's first need reaches.
 fn waiting_on_each_other(rows: &[(String, String)], waits: &[Vec<String>]) -> CoreError {
     let mut path: Vec<usize> = Vec::new();
     let mut at = 0;
@@ -1373,19 +1232,7 @@ fn waiting_on_each_other(rows: &[(String, String)], waits: &[Vec<String>]) -> Co
     ))
 }
 
-/// Brings the instance's types up to what the app declared, each after the
-/// types it needs: registers the ones it does not hold, then replaces each
-/// type it holds in another definition. A key that may not register or
-/// replace is no reason to refuse the hydration: what it queued waits for the
-/// server's verdict like any write, and the type stays as the server holds it.
-///
-/// "Another definition" is the server's judgement: it normalizes the
-/// declaration and the registered type alike (`POST /types/normalize`), so key
-/// order, a default written out or left out, and a label the server derives
-/// never make a declaration differ. A declaration an earlier build stored
-/// outside `app.`, the namespace an app owns, is neither registered nor
-/// replaced, and neither is one that names `provenance`: each is reported as
-/// `invalid` like a declaration refused today, and none is sent.
+/// A declaration outside `app.` or naming `provenance` is reported `invalid` and not sent. "Another definition" is judged by the server (`POST /types/normalize`).
 fn declare_on_instance(
     core: &Core,
     http: &Http,
@@ -1411,7 +1258,6 @@ fn declare_on_instance(
     let held = |id: &str| catalog.types.iter().any(|held| held.id == id);
     let (present, missing): (Vec<_>, Vec<_>) = owned.into_iter().partition(|(id, _)| held(id));
     let missing = in_order_of_registration(missing)?;
-    // The server judges each replacement, a parent loop included.
     let (mut own, looped) = in_order_of_need(present, parent_need);
     own.extend(looped);
     for (id, json) in missing {
@@ -1430,9 +1276,7 @@ fn declare_on_instance(
     }
     for (id, json) in own {
         crate::catch_up::refuse_if_stopped(stop)?;
-        // A normalization the server refuses is no verdict that the type
-        // matches: the replacement is asked for, and its refusal is the one
-        // reported.
+        // A refused normalization is no verdict that the type matches: the replacement is asked for.
         let differs = match http.normalized_type(&json) {
             Ok(normalized) => !normalized.is_held(),
             Err(error) if error.is_environmental() => return Err(error),
@@ -1460,9 +1304,6 @@ fn declare_on_instance(
     Ok(done)
 }
 
-/// What a copy's store may still hold that a declaration is refused today:
-/// a type outside `app.`, or a key only the server writes. A row that cannot
-/// be read is left to the registration, which the server judges.
 fn stored_declaration(id: &str, json: &str) -> std::result::Result<(), marfa_rules::RuleError> {
     marfa_rules::catalog::app_declaration(id)?;
     match serde_json::from_str::<serde_json::Value>(json) {
@@ -1473,10 +1314,7 @@ fn stored_declaration(id: &str, json: &str) -> std::result::Result<(), marfa_rul
     }
 }
 
-/// The server's count of the rows the slice takes, by type, read once as a
-/// hydration starts so a copy filling up can say how far it has come. `None`
-/// where the server does not answer, and where one count cannot say it: a
-/// slice at one tier that names a `system.*` type lists that type at both.
+/// `None` where one count cannot say it: a slice at one tier naming a `system.*` type lists it at both.
 fn counted(
     http: &Http,
     types: &[String],
@@ -1494,7 +1332,6 @@ fn counted(
     http.counts_by_type(tier, hidden, narrowing.as_ref()).ok()
 }
 
-/// The counts were read at the slice's tier, so only the types are matched.
 fn expected(catalog: &Catalog, types: &[String], counts: &HashMap<String, u64>) -> u64 {
     counts
         .iter()
@@ -1511,8 +1348,6 @@ fn expected(catalog: &Catalog, types: &[String], counts: &HashMap<String, u64>) 
         .sum()
 }
 
-/// A `system.*` type is listed at both tiers, as the slice takes it
-/// (`store::slice_takes`).
 fn listed_tier(declared: Option<&str>, tier: SliceTier) -> SliceTier {
     match declared {
         Some(declared) if store::is_system(declared) => SliceTier::All,
@@ -1520,8 +1355,6 @@ fn listed_tier(declared: Option<&str>, tier: SliceTier) -> SliceTier {
     }
 }
 
-/// `*` is every type but the hidden ones, so it stands beside hidden types,
-/// which it adds, and beside no other.
 fn declared_types(types: &[String]) -> Result<Vec<String>> {
     let mut declared = Vec::new();
     for raw in types {
@@ -1552,22 +1385,7 @@ fn declared_types(types: &[String]) -> Result<Vec<String>> {
     Ok(declared)
 }
 
-/// The listing refuses a type the credential cannot read `403
-/// type_not_permitted`, but only once the copy has been cleared, so it is
-/// refused here first, whatever the credential. A key's own map says which
-/// types it reads. A credential that is not a key cannot read its own map, so
-/// the first page of each named type is asked for instead and the listing's
-/// refusal is taken as the answer. A wildcard may match nothing, so it is
-/// taken as declared.
-///
-/// A named type is readable when the credential reads it or any type under
-/// it, because the server serves a named type's readable descendants and
-/// refuses it only when nothing it selects is readable.
-/// Answers the key's own source where it read the key: `Some(None)` for a
-/// credential that is not a key.
-/// A key that may not read itself, as an app's sign-in may not, is asked
-/// for the first page of each named type where `probe` holds; where it does
-/// not, the types are taken as readable.
+/// Asked before the copy is cleared, since the listing refuses an unreadable type only then. A credential that is not a key cannot read its own map, so the first page of each named type is probed.
 fn refuse_unreadable(
     http: &Http,
     types: &[String],
@@ -1626,8 +1444,6 @@ fn refuse_unreadable(
     })
 }
 
-/// Whether the key reads `name` or a type the catalog places under it, by
-/// its name or by a declared parent.
 fn reads_under(key: &serde_json::Value, name: &str, catalog: &WireCatalog) -> bool {
     use crate::folder::placement::reads;
     reads(key, name)
@@ -1658,8 +1474,7 @@ fn under(catalog: &WireCatalog, id: &str, root: &str) -> bool {
     false
 }
 
-/// Checked against the catalog just read, before the copy is cleared: the
-/// listing refuses a type nobody registered only once the copy is gone.
+/// Before the copy is cleared: the listing refuses an unregistered type only once the copy is gone.
 fn refuse_unheld(catalog: &WireCatalog, types: &[String], edge_types: &[String]) -> Result<()> {
     if let Some(unheld) = types.iter().find(|name| {
         *name != store::EVERY_TYPE
@@ -1717,7 +1532,6 @@ pub(crate) fn read_with_edges(
     Ok(read_with_edges_answered(http, id)?.row())
 }
 
-/// `read_with_edges`, keeping the server's `404` where the row is gone.
 pub(crate) fn read_with_edges_answered(
     http: &Http,
     id: &str,
@@ -1740,9 +1554,7 @@ pub(crate) fn read_with_edges_answered(
     Ok(crate::http::ByIdRead::Row((read, edges)))
 }
 
-/// The edges `row` draws of each type not in `whole`, its overflow read
-/// too: the copy holds an edge of a whole type from the stream alone, which
-/// a read can run ahead of.
+/// The copy holds an edge of a whole type from the stream alone, which a read can run ahead of.
 pub(crate) fn drawn_edges(
     http: &Http,
     stop: &AtomicBool,
@@ -1760,9 +1572,7 @@ pub(crate) fn drawn_edges(
     Ok(edges)
 }
 
-/// Walks the slice's item listings narrowed by `narrowing`, a listing of each
-/// of `types` in turn. Each page goes to `write` before the next is asked
-/// for, and `stop` is looked at before each request.
+/// Each page goes to `write` before the next is asked for; `stop` is checked before each request.
 pub(crate) fn walk_listing(
     http: &Http,
     stop: &AtomicBool,
@@ -1795,8 +1605,6 @@ pub(crate) fn walk_listing(
     Ok(())
 }
 
-/// Whether a hydration is listing the rows or the edges, which leaves the
-/// edges the copy holds short of whole.
 pub(crate) fn listing(conn: &rusqlite::Connection) -> Result<bool> {
     let Some(reached) = store::meta_get(conn, store::META_HYDRATE_RESUME)? else {
         return Ok(false);
@@ -1825,9 +1633,6 @@ pub(crate) fn hold_row(
     Ok(())
 }
 
-/// Walks a listing from `first`, the page `from` brought, writing each page
-/// with `write` while `read` asks for the one after it, so a page's transfer
-/// and the write of the page before it overlap.
 fn walk<P: Send + 'static, R>(
     http: &Http,
     stop: &AtomicBool,
@@ -1867,7 +1672,6 @@ where
     }
 }
 
-/// `page` with the edges its rows' blocks hold past their first page.
 fn with_overflow(
     http: &Http,
     stop: &AtomicBool,
@@ -1884,8 +1688,7 @@ fn with_overflow(
     Ok((page, overflow))
 }
 
-/// Fetched before any write so no transaction waits on the network. Ended
-/// with `Canceled` before the next request once `stop` is raised.
+/// Fetched before any write so no transaction waits on the network.
 pub(crate) fn fetch_overflow(
     http: &Http,
     stop: &AtomicBool,
@@ -2025,7 +1828,6 @@ mod tests {
                 "app.r.outside"
             ]
         );
-        // The witness: in the order they came, the first names the second.
         assert_eq!(
             super::registration_needs(
                 "app.r.areferring",
@@ -2104,8 +1906,6 @@ mod tests {
 
     use crate::{Core, CoreError, Hydration, SliceTier, store};
 
-    /// A copy whose slice lists nothing, holding `count` pins, and a server
-    /// whose head and replay end live.
     fn pinned_copy(server: &Scripted, count: usize) -> (std::sync::Arc<Core>, Vec<String>) {
         let core = copy(server);
         let pinned: Vec<String> = (0..count).map(|at| format!("pin-{at:03}")).collect();
@@ -2141,8 +1941,6 @@ mod tests {
         (core, pinned)
     }
 
-    /// The body `POST /items/bulk-get` answers for `rows`, each an id and
-    /// its `listed`.
     fn bulk_body(rows: &[(&str, bool)]) -> Value {
         let items: Vec<Value> = rows
             .iter()
@@ -2273,7 +2071,6 @@ mod tests {
         }
     }
 
-    /// `POST /items/bulk-get` answering each `(id, type, version)` as listed.
     fn bulk_typed(rows: &[(&str, &str, i64)]) -> Answer {
         let mut body = bulk_body(
             &rows
@@ -2296,9 +2093,6 @@ mod tests {
         scripted::certified(scripted::json(200, &body.to_string()))
     }
 
-    /// Where the first page of a listing is refused, the copy is left as the
-    /// hydration had made it, so what a read can reach part way through is
-    /// what the hydration laid down before the first page.
     #[test]
     fn a_hydration_reads_every_pinned_row_before_the_first_page_of_a_listing() {
         let server = Scripted::start();
@@ -2330,9 +2124,6 @@ mod tests {
         assert_eq!(core.get("other").unwrap().unwrap().r#type, "core.note");
     }
 
-    /// A pinned row that the server changes after the early read is read once,
-    /// and the replay of the log from the head read before it brings the newer
-    /// version; the older one the early read took does not win.
     #[test]
     fn a_pinned_row_that_changes_after_the_early_read_ends_at_the_newer_version() {
         let server = Scripted::start();
@@ -2379,8 +2170,6 @@ mod tests {
         assert_eq!(core.get("sys").unwrap().unwrap().version, 2);
     }
 
-    /// The early read of an older version never replaces a newer row the
-    /// listing brought.
     #[test]
     fn an_early_read_does_not_replace_a_newer_row_a_listing_brought() {
         let server = Scripted::start();
@@ -2419,7 +2208,6 @@ mod tests {
     fn a_hydration_reads_pinned_rows_a_hundred_to_a_request_and_each_once() {
         let server = Scripted::start();
         let (core, pinned) = pinned_copy(&server, 250);
-        // The server answers every pin, and the listings bring none.
         let answers: Vec<Answer> = pinned
             .chunks(100)
             .map(|ids| {
@@ -2434,8 +2222,6 @@ mod tests {
 
         let report = hydrate(&core).unwrap();
 
-        // The early read of every pin is 100 to a request and answers each
-        // one; the walk after the listings asks for none again.
         let asked = server.seen("/items/bulk-get");
         let mut sizes = Vec::new();
         let mut named = Vec::new();
@@ -2480,9 +2266,7 @@ mod tests {
         );
     }
 
-    /// A hundred pinned rows in one answer can pass ureq's default 10 MiB
-    /// where each read alone did not, and every hydration of such a copy
-    /// would fail.
+    /// ureq's default body limit is 10 MiB.
     #[test]
     fn a_hydration_takes_a_read_of_pinned_rows_over_ten_mib() {
         let server = Scripted::start();
@@ -2506,8 +2290,6 @@ mod tests {
         assert_eq!(hydrate(&core).unwrap().items, 12);
     }
 
-    /// Each is an answer the hydration cannot take as the server's word on
-    /// its reach, so the copy expires as on any other conditional read.
     #[test]
     fn a_bulk_answer_of_pinned_rows_that_cannot_be_trusted_expires_the_copy() {
         let mut short = bulk_body(&[("pin-000", true), ("pin-001", true)]);
@@ -2571,7 +2353,6 @@ mod tests {
             assert!(crate::reach::expired(&conn).unwrap(), "{case}");
             assert_eq!(store::pins(&conn).unwrap(), pinned, "{case}");
         }
-        // The witness: the same copy hydrates on an answer it can trust.
         let server = Scripted::start();
         let (core, _) = pinned_copy(&server, 2);
         server.on(
@@ -2595,15 +2376,11 @@ mod tests {
         })
     }
 
-    /// The first half of `body`, which no JSON reader takes.
     fn cut_short(body: &Value) -> String {
         let text = body.to_string();
         text[..text.len() / 2].to_string()
     }
 
-    /// An answer that is not JSON says nothing against the copy's reach,
-    /// and reading it again fails the same way, so the hydration ends
-    /// `decoding` and does not expire the copy.
     #[test]
     fn an_answer_that_is_not_json_ends_a_hydration_decoding_and_keeps_the_copy() {
         let page = page_body();
@@ -2645,7 +2422,6 @@ mod tests {
             assert_eq!(store::pins(&conn).unwrap(), pinned, "{case}");
             drop(conn);
 
-            // The witness: the whole answer is read.
             let server = Scripted::start();
             let (core, _) = pinned_copy(&server, 1);
             server.on(path, vec![witness]);
@@ -2656,8 +2432,6 @@ mod tests {
         }
     }
 
-    /// Each is an answer that is JSON and is not what a certified answer
-    /// carries, so the copy cannot take it as the server's word.
     #[test]
     fn an_answer_that_is_json_and_does_not_fit_expires_the_copy() {
         let edges_without_cursor = |mut row: Value| {
@@ -2747,8 +2521,6 @@ mod tests {
             1,
             "a read of pinned rows was sent after the stop"
         );
-        // The read before the replacement was cut short, so the copy is as it
-        // was and holds none of the rows it had read.
         assert_eq!(core.status().unwrap().hydration, before);
         assert!(core.get("pin-000").unwrap().is_none());
         assert!(core.get("pin-100").unwrap().is_none());
@@ -2787,10 +2559,6 @@ mod tests {
         );
     }
 
-    /// A credential that is not a key cannot read its own map, so the device
-    /// cannot tell before listing whether it may read a type. The listing's
-    /// refusal has to arrive before the copy is cleared, or the old slice,
-    /// its declaration and the queue are gone and the copy stays empty.
     #[test]
     fn a_type_a_non_key_credential_may_not_read_is_refused_before_anything_is_cleared() {
         let server = Scripted::start();
@@ -2876,8 +2644,6 @@ mod tests {
         );
     }
 
-    /// The server serves a named type's readable descendants, so a key that
-    /// reads only a type under the one declared is not refused for it.
     #[test]
     fn a_hydration_learns_the_source_its_credential_stamps_a_write_naming_none_with() {
         let server = Scripted::start();
@@ -2900,8 +2666,6 @@ mod tests {
                 r#"{"data":[],"next_cursor":null}"#,
             ))],
         );
-        // What the scripted stream does after the key is read is not this
-        // test's subject.
         let _ = hydrate(&core);
         let credential = store::credential_digest(&core.http().unwrap().authorization());
         assert_eq!(
@@ -2926,8 +2690,6 @@ mod tests {
             )
         };
         for readable in ["core.entity.person", "acme.contact"] {
-            // A copy of its own, since a hydration the scripted stream left
-            // unfinished would resume past its listings.
             let core = copy(&server);
             catalog();
             server.on(
@@ -2953,8 +2715,6 @@ mod tests {
                 &[],
                 &AtomicBool::new(false),
             );
-            // Past the refusal: what the scripted stream does after that is
-            // not this test's subject, the listing being asked is.
             assert!(
                 !matches!(hydrated, Err(CoreError::Forbidden { .. })),
                 "{readable}: {hydrated:?}"
@@ -2994,8 +2754,6 @@ mod tests {
         }
     }
 
-    /// A page of the listing holding the notes named, naming the page after
-    /// it by `next`.
     fn page(ids: &[&str], next: Option<&str>) -> Answer {
         let data: Vec<Value> = ids
             .iter()
@@ -3014,9 +2772,6 @@ mod tests {
         scripted::certified(scripted::json(200, &body.to_string()))
     }
 
-    /// A copy holding `first` with a tag queued on it, hydrating again in a
-    /// thread whose second page waits for the signal returned, once the
-    /// first page is in the copy.
     fn filling(
         server: &Scripted,
     ) -> (
@@ -3069,7 +2824,6 @@ mod tests {
             std::thread::spawn(move || hydrate(&core))
         };
         server.wait_for("/items", 2, std::time::Duration::from_secs(10));
-        // The second page is asked for while the first is written.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while core.status().unwrap().items_listed != Some(1) {
             assert!(
@@ -3117,7 +2871,6 @@ mod tests {
             std::thread::spawn(move || hydrate(&core))
         };
         server.wait_for("/items", 1, std::time::Duration::from_secs(10));
-        // Holding the store keeps the first page from being written.
         let store = core.conn().unwrap();
         ready.store(true, Ordering::SeqCst);
         server.wait_for("/items", 2, std::time::Duration::from_secs(5));
@@ -3168,7 +2921,6 @@ mod tests {
         let core = copy(&server);
         let ready = std::sync::Arc::new(AtomicBool::new(false));
         let edges_ready = std::sync::Arc::new(AtomicBool::new(false));
-        // Each row of the second page holds edges past its block's first page.
         let Answer::Json { body, .. } = page(&["a", "b", "c"], None) else {
             unreachable!()
         };
@@ -3212,8 +2964,6 @@ mod tests {
         drop(store);
         assert_eq!(hydrating.join().unwrap(), Err(CoreError::Canceled));
         edges_ready.store(true, Ordering::SeqCst);
-        // The first row's edges were asked for while the hydration ran; the
-        // second's would follow at once if the read ahead carried on.
         let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
         while std::time::Instant::now() < until {
             assert!(
@@ -3280,15 +3030,10 @@ mod tests {
             vec!["kept".to_string()],
             "the queue laid over the row more than once"
         );
-        // The witness for the refusal above: a whole copy answers a row it
-        // does not hold as absent.
         assert_eq!(core.get("fourth"), Ok(None));
         assert_eq!(core.status().unwrap().items_expected, None);
     }
 
-    /// The queue is laid over the copy before the walk of pins, so a pinned
-    /// create the server committed, whose answer never came back, is held as
-    /// its queued placeholder when the walk asks which pins it holds.
     #[test]
     fn a_pinned_create_whose_answer_was_lost_is_read_from_the_server() {
         let server = Scripted::start();
@@ -3318,8 +3063,6 @@ mod tests {
 
         hydrate(&core).unwrap();
 
-        // The read before the copy is replaced answered it, so the walk of
-        // pins does not read it again.
         assert_eq!(
             server.seen("/items/bulk-get").len(),
             1,
@@ -3379,8 +3122,6 @@ mod tests {
 
         let status = core.status().unwrap();
         assert_eq!(status.hydration, Hydration::InProgress);
-        // The witness: `items` counts the pin and the waiting create, so set
-        // against the server's count it passes the whole.
         assert_eq!(status.items, 4);
         assert_eq!(
             (status.items_listed, status.items_expected),
@@ -3405,8 +3146,6 @@ mod tests {
         assert!(hydrating.join().unwrap().is_ok());
     }
 
-    /// A page of the listing holding rows of the types named, each an id and
-    /// a type.
     fn page_of(rows: &[(&str, &str)]) -> Answer {
         page_then(rows, None)
     }
@@ -3513,8 +3252,6 @@ mod tests {
             );
             assert_eq!(server.asked(), before, "{types:?} reached the server");
         }
-        // The witnesses: the star alone, repeated, is one declaration, and
-        // an empty list is still refused.
         let server = Scripted::start();
         let core = copy(&server);
         server.on("/items", vec![page_of(&[])]);
@@ -3591,7 +3328,6 @@ mod tests {
                 "/keys/current",
                 vec![scripted::certified(scripted::refusal(403, "forbidden"))],
             );
-            // The first answer is the probe of the named type.
             server.on(
                 "/items",
                 vec![
@@ -3669,7 +3405,6 @@ mod tests {
         ready.store(true, Ordering::SeqCst);
         hydrating.join().unwrap().unwrap();
 
-        // The count is left out, not zero, where the server gives none.
         let server = Scripted::start();
         server.on("/items/stats", vec![scripted::refusal(500, "internal")]);
         server.on("/items", vec![page_of(&[("a", "core.note")])]);
@@ -3746,7 +3481,6 @@ mod tests {
         );
     }
 
-    /// A hydrated copy with no pins, over a server that answers bulk reads.
     fn hydrated_copy(server: &Scripted) -> std::sync::Arc<Core> {
         let (core, _) = pinned_copy(server, 0);
         hydrate(&core).unwrap();
@@ -3810,7 +3544,6 @@ mod tests {
     fn pinning_a_page_with_rows_that_are_gone_or_refused_pins_only_the_rest() {
         let server = Scripted::start();
         let core = hydrated_copy(&server);
-        // `gone` and `refused` are left out of the answer.
         server.on("/items/bulk-get", vec![bulk(&[("fresh", true)])]);
 
         let wanted: Vec<String> = ["gone", "refused", "fresh"].map(String::from).into();
@@ -4028,7 +3761,6 @@ mod tests {
                 .unwrap();
             }
         }
-        // One hydration, with a registration answered for each type it sends.
         let hydrated = |registrations: usize| {
             let mut answers = vec![scripted::certified(scripted::types(&[("core.note", None)]))];
             answers.extend(
@@ -4052,7 +3784,6 @@ mod tests {
 
         let first = hydrated(1);
 
-        // The control shows a registration was possible and was made.
         assert_eq!(first.registered_types, ["app.recipe.control"]);
         let refused: Vec<_> = first
             .unregistered_types
@@ -4086,7 +3817,6 @@ mod tests {
         assert_eq!(second.unregistered_types[0].id, "app.recipe.stored");
         assert_eq!(sent("app.recipe.stored"), 0);
 
-        // The app declares the type again without the key.
         core.declare_types(&[
             json!({ "id": "app.recipe.stored", "fields": {} }),
             control.clone(),

@@ -1,10 +1,3 @@
-//! The watch: the one source a store has, told to however many listeners.
-//!
-//! A source runs on a thread of its own and hands each change to the
-//! dispatcher, the only thread that calls a listener. The dispatcher owns the
-//! listeners and what they were told, so a join, a leave, a hydration and a
-//! change are all ordered in one place.
-
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,12 +9,8 @@ use crate::catch_up::{Change, ChangeEvent, PACE, Pace};
 use crate::error::CoreError;
 use crate::{Core, Handle, Result, store};
 
-/// Between the source and the dispatcher: a source that finds it full waits,
-/// so the event stream is read no faster than the listeners take changes.
 const QUEUE: usize = 1024;
 
-/// How often a reading handle reads the data version, and the longest wait
-/// between reads while they fail.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SavesPace {
     pub(crate) poll: Duration,
@@ -33,10 +22,7 @@ pub(crate) const SAVES_PACE: SavesPace = SavesPace {
     retry_most: Duration::from_secs(2),
 };
 
-/// What a caller hands `Core::watch`: told of each change on a thread of the
-/// core's, and once when it leaves the watch, with the error that removed it or
-/// none where it stopped.
-///
+/// Told of each change on a thread of the core's, and once when it leaves the watch, with the error that removed it or none where it stopped.
 /// `changed` must return promptly: every listener is told by one thread, so a
 /// slow one delays the rest, and a hydration waits for the call in progress.
 pub trait WatchListener: Send + Sync {
@@ -63,7 +49,6 @@ impl Drop for Listening {
     }
 }
 
-/// Answers from operations attempted by a listener on the dispatcher thread.
 #[cfg(debug_assertions)]
 #[derive(Clone)]
 pub struct ReentryAnswers {
@@ -103,8 +88,6 @@ impl WatchListener for ReentryListener {
     fn ended(&self, _: Option<CoreError>) {}
 }
 
-/// A debug listener that exercises bindings which call back on the engine's
-/// dispatcher thread. Its handle keeps the registration alive.
 #[cfg(debug_assertions)]
 pub struct ReentryProbe {
     listening: Listening,
@@ -148,45 +131,31 @@ enum Source {
 
 struct Slot {
     id: u64,
-    /// The sequence number the queue had when it joined: it hears what is
-    /// queued after that.
     joined_at: u64,
     listener: Arc<dyn WatchListener>,
-    /// Last told `server.unreachable`.
     unreachable: bool,
-    /// The data version it last read or was told.
     saved: Option<i64>,
 }
 
 pub(crate) enum Told {
     Change(Change),
-    Saved {
-        version: i64,
-        forced: bool,
-    },
+    Saved { version: i64, forced: bool },
     SavesFailed(CoreError),
     Contact,
     Ended(Result<()>),
-    /// A hydration or catch-up that took the stream succeeded.
     Recovered,
-    /// The last hydration or catch-up holding the stream finished.
     Resumed,
-    /// A drain the caller started answered a write.
     Drained,
 }
 
-/// What the source, a taker or a caller hands the dispatcher, in the order it
-/// happened.
 struct Entry {
     seq: u64,
-    /// The source run it came from, where it came from one.
     run: Option<u64>,
     told: Told,
 }
 
 #[derive(Default)]
 struct Shared {
-    /// The dispatcher thread, while one runs.
     dispatcher: Option<ThreadId>,
     next: u64,
     /// Hydrations and catch-ups holding the stream. Outlives a dispatcher, so
@@ -195,9 +164,7 @@ struct Shared {
     /// A source thread runs, whichever dispatcher started it: it records its
     /// own end here, so a dispatcher that faulted loses nothing.
     source_running: bool,
-    /// The runs started so far.
     runs: u64,
-    /// The number of the last entry queued.
     seq: u64,
     joined: Vec<Slot>,
     left: Vec<u64>,
@@ -213,16 +180,11 @@ fn enqueue(shared: &mut Shared, run: Option<u64>, told: Told) {
 pub(crate) struct Watch {
     shared: Mutex<Shared>,
     follow_pace: Mutex<Pace>,
-    /// Makes the dispatcher fault on its next turn.
     #[cfg(test)]
     pub(crate) fault_once: AtomicBool,
-    /// Holds the dispatcher where it starts and before it takes what has
-    /// arrived.
     #[cfg(test)]
     pub(crate) held_up: AtomicBool,
-    /// The dispatcher waits here for work.
     work: Condvar,
-    /// A source waits here for room, and a taker for the source to end.
     rest: Condvar,
 }
 
@@ -246,7 +208,6 @@ impl Watch {
         })
     }
 
-    /// How many changes from a source are queued.
     #[cfg(test)]
     pub(crate) fn queued_changes(&self) -> usize {
         held(&self.shared)
@@ -256,7 +217,6 @@ impl Watch {
             .count()
     }
 
-    /// The number of the last entry queued.
     #[cfg(test)]
     pub(crate) fn pushed(&self) -> u64 {
         held(&self.shared).seq
@@ -282,8 +242,6 @@ impl Watch {
         self.work.notify_all();
     }
 
-    /// Waits until no source holds the stream, and keeps it from starting
-    /// again until the result is dropped.
     pub(crate) fn take(self: &Arc<Self>) -> Result<Taken> {
         let mut shared = held(&self.shared);
         if shared.dispatcher == Some(thread::current().id()) {
@@ -304,7 +262,6 @@ impl Watch {
         Ok(taken)
     }
 
-    /// A drain the caller started answered a write.
     pub(crate) fn drained(&self) {
         let mut shared = held(&self.shared);
         if shared.dispatcher.is_some() {
@@ -313,8 +270,6 @@ impl Watch {
         }
     }
 
-    /// Queues what the source of `run` tells. `last` also records that the
-    /// source has ended, in the same step.
     fn push(&self, stop: &AtomicBool, run: u64, told: Told, last: bool) {
         let mut shared = held(&self.shared);
         while shared.queue.len() >= QUEUE && !stop.load(Ordering::Relaxed) {
@@ -336,14 +291,12 @@ impl Watch {
     }
 }
 
-/// The stream is held off a watch while this lives.
 pub(crate) struct Taken {
     watch: Arc<Watch>,
     reached: bool,
 }
 
 impl Taken {
-    /// The call reached the server and succeeded.
     pub(crate) fn reached(&mut self) {
         self.reached = true;
     }
@@ -367,32 +320,10 @@ impl Drop for Taken {
 }
 
 impl Core {
-    /// Adds `listener` to this store's watch, starting it if it was idle.
-    ///
-    /// A writer with a server follows the event stream, and tells what a
-    /// follow tells; a reading handle tells `store.saved` each time another
-    /// process saves. However many listeners there are, one source runs, and
-    /// only while one is attached. A hydration or catch-up takes the stream
-    /// from it for its duration and gives it back, and the listeners are
-    /// told nothing of the gap.
-    ///
-    /// A listener hears what changes after it joins, in order, and is first
-    /// told the outage or failure that holds when it joins. `told_unreachable`
-    /// says it was last told `server.unreachable` by an earlier watch, so it
-    /// is told `server.reachable` once the server is reached and not
-    /// `server.unreachable` again before.
-    ///
-    /// Each listener is told `server.reachable` once a request reaches the
-    /// server, however it ends: the follow's, a hydration's or catch-up's that
-    /// succeeded, or a drain's that answered a write. A follow that fails ends
-    /// no listener: they are told `watch.failed` once and no stream is held
-    /// until the next hydration or catch-up. Where the follow lost the server,
-    /// or a drain left a write undelivered, the first stream it has after is
-    /// drained to once (`device/watch-drains-owed`).
-    ///
-    /// Refused `NoServer` for a writer with no server. A hydration or catch-up
-    /// called from inside `changed` is refused, since it would wait on its own
-    /// thread.
+    /// A writer with a server follows the event stream and tells what a follow tells; a reading handle tells `store.saved` each time another process saves. However many listeners there are, one source runs, and only while one is attached.
+    /// A hydration or catch-up takes the stream for its duration and the listeners are told nothing of the gap. A listener hears what changes after it joins, in order, and is first told the outage or failure that holds when it joins; `told_unreachable` says it was last told `server.unreachable` by an earlier watch.
+    /// Each listener is told `server.reachable` once a request reaches the server. Where the follow lost the server, or a drain left a write undelivered, the first stream after is drained to once (`device/watch-drains-owed`).
+    /// Refused `NoServer` for a writer with no server; a hydration or catch-up called from inside `changed` is refused, since it would wait on its own thread.
     pub fn watch(
         self: &Arc<Self>,
         told_unreachable: bool,
@@ -449,14 +380,12 @@ impl Core {
         })
     }
 
-    /// Whether a drain left work for the next stream the watch has.
     pub(crate) fn drain_owed(&self) -> bool {
         self.conn()
             .and_then(|conn| store::drain_owed(&conn))
             .unwrap_or(false)
     }
 
-    /// A drain already made stands whatever this write does.
     pub(crate) fn owe_drain(&self, owed: bool) {
         let _ = self
             .conn()
@@ -501,8 +430,6 @@ fn dispatch(core: Arc<Core>, watch: Arc<Watch>, source: Source, pace: SavesPace)
         });
         drop(shared);
         watch.rest.notify_all();
-        // Those taken from the shared state for the turn that faulted are
-        // told too.
         farewells.extend(
             dispatcher
                 .joiners
@@ -532,16 +459,10 @@ struct Dispatcher<'a> {
     source: Source,
     pace: SavesPace,
     slots: Vec<Slot>,
-    /// Joined, and not yet reached in the queue.
     joiners: VecDeque<Slot>,
-    /// The outage the listeners were told, for one that joins.
     outage: Option<CoreError>,
-    /// The failure the listeners were told, for one that joins.
     failed: Option<CoreError>,
-    /// The follow failed: no stream until a taker has finished.
     halted: bool,
-    /// A request reached the server and the source has not ended or told it
-    /// lost since.
     live: bool,
     cursor: String,
     run: Option<Run>,
@@ -568,11 +489,8 @@ impl Dispatcher<'_> {
             if self.watch.fault_once.swap(false, Ordering::SeqCst) {
                 panic!("a fault in the dispatcher");
             }
-            // A listener hears what was queued after it joined, and is told
-            // the state as the queue left it just before.
             while let Some(entry) = inbox.queue.pop_front() {
                 self.admit(entry.seq);
-                // From a source that has since ended.
                 if entry.run.is_some() && entry.run != self.run.as_ref().map(|run| run.id) {
                     continue;
                 }
@@ -590,7 +508,6 @@ impl Dispatcher<'_> {
         }
     }
 
-    /// Takes what has arrived, waiting for something to.
     fn wait(&mut self) -> Inbox {
         let mut shared = held(&self.watch.shared);
         loop {
@@ -628,7 +545,6 @@ impl Dispatcher<'_> {
         inbox
     }
 
-    /// Nothing arrived, but the source is not as it should be.
     fn must_reconcile(&self, shared: &Shared) -> bool {
         match &self.run {
             None => self.wanted(shared) && !shared.source_running,
@@ -640,8 +556,6 @@ impl Dispatcher<'_> {
         !self.slots.is_empty() && shared.takers == 0 && !self.halted
     }
 
-    /// Starts the source, or asks it to stop, as the listeners and takers
-    /// call for.
     fn reconcile(&mut self) {
         let mut shared = held(&self.watch.shared);
         let wanted = self.wanted(&shared);
@@ -694,7 +608,6 @@ impl Dispatcher<'_> {
                         )
                         .map(|_| ()),
                     Source::Saves => {
-                        // A fixture's stand-in for a fault in the core.
                         #[cfg(debug_assertions)]
                         if crate::fault::named("watch-source-panics").is_some() {
                             panic!("the watch's source was made to panic");
@@ -731,8 +644,6 @@ impl Dispatcher<'_> {
         }
     }
 
-    /// Nothing is left to run or to tell: the watch ends here unless a
-    /// listener joined meanwhile.
     fn finished(&mut self) -> bool {
         if !self.slots.is_empty() || !self.joiners.is_empty() || self.run.is_some() {
             return false;
@@ -753,7 +664,6 @@ impl Dispatcher<'_> {
         true
     }
 
-    /// Admits the listeners that joined before entry `seq` was queued.
     fn admit(&mut self, seq: u64) {
         while self
             .joiners
@@ -803,7 +713,6 @@ impl Dispatcher<'_> {
 
     fn change(&self, event: ChangeEvent) -> Change {
         let cursor = match self.source {
-            // Another process moves a reading handle's cursor.
             Source::Saves => self.held_cursor(),
             Source::Follow => self.cursor.clone(),
         };
@@ -827,7 +736,6 @@ impl Dispatcher<'_> {
             .unwrap_or_default()
     }
 
-    /// Tells one listener one change. A listener that faults is removed.
     fn deliver(&mut self, slot: &mut Slot, change: Change) -> bool {
         match catch_unwind(AssertUnwindSafe(|| slot.listener.changed(&change))) {
             Ok(()) => true,
@@ -844,7 +752,6 @@ impl Dispatcher<'_> {
         }
     }
 
-    /// Tells every listener the change `each` makes for it, if it makes one.
     fn tell_each(&mut self, mut each: impl FnMut(&mut Slot) -> Option<Change>) {
         let mut slots = std::mem::take(&mut self.slots);
         slots.retain_mut(|slot| match each(slot) {
@@ -878,7 +785,6 @@ impl Dispatcher<'_> {
             }
             Told::Ended(result) => self.source_ended(result),
             Told::Recovered => {
-                // The call moved the cursor.
                 self.cursor = self.held_cursor();
                 self.clear_outage();
             }
@@ -915,8 +821,6 @@ impl Dispatcher<'_> {
         }
     }
 
-    /// A request reached the server. Answers whether any listener was told it
-    /// had not.
     fn clear_outage(&mut self) -> bool {
         let told = self.outage.take().is_some() | self.slots.iter().any(|slot| slot.unreachable);
         if told {
@@ -948,8 +852,6 @@ impl Dispatcher<'_> {
     }
 }
 
-/// Reads the data version of a store another process writes, and hands each
-/// version it finds, so a listener that read an earlier one is told.
 pub(crate) fn read_saves(
     read: &dyn Fn() -> Result<i64>,
     stop: &AtomicBool,
