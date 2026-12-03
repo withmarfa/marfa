@@ -1,12 +1,3 @@
-/**
- * Conformance for POST /items/titles: the items titled by each of many names,
- * the fold a name and a title are compared by, what the answer leaves out,
- * and the caps.
- *
- * The fold cases are `fixtures/name-fold.json`, which the core's unit tests
- * and this file are both held to.
- */
-
 import { readFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { v7 as uuidv7 } from "uuid";
@@ -52,7 +43,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** A title no other test of this run uses. */
 function unique(label: string): string {
   return `${label} ${uuidv7()}`;
 }

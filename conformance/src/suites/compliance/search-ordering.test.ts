@@ -3,17 +3,7 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 
-/**
- * What a search takes beside its words: an update-time bound, a sort and a
- * direction (`search-and-filters/search-sort-relevance` to
- * `search-and-filters/search-cursor-parameters`).
- *
- * Four items share a word. They are made oldest first, so `created_at` and
- * `updated_at` run in that order, `occurred_at` runs the other way, a
- * shorter body ranks higher, `title` orders them alphabetically and the last
- * has none. Two further items hold the same body and no title, so they tie on
- * relevance and on the property.
- */
+// Four items share a word, made oldest first, so `created_at` and `updated_at` run in that order and `occurred_at` the other way; two more tie on body and have no title.
 let client: MarfaClient;
 let ctx: TestContext;
 let word: string;
@@ -178,7 +168,6 @@ describe("search ordering", () => {
         byRelevance.indexOf(twinB),
       );
     }
-    // A property no item holds ties every hit.
     const none = await ids({ sort: "properties.nothing_here" });
     expect(none).toEqual([...all].sort());
     expect(
@@ -263,7 +252,6 @@ describe("search update-time bounds", () => {
         direction: "desc",
       }),
     ).toEqual(plain);
-    // And with neither, the order is the ranking, not updated_at ascending.
     expect(await ids({ updated_after: a.updated_at })).toEqual(await ids());
   });
 });

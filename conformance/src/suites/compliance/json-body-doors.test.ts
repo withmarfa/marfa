@@ -38,7 +38,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Published doors whose body is not JSON, each with why. */
 const NOT_JSON: Record<string, string> = {
   "POST /blobs": "the bytes of a blob",
   "POST /restore": "a gzip archive",
@@ -48,10 +47,8 @@ const NOT_JSON: Record<string, string> = {
   "POST /oauth/device-authorization": "a form, as RFC 8628 defines",
 };
 
-/** A published door that takes JSON and refuses in the shape of RFC 7591. */
 const REGISTRATION = "POST /oauth/register";
 
-/** One way of sending a body that is not sent as JSON. */
 const WAYS: {
   name: string;
   headers: Record<string, string>;
@@ -122,7 +119,6 @@ async function itemTags(id: string): Promise<unknown> {
   return { tags: metadata.tags, extensions: metadata.extensions };
 }
 
-/** The run's private local socket, which `pnpm marfa:up` writes. */
 function socket(): string {
   const path = process.env.MARFA_CONTROL_SOCKET;
   expect(path, "MARFA_CONTROL_SOCKET is required").toBeTruthy();
@@ -314,7 +310,6 @@ describe("the doors that lost or broke data without a JSON Content-Type", () => 
   });
 });
 
-/** What a JSON door answers a body not sent as JSON (`errors/json-content-type`). */
 async function expectRefusedAsNotJson(): Promise<void> {
   const res = await fetch(`${apiUrl}/items`, {
     method: "POST",
@@ -443,7 +438,6 @@ describe("a request the door would refuse before it reads the body", () => {
     const way = plainTextWay();
 
     const wrong: string[] = [];
-    // Claim and a host's link redemption take no credential.
     const doors = (await jsonDoors()).filter(
       (door) =>
         door !== "POST /owner" && door !== "POST /connector-hosts/redeem",
@@ -587,7 +581,6 @@ describe("an Idempotency-Key reused with a body sent under another Content-Type"
     });
   }
 
-  /** How many notes this file's key holds whose body is the key written. */
   async function written(key: string): Promise<number> {
     const listed = await client.listItems({
       source: ctx.source,

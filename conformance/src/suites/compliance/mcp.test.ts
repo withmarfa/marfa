@@ -27,11 +27,6 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-/**
- * The MCP endpoint (`mcp/*`): who may call it, which tools a credential is
- * offered, and how the tools that change items guard what they change.
- */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -68,7 +63,6 @@ function post(headers: Record<string, string>): Promise<Response> {
   });
 }
 
-/** A key of this file's own, with the type map and permissions given. */
 async function keyWith(
   label: string,
   typePermissions: Record<string, "read" | "write">,
@@ -116,7 +110,6 @@ async function anyStateOf(id: string): Promise<string | undefined> {
   return listed.data.data[0]?.state;
 }
 
-/** A note that is `parent-of` `children` other notes. */
 async function family(children: number): Promise<string> {
   const parent = await note("parent");
   for (let i = 0; i < children; i++) {
@@ -303,9 +296,6 @@ describe("which tools a credential is offered", () => {
     } finally {
       await none.close();
     }
-    // The group endpoints offer the same credential the tools that need no
-    // type: the documentation search and the source tools, and the webhook
-    // tools its permission allows, which work.
     const schema = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/schema");
     try {
       expect(await toolNames(schema)).toEqual(EVERY_CREDENTIAL_SCHEMA_TOOLS);
@@ -385,7 +375,6 @@ describe("marfa_find", () => {
       ) as { items: { id: string; title: string; snippet?: string }[] };
       const byId = new Map(found.items.map((row) => [row.id, row]));
       expect(byId.get(seen)?.title).toBe("Comment On Plan");
-      // The body is no longer the name, so the preview shows all of it.
       expect(byId.get(seen)?.snippet).toBe("Looks good");
       expect(byId.get(hidden)?.title).toBe("On the secret");
       expect(JSON.stringify(found)).not.toContain("Secret host");
@@ -570,7 +559,6 @@ describe("marfa_find when more items match than it returns", () => {
 });
 
 describe("marfa_get", () => {
-  /** How long a tool answer's text may be. */
   const ANSWER_BUDGET = 40_000;
 
   async function readByParts(id: string, field: string, from: number) {
@@ -680,8 +668,6 @@ describe("marfa_update", () => {
     });
     expect(error.conflicting_fields).toEqual(["body"]);
 
-    // A clear is a change: a field cleared that a write since changed is
-    // named, and one cleared that nothing changed since is not.
     const held = await client.createItem({
       type: "core.note",
       properties: { body: "kept", title: "Old" },
@@ -713,7 +699,6 @@ describe("marfa_update", () => {
     });
     expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
 
-    // A field change that collides with nothing made since is refused too.
     const change = {
       id: made.id,
       properties: { title: "Renamed" },
@@ -753,8 +738,6 @@ describe("marfa_update state", () => {
     expect((await client.transitionItem(made.id, "archived")).status).toBe(200);
     expect((await client.deleteItem(made.id)).status).toBe(200);
 
-    // Lifecycle moves keep the version, so only from tells the agent's read
-    // of an archived item from the item as it is now.
     const stale = toolError(
       await callTool(mcp, "marfa_update", {
         id: made.id,
@@ -1020,7 +1003,6 @@ describe("marfa_delete", () => {
 });
 
 describe("the schema and admin endpoints", () => {
-  /** A key that writes every type, registers types and changes the schema. */
   async function schemaKey(label: string): Promise<string> {
     return keyWith(
       label,
@@ -1108,7 +1090,6 @@ describe("the schema and admin endpoints", () => {
       expect(await toolNames(admin)).toEqual(ADMIN_TOOLS);
       const health = toolResult(await callTool(admin, "marfa_health", {}));
       expect(health.health).toMatchObject({ status: expect.any(String) });
-      // None of the withheld tasks is a choice any tool offers.
       const { tools } = await admin.client.listTools();
       const choices = (name: string, field: string): unknown[] => {
         const schema = tools.find((tool) => tool.name === name)?.inputSchema as
@@ -1292,9 +1273,6 @@ describe("the schema and admin endpoints", () => {
       "2026-07-28",
       "/mcp/schema",
     );
-    // A file fetched from a web address, a webhook, a backup to an object
-    // store, a copy removed from one, the heartbeat, error tracking and a
-    // release download each reach outside.
     const outward = [
       "marfa_change_settings",
       "marfa_create",
@@ -1329,11 +1307,6 @@ describe("the schema and admin endpoints", () => {
 
 type Path = "/mcp" | "/mcp/schema" | "/mcp/admin";
 
-/**
- * Connections at each endpoint that between them are offered every tool it
- * serves: a key that writes every type, and one that holds every owner
- * permission, which no one key this file can mint holds together.
- */
 async function everyEndpoint(
   label: string,
 ): Promise<Record<Path, McpConnection[]>> {
@@ -1492,7 +1465,6 @@ describe("what a client is told about the tools", () => {
           expect(instructions).toMatch(/only once they agree/);
         }
       }
-      // Each endpoint has its own.
       expect(seen.size).toBe(3);
     } finally {
       await closeAll(endpoints);
@@ -1513,7 +1485,6 @@ describe("what a client is told about the tools", () => {
         redirect: "manual",
       });
       await answered.body?.cancel();
-      // Signed out, the page sends the browser to sign in, so it exists.
       expect([200, 302, 303]).toContain(answered.status);
       const missing = await fetch(new URL("/auth/owner/no-such-page", apiUrl), {
         redirect: "manual",
@@ -1634,7 +1605,6 @@ describe("marfa_revoke_key", () => {
     await admin?.close();
   });
 
-  /** A key the revoker made, so it is one the revoker may revoke. */
   async function target(label: string): Promise<{ id: string; key: string }> {
     const made = toolResult(
       await callTool(admin, "marfa_manage_key", {
@@ -1686,7 +1656,6 @@ describe("marfa_revoke_key", () => {
     const preview = toolResult(
       await callTool(admin, "marfa_revoke_key", { id }),
     );
-    // The management key holds keys.manage, so it reaches the same key.
     const management = process.env.MARFA_MANAGEMENT_KEY;
     if (!management) throw new Error("MARFA_MANAGEMENT_KEY is required");
     const other = await connectMcp(
@@ -1726,7 +1695,6 @@ describe("marfa_manage_webhook", () => {
     await admin?.close();
   });
 
-  /** A receiver address no test listens on; nothing here waits for a delivery. */
   function address(path: string): string {
     return `http://127.0.0.1:9/${ctx.runId}/${path}`;
   }
@@ -2101,7 +2069,6 @@ describe("marfa_move_items", () => {
 });
 
 describe("a tool call keeps the rules of the API operation it makes", () => {
-  /** What an operation of the API answered a refused call with. */
   async function api(
     key: string,
     method: string,

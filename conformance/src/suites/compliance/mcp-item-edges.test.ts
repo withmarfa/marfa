@@ -20,8 +20,6 @@ import {
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/** The edges an item write over MCP carries, by edge type ID and by reverse name. */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -67,7 +65,6 @@ async function link(from: string, type: string, to: string): Promise<void> {
   expect(made.status, JSON.stringify(made.error)).toBe(201);
 }
 
-/** The from items of the edges of `type` that reach `id`, sorted. */
 async function sourcesOf(id: string, type: string): Promise<string[]> {
   const listed = await client.listItemBackrefs(id, { edge_type: type });
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -80,7 +77,6 @@ async function targetsOf(id: string, type: string): Promise<string[]> {
   return listed.data.data.map((edge) => edge.to_id).sort();
 }
 
-/** Every item that holds `mark` as its body, the trashed ones too. */
 async function savedAs(mark: string): Promise<string[]> {
   const listed = await client.listItems({
     state: "any",
@@ -116,7 +112,6 @@ async function created(
   return { id: result.id as string, version: result.version as number };
 }
 
-/** What a refused create answered, having shown that it saved nothing. */
 async function refusedCreate(
   edges: Record<string, string[]>,
   as: McpConnection = mcp,
@@ -147,7 +142,6 @@ async function connectScoped(
   return connectMcp(apiUrl, minted.data.key, "2026-07-28", "/mcp/schema");
 }
 
-/** The reverse name of an edge type registered with `rest`. */
 async function reverseOf(
   label: string,
   rest: Record<string, unknown>,
@@ -408,7 +402,6 @@ describe("marfa_bulk_save edges", () => {
 });
 
 describe("the order an item write asks a reverse name's refusals in", () => {
-  /** Saves an item through `as` and returns a function that upserts it again. */
   async function saved(as: McpConnection) {
     const sourceId = `s-${randomUUID()}`;
     const send = async (extra: Record<string, unknown> = {}) => {
@@ -510,7 +503,6 @@ describe("the order an item write asks a reverse name's refusals in", () => {
       expect(await updated(as, parent.id)).toBe("type_not_permitted");
       expect(await updated(writes, parent.id)).toBe("edge_type_not_permitted");
 
-      // A key that can't read the edge type isn't told which item is the parent.
       const { id, send } = await saved(as);
       await link(parent.id, "parent-of", id);
       for (const named of [parent.id, other.id]) {

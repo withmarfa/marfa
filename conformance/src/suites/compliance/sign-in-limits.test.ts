@@ -13,14 +13,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-/**
- * The limits on password sign-in and device code lookups that count across
- * addresses: every address together, and an IPv6 address by its /64. A
- * fixture talks from one address, so each server here believes a header
- * naming the client's address. The window shared by every address holds
- * strangers out for an hour once it fills, so each case that fills it has a
- * server of its own.
- */
+// Each server believes a header naming the client's address, since a fixture has one; the shared window locks strangers out for an hour once full, so each filling case has its own server.
 let shared: FreshServer;
 let account: FreshServer;
 let every: FreshServer;
@@ -107,7 +100,6 @@ afterAll(async () => {
   ]);
 }, 10 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The sign-in form's answer for a password from `address`, the redirect not followed. */
 async function signIn(
   server: FreshServer,
   password: string,
@@ -128,7 +120,6 @@ async function signIn(
   return response;
 }
 
-/** One wrong password at `username`, answered in full. */
 async function attempt(
   server: FreshServer,
   username: string,
@@ -144,7 +135,6 @@ async function attempt(
   return { status: response.status, outcome: signInOutcome(response) };
 }
 
-/** The `name=value` of the cookie a response sets whose name ends in `name`. */
 function setCookie(response: Response, name: string): string | undefined {
   return response.headers
     .getSetCookie()
@@ -152,7 +142,6 @@ function setCookie(response: Response, name: string): string | undefined {
     .find((pair) => pair.split("=")[0]?.endsWith(name));
 }
 
-/** A device cookie from a sign-in with the right password. */
 async function deviceCookie(
   server: FreshServer,
   address: string,
@@ -165,7 +154,6 @@ async function deviceCookie(
   return device!;
 }
 
-/** The refused sign-ins the audit log holds with `reason`, newest first. */
 async function refusals(
   server: FreshServer,
   reason: string,
@@ -181,7 +169,6 @@ async function refusals(
   return data.filter((entry) => entry.details?.reason === reason);
 }
 
-/** How many refused sign-ins the audit log holds with `reason`. */
 async function refusalsLogged(
   server: FreshServer,
   reason: string,
@@ -189,7 +176,6 @@ async function refusalsLogged(
   return (await refusals(server, reason)).length;
 }
 
-/** Spends the window every address shares with ten wrong passwords from each of ten addresses. */
 async function fillAccount(server: FreshServer, block: number): Promise<void> {
   for (let a = 1; a <= 10; a++) {
     for (let i = 0; i < 10; i++) {
@@ -209,7 +195,6 @@ async function fillAccount(server: FreshServer, block: number): Promise<void> {
   ).toBe("too_many_attempts");
 }
 
-/** Recovers the owner's password, as it was, through the private control socket. */
 async function recover(server: FreshServer): Promise<void> {
   const recovered = await controlRequest(
     server.controlSocket,
@@ -219,7 +204,6 @@ async function recover(server: FreshServer): Promise<void> {
   expect(recovered.status).toBe(200);
 }
 
-/** Where the device code entry form sends a browser entering `code`. */
 async function enter(
   server: FreshServer,
   code: string,
@@ -291,8 +275,6 @@ describe("password sign-in", () => {
     expect(signInOutcome(elsewhere)).toBe("too_many_attempts");
     expect(signInAnswerOf(elsewhere).wait).toBeGreaterThan(0);
 
-    // The form names the shared window's wait, which runs for an hour and
-    // not the fifteen minutes an address is held for.
     const wait = signInAnswerOf(elsewhere).wait!;
     expect(wait).toBeGreaterThan(15 * 60);
     expect(wait).toBeLessThanOrEqual(60 * 60);
@@ -379,9 +361,6 @@ describe("password sign-in", () => {
     );
     expect(waits[0]).toBeGreaterThan(15 * 60);
     expect(Math.abs(waits[0]! - waits[1]!)).toBeLessThanOrEqual(1);
-    // Fifty of the hundred were at the owner's username, so the owner's share
-    // has room: the right password signs in from a browser the server does
-    // not know, and so does the known device.
     expect(
       signInOutcome(await signIn(every, OWNER.password, "203.0.113.53")),
     ).toBe("signed_in");
@@ -488,8 +467,7 @@ describe("password sign-in", () => {
     }
     expect(await refusalsLogged(noted, "too_many_attempts")).toBe(1);
 
-    // The shared window runs an hour, so it still refuses, and a new quarter
-    // hour records its first refusal.
+    // The shared window runs an hour, so it still refuses, and a new quarter hour records its first refusal.
     await noted.advanceClock(15 * 60 * 1000);
     for (let n = 1; n <= 10; n++) {
       const refused = await signIn(
@@ -663,7 +641,6 @@ describe("counting only wrong passwords", () => {
   }, 240_000);
 
   it("forgets every known device when the password is recovered", async () => {
-    // A recovery also starts every password count afresh.
     await recover(known);
     const before = await deviceCookie(known, "172.17.0.1");
     await recover(known);
@@ -820,7 +797,6 @@ describe("a confirmed move of the sign-in address", () => {
         },
       });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-      // An https address reads its device cookie under another name.
       const old = `__Host-marfa_device=${before.slice(before.indexOf("=") + 1)}`;
       const after = await deviceCookie(own, "172.18.0.2");
       await fillAccount(own, 3);
@@ -861,7 +837,6 @@ describe("device code lookups", () => {
   }, 120_000);
 
   it("names the later end when a lookup meets a spent address limit and a spent instance limit", async () => {
-    // The instance's window opens first, so it ends first.
     await enter(timed, "QQ300000", "198.51.100.1");
     await timed.advanceClock(10 * 60_000);
     // This address spends its own ten in a window that ends nine minutes
@@ -870,9 +845,8 @@ describe("device code lookups", () => {
       expect(
         await enter(timed, `QQ31000${String(i)}`, "203.0.113.9"),
       ).toContain("error=invalid_code");
+    // The instance's window ended and opens again, and ten other addresses fill its hundred.
     await timed.advanceClock(6 * 60_000);
-    // The instance's window ended and opens again, and ten other addresses
-    // fill its hundred.
     for (let a = 1; a <= 10; a++)
       for (let i = 0; i < 10; i++)
         expect(

@@ -23,12 +23,7 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * Installing a plugin's bundle, its provenance on the types it registers, a
- * newer version that only adds, removing it, and its record in an archive.
- * Each server is the fixture's own, since a plugin's types are the instance's
- * and an export and a restore are the whole instance's.
- */
+// A server of its own for each: a plugin's types are the instance's, and an export and a restore are the whole instance's.
 const TICKET = "common.ticket";
 const SPIKE = "common.ticket.spike";
 const EDGE = "blocks";
@@ -89,7 +84,6 @@ function bundle(name: string, fields: Partial<Bundle> = {}): Bundle {
   };
 }
 
-/** A bundle of one type of its own, under `root`, so tests do not share types. */
 function single(name: string, id: string, fields: Partial<Bundle> = {}) {
   return bundle(name, {
     types: [
@@ -115,7 +109,6 @@ let owner: MarfaClient;
 let elsewhere: MarfaClient;
 let keysMinted = 0;
 
-/** A key minted by local authority: an owner's key, holding what it names. */
 async function ownerKey(
   server: FreshServer,
   permissions: string[],
@@ -625,7 +618,6 @@ describe("a newer version of an installed plugin", () => {
   });
 });
 
-/** A root type with a status field, a list of entries and a table, at `version`. */
 function shapes(
   version: string,
   change: (thing: Record<string, any>) => void = () => {},
@@ -1189,7 +1181,6 @@ describe("a version 2 archive's provenance and install records", () => {
 
 describe("who writes a type's guidance", () => {
   it("refuses guidance to an owner's key an app minted, on registration and on install, and takes both without it", async () => {
-    // An app is offered a root's wildcard only once the instance holds a type under it.
     const seeded = await owner.registerType({
       id: "minted.seed",
       fields: { title: { type: "string" } },
@@ -1246,7 +1237,6 @@ describe("who writes a type's guidance", () => {
 });
 
 describe("installing a plugin with a connector", () => {
-  /** Sends `text` as the body, so the test knows the bytes the server received. */
   async function sent(key: string, text: string) {
     const response = await fetch(`${origin.apiUrl}/plugins`, {
       method: "POST",

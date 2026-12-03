@@ -17,13 +17,7 @@ import { DISK_ONLY } from "../../utils/own-blob-server.js";
 import { heldWhenHealthAnswered } from "../../utils/held-when-answered.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-/**
- * `GET /health` answered while each long job runs, between two of its steps
- * (`instance/long-job-health`); `heldWhenHealthAnswered` says how the order
- * is witnessed. The credential clean-up's case is in
- * `long-job-health-credentials.test.ts`, and the archive restore's, which
- * holds the writer throughout, in `long-job-health-restore.test.ts`.
- */
+// `heldWhenHealthAnswered` witnesses that health answers between two steps of each job.
 let server: FreshServer;
 
 /** Notes enough that each job has dozens of steps between its two holds. */

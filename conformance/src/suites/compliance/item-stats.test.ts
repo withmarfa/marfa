@@ -104,8 +104,6 @@ describe("GET /items/stats", () => {
     expect(expression.ok, JSON.stringify(expression.error)).toBe(true);
     expect(expression.data).toEqual({ active: 1 });
 
-    // A filter the listing refuses is refused here too, rather than counted
-    // as if it matched everything.
     const unknownType = await client.rawRequest<unknown>(
       `/items/stats?type=${encodeURIComponent(`user.unregistered_${ctx.runId.replace(/[^a-z0-9]/g, "")}`)}`,
     );
@@ -164,8 +162,6 @@ describe("GET /items/stats", () => {
       expect(res.status, JSON.stringify(res.error)).toBe(200);
       return res.data;
     };
-    // The folder is left out by default and counted under the token, beside
-    // the same note, so the count that rose is the system one.
     expect(Object.keys(await byType(""))).not.toContain("system.folder");
     const withSystem = await byType("&include=hidden");
     expect(withSystem["system.folder"]).toBe(1);

@@ -41,7 +41,6 @@ beforeAll(async () => {
   originalConfig = current.data as Record<string, unknown>;
 });
 
-/** Replace the configuration and require the door to have accepted it. */
 async function setConfig(
   config: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -60,10 +59,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * A writer identified by a specific `source`: a write naming none is stamped
- * with its credential's own, so a distinct source is a distinct credential.
- */
 async function clientWithSource(
   label: string,
   source: string,
@@ -79,7 +74,6 @@ async function clientWithSource(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: keyResp.data.key });
 }
 
-/** Queue a bulk action, poll its job until terminal, and return the result. */
 async function runBulkAction(
   input: BulkActionInput,
 ): Promise<BulkActionResponse> {
@@ -122,14 +116,6 @@ describe("the configuration door", () => {
   });
 
   it("takes a body back as read, and refuses one addressed elsewhere", async () => {
-    // What a full-replacement door is actually used for: read it, change one
-    // lever, send it back. The identity is in every read, so a write that
-    // carried it would be refused by the strict shape if the field were
-    // merely unknown — and the refusal would read as a typo.
-    //
-    // Both halves, because either alone leaves the door wrong. Accepting any
-    // identity means a backup script pointed at the wrong host answers 200.
-    //
     // The precondition is set here rather than inherited from the test
     // above: the "changed nothing" check at the end only witnesses anything
     // while the refused body would have changed something, and a refusal
@@ -150,14 +136,10 @@ describe("the configuration door", () => {
     });
     expect(elsewhere.status).toBe(400);
     expect(elsewhere.error?.error.code).toBe("validation_error");
-    // The field named, not just the code: a caller sending a whole
-    // configuration object needs to be told which of its keys was the
-    // problem, and every other refusal on this door says so too.
     const errors = elsewhere.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.[0]?.path).toBe("instance_id");
 
-    // And it changed nothing, which the status code cannot state.
     const after = await client.getConfig();
     expect(after.data).toEqual(echoed);
   });
@@ -249,11 +231,7 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on rejects the same unknown property arriving through the restore door", async () => {
-    // The lever is a property of the type, not of the door. The restore
-    // writes through the store directly, where validation runs loose, so
-    // an archive was the way around a lever the create door enforces —
-    // and a read afterwards serves the property back, undeclared and
-    // unmarked, under the type's current version.
+    // The restore writes through the store directly, where validation runs loose, so an archive bypassed a lever the create door enforces.
     await setConfig({
       enforcement: {
         strict_mode: { types: ["core.note"] },
@@ -327,10 +305,7 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on rejects the same unknown property through the bulk door, on both halves of an upsert", async () => {
-    // The door built for volume, reachable by any working key, writes
-    // through a store whose validation runs loose whatever the lever says,
-    // so the control `POST /items` enforces is one this door has to ask
-    // for itself, on both the items a page creates and the items it updates.
+    // The bulk door writes through a store whose validation runs loose, so it asks the lever itself, for both created and updated items.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
@@ -369,10 +344,6 @@ describe("strict_mode lever", () => {
     expect(acceptedCreate.data.counts.created).toBe(1);
     trackItem(ctx, created);
 
-    // And the update half of the same door, against the item just
-    // written. A door that refused an undeclared property on the items it
-    // creates and took it on the items it updates would be the defect
-    // restated rather than closed.
     const refusedUpdate = await client.bulkItems({
       items: [
         {
@@ -407,9 +378,6 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on rejects the same unknown property through the update door", async () => {
-    // An update door that validated loosely would let an item created under
-    // the lever be given the property it was refused at creation, one
-    // request later.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
@@ -445,15 +413,7 @@ describe("strict_mode lever", () => {
   });
 
   it("takes a patch naming only declared properties, whatever else the type requires", async () => {
-    // The lever refuses an undeclared key and nothing else. A strict
-    // parse answers two questions at once — it also refuses a property
-    // set missing a field the type requires — and the doors that hand it
-    // a complete set never meet the second. A patch is not a complete
-    // set: `core.message` requires `from`, so a patch setting only `body`
-    // reads as a missing required field to a strict parse, and the update
-    // doors would refuse an ordinary request under a message naming a
-    // cause that is not the cause. The store still asks for the required
-    // fields, against the merged item, and answers in its own words.
+    // A strict parse also refuses a property set missing a required field, and a patch is not a complete set (`core.message` requires `from`); the store checks required fields on the merged item.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.message"] } },
     });
@@ -479,8 +439,6 @@ describe("strict_mode lever", () => {
       "the patch was taken but the store did not keep the property it did not name",
     ).toBe("the sender the type requires");
 
-    // The same shape through the bulk door, which reaches this branch by
-    // resolving an item rather than by naming one.
     const viaBulk = await client.bulkItems({
       items: [
         {
@@ -508,9 +466,6 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on refuses the same unknown property per item of a bulk update_properties job", async () => {
-    // The filter-in door reaches every item a filter matches with one patch,
-    // so it asks the lever per item, of the patch rather than of the merge,
-    // and refuses only the items of a type the lever names.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
@@ -555,7 +510,6 @@ describe("strict_mode lever", () => {
         .not_a_real_field,
     ).toBe("x");
 
-    // A patch naming only declared properties applies to every item.
     const accepted = await runBulkAction({
       action: "update_properties",
       patch: { title: "declared" },
@@ -569,11 +523,6 @@ describe("strict_mode lever", () => {
   });
 
   it("default-off accepts through the bulk and update doors as it does through the create door", async () => {
-    // The other half of the lever, and the reason the two cases above are
-    // about the lever rather than about those doors: with nothing
-    // configured, both take the property and serve it back. A door that
-    // refused it regardless would be a second rule wearing the first
-    // one's name.
     await setConfig({});
     const id = uuidv7();
     const bulk = await client.bulkItems({
@@ -607,10 +556,6 @@ describe("strict_mode lever", () => {
   });
 
   it("default-off accepts through the restore door as it does through the create door", async () => {
-    // The other half of the lever, and the reason the case above is about
-    // the lever rather than about archives: with nothing configured, both
-    // doors take the property. A restore that refused it regardless would
-    // be a second rule wearing the first one's name.
     await setConfig({});
     const id = uuidv7();
     const restored = await getOwnerClient().restoreArchive(
@@ -755,9 +700,7 @@ describe("source_allowlist lever", () => {
   });
 
   it("asks it of every bulk entry, under the source the entry resolves to", async () => {
-    // A key whose own source is listed and which claims one that is not.
-    // The lever reads the source a write resolves to, so a claim is no way
-    // past it on either create door.
+    // The lever reads the source a write resolves to, so a claim is no way past it on either create door.
     const own = `${ctx.source}-bulk-own`;
     const claimed = `${ctx.source}-bulk-claimed`;
     await setConfig({
@@ -785,7 +728,6 @@ describe("source_allowlist lever", () => {
       source_id: sourceId,
     });
 
-    // The single create refuses the claimed source the list does not name.
     const single = await writer.createItem(entry(claimed, `${claimed}-single`));
     expect(single.status).toBe(403);
     expect(single.error?.error.details).toMatchObject({
@@ -813,8 +755,6 @@ describe("source_allowlist lever", () => {
       if (result.id !== undefined) trackItem(ctx, result.id);
     }
 
-    // Atomic, the page rolls back with the permission's status, and the
-    // entry before the refused one is gone with it.
     const rolled = await writer.bulkItems({
       items: [entry(own, `${own}-atomic`), entry(claimed, `${claimed}-atomic`)],
     });
@@ -1014,9 +954,6 @@ describe("source_allowlist lever", () => {
     const mine = await note(writer, "under the writer's source");
     const elsewhere = await note(client, "under the file's source");
 
-    // The list names the file's source and not the writer's own: an item
-    // under the writer's source is refused through every door, and one under
-    // the file's source is not.
     await setConfig({
       enforcement: {
         source_allowlist: { types: ["core.note"], sources: [ctx.source] },
@@ -1045,7 +982,6 @@ describe("source_allowlist lever", () => {
     expect(acted.errors?.[0]?.code).toBe("forbidden");
     expect(acted.errors?.[0]?.details).toMatchObject(refusal);
 
-    // A write that would leave the item as it stands is refused too.
     const held = await writer.getItem(mine.id);
     const same = { body: "under the writer's source" };
     const unchangedPatch = await writer.updateItem(mine.id, {
@@ -1374,13 +1310,6 @@ describe("source_filter lever", () => {
     expect(ids).not.toContain(rb.data.item.id);
   });
 
-  /**
-   * The lever applies per item, on every read that returns a set, so covering
-   * `/items` alone proves nothing. Each surface below reaches items by a
-   * different path: a different index, a stream, an aggregate. A filter
-   * applied in the list handler rather than in the query layer passes
-   * `/items` and fails these.
-   */
   it("narrows every read that returns a set, not just the list route", async () => {
     await setConfig({});
 
@@ -1410,8 +1339,6 @@ describe("source_filter lever", () => {
     expect(concealed.ok).toBe(true);
     trackItem(ctx, concealed.data.item.id);
 
-    // The tag listing, a facet of the listing: before the lever it counts both
-    // notes and names the tag only the concealed one carries.
     const tagCounts = async (): Promise<Record<string, number>> => {
       const tags = await client.listTags();
       expect(tags.ok).toBe(true);
@@ -1435,34 +1362,22 @@ describe("source_filter lever", () => {
       },
     });
 
-    // Full-text search: a separate index from the list query.
     const found = await client.search(marker, { limit: 50 });
     expect(found.ok).toBe(true);
     const searchIds = found.data.data.map((r) => r.item.id);
-    // Both directions. Asserting only the absence passes vacuously against a
-    // search that returned nothing at all, which is a plausible outcome — the
-    // write happened milliseconds earlier and indexing need not be synchronous
-    // — and would report the filter working when the index is simply empty.
+    // Both directions: asserting only the absence passes vacuously on an empty search result, since indexing need not be synchronous.
     expect(searchIds).toContain(shown.data.item.id);
     expect(searchIds).not.toContain(concealed.data.item.id);
 
-    // Export: a stream, built by a different reader from the paged list.
     const exported = await client.exportItems({ type: "core.note" });
     expect(exported.ok).toBe(true);
     expect(exported.data).not.toContain(concealed.data.item.id);
     expect(exported.data).toContain(shown.data.item.id);
 
-    // Stats: an aggregate, keyed by lifecycle state. It returns counts
-    // rather than items, so a filter applied while shaping a response instead
-    // of inside the query leaves this number unchanged while every other read
-    // narrows. The filter admits one source, so at minimum the note written
-    // by the other one stops counting.
     const statsAfter = await client.itemStats();
     expect(statsAfter.ok).toBe(true);
     expect(statsAfter.data["active"] ?? 0).toBeLessThan(activeBefore);
 
-    // Tags: a tag counted over hidden items would open to an empty listing, so
-    // the shared tag counts the one visible item and the other is not named.
     const tagsAfter = await tagCounts();
     expect(tagsAfter[marker]).toBe(1);
     expect(tagsAfter[`${marker}-hidden-only`]).toBeUndefined();
@@ -1541,15 +1456,7 @@ describe("source_filter lever", () => {
     }
   });
 
-  /**
-   * `GET /items/{id}` is deliberately exempt, and that is worth pinning.
-   *
-   * The lever narrows a result set; it is not an access-control gate, and the
-   * id read is already fenced by the caller's type permissions. Quietly adding it
-   * here would turn a filtered-out item into a 404 for a caller holding its id,
-   * which reads as data loss rather than as a filter. Without a test the
-   * exemption looks like an oversight and gets "fixed".
-   */
+  // `GET /items/{id}` is exempt on purpose: the lever narrows a result set and is not an access gate, so a filtered-out item would 404 for a caller holding its id.
   it("does not narrow a read by id", async () => {
     await setConfig({});
 
@@ -1696,13 +1603,11 @@ describe("source_filter lever", () => {
 });
 
 describe("a key's own levers", () => {
-  /** A note carrying a property `core.note` does not declare. */
   const undeclared = {
     type: "core.note",
     properties: { body: "with extras", not_a_real_field: "x" },
   };
 
-  /** A key the working key mints, writing notes, with the levers named. */
   async function keyWith(
     label: string,
     extra: Partial<ApiKeyRequest> = {},
@@ -1843,7 +1748,6 @@ describe("a key's own levers", () => {
   it("names the field a lever lacks, on the mint and on the update", async () => {
     const lever = { source_filter: { sources: [ctx.source] } };
     const field = "enforcement_override.source_filter.types";
-    // One fault, one answer: the update is held to the mint's refusal.
     const minted = await client.createKey({
       label: "levers-lacking",
       source: `${ctx.source}-levers-lacking`,
@@ -1905,7 +1809,6 @@ describe("a key's own levers", () => {
         enforcement_override: null,
       }),
     ];
-    // A caller holding `keys.manage` is held to the same permission.
     const managing = await getManagementClient().createKey({
       label: "levers-manager",
       source: `${ctx.source}-levers-manager`,

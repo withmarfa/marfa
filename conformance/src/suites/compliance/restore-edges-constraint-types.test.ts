@@ -12,14 +12,6 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A real round trip on throwaway servers: the archive is exported from an
- * instance that force-deleted an item type while an edge type's constraints
- * still named it and edges between its items stood, restored into a fresh
- * one, and the edges the second instance holds are compared with the first's.
- * The state is the instance's own, made through the HTTP API alone: two
- * registrations, items, edges, and `DELETE /types/{id}?force=true`.
- */
 let origin: FreshServer;
 let destination: FreshServer;
 let third: FreshServer;
@@ -60,7 +52,6 @@ async function archiveOf(client: MarfaClient) {
   return exported.data;
 }
 
-/** Every edge an instance holds, whole, in id order. */
 async function edgesOf(client: MarfaClient) {
   const listed = await client.listEdges({ limit: 200 });
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -68,7 +59,6 @@ async function edgesOf(client: MarfaClient) {
   return [...listed.data.data].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** The archive with each named line file rewritten, every other entry as it was. */
 function rewritten(
   archive: Uint8Array,
   changes: Partial<Record<LineFile, (body: string) => string>>,
@@ -78,7 +68,6 @@ function rewritten(
   ).reduce((held, [name, edit]) => editLineFile(held, name, edit), archive);
 }
 
-/** The ids of the item types an `instance.ndjson.gz` body registers. */
 function registeredTypeIds(body: string) {
   return body
     .split("\n")
@@ -89,7 +78,6 @@ function registeredTypeIds(body: string) {
     });
 }
 
-/** One `edges.ndjson.gz` line for an edge no instance wrote. */
 const edgeLine = (from_id: string, to_id: string, edge_type: string) =>
   `${JSON.stringify({
     edge: { id: uuidv7(), from_id, to_id, edge_type, properties: {} },
@@ -101,7 +89,6 @@ interface Story {
   task: string;
 }
 
-/** Two papers, a note and a task on the origin. */
 async function populate(source: MarfaClient): Promise<Story> {
   expect(
     (
@@ -154,7 +141,6 @@ async function link(
   expect(made.status, JSON.stringify(made.error)).toBe(201);
 }
 
-/** An ordinary write the registered constraint refuses. */
 async function expectRefused(
   client: MarfaClient,
   from_id: string,
@@ -170,11 +156,6 @@ async function expectRefused(
   expect(refused.error?.error.code).toBe("edge_constraint_violation");
 }
 
-/**
- * Exports the origin and restores into the destination and the destination's
- * own export into the third, and asserts that every instance holds the same
- * items and edges and that the paper type is registered on none of them.
- */
 async function roundTrip(
   source: MarfaClient,
   expected: { edges: number; items: number },
@@ -233,20 +214,14 @@ describe("an edge whose endpoint constraint names a force-deleted item type", ()
       edgeTypes.data.data.find((t) => t.id === type)?.from_type_constraints,
     ).toEqual([PAPER]);
 
-    // Ordinary writes are unchanged: an end of an unregistered type is still
-    // refused by the constraint, and so is a registered one.
     await expectRefused(source, papers[1], note, type);
     await expectRefused(source, note, papers[1], type);
 
-    // `GET /export` in both formats succeeds.
     const lines = await source.exportItems({ state: "any" });
     expect(lines.status).toBe(200);
     expect(lines.data).toContain(`"edge_type":"${type}"`);
     const exported = await roundTrip(source, { edges: 2, items: 4 });
 
-    // A restore still holds an edge to the constraint of a registered end: a
-    // note is no paper, so it is refused as a source, and the same archive
-    // restores the edges it carries beside it.
     const crafted = rewritten(exported, {
       edges: (body) => body + edgeLine(note, papers[0], type),
     });
@@ -288,9 +263,6 @@ describe("an edge whose endpoint constraint names a force-deleted item type", ()
     await expectRefused(source, note, task, type);
     const exported = await roundTrip(source, { edges: 3, items: 4 });
 
-    // The registered type the list names still decides for a registered end,
-    // and an end of a registered type that the list does not name is
-    // refused, whichever end it is.
     const crafted = rewritten(exported, {
       edges: (body) =>
         body +
@@ -319,8 +291,6 @@ describe("an edge whose endpoint constraint names a force-deleted item type", ()
     await link(source, papers[1], note, type);
     const whole = await archiveOf(source);
 
-    // The archive as a build wrote it before the type was deleted, and as one
-    // that carried no registration of the type holds the same items.
     const registrations = (archive: Uint8Array) =>
       readLineFile(archive, "instance") ?? "";
     expect(registeredTypeIds(registrations(whole))).toContain(PAPER);
@@ -350,7 +320,6 @@ describe("an edge whose endpoint constraint names a force-deleted item type", ()
     const reader = working(destination);
     expect(await edgesOf(reader)).toEqual(await edgesOf(source));
     expect((await reader.getType(PAPER)).status).toBe(404);
-    // The edge type came with its constraints, and a note is still no paper.
     await expectRefused(reader, note, papers[0], type);
   }, 240_000);
 });

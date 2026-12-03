@@ -1,7 +1,3 @@
-/**
- * An `occurred_at` is an RFC 3339 date-time: the zone is required, a fraction
- * is optional, and a reduced form is refused.
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";

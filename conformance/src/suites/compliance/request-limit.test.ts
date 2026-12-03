@@ -32,7 +32,6 @@ async function named(): Promise<number> {
     .max_request_bytes;
 }
 
-/** Sends a body of more than `bytes`, which only the cap can refuse first. */
 function sendPast(bytes: number): Promise<Response> {
   return fetch(`${server!.apiUrl}/items`, {
     method: "POST",
@@ -57,7 +56,6 @@ describe("the request cap at the root", () => {
         env: { MARFA_MAX_REQUEST_BYTES: String(RAISED_CAP_BYTES) },
       });
       expect(await named()).toBe(RAISED_CAP_BYTES);
-      // Read whole and judged on its fields: no longer refused for its size.
       const read = await sendPast(DEFAULT_CAP_BYTES);
       expect(read.status).not.toBe(413);
       expect(read.status).toBeLessThan(500);

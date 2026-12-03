@@ -26,7 +26,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** What an archive holds: shape faults, and a `string` with a `format` a type absorbs. */
 const FAULTS: Record<string, Record<string, unknown>> = {
   list: { type: "array" },
   pick: { type: "enum" },
@@ -35,7 +34,6 @@ const FAULTS: Record<string, Record<string, unknown>> = {
   link: { type: "string", format: "url", enum_values: ["a"] },
 };
 
-/** What a registration would have stored for them. */
 const STORED: Record<string, Record<string, unknown>> = {
   ...FAULTS,
   link: { type: "url", enum_values: ["a"] },

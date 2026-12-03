@@ -51,8 +51,7 @@ describe("the 100-tags-per-item limit", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
 
-    // Nothing was written: the same natural key is a create, not an upsert
-    // onto an item the refusal left behind.
+    // Nothing was written, so the same natural key is a create, not an upsert.
     const accepted = await client.createItem(
       createNote({
         source: ctx.source,

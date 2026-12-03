@@ -16,12 +16,7 @@ import {
 } from "../../utils/mcp.js";
 import { itemsStatus } from "../../utils/signed-in.js";
 
-/**
- * Who may widen a key, grant any source as a claim, and mint an owner's key
- * from an app. An app's access token needs a person's approval, and an
- * instance has one owner, which the run's shared server does not have, so
- * this file boots a server of its own.
- */
+// A server of its own: an app's access token needs a person's approval, and an instance has one owner.
 let server: FreshServer;
 
 interface Answer {
@@ -84,7 +79,6 @@ function minted(answer: Answer): Key {
   return answer.body as unknown as Key;
 }
 
-/** A key the local command mints, which no app made. */
 async function localKey(
   label: string,
   body: Record<string, unknown> = {},
@@ -102,7 +96,6 @@ async function mintBy(
   );
 }
 
-/** The key as the listing answers it, or undefined once it is gone. */
 async function listed(id: string): Promise<Key | undefined> {
   const answer = await local("GET", "/keys");
   expect(answer.status).toBe(200);
@@ -529,8 +522,6 @@ describe("widening a key", () => {
       ...reach,
       permissions: [...reach.permissions, "keys.manage"],
     });
-    // A mint-only caller reaches a key within its access; with keys.manage
-    // the caller reaches one the local command made.
     const ownTarget = await mintBy(minter.key, "minters-target", {
       type_permissions: { "core.note": "read" },
     });
@@ -592,7 +583,6 @@ describe("widening a key", () => {
     for (const [change, scope] of [
       [{ permissions: ["webhooks.manage"] }, "webhooks.manage"],
       [{ type_permissions: { "core.task": "read" } }, "core.task:read"],
-      // The key keeps a permission the caller lacks, beside what it gains.
       [{ type_permissions: { "core.note": "write" } }, "audit.read"],
     ] as const) {
       const refused = await call(
@@ -890,8 +880,6 @@ describe("keys made through the MCP tool marfa_manage_key", () => {
   });
 
   it("refuses owner_key through an app that does not hold keys.manage, and both fields where a key is narrowed", async () => {
-    // The app is answered with the scope it lacks, which a client asks the
-    // person for (`keys-and-oauth/mcp-challenge-scope`).
     await expect(
       make(await adminOf(mintOnly), "mcp-owner-refused", { owner_key: true }),
     ).rejects.toThrow('required "keys.manage"');

@@ -14,11 +14,6 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-/**
- * A `marfa_delete` confirmation works once (`mcp/delete-single-use`,
- * `mcp/delete-repeated`).
- */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let mcp: McpConnection;
@@ -60,7 +55,6 @@ async function stateOf(id: string): Promise<string | null> {
   return read.ok ? read.data.item.state : null;
 }
 
-/** Trashes a new note on its confirmation, then restores it. */
 async function trashedAndRestored(): Promise<{ id: string; confirm: string }> {
   const id = await note("confirmed once");
   const preview = toolResult(

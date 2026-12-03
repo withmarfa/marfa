@@ -10,21 +10,10 @@ import {
 } from "../../utils/fresh-server.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-/**
- * What a write meets while a restore runs. A restore holds the write lock
- * from its first item to its commit, so a write issued meanwhile is refused
- * at once, and the only question is what the write is answered and where its
- * event lands among the restore's. Each test boots a server of its own: the restore
- * is large enough to be in flight for a while, and the run's server must not
- * carry its items or its settings.
- *
- * The writes are fired while the restore is in flight and not at an arranged
- * instant, so which of them land before, behind or past the restore is for the
- * server to decide. Every assertion holds for each of those outcomes.
- */
+// A server of its own per test: the restore stays in flight a while and the run's server must not carry its data; writes are untimed, so every assertion holds wherever they land.
 
 const RESTORED = 4_000;
-/** Enough items that the restore holds the writer well past `BUDGET_MS`. */
+// Enough items that the restore holds the writer well past `BUDGET_MS`.
 const RESTORED_PAST_THE_WAIT = 20_000;
 
 let ordered: FreshServer;
@@ -57,12 +46,7 @@ function ownerOf(server: FreshServer): MarfaClient {
   });
 }
 
-/**
- * Fires `write` until `running` settles, keeping at most `IN_FLIGHT` of them
- * waiting at once, and answers what each got. A write that waits holds a
- * connection, and a server whose accept queue is full resets the ones past it,
- * which says nothing about what a write is answered.
- */
+// Keeps at most `IN_FLIGHT` writes waiting: a server whose accept queue is full resets the extra ones, which says nothing about a write's answer.
 const IN_FLIGHT = 16;
 
 async function writesWhile<T>(
@@ -116,9 +100,6 @@ describe("a restore that commits", () => {
       );
 
       const restoring = ownerOf(ordered).restoreArchive(restore.bytes);
-      // A write the restore holds is refused `write_contention` and writes
-      // nothing (`archive/restore-writers-refused`); only the
-      // writes that committed have events to order.
       const answers = await writesWhile(restoring, async () => {
         const r = await worker.createItem({
           type: "core.note",
@@ -152,8 +133,6 @@ describe("a restore that commits", () => {
       const seen = events.filter((e) => wanted.has(idOf(e.data) ?? ""));
       const ids = seen.map((e) => BigInt(e.id ?? "-1"));
       expect(ids.every((id) => id >= 0n)).toBe(true);
-      // Ascending, so the restore's events come in log order and none of a
-      // write committed behind it comes ahead of them.
       for (let i = 1; i < ids.length; i += 1) {
         expect(
           ids[i]! > ids[i - 1]!,
@@ -206,7 +185,6 @@ describe("a write that meets a restore", () => {
       }
     }
 
-    // Every write answered 201 is there, and no refused write left an item.
     const keptIds: string[] = [];
     let cursor: string | undefined;
     do {

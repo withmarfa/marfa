@@ -41,18 +41,7 @@ import { beatReceiver } from "../../utils/beat-receiver.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * What a restore leaves when it does not finish, and what other requests see
- * while it writes, on a server of the fixture's own. The fixtures stop a
- * restore where the target interface's faults say (`conformance/TARGET-INTERFACE.md`,
- * "Faults"): `hold:restore:before-commit` makes it wait with every item
- * written and nothing committed, `fail:audit`, `fail:commit` and
- * `fail:commit-full` fail the write that would commit it, and a `SIGKILL`
- * while it waits ends the process.
- *
- * Each case restores an archive of its own, so the items, types, blobs and
- * events of one never stand for another's.
- */
+// A server of its own: the target interface's faults (`hold:restore:before-commit`, `fail:audit`, `fail:commit`, `fail:commit-full`) and a `SIGKILL` stop a restore.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -91,7 +80,6 @@ const edgeTypeOf = (id: string) => ({
   written_from: "from",
 });
 
-/** What an archive carries: a type, an edge type, a blob, two items and an edge. */
 interface Carried {
   a: string;
   b: string;
@@ -161,7 +149,6 @@ function carrying(bytes?: Uint8Array): Carried {
   };
 }
 
-/** The audit entries the instance has recorded since `since` for the kinds of thing a restore writes. */
 async function restoreAudit(since: string): Promise<string[]> {
   const listed = await working.listAudit({ created_after: since, limit: 200 });
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -183,7 +170,6 @@ async function expectNothingOf(rows: Carried, since: string): Promise<void> {
   expect(await restoreAudit(since)).toEqual([]);
 }
 
-/** Everything the restore writes is on the instance. */
 async function expectAllOf(rows: Carried): Promise<void> {
   expect((await working.getItem(rows.a)).status).toBe(200);
   expect((await working.getItem(rows.b)).status).toBe(200);
@@ -195,7 +181,6 @@ async function expectAllOf(rows: Carried): Promise<void> {
   expect(new Uint8Array(read.data)).toEqual(rows.bytes);
 }
 
-/** The id of the newest event in the log. */
 async function eventCursor(signal: AbortSignal): Promise<string> {
   return baselineEventId(server.apiUrl, server.workingKey, signal);
 }
@@ -204,10 +189,6 @@ function edgeIdOf(event: SseEvent): string | undefined {
   return (event.data as { edge?: { id?: string } } | undefined)?.edge?.id;
 }
 
-/**
- * The log from `eventId` to a write made now holds no event of the restore's
- * items or edge. The sentinel's own event settles the absence.
- */
 async function expectNoEventsOf(rows: Carried, eventId: string): Promise<void> {
   await withStream(
     server.apiUrl,
@@ -235,12 +216,10 @@ async function expectNoEventsOf(rows: Carried, eventId: string): Promise<void> {
   );
 }
 
-/** What is in the folder the restore spools into. */
 function spooled(): Promise<string[]> {
   return spooledOn(server.controlSocket);
 }
 
-/** The events a stream has delivered, each with when it arrived. */
 interface Watch {
   seen: { event: SseEvent; at: number }[];
 }
@@ -300,8 +279,6 @@ describe("a restore that does not finish", () => {
       await server.clearFault();
 
       await expectNothingOf(rows, since);
-      // Bytes it placed stay unrecorded, so nothing serves them, and the next
-      // copy cleanup removes them.
       await runJob(operator, "blob-integrity");
       expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
       expect(await spooled()).toEqual([]);
@@ -333,13 +310,11 @@ describe("a restore that does not finish", () => {
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(true);
 
     await server.restart({ signal: "SIGKILL" });
-    // A restore the process died under is never answered.
     expect(await restoring).toBe(0);
     ({ operator, working } = clientsFor(server));
 
     await expectNothingOf(rows, since);
     await expectNoEventsOf(rows, eventId);
-    // No item names the bytes, so the cleanup of the next run removes them.
     await runJob(operator, "blob-integrity");
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
     expect(await spooled()).toEqual([]);
@@ -363,7 +338,6 @@ describe("a restore that is still writing", () => {
       const restoring = ownerClient().restoreArchive(rows.archive);
       await server.waitForHold("hold:restore:before-commit");
 
-      // Every item is written, and the bytes are in place, and none of it shows.
       expect(await diskHolds(server.controlSocket, rows.hash)).toBe(true);
       await expectNothingOf(rows, since);
       const listed = await working.listItems({ source: rows.source });
@@ -439,7 +413,6 @@ describe("an archive whose blob the instance holds", () => {
   });
 });
 
-/** A write the restore turned away at once, before it waited out the write wait. */
 function expectRefusedForTheRestore(
   door: string,
   answer: ApiResponse<unknown>,
@@ -473,6 +446,7 @@ describe("a writer while a restore writes", () => {
     expect(registered.status, JSON.stringify(registered.error)).toBe(201);
     const ends: string[] = [];
     for (let at = 0; at < 2; at += 1) {
+      // The body has not ended, so the restore cannot have begun to write.
       const made = await working.createItem({
         type: "core.note",
         source,
@@ -562,12 +536,10 @@ describe("a writer while a restore writes", () => {
         expectRefusedForTheRestore(door, answer, performance.now() - started);
       }
 
-      // Reads go on.
       const listed = await working.listItems({ source });
       expect(listed.status, JSON.stringify(listed.error)).toBe(200);
       expect(listed.data.data.map((item) => item.id).sort()).toEqual(keptIds);
 
-      // Health names the restore to a credential that may read the reasons.
       const health = await operator.rawRequest<{
         status: string;
         components: Record<string, { status: string; error?: string }>;
@@ -681,7 +653,6 @@ describe("a writer while a restore writes", () => {
     void upload.answered.then(() => (answered = true));
     for (const part of parts.slice(0, -1)) await upload.write(part);
 
-    // The body has not ended, so the restore cannot have begun to write.
     const made = await working.createItem({
       type: "core.note",
       source,
@@ -718,7 +689,6 @@ describe("a writer while a restore writes", () => {
     expect(done.status, done.body).toBe(200);
     await expectAllOf(rows);
 
-    // Every write answered with success while the archive arrived is kept.
     expect((await working.getItem(made.data.item.id)).status).toBe(200);
     const kept = await operator.downloadBlob(blobHash(fresh));
     expect(kept.status).toBe(200);
@@ -873,8 +843,6 @@ describe("a backup asked for while a restore runs", () => {
 
 describe("a restore that does not commit and removes the bytes it placed", () => {
   it("keeps the bytes a committed item names, and removes those no item names", async () => {
-    // A blob the instance holds an item for whose bytes are gone from the disk:
-    // the restore brings them back, and the item is what names them.
     const kept = new TextEncoder().encode(`named by an item, ${uuidv7()}`);
     const keptHash = blobHash(kept);
     const upload = await working.uploadBlob(kept, "application/octet-stream");
@@ -893,7 +861,6 @@ describe("a restore that does not commit and removes the bytes it placed", () =>
     await runJob(operator, "blob-integrity");
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, keptHash)).toBe(true);
-    // Placing the bytes again ended the loss, so the store reads them now.
     const read = await operator.downloadBlob(keptHash);
     expect(read.status).toBe(200);
     expect(new Uint8Array(read.data)).toEqual(kept);
@@ -910,8 +877,6 @@ describe("a restore that does not commit and removes the bytes it placed", () =>
     await server.waitForHold("hold:restore:before-commit");
     expect(await diskHolds(server.controlSocket, sharedHash)).toBe(true);
 
-    // The upload meets the bytes the restore placed and is turned away at
-    // once, so nothing it carried depends on the restore's clean-up.
     const started = performance.now();
     const refused = await working.uploadBlob(
       shared,

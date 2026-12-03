@@ -6,13 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A window bound is read by the timestamp rules every write follows, and
- * the host's time zone has no say. The server here runs in a zone ahead of
- * UTC, so a bound read as local time lands on another instant than the same
- * bound read as UTC, and the event below falls in one window and out of the
- * other.
- */
+// The server runs in a zone ahead of UTC, so a bound read as local time lands on another instant than UTC and changes the window the event falls in.
 
 let server: FreshServer;
 let client: MarfaClient;

@@ -27,12 +27,6 @@ import { listened } from "../../utils/refused-boot.js";
 import { waitFor } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A secret setting is written through `/config` and never read back: each
- * answer says only whether it is set, and no log, audit entry, archive or
- * backup holds its value. The server seals it with a key kept beside the
- * database, so a restore or a lost key leaves secrets to set again.
- */
 const SECRET = "object_store_secret_access_key";
 const DISK = {
   MARFA_OBJECT_STORE_BUCKET: "",
@@ -152,7 +146,6 @@ describe("a secret setting", () => {
           key: "trash_retention_days",
           value: 7,
         });
-        // The object store's secret belongs to this machine, as its bucket does.
         expect(settings.map((line) => line.key)).not.toContain(SECRET);
         for (const secret of secrets) {
           expect(Buffer.from(bytes).toString("latin1")).not.toContain(secret);
@@ -287,7 +280,6 @@ describe("a secret setting", () => {
           new Uint8Array(archive.data),
         );
         expect(restored.status, JSON.stringify(restored.error)).toBe(200);
-        // The object store's secret belongs to the machine, so it is not asked for.
         expect(restored.data.secrets_to_set).toEqual([
           "posthog_host",
           "posthog_project_token",

@@ -182,7 +182,6 @@ it("authorizes hydrated occurrences after a concurrent retype", async () => {
   expect(response.status).toBe(200);
   const body = await response.text();
   expect(body).not.toContain("private-body");
-  // Left out, or answered as it was when it was authorized.
   if (body.includes(item.id)) expect(body).toContain("public-event");
   expect(await (await read()).text()).not.toContain(item.id);
   const witness = await call("GET", `/items/${item.id}`);
@@ -339,8 +338,6 @@ it("withholds occurrence fields derived from an unreadable relationship", async 
   expect(row).toBeDefined();
   expect(row).not.toHaveProperty("series_id");
   expect(row).not.toHaveProperty("replaces");
-  // The slot the exception left is empty for both keys: the series is read
-  // either way, and the exception moved the slot whether or not it names it.
   expect(await seriesStarts(reader)).toEqual(["2028-05-01T10:00:00.000Z"]);
   expect(await seriesStarts(noEdges)).toEqual(["2028-05-01T10:00:00.000Z"]);
 });
@@ -378,7 +375,6 @@ it(
           })
         ).status,
       ).toBe(201);
-      // Extension writes advance the item version.
       const current = await call("GET", path);
       const { item: beforeItem } = (await current.json()) as {
         item: { id: string; version: number };

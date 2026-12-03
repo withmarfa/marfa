@@ -25,8 +25,6 @@ import { listened, settingLines } from "../../utils/refused-boot.js";
 import { TEST_OWNER } from "../../utils/target.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/** Claiming from off the machine, and recovering the owner with a code a start prints. */
-
 const CLIENT = "x-real-ip";
 const ELSEWHERE = "203.0.113.7";
 const PROXIED = {
@@ -140,19 +138,16 @@ function formReachesServerEmpty(html: string, field: string): boolean {
   );
 }
 
-/** The `Set-Cookie` line of the cookie a response sets under `name`. */
 function setCookieNamed(response: Response, name: string): string | undefined {
   return response.headers
     .getSetCookie()
     .find((line) => line.startsWith(`${name}=`));
 }
 
-/** Whether a response ends the cookie `name`. */
 function endsCookie(response: Response, name: string): boolean {
   return /;\s*Max-Age=0\b/i.test(setCookieNamed(response, name) ?? "");
 }
 
-/** Whether a password sign-in with `password` gives the owner a session. */
 async function signsIn(server: FreshServer, password: string) {
   return signInOwnerWithPassword(server.apiUrl, new URL(server.apiUrl).origin, {
     username: TEST_OWNER.username,
@@ -163,7 +158,6 @@ async function signsIn(server: FreshServer, password: string) {
   );
 }
 
-/** Whether the owner's browser session still opens the owner's own door. */
 async function browserLive(server: FreshServer, cookie: string) {
   const response = await fetch(`${server.apiUrl}/owner/passkeys`, {
     headers: { cookie },
@@ -189,7 +183,6 @@ async function ownerId(server: FreshServer): Promise<unknown> {
   return status.body.owner_id;
 }
 
-/** A claimed server that prints a recovery code at each start after its first. */
 async function recoverable(
   label: string,
   env: Record<string, string> = {},
@@ -197,7 +190,6 @@ async function recoverable(
   return bootFreshServer(label, { MARFA_OWNER_RECOVERY: "true", ...env });
 }
 
-/** What a recovery leaves that a client can see. */
 async function afterRecovery(
   server: FreshServer,
   before: { owner: unknown; cookie: string; app: string },
@@ -220,7 +212,6 @@ async function beforeRecovery(server: FreshServer) {
   };
 }
 
-/** What a request sends that names a host other than the instance's own. */
 function forged(
   url: string,
   method: string,
@@ -253,7 +244,6 @@ function forged(
   });
 }
 
-/** A browser's form post to a setup door, as its page sends it. */
 function formPost(
   url: string,
   path: string,
@@ -315,7 +305,7 @@ describe("the setup code", () => {
         const line = (await serverOutput(server.state))
           .split("\n")
           .find((one) => one.includes("setup code:"))!;
-        // The line holds a live code, so a failure names the check, not the line.
+        // A boolean with a message, so a failure never prints the line, which holds a live code.
         expect(
           /setup code: [A-Z2-7-]+/.test(line),
           "the line has no code",
@@ -335,9 +325,9 @@ describe("the setup code", () => {
         const line = (await serverOutput(state))
           .split("\n")
           .find((one) => one.includes("setup code:"))!;
-        // The line holds a live code, so a failure names the check, not the line.
         expect(
           /setup code: [A-Z2-7-]+/.test(line),
+          // A boolean with a message, so a failure never prints the line, which holds a live code.
           "the line has no code",
         ).toBe(true);
         return line.includes("#handoff=");
@@ -389,7 +379,6 @@ describe("the setup code", () => {
       ) =>
         formPost(server.url, "/setup/claim", { ...fields, ...more }, headers);
 
-      // Typed twice and not alike, or not twice: the page comes back with nothing secret in it.
       const unmatched: Record<string, string>[] = [
         { code: code!, confirm_password: `${TEST_OWNER.password}!` },
         { code: code! },
@@ -408,7 +397,6 @@ describe("the setup code", () => {
         expect(await claimed()).toBe(false);
       }
 
-      // A form that asks for JSON is answered in JSON.
       expect(
         await answer(
           await claim(
@@ -418,7 +406,6 @@ describe("the setup code", () => {
         ),
       ).toEqual({ status: 400, code: "validation_error" });
 
-      // The code was kept through all three refusals: it still opens a setup session.
       const exchanged = await formPost(server.url, "/setup/exchange", {
         code: code!,
       });
@@ -576,7 +563,6 @@ describe("the claim address", () => {
         status: 403,
         code: "forbidden",
       });
-      // The private socket's claim is open to the machine as before.
       expect(
         (
           await controlRequest(plain.controlSocket, "/_control/setup/claim", {
@@ -988,7 +974,6 @@ describe("owner recovery", () => {
       expect(first).toContain("Recover your account");
       expect(first).toContain('action="/setup/exchange"');
       expect(formReachesServerEmpty(first, "code")).toBe(true);
-      // A code that is not the one printed says it may have been used or have expired.
       const wrongCode = await formPost(server.apiUrl, "/setup/exchange", {
         code: "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA",
         purpose: "recovery",
@@ -997,7 +982,6 @@ describe("owner recovery", () => {
       expect(visibleText(await wrongCode.text())).toContain(
         "That code isn’t right, or it was used or has expired.",
       );
-      // The form as the page sends it: its hidden fields and the code.
       const hidden = readControls(first)
         .filter((control) => control.type === "hidden")
         .map((control): [string, string] => [control.name, control.value]);
@@ -1054,12 +1038,10 @@ describe("owner recovery", () => {
       );
       const flagged = await fetch(`${server.apiUrl}${landing}?recovered=true`);
       expect(visibleText(await flagged.text())).not.toContain(told);
-      // The cookie makes it say so, once.
       const cookie = { cookie: "marfa_recovered=1" };
       const shown = await signInPage(cookie);
       expect(visibleText(await shown.text())).toContain(told);
       expect(endsCookie(shown, "marfa_recovered")).toBe(true);
-      // A person already signed in is told so, and the cookie still ends.
       const session = await signInOwnerWithPassword(server.apiUrl, origin, {
         username: TEST_OWNER.username,
         password: NEW_PASSWORD,
@@ -1116,7 +1098,6 @@ describe("owner recovery", () => {
           headers,
         );
 
-      // Typed twice and not alike, or not twice: the form comes back with nothing secret in it.
       const unmatched: Record<string, string>[] = [
         { confirm_password: `${NEW_PASSWORD}!` },
         {},
@@ -1136,7 +1117,6 @@ describe("owner recovery", () => {
         expect(await signsIn(server, TEST_OWNER.password)).toBe(true);
       }
 
-      // A form that asks for JSON is answered in JSON.
       expect(
         await answer(
           await recover(
@@ -1173,7 +1153,6 @@ describe("owner recovery", () => {
       expect(await signsIn(server, NEW_PASSWORD)).toBe(true);
       expect(await signsIn(server, TEST_OWNER.password)).toBe(false);
 
-      // The session ended with the recovery.
       expect(
         await answer(
           await recover(

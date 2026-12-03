@@ -634,8 +634,6 @@ it("preserves deletion identity and time through an archive and clears them on r
   const item = await note("Archive witness");
   expect((await act(item.id, "trash")).status).toBe(200);
   const before = (await (await owner("/trash")).json()) as { data: unknown[] };
-  // The private local command meets no credential requirement of the export,
-  // so a key that reads notes takes the archive.
   const archive = await key("/export?format=archive&type=core.note&state=any");
   expect(archive.status).toBe(200);
   const bytes = await archive.arrayBuffer();

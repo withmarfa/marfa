@@ -44,14 +44,7 @@ import { diskHolds, inspectStores } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * `marfa_remove_file_copy` and `marfa_adopt_backup_folder` on servers of
- * their own, so the clock, the stores' faults and the backup folder can be
- * scripted. One server keeps its files on a disk and in an object store,
- * one restored from its export finds its files in that object store without
- * having written them, and one backs up to a folder whose disk a case swaps
- * for an empty one at the same path.
- */
+// Servers of their own, so the clock, the stores' faults and the backup folder can be scripted.
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
 const REMOVE = "marfa_remove_file_copy";
 const ADOPT = "marfa_adopt_backup_folder";
@@ -229,7 +222,6 @@ async function fired(server: FreshServer, name: string): Promise<number> {
   );
 }
 
-/** A file named by an item, so nothing purges it. */
 async function fileItem(
   server: FreshServer,
   words: string,
@@ -252,7 +244,6 @@ async function kinds(server: FreshServer, hash: string): Promise<string[]> {
   return listed.data.data.map((copy) => copy.kind).sort();
 }
 
-/** A file in the disk and the object store, once replication is idle again. */
 async function replicated(
   words: string,
 ): Promise<{ hash: string; bytes: Uint8Array }> {
@@ -265,7 +256,6 @@ async function replicated(
   return file;
 }
 
-/** Uploads the bytes again, which records the disk's copy again. */
 async function placeAgain(
   server: FreshServer,
   bytes: Uint8Array,
@@ -308,20 +298,17 @@ async function lastBackup(): Promise<unknown> {
   return answer.data.backups.last_backup ?? null;
 }
 
-/** Another empty folder takes the backup folder's path, as a replaced disk does. */
 function swapFolder(): void {
   swaps += 1;
   renameSync(root, join(parent, `old disk ${String(swaps)}`));
   mkdirSync(root);
 }
 
-/** The disk is replaced once replication, which an adopt wakes, has settled. */
 async function loseTheDisk(): Promise<void> {
   await replicationIdle(clientsFor(folder).operator);
   swapFolder();
 }
 
-/** Makes sure the folder holds the store recorded there, adopting it if not. */
 async function marked(): Promise<void> {
   const looked = await callTool(backupsAdmin, ADOPT, {});
   if (looked.isError && toolError(looked).code === "conflict") return;
@@ -439,7 +426,6 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(refused.confirm).toBeUndefined();
     expect(await kinds(copies, hash)).toEqual(["s3"]);
 
-    // The disk keeps a file's copy under its hash, so the copy placed again is the one previewed.
     await placeAgain(copies, bytes);
     expect(await kinds(copies, hash)).toEqual(["disk", "s3"]);
     const removed = await call(filesAdmin, REMOVE, {
@@ -632,7 +618,6 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
       recorded: false,
       bytes: "kept",
     });
-    // The object stays where the server that wrote it reads it.
     const held = (await inspectStores(copies.controlSocket, kept.hash)).stores;
     expect(held.find((store) => store.kind === "s3")).toMatchObject({
       holds: true,
@@ -931,7 +916,6 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
 
   it("refuses a confirmation once a copy the replaced store records was removed since the preview", async () => {
     await marked();
-    // A file no backup names and no item holds, copied to the folder's store.
     const { working, operator } = clientsFor(folder);
     const uploaded = await working.uploadBlob(
       bytesOf("a copy the adopt would forget", SIZE),
@@ -1004,7 +988,6 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const queued = await fileItem(folder, `queued ${randomUUID()}`);
     const failed = await fileItem(folder, `not copied ${randomUUID()}`);
     await replicateUntilCaughtUp(operator, `the folder's copies of both`);
-    // The folder's copy of one is removed, then fails to be made again.
     const removed = await operator.deleteBlobCopy(failed.hash, store.id);
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
     await folder.setFault("fail:backup-folder-write");
@@ -1083,7 +1066,6 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     await folder.setFault("hold:stores-record");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
     await folder.waitForHold("hold:stores-record");
-    // What the preview showed changes, and the claim cannot be taken out of the folder.
     const everything = await everythingClient(folder);
     const trashed = await everything.deleteItem(file.id);
     expect(trashed.status, JSON.stringify(trashed.error)).toBe(200);
@@ -1360,7 +1342,6 @@ describe("a confirmation of a removal or an adopt", () => {
     expect(failedAdopt.isError).toBe(true);
     expect((await folderStore()).id).toBe(old.id);
     expect(markerNow()).toBeUndefined();
-    // The backups and copies it would forget are all still recorded.
     expect((await call(backupsAdmin, ADOPT, {})).forgets).toEqual(
       adopting.forgets,
     );

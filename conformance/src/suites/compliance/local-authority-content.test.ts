@@ -14,12 +14,9 @@ import { controlRequest } from "../../utils/control-request.js";
 let server: FreshServer;
 let kept: string;
 let other: string;
-/** The pair the edge doors act on, so `kept` keeps no edge. */
 let from: string;
 let to: string;
-/** Holds a metadata tag and an extension for the doors that read or change them. */
 let annotated: string;
-/** The type whose link a purged item leaves a tombstone under. */
 const LINKED = "user.local-authority-linked";
 const EXTENSION = "socket.fixture";
 
@@ -109,7 +106,6 @@ async function read(id: string): Promise<{
   return { ...(item as object), tags: metadata.tags } as never;
 }
 
-/** Refused through the private socket and over HTTP with no credential. */
 async function expectRefusedWithoutKey(door: Door): Promise<void> {
   const label = `${door.method} ${door.path}`;
   const local = await controlRequest(server.controlSocket, door.path, door);
@@ -199,8 +195,6 @@ it("refuses item and edge writes through the private socket with 401 and changes
   const edges = await keyed({ method: "GET", path: `/items/${kept}/edges` });
   expect(((await edges.json()) as { data: unknown[] }).data).toEqual([]);
 
-  // Each change through the socket left the item as it was, so the same
-  // change under the key is what makes it.
   const changes: Door[] = [
     {
       method: "PATCH",
@@ -274,7 +268,6 @@ it("admits trash, restore and purge of one item through the private socket and a
   expect(gone.status).toBe(404);
   await gone.arrayBuffer();
 
-  // The socket still reads and edits no content.
   await expectRefusedWithoutKey({ method: "GET", path: `/items/${kept}` });
   await expectRefusedWithoutKey({
     method: "POST",
@@ -459,8 +452,6 @@ it("refuses metadata and extension writes through the private socket with 401 an
     await expectRefusedWithoutKey(door);
   expect(await state()).toEqual(before);
 
-  // Each change left the item as it was, so the same change under the key is
-  // what makes it.
   for (const door of [replace, extend]) {
     const witness = await keyed(door);
     expect(witness.status, `${door.method} ${door.path} with the key`).toBe(

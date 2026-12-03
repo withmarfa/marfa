@@ -16,13 +16,7 @@ import {
 } from "../../utils/mcp.js";
 import { DAY_MS, QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
-/**
- * Updating the server and confirming its clock through `/mcp/admin`. The
- * release check asks a stand-in for GitHub that a `release-feed` fault names.
- * An update that starts needs a server installed as a service with programs
- * it may replace, which `updates-swap.test.ts` makes, so the two statements
- * about a started update are asserted there.
- */
+// The release check asks a stand-in for GitHub that a `release-feed` fault names; a started update is asserted in `updates-swap.test.ts`.
 
 let server: FreshServer;
 let feed: Server;
@@ -93,7 +87,6 @@ async function api(
   };
 }
 
-/** Sets the server's wall clock by `ms`, as an owner or a host would. */
 async function jump(ms: number): Promise<void> {
   const moved = await controlRequest(
     server.controlSocket,
@@ -152,7 +145,6 @@ describe("confirming the clock", () => {
     expect(preview.gap_seconds as number).toBeGreaterThanOrEqual(AHEAD / 1000);
     expect(preview.held_jobs).toEqual(expect.arrayContaining(["trash-purge"]));
     expect(String(preview.next)).toContain("Ask the person");
-    // A preview confirms nothing.
     expect(await held()).not.toBeNull();
 
     const confirmed = toolResult(

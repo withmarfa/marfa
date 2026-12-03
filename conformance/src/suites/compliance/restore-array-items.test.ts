@@ -57,7 +57,6 @@ describe("a type whose array field names an items_type that is no field type", (
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
     trackItem(ctx, taken.data.item.id);
 
-    // A field that does name a field type is still held to it.
     const wrong = await client.createItem({
       type: id,
       source: ctx.source,
@@ -66,7 +65,6 @@ describe("a type whose array field names an items_type that is no field type", (
     expect(wrong.status).toBe(400);
     expect(wrong.error?.error.code).toBe("invalid_properties");
 
-    // A replacement that keeps the name is refused, and one that corrects it is taken.
     const kept = await client.replaceType(id, { fields } as never);
     expect(kept.status).toBe(400);
     expect(kept.error?.error.code).toBe("invalid_schema");

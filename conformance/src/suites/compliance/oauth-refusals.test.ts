@@ -16,14 +16,7 @@ import {
   runJob,
 } from "../../utils/moved-clock.js";
 
-/**
- * Two refusals of the doors that serve signed-in apps and are not in the
- * published document: revoking a grant nobody holds, and approving a device
- * code for a client that is gone.
- *
- * Each needs the instance's owner, who is created once per instance, so each
- * has a server of its own.
- */
+// A server of its own for each: the owner is created once per instance.
 let grants: FreshServer | undefined;
 let clients: FreshServer | undefined;
 
@@ -50,7 +43,6 @@ describe("DELETE /grants/{id}", () => {
     const held = ((await listed.json()) as { data: { id: string }[] }).data;
     expect(held).toHaveLength(1);
 
-    // An id nothing holds, and the id of an item that is not a grant.
     const note = await fetch(`${server.apiUrl}/items`, {
       method: "POST",
       headers: { ...authorization, "Content-Type": "application/json" },
@@ -142,10 +134,7 @@ describe("GET /auth/device/consent", () => {
         })
       ).json()) as { user_code: string; verification_uri_complete: string };
 
-    // A registration nobody authorized is removed once it has been idle past
-    // the retention window, a day, however recently a code was asked for it.
-    // The code lives ten minutes, so it is asked for just short of the day,
-    // and the day passes while the code stands.
+    // The code lives ten minutes, so it is asked for just short of the day, and the day passes while the code stands.
     const registered = await register();
     await server.advanceClock(DAY_MS - 5 * MINUTE_MS);
     const code = await codeFor(registered);

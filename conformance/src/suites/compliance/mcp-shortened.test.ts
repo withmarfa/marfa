@@ -13,14 +13,7 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-/**
- * What an MCP tool leaves out of an answer, and says it left out
- * (`mcp/health-error-withheld`, `mcp/health-housekeeping-withheld`, `mcp/sources-left-out`). Each needs a server of
- * the fixture's own: a fault that makes a component not well, and a list of
- * sources long enough to outgrow one answer, are not for the run's shared
- * server. The sources case boots its own inside the test, so a retry meets
- * a list that is short again.
- */
+// A server of its own: a fault and a long source list are not for the shared server; the sources case boots inside the test so a retry meets a short list.
 let server: FreshServer;
 let owner: MarfaClient;
 
@@ -144,7 +137,6 @@ describe("marfa_sources", () => {
         ) as { sources: unknown[]; left_out: number };
         expect(answer.left_out).toBeGreaterThan(0);
         expect(answer.sources.length + answer.left_out).toBe(held);
-        // A source left out is still read by naming it.
         const one = toolResult(
           await callTool(schema, "marfa_sources", { source: code(total - 1) }),
         ) as { sources: { source: string }[] };

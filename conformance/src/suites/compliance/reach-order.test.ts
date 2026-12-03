@@ -144,7 +144,6 @@ interface Proof {
   reach: string;
 }
 
-/** The credential's reach and a cursor, from a copy stream's live marker. */
 async function bootstrap(key = server.workingKey): Promise<Proof> {
   return withStream(
     server.apiUrl,
@@ -164,7 +163,6 @@ async function bootstrap(key = server.workingKey): Promise<Proof> {
   );
 }
 
-/** The reach a credential's matching proof is certified under, or not. */
 async function holds(proof: Proof, key = server.workingKey, label = "") {
   const answer = await request("/items?include=metadata&limit=1", {
     proof: proof.reach,
@@ -189,7 +187,6 @@ async function moves(proof: Proof, key = server.workingKey, label = "") {
   return next;
 }
 
-/** The copy stream's answer for a request, read as a status and a refusal. */
 async function copyStream(
   key: string | null,
   options: {
@@ -442,7 +439,6 @@ describe("the order a conditional GET asks its refusals in", () => {
     });
     expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
 
-    // The proof is now the old one, exactly as the server issued it.
     await changed(await request(door, { proof: proof.reach }));
     for (const [name, malformed] of [
       ["uppercase", proof.reach.toUpperCase()],
@@ -489,7 +485,6 @@ describe("the order a conditional GET asks its refusals in", () => {
         query,
       );
     }
-    // And the page with no header is an ordinary read.
     const plain = await request("/items?limit=1");
     expect(plain.status).toBe(200);
     expect(plain.headers.get("X-Marfa-Reach")).toBeNull();
@@ -684,7 +679,6 @@ describe("the reach header on an answer that is not certified", () => {
         code,
         `${bad} under the matching reach`,
       );
-      // A stale reach is the 409, and it names the reach of nobody.
       await changed(await request(bad, { proof: STALE }), `${bad} stale`);
     }
   });
@@ -780,7 +774,6 @@ describe("the reach of an approved app", () => {
     return new URL(response.headers.get("location") ?? "", origin);
   }
 
-  /** The person approves the app at its registered scope; the app gets tokens. */
   async function approve(clientId: string): Promise<Tokens> {
     const verifier = randomBytes(32).toString("base64url");
     const params = new URLSearchParams({

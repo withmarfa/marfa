@@ -8,16 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The instance's identity and `PUT /config` (the instance chapter's
- * `instance/id-*` and `instance/config-*` rules).
- *
- * **On servers of the fixture's own.** The configuration is the instance's,
- * not a key's, so a `PUT` here would replace what every other file on the
- * run's server reads, and an identity that survives a restart can only be
- * watched on a server the fixture is free to stop. A second server is the
- * witness that one identity is not every instance's.
- */
+// Servers of their own: a `PUT` replaces what every other file reads, and a restart needs a server the fixture may stop; the second is the witness.
 let server: FreshServer | undefined;
 let other: FreshServer | undefined;
 
@@ -28,11 +19,9 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The shape `generateId` mints, which is what the identity is. */
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** An identity no instance minted. */
 const ELSEWHERE = "019537a0-7b80-7000-8000-000000000000";
 
 function configKey(): MarfaClient {
@@ -42,7 +31,6 @@ function configKey(): MarfaClient {
   });
 }
 
-/** The identity the root answers, asked with no credential. */
 async function rootIdentity(of: FreshServer): Promise<string> {
   const answer = await fetch(`${of.apiUrl}/`);
   expect(answer.status).toBe(200);
@@ -112,7 +100,6 @@ describe("the instance's identity", () => {
 });
 
 describe("the order PUT /config refuses in", () => {
-  /** The `errors` of a `validation_error`, as the paths and messages. */
   function errorsOf(answer: {
     error?: { error: { details?: Record<string, unknown> } };
   }): { path: string; message: string }[] {
@@ -158,9 +145,6 @@ describe("the order PUT /config refuses in", () => {
       expect(errorsOf(both), label).toEqual(errorsOf(alone));
     }
 
-    // A top-level key the server does not know is named, though a known
-    // setting sits beside it, and a key one level down is named by its path
-    // from the body.
     const unknownOf = (answer: {
       error?: { error: { details?: Record<string, unknown> } };
     }): unknown => answer.error?.error.details?.["unknown_body_fields"];
@@ -319,13 +303,7 @@ describe("the order PUT /config refuses in", () => {
   }, 120_000);
 });
 
-/**
- * The two doors as a whole: who may use them, what they read back and what
- * each accepted write leaves behind. The levers' meaning and the retention
- * bounds are asserted where those chapters own them.
- */
 describe("GET /config and PUT /config", () => {
-  /** Every setting the door takes, each set. */
   const EVERYTHING = {
     enforcement: {
       strict_mode: { types: ["core.note"] },
@@ -421,7 +399,6 @@ describe("GET /config and PUT /config", () => {
     const client = configKey();
     const minted = await rootIdentity(server!);
 
-    // Nothing set: the identity alone.
     await put(client, {});
     expect(await read(client)).toEqual({ instance_id: minted });
 
@@ -433,8 +410,6 @@ describe("GET /config and PUT /config", () => {
         ...EVERYTHING,
       });
 
-      // One setting set: that one and the identity, and none of the other
-      // seven.
       await put(client, { trash_retention_days: 30 });
       expect(await read(client)).toEqual({
         instance_id: minted,
@@ -519,8 +494,6 @@ describe("GET /config and PUT /config", () => {
     try {
       await put(client, { trash_retention_days: 30 });
 
-      // Two callers read the same configuration, then each changes one
-      // setting. Sent as PUTs, the second would erase the first's.
       const first = await client.patchConfig({ audit_retention_days: 31 });
       const second = await client.patchConfig({
         event_log_retention_days: 100,
@@ -608,8 +581,6 @@ describe("GET /config and PUT /config", () => {
 
     await put(client, { audit_retention_days: 31 });
     await put(secondClient, { audit_retention_days: 32 });
-    // Refused for its shape and for its identity: nothing was written, so
-    // nothing is recorded.
     expect((await client.updateConfig({ not_a_setting: 1 })).status).toBe(400);
     expect((await client.updateConfig({ instance_id: ELSEWHERE })).status).toBe(
       400,
@@ -649,15 +620,11 @@ describe("GET /config and PUT /config", () => {
   it("refuses a body past the request cap with 413 request_too_large, and keeps the configuration", async () => {
     const client = configKey();
     const held = await put(client, { audit_retention_days: 31 });
-    // No setting bounds its own size, so a lever's list is held only by the
-    // cap on the body.
     const lever = (bytes: number) => ({
       enforcement: { strict_mode: { types: ["t".repeat(bytes)] } },
     });
 
     try {
-      // The largest body the default cap takes: one byte under what is
-      // refused below.
       const cap = 1_048_576;
       const padding = cap - JSON.stringify(lever(0)).length;
       const atCap = lever(padding);

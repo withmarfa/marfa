@@ -1,17 +1,4 @@
-/**
- * Conformance for POST /restore.
- *
- * The round trip is end to end: the server builds the archive via
- * GET /export?format=archive and accepts it back via
- * POST /restore, which is what proves the manifest contract
- * and blob-hash verification agree.
- *
- * The rest build their archive with `utils/archive.ts` instead: an item no
- * door writes, so no export carries it; a blob the instance does not hold
- * yet, which is what makes its restore the thing that puts the bytes there;
- * a format version no build of this contract writes; and a manifest
- * missing or mistyping a field the restore reads.
- */
+// The round trip runs through `GET /export?format=archive` and `POST /restore`; other cases build their archive with `utils/archive.ts` for what no door writes.
 
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
@@ -58,9 +45,7 @@ import { expectMatchesSchema } from "../../utils/openapi.js";
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
-/** The file's own credential, for the export half. */
 let fileKey: string;
-/** The local command's client, for the restore half. */
 let owner: MarfaClient;
 
 beforeAll(async () => {
@@ -76,10 +61,7 @@ afterAll(async () => {
 
 describe("restore", () => {
   it("round-trips: archive export then restore accepts the same payload", async () => {
-    // Seed with an explicit source_id so the re-import path hits the
-    // (source, source_id) dedup branch — that's the bit that proves
-    // archive → restore is genuinely round-tripping rather than
-    // silently creating net-new items on the second hop.
+    // An explicit `source_id` makes the re-import hit the `(source, source_id)` dedup, proving the round trip rather than net-new items.
     const sourceId = `archive-rt-${ctx.runId}`;
     const r = await client.createItem(
       createNote({ source: ctx.source, source_id: sourceId }),
@@ -87,8 +69,6 @@ describe("restore", () => {
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
 
-    // Fetch the archive the server produces, scoped to this file's own
-    // credential-stamped `source`, which keeps other files' items out of it.
     const url = `${apiUrl}/export?source=${encodeURIComponent(ctx.source)}&format=archive`;
     const archiveRes = await fetch(url, {
       headers: { Authorization: `Bearer ${fileKey}` },
@@ -98,10 +78,6 @@ describe("restore", () => {
     const archiveBytes = new Uint8Array(await archiveRes.arrayBuffer());
     expect(archiveBytes.byteLength).toBeGreaterThan(0);
 
-    // Post it back. The archive holds only this file's source-scoped
-    // items; the seeded `(source, source_id)` pair matches the item
-    // already there, so it dedupes — that's the assertion proving
-    // archive → restore rebuilds the same shape the export emitted.
     const restored = await owner.restoreArchive(archiveBytes);
     expect(restored.ok).toBe(true);
     expect(restored.data.duplicates).toBeGreaterThanOrEqual(1);
@@ -110,13 +86,7 @@ describe("restore", () => {
   });
 
   it("restores an archive carrying a blob larger than the request cap, byte for byte, and leaves out an entry that does not hash to its name", async () => {
-    // Random bytes twice the cap every other body sits under (the cap's
-    // own fixture is `compliance/adversarial.test.ts`) and one more, so the
-    // archive cannot compress under it and the entry is not block-aligned.
-    // The blob is one nothing on the instance names, so the restore is
-    // what puts the bytes there, under a type the manifest names and the
-    // default would not. A second entry carries other bytes under a name
-    // they do not hash to, and is left out.
+    // Random bytes twice the cap every other body sits under, plus one, so the archive cannot compress under it and the entry is not block-aligned.
     const data = new Uint8Array(randomBytes(2 * 1024 * 1024 + 1));
     const hash = blobHash(data);
     const impostor = new Uint8Array(randomBytes(64));
@@ -212,9 +182,6 @@ describe("restore", () => {
   });
 
   it("refuses an archive recording a state the type's lifecycle cannot produce, and writes nothing", async () => {
-    // `revoked` is a state, and not one the canonical lifecycle reaches, so
-    // a note recorded in it is an item no door could have written. The whole
-    // archive is refused, the note ahead of the bad item included.
     const fine = uuidv7();
     const impossible = uuidv7();
     const rows = (state: string) => [
@@ -240,11 +207,7 @@ describe("restore", () => {
     expect((await client.getItem(fine)).status).toBe(404);
     expect((await client.getItem(impossible)).status).toBe(404);
 
-    // A `system.*` item's lifecycle is `active | revoked`: `trashed` is a
-    // state, and not one it can be in. No door writes such an item, which is
-    // why an export never carries one and only a built archive can ask.
-    // The same item restored in `active` is not tried here: no door the
-    // referee holds could remove a system item it restored.
+    // A `system.*` item's lifecycle is `active | revoked`, so only a built archive can ask for `trashed`; restoring it `active` is not tried, as no door could remove it.
     const systemId = uuidv7();
     const systemRefused = await owner.restoreArchive(
       itemsArchive([
@@ -262,8 +225,6 @@ describe("restore", () => {
     expect(systemRefused.error?.error.details?.field).toBe("state");
     expect((await client.getItem(systemId)).status).toBe(404);
 
-    // A value that is no state at all is refused the same way, since the
-    // store would otherwise write it as it came.
     const numbered = uuidv7();
     const numeric = await owner.restoreArchive(
       itemsArchive([
@@ -281,8 +242,6 @@ describe("restore", () => {
     expect(numeric.error?.error.details?.field).toBe("state");
     expect((await client.getItem(numbered)).status).toBe(404);
 
-    // The same two items in states the lifecycle contains restore, each in
-    // the state the archive recorded.
     const restored = await owner.restoreArchive(itemsArchive(rows("active")));
     expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
     trackItem(ctx, fine);
@@ -373,7 +332,6 @@ describe("restore", () => {
       expect((await owner.downloadBlob(hash)).status).toBe(404);
     }
 
-    // The same archive under the manifest as built restores, item and blob.
     const restored = await owner.restoreArchive(archive((m) => m));
     expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
     trackItem(ctx, id);
@@ -676,7 +634,6 @@ describe("restore", () => {
         [{ id, type: "core.note", source: ctx.source, properties: {} }],
         [{ data, mime_type: "text/plain" }],
         [],
-        // A `blobs/` entry the file list does not name is still counted.
         (m) => ({ ...m, blob_count: blobCount }),
       );
     const entries = listEntries(archive(2));
@@ -708,7 +665,6 @@ describe("restore", () => {
     await expectMatchesSchema("POST", "/restore", 200, restored.data);
   });
 
-  /** One archived note of this file's source, as an `items.ndjson.gz` line. */
   const archivedLine = (id: string, body: string): string => {
     const lines = readLineFile(
       itemsArchive([
@@ -723,7 +679,6 @@ describe("restore", () => {
     name: "manifest.json",
     body: JSON.stringify(emptyManifest({ item_count: 1 })),
   };
-  /** An archive of `items`, its other line files empty, then `rest`. */
   const around = (items: ArchiveFile[], rest: ArchiveFile[] = []): Uint8Array =>
     tar([
       manifest,
@@ -980,7 +935,6 @@ describe("restore", () => {
     expect((await client.getItem(id)).status).toBe(200);
     await expectMatchesSchema("POST", "/restore", 200, restored.data);
 
-    // A line that names no kind at all is still refused.
     const unnamed = editLineFile(
       archive(uuidv7()),
       "instance",
@@ -1063,9 +1017,6 @@ describe("restore", () => {
   });
 
   it("refuses a key, which has no sign-in to renew", async () => {
-    // A credential holding backups.manage and write on every type. Restoring takes a person who
-    // signed in to an app within minutes, or the local command, which a key
-    // is neither of.
     const keyResp = await owner.createKey({
       label: "archive-working",
       source: `${ctx.source}-archive-working`,
@@ -1080,12 +1031,7 @@ describe("restore", () => {
       apiKey: keyResp.data.key,
     });
 
-    // A zero-length body is rejected before the owner check, so build a real
-    // minimal archive to isolate the 403 path. Reuse the server-built archive,
-    // valid by construction and scoped to this file's own `source`: this case
-    // needs only *a* valid body, and an unscoped export is work it has no use
-    // for. Without file bytes it stays under the request cap, so the server
-    // reads all of it before it closes the connection.
+    // A real minimal archive isolates the 403 path: scoped to this file's `source` and without file bytes, it stays under the request cap, so the server reads it all before closing the connection.
     const url = `${apiUrl}/export?source=${encodeURIComponent(ctx.source)}&format=archive&files=false`;
     const archiveRes = await fetch(url, {
       headers: { Authorization: `Bearer ${fileKey}` },
@@ -1100,7 +1046,6 @@ describe("restore", () => {
   });
 });
 
-/** The archive with one line file's lines replaced, and counted, every other entry as it was. */
 function withLines(
   archive: Uint8Array,
   file: LineFile,
@@ -1120,7 +1065,6 @@ describe("an archive that lacks a member", () => {
     "rows.ndjson.gz",
   ];
 
-  /** An archive of one note and one blob that a restore would write. */
   function carrying() {
     const id = uuidv7();
     const bytes = new Uint8Array(randomBytes(64));
@@ -1243,7 +1187,6 @@ describe("an archived item that no instance wrote", () => {
       expect(refused.error?.error.code, what).toBe(code);
       expect(refused.error?.error.message, what).toContain(id);
       expect(refused.error?.error.message, what).toContain(field);
-      // The item ahead of it is not written either.
       expect((await client.getItem(witness)).status, what).toBe(404);
       expect((await client.getItem(id)).status, what).toBe(404);
     }
@@ -1261,9 +1204,6 @@ describe("an archived item that no instance wrote", () => {
 });
 
 describe("a body that is no archive", () => {
-  /** An archive of one note that would restore, so a refusal can be told from
-   *  an empty restore by the item it did not write, and where its items file
-   *  sits in the tar, so a test can damage the middle of a compressed stream. */
   function oneNote(): {
     id: string;
     archive: Uint8Array;
@@ -1351,7 +1291,6 @@ describe("what a restore answers", () => {
     written_from: "from",
   });
 
-  /** A type, an edge type, a blob, two notes and an edge between them. */
   function carrying(ids: { type: string; edgeType: string }) {
     const a = uuidv7();
     const b = uuidv7();
@@ -1504,8 +1443,6 @@ describe("what a restore answers", () => {
     });
     await expectMatchesSchema("POST", "/restore", 200, first.data);
 
-    // The same archive again, with an edge naming an item it does not carry and
-    // one naming no kind of edge.
     const again = await owner.restoreArchive(
       rows.archive([
         {
@@ -1654,8 +1591,6 @@ describe("what a restore answers", () => {
           to_id: a,
           edge_type: `restorekept.${ctx.runId}`,
         },
-        // A registered edge type still holds its constraints: a note is no
-        // collection.
         { id: bound, from_id: a, to_id: b, edge_type: "in-collection" },
       ]
         .map((edge) => `${JSON.stringify({ edge })}\n`)
@@ -1695,7 +1630,6 @@ describe("what a restore answers", () => {
     const taken = await owner.restoreArchive(held.archive());
     expect(taken.ok, JSON.stringify(taken.error)).toBe(true);
 
-    // The same two ids, defined another way, beside a type nothing holds.
     const fresh = {
       type: `user.restorefresh${ctx.runId}`,
       id: uuidv7(),
@@ -2126,7 +2060,6 @@ describe("a type under common in an archive", () => {
 });
 
 describe("a restore refused while its body is still arriving", () => {
-  /** A manifest the restore refuses on reading it, then `size` bytes more. */
   const refusedEarly = (size: number): Uint8Array =>
     tar([
       {
@@ -2140,11 +2073,7 @@ describe("a restore refused while its body is still arriving", () => {
       { name: "padding.bin", body: new Uint8Array(size) },
     ]);
 
-  /**
-   * Sends `body` the way `marfa restore` does, after `Expect: 100-continue`:
-   * it is sent only once the server says `100 Continue`, and not at all if
-   * the server answers first.
-   */
+  // Sends `body` as `marfa restore` does, after `Expect: 100-continue`: only once the server says `100 Continue`, never if it answers first.
   const sendAfterContinue = (
     authorization: string,
     body: Uint8Array,

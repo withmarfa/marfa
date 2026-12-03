@@ -23,23 +23,12 @@ import {
 } from "../../../scripts/marfa-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * What an instance does when it starts and when it stops: the instance
- * chapter's `instance/image-*`, `instance/stop-*` and `instance/salt-*` rules,
- * and the settings it refuses at boot.
- *
- * Every body here boots a server of its own, because the subject is the
- * process: how it ends and what it does with a start it will not make. The
- * run's shared server answers none of that.
- */
+// A server of its own in every body: the subject is the process, how it ends and what it does with a start it will not make.
 
-/** The longest a stop may take, by the contract (`instance/stop-exits-in-time`). */
 const STOP_WITHIN_MS = 8_000;
 
 const NOTE = "core.note";
 
-/** Writes `count` notes and answers their ids. A fresh server's working key
- *  writes under the label it was booted with. */
 async function writeNotes(
   server: FreshServer,
   source: string,
@@ -93,7 +82,6 @@ describe("the exit status of a stop", () => {
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const decoder = new TextDecoder();
       let text = "";
-      // The stream was live, so the stop had something to end.
       while (!text.includes("event: stream_live")) {
         const chunk = await reader.read();
         expect(chunk.done).toBe(false);
@@ -112,8 +100,7 @@ describe("the exit status of a stop", () => {
   it(
     "exits with status 1, not 0, when a request in flight is still open at the end of the stop's wait",
     async () => {
-      // A body that never ends: the request is in flight at the signal and
-      // does not finish, so the server cannot close within its own bound.
+      // A body that never ends keeps the request in flight at the signal.
       const open = request(`${server.apiUrl}/items`, {
         method: "POST",
         headers: {
@@ -229,7 +216,6 @@ describe("starting on a data directory with another MARFA_KEY_SALT", () => {
     appToken = await approvedAppToken(server);
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  /** What a door answers a credential: the status and the error's code. */
   async function ask(
     path: string,
     credential?: string,
@@ -423,7 +409,6 @@ it(
   FRESH_SERVER_TIMEOUT_MS,
 );
 
-/** A port something of this process's is listening on. */
 function holdPort(): Promise<{ port: number; server: Server }> {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -438,8 +423,6 @@ function holdPort(): Promise<{ port: number; server: Server }> {
   });
 }
 
-/** Boots with `env`, expects it refused over settings, and answers the
- *  settings' lines after removing the state. */
 async function refusedOverSettings(
   env: Record<string, string>,
 ): Promise<string[]> {
@@ -447,8 +430,7 @@ async function refusedOverSettings(
     extraEnv: env,
   });
   try {
-    // Exit status 1, as for any failure to start that is not a refused database
-    // (`instance/upgrade-exit-failure`), before anything was opened or listened on.
+    // `instance/upgrade-exit-failure`
     expect(refused).toMatchObject({ code: 1, signal: null });
     expect(refused.after).toEqual({
       db: "absent",
@@ -463,7 +445,6 @@ async function refusedOverSettings(
 }
 
 describe("starting with a setting outside its rule", () => {
-  // One step outside each rule, for a kind of rule apiece.
   const OUTSIDE: [string, string, string, string][] = [
     [
       "MARFA_AUDIT_RETENTION_DAYS",

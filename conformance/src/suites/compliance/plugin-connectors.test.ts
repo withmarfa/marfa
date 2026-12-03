@@ -17,12 +17,7 @@ import {
   ownerKey,
 } from "../../utils/plugin-connector.js";
 
-/**
- * A plugin's connector section, checked at install; the one source each
- * connector holds; what removing the plugin removes and keeps; and the
- * connector's record through an export and a restore. Each server is the
- * fixture's own, since plugins, hosts and sources are the instance's.
- */
+// A server of its own for each: plugins, hosts and sources are the instance's.
 
 let origin: FreshServer;
 let destination: FreshServer;
@@ -145,7 +140,6 @@ describe("the connector section", () => {
         name,
       );
     }
-    // The record: the connector is the plugin's, so assigning it is taken.
     const host = await owner.createConnectorHost(`wellformed ${part}`);
     const assigned = await owner.assignConnector(name, host.data.host.id);
     expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
@@ -301,7 +295,6 @@ describe("the connector section", () => {
       size: 524288,
     };
     const { sha256: _sha256, ...digestless } = code;
-    // An https address of exactly `length` characters.
     const long = (length: number) =>
       `https://example.com/${"a".repeat(length - "https://example.com/".length)}`;
     const cases: [string, unknown, string][] = [
@@ -411,7 +404,6 @@ describe("the connector section", () => {
     expect(self.data.connectors[0].connector).toEqual(connector);
     expect(self.data.connectors[0].connector.code).toEqual(code);
 
-    // A newer version may move its code, unlike its source.
     const moved = {
       url: "https://example.com/releases/v1.1.0/entries.connector.mjs",
       sha256:
@@ -886,7 +878,6 @@ describe("removing a plugin with a connector", () => {
     const listed = await owner.getConnectorHost(host.id);
     expect(listed.data.connectors).toEqual([]);
 
-    // Installed again, the next connector takes up the source's state and agreements.
     expect((await owner.installPlugin(bundle)).status).toBe(201);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const next = await connectorKey(origin, host, name);
@@ -927,7 +918,6 @@ describe("a plugin's connector in an archive", () => {
       baseUrl: destination.apiUrl,
       controlSocket: destination.controlSocket,
     });
-    // A source a live key holds on the destination refuses the restore.
     const holder = await local.createKey({
       label: "holds the source",
       source,
@@ -951,7 +941,6 @@ describe("a plugin's connector in an archive", () => {
     expect(hosts.data.data).toEqual([]);
     const keys = await elsewhere.listKeys();
     expect(keys.data.data.map((key) => key.source)).not.toContain(source);
-    // The record stands: the source is the plugin's, and its connector can be assigned.
     const taken = await local.createKey({
       label: "after the restore",
       source,

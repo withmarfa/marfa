@@ -41,11 +41,7 @@ import {
 } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * `marfa_end_sign_in` on a server of its own, so the clock and a write's
- * faults can be scripted. The server signs in at localhost, the name a
- * browser accepts for a passkey.
- */
+// A server of its own, so the clock and a write's faults can be scripted; it signs in at localhost, the name a browser accepts for a passkey.
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
 const END = "marfa_end_sign_in";
 const ACTIONS = {
@@ -171,7 +167,6 @@ async function passkeyIds(): Promise<string[]> {
   return (listed.passkeys as { id: string }[]).map((row) => row.id);
 }
 
-/** A browser sign-in of its own, with its cookie and its ID. */
 async function browser(): Promise<{ id: string; cookie: string }> {
   const before = new Set((await signIns()).map((row) => row.id));
   const answer = await signedIn();
@@ -183,7 +178,6 @@ async function browser(): Promise<{ id: string; cookie: string }> {
   return { id: made[0]!.id, cookie: cookieOf(answer) };
 }
 
-/** Whether a browser's cookie still signs it in. */
 async function browserLive(cookie: string): Promise<boolean> {
   const answer = await fetch(`${home.origin}/owner/passkeys`, {
     headers: { Cookie: cookie, Origin: home.origin },
@@ -199,11 +193,9 @@ interface App {
   grantId: string;
 }
 
-/** What each app here is approved for: enough to make webhooks and keys, and to end apps. */
 const APP_SCOPE =
   "core.note:read grants.manage webhooks.manage keys.mint offline_access";
 
-/** An app approved through the code flow by the owner's browser. */
 async function app(): Promise<App> {
   const registered = await registerApp(server, APP_SCOPE);
   const tokens = await connect(
@@ -243,7 +235,6 @@ async function webhook(owner: App, url = "https://hooks.example.com/in") {
   return made.data;
 }
 
-/** Every webhook on the instance, as the private socket lists them. */
 async function webhookIds(): Promise<string[]> {
   const listed = await controlRequest(server.controlSocket, "/webhooks", {
     method: "GET",
@@ -307,7 +298,6 @@ async function passkey(name: string): Promise<Passkey> {
   return { id, device, uses: 0 };
 }
 
-/** Signs the owner in with the passkey, which rewrites its credential and last use. */
 async function usePasskey(key: Passkey): Promise<void> {
   const origin = home.origin;
   const asked = await fetch(`${origin}/auth/passkeys/sign-in/options`, {
@@ -726,7 +716,6 @@ describe("marfa_end_sign_in ends an app", () => {
     const owner = await app();
     const shown = await preview({ id: owner.grantId });
     const added = "http://127.0.0.1:9/added";
-    // Only a client's metadata document, served from a public address, offers a new redirect URI.
     withInstanceDatabase(server.sqlitePath, (db) => {
       const changed = db
         .prepare(

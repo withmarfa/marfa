@@ -192,7 +192,6 @@ async function errorCode(response: Response) {
   return ((await response.json()) as { error: { code: string } }).error.code;
 }
 
-/** Whether the credential's own reach still stands, and the reach it moved to. */
 async function holds(proof: Proof, key = server.workingKey) {
   certified(
     await request("/items?include=metadata", proof.reach, key),
@@ -760,7 +759,6 @@ describe("conditional working-copy reaches", () => {
       expect(Object.keys(leanBody).sort()).toEqual(["data", "listed"]);
       expect(leanBody.listed).toEqual([false, true]);
 
-      // The same item, read alone under the same reach, is listed the same.
       const direct = await request(`/items/${excluded.id}`, proof.reach);
       certified(direct, proof.reach);
       expect(((await direct.json()) as CopyItem).listed).toBe(false);
@@ -819,8 +817,6 @@ describe("conditional working-copy reaches", () => {
       made.item.id,
     ]);
 
-    // A device reading `read_only` asks for no metadata, and only an item page
-    // is refused for that.
     const bare = await bulkGet(
       { ids: [made.item.id], include: ["hidden"] },
       proof.reach,

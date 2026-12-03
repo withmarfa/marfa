@@ -8,13 +8,6 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 
-/**
- * A `?` in a value is a character like any other, on every door that takes a
- * filter, a tag or a type. Two notes differ only where the `?` is, so a door
- * that read the `?` as anything but itself would answer the other note too,
- * or neither.
- */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;

@@ -63,14 +63,12 @@ describe("a stored setting named in the environment", () => {
       value: 9,
       default: 5,
     });
-    // The variable is still set on the next start, and the stored value wins.
     await seeded.restart();
     expect(await entryOf(seeded, "trash_retention_days")).toMatchObject({
       value: 9,
       default: 5,
     });
 
-    // Clearing the stored value returns to what the variable gives.
     expect(await patch(seeded, { trash_retention_days: null })).toBe(200);
     expect(await entryOf(seeded, "trash_retention_days")).toMatchObject({
       value: 5,

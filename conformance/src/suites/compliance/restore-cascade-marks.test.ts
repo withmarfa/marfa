@@ -7,12 +7,6 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A real round trip on throwaway servers: a parent is trashed with the
- * children a cascade takes, the archive is exported, and a fresh server
- * restores it. What the archive records of the cascade decides what the
- * parent's restore from the bin brings back.
- */
 let origin: FreshServer;
 let destination: FreshServer;
 beforeEach(async () => {
@@ -48,7 +42,6 @@ async function stateOf(client: MarfaClient, id: string) {
   return read.data.item;
 }
 
-/** A parent trashed with a child and a grandchild, and a note trashed alone. */
 async function bin(client: MarfaClient) {
   const parent = await note(client, "parent");
   const child = await note(client, "child");
@@ -154,7 +147,6 @@ describe("a restore of items a cascade trashed", () => {
   });
 });
 
-/** A task parent trashed with a note child and a note grandchild. */
 async function taskBin(client: MarfaClient) {
   const made = await client.createItem({
     type: "core.task",

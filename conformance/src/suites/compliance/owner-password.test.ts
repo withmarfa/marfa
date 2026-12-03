@@ -16,14 +16,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-/**
- * Replacing the owner's password with a key, an app's token or the private
- * local command, none of which has a browser session. The owner's whole state
- * is the subject, so the file boots a server of its own, and each case that
- * replaces the password replaces it back before it ends. Each case that sends
- * a password takes an address of its own, so the per-address limit never holds
- * another case back.
- */
+// A server of its own, since the owner's whole state is the subject; each case that sends a password uses its own address, and each replacement is put back.
 let server: FreshServer;
 let origin: string;
 
@@ -73,7 +66,6 @@ async function mint(permissions: string[]): Promise<string> {
   return (answer.body as { key: string }).key;
 }
 
-/** `PUT /owner/password` with a credential, from an address of its own. */
 function replace(
   credential: string,
   body: unknown,
@@ -110,7 +102,6 @@ async function signIn(): Promise<string> {
   return cookie!;
 }
 
-/** Whether `password` signs in now. */
 async function signsIn(password: string): Promise<boolean> {
   const response = await passwordSignIn(password);
   await response.body?.cancel();
@@ -149,7 +140,6 @@ interface AuditEntry {
   details: Record<string, unknown> | null;
 }
 
-/** The audit log's entries of one action, newest first. */
 async function audited(action: string): Promise<AuditEntry[]> {
   const response = await fetch(
     `${server.apiUrl}/audit?${new URLSearchParams({ action, limit: "200" })}`,
@@ -328,12 +318,10 @@ describe("replacing the password with a credential", () => {
     const wait = Number(locked.headers.get("retry-after"));
     expect(wait).toBeGreaterThan(0);
 
-    // The sign-in door is held by the same lane, with no longer a wait.
     const held = await passwordSignIn(TEST_OWNER.password, address);
     expect(signInOutcome(held)).toBe("too_many_attempts");
     expect(signInAnswerOf(held).wait).toBeLessThanOrEqual(wait);
 
-    // Nothing changed, and another address is not held by it.
     expect(await signsIn(NEW_PASSWORD)).toBe(false);
     expect(await signsIn(TEST_OWNER.password)).toBe(true);
   });
@@ -458,7 +446,6 @@ describe("replacing the password with a credential", () => {
           );
           expect(wrong.status).toBe(401);
         }
-        // The right password still acts while the count has room.
         const confirmed = await inBrowser(
           "/auth/confirm",
           { password: TEST_OWNER.password },
@@ -488,8 +475,6 @@ describe("replacing the password with a credential", () => {
         );
         expect(unconfirmed.status).toBe(429);
         expect(await code(unconfirmed)).toBe("rate_limited");
-        // The same count answers a stranger's right password at the owner's
-        // username as a wrong one.
         const right = await signInAt(
           TEST_OWNER.username,
           TEST_OWNER.password,

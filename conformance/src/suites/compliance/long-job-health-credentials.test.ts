@@ -21,11 +21,7 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * `GET /health` answered while the credential clean-up retires inactive
- * grants (`instance/long-job-health`), on a server of its own, since the case
- * moves the clock a year.
- */
+// A server of its own, since the case moves the clock a year.
 let server: FreshServer;
 
 /**

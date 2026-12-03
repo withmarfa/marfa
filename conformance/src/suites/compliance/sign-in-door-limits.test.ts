@@ -23,15 +23,7 @@ import {
 import { checkDeviceCode } from "../../utils/device-check.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * The limits each door that opens a sign-in or a client holds one address
- * to, what every address together leaves in the audit log, the refusal a
- * caller from elsewhere meets before the instance has a sign-in address,
- * and what the device page and the loopback redirect take from the request,
- * and how long an access token lasts. Each case talks from an address of its
- * own, which the server believes from a header, so no case holds another
- * back, and each count of audit records has a server of its own.
- */
+// Each case talks from an address of its own, which the server reads from a header, so none holds another back; each audit-record count has a server of its own.
 let limited: FreshServer;
 let unset: FreshServer;
 let registrations: FreshServer;
@@ -126,7 +118,6 @@ function signIn(
   );
 }
 
-/** The statuses of `count` calls answered before the first `429`, and that refusal. */
 async function untilRefused(
   count: number,
   call: (n: number) => Promise<Response>,
@@ -141,7 +132,6 @@ async function untilRefused(
   return { answered };
 }
 
-/** The outcomes of `count` sign-ins answered before the first refusal for too many attempts, and that refusal. */
 async function signInsUntilRefused(
   count: number,
   call: (n: number) => Promise<Response>,
@@ -259,7 +249,6 @@ describe("the limits one address is held to", () => {
   });
 });
 
-/** The audit records of `action`, newest first. */
 async function audited(
   server: FreshServer,
   action: string,
@@ -461,7 +450,6 @@ describe("what every address together leaves in the audit log", () => {
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
-/** Registers a device client and answers its ID. */
 async function deviceClient(server: FreshServer): Promise<string> {
   const response = await fetch(`${server.apiUrl}/oauth/register`, {
     method: "POST",
@@ -495,7 +483,6 @@ async function deviceCode(
   return (await response.json()) as { device_code: string; user_code: string };
 }
 
-/** The owner confirms `userCode` on the check page and opens its approval page. */
 async function enter(server: FreshServer, userCode: string): Promise<void> {
   const origin = await issuerOrigin(server);
   const cookie = await ownerCookie(server, origin);
@@ -508,7 +495,6 @@ async function enter(server: FreshServer, userCode: string): Promise<void> {
   expect(page.status).toBe(200);
 }
 
-/** The `error` a poll of `deviceCode` answers. */
 async function polled(
   server: FreshServer,
   clientId: string,

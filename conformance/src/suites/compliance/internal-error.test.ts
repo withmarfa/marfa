@@ -5,17 +5,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A fault nothing foresaw answers `500 internal_error`, in the envelope,
- * saying nothing of what failed.
- *
- * **A fault the fixture makes, on a server of its own.** The server answers
- * every input it knows a refusal for, so no request reaches a fault: that is
- * the point of the refusals. What reaches one is a store that fails, which
- * the target interface's faults make it do: `refuse:read` fails every read,
- * and `fail:audit` fails the audit entry of one write, aimed at one entry of
- * a page.
- */
+// A server of its own: only the target interface's faults (`refuse:read`, `fail:audit`) make a store fail and reach an unhandled fault.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -47,8 +37,6 @@ describe("an unhandled fault", () => {
       expect(faulted.status).toBe(500);
       expect(faulted.headers.get("X-Error-Code")).toBe("internal_error");
       expect(faulted.headers.get("X-Request-ID")).not.toBeNull();
-      // Exactly the envelope's two members: nothing of the table, the query
-      // or the stack that failed reaches a caller.
       expect(await faulted.json()).toEqual({
         error: { code: "internal_error", message: "Internal server error" },
       });
@@ -60,7 +48,6 @@ describe("an unhandled fault", () => {
   });
 });
 
-/** An unhandled fault that one entry of a bulk page meets, which the page reports on the entry. */
 function bulk(path: string, body: unknown): Promise<Response> {
   return fetch(`${server!.apiUrl}${path}`, {
     method: "POST",
@@ -115,8 +102,6 @@ describe("an unhandled fault met by one entry of a bulk page", () => {
       "errored",
       "created",
     ]);
-    // Exactly the code and the message: nothing of the failure's reason, the
-    // statement or the values reaches the entry.
     expect(page.results[1]?.error).toEqual({
       code: "internal_error",
       message: ENTRY_FAULT,

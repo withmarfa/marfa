@@ -94,7 +94,6 @@ async function create(
   expect(response.status, await response.clone().text()).toBe(201);
 }
 
-/** A string of `count` Unicode code points. */
 function points(count: number, unit = "a"): string {
   return unit.repeat(count);
 }

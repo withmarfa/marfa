@@ -14,20 +14,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A fault that ends a bulk-action job's write partway through a chunk of its
- * matched items. The target's `fail:job-row=2` fault fails the first
- * statement of the second row written for a job, and the database ends the
- * chunk's transaction as it fails, as it may for a failing disk. The row is
- * partway through its chunk, and the rows before it are written and lost with
- * the transaction.
- *
- * **Independent of the chunk size.** The contract states none, so the
- * fixture learns it from an earlier job of the same kind: the audit entries of
- * a job's chunks (`events/audit-job-chunk`) give each chunk's offsets. It
- * seeds more rows until a job takes more than one chunk, so a chunk after the
- * failed one exists to be gone on to.
- */
+// A server of its own: `fail:job-row=2` ends a chunk's transaction partway, so rows are seeded until a job takes more than one chunk.
 let server: FreshServer;
 let client: MarfaClient;
 
@@ -47,7 +34,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Waits until the fault `name` has acted `times` times. */
 async function firedAtLeast(name: string, times: number): Promise<void> {
   const deadline = Date.now() + 60_000;
   for (;;) {
@@ -90,26 +76,17 @@ describe("a fault that ends a job's write partway through a chunk", () => {
     const written = await idsWith(client, "written");
     const everyone = await idsWith(client, tag);
     const unwritten = everyone.filter((id) => !written.includes(id));
-    // The job's counters cover the chunk as far as it got (items/job-chunk-fault):
-    // the item written before the failed one went with the chunk's
-    // transaction, so both are counted as failed, and every item after them
-    // was written (items/job-chunk-continues).
     expect(chunk).toBeGreaterThan(TRIED);
     expect(unwritten).toHaveLength(TRIED);
     expect(written).toHaveLength(rows - TRIED);
     expect(job.matched).toBe(rows);
     expect(job.errored).toBe(TRIED);
     expect(job.succeeded).toBe(rows - TRIED);
-    // The errors the job lists are a sample, which the server may cut short,
-    // so each one only has to name an item of the failed chunk, once.
     const failed = errors.map((entry) => entry.id);
     expect(failed.length).toBeGreaterThan(0);
     expect(new Set(failed).size).toBe(failed.length);
     for (const id of failed) expect(unwritten).toContain(id);
 
-    // The cause is the fault's own, in the form every report takes: the
-    // database failure and its code, and nothing of the statement or the values
-    // it was bound to.
     for (const entry of errors) {
       expect(entry.code).toBe("internal_error");
       expect(entry.message).toContain("Database operation failed");
@@ -166,8 +143,6 @@ describe("a fault that stops a job's write", () => {
     const tag = "read-fault";
     await seed(client, tag, 3);
 
-    // The job is queued while reads still answer, and the worker it wakes
-    // meets the fault.
     await server.setFault(HOLD.selected);
     const queued = mark(client, tag, `${tag}-written`);
     await server.waitForHold(HOLD.selected);
@@ -206,7 +181,6 @@ describe("a fault that stops a job's write", () => {
 describe("a fault that stops the last write of a type move", () => {
   const FINISH = "fail:commit=items.bulk_action.finish";
 
-  /** A type with an item, and a folder, a view and a webhook that name it. */
   async function named(label: string) {
     const ns = `moveatomic${label}${randomUUID().slice(-8).replaceAll("-", "")}`;
     const [from, to] = [`${ns}.deal`, `${ns}.contract`];

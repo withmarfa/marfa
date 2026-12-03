@@ -7,36 +7,13 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The cap on the key doors, and what a caller past it is told.
- *
- * **A server of its own, because the claim is about a setting.** The run's
- * shared server boots with limiting off: the suite mints and revokes a key
- * per file and would spend the allowance on the run's own housekeeping.
- * Turning it on there would change every other file's instance, and a
- * fixture that lowered the limit on the shared server would refuse work
- * that has nothing to do with this chapter.
- *
- * **The number is set low on purpose.** A cap the instance did not choose
- * is the one thing this line is about, so the fixture asks for a number no
- * default names and counts to it. A server that ignored the setting would
- * answer every request below alike, because its own cap is two orders of
- * magnitude higher.
- */
+// A server of its own: the shared server boots with limiting off, and a low `KEYS_LIMIT` exposes a server that ignored the setting.
 let server: FreshServer | undefined;
-/** The same, booted with the limiter on and nothing else said. */
 let unset: FreshServer | undefined;
 
-/** Low enough to reach, and nothing else in the server names it. */
 const KEYS_LIMIT = 5;
 
-/**
- * What the doors answer when the instance names no number.
- *
- * Written here rather than read from the server's own constant, because
- * the number is in the chapter and a reader takes it from there: if the
- * two ever part company this file is where it shows.
- */
+// Written here, not read from the server's constant: the number is the chapter's, and if the two part company this file shows it.
 const DEFAULT_KEYS_LIMIT = 200;
 
 beforeAll(async () => {
@@ -51,19 +28,7 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/**
- * A credential with a window of its own.
- *
- * The limiter keys on the credential, so two cases sharing one key would
- * share one budget and the second would read the first's spending.
- *
- * Minted by the working key rather than the management key, because the
- * boot has already spent one of the operator's `/keys` requests minting
- * that working key and the cap this file sets is deliberately small.
- * The working key's own window is untouched: it was minted, it has not
- * minted. One request per case, so the budget bounds how many cases this
- * file can hold.
- */
+// A credential with a window of its own, minted by the working key: the boot spent one of the operator's `/keys` requests.
 async function freshKey(label: string): Promise<MarfaClient> {
   const minter = new MarfaClient({
     baseUrl: server!.apiUrl,
@@ -89,10 +54,7 @@ describe("the key doors' rate limit", () => {
     const first = await client.listKeys();
     expect(first.status).toBe(200);
 
-    // Two and three, on the other door. `/keys` and `/keys/{id}` are one
-    // budget, not two — the statement says the doors share it, and a
-    // fixture spending its whole allowance on one of them would leave
-    // that half of the sentence unasserted.
+    // `/keys` and `/keys/{id}` share one budget, so the allowance is spent on both doors.
     const minted = await client.createKey({
       label: "spends the window",
       source: "keys-rate-limit-spent",
@@ -101,8 +63,6 @@ describe("the key doors' rate limit", () => {
     const revoked = await client.revokeKey(minted.data.id);
     expect(revoked.status).toBe(200);
 
-    // Four and five: the allowance runs out exactly where it was set, the
-    // key reading itself spending it as the other doors do.
     const fourth = await client.listKeys();
     expect(
       fourth.status,
@@ -116,9 +76,6 @@ describe("the key doors' rate limit", () => {
     const refused = await client.listKeys();
     expect(refused.status).toBe(429);
     expect(refused.error?.error.code).toBe("rate_limited");
-    // What to do about it. The window is fixed rather than sliding, so the
-    // wait it names is a real number of seconds and not an invitation to
-    // retry immediately.
     const retryAfter = refused.headers.get("Retry-After");
     expect(retryAfter).toMatch(/^\d+$/);
     expect(Number(retryAfter)).toBeGreaterThanOrEqual(1);
@@ -158,11 +115,7 @@ describe("the key doors' rate limit", () => {
   }, 120_000);
 
   it("falls back to 200 when the instance names no number", async () => {
-    // The number the chapter gives a reader who sets nothing. Asserted
-    // rather than described: the case above deliberately sets a cap no
-    // default names, so on its own it would stay green through a change
-    // to the default and leave the documents saying a number the server
-    // had stopped using.
+    // Asserted, since the case above sets a cap no default names and would stay green through a change to the default.
     const client = new MarfaClient({
       baseUrl: unset!.apiUrl,
       apiKey: unset!.workingKey,

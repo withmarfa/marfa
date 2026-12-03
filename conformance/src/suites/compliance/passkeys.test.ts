@@ -201,7 +201,6 @@ describe("owner passkeys", () => {
     });
     const html = await page.text();
     expect(html).toContain("HTTPS");
-    // Each row carries its passkey's ID and name, which its Rename and Remove act on.
     for (const [id, name] of [
       [firstId, "First"],
       [secondId, "Second"],
@@ -228,7 +227,6 @@ describe("owner passkeys", () => {
     expect(await signInPage(WAIT)).toContain(
       "Try again in 2 minutes, or use a passkey.",
     );
-    // The words sit in an element the page's script reveals with the button.
     expect(await signInMarkup(WAIT)).toMatch(
       /<[a-z]+\b(?=[^>]*\bdata-passkey-advice\b)(?=[^>]*\bhidden\b)[^>]*>, or use a passkey/,
     );
@@ -748,7 +746,6 @@ describe("owner passkeys", () => {
       expect(await signInPage()).toContain("Use Passkey");
       expect(await signInMarkup(WAIT)).toMatch(ADVICE);
 
-      // An address where passkeys cannot work at all, and another host.
       for (const address of [
         base.replace("localhost", "127.0.0.1"),
         "https://elsewhere.example",

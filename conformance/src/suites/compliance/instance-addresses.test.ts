@@ -9,15 +9,7 @@ import {
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { signIn } from "../../utils/signed-in.js";
 
-/**
- * The instance's addresses and the list of its settings (the instance
- * chapter's `instance/addresses-*`, `instance/sign-in-address-*`,
- * `instance/address-check-*` and `instance/settings-listed-*` rules).
- *
- * **On a server of the fixture's own.** An address is the instance's, and
- * moving the sign-in address ends the sessions every other file on the run's
- * server relies on.
- */
+// A server of its own: moving the sign-in address ends the sessions every other file on the shared server relies on.
 let server: FreshServer;
 
 beforeAll(async () => {
@@ -86,7 +78,6 @@ describe("an address", () => {
   });
 
   it("is stored in its plainest spelling, with a lowercase host, no default port and no trailing slash", async () => {
-    // The list must include the fallback sign-in address.
     const own = new URL(server.apiUrl).origin;
     // The witness: the same origin spelled plainly is stored as written.
     const answer = await call("key", "PATCH", "/config", {
@@ -189,7 +180,6 @@ describe("the sign-in address", () => {
   });
 
   it("is not moved, and the answer names the consequences, until a write confirms it", async () => {
-    // A session at the address in force, for the move to end.
     await signIn(server, SIGN_IN);
     const unconfirmed = await call("socket", "PATCH", "/config", {
       sign_in_address: "https://moved.example",

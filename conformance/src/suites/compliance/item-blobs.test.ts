@@ -16,7 +16,6 @@ import { expectMatchesSchema } from "../../utils/openapi.js";
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
-/** The provisioning key, whose type registrations `cleanup` removes. */
 let provisioner: MarfaClient;
 
 beforeAll(async () => {
@@ -28,7 +27,6 @@ beforeAll(async () => {
   trackRegisteredTypes(ctx, provisioner);
 });
 
-/** Items other keys of this file wrote, removed through the key that wrote each. */
 const elsewhere: Array<[MarfaClient, string]> = [];
 
 afterAll(async () => {
@@ -44,7 +42,6 @@ afterAll(async () => {
 
 let minted = 0;
 
-/** A part of a name no earlier attempt of a test on this server used. */
 function fresh(): string {
   return randomUUID().replaceAll("-", "").slice(0, 8);
 }
@@ -125,7 +122,6 @@ async function idsFor(
   return (res.data.data[0]?.items ?? []).map((item) => item.id).sort();
 }
 
-/** The status and raw body a hash alone is answered with, the hash masked. */
 async function rawAnswer(hash: string, key: string): Promise<[number, string]> {
   const res = await fetch(`${apiUrl}/items/blobs`, {
     method: "POST",
@@ -466,7 +462,6 @@ describe("POST /items/blobs", () => {
     const proved = await other.client.uploadBlob(bytes, "text/plain");
     expect(proved.status, JSON.stringify(proved.error)).toBe(201);
 
-    /** Items the reader may not list: another type, another source, the bin. */
     const leftOut = async (): Promise<void> => {
       await file(hash, "type", writer.client, unreadable);
       const sourced = await other.client.createItem({

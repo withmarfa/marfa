@@ -11,14 +11,7 @@ import { instanceIdOf, unsetSignInOrigin } from "../../utils/item-links.js";
 import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/**
- * The addresses an answered item carries (`items/item-web-url`,
- * `items/item-app-url`, `items/item-web-url-follows-address`,
- * `items/item-web-url-trashed`, `items/item-web-url-frame` and
- * `mcp/item-web-url`).
- *
- * On a server of the fixture's own: the sign-in address is the instance's.
- */
+// A server of its own: the sign-in address is the instance's.
 let server: FreshServer;
 let working: MarfaClient;
 

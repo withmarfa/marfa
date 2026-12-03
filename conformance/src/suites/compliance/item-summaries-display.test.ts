@@ -33,7 +33,6 @@ interface Page {
   data: { id: string; name: string }[];
 }
 
-/** The names and previews a device is held to, beside the server's names. */
 const SHARED = JSON.parse(
   readFileSync(
     new URL("../../../fixtures/item-display.json", import.meta.url),
@@ -50,7 +49,6 @@ const SHARED = JSON.parse(
 };
 
 it("names every shared display case as a device does, and Untitled where a device answers no name", async () => {
-  // In order: a parent before the types that inherit from it.
   for (const type of SHARED.types) {
     const registered = await key("/types", type);
     expect(registered.status, await registered.text()).toBe(201);

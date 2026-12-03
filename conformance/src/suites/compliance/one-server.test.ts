@@ -31,12 +31,7 @@ import { storeSettingRow } from "../../utils/instance-database.js";
 import { inspectStores } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A database and a blob folder belong to one running server at a time. A
- * second server is started on the first's files from a state folder of its
- * own, which is its working directory, and with a control socket of its own,
- * which `bootRefused` gives every boot that names none.
- */
+// A second server starts on the first's files, with a state folder and control socket of its own, which `bootRefused` gives any boot naming none.
 const MiB = 1024 * 1024;
 /** Large enough that the time a write is allowed for its size outlasts the refused starts. */
 const UPLOAD_BYTES = 8 * MiB;
@@ -73,7 +68,6 @@ const health = async () =>
 const spool = async (server: FreshServer = first) =>
   (await inspectStores(server.controlSocket)).spool;
 
-/** The ways a second server can name the first's database. */
 async function waysToTheDatabase(): Promise<string[]> {
   const links = tempFolder("marfa-link-");
   removals.push(links);
@@ -87,7 +81,6 @@ async function waysToTheDatabase(): Promise<string[]> {
   ];
 }
 
-/** Starts an upload of `UPLOAD_BYTES` and waits until its bytes wait, received, in the spool. */
 async function heldUpload(
   server: FreshServer = first,
   client: MarfaClient = working,
@@ -179,7 +172,6 @@ describe("a second server on a running server's files", () => {
   it("leaves the running server's upload in progress, which lands once it is let go", async () => {
     const { bytes, answer } = await heldUpload();
     const before = await spool();
-    // A start that is not refused empties the spool, as the last case shows.
     expect(before.map((file) => file.size)).toEqual([UPLOAD_BYTES]);
 
     const onDatabase = await refused({ MARFA_DATABASE_PATH: first.sqlitePath });
@@ -243,7 +235,6 @@ describe("a second server on a running server's files", () => {
 describe("a blob folder that returns to a server started without it", () => {
   const KEPT_TEXT = "a file the folder keeps";
 
-  /** A disk-only server holding one file, restarted with its folder moved away. */
   async function startedWithoutItsFolder(label: string) {
     const folder = join(tempFolder("marfa-one-server-disk-"), "blobs");
     const away = `${folder}.away`;
@@ -269,7 +260,6 @@ describe("a blob folder that returns to a server started without it", () => {
     };
   }
 
-  /** What holds while the server cannot keep a returned folder to itself. */
   async function expectNothingStored({
     server,
     hash,
@@ -355,7 +345,6 @@ describe("a blob folder that returns to a server started without it", () => {
         });
         try {
           await expectNothingStored(started);
-          // With a destination that can be used, only the blob folder stops the backup.
           const set = await local.patchConfig({
             backup_path: tempFolder("marfa-one-server-backups-"),
           });
@@ -392,7 +381,6 @@ describe("a blob folder that returns to a server started without it", () => {
       const { server, folder, away, working: client } = started;
       const secondLink = `${folder}.second-link`;
       try {
-        // The server refuses a lock file with a second name, as it does at a start.
         await link(join(away, ".server-lock"), secondLink);
         await rename(away, folder);
         await expectNothingStored(started);

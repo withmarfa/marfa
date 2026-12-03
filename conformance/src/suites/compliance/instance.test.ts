@@ -19,7 +19,6 @@ import { coverageRows } from "../../utils/coverage-table.js";
 import { uploadReferenced } from "../../utils/blobs.js";
 import { declareOversizeBody } from "../../utils/oversize.js";
 
-/** The shape `generateId` mints, which is what the identity is. */
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -39,27 +38,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * Every advertised feature and a request that reaches the door it names.
- *
- * A list of feature names asserted against another list of feature names
- * cannot tell an advertised feature from a served one: the two agree by
- * being the same list, and an entry the server does not serve sits in both.
- * So the case below drives the loop from what the root answers and asks
- * each entry's door for itself.
- *
- * What each probe asks is only whether the route exists. The bodies are
- * deliberately refusable — an empty body, a malformed id, a query the
- * contract rejects — so nothing here writes, and what is asserted is that
- * the answer is not `404 not_found`, which is what the server gives a path
- * it does not serve.
- *
- * **That predicate is a property of these paths, not of the server.** A
- * served route mostly answers a 404 of its own (`item_not_found`,
- * `blob_not_found`), but some answer `404 not_found` from a route that
- * exists. Every path below is chosen to avoid that, and a new probe has to
- * be too.
- */
+// Each probe only asks whether the route exists; every path is chosen so an existing route never answers `404 not_found`, and a new probe must be too.
 const FEATURE_DOORS: {
   feature: string;
   path: string;
@@ -140,10 +119,7 @@ describe("the instance", () => {
     expect(r.data.instance_id).toMatch(UUID_V7);
     expect(r.data.max_request_bytes).toBe(1_048_576);
     await expectMatchesSchema("GET", "/", 200, r.data);
-    // The contract version is an integer, and the case that names it holds
-    // it to the document; here it is only that the root carries one.
     expect(Number.isInteger(r.data.contract)).toBe(true);
-    // Every entry held against a door, by the case below.
     expect([...(r.data.features as string[])].sort()).toEqual(
       FEATURE_DOORS.map((door) => door.feature).sort(),
     );
@@ -207,16 +183,12 @@ describe("the instance", () => {
       expect(program.headers.get("content-type"), accept).toContain(
         "application/json",
       );
-      // The description, whole: the identity, the features and the contract
-      // version.
       expect(await program.json(), accept).toEqual(description);
     }
   });
 
   it("sends Vary: Accept on a refusal at the root as on the answers it varies", async () => {
-    // A query key the root does not take is refused before its handler runs,
-    // so a cache that was handed the refusal would be handed it for a
-    // browser and for a program alike.
+    // A query key the root does not take is refused before its handler runs, so a cache would hold the refusal for a browser and a program alike.
     for (const accept of [undefined, "application/json", "text/html"]) {
       const refused = await fetch(`${apiUrl}/?not_a_key=1`, {
         headers: accept === undefined ? {} : { accept },
@@ -237,8 +209,6 @@ describe("the instance", () => {
   });
 
   it("sends the page policy on the page a refusal renders, and none on the refusal a program is sent", async () => {
-    // Refused by a middleware before any door ran, by the credential gate,
-    // and by the root's own query check.
     const refusals: [string, string, Record<string, string>, number][] = [
       ["a request with no credential", "/items", {}, 401],
       [
@@ -284,7 +254,6 @@ describe("the instance", () => {
     for (let call = 0; call < asked; call++) {
       const res = await fetch(`${apiUrl}/`, { headers: asBrowser });
       const policy = res.headers.get("content-security-policy") ?? "";
-      // A script and a style are allowed by that nonce alone.
       const scripts = /script-src ([^;]*)/.exec(policy)?.[1];
       const styles = /style-src ([^;]*)/.exec(policy)?.[1];
       const nonce = /^'nonce-([^']+)'$/.exec(scripts ?? "")?.[1];
@@ -292,8 +261,6 @@ describe("the instance", () => {
       expect(styles).toBe(`'nonce-${nonce ?? ""}'`);
       nonces.add(nonce ?? "");
 
-      // What the page carries is the nonce its own policy names, so it is the
-      // page that works under the policy and not a nonce nothing uses.
       const carried = [...(await res.text()).matchAll(/nonce="([^"]+)"/g)].map(
         (match) => match[1],
       );
@@ -313,9 +280,7 @@ describe("the instance", () => {
     expect(absent.status).toBe(404);
     expect(absent.error?.error.code).toBe("not_found");
 
-    // Driven from what the root actually advertises, not from the table. A
-    // loop over the table proves the table's own entries are served and
-    // says nothing about a feature advertised without one.
+    // Driven from what the root advertises, not from `FEATURE_DOORS`.
     const r = await client.root();
     expect(r.ok).toBe(true);
     for (const feature of r.data.features as string[]) {
@@ -336,9 +301,7 @@ describe("the instance", () => {
   });
 
   it("names every advertised feature in one convention", async () => {
-    // One convention, pinned, so a multi-word entry cannot arrive in a
-    // second spelling that nothing distinguishes from a typo. Digits are
-    // inside the convention: `s3` or `sha256` break no rule this asserts.
+    // Digits are inside the convention: `s3` or `sha256` break no rule.
     const r = await client.root();
     expect(r.ok).toBe(true);
     const features = r.data.features as string[];
@@ -360,7 +323,6 @@ describe("the instance", () => {
     const root = await client.root();
     expect(root.ok).toBe(true);
     expect(Number.isInteger(root.data.contract)).toBe(true);
-    // The number the contract's own document writes.
     const committed = JSON.parse(
       readFileSync(resolve(process.cwd(), "../openapi.json"), "utf8"),
     ) as { info: { version: string } };
@@ -369,14 +331,10 @@ describe("the instance", () => {
       info: { version: string };
     };
     expect(document.info.version).toBe(String(root.data.contract));
-    // The release moves with a deploy; the two are not the same field under
-    // two names.
     expect(root.data.version).not.toBe(String(root.data.contract));
   });
 
   it("sends its contract version on every answer, a refusal included", async () => {
-    // Read against the root rather than a literal, so the fixture holds the
-    // header to the number the deployment states and not to today's value.
     const root = await client.root();
     const contract = String(root.data.contract);
     const answers = [
@@ -397,11 +355,7 @@ describe("the instance", () => {
   });
 
   it("sends its contract version on every kind of answer, not only a JSON body", async () => {
-    // The statement says every answer, and the header is set by the layer
-    // ahead of the credential, the body cap and the sign-in library, so the
-    // answers below come from places that layer does not own: a page, a
-    // stream, a file, a body-less answer, a refusal made before a handler
-    // runs, and the sign-in library's own.
+    // The header is set by a layer ahead of the credential, the body cap and the sign-in library, so the answers come from places that layer does not own.
     const root = await client.root();
     const contract = String(root.data.contract);
     const bytes = new TextEncoder().encode(
@@ -475,14 +429,7 @@ describe("the instance", () => {
   });
 
   it("declares no tag that no operation carries, and no operation without one", async () => {
-    // A tag is a heading in the published reference. One with nothing under
-    // it describes a surface the document says exists.
-    //
-    // Three arms, and the third is the one the first two could never reach.
-    // `carried` is built from `op.tags ?? []`, so an operation carrying no
-    // tag at all contributes nothing to it and sails through both of the
-    // others, filed under no heading and absent from the reference's
-    // structure entirely. An untagged operation is asserted directly.
+    // An untagged operation is asserted directly: `carried` is built from `op.tags ?? []`, so it contributes nothing to the other two arms.
     const doc = (await client.openApiDocument()).data as unknown as {
       tags: { name: string }[];
       paths: Record<string, Record<string, { tags?: string[] }>>;
@@ -508,10 +455,6 @@ describe("the instance", () => {
   });
 
   it("lists every operation once, under its own tag, in each tag's x-operation-order", async () => {
-    // The order is the document's only statement of how a group reads, since
-    // lifecycle order interleaves paths. A list that misses an operation, names
-    // one twice, files one under another group or names one the document does
-    // not carry leaves a reader of the document with a group it cannot follow.
     const doc = (await client.openApiDocument()).data as unknown as {
       tags: { name: string; "x-operation-order"?: string[] }[];
       paths: Record<
@@ -524,8 +467,6 @@ describe("the instance", () => {
       >;
     };
     const methodNames = ["get", "post", "put", "patch", "delete", "head"];
-    // Each published operation by its operationId, a request Marfa sends
-    // included.
     const carried = new Map<string, string[]>();
     for (const methods of [
       ...Object.values(doc.paths),
@@ -563,9 +504,6 @@ describe("the instance", () => {
       [...carried.keys()].filter((name) => !listed.includes(name)),
     ).toEqual([]);
 
-    // `paths` follows the lists: each path stands where its earliest
-    // operation does, so none comes before a path whose operation is listed
-    // earlier.
     const rank = new Map(listed.map((name, i) => [name, i]));
     const ranks = Object.values(doc.paths).map((methods) =>
       Math.min(
@@ -587,10 +525,6 @@ describe("the instance", () => {
   });
 
   it("publishes exactly the operations the coverage table knows", async () => {
-    // spec/coverage.md is the referee's inventory. A published operation
-    // missing from it is coverage nobody has decided about; an item the
-    // document no longer publishes is a decision about nothing, unless the
-    // table says the door is served unpublished.
     const rows = coverageRows();
     const known = new Set(rows.map((row) => `${row.method} ${row.path}`));
     const published = new Set(
@@ -601,8 +535,6 @@ describe("the instance", () => {
     expect(published.size).toBeGreaterThan(0);
     const missing = [...published].filter((key) => !known.has(key));
     expect(missing).toEqual([]);
-    // An item stands for an operation of the committed document, which the
-    // target may not serve yet.
     const committed = new Set(
       committedOperations().map((op) => `${op.method} ${op.path}`),
     );
@@ -611,9 +543,6 @@ describe("the instance", () => {
       .map((row) => `${row.method} ${row.path}`)
       .filter((key) => !committed.has(key));
     expect(stale).toEqual([]);
-    // And the exemption cannot be borrowed: an item that says unpublished
-    // about a door the document publishes would wave that door out of
-    // both checks above and out of the body validation with one word.
     const wavedOut = rows
       .filter((row) => row.status === "unpublished")
       .map((row) => `${row.method} ${row.path}`)
@@ -665,8 +594,6 @@ describe("compression", () => {
     expect(unsigned.status).toBe(401);
     expect(unsigned.headers.get("content-encoding")).toBeNull();
 
-    // An owner's browser session, which a page on another site can make the
-    // browser send with text of that page's choosing, on a door it reaches.
     const keysAsKey = await getManagementClient().listKeys();
     expect(keysAsKey.status).toBe(200);
     expect(keysAsKey.headers.get("content-encoding")).toBe("gzip");

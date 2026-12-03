@@ -19,14 +19,6 @@ import {
   trackType,
 } from "../../utils/setup.js";
 
-/**
- * The headers a refusal carries, and the one every answer carries.
- *
- * `X-Error-Code` repeats the body's `error.code`, so a client or a proxy can
- * read the refusal without parsing the body. `X-Request-ID` names the request
- * in the server's log, and it is the caller's own when the caller sent one
- * the server accepts.
- */
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -34,10 +26,8 @@ let apiKey: string;
 /** A server booted to answer 429 and 503, which the run's server does not. */
 let limited: FreshServer | undefined;
 
-/** The registration door, which refuses in the shape of RFC 7591. */
 const REGISTRATION = "/oauth/register";
 
-/** Low enough to reach in a few requests. */
 const KEYS_LIMIT = 3;
 
 beforeAll(async () => {
@@ -57,7 +47,6 @@ afterAll(async () => {
   await cleanup(ctx);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** What a refusal's body names, and what its header says. */
 async function refusal(
   res: Response,
 ): Promise<{ code: string | undefined; header: string | null }> {
@@ -65,7 +54,6 @@ async function refusal(
   return { code: body.error?.code, header: res.headers.get("X-Error-Code") };
 }
 
-/** A refusal of `status` whose `X-Error-Code` is the code its body names. */
 async function expectCodeHeader(
   res: Response,
   status: number,
@@ -244,9 +232,6 @@ describe("X-Error-Code", () => {
     expect(res.headers.get("Content-Type")).toContain("text/html");
     expect(res.headers.get("X-Error-Code")).toBe("unauthorized");
 
-    // Which of the two comes first in `Accept` decides, whatever else it
-    // lists, so the page is sent where `text/html` leads and the envelope
-    // where `application/json` does.
     for (const accept of [
       "text/html, application/json",
       "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -280,7 +265,6 @@ describe("X-Error-Code", () => {
 });
 
 describe("X-Request-ID", () => {
-  /** The published doors that answer once and close. */
   async function doors(): Promise<{ method: string; path: string }[]> {
     const found: { method: string; path: string }[] = [];
     const document = await servedDocument();
@@ -314,9 +298,6 @@ describe("X-Request-ID", () => {
       const url = path.replace(/\{[^}]+\}/g, () => uuidv7());
       const writes = ["POST", "PUT", "PATCH"].includes(method);
       if (path === REGISTRATION) {
-        // The library serves it, so it is asked what it accepts and what it
-        // refuses: a registration it takes, the same sent with a bearer it
-        // does not accept, and a body that is no registration.
         const registration = JSON.stringify({
           redirect_uris: ["https://example.com/callback"],
           client_name: `${ctx.source}-census`,
@@ -369,7 +350,6 @@ describe("X-Request-ID", () => {
       }
     }
     expect(missing).toEqual([]);
-    // The two kinds the title names were both asked.
     expect(served).toBeGreaterThan(0);
     expect(refused).toBeGreaterThan(0);
   }, 120_000);

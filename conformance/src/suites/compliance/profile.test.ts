@@ -305,7 +305,6 @@ describe("owner and delegated profile changes", () => {
     const body = await unauthenticated.json();
     expect(body).toMatchObject({ error: { code: "unauthorized" } });
     await expectMatchesSchema("PATCH", "/profile", 401, body);
-    // The owner's browser session counts here as no credential.
     const session = await fetch(server.apiUrl + "/profile", {
       method: "PATCH",
       headers: {

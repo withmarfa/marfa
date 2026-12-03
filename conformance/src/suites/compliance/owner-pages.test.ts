@@ -13,13 +13,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-/**
- * What a signed-in owner's browser can do: see who is signed in at the root,
- * and change the password from the passkeys page. Each case that signs in or
- * sends a password takes an address of its own, so the per-address sign-in
- * limit never holds another case back. A case that changes the password
- * changes it back before it ends.
- */
+// Each case that signs in or sends a password uses an address of its own, so the per-address limit never holds another back; the password is put back.
 let server: FreshServer;
 let origin: string;
 
@@ -92,7 +86,6 @@ function change(
   });
 }
 
-/** The passkeys page's form, sent without script: it asks for HTML. */
 function changeFromPage(
   body: Record<string, string>,
   cookie: string | undefined,
@@ -105,7 +98,6 @@ function changeFromPage(
   });
 }
 
-/** Where a redirect sends the browser, read as a path and a query. */
 async function sentTo(response: Response): Promise<URL> {
   expect(response.status, await response.clone().text()).toBe(303);
   return new URL(response.headers.get("location") ?? "", "http://instance");
@@ -120,7 +112,6 @@ async function lives(cookie: string): Promise<boolean> {
   return response.status === 200;
 }
 
-/** Whether `password` signs in now. */
 async function signsIn(password: string): Promise<boolean> {
   const response = await passwordSignIn(password);
   await response.body?.cancel();
@@ -134,7 +125,6 @@ async function code(response: Response): Promise<string> {
   return body.error.code;
 }
 
-/** The field a refusal names, if any. */
 async function field(response: Response): Promise<unknown> {
   const body = (await response.json()) as {
     error: { details?: { field?: unknown } | null };
@@ -147,7 +137,6 @@ interface AuditEntry {
   details: Record<string, unknown> | null;
 }
 
-/** The audit log's entries of one action, newest first. */
 async function audited(action: string): Promise<AuditEntry[]> {
   const response = await fetch(
     `${server.apiUrl}/audit?${new URLSearchParams({ action, limit: "200" })}`,
@@ -167,7 +156,6 @@ function rootPage(cookie?: string): Promise<Response> {
   });
 }
 
-/** How a signed-in page names the owner. */
 const NAMED = `<bdi>${TEST_OWNER.username}</bdi>`;
 
 describe("the root in a browser", () => {
@@ -188,7 +176,6 @@ describe("the root in a browser", () => {
     expect(owner).toMatch(/<form[^>]*action="\/auth\/sign-out"/);
     expect(owner).not.toContain('href="/auth/sign-in"');
 
-    // A program asking with the same cookie is still handed the description.
     const described = await fetch(`${server.apiUrl}/`, {
       headers: { cookie, [CLIENT_HEADER]: nextAddress() },
     });
@@ -239,7 +226,6 @@ describe("changing the password", () => {
     expect(await signsIn(TEST_OWNER.password)).toBe(false);
     expect(await signsIn(NEW_PASSWORD)).toBe(true);
 
-    // The page's form changes it back.
     const back = await change(
       { current_password: NEW_PASSWORD, new_password: TEST_OWNER.password },
       here,
@@ -291,12 +277,10 @@ describe("changing the password", () => {
     const wait = Number(locked.headers.get("retry-after"));
     expect(wait).toBeGreaterThan(0);
 
-    // The sign-in door is held by the same lane, with no longer a wait.
     const held = await passwordSignIn(TEST_OWNER.password, address);
     expect(signInOutcome(held)).toBe("too_many_attempts");
     expect(signInAnswerOf(held).wait).toBeLessThanOrEqual(wait);
 
-    // Nothing changed, and another address is not held by it.
     expect(await lives(here)).toBe(true);
     expect(await signsIn(NEW_PASSWORD)).toBe(false);
     expect(await signsIn(TEST_OWNER.password)).toBe(true);
