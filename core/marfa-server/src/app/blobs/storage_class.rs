@@ -1,4 +1,4 @@
-//! Whether an object store gives an object's bytes at once. `object_store` passes on neither the
+//! Whether an object store gives an object's bytes at once. `object_store` 0.14.2 passes on neither the
 //! storage class a listing names nor the class or archive tier a `HEAD` does, so they are read
 //! from the answers to its own requests.
 
@@ -114,7 +114,8 @@ fn gives_no_bytes(answer: &HttpResponse) -> bool {
 }
 
 /// Whether a `HEAD` answer says the object was restored from an archive and reads again until the
-/// restore lapses: it keeps its class and says `ongoing-request="false"` in `x-amz-restore`.
+/// restore lapses: it keeps its class and says `ongoing-request="false"` in `x-amz-restore`
+/// (S3 `HeadObject` reference).
 fn restored(answer: &HttpResponse) -> bool {
     answer
         .headers()

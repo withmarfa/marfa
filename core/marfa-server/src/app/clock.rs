@@ -146,7 +146,7 @@ fn system_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
-/// A clock that counts the time the host sleeps and that nothing sets.
+/// A clock that counts the time the host sleeps and that nothing sets: `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS.
 fn steady_ms() -> i64 {
     #[cfg(target_os = "linux")]
     const STEADY: libc::clockid_t = libc::CLOCK_BOOTTIME;
@@ -182,6 +182,7 @@ impl Clock {
         }
     }
 
+    /// Starts from what the database keeps, before anything asks the time.
     pub fn resume_from(&self, kept: Option<Kept>) {
         let mut guard = self.guard();
         guard.trusted = kept.map(|kept| kept.trusted_at.ms());

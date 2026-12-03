@@ -536,6 +536,7 @@ impl Plan {
         )
     }
 
+    /// A key that may change the configuration must not reach the owner's network.
     fn private_addresses_change(&self, app: &App) -> bool {
         let allowed = |rows: &Rows| {
             app.settings

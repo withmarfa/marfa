@@ -97,6 +97,7 @@ pub fn record_from(
     Ok(())
 }
 
+/// Same time and ID ordering as the audit listing.
 pub fn newest_after(
     tx: &Transaction<'_>,
     action: &str,

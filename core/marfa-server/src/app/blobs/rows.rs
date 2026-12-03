@@ -648,6 +648,7 @@ pub fn record_copy(
     Ok(Recorded::Copy)
 }
 
+/// Removes the copy and queues the deletion of what the server wrote, in one step.
 pub fn remove_copy(
     tx: &Transaction<'_>,
     hash: &Hash,
@@ -937,6 +938,7 @@ const NAMING: [(&str, &str); 4] = [
     ("item_versions", "properties"),
 ];
 
+/// Read from the rows themselves, not the index.
 pub fn named(tx: &Transaction<'_>, candidates: &HashSet<String>) -> Result<HashSet<String>> {
     let windows: HashSet<&[u8]> = candidates.iter().map(|hex| hex.as_bytes()).collect();
     let mut found = HashSet::new();

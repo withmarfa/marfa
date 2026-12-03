@@ -397,7 +397,7 @@ impl S3 {
         };
         let connect_timeout = Duration::from_secs(5);
         let mut builder = AmazonS3Builder::new()
-            // The client signs the path as written, and SigV4 signs a colon escaped.
+            // object_store 0.14.2 signs the path as written, and SigV4 signs a colon escaped; do not drop the replace.
             .with_bucket_name(settings.bucket.replace(':', "%3A"))
             .with_region(&settings.region)
             .with_retry(retry)
@@ -753,7 +753,7 @@ impl S3 {
                     .is_none()
                     .then_some((name, meta.size, tag, class))
             }));
-            // Some stores end a listing with an empty token.
+            // object_store 0.14.2 returns the continuation token as given, and some stores end a listing with an empty one.
             let Some(next) = page.page_token.filter(|next| !next.is_empty()) else {
                 return Ok(found);
             };

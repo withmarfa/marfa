@@ -138,7 +138,7 @@ fn encoded(credential_id: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(credential_id)
 }
 
-/// webauthn-rs asks for a discardable key and misreports an excluded credential; both are fixed here.
+/// webauthn-rs 0.6.2 asks for a non-resident key, so the options are rewritten here, excluded credentials too; do not replace this with the library's own.
 fn ask_for_a_resident_key(options: &mut Value, excluded: Vec<String>) {
     options["authenticatorSelection"]["residentKey"] = json!("required");
     options["authenticatorSelection"]["requireResidentKey"] = json!(true);

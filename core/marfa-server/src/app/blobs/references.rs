@@ -20,6 +20,7 @@ pub enum Row<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Naming<'a> {
+    /// What the version a stale write was made against named: sent back, it proves nothing.
     pub base: Option<&'a BTreeSet<String>>,
     pub inherited: Option<&'a BTreeMap<String, bool>>,
     pub bytes: Option<&'a Hash>,
