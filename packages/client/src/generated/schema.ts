@@ -28069,7 +28069,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `missing_required_field`: `fields` or `revision` is missing (`details.field`).
+             * @description - `missing_required_field`: no `fields` or `revision`.
              *     - `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.
              *     - `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors`).
              *     - `property_shadows_field`: a field has the name of one every item has.
