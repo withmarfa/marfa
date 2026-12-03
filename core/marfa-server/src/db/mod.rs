@@ -92,6 +92,7 @@ pub struct Db {
     budget: Duration,
     /// A statement has met pages SQLite cannot read; nothing clears it but a restart.
     damaged: AtomicBool,
+    /// Keeps a second server off the file until `close`, or until the process ends.
     lock: Mutex<Option<File>>,
     clock: OnceLock<Arc<Clock>>,
 }
@@ -333,6 +334,7 @@ impl Db {
         self.writer.commits()
     }
 
+    /// Beaten by a job that writes longer than the write wait, so writes queued behind it wait.
     pub fn pulse(&self) -> Pulse {
         self.writer.pulse()
     }

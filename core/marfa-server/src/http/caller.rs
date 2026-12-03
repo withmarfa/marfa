@@ -262,6 +262,7 @@ pub fn refused(parts: &Parts) -> Refusal {
     }
 }
 
+/// Drops what was read of the caller, so the next read is of the state now.
 pub fn forget(parts: &mut Parts) {
     parts.extensions.remove::<Identified>();
     parts.extensions.remove::<Named>();

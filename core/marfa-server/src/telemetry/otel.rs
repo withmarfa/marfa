@@ -292,6 +292,7 @@ impl SpanProcessor for Relay {
         }
     }
 
+    // Each leg carries the resource its settings name, set before it is in place.
     fn set_resource(&mut self, _: &Resource) {}
 }
 

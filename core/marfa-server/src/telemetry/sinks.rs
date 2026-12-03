@@ -27,6 +27,7 @@ pub enum Raised {
     },
 }
 
+/// The request or job a fault failed, which a fixed report never names.
 #[derive(Clone)]
 pub struct Failed {
     pub request_id: String,

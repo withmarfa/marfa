@@ -14,6 +14,7 @@ use tokio::sync::{Notify, oneshot};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
+    /// Every answer leaves out the objects' `x-amz-meta-` headers, as a store that drops metadata does.
     StripMetadata,
     SwapAfterPut,
     SwapAfterHead,
@@ -42,6 +43,8 @@ pub struct Object {
     etag: String,
     class: Option<String>,
     tier: Option<String>,
+    /// Restored from an archive: it keeps its class, and a `HEAD` answers `x-amz-restore`:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html
     restored: bool,
 }
 
@@ -507,7 +510,8 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                     "ongoing-request=\"false\", expiry-date=\"Fri, 21 Dec 2040 00:00:00 GMT\"",
                 );
             }
-            // A store names a class on a `HEAD` unless it is the default one.
+            // A store names a class on a `HEAD` unless it is the default one:
+            // https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html
             if let Some(class) = class.filter(|class| class != "STANDARD") {
                 builder = builder.header("x-amz-storage-class", class);
             }

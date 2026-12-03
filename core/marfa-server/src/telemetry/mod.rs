@@ -318,6 +318,7 @@ impl Telemetry {
         }));
     }
 
+    /// One report that a connector's run failed, which names no connector, run or error.
     pub fn report_connector_failure(&self, settings: &Snapshot, timestamp: &str) {
         self.offer(
             settings,

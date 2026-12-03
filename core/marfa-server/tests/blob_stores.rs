@@ -1598,6 +1598,7 @@ async fn a_bucket_copy_a_retained_backup_names_is_not_dropped_while_the_disk_cop
     assert_eq!(instance.fetch(&held).await.bytes, b"named by a backup");
 }
 
+/// Holds the writer and keeps its heartbeat alive until the sender releases it.
 fn occupy_writer(
     app: &Arc<App>,
 ) -> (
@@ -1624,6 +1625,7 @@ fn occupy_writer(
     (release, began)
 }
 
+/// Gives queued tasks an opportunity to run before the next step.
 async fn settle() {
     for _ in 0..8 {
         tokio::task::yield_now().await;
@@ -2507,7 +2509,8 @@ async fn a_bucket_with_a_tenant_is_reached_under_its_name_with_the_colon_escaped
     let hex = hash.strip_prefix("sha256:").unwrap();
     let kept = s3.objects_under(&format!("/tenant:bucket/blobs/blobs/{hex}"));
     assert_eq!(kept.len(), 1, "{kept:?}");
-    // The signature covers the path as sent, and SigV4 signs a colon escaped.
+    // SigV4 signs the path with a colon encoded as `%3A`:
+    // https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html
     let sent = s3.paths_as_sent();
     assert!(!sent.is_empty());
     assert!(

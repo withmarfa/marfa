@@ -106,6 +106,7 @@ impl Drop for Server {
 }
 
 fn exchange(stream: &mut (impl Read + Write), request: &[u8]) -> String {
+    // A refused body is answered without being read to its end.
     let _ = stream.write_all(request);
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer);

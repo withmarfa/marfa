@@ -862,6 +862,7 @@ async fn a_marker_that_does_not_answer_holds_back_an_adopt_through_a_link_to_the
     assert_eq!(attached, [late]);
 }
 
+/// Puts a FIFO where `marker` was, so a read of it waits for a writer.
 fn stall_at(marker: &Path) {
     let _ = fs::remove_file(marker);
     let made = std::process::Command::new("mkfifo")

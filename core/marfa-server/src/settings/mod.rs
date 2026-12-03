@@ -114,6 +114,7 @@ pub struct Settings {
     sealer: Arc<Sealer>,
     start_only: Vec<start_only::Listed>,
     live: ArcSwap<Snapshot>,
+    /// The generation of the last change staged; held only for a read, a step or a swap.
     steer: Mutex<u64>,
 }
 
@@ -178,6 +179,7 @@ impl Settings {
         *self.steer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Keeps settings staging out of the generation check and store swap.
     pub(crate) fn unless_staged<T>(
         &self,
         generation: u64,

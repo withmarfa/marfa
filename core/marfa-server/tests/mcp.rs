@@ -2791,6 +2791,7 @@ async fn a_make_confirmation_refused_at_the_cap_stays_unspent() {
     assert_eq!(refused.value["error"]["details"]["reason"], "webhook_cap");
     assert_eq!(instance.hooks(&token).await.len(), 100);
 
+    // A spent token would now answer `confirmation_stale`.
     let again = instance.hook(&token, sent).await;
     assert_eq!(again.code(), "conflict", "{}", again.value);
     assert_eq!(again.value["error"]["details"]["reason"], "webhook_cap");

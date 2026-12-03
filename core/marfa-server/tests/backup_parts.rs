@@ -2268,7 +2268,8 @@ async fn a_part_in_an_archived_class_is_found_without_reading_it_and_stored_agai
     assert_eq!(two.sent().await, 0);
     assert_eq!(two.damaged().await, 0);
 
-    // A temporarily restored object keeps its class, and its `GET` answers until it expires.
+    // A temporarily restored object keeps its class, and its `GET` answers until it expires:
+    // https://docs.aws.amazon.com/AmazonS3/latest/API/API_RestoreObject.html
     two.store().set_class(&older, Some("GLACIER"));
     two.store().set_class(&shared, Some("DEEP_ARCHIVE"));
     let reads = |key: &str| two.store().requests(&Method::GET, key);

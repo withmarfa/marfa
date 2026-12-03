@@ -1,3 +1,6 @@
+//! A read runs on the blocking pool inside one read transaction, so it sees one snapshot and
+//! never holds an async worker.
+
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
