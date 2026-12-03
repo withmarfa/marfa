@@ -2112,6 +2112,7 @@ describe("every command holds the server to the contract", () => {
     server = await everyDoor(String(builtFor + 1));
     const outcome = await marfa(["--json", "--url", server.url, "operations"]);
     expect(outcome.code, outcome.stderr).toBe(0);
+    // Witness: it printed the table it was asked for.
     expect(
       (JSON.parse(outcome.stdout) as { data: unknown[] }).data,
     ).not.toHaveLength(0);
@@ -2726,6 +2727,7 @@ describe("every command holds the server to the contract", () => {
 
   it("drives every command the binary has, or says why not", async () => {
     const tree = await commandTree();
+    // Witness: the tree is read, and reaches below the roots.
     expect(tree).toContain("items create");
     expect(tree).toContain("setup claim");
     expect(tree).not.toContain("keys bootstrap");

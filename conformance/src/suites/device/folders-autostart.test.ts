@@ -1565,7 +1565,7 @@ describe("the watch run by a service manager", () => {
     },
   );
 
-  // The scheduler gives utility quality of service a priority of 20 and the default class 31, which `ps -M` lists for each thread. GitHub's hosted Macs clamp every process at utility, launchd's own jobs included, so nothing outside the process can tell a lowered thread there; a sibling started as the harness starts the watch shows whether this machine can, and the core's own tests hold the rule where it cannot.
+  // The scheduler gives utility quality of service a priority of 20 and the default class 31, which `ps -M` lists for each thread. A machine that starts every process at utility shows no lowered thread, so a sibling started as the harness starts the watch tells whether this one can; the core's own tests hold the rule where it cannot.
   it(
     "runs the threads of a folder watch, and the threads they start, at utility quality of service",
     ON_MACOS,
@@ -1603,6 +1603,7 @@ describe("the watch run by a service manager", () => {
         expect(
           found.filter((priority) => priority === "20").length,
         ).toBeGreaterThanOrEqual(8);
+        // Only the threads the process starts for itself, at most three, stay at the default.
         expect(
           found.filter((priority) => priority === "31").length,
         ).toBeLessThanOrEqual(3);

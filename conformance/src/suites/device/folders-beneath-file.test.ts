@@ -232,6 +232,7 @@ describe("a folder narrowed beneath a file it holds", () => {
       expect(asked.length).toBeGreaterThan(0);
       for (const request of asked) {
         expect(request.seq).toBeGreaterThan(change?.seq ?? Infinity);
+        // The conflicted copies are listed beside, whatever they are under.
         if (request.query.get("tags") === null)
           expect(request.query.get("beneath")).toBe(id(1));
       }
@@ -449,6 +450,7 @@ describe("a folder narrowed beneath a file it holds", () => {
       }),
     ).toEqual(["Capitals"]);
 
+    // A link that sorts first does not hide the file.
     expect(
       await run("beneath-file-fold-link", named, (made) => {
         put(made, "Projects/Stra\u00dfe Cafe.md", file("Sharp"));
@@ -460,6 +462,7 @@ describe("a folder narrowed beneath a file it holds", () => {
       }),
     ).toEqual(["Sharp"]);
 
+    // A folder that sorts first, and holds no such file, does not hide it.
     expect(
       await run(
         "beneath-file-fold-folder",

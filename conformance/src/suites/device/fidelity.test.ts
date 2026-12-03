@@ -827,7 +827,6 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // No device reads it yet, so it is not mirrored.
         absent: ["error.details"],
       },
     );
@@ -1354,7 +1353,7 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // Not mirrored: a device classifies a refusal by its code and reports the envelope whole, so nothing in the device reads inside it, and a scripted `details` on the shared refusal builder would put it on every refusal.
+        // Not mirrored: the device reads `details.errors`, `trashed` and `grant`, none of which this refusal carries, and a scripted `details` on the shared refusal builder would put it on every refusal.
         absent: ["error.details"],
       },
     );
@@ -1386,7 +1385,6 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // No device reads it yet, so it is not mirrored.
         absent: ["error.details"],
       },
     );
@@ -2198,7 +2196,7 @@ describe("the scripted answers match the server's", () => {
       answers.currentKey("fixture-key", { "*": "write" }),
       {
         shape: ["id", "permissions", "edge_permissions"],
-        // Grants differ by key, so each map is compared by its kind and its entries are not.
+        // Grants differ by key.
         absent: [
           "type_permissions",
           "edge_permissions",
@@ -2335,7 +2333,6 @@ describe("the scripted answers match the server's", () => {
           "row.provenance.created_by",
           "row.creatable",
         ],
-        // `row.fields` by kind: the two sides agree there is a field schema and not on what is in it.
         shape: ["row.label", "row.fields"],
         // A type's own field schema is the deployment's rather than the protocol's, so mirroring it would hold a copy of a seed that changes without this file.
         absent: [

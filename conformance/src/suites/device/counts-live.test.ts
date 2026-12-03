@@ -58,7 +58,7 @@ let proxy: CountsProxy | undefined;
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
-  // A server of its own: a count covers the instance's whole history, which no key isolates.
+  // A server of its own: copies of `core.collection` and of every type (`*`) hold the instance's whole content, which no key isolates.
   server = await bootFreshServer("device-counts");
   owner = new MarfaClient({
     baseUrl: server.apiUrl,

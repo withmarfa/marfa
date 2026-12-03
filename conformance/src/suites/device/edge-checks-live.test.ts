@@ -398,6 +398,7 @@ it("refuses locally an edge that would make an item a part of its own part, acro
     ["validation", "edge_cycle"],
     "the same edge as a comments-on edge",
   );
+  // Both witnesses remove the part cycle while preserving the proposed source.
   await queuedAfterCheck(
     device,
     { source: third, target: other, type: "attached-to" },

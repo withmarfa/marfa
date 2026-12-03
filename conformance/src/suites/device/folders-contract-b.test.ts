@@ -836,6 +836,7 @@ it("keeps the item of a paused removal's file that returned under a name another
     );
   const paused = await harness.folder.scan();
   expect(paused.ok && paused.value.paused).toBe(3);
+  // `Note 3.md` holds the name, so the returned file is held, not read.
   renameSync(join(away, "Note 0.md"), join(harness.dir, "note 3.md"));
   await pastTheGrace();
   const confirmed = await harness.folder.confirm();
@@ -909,7 +910,7 @@ it("trashes no item whose file moved to a name the folder does not send", async 
     ],
     JSON.stringify(first),
   ).toEqual([1, 1, 0]);
-  await new Promise((resolve) => setTimeout(resolve, 6_000));
+  await pastTheGrace();
   const swept = await harness.folder.scan();
   // The witness: the file gone under every name is trashed in the same sweep.
   expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([
@@ -1039,7 +1040,7 @@ it("holds a new file at the path of a file the folder does not send while that f
   renameSync(join(harness.dir, "Note 0.dat"), join(harness.dir, "Note 0.bak"));
   const again = await harness.folder.scan();
   expect(again.ok && again.value.missing, JSON.stringify(again)).toBe(0);
-  await new Promise((resolve) => setTimeout(resolve, 6_000));
+  await pastTheGrace();
   const swept = await harness.folder.scan();
   expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([]);
   expect(await itemWrites(harness)).toEqual([]);
@@ -1268,10 +1269,9 @@ it("trashes no item a watch's quick passes meet while a file the folder does not
     );
     renameSync(join(harness.dir, "Note 0.md"), join(harness.dir, "Note 0.bin"));
     await sentinel(harness, "first.md");
-    // Quick passes that each name only a file the folder does not send.
     writeFileSync(join(harness.dir, "c.bin"), "other bytes");
     await sentinel(harness, "second.md");
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     writeFileSync(join(harness.dir, "d.bin"), "other bytes");
     await sentinel(harness, "third.md");
     // A delete made after them is sent after anything they let go.

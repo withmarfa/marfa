@@ -1245,6 +1245,7 @@ describe("edges in frontmatter", () => {
           : undefined,
     });
     scriptFolderWrites(harness);
+    // YAML reads `\\` in a quoted string as one backslash.
     put(harness, "One.md", '---\nabout: "[[Back\\\\]]"\n---\none\n');
     put(harness, "Two.md", '---\nabout: "[[Alpha]]"\n---\ntwo\n');
     put(harness, "Three.md", '---\nabout: "[[Denied]]"\n---\nthree\n');

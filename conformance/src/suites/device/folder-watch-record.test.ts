@@ -415,6 +415,7 @@ describe("the record of folder watches", () => {
       },
       { timeout: 4 * first.heartbeat_interval_seconds * 1000, interval: 100 },
     );
+    // No heartbeat comes later than its interval after the one before it; 3.4 intervals show at least three gaps.
     const beats: string[] = [];
     const until = Date.now() + 3.4 * first.heartbeat_interval_seconds * 1000;
     while (Date.now() < until) {
