@@ -1,9 +1,3 @@
-/**
- * Write the contract version the server, the device core and the command
- * line all speak, and the operations the server answers again by
- * `Idempotency-Key`, read off the document the server is described by, so the
- * three cannot differ.
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { contractVersionOf } from "../packages/client/scripts/contract-version.js";

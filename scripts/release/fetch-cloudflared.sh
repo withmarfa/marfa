@@ -3,16 +3,11 @@
 # adds its licence to the folder's NOTICES.txt. Run after the notices are written.
 #
 #   fetch-cloudflared.sh <target> <folder holding NOTICES.txt>
-#
 # The download and the program inside it must each match `cloudflared.txt`, and on a Mac the
 # program must be signed by the team that file names. Cloudflare's build is not notarized, so on a
 # Mac its signature is then removed: the release's sign step signs and notarizes the program like
 # `marfa` and `marfa-server`. The program's hash is therefore of Cloudflare's build, and the macOS
 # bytes in an archive are not those.
-#
-# Every Go module the program is built from must have an entry in `cloudflared-licences.txt`, the
-# committed bundle that `cloudflared.txt` pins, which is added to NOTICES.txt. This needs go.
-#
 # MARFA_CLOUDFLARED_DOWNLOADS and MARFA_CLOUDFLARED_LICENCE_URL replace the two addresses, and
 # MARFA_CLOUDFLARED_LICENCES the licence bundle, and MARFA_CLOUDFLARED_GO the go command, for
 # the script's own tests.

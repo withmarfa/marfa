@@ -19,8 +19,7 @@ assert "keys.mint" in key["permissions"], "missing working permission"
 assert "instance.read" in key["permissions"], "missing explicit management permission"'
 }
 
-# The sign-in form trusts the issuer's own origin, which the discovery document
-# names and which need not be the address the server was booted on.
+# The sign-in form trusts the issuer's own origin, which the discovery document names and which need not be the address the server was booted on.
 check_owner() {
   local body origin
   origin="$(curl -fsS --max-time 10 "${MARFA_TEST_URL}/.well-known/oauth-authorization-server" |
@@ -61,7 +60,6 @@ PY
   curl -fsS --unix-socket "${MARFA_TEST_SOCKET}" http://localhost/_control/setup/status |
     python3 -c 'import json,sys; assert json.load(sys.stdin)["claimed"]'
   check_owner
-  # Nothing here may reach the real Marfa Cloud, so the script names its own.
   curl -fsS --unix-socket "${MARFA_TEST_SOCKET}" http://localhost/config/settings |
     python3 -c 'import json,sys
 listed = {each["name"]: each["set"] for each in json.load(sys.stdin)["start_only"]}

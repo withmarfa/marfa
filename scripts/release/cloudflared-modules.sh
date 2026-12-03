@@ -13,12 +13,10 @@ go_modules() {
   '
 }
 
-# go_release: the Go release the program was built with, such as go1.27.4.
 go_release() {
   awk 'NR == 1 { print $NF }'
 }
 
-# licences_entries <bundle>: the entries a licence bundle opens, one `<module> <version>` a line.
 licences_entries() {
   awk '/^=== .* ===$/ { print $2 " " $3 }' "$1"
 }

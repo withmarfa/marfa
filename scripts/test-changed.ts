@@ -1,11 +1,3 @@
-/**
- * The quick check before a push: `pnpm test:changed`.
- *
- * Runs the tests Vitest selects from the diff against `origin/main`, then
- * the whole-tree tests that selection cannot see (`whole-tree-tests.ts`).
- * Each step runs even when an earlier one failed, so one run shows every
- * failure. With `--whole-tree-only` it skips the diff step.
- */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CONFORMANCE_FILTERS, ROOT_FILTERS } from "./whole-tree-tests.js";

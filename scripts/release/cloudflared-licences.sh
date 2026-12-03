@@ -2,13 +2,6 @@
 # Writes the licences of the Go modules compiled into the pinned `cloudflared`, for NOTICES.txt.
 #
 #   cloudflared-licences.sh <output file>
-#
-# It fetches the pinned build of every target (each download is held to cloudflared.txt), reads the
-# modules `go version -m` lists for it, downloads each module at that version through the Go module
-# proxy, which checks it against Go's checksum database, and copies the licence files from the
-# module's top folder. The output is committed as `cloudflared-licences.txt`, and its hash is
-# pinned in cloudflared.txt. Needs go, curl, tar and awk. Run it when the pin moves.
-#
 # The shape of the output is what `fetch-cloudflared.sh` reads: a line `=== <module> <version> ===`
 # opens each entry, and `=== go <version> ===` opens the Go standard library's.
 set -euo pipefail
@@ -47,7 +40,6 @@ sha256_of() {
   fi
 }
 
-# The modules and the Go release of every build the release carries.
 : > "$work/modules"
 : > "$work/goversions"
 while read -r target asset download_sha program_sha; do
@@ -72,7 +64,6 @@ go_release=$(sort -u "$work/goversions")
 
 export GOMODCACHE="$work/modcache" GOFLAGS=-modcacherw GOTOOLCHAIN=local
 
-# licence_files <folder>: the licence files in a module's top folder, one path a line.
 licence_files() {
   find "$1" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'patents*' -o -iname 'unlicense*' \) | LC_ALL=C sort
 }

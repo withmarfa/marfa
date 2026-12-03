@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 # Refuses a release commit that no green `core.yml` run vouches for.
 #
-# `core.yml` runs the core's live checks on macOS for a push to `main` that
-# touches the core, the nightly and a dispatch, so most commits have no run of
-# their own. A commit is vouched for by the nearest run at or before it, and
-# only when no commit since changed a path that run reads.
-#
 # Needs GITHUB_SHA, GITHUB_REPOSITORY and an authenticated `gh` and `jq`.
 set -euo pipefail
 
@@ -31,8 +26,6 @@ affects_core() {
   return 1
 }
 
-# The runs on `main` and any run on this very commit (a dry run on a branch),
-# newest first. A run for a commit that is not an ancestor is passed over below.
 # Each list is read on its own, so that a failed read stops the job.
 on_main=$(gh api "$workflow?branch=main&per_page=100")
 on_commit=$(gh api "$workflow?head_sha=$sha&per_page=100")

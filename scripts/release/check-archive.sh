@@ -24,8 +24,6 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-# Where macOS signs programs, every program in the archive carries a valid signature, and with
-# MARFA_EXPECT_TEAM set, the release's own, under the hardened runtime.
 if command -v codesign > /dev/null 2>&1; then
   for program in marfa marfa-server cloudflared; do
     if ! codesign --verify --strict "$work/$program"; then

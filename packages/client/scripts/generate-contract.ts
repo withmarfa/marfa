@@ -1,7 +1,3 @@
-/**
- * Write the contract version this client is generated for, read off the
- * document it is generated from, so the two cannot differ.
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { contractVersionOf } from "./contract-version.js";

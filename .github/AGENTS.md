@@ -1,6 +1,6 @@
 # CI
 
-For changes to a workflow, to `scripts/ci-required.ts` or to the tests in `ci/`. The workflows and the classifier carry their own comments, which say what each job does. This file holds the rules an editor must keep and the test that pins each.
+For changes to a workflow, to `scripts/ci-required.ts` or to the tests in `ci/`. The workflows carry their own comments, which say what each job does. This file holds the rules an editor must keep and the test that pins each.
 
 ## What runs when
 

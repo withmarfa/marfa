@@ -7,14 +7,11 @@
 #    core/marfa-enrichment/src/isolated/wire.rs.
 #
 #   prove-reading.sh <archive> <fixtures-folder>
-#
-# <fixtures-folder> is core/marfa-enrichment/fixtures.
 set -euo pipefail
 
 archive="$1"
 fixtures=$(cd "$2" && pwd -P)
 
-# How long after the upload a last sweep may start, in real seconds; a sweep under way may run on.
 READING_SECONDS=240
 
 for tool in curl jq openssl tar; do
@@ -34,7 +31,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Log lines that name a setup or recovery code are left out, so no build can publish one.
 fail() {
   echo "::error::$1"
   echo "--- the server's log"
@@ -105,8 +101,6 @@ reply="$state/reply"
 request="$state/request.json"
 status=
 
-# send <what> <accepted statuses, as a pattern> <curl arguments>...: leaves the body in
-# $reply and the status in $status; any other status ends the proof.
 send() {
   local what=$1 accepted=$2 code=0 detail
   shift 2
@@ -135,14 +129,12 @@ jq -n '{label: "reading", source: "reading", permissions: ["instance.maintain"],
 socket "Minting a key on the private socket" '2[0-9][0-9]' -X POST --data-binary "@$request" http://localhost/keys
 key=$(jq -er .key "$reply") || fail "The private socket minted no key."
 
-# api <what> <accepted statuses> <curl arguments>...
 api() {
   local what=$1 accepted=$2
   shift 2
   send "$what" "$accepted" -H "Authorization: Bearer $key" "$@"
 }
 
-# upload <file> <mime type> <item type> <title>: sets $uploaded to the new item's id.
 upload() {
   local hash
   api "$4: the upload" '2[0-9][0-9]' -X POST -H "Content-Type: $2" --data-binary "@$1" "$url/blobs"
@@ -163,8 +155,7 @@ ids+=("$uploaded")
 upload "$fixtures/sentence.png" image/png core.file.image "a picture"
 ids+=("$uploaded")
 
-# Automatic reading and a manual sweep share the work and may meet mid-run (409), so
-# judge the text the files end up with. A file whose text lacks its phrase ends the proof at once.
+# Automatic reading and a manual sweep share the work and may meet mid-run (409), so judge the text the files end up with.
 last_sweep="no sweep ran"
 deadline=$((SECONDS + READING_SECONDS))
 while :; do

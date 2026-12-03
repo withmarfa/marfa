@@ -50,7 +50,6 @@ password=$(openssl rand -hex 24)
 caddy_pid=
 marfa=
 current=
-# The modes that are installed and not yet uninstalled, each between spaces.
 installed=" "
 ports=()
 hosts_edited=
@@ -80,9 +79,6 @@ for mode in "${modes[@]}"; do
   esac
 done
 
-# ---- naming: everything about one mode in one place --------------------------
-
-# Sets name, host, address, port, dir, sock and the arguments of every `marfa server` command.
 configure() {
   current=$1
   case $current in
@@ -110,9 +106,6 @@ configure() {
   [ -z "$dir" ] || dir_args=(--dir "$dir")
 }
 
-# ---- running the programs as the install's own account ------------------------
-
-# The root install keeps its state where only root and the `marfa` account can read.
 server() {
   if [ "$current" = native-root ]; then
     sudo "$marfa" server "$@"
@@ -121,7 +114,6 @@ server() {
   fi
 }
 
-# The root install's socket answers only its own account, so the call becomes that account.
 socket() {
   case $current in
     docker)
@@ -137,15 +129,12 @@ socket() {
   esac
 }
 
-# A log is read by whoever reads the run, and holds proof that opens an unclaimed instance.
 redact_setup_proof() {
   sed -E -e 's/(setup|recovery) code: [A-Z2-7-]+/\1 code: [redacted]/g' -e 's/(handoff=)[0-9A-Za-z_-]+/\1[redacted]/g'
 }
 
-# What `marfa server status --json` says, as one JSON object.
 status() { server status ${dir_args[@]+"${dir_args[@]}"} --json; }
 
-# Fails with `$2` unless the JSON on standard input satisfies the jq test `$1`.
 holds() {
   local test=$1 said=$2 body
   body=$(cat)
@@ -155,13 +144,10 @@ holds() {
   fi
 }
 
-# ---- the machine -------------------------------------------------------------
-
 sha256_of() {
   if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-# A port nothing listens on, from `$1` upward.
 free_port() {
   local port
   for port in $(seq "$1" "$(($1 + 200))"); do
@@ -189,8 +175,6 @@ prepare_user_systemd() {
   fail "systemd's user manager did not start for $USER: $XDG_RUNTIME_DIR/bus is missing."
 }
 
-# ---- Caddy -------------------------------------------------------------------
-
 fetch_caddy() {
   local platform sha archive
   case "$os-$(uname -m)" in
@@ -208,7 +192,6 @@ fetch_caddy() {
   say "Caddy $("$work/caddy-bin/caddy" version | cut -d' ' -f1) for $platform, checked against its pinned SHA-256"
 }
 
-# One site for each mode, with a certificate authority of Caddy's own.
 start_caddy() {
   local mode
   {
@@ -230,21 +213,17 @@ start_caddy() {
   fail "Caddy did not listen on port $https_port within thirty seconds."
 }
 
-# A request through Caddy, trusting Caddy's authority and no other.
 through_caddy() {
   local resolve=()
   [ "$hosts" = resolve ] && resolve=(--resolve "$host:$https_port:127.0.0.1")
   curl -sS --max-time 20 --cacert "$ca" ${resolve[@]+"${resolve[@]}"} "$@"
 }
 
-# The same request with the system's own authorities, which do not hold Caddy's.
 without_caddy_authority() {
   local resolve=()
   [ "$hosts" = resolve ] && resolve=(--resolve "$host:$https_port:127.0.0.1")
   curl -sS --max-time 20 ${resolve[@]+"${resolve[@]}"} "$@"
 }
-
-# ---- leaving nothing behind --------------------------------------------------
 
 show_logs() {
   echo "--- the end of the log of $name ($current)"
@@ -291,8 +270,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# ---- the proof ---------------------------------------------------------------
-
 install_programs() {
   local dir=$root/bin
   step "Install the programs through scripts/install.sh"
@@ -307,14 +284,12 @@ install_programs() {
   marfa=$dir/marfa
   [ "$("$marfa" --version)" = "marfa $version" ] || fail "The installed marfa does not report $version."
   [ "$("$dir/marfa-server" --version)" = "marfa-server $version" ] || fail "The installed marfa-server does not report $version."
-  # Beside marfa-server, where the server looks for it.
   case "$("$dir/cloudflared" --version)" in
     "cloudflared version "*) ;;
     *) fail "The installed cloudflared does not run." ;;
   esac
 }
 
-# Tagged as the install names it, so the installer pulls nothing.
 build_image() {
   step "Build the server image from the release's Linux archives"
   image_context=$work/image-context
@@ -325,7 +300,6 @@ build_image() {
   docker image inspect "$image:$version" > /dev/null
 }
 
-# The loopback port picked for a mode, which lines up with the modes asked for.
 port_of() {
   local index
   for index in "${!modes[@]}"; do
@@ -350,7 +324,6 @@ prove() {
       redact_setup_proof < "$work/install.log"
       fail "marfa server install failed."
     }
-  # The setup link carries a one-time code: the log shows everything but it.
   redact_setup_proof < "$work/install.log"
 
   status | holds '.running == true and .answering == true and .health.http == 200 and .claimed == false' \
@@ -376,7 +349,6 @@ prove() {
   code=$(through_caddy -o /dev/null -w '%{http_code}' "$address/health") || fail "$address/health could not be reached through Caddy."
   [ "$code" = 200 ] || fail "$address/health answered $code, not 200."
   through_caddy "$address/" | holds '.version == $version' "GET $address/ does not report version $version."
-  # The witness: the system does not trust Caddy's authority, so the success above was checked.
   if without_caddy_authority -o /dev/null "$address/health" 2> /dev/null; then
     fail "$address/health answered without Caddy's authority being trusted, so the check above proved nothing."
   fi
@@ -406,7 +378,6 @@ prove() {
   say "no service, process or container is left"
 }
 
-# After an uninstall: nothing of the install is left that a machine runs.
 gone() {
   ! listening "$port" || fail "Port $port still answers after uninstall."
   case $current in
@@ -435,8 +406,6 @@ gone() {
       ;;
   esac
 }
-
-# ---- run ---------------------------------------------------------------------
 
 next=18600
 for mode in "${modes[@]}"; do

@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
 # Boots a built server image and holds it to what an owner is told it does.
 # Usage: scripts/check-image.sh <image> <version>
-#
-# The image is built from `deploy/Dockerfile`. It is run on a fresh volume with a
-# read-only root file system, so every write the server makes must land in /data:
-#
-# 1. it becomes healthy by its own health check and by `GET /health` from outside;
-# 2. `GET /` reports <version>, the labels and both programs report it, the
-#    tunnel connector runs and is the pinned release, and the process is not root;
-# 3. what it generated for itself is on the volume, private to its user;
-# 4. `docker stop` ends it with status 0 inside the ten seconds a runtime allows;
-# 5. started again on the same volume it is the same instance;
-# 6. on a database a newer build wrote, it stays up and idle under a restart
-#    policy, says why, and is never restarted.
 set -euo pipefail
 
 image=${1:?usage: check-image.sh <image> <version>}
@@ -21,7 +9,6 @@ containers=()
 volume=marfa-check-data-$(openssl rand -hex 8)
 BUSYBOX=busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 
-# A log is read by whoever reads the run, and holds proof that opens an unclaimed instance.
 redact_setup_proof() {
   sed -E -e 's/(setup|recovery) code: [A-Z2-7-]+/\1 code: [redacted]/g' -e 's/(handoff=)[0-9A-Za-z_-]+/\1[redacted]/g'
 }
@@ -53,7 +40,6 @@ until_true() {
   done
 }
 
-# The image's own health check, on a shorter schedule than a deployment's.
 health=(--health-interval 3s --health-timeout 3s --health-retries 3 --health-start-period 1s)
 health_status() { docker inspect --format '{{.State.Health.Status}}' "$1"; }
 becomes_healthy() { [ "$(health_status "$1")" = healthy ]; }
@@ -119,7 +105,6 @@ case "$uid" in
 esac
 echo "runs as $uid with a read-only root file system"
 
-# What it generated for itself is on the volume, readable by its user alone.
 secrets=$(docker cp "$fresh:/data/marfa.secrets" - | tar -tv 2>/dev/null) || fail "no /data/marfa.secrets on the volume"
 grep -q '^-rw-------' <<<"$secrets" || fail "the secrets file is not private to its user: $secrets"
 docker cp "$fresh:/data/marfa.db" - >/dev/null 2>&1 || fail "no /data/marfa.db on the volume"
