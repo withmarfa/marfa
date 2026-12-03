@@ -435,7 +435,6 @@ fn read_named(
     }
     if let Some(Tags::Field(name)) = &entry.tags
         && value.get("fields").is_none()
-        && (!own_target || !kind.default_fields)
     {
         entry.fields.remove(name);
     }
@@ -527,6 +526,30 @@ pub fn stored(value: &Value) -> Option<Kinds> {
         kinds.insert(name.clone(), entry);
     }
     Some(kinds)
+}
+
+/// An archived mapping's `kinds` as `connector` now declares them: an entry for a kind it no longer names is left out, and so are the `tags` and `favorite` of a kind that no longer declares them.
+pub fn declared_kinds(kinds: &Value, connector: &Connector) -> Value {
+    let Some(held) = kinds.as_object() else {
+        return kinds.clone();
+    };
+    Value::Object(
+        held.iter()
+            .filter_map(|(name, entry)| {
+                let kind = connector.kind(name)?;
+                let mut entry = entry.clone();
+                if let Some(members) = entry.as_object_mut() {
+                    if !kind.tags {
+                        members.remove("tags");
+                    }
+                    if !kind.favorite {
+                        members.remove("favorite");
+                    }
+                }
+                Some((name.clone(), entry))
+            })
+            .collect(),
+    )
 }
 
 /// The mapping in force: the stored entry of each kind the connector brings, else its default.
@@ -905,6 +928,63 @@ mod tests {
                 "kinds.mark.favorite",
             ]
         );
+    }
+
+    #[test]
+    fn a_save_that_leaves_fields_out_drops_the_tags_field_from_a_plugins_default_fields() {
+        let connector = connector_of(
+            json!({ "connector": { "source": "trk", "kinds": [
+                { "name": "mark", "type": "trk.mark", "direction": "both", "tags": true,
+                  "default_mapping": { "fields": {
+                    "title": { "from": "title" },
+                    "keywords": { "from": "keywords" },
+                } } },
+            ] } })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        let catalog = Catalog::empty();
+        let fields = |entry: Value| {
+            let kinds = read_body(
+                &json!({ "version": 0, "kinds": { "mark": entry } }),
+                &connector,
+                &catalog,
+            )
+            .unwrap()
+            .1;
+            kinds["mark"].fields.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fields(json!({ "tags": { "field": "keywords" } })),
+            ["title"]
+        );
+        assert_eq!(
+            fields(json!({ "tags": { "field": "keywords" }, "fields": {
+                "keywords": { "from": "keywords" } } })),
+            ["keywords"],
+            "a field the save names is left for the judge to refuse"
+        );
+        assert_eq!(fields(json!({ "tags": "none" })), ["keywords", "title"]);
+    }
+
+    #[test]
+    fn an_archived_mapping_keeps_only_the_kinds_and_members_the_connector_declares() {
+        let kinds = json!({
+            "mark": { "tags": "none", "favorite": false, "tier": "library" },
+            "page": { "tags": "none", "favorite": false },
+            "gone": { "tier": "library" },
+            "plain": "not an entry",
+        });
+        assert_eq!(
+            declared_kinds(&kinds, &tagging()),
+            json!({
+                "mark": { "tags": "none", "favorite": false, "tier": "library" },
+                "page": { "tags": "none" },
+                "plain": "not an entry",
+            })
+        );
+        assert_eq!(declared_kinds(&json!([1]), &tagging()), json!([1]));
     }
 
     #[test]
