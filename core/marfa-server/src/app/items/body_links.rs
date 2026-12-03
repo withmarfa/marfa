@@ -71,7 +71,7 @@ pub(crate) fn copy_links(
 /// For each of `texts`, the ids of the items its links name, once each, in the order of their first
 /// link, as a device reads the same body on `original`. A link that names no item, or more than one,
 /// or the item the body is part of, names none.
-pub(crate) fn named_by_bodies(
+fn named_by_bodies(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
     copy: &Item,
