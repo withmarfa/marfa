@@ -1553,6 +1553,27 @@ function ask(url: string): Promise<Answered> {
   });
 }
 
+// The server answers a connection past its cap as it accepts it, reading nothing, then closes it:
+// a request written here would race that close, and the reset would discard the answer.
+function turnedAway(url: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(connection(url));
+    let received = Buffer.alloc(0);
+    socket.setTimeout(10_000, () =>
+      socket.destroy(new Error(`${url} did not turn the connection away`)),
+    );
+    socket.on("data", (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+    });
+    socket.on("error", reject);
+    socket.on("end", () => {
+      socket.destroy();
+      const head = received.toString("latin1");
+      resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(head)?.[1]));
+    });
+  });
+}
+
 function holding(url: string, count: number): Promise<Socket[]> {
   return waitFor(
     `${String(count)} connections held at ${url}`,
@@ -1928,13 +1949,9 @@ describe("the tunnel listener", () => {
       const held: Socket[] = [];
       try {
         held.push(...(await holding(server.apiUrl, 1)));
-        const over = await ask(server.apiUrl);
-        over.socket.destroy();
-        expect(over.status).toBe(503);
+        expect(await turnedAway(server.apiUrl)).toBe(503);
         held.push(...(await holding(tunnel, 3)));
-        const full = await ask(tunnel);
-        full.socket.destroy();
-        expect(full.status).toBe(503);
+        expect(await turnedAway(tunnel)).toBe(503);
       } finally {
         for (const socket of held) socket.destroy();
       }
