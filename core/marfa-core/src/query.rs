@@ -231,12 +231,7 @@ fn direction_sql(direction: SortDirection) -> &'static str {
     }
 }
 
-/// A `type` list, as the server reads one (`search-and-filters/type-list`): a
-/// row matches when any entry selects it. Entries are trimmed, blank ones
-/// dropped and repeats removed before the list is counted, and each entry left
-/// is refused as it would be alone, in the order given. `*` is no type filter
-/// at all and is refused, as on the server; every type is the list left unset.
-/// Unless `hidden`, a hidden row needs an entry naming its type or a hidden ancestor exactly.
+/// A `type` list as the server reads one (`search-and-filters/type-list`): a row matches when any entry selects it. Entries are trimmed, blanks dropped and repeats removed before the list is counted. `*` is refused, as on the server. Unless `hidden`, a hidden row needs an entry naming its type or a hidden ancestor exactly.
 pub(crate) fn narrow_by_types(
     catalog: &Catalog,
     types: Option<&[String]>,
@@ -265,11 +260,7 @@ pub(crate) fn narrow_by_types(
     Ok(())
 }
 
-/// A `state` list, as the server reads one (`search-and-filters/state-list`).
-/// Unset, the active state unless `all_states` lifts it. An empty list names
-/// nothing and is refused, as the server refuses a `state` with no entry
-/// (`search-and-filters/state-empty`), and so is a list beside `all_states`,
-/// as the server refuses `any` beside a state (`search-and-filters/state-any-alone`).
+/// A `state` list as the server reads one (`search-and-filters/state-list`). An empty list is refused (`state-empty`), and so is one beside `all_states` (`state-any-alone`).
 pub(crate) fn narrow_by_states(
     states: Option<&[ItemState]>,
     all_states: bool,
@@ -294,10 +285,7 @@ pub(crate) fn narrow_by_states(
     Ok(())
 }
 
-/// A declared type and its subtree, by name and by declared parent, the
-/// question `?type=` answers on the server. Shared by the list and the
-/// search, so the two cannot answer it differently. A name outside the
-/// server's type grammar is refused as the server refuses it.
+/// Shared by the list and the search, so the two cannot answer it differently. A name outside the server's type grammar is refused as the server refuses it.
 pub(crate) fn narrow_by_type(
     catalog: &Catalog,
     declared: Option<&str>,
@@ -472,7 +460,6 @@ mod tests {
         assert_eq!(ids(&conn, ListFilters::default(), Sort::default()).len(), 4);
     }
 
-    /// A hidden row is answered only to a list naming its exact hidden type, as on the server.
     #[test]
     fn a_hidden_row_is_listed_only_where_its_exact_hidden_type_is_named() {
         let conn = seeded();
@@ -849,9 +836,7 @@ mod tests {
             };
             listed(&conn, filters, None).unwrap()
         };
-        // Oldest change first, ties by id: the order a resumed sync reads in.
         assert_eq!(range(Some("2026-01-04T00:00:00Z"), None), ["d", "e", "f"]);
-        // Alone, the upper bound leaves the default order, newest first.
         assert_eq!(range(None, Some("2026-01-03T00:00:00Z")), ["b", "a"]);
         assert_eq!(
             range(Some("2026-01-02T00:00:00Z"), Some("2026-01-04T00:00:00Z")),
@@ -879,8 +864,6 @@ mod tests {
             listed(&conn, filters(), Some(own)).unwrap(),
             ["a", "c", "d", "f"]
         );
-        // Either half of its own order is taken alone, and either half of
-        // another refused, as the server takes and refuses them.
         for (field, direction, taken) in [
             (Some(SortField::UpdatedAt), None, true),
             (None, Some(SortDirection::Ascending), true),
@@ -960,8 +943,6 @@ mod tests {
         ] {
             with_property(&conn, id, properties);
         }
-        // Missing, null and non-scalar values go last in either direction,
-        // and equal values fall to the id ascending in both.
         assert_eq!(
             by_property(&conn, SortDirection::Ascending),
             [

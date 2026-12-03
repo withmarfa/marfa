@@ -1,6 +1,3 @@
-//! Reads of items, edges and search results, in the copy or kept past a trim,
-//! and the copy's state report.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -25,12 +22,7 @@ impl Core {
         store::data_version(&*self.conn()?)
     }
 
-    /// Answered part way through a hydration from the rows that have arrived,
-    /// marked `Partial`.
-    ///
-    /// Left unnamed, the order is the server's: newest created first, oldest
-    /// changed first where `updated_after` is named, or newest binned first
-    /// for the bin alone.
+    /// Answered part way through a hydration from the rows that have arrived, marked `Partial`. Left unnamed, the order is the server's: newest created first, oldest changed first with `updated_after`, newest binned first for the bin alone.
     pub fn list(&self, filters: &ListFilters, sort: impl Into<Option<Sort>>) -> Result<Rows<Item>> {
         let sort = sort.into();
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
@@ -42,7 +34,6 @@ impl Core {
         })
     }
 
-    /// A folder pull needs every held item, including unlisted pins.
     pub(crate) fn held_items(&self) -> Result<Rows<Item>> {
         let filters = ListFilters {
             all_states: true,
@@ -56,8 +47,6 @@ impl Core {
         })
     }
 
-    /// `list`, each item with the title and body it shows (`Catalog::shown`),
-    /// all read under one snapshot of the catalog.
     pub fn list_shown(
         &self,
         filters: &ListFilters,
@@ -66,8 +55,7 @@ impl Core {
         self.list_shown_with(filters, sort.into(), &mut store::Unreadable::Refuse)
     }
 
-    /// `list_shown`, but a row whose stored properties cannot be read stays
-    /// in the answer with no properties, and its `Shown` says why.
+    /// A row whose stored properties cannot be read stays in the answer with no properties, and its `Shown` says why.
     pub fn list_kept(
         &self,
         filters: &ListFilters,
@@ -108,13 +96,10 @@ impl Core {
         })
     }
 
-    /// `get`, with the title and body the item shows.
     pub fn get_shown(&self, id: &str) -> Result<Option<(Item, Shown)>> {
         self.get_shown_with(id, &mut store::Unreadable::Refuse)
     }
 
-    /// `get_shown`, but a row whose stored properties cannot be read is
-    /// answered with no properties, and its `Shown` says why.
     pub fn get_kept(&self, id: &str) -> Result<Option<(Item, Shown)>> {
         self.get_shown_with(id, &mut store::Unreadable::Keep(HashMap::new()))
     }
@@ -193,20 +178,15 @@ impl Core {
         store::edges_of_type(&conn, edge_type)
     }
 
-    /// `edges_from`, but an edge whose stored properties cannot be read stays
-    /// in the answer with no properties, beside why.
+    /// An edge whose stored properties cannot be read stays in the answer with no properties, beside why.
     pub fn edges_from_kept(&self, id: &str) -> Result<Vec<(Edge, Option<String>)>> {
         self.edges_kept("from_id", id)
     }
 
-    /// `edges_to`, keeping an edge whose stored properties cannot be read as
-    /// `edges_from_kept` does.
     pub fn edges_to_kept(&self, id: &str) -> Result<Vec<(Edge, Option<String>)>> {
         self.edges_kept("to_id", id)
     }
 
-    /// `edges_of_type`, keeping an edge whose stored properties cannot be
-    /// read as `edges_from_kept` does.
     pub fn edges_of_type_kept(&self, edge_type: &str) -> Result<Vec<(Edge, Option<String>)>> {
         self.edges_kept("edge_type", edge_type)
     }
@@ -225,10 +205,7 @@ impl Core {
             .collect())
     }
 
-    /// The id of the item a conflicted copy was made from: the target of its
-    /// `derived-from` edge, where `id` is a held row outside the bin tagged
-    /// `conflicted-copy`. `None` for any other row, and for one the copy does
-    /// not hold. The original itself may be a row the copy does not hold.
+    /// The target of the `derived-from` edge of a held conflicted copy outside the bin; `None` for any other row. The original may be a row the copy does not hold.
     pub fn original_of_conflicted_copy(&self, id: &str) -> Result<Option<String>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
@@ -244,18 +221,13 @@ impl Core {
             .map(|edge| edge.to_id))
     }
 
-    /// The held conflicted copies made from `id`, oldest link first: rows
-    /// outside the bin tagged `conflicted-copy` whose `derived-from` edge
-    /// names it. `id` need not be a row the copy holds.
+    /// Held conflicted copies made from `id`, oldest link first; `id` need not be a row the copy holds.
     pub fn conflicted_copies_of(&self, id: &str) -> Result<Vec<Item>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
         conflicted_copies_in(&conn, id, &mut store::Unreadable::Refuse)
     }
 
-    /// `conflicted_copies_of`, each copy with the title and body it shows, and
-    /// a copy whose stored properties cannot be read kept with no properties,
-    /// its `Shown` saying why.
     pub fn conflicted_copies_kept(&self, id: &str) -> Result<Vec<(Item, Shown)>> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
@@ -282,7 +254,6 @@ impl Core {
             .map(|(_, hits)| hits)
     }
 
-    /// The hits for `search` and the catalog they were found under.
     fn find(
         &self,
         query: &str,
@@ -313,8 +284,6 @@ impl Core {
         })
     }
 
-    /// `search`, each hit's item with the title and body it shows, under one
-    /// snapshot of the catalog.
     pub fn search_shown(
         &self,
         query: &str,
@@ -324,8 +293,6 @@ impl Core {
         self.search_shown_with(query, filters, limit, &mut store::Unreadable::Refuse)
     }
 
-    /// `search_shown`, but a hit whose item's stored properties cannot be
-    /// read stays in the answer with no properties, and its `Shown` says why.
     pub fn search_kept(
         &self,
         query: &str,
@@ -354,17 +321,13 @@ impl Core {
         }))
     }
 
-    /// Each link and embed of a file in the item's body, with the item it
-    /// names or why it names none, read from the copy alone.
     pub fn body_links(&self, id: &str) -> Result<BodyLinks> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
         body::rule::read(&conn, id)
     }
 
-    /// What each link target, the text between a link's brackets, could
-    /// name, from the copy alone: in `item`'s body where one is given, as
-    /// saving the link there would bind it.
+    /// Where an `item` is given, as saving the link there would bind it.
     pub fn link_candidates(
         &self,
         item: Option<&str>,
@@ -375,17 +338,13 @@ impl Core {
         body::rule::candidates(&conn, item, targets)
     }
 
-    /// The text that embeds the file item `file` in `host`'s body, which
-    /// names that file alone; refused where none can.
     pub fn embed_text(&self, host: &str, file: &str) -> Result<String> {
         let conn = self.conn()?;
         store::refuse_unless_usable(&conn)?;
         body::rule::embed_text(&conn, host, file)
     }
 
-    /// A page of the server's bin, newest binned first, read online and held
-    /// nowhere in the copy (`device/bin-read`, `device/bin-unheld` and `device/bin-offline`). Refused with what was met
-    /// where the server cannot be read, and `NoServer` for a copy with none.
+    /// Read online and held nowhere in the copy (`device/bin-read`, `device/bin-unheld`, `device/bin-offline`). `NoServer` for a copy with none.
     pub fn bin(&self, r#type: Option<&str>, cursor: Option<&str>, limit: u32) -> Result<BinPage> {
         let page = crate::catch_up::read_confirming(self, self.http()?, |http| {
             http.bin_page(r#type, None, cursor, limit.clamp(1, 100))

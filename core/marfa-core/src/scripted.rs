@@ -1,10 +1,3 @@
-//! Over real sockets, so the transport, the stream reader and the follow's
-//! threads run as they do against a real server.
-//!
-//! Each path answers from its own list in order, and the last answer
-//! repeats. The root names the scripted instance unless a script answers it.
-//! Every answer names the core's contract unless a JSON answer names its own.
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -28,18 +21,13 @@ pub enum Answer {
         then: Then,
     },
     Stall,
-    /// `POST /items/titles` answered for the names the request sent: each
-    /// name's items are the entries of `found` whose key is the name as sent,
-    /// each an item as the endpoint lists it, and a name with none finds none.
     Titled {
         found: Vec<(String, String)>,
     },
-    /// `answer`, once `after` has passed, so callers can overlap.
     Slow {
         after: Duration,
         answer: Box<Answer>,
     },
-    /// Release an answer only after the caller raises its signal.
     WaitFor {
         ready: Arc<AtomicBool>,
         answer: Box<Answer>,
@@ -49,18 +37,15 @@ pub enum Answer {
 #[derive(Debug, Clone)]
 pub enum Then {
     End,
-    /// Tell the caller the frames were sent, then wait for its signal.
     WaitFor {
         entered: Arc<AtomicBool>,
         ready: Arc<AtomicBool>,
         then: Box<Then>,
     },
-    /// With no `lasting`, held until the server stops.
     Hold {
         keepalive: Option<Duration>,
         lasting: Option<Duration>,
     },
-    /// Cut off inside a chunk, which the reader sees as an error, not an end.
     Break,
     Later {
         keepalive: Duration,
@@ -92,7 +77,6 @@ pub struct Scripted {
     port: u16,
     script: Arc<Mutex<Script>>,
     stopping: Arc<AtomicBool>,
-    /// Each connection still being answered, by the order it came in.
     open: Arc<Mutex<HashMap<u64, TcpStream>>>,
 }
 
@@ -100,8 +84,6 @@ impl Scripted {
     pub fn start() -> Scripted {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // A catalog is read with both halves, and every server answers its
-        // root, so a script about something else need not write either.
         let script = Arc::new(Mutex::new(Script::default()));
         {
             let answers = &mut script.lock().unwrap().answers;
@@ -132,8 +114,6 @@ impl Scripted {
                     );
                     thread::spawn(move || {
                         serve(stream, &script, &stopping);
-                        // A test that sends hundreds of requests would
-                        // otherwise run out of file descriptors.
                         open.lock().unwrap().remove(&n);
                     });
                 }
@@ -159,8 +139,6 @@ impl Scripted {
             .insert(path.to_string(), answers);
     }
 
-    /// Answers to `path` whose query holds `fragment`, taken ahead of the
-    /// path's own.
     pub fn on_query(&self, path: &str, fragment: &str, answers: Vec<Answer>) {
         self.on(&format!("{path}?{fragment}"), answers);
     }
@@ -176,7 +154,6 @@ impl Scripted {
             .collect()
     }
 
-    /// The path of each request, in the order they were made.
     pub fn paths(&self) -> Vec<String> {
         self.script
             .lock()
@@ -210,7 +187,6 @@ impl Drop for Scripted {
         for (_, stream) in self.open.lock().unwrap().drain() {
             let _ = stream.shutdown(Shutdown::Both);
         }
-        // The accept loop is blocked on the next connection; this is it.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
 }
@@ -411,7 +387,6 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
                 then = *next;
             }
             if chunked {
-                // A chunk that promises more than it carries.
                 let _ = write!(stream, "100\r\npartial");
             }
             if let Then::Later {
@@ -507,8 +482,6 @@ pub(crate) fn read_head(stream: &mut impl Read) -> Vec<u8> {
     seen
 }
 
-/// A request's head and its body, as text: a `Content-Length` body to its
-/// length, a chunked one to its last chunk, which an empty `POST` carries too.
 pub(crate) fn read_request(stream: &mut impl Read) -> String {
     let mut seen = read_head(stream);
     let head_end = seen
@@ -570,7 +543,6 @@ pub fn types(entries: &[(&str, Option<&str>)]) -> Answer {
     )
 }
 
-/// Edge types as the listing answers them, each `(id, reverse name)`.
 pub fn edge_types(entries: &[(&str, Option<&str>)]) -> Answer {
     let data: Vec<String> = entries
         .iter()
@@ -594,7 +566,6 @@ pub fn edge_types(entries: &[(&str, Option<&str>)]) -> Answer {
     )
 }
 
-/// The instance a scripted root names unless a script names another.
 pub const INSTANCE: &str = "00000000-0000-7000-8000-000000000000";
 
 pub fn root(instance: &str) -> Answer {
@@ -612,7 +583,6 @@ pub fn certified(answer: Answer) -> Answer {
     certified_under(answer, FENCE)
 }
 
-/// `answer` certified under the reach `fence` names.
 pub fn certified_under(mut answer: Answer, fence: &str) -> Answer {
     match &mut answer {
         Answer::Json { headers, .. } => {
@@ -624,7 +594,6 @@ pub fn certified_under(mut answer: Answer, fence: &str) -> Answer {
     answer
 }
 
-/// `answer`, carrying the `X-Request-ID` the server stamps on every answer.
 pub fn with_request_id(mut answer: Answer, id: &str) -> Answer {
     match &mut answer {
         Answer::Json { headers, .. } => headers.push(("X-Request-ID".into(), id.into())),
@@ -637,7 +606,6 @@ pub fn copy_marker(kind: &str, cursor: &str) -> String {
     copy_marker_under(kind, cursor, FENCE)
 }
 
-/// A copy marker naming the reach `fence` names.
 pub fn copy_marker_under(kind: &str, cursor: &str, fence: &str) -> String {
     format!(
         "event: {kind}\ndata: {{\"event_type\":\"{kind}\",\"cursor\":\"{cursor}\",\"instance_id\":\"{INSTANCE}\",\"reach\":\"{fence}\"}}\n\n"
@@ -652,8 +620,6 @@ pub fn json(status: u16, body: &str) -> Answer {
     }
 }
 
-/// A refusal naming no contract, as something in front of the server
-/// answers.
 pub fn unnamed(status: u16, code: &str) -> Answer {
     Answer::Json {
         status,

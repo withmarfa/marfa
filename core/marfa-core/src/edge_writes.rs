@@ -1,6 +1,3 @@
-//! Edge writes: moves, creates, edits and deletes, checked and queued as one
-//! step like an item's.
-
 use rusqlite::Connection;
 
 use crate::{
@@ -20,10 +17,7 @@ pub(crate) fn refuse_self_loop(edge_type: &str, from_id: &str, to_id: &str) -> R
     Ok(())
 }
 
-/// The edit with each end it names that the edge already holds left out.
-/// The server judges a named end against the edge it holds, which an
-/// earlier waiting move may not leave where the copy shows it, so an end
-/// the copy holds already is not sent.
+/// The server judges a named end against the edge it holds, which an earlier waiting move may not leave where the copy shows it, so an end the copy holds already is not sent.
 fn ends_moved(held: &model::Edge, edit: &EdgeEdit) -> EdgeEdit {
     let mut edit = edit.clone();
     if edit.from_id.as_deref() == Some(held.from_id.as_str()) {
@@ -35,10 +29,7 @@ fn ends_moved(held: &model::Edge, edit: &EdgeEdit) -> EdgeEdit {
     edit
 }
 
-/// Refuses what the server refuses of every such move whatever the rows
-/// hold, judged against the edge as the copy shows it. The type is judged
-/// from the catalog the copy holds; one it does not hold is left to the
-/// server.
+/// Refuses what the server refuses of every such move, judged against the edge as the copy shows it. The type is judged from the catalog the copy holds; one it does not hold is left to the server.
 fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> Result<()> {
     let (moved, from_id, to_id) = match (edit.from_id.as_deref(), edit.to_id.as_deref()) {
         (None, None) => return Ok(()),
@@ -83,9 +74,7 @@ fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> R
     )
 }
 
-/// An edge the copy could not take is refused: no event about it would
-/// reach the copy, so it would sit there as written for good. So is one the
-/// server would refuse for what the copy holds.
+/// An edge the copy could not take is refused: no event about it would reach the copy, so it would sit there as written for good. So is one the server would refuse for what the copy holds.
 fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
     if let Some(id) = &draft.id {
         marfa_rules::validation::id("id", id)?;
@@ -115,7 +104,6 @@ fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
     )
 }
 
-/// Queues an edge, which waits on its ends' creates and on `after`.
 pub(crate) fn queue_edge(
     tx: &Connection,
     draft: &EdgeDraft,
@@ -153,7 +141,6 @@ pub(crate) fn queue_edge(
     )
 }
 
-/// Queues an edit to edge `id`, or nothing for one that changes nothing.
 fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<QueuedWrite>> {
     let held = held_edge(tx, id)?;
     let Some(base) = edit.base_version else {
@@ -217,7 +204,6 @@ fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<Q
     Ok(Some(queued))
 }
 
-/// Queues the removal of edge `id`.
 fn delete_edge_in(tx: &Connection, id: &str) -> Result<QueuedWrite> {
     let held = held_edge(tx, id)?;
     queue_edge_delete(tx, &held, &[])
@@ -285,23 +271,14 @@ pub(crate) fn queue_edge_delete(
 }
 
 impl Core {
-    /// Answers the refusal `create_edge` would give `draft` now, without
-    /// queueing anything: what the copy can judge of the edge from the
-    /// catalog, rows and edges it holds. `Ok` is not the server's verdict,
-    /// which the queued write still meets.
+    /// `Ok` is not the server's verdict, which the queued write still meets.
     pub fn check_edge(&self, draft: &EdgeDraft) -> Result<()> {
         let conn = self.conn()?;
         store::refuse_unless_whole(&conn)?;
         refuse_unqueueable_edge(&conn, draft)
     }
 
-    /// Queues the edge writes in order, in one transaction with its statement
-    /// journals in memory, each judged on the copy as the ones before it left
-    /// it. A result is the write queued, `None` for an edit that changes
-    /// nothing, or an error `tolerated` says the copy may refuse a create or
-    /// an edit with: that operation leaves no trace and the rest go on. Any
-    /// other error, and any error of a delete, fails the batch, and none of it
-    /// is queued.
+    /// One transaction with its statement journals in memory, each write judged on the copy as the ones before it left it. A result is the write queued, `None` for an edit that changes nothing, or an error `tolerated` says the copy may refuse a create or an edit with: that operation leaves no trace and the rest go on. Any other error, and any error of a delete, fails the batch, and none of it is queued.
     pub fn queue_edge_ops(
         &self,
         ops: &[EdgeOp],
@@ -342,12 +319,7 @@ impl Core {
         store::with_journals_in_memory(&mut conn, |tx| queue_edge(tx, draft, &[]))
     }
 
-    /// A move of an end goes in the same write as the properties, so the
-    /// edge is never absent between two writes. An edit that names no
-    /// property and moves no end the copy does not already hold queues
-    /// nothing and answers `None`: the server would take it, bump the edge's
-    /// version and announce a change that never happened
-    /// (`queue-and-verdicts/edge-edit-no-change`).
+    /// A move of an end goes in the same write as the properties, so the edge is never absent between two writes. An edit that changes nothing queues nothing and answers `None`: the server would bump the edge's version and announce a change that never happened (`queue-and-verdicts/edge-edit-no-change`).
     pub fn update_edge(&self, id: &str, edit: &EdgeEdit) -> Result<Option<QueuedWrite>> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -355,11 +327,7 @@ impl Core {
         store::with_journals_in_memory(&mut conn, |tx| update_edge_in(tx, id, edit))
     }
 
-    /// Answers the refusal `update_edge` would give a move of edge `id`'s
-    /// `end` to item `to` now, without queueing anything and whatever
-    /// version the edit would carry. A move onto the end the edge holds
-    /// already changes nothing and is refused nothing. `Ok` is not the
-    /// server's verdict, which the queued write still meets.
+    /// A move onto the end the edge holds already changes nothing and is refused nothing. `Ok` is not the server's verdict, which the queued write still meets.
     pub fn check_edge_move(&self, id: &str, end: End, to: &str) -> Result<()> {
         let conn = self.conn()?;
         store::refuse_unless_whole(&conn)?;

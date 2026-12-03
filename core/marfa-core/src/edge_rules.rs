@@ -1,33 +1,6 @@
-//! The server's refusals of an edge write that a copy can reach on its own,
-//! judged from the catalog and the rows and edges the copy holds.
-//!
-//! What the copy does not hold it leaves to the server: an edge type or an
-//! item type outside its catalog, a constraint only the part of a type's
-//! parent chain it cannot read would decide (a parent outside its catalog,
-//! or a chain that loops), an end outside its slice, and a duplicate, a full
-//! end or a cycle that turns only on edges it does not hold. Those writes
-//! are queued, and the server's verdict on them stands.
-//!
-//! The edges the copy holds are the server's and the copy's own waiting
-//! writes as they leave them: a waiting create or move shows its edge where
-//! it will stand, and a waiting delete shows none, so each counts as the
-//! server will hold it once the writes before this one reach it.
-//!
-//! A write the server refused while a drain could not read its row back
-//! leaves its effect in the copy until that read lands. While a refused edge
-//! create, move or other edge edit owes the read of its edge, or a refused
-//! item create owes the read of its item, the edge it shows (the item
-//! create's inline edges) counts for nothing in the duplicate, cardinality,
-//! cycle and retype checks: counting it could refuse a write the server
-//! takes, while leaving it out can only let through a write the server may
-//! refuse, which is kept with its verdict. Once the read lands, the copy
-//! shows the server's row and counts it as it is.
-//!
-//! [`HeldEdges`] applies these exclusions before the shared rules judge a write.
-//!
-//! Each `edge_constraint_violation` and `edge_cycle` carries the `details`
-//! the server's answer to the same write carries, so an app reads it one way
-//! whichever refused it.
+//! The refusals of an edge write that a copy can judge from its catalog, rows and edges; what it does not hold it leaves to the server.
+//! A refused write whose read-back is still owed counts for nothing in the duplicate, cardinality, cycle and retype checks: counting it could refuse a write the server takes.
+//! Each `edge_constraint_violation` and `edge_cycle` carries the server's `details`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -43,10 +16,7 @@ use marfa_rules::edges::{self, Graph, Link, OnDelete};
 
 type Result<T> = std::result::Result<T, CoreError>;
 
-/// The from end of an edge being judged: a row the copy may hold, or the item a
-/// create is making or landing on. The server replaces a row's outbound
-/// edges of each type a create names, so those the row holds are not
-/// counted against the ones named.
+/// The from end of an edge being judged. The server replaces a row's outbound edges of each type a create names, so those the row holds are not counted against the ones named.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FromEnd<'a> {
     Held(&'a str),
@@ -60,7 +30,6 @@ impl FromEnd<'_> {
         }
     }
 
-    /// The row whose outbound edges of the type the write replaces.
     fn replaced(&self) -> Option<&str> {
         match self {
             FromEnd::Held(_) => None,
@@ -69,19 +38,15 @@ impl FromEnd<'_> {
     }
 }
 
-/// An edge as a write would leave it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Proposed<'a> {
     pub edge_type: &'a str,
     pub from: FromEnd<'a>,
     pub to_id: &'a str,
-    /// The held edge the write is: the edge a move changes, or the one a
-    /// create names by id, which the server acknowledges or refuses by its
-    /// id before it counts edges. The write's own checks leave it out.
+    /// The held edge the write is: a move's edge, or the one a create names by id, which the server acknowledges or refuses by id before it counts edges.
     pub replacing: Option<&'a str>,
 }
 
-/// The type of a held row and whether it is in the bin.
 fn held_row(conn: &Connection, id: &str) -> Result<Option<(String, bool)>> {
     let mut statement = conn.prepare_cached("SELECT type, state FROM items WHERE id = ?1")?;
     Ok(statement
@@ -123,7 +88,6 @@ fn refused_nesting(edge_type: &str, from_id: &str, from_type: &str) -> CoreError
     refused(edges::refused_nesting(edge_type, from_id, from_type))
 }
 
-/// Lineages read once per call, since a retype judges every edge at an item.
 #[derive(Default)]
 struct Lineages(HashMap<String, Option<Lineage>>);
 
@@ -231,7 +195,6 @@ fn refused_cardinality(edge_type: &EdgeType, end: End, at: &str) -> CoreError {
     refused(edges::refused_cardinality(edge_type, end, at))
 }
 
-/// A refused write's effects cannot count until its server read-back lands.
 fn shown_by_unread_refusals(conn: &Connection) -> Result<HashSet<String>> {
     let mut owed: HashSet<(Subject, String)> = HashSet::new();
     for read in store::owed_read_backs(conn)? {
@@ -304,7 +267,6 @@ fn held_edge_types(conn: &Connection) -> Result<HashMap<String, EdgeType>> {
     }
 }
 
-/// Refused writes and outbound edges replaced by a create cannot block a write.
 struct HeldEdges<'a> {
     conn: &'a Connection,
     catalog: &'a HashMap<String, EdgeType>,
@@ -398,9 +360,6 @@ impl Graph for HeldEdges<'_> {
     }
 }
 
-/// Refuses an edge the server would refuse for its ends: an end in the bin,
-/// an end of a type the edge type does not admit, then a from item a flat edge
-/// type does not take.
 fn refuse_unfitting_ends(
     conn: &Connection,
     lineages: &mut Lineages,
@@ -442,9 +401,6 @@ fn refuse_unfitting_ends(
     Ok(())
 }
 
-/// Refuses a move of an item to `next_type` that an edge the copy holds at
-/// the item would not admit, as the server holds a retype to every edge
-/// standing at the item.
 pub(crate) fn refuse_retype_breaking_edges(
     conn: &Connection,
     item_id: &str,
@@ -508,7 +464,6 @@ mod tests {
     const ALBUM: &str = "0190f3a0-0000-7000-8000-000000000003";
     const SERIES: &str = "0190f3a0-0000-7000-8000-000000000004";
     const BINNED: &str = "0190f3a0-0000-7000-8000-000000000005";
-    /// An item outside the slice, which the copy does not hold.
     const FAR: &str = "0190f3a0-0000-7000-8000-000000000006";
 
     fn edge_type(
@@ -546,18 +501,14 @@ mod tests {
         held
     }
 
-    /// No edge type here is named for what the server does with it, so each
-    /// one's rules come from its listing alone.
     fn copy() -> Core {
         copy_with(Vec::new(), Vec::new())
     }
 
-    /// The same, with these types and edge types in its catalog too.
     fn copy_with(more_types: Vec<WireType>, more_edge_types: Vec<Value>) -> Core {
         copy_of(None, more_types, more_edge_types)
     }
 
-    /// The same copy, drained to `server`.
     fn copy_served(server: &crate::scripted::Scripted) -> Core {
         let server = crate::Server {
             url: server.url(),
@@ -691,7 +642,6 @@ mod tests {
         assert_eq!(refused, code, "{what}: {failure:?}");
     }
 
-    /// The check and the create give the same refusal, and nothing is queued.
     fn assert_create_refused(core: &Core, draft: &EdgeDraft, code: &str, what: &str) {
         let before = queued(core);
         assert_refused(core.check_edge(draft), code, what);
@@ -699,7 +649,6 @@ mod tests {
         assert_eq!(queued(core), before, "{what}: a refused edge was queued");
     }
 
-    /// The server's `error.details` for an `edge_constraint_violation`.
     fn details_of<T: std::fmt::Debug>(outcome: crate::Result<T>, what: &str) -> Value {
         details_under(outcome, "edge_constraint_violation", what)
     }
@@ -723,9 +672,7 @@ mod tests {
         }
     }
 
-    /// A duplicate and a cardinality refusal share their code; an app tells
-    /// them apart by `details.constraint`, and a full end by the end the
-    /// details name.
+    /// A duplicate and a cardinality refusal share their code; `details.constraint` tells them apart.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Refusal {
         Duplicate,
@@ -762,7 +709,6 @@ mod tests {
         );
     }
 
-    /// The check and the create give the same refusal, and nothing is queued.
     fn assert_create_refused_for(core: &Core, draft: &EdgeDraft, refusal: Refusal, what: &str) {
         let before = queued(core);
         assert_refused_for(core.check_edge(draft), refusal, what);
@@ -770,7 +716,6 @@ mod tests {
         assert_eq!(queued(core), before, "{what}: a refused edge was queued");
     }
 
-    /// The check passes without queuing, and the create queues the edge.
     fn assert_create_queued(core: &Core, draft: &EdgeDraft, what: &str) {
         let before = queued(core);
         core.check_edge(draft)
@@ -952,7 +897,6 @@ mod tests {
     fn a_cycle_through_an_edge_the_copy_does_not_hold_is_left_to_the_server() {
         let core = copy();
         hold(&core, "ab", NOTE_A, NOTE_B, "mock.tree");
-        // The server also holds b to c, which this copy was never sent.
         assert_create_queued(
             &core,
             &edge(NOTE_C, NOTE_A, "mock.tree"),
@@ -1357,8 +1301,6 @@ mod tests {
 
     const MADE: &str = "0190f3a0-0000-7000-8000-0000000000f1";
 
-    /// The read-back of the refused write is still owed, and its row the
-    /// first in the queue.
     fn assert_refused_and_unread(core: &Core) {
         let queue = core.queue().unwrap();
         assert_eq!(queue[0].verdict, Some(crate::Verdict::Refused));
@@ -1412,9 +1354,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("another edge to b once refused: {error:?}"));
     }
 
-    /// A keyed create the server refused for the row its key names owes the
-    /// read of that row, not of its own id; the drain records it as `land`
-    /// does when that read fails.
+    /// A keyed create the server refused owes the read of the row its key names, not its own id.
     #[test]
     fn an_inline_edge_of_a_create_refused_onto_a_keyed_row_counts_for_nothing_while_that_read_is_owed()
      {
@@ -1899,7 +1839,6 @@ mod tests {
             &edge(NOTE_C, NOTE_A, "mock.other-part"),
             "the same edge of the other part type",
         );
-        // Both witnesses remove the part cycle while preserving the proposed source.
         assert_create_queued(&core, &edge(NOTE_C, NOTE_D, "mock.part"), "c to d");
         assert_create_queued(&core, &edge(NOTE_C, NOTE_A, "mock.loose"), "a loose edge");
     }
@@ -1927,13 +1866,11 @@ mod tests {
     fn a_part_cycle_through_an_edge_the_copy_does_not_hold_or_cannot_read_is_left_to_the_server() {
         let core = copy();
         hold(&core, "ab", NOTE_A, NOTE_B, "mock.part");
-        // The server also holds b to c, which this copy was never sent.
         assert_create_queued(
             &core,
             &edge(NOTE_C, NOTE_A, "mock.part"),
             "a cycle through an edge outside the copy",
         );
-        // An edge type the catalog does not hold is followed by nothing.
         hold(&core, "bd", NOTE_B, NOTE_D, "mock.unknown");
         assert_create_queued(
             &core,
@@ -1980,7 +1917,6 @@ mod tests {
             to_id: Some(id.into()),
             ..EdgeEdit::default()
         };
-        // c to a is no cycle yet; a to c then closes a, c, a.
         core.update_edge("cd", &target(NOTE_A)).unwrap();
         let draft = Draft {
             r#type: "core.note".into(),

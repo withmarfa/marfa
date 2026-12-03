@@ -1,5 +1,3 @@
-//! Row writes, queued as a table's door takes them and laid over a table held whole.
-
 use crate::store::Cached;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,9 +125,7 @@ fn judge_values(
     )
 }
 
-/// What the copy knows of one row as the batch's operations leave it.
 struct Known {
-    /// `None` where the copy cannot tell.
     exists: Option<bool>,
     /// Withheld columns make these values a lower bound on the row's size.
     values: Option<Map<String, Value>>,
@@ -424,8 +420,6 @@ pub(crate) fn write(
     Ok(queued)
 }
 
-/// Records the rows the row write `write_id` names, with the operations it
-/// makes on each, for laying over each row while it waits.
 pub(crate) fn record_laid(
     conn: &Connection,
     write_id: &str,
@@ -484,7 +478,6 @@ pub(crate) fn undo(
     Ok(queued)
 }
 
-/// Waiting, or taken with a batch whose `rows.changed` is not yet applied.
 fn laid_over(
     conn: &Connection,
     item: &str,
@@ -656,7 +649,6 @@ fn laid_ids(conn: &Connection, item: &str, table: &str) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// For a table that has just become whole, from rows the server alone gave.
 pub(crate) fn lay_table(conn: &Connection, item: &str, table: &str) -> Result<()> {
     for id in laid_ids(conn, item, table)? {
         lay(conn, item, table, &id)?;
@@ -664,7 +656,6 @@ pub(crate) fn lay_table(conn: &Connection, item: &str, table: &str) -> Result<()
     Ok(())
 }
 
-/// Where any write is laid over the row: the ids `answered` reads one by one.
 pub(crate) fn laid_or_beneath(conn: &Connection, item: &str, table: &str) -> Result<Vec<String>> {
     let mut query = conn.prepare_cached(
         "SELECT id FROM rows_laid WHERE item_id = ?1 AND name = ?2
@@ -674,9 +665,7 @@ pub(crate) fn laid_or_beneath(conn: &Connection, item: &str, table: &str) -> Res
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The row as the server last answered it, as `(body, withheld, updated_at)`:
-/// beneath the writes laid over it, with each the server took laid back on at
-/// its batch's time. `None` where the server holds none.
+/// `(body, withheld, updated_at)` beneath the writes laid over it, with each the server took laid back on at its batch's time.
 pub(crate) fn answered(
     conn: &Connection,
     item: &str,
@@ -706,11 +695,8 @@ pub(crate) fn answered(
     Ok(body.map(|body| (body, withheld, updated_at.unwrap_or_default())))
 }
 
-/// A row as `(body, withheld, updated_at)`.
 pub(crate) type RowText = (String, Option<String>, String);
 
-/// `row` with the operations on it in `ops` laid over it at `at`, or at its
-/// own time where `at` is `None`. `None` where they leave no row.
 pub(crate) fn laid_on(
     row: Option<RowText>,
     ops: &[Op],
@@ -729,8 +715,6 @@ pub(crate) fn laid_on(
     Ok(body.map(|body| (body, withheld, updated_at.unwrap_or_default())))
 }
 
-/// The operations on the row of the row writes sent with no answer
-/// recorded, oldest first.
 pub(crate) fn unanswered_ops(
     conn: &Connection,
     item: &str,
@@ -759,10 +743,7 @@ pub(crate) fn unanswered_ops(
 /// still send it whole.
 const KEPT_BYTES: usize = crate::http::REQUEST_LIMIT / 2;
 
-/// Queues `ops` on the table as writes blocked `server_restored`
-/// (`device/restored-rows-kept`): sent before every row write to the table
-/// not yet sent, and laid beneath them. A write that follows one only orders
-/// behind it, so withdrawing a kept write refuses none of them.
+/// Queues `ops` as writes blocked `server_restored` (`device/restored-rows-kept`): sent before every unsent row write to the table. A write that follows one only orders behind it, so withdrawing a kept write refuses none.
 pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Result<Vec<String>> {
     if ops.is_empty() {
         return Ok(Vec::new());
@@ -881,10 +862,7 @@ pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Re
     Ok(kept)
 }
 
-/// Gives the kept writes the places in the queue of the unsent row writes to
-/// their table, which move behind them, laid at their new places: a drain
-/// walks the queue in `seq` order and sends the row writes behind one it
-/// sends in the same request.
+/// A drain walks the queue in `seq` order and sends the row writes behind one it sends in the same request.
 fn put_ahead(conn: &Connection, kept: &[String], behind: &[String]) -> Result<()> {
     if behind.is_empty() {
         return Ok(());
@@ -917,7 +895,6 @@ fn put_ahead(conn: &Connection, kept: &[String], behind: &[String]) -> Result<()
     Ok(())
 }
 
-/// In a writer's transaction, after a row write's verdict changed.
 pub(crate) fn flush(conn: &Connection) -> Result<()> {
     let dirty: Vec<(String, String, String)> = {
         let mut query = conn.prepare_cached("SELECT item_id, name, id FROM rows_dirty")?;
@@ -1105,8 +1082,6 @@ fn take_seen_beneath(conn: &Connection, batch: &str) -> Result<BTreeMap<String, 
     Ok(kept)
 }
 
-/// Keeps `batch` as seen while a sent row write to the table awaits its
-/// answer, which may be the batch's own.
 pub(crate) fn seen_first(conn: &Connection, item: &str, table: &str, batch: &str) -> Result<()> {
     let waiting = conn
         .prepare_cached(&format!(
@@ -1175,8 +1150,6 @@ pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The ids of the writes sent in one request with `id`, the first first, or
-/// `id` alone where it went in no batch with another.
 pub(crate) fn batch_of(conn: &Connection, id: &str) -> Result<Vec<String>> {
     let Some(lead) = conn
         .query_row_cached(
@@ -1258,7 +1231,6 @@ pub(crate) struct Taken<'a> {
     pub results: &'a [Value],
 }
 
-/// `batch` is `None` where no row changed, `results` empty where no answer was kept.
 pub(crate) fn taken(
     conn: &Connection,
     item: &str,
@@ -1349,7 +1321,6 @@ fn sets<'a>(ops: &'a [Op], id: &str, column: &str) -> Option<Option<&'a Value>> 
         })
 }
 
-/// Two values that may be absent, a number being the same as another when it reads as the same value.
 fn same_number(left: Option<&Value>, right: Option<&Value>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => number::same_value(left, right),
@@ -1626,7 +1597,6 @@ mod tests {
         let other = "01a1b75e-2d9d-775a-930a-6b3d1207edaf";
         let put =
             |id: &str, count: i64| json!({ "op": "put", "id": id, "values": { "count": count } });
-        // Neither put can tell whether the row keeps a reference the key cannot see.
         judged(&columns, vec![put(id, 1), put(id, 2)]).unwrap();
         judged(&columns, vec![put(id, 1), put(other, 1), put(id, 2)]).unwrap();
         judged(
@@ -1638,7 +1608,6 @@ mod tests {
             ],
         )
         .unwrap();
-        // A delete leaves no row to keep one, so a put after it must carry the column.
         let after_delete = judged(
             &columns,
             vec![put(id, 1), json!({ "op": "delete", "id": id }), put(id, 2)],
@@ -1648,7 +1617,6 @@ mod tests {
             after_delete.to_string().contains("operations.2.values.ref"),
             "{after_delete}"
         );
-        // A row put under a fresh id is new, and keeps nothing.
         let fresh = judged(
             &columns,
             vec![put(id, 1), json!({ "op": "put", "values": { "count": 1 } })],
@@ -1681,13 +1649,11 @@ mod tests {
             &missing,
             CoreError::Validation { code, .. } if code == "validation_error"
         ));
-        // A required item column may be one the row keeps, so only the server can say.
         judged(
             &columns,
             vec![json!({ "op": "put", "id": id, "values": { "count": 1 } })],
         )
         .unwrap();
-        // A new row keeps nothing.
         let fresh = judged(
             &columns,
             vec![json!({ "op": "put", "values": { "count": 1 } })],
@@ -1707,13 +1673,11 @@ mod tests {
         )
         .unwrap_err();
         assert!(long.to_string().contains("operations.1.values"), "{long}");
-        // A patch of a row the copy does not hold is the server's to judge.
         judged(
             &columns,
             vec![json!({ "op": "patch", "id": id, "values": { "note": wide } })],
         )
         .unwrap();
-        // A patch of a row this batch put is judged by what the put left.
         let grown = judged(
             &columns,
             vec![
@@ -1767,7 +1731,6 @@ mod tests {
     fn a_write_moved_behind_kept_rows_still_finds_the_change_it_did_not_see() {
         const A: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70";
         const B: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71";
-        // Unkept first: the witness that the same write conflicts.
         for kept in [false, true] {
             let conn = store::testing::conn();
             conn.execute(
@@ -1775,7 +1738,6 @@ mod tests {
                 [],
             )
             .unwrap();
-            // Another writer moved the count on after the person read it.
             let theirs = Held {
                 values: values(json!({ "count": 5 })),
                 withheld: Vec::new(),
@@ -1827,7 +1789,6 @@ mod tests {
 
     const NUMBER_ROW: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72";
 
-    /// A table held whole with `held` beneath the row and one waiting write over it, judged as the server's answer `outcome` comes.
     fn judged_write(
         held: Value,
         shown: Value,
@@ -1861,7 +1822,6 @@ mod tests {
             [NUMBER_ROW, &ops.to_string()],
         )
         .unwrap();
-        // A write queued after it, so the row stays laid over and its beneath is kept.
         conn.execute(
             "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
              VALUES (2, 'later', 'write_rows', 'item', 'steps', 'later', '{}', 0, 'at')",
@@ -1906,13 +1866,11 @@ mod tests {
                 column: "count".into(),
             }]
         };
-        // The write sets the value another writer already set, written as 1.0 over a held 1.
         for ops in [patch(json!(1.0)), put(json!(1.0))] {
             let (_, none) =
                 judged_write(json!({ "count": 1 }), json!({ "count": 5 }), ops, "patched");
             assert_eq!(none, Vec::new());
         }
-        // The copy showed 1.0 and the server holds 1: nothing changed under the write.
         for ops in [patch(json!(2)), put(json!(2))] {
             let (_, none) = judged_write(
                 json!({ "count": 1 }),

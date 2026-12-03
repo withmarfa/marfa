@@ -1,6 +1,3 @@
-//! The queue of unsent writes: draining it, releasing, withdrawing and
-//! discarding what it holds, and forgetting what the server answered.
-
 use std::collections::HashSet;
 use std::sync::MutexGuard;
 use std::sync::atomic::AtomicBool;
@@ -21,33 +18,23 @@ pub struct ReleaseReport {
 }
 
 impl Core {
-    /// Answerable without a hydration, unlike the reads: a caller must be
-    /// able to learn what is outstanding before it can hydrate.
+    /// Answerable without a hydration: a caller must be able to learn what is outstanding before it can hydrate.
     pub fn queue(&self) -> Result<Vec<QueuedWrite>> {
         let conn = self.conn()?;
         store::queued_writes(&conn)
     }
 
-    /// The refused creates whose move onto the row their natural key names
-    /// waits for a read that finds it, each with the id of that row. Each
-    /// still holds the writes that depend on it, whatever its verdict says,
-    /// until it is discarded.
+    /// The refused creates whose move onto the row their natural key names waits for a read, each with the id of that row. Each holds its dependents until discarded.
     pub fn pending_landings(&self) -> Result<std::collections::HashMap<String, String>> {
         store::pending_landings(&*self.conn()?)
     }
 
-    /// One pass: every sendable row is attempted once, until the server
-    /// cannot be reached. A drain called while another runs on this store
-    /// waits for it to end, then sends only what is still unanswered.
+    /// One pass: every sendable row is attempted once, until the server cannot be reached. A drain called while another runs waits for it, then sends only what is still unanswered.
     pub fn drain(&self) -> Result<DrainReport> {
         self.drain_until(&NEVER_STOPPED)
     }
 
-    /// Ended with `Canceled` soon after `stop` is raised, without waiting on a
-    /// request in flight: a write stays queued as sent and the next drain sends
-    /// it again under its key, or by its content for an upload; a read-back
-    /// stays owed for the next drain. An answer that arrives after the stop is
-    /// dropped. Answers already recorded remain in the queue.
+    /// Ended with `Canceled` soon after `stop` is raised, without waiting on a request in flight: the write stays queued as sent and the next drain sends it again under its key (an upload by content). An answer arriving after the stop is dropped.
     pub fn drain_until(&self, stop: &AtomicBool) -> Result<DrainReport> {
         let _one = self.wait_to_drain(stop)?;
         let report = drain::drain(self, stop)?;
@@ -57,9 +44,6 @@ impl Core {
         Ok(report)
     }
 
-    /// Waits as `drain_until` does, then drains only where work is left for
-    /// a drain: whatever held the queue meanwhile may have done it. `None`
-    /// where none is left.
     pub(crate) fn drain_what_remains(&self, stop: &AtomicBool) -> Option<Result<DrainReport>> {
         #[cfg(debug_assertions)]
         fault::hold(|| "recovery-drain-asked");
@@ -104,7 +88,6 @@ impl Core {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A drain that ends in an error keeps what it settled before it.
     pub(crate) fn drain_held(
         &self,
         _one: &MutexGuard<'_, ()>,
@@ -112,27 +95,16 @@ impl Core {
         drain::drain_keeping(self, &NEVER_STOPPED)
     }
 
-    /// Under the write's own idempotency key, or for a row write its batch's,
-    /// with every write of the batch, unless blocked `key_spent`,
-    /// `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh
-    /// one. Answers `false` for a row that is not
-    /// blocked, dead or refused without being sent, for one held behind
-    /// another write, and for one refused because what it waited for was
-    /// withdrawn. A write held `record_unread`, or a row write whose batch
-    /// holds one, where the copy is not built from the instance its set-aside
-    /// recorded, has each such write held `instance_changed` instead,
-    /// answering `false`.
+    /// Under the write's own idempotency key, or for a row write its batch's, unless blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. `false` for a row not blocked, dead or refused without being sent, one held behind another write, and one refused because what it waited for was withdrawn. A write held `record_unread` is held `instance_changed` instead where the copy is not built from the instance its set-aside recorded, answering `false`.
     pub fn release(&self, id: &str) -> Result<bool> {
         Ok(self.release_one(id, None)?.released > 0)
     }
 
-    /// Releases the named write only while it is blocked for `reason`. A missing
-    /// write or a different reason returns false without changing the copy.
+    /// Releases the named write only while it is blocked for `reason`; answers `false` for a missing write or another reason, changing nothing.
     pub fn release_if_blocked(&self, id: &str, reason: BlockedReason) -> Result<bool> {
         Ok(self.release_one(id, Some(reason))?.released > 0)
     }
 
-    /// Releases one write, optionally checking its blocked reason, and counts any changed holds.
     pub fn release_one(&self, id: &str, reason: Option<BlockedReason>) -> Result<ReleaseReport> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -257,11 +229,7 @@ impl Core {
         Ok(batch)
     }
 
-    /// `withdraw` for a write the device made on its own, which no one is
-    /// asked about: it alone leaves the queue, and every write that waited
-    /// on it goes on as if it had never been queued, never refused for it.
-    /// The row is read back first; the check that it is still as read and
-    /// its taking out are one transaction.
+    /// `withdraw` for a write the device made on its own: it alone leaves the queue and every write that waited on it goes on as if never queued. The row is read back first; the check that it is still as read and its taking out are one transaction.
     pub(crate) fn withdraw_alone(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let Some(row) = store::queued_write(&*self.conn()?, id)? else {
@@ -325,9 +293,7 @@ impl Core {
         Ok(true)
     }
 
-    /// Only terminal verdicts go: a `blocked` or a `dead` row is one a
-    /// caller may still release, and a refused write that carried content
-    /// stays until it is discarded.
+    /// Only terminal verdicts go: a `blocked` or `dead` row may still be released, and a refused write that carried content stays until discarded.
     pub fn forget_answered(&self) -> Result<usize> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -336,10 +302,7 @@ impl Core {
         store::forget_answered(&conn)
     }
 
-    /// `forget_answered`, for the named writes alone, under the same rules:
-    /// every other answered write stays, so an app that has read only some
-    /// answers forgets only those. An id that names no write, or one not
-    /// answered, is ignored.
+    /// `forget_answered` for the named writes alone; an id that names no write, or one not answered, is ignored.
     pub fn forget_answered_ids(&self, ids: &[String]) -> Result<usize> {
         self.lock.refuse_unless_writer()?;
         if ids.is_empty() {
@@ -350,10 +313,7 @@ impl Core {
         store::forget_answered_ids(&conn, ids)
     }
 
-    /// Clears what `forget_answered` clears and returns each write it took,
-    /// as `queue` read it, in one transaction under the connection's lock:
-    /// two callers taking at once never both get one write, and none leaves
-    /// the queue unreturned.
+    /// One transaction under the connection's lock: two callers taking at once never both get one write.
     pub fn take_answered(&self) -> Result<Vec<QueuedWrite>> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -372,7 +332,6 @@ impl Core {
             .collect())
     }
 
-    /// A name the server could not resolve can wait for the next pass.
     pub(crate) fn settle_bodies(&self, stop: &AtomicBool) -> Result<()> {
         match body::rule::settle(self, stop) {
             Err(
@@ -395,11 +354,7 @@ impl Core {
         }
     }
 
-    /// Takes a refused write out of the queue, with what it carried. Answers
-    /// `false` for a row that is not refused, or one a write still waits on,
-    /// unless it is a create refused onto a row no read has found: the writes
-    /// waiting on that one are refused unsent. A create's discard first waits
-    /// for a drain already running to end.
+    /// `false` for a row that is not refused or one a write still waits on, unless it is a create refused onto a row no read has found: the writes waiting on it are refused unsent. A create's discard first waits for a drain already running.
     pub fn discard(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         // Only a create's discard refuses other writes, and a running drain

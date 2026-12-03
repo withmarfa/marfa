@@ -1,12 +1,7 @@
-//! The starting definition `marfa types scaffold` prints: a type's
-//! identifier and fields, held to what a registration and a declaration take,
-//! with no copy, server or key.
-
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
 
-/// One field of the type to scaffold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScaffoldField {
     pub name: String,
@@ -155,10 +150,7 @@ pub fn scaffold_type(
     Ok(Value::Object(row))
 }
 
-/// What a subtype may not change of a field it inherits
-/// (`types/child-shape`), for a parent Marfa ships, whose fields are known
-/// here. A parent the instance or the declaration holds is judged by the
-/// server.
+/// What a subtype may not change of a field it inherits (`types/child-shape`), for a parent Marfa ships.
 const SHAPE: [&str; 7] = [
     "type",
     "format",
@@ -320,7 +312,6 @@ mod tests {
                 { "value": "closed", "group": "completed" }
             ] })
         );
-        // A subtype of a type Marfa ships adds words to the field it inherits.
         let chore = scaffold_type(
             "app.acme.chore",
             Some("core.task"),
@@ -632,7 +623,6 @@ mod tests {
             &[field("title", "string")],
         )
         .unwrap();
-        // A parent that is not shipped is not judged here.
         scaffold_type(
             "user.child",
             Some("user.base"),

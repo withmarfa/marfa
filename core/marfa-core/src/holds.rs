@@ -1,5 +1,3 @@
-//! What a copy keeps whole: pinned items and held tables.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::Connection;
@@ -13,9 +11,7 @@ use crate::{
 };
 
 impl Core {
-    /// Refused where neither the server nor the copy holds `id`, and
-    /// `NotFound` with `trashed` where the server holds it in the bin. Answers
-    /// whether it was pinned already.
+    /// Answers whether it was pinned already. Refused where neither the server nor the copy holds `id`, and `NotFound` with `trashed` where the server holds it in the bin.
     pub fn pin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
@@ -85,19 +81,7 @@ impl Core {
         }
     }
 
-    /// `pin` for many rows the copy does not hold, reading each hundred with
-    /// one request. Answers each id in the order given with whether the pin
-    /// took, or why it failed. A row the server holds none of, or leaves out
-    /// as the key may not read it, is `Ok(false)` and stays unpinned: the
-    /// callers here treat `pin`'s `NotFound` and `Forbidden` alike, and a row
-    /// the copy does not hold has nothing to let go or keep.
-    ///
-    /// A failure of one page is its ids' own and a later page is still read,
-    /// a 5xx among them, unless it would end a pass (`Canceled`, offline, rate
-    /// limited, or what ends a drain, an expired copy among it): the rest are
-    /// answered with that error, unread. A row the
-    /// copy holds is the caller's to filter out, since a read by id answers a
-    /// row in the bin as gone and this does not ask the bin.
+    /// A row the server holds none of, or leaves out as the key may not read it, is `Ok(false)` and stays unpinned. A failure of one page is its ids' own and a later page is still read, unless it would end a pass (`pin_pass_ends`): the rest are answered with that error, unread. A row the copy holds is the caller's to filter out, since a read by id answers a row in the bin as gone.
     pub(crate) fn pin_many(&self, ids: &[String]) -> Vec<(String, Result<bool>)> {
         debug_assert!(
             self.conn().is_ok_and(|conn| {
@@ -199,8 +183,7 @@ impl Core {
         }
     }
 
-    /// A row the slice does not take leaves the copy, unless writes to it
-    /// still wait. Answers whether it was pinned.
+    /// A row the slice does not take leaves the copy, unless writes to it still wait. Answers whether it was pinned.
     pub fn unpin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
@@ -210,9 +193,7 @@ impl Core {
         Ok(pinned)
     }
 
-    /// Holds matching tables and fills them. Where another call holds the
-    /// stream, or the copy is not hydrated, it leaves them owed, as
-    /// `fill_tables` does, and never waits.
+    /// Holds the table and fills it. Where another call holds the stream, or the copy is not hydrated, the fill is left owed and never waits.
     pub fn hold_table(&self, type_id: &str, table: &str) -> Result<TableHold> {
         self.hold_table_until(type_id, table, &NEVER_STOPPED)
     }
@@ -252,7 +233,7 @@ impl Core {
         })
     }
 
-    /// Releases a choice, retaining tables held by other choices.
+    /// Releases a choice, retaining tables held by other choices. Answers whether it was held.
     pub fn let_go_table(&self, type_id: &str, table: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         busy::retrying(&self.conn, &NEVER_STOPPED, || {
@@ -264,9 +245,7 @@ impl Core {
         tables::held(&*self.conn()?)
     }
 
-    /// Fills each table the copy holds that is not whole. Where another call
-    /// holds the stream it never waits: it answers `None` and leaves the
-    /// tables owed.
+    /// Where another call holds the stream it answers `None` and leaves the tables owed.
     pub fn fill_tables(&self, stop: &AtomicBool) -> Result<Option<FillReport>> {
         self.lock.refuse_unless_writer()?;
         let Ok(_streaming) = self.try_claim_stream(Mover::Fill) else {
@@ -279,12 +258,10 @@ impl Core {
         tables::fill(self, &context, stop).map(Some)
     }
 
-    /// Reads rows from the copy when held whole, marking the answer with `held`.
     pub fn table_rows(&self, item: &str, table: &str, asked: &RowsAsked) -> Result<Value> {
         tables::rows(self, item, table, asked)
     }
 
-    /// One row, from the copy when held whole; `columns` names the only columns its `values` and `withheld` hold.
     pub fn table_row(
         &self,
         item: &str,
@@ -299,7 +276,6 @@ impl Core {
         tables::totals(self, item, table, filter)
     }
 
-    /// Totals by group from the copy when held whole, in the device's zone unless `body` names one.
     pub fn table_groups(
         &self,
         item: &str,
@@ -309,7 +285,6 @@ impl Core {
         tables::groups(self, item, table, body)
     }
 
-    /// Laid over the table where the copy holds it whole.
     pub fn write_rows(&self, item: &str, table: &str, operations: &[Value]) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         row_writes::write(&mut *self.conn()?, item, table, operations)

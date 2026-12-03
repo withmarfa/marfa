@@ -1,7 +1,4 @@
-//! The writer lock is an exclusive transaction on a database file of its own
-//! beside the store. The kernel drops it when the process ends, however it
-//! ends, so there is no stale lock to reap and no recycled pid to check. It is
-//! not the store itself because both handles read the store in WAL mode.
+//! An exclusive transaction on a database file of its own beside the store, not on the store itself, because both handles read the store in WAL mode. The kernel drops it when the process ends, so there is no stale lock.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -11,10 +8,8 @@ use rusqlite::Connection;
 use crate::error::CoreError;
 use crate::file_cache::Place;
 
-/// The lock's file in a folder's state directory, beside the store.
 pub(crate) const DIRECTORY_LOCK: &str = "core.sqlite.writer-lock";
 
-/// How often a lock file is opened to get a connection that can write.
 const OPENS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,18 +19,14 @@ pub enum Handle {
 }
 
 pub struct WriterLock {
-    /// Dropping it releases the lock. Behind a `Mutex` because a `Connection`
-    /// is not `Sync` and the bindings hand a `Core` across threads.
+    /// Behind a `Mutex` because a `Connection` is not `Sync` and the bindings hand a `Core` across threads.
     _claim: Mutex<Option<Connection>>,
     handle: Handle,
-    /// A reading handle asked for, not one that lost the writer role.
     opened_to_read: bool,
-    /// Another lock held for as long as this one.
     _with: Option<Box<WriterLock>>,
 }
 
 impl WriterLock {
-    /// An in-memory store (`None`) is always the writer.
     pub fn claim(store: Option<&Path>) -> Result<WriterLock, CoreError> {
         let Some(store) = store else {
             return Ok(WriterLock {
@@ -64,8 +55,6 @@ impl WriterLock {
         Self::claim_named(vfs, DIRECTORY_LOCK, true)
     }
 
-    /// The lock in the file `name` of the directory `vfs` reaches. Without
-    /// `create`, a file that is not there is an error.
     #[cfg(unix)]
     pub(crate) fn claim_named(
         vfs: &crate::directory_vfs::DirectoryVfs,
@@ -85,21 +74,9 @@ impl WriterLock {
         )
     }
 
-    /// The lock on the file `open` opens, named `file` in an error, with
-    /// `stat` looking the name up without opening it. Every lock
-    /// is claimed here, so none can be the writer on a connection that cannot
-    /// write, or on a file its name no longer reaches.
-    ///
-    /// SQLite opens a file read-only without saying so when it cannot open it
-    /// for writing, and `BEGIN EXCLUSIVE` on that connection succeeds with
-    /// only a shared lock. That also happens to a file whose creation raced
-    /// another's on macOS (one open fails with `ENOENT`), so a read-only
-    /// connection is opened again before the claim is refused.
-    ///
-    /// A holder may remove the lock's name between this open and the claim,
-    /// and a later opener then makes and locks a new file under it, so a
-    /// claim on a file that is no longer the one its name reaches is let go
-    /// and the name opened again.
+    /// Every lock is claimed here, so none can be the writer on a connection that cannot write, or on a file its name no longer reaches.
+    /// SQLite opens a file read-only without saying so when it cannot open it for writing, and `BEGIN EXCLUSIVE` then succeeds with only a shared lock; the same happens when a file's creation races another's on macOS, so a read-only connection is opened again before the claim is refused.
+    /// A holder may remove the lock's name between the open and the claim, so a claim on a file its name no longer reaches is let go and the name opened again.
     fn claim_opened(
         file: &str,
         place: Option<Place<'_>>,
@@ -128,9 +105,7 @@ impl WriterLock {
         }))
     }
 
-    /// Whether an exclusive holder keeps a named lock. Shared read probes
-    /// coexist, so simultaneous observers cannot pass for exclusive holders.
-    /// Never creates a missing lock file.
+    /// Shared read probes coexist, so simultaneous observers cannot pass for exclusive holders. Never creates a missing lock file.
     #[cfg(unix)]
     pub(crate) fn held_named(
         vfs: &crate::directory_vfs::DirectoryVfs,
@@ -150,7 +125,6 @@ impl WriterLock {
         }
     }
 
-    /// `None` where the name the claim opened no longer reaches its file.
     fn claim_connection(
         claim: Connection,
         place: Option<Place<'_>>,
@@ -178,8 +152,7 @@ impl WriterLock {
         }
     }
 
-    /// Never touches the lock file, so it cannot keep the writer role from
-    /// anyone.
+    /// Never touches the lock file, so it cannot keep the writer role from anyone.
     pub fn reader() -> WriterLock {
         WriterLock {
             _claim: Mutex::new(None),
@@ -189,7 +162,6 @@ impl WriterLock {
         }
     }
 
-    /// `reader`, for a handle the caller opened to read only.
     pub(crate) fn opened_to_read() -> WriterLock {
         WriterLock {
             opened_to_read: true,
@@ -197,7 +169,6 @@ impl WriterLock {
         }
     }
 
-    /// This lock, holding `other` until it is dropped.
     pub(crate) fn holding(mut self, other: WriterLock) -> WriterLock {
         self._with = Some(Box::new(other));
         self
@@ -224,9 +195,7 @@ pub(crate) fn lock_path(store: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
-/// Refuses a store on a file system that does not lock files, where a
-/// successful `BEGIN EXCLUSIVE` would not mean no other process holds the
-/// writer role. A folder that is not there is left to the open that follows, which names it.
+/// Refuses a store on a file system that does not lock files, where a successful `BEGIN EXCLUSIVE` would not mean no other process holds the writer role.
 #[cfg(unix)]
 fn admit_file_system(store: &Path) -> Result<(), CoreError> {
     let holder = store
@@ -248,9 +217,7 @@ fn admit_file_system(_store: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The file a symbolic link at `store`'s own name leads to, followed as
-/// SQLite follows it, so the store opened through a link has the lock of the
-/// file it reaches. A link in a folder above already reaches one lock.
+/// Followed as SQLite follows it, so a store opened through a link has the lock of the file it reaches.
 pub(crate) fn linked(store: &Path) -> Result<std::path::PathBuf, CoreError> {
     let unreadable = |path: &Path, error: std::io::Error| {
         CoreError::Store(format!("{} cannot be read: {error}", path.display()))
@@ -279,10 +246,7 @@ pub(crate) fn linked(store: &Path) -> Result<std::path::PathBuf, CoreError> {
 /// SQLite's own limit on the links it follows to a store.
 const LINKS: usize = 100;
 
-/// Whether the name `claim` opened is established as gone or as reaching
-/// another file. SQLite reports a name as moved when its own `stat` fails for
-/// any reason, so a report counts only once `stat` finds the name missing, or
-/// finds it and the report still stands. Any other `stat` failure is returned.
+/// SQLite reports a name as moved when its own `stat` fails for any reason, so a report counts only once `stat` finds the name missing, or finds it and the report still stands.
 fn name_moved(
     claim: &Connection,
     stat: &dyn Fn() -> std::io::Result<()>,
@@ -296,9 +260,7 @@ fn name_moved(
     }
 }
 
-/// Whether the name `claim` opened is gone or reaches another file, by its
-/// device and inode. Asked of SQLite, because opening the file again to
-/// compare and closing it would drop this process's locks on it.
+/// Asked of SQLite, because opening the file again to compare and closing it would drop this process's locks on it.
 #[cfg(unix)]
 pub(crate) fn moved(claim: &Connection) -> Result<bool, CoreError> {
     let mut moved: std::ffi::c_int = 0;
@@ -460,8 +422,6 @@ mod tests {
                 .filter(|claim| claim.handle() == Handle::Writer)
                 .count();
             assert!(writers <= 1, "two claims were the writer");
-            // Both may be refused when each sees the other mid-claim; a
-            // writer, though, must hold the lock a probe finds.
             if writers == 1 {
                 witnessed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert!(
@@ -476,8 +436,6 @@ mod tests {
         );
     }
 
-    /// Claims the lock at `store` as the claimer whose first open is followed,
-    /// before it locks, by `between` with the lock's path.
     #[cfg(unix)]
     fn claim_after(store: &Path, mut between: impl FnMut(&Path)) -> Result<WriterLock, CoreError> {
         let path = lock_path(store);
@@ -588,8 +546,6 @@ mod tests {
         assert!(!temp.path().join(name).exists());
     }
 
-    /// A connection whose every statement SQLite refuses with a code that is
-    /// not a busy one.
     #[cfg(unix)]
     fn refusing(path: &Path) -> Result<Connection, CoreError> {
         unsafe extern "C" fn deny(
@@ -824,7 +780,6 @@ mod tests {
         let chained = dir.path().join("chained.sqlite");
         symlink(&store, &alias).unwrap();
         symlink("alias.sqlite", &chained).unwrap();
-        // Before the store is made, as after.
         for _ in 0..2 {
             let through = WriterLock::claim(Some(&chained)).unwrap();
             assert_eq!(through.handle(), Handle::Writer);

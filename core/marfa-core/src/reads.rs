@@ -1,7 +1,3 @@
-//! Reads of many rows in one call, and the rows changed since an earlier
-//! read, for an app that keeps what it shows in memory and rereads only what
-//! changed.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, params_from_iter};
@@ -35,8 +31,6 @@ pub struct CopyChanges {
     pub tables: Vec<ChangedTable>,
 }
 
-/// Where a cursor stands: the store it was taken from, and the latest
-/// change of items, of edges and of tables it had seen.
 struct Mark {
     store: String,
     items: i64,
@@ -87,11 +81,7 @@ impl Mark {
 }
 
 impl Core {
-    /// `get_shown` for each id, under one snapshot: each item the copy
-    /// holds, once each, in the order named. An id the copy does not hold is
-    /// left out, and so is an item in the bin unless `include_bin`. Part way
-    /// through a hydration the answer is marked `Partial`, since a row left
-    /// out may be one still to arrive.
+    /// Each item the copy holds, once each, in the order named; an id the copy does not hold is left out, and so is an item in the bin unless `include_bin`. Part way through a hydration the answer is marked `Partial`.
     pub fn get_items_shown(
         &self,
         ids: &[String],
@@ -100,9 +90,7 @@ impl Core {
         self.get_items_with(ids, include_bin, &mut store::Unreadable::Refuse)
     }
 
-    /// `get_items_shown`, but a row whose stored properties cannot be read
-    /// is answered with no properties, and its `Shown` says why, as
-    /// `get_kept` answers it.
+    /// A row whose stored properties cannot be read is answered with no properties, and its `Shown` says why.
     pub fn get_items_kept(&self, ids: &[String], include_bin: bool) -> Result<Rows<(Item, Shown)>> {
         self.get_items_with(
             ids,
@@ -134,17 +122,13 @@ impl Core {
         })
     }
 
-    /// Each edge the copy holds of `ids`, once each, in the order named; an
-    /// id it does not hold is left out. Refused `HydrationIncomplete` where
-    /// the copy is not whole, as every read of edges is.
+    /// Each edge once, in the order named; an id the copy does not hold is left out. Refused `HydrationIncomplete` where the copy is not whole.
     pub fn get_edges(&self, ids: &[String]) -> Result<Vec<Edge>> {
         store::read_usable(&mut *self.conn()?, |conn| {
             store::edges_by_ids_with(conn, ids, &mut store::Unreadable::Refuse)
         })
     }
 
-    /// `get_edges`, but an edge whose stored properties cannot be read
-    /// stays in the answer with no properties, beside why.
     pub fn get_edges_kept(&self, ids: &[String]) -> Result<Vec<(Edge, Option<String>)>> {
         store::read_usable(&mut *self.conn()?, |conn| {
             let mut unreadable = store::Unreadable::Keep(HashMap::new());
@@ -159,15 +143,11 @@ impl Core {
         })
     }
 
-    /// The edge the copy holds by `id`, or `None`. Refused
-    /// `HydrationIncomplete` where the copy is not whole, as every read of
-    /// edges is.
+    /// Refused `HydrationIncomplete` where the copy is not whole, as every read of edges is.
     pub fn get_edge(&self, id: &str) -> Result<Option<Edge>> {
         store::read_usable(&mut *self.conn()?, |conn| store::edge_by_id(conn, id))
     }
 
-    /// `get_edge`, but an edge whose stored properties cannot be read is
-    /// answered with no properties, beside why.
     pub fn get_edge_kept(&self, id: &str) -> Result<Option<(Edge, Option<String>)>> {
         store::read_usable(&mut *self.conn()?, |conn| {
             let mut unreadable = store::Unreadable::Keep(HashMap::new());
@@ -179,12 +159,7 @@ impl Core {
         })
     }
 
-    /// `body_links` for each id, read against one catalog under one
-    /// snapshot: each item the copy holds outside the bin, by id. An id
-    /// `body_links` would refuse, one the copy does not hold, one in the bin
-    /// or one whose stored properties cannot be read, is left out, so one
-    /// such item does not refuse the rest. Refused `HydrationIncomplete`
-    /// where the copy is not whole, as `body_links` is.
+    /// An id `body_links` would refuse, one not held, one in the bin or one with unreadable stored properties is left out, so one item does not refuse the rest.
     pub fn body_links_of(&self, ids: &[String]) -> Result<HashMap<String, BodyLinks>> {
         store::read_usable(&mut *self.conn()?, |conn| {
             let mut damaged = store::Unreadable::Keep(HashMap::new());
@@ -208,25 +183,8 @@ impl Core {
         })
     }
 
-    /// The items, edges and tables that changed since `cursor`, a cursor an earlier
-    /// call gave, with the cursor to pass next. Without a cursor, or with
-    /// one from another store, from beyond what this copy has recorded, from
-    /// before a change to the types or from before a removed edge it no
-    /// longer records (`store::prune_edge_changes`), or where more than
-    /// `most` items, `most` edges or `most` tables changed, the answer is
-    /// `everything`. A table is named when its state or its rows changed.
-    ///
-    /// An item is named when its row, its tags, an edge at it, its pin or a
-    /// write queued for it changed, so a name may change nothing the caller
-    /// shows. An item whose body links read differently only because another
-    /// item changed, such as a link that starts to resolve when its target
-    /// arrives, is not named. A caller takes the cursor before it reads what
-    /// it shows, so a change made between the two is named again rather than
-    /// missed, and keeps its earlier cursor until the reread of what an
-    /// answer names succeeds: a reread refused `HydrationIncomplete` is made
-    /// again from the earlier cursor once the copy is whole. Refused
-    /// `HydrationIncomplete` where the copy is not whole, as every read of
-    /// edges is, since what it names could not all be reread.
+    /// The items, edges and tables that changed since `cursor`, with the cursor to pass next. The answer is `everything` without a cursor, or with one from another store, from beyond what this copy has recorded, from before a change to the types or a removed edge it no longer records (`store::prune_edge_changes`), or where more than `most` items, edges or tables changed.
+    /// An item is named when its row, tags, an edge at it, its pin or a write queued for it changed; one whose body links read differently only because another item changed is not. A caller takes the cursor before it reads what it shows, so a change made between the two is named again rather than missed, and keeps its earlier cursor until the reread succeeds. Refused `HydrationIncomplete` where the copy is not whole.
     pub fn changes_since(&self, cursor: Option<&str>, most: u32) -> Result<CopyChanges> {
         let since = cursor.map(Mark::parse).transpose()?;
         store::read_usable(&mut *self.conn()?, |conn| {
