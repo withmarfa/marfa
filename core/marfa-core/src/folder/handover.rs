@@ -1,8 +1,5 @@
-//! A command asks a watch for a folder the watch holds. The request is a lock
-//! in a file of its own beside the writer lock: a command holds it while it
-//! waits, and a watch that finds it held lets the folder go. The kernel drops
-//! it when the command ends, however it ends, so a request never outlives the
-//! command that made it and a reused process id cannot pass for it.
+//! A command's request for a folder is a lock in a file beside the writer lock.
+//! The kernel drops it when the command ends, however it ends.
 
 use std::path::Path;
 use std::time::Duration;
@@ -15,7 +12,6 @@ use crate::directory_vfs::DirectoryVfs;
 use crate::error::CoreError;
 use crate::lock::{DIRECTORY_LOCK, Handle, WriterLock};
 
-/// The request's file in a folder's state directory.
 pub(crate) const REQUEST_LOCK: &str = "core.sqlite.handover-lock";
 
 /// How long a command waits for the process holding a folder to let it go.
@@ -25,17 +21,8 @@ pub const HANDOVER_WAIT: Duration = Duration::from_secs(10);
 
 const POLL: Duration = Duration::from_millis(50);
 
-/// How often a watch looks for a request.
 pub(crate) const LOOK: Duration = Duration::from_millis(200);
 
-/// The writer lock of the store in `state`. Where another process holds it,
-/// asks that process to let it go and waits up to `wait` for it; past that,
-/// refuses with `ReadingHandle`. The request is held with the lock, until it
-/// is dropped, so a watch the folder was let go to sees the command still
-/// working it. Without `create_lock`, refuses with `Invalid` where the lock's
-/// file goes while it waits, as it does when the holder removed the folder.
-/// A request that cannot be made leaves the command waiting all the same, for
-/// a holder that ends on its own, and refused past that with the reason.
 pub(crate) fn claim_asking(
     state: &Directory,
     root: &Path,
@@ -109,8 +96,6 @@ pub fn not_handed_over(root: &Path) -> String {
     )
 }
 
-/// Why a command that could not ask for a folder is refused, keeping the kind
-/// of the failure that kept it from asking.
 fn unasked(root: &Path, error: CoreError) -> CoreError {
     let why = format!(
         "{} is held by another process, which could not be asked to let it go, because the request file {} could not be made: {error}",
@@ -123,8 +108,6 @@ fn unasked(root: &Path, error: CoreError) -> CoreError {
     }
 }
 
-/// Holds a folder opened by asking until a fixture releases its gate, or for
-/// the milliseconds the fault names, to observe the watch while it is let go.
 pub(crate) fn hold_if_asked() {
     #[cfg(debug_assertions)]
     crate::fault::hold(|| "folder-handed-over");
@@ -137,13 +120,11 @@ pub(crate) fn hold_if_asked() {
     }
 }
 
-/// Lets fixtures alter a handed-over store before it opens.
 pub(crate) fn hold_before_store() {
     #[cfg(debug_assertions)]
     crate::fault::gate("gate-asked-store");
 }
 
-/// Whether a command waits for the folder whose state is in `state`.
 pub(crate) struct Requests {
     vfs: Option<DirectoryVfs>,
     state: Directory,
@@ -157,8 +138,6 @@ impl Requests {
         }
     }
 
-    /// A request file no command has made yet is no request, and is not
-    /// made here: a folder removed meanwhile keeps no state.
     pub(crate) fn asked(&mut self) -> bool {
         if self.vfs.is_none() {
             self.vfs = DirectoryVfs::new(self.state.file()).ok();
@@ -170,8 +149,6 @@ impl Requests {
     }
 }
 
-/// Whether a command asks for, or works, the folder whose state is in
-/// `state`.
 pub(crate) fn asked_at(state: &Directory) -> bool {
     Requests::of(state).asked()
 }
@@ -256,7 +233,6 @@ mod tests {
         let (temp, state) = state();
         let held = holder(&state);
         let mut requests = Requests::of(&state);
-        // The witness: no request before one is made.
         assert!(!requests.asked());
         std::thread::scope(|scope| {
             let asking =
@@ -269,7 +245,6 @@ mod tests {
             drop(held);
             let lock = asking.join().unwrap().unwrap();
             assert_eq!(lock.handle(), Handle::Writer);
-            // While it works the folder, the watch sees it there.
             assert!(requests.asked(), "the request ended before the work");
             drop(lock);
             assert!(!requests.asked(), "the request outlived the command");
@@ -310,7 +285,6 @@ mod tests {
             "{message}"
         );
         assert!(message.contains(REQUEST_LOCK), "{message}");
-        // The witness: with the request made, the same holder is asked.
         let _held = holder(&state);
         assert_eq!(
             claim_asking(&state, temp.path(), Duration::from_millis(300), false).err(),
@@ -324,8 +298,6 @@ mod tests {
         let vfs = DirectoryVfs::new(state.file()).unwrap();
         let request = WriterLock::claim_named(&vfs, REQUEST_LOCK, true).unwrap();
         assert!(asked_at(&state));
-        // Its connection closing is what the kernel does for a process that
-        // ends, however it ends.
         drop(request);
         assert!(!asked_at(&state));
         assert!(
@@ -388,7 +360,6 @@ mod tests {
             while !requests.asked() {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            // The holder removes the folder's state, as `folders remove` does.
             state.clear().unwrap();
             drop(held);
             let refused = asking.join().unwrap();

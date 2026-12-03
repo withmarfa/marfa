@@ -105,7 +105,6 @@ impl State {
     }
 }
 
-/// When a watch's pass last left the folder in step.
 pub(super) fn last_success_at(conn: &rusqlite::Connection) -> Option<String> {
     State::load(conn).ok()?.last_success_at
 }
@@ -145,8 +144,6 @@ impl State {
         {
             return Err(CoreError::Invalid("invalid folder health receipt".into()));
         }
-        // Valid receipts retain server knowledge even when their payload has
-        // been superseded. Only the current attempt may settle its outbox.
         self.sequence = self.sequence.max(ack.sequence);
         if self
             .pending
@@ -258,11 +255,6 @@ impl Local {
     }
 }
 
-/// Everything a status and the conflict count are computed from: the
-/// folder's record of its files, every entry in the store's `meta` but the
-/// health report and the rate-limit wait (the copy revision there moves with
-/// every change to the copy and the queue), and each file and directory the
-/// walk reaches, by its path, identity and bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Inputs {
     store: [u8; 32],
@@ -290,8 +282,6 @@ pub(super) struct Computed {
 /// was: the coarsest a file system keeps one (FAT, to two seconds).
 const RACILY_CLEAN: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A file as a scan last read it: its identity and its size and time, taken
-/// before the read, and the hash of the bytes read.
 #[derive(Debug, Clone)]
 pub(super) struct LastRead {
     pub(super) identity: Option<String>,
@@ -300,10 +290,6 @@ pub(super) struct LastRead {
 }
 
 impl LastRead {
-    /// What a scan that began at `began` keeps of its read of the file, as
-    /// Git does of a file racily clean: none for a file modified within
-    /// `RACILY_CLEAN` of `began`, since a change made after the read could
-    /// leave its size and time as they are, so a status reads it again.
     pub(super) fn of(
         captured: &Captured,
         stat: &str,
@@ -324,21 +310,14 @@ impl LastRead {
     }
 }
 
-/// What a status found of one file: the hash of its bytes, where they could
-/// be read, and the bytes themselves only once something asked for them.
 pub(super) struct Found<'a> {
     captured: Option<&'a Captured>,
-    /// Where a file trusted to be unchanged is looked at, if its bytes are
-    /// asked for.
     later: Option<(&'a Folder, &'a str)>,
     hash: Option<std::result::Result<String, String>>,
     read: std::cell::OnceCell<Option<std::io::Result<Vec<u8>>>>,
 }
 
 impl<'a> Found<'a> {
-    /// Takes the hash from the scan's last read of the file where its
-    /// identity, size and time are as they were then, as a quick scan
-    /// trusts them; reads the file otherwise.
     pub(super) fn of(folder: &Folder, key: &str, captured: Option<&'a Captured>) -> Found<'a> {
         let found = Found {
             captured,
@@ -362,7 +341,6 @@ impl<'a> Found<'a> {
         Found { hash, ..found }
     }
 
-    /// A file a quick pass heard nothing of, as the scan last read it.
     pub(super) fn unchanged(folder: &'a Folder, key: &'a str, hash: &str) -> Found<'a> {
         Found {
             captured: None,
@@ -376,7 +354,6 @@ impl<'a> Found<'a> {
         self.hash.as_ref()?.as_deref().ok()
     }
 
-    /// Reads the file the first time it is asked.
     fn read(&self) -> Option<&std::io::Result<Vec<u8>>> {
         self.read
             .get_or_init(|| {
@@ -414,7 +391,6 @@ impl<'a> Found<'a> {
     }
 }
 
-/// The disk input as a status read it, built from the same reads.
 #[derive(Default)]
 pub(super) struct Reads {
     files: HashMap<PathBuf, [u8; 32]>,
@@ -426,8 +402,6 @@ impl Reads {
         self.files.insert(path.to_path_buf(), found.digest());
     }
 
-    /// A file the status did not read is read here: what it reports does not
-    /// depend on those bytes.
     pub(super) fn finish(&mut self, folder: &Folder, walked: &Walked) {
         let files = &mut self.files;
         self.disk = folder.disk_input(walked, |path, key, captured| {
@@ -470,14 +444,10 @@ fn observed_downloads(pull: &PullReport) -> (u64, Vec<Problem>) {
 }
 
 impl Folder {
-    /// The snapshot last observed for the report to the server, as saved in
-    /// the folder's store.
     pub(super) fn observed_health(&self) -> Option<Snapshot> {
         State::load(&*self.core.conn().ok()?).ok()?.observed
     }
 
-    /// Reporting is independent of the content queue. Its failure cannot
-    /// turn a successful content operation into a failed one.
     pub(super) fn health_observe(
         &self,
         complete: bool,
@@ -497,7 +467,6 @@ impl Folder {
         let _ = self.health_observe_inner(observing);
     }
 
-    /// Avoids recomputing status on a quiet full watch pass.
     pub(super) fn health_observe_reusing(
         &self,
         complete: bool,
@@ -526,8 +495,6 @@ impl Folder {
             error,
             settings_problem,
         } = observing;
-        // A copy still filling answers neither status nor pass: nothing is
-        // known yet, which is no problem and no success (`folder-sync/health-hydrating`).
         let hydrating = matches!(error, Some(CoreError::HydrationIncomplete));
         let error = error.filter(|_| !hydrating);
         let complete = complete && !hydrating;
@@ -674,9 +641,6 @@ impl Folder {
         state.save(&conn)
     }
 
-    /// The conflicted copies the folder holds a file of, or holds the
-    /// original of: rows outside the bin tagged `conflicted-copy` with a
-    /// `derived-from` edge, either end of which is bound.
     fn current_conflicts(&self) -> Result<u64> {
         let conn = self.core.conn()?;
         let read = conn.unchecked_transaction()?;
@@ -723,7 +687,6 @@ impl Folder {
         if !reuse {
             return compute(None, None);
         }
-        // A status from the inventory is not memoised: a memo stands for a full walk.
         if let Some(walked) = self.inventory_walked() {
             *self.health_status.lock().expect("health status lock") = None;
             return compute(None, Some(walked));
@@ -733,7 +696,6 @@ impl Folder {
             .lock()
             .expect("health status lock")
             .take();
-        // The walk that found the inputs changed is the status's own.
         let mut walked = None;
         if let Some(kept) = kept
             && let Some((inputs, walk)) = self.status_inputs()
@@ -765,11 +727,6 @@ impl Folder {
         (local, conflicts)
     }
 
-    /// The inputs as they are now, with the walk that found them. `None`
-    /// where a status could not be computed from them alone: the folder's
-    /// directory is gone or replaced, a store or settings input cannot be
-    /// read, or a crash cut off a write whose file the status reads wherever
-    /// it is.
     fn status_inputs(&self) -> Option<(Inputs, Walked)> {
         if self.root_gone().is_some() {
             return None;
@@ -782,14 +739,10 @@ impl Folder {
         Some((Inputs { store, disk }, walked))
     }
 
-    /// Drops what a scan kept of its read of `key`, which a write to the file
-    /// has made untrue.
     pub(super) fn forget_read(&self, key: &str) {
         self.last_reads.lock().expect("last reads lock").remove(key);
     }
 
-    /// The hash the scan last read `key` at, where the file is still as it
-    /// was then.
     fn last_read_hash(&self, key: &str, captured: &Captured) -> Option<String> {
         let metadata = captured.metadata.borrow();
         let stat = super::stat_metadata(&metadata)?;
@@ -828,8 +781,6 @@ impl Folder {
         Some(digest.finalize().into())
     }
 
-    /// Each walked file by its path, identity and `read`, and each directory
-    /// the walk flags.
     fn disk_input(
         &self,
         walked: &Walked,
@@ -861,9 +812,6 @@ impl Folder {
         Some(digest.finalize().into())
     }
 
-    /// Two counts that only grow, and that every write to the store moves:
-    /// the commits of other connections and the changes made through this
-    /// one.
     fn store_writes(&self) -> Option<(i64, i64)> {
         let conn = self.core.conn().ok()?;
         let others = store::data_version(&conn).ok()?;
@@ -914,9 +862,6 @@ impl Folder {
     }
 
     fn health_send_inner(&self) -> Result<()> {
-        // An expired copy, whether another instance answered at its origin or
-        // its reach changed, sends nothing until it is built again; the report
-        // waits for that.
         if !store::hydrated(&*self.core.conn()?)? {
             return Ok(());
         }
@@ -974,8 +919,6 @@ impl Folder {
                 state.save(&conn)?;
             }
             if !ack.accepted {
-                // Resequencing observes current disk and problem state after
-                // persisting the floor; the in-flight body is never reused.
                 self.health_refresh_for_receipt(ack.sequence)?;
             }
             Ok(())
@@ -1024,9 +967,6 @@ pub(in crate::folder) mod tests {
         FILES_READ.with(|read| read.replace(0))
     }
 
-    /// What a status that takes the files of the last quick pass as they
-    /// stood finds, and what a walk of the folder finds. `None` where there is
-    /// no inventory to take them from.
     pub(in crate::folder) fn status_both_ways(folder: &Folder) -> Option<(String, String)> {
         folder.inventory_walked()?;
         let scoped = folder.health_status(true).0.unwrap();
@@ -1034,8 +974,6 @@ pub(in crate::folder) mod tests {
         Some((format!("{scoped:?}"), format!("{walked:?}")))
     }
 
-    /// Gives the file a modification time a minute back, as one the scan did
-    /// not read racily.
     pub(in crate::folder) fn aged(path: &std::path::Path) {
         std::fs::File::options()
             .write(true)
@@ -1052,8 +990,6 @@ pub(in crate::folder) mod tests {
         for name in names {
             aged(&dir.path().join(name));
         }
-        // An attachment past a sixth of the request limit, which only a
-        // document is read to warn of.
         std::fs::write(dir.path().join("big.bin"), vec![7u8; 200_000]).unwrap();
         aged(&dir.path().join("big.bin"));
         folder.scan().unwrap();
@@ -1065,12 +1001,8 @@ pub(in crate::folder) mod tests {
             .execute("DELETE FROM queue", [])
             .unwrap();
         super::super::tests::settle(&folder, &mut passes);
-        // A file that is not a document is left to a later pass while it
-        // may still be written, so the full pass waits that out.
         std::thread::sleep(std::time::Duration::from_millis(400));
         passes.run(&folder, true).unwrap();
-        // The server is gone, so each edit stays to be sent and no pull
-        // writes a file after the scan.
         drop(server);
         for (full, name) in [(true, "a.md"), (false, "b.md")] {
             let path = dir.path().join(name);
@@ -1090,8 +1022,6 @@ pub(in crate::folder) mod tests {
             let waiting = if full { 1 } else { 2 };
             assert_eq!(observed.pending_uploads, waiting, "{name}: {observed:?}");
 
-            // The witness: with nothing kept from the scan, the status reads
-            // every file, and finds what it took from the scan.
             let (taken, _) = folder.health_status(false);
             assert_eq!(files_read(), 0);
             folder.last_reads.lock().unwrap().clear();
@@ -1109,8 +1039,6 @@ pub(in crate::folder) mod tests {
             super::super::tests::watched_notes(&["a.md", "b.md"]);
         passes.run(&folder, true).unwrap();
         files_read();
-        // The notes were written as the scans read them, so a change since
-        // could have left the size and time the scan recorded.
         let (racy, _) = folder.health_status(false);
         assert_eq!(
             files_read(),
@@ -1118,8 +1046,6 @@ pub(in crate::folder) mod tests {
             "the status took a racily clean file's hash"
         );
 
-        // The witness: once their times are a minute old, a full pass keeps
-        // the hashes it read and the status reads no file.
         for name in ["a.md", "b.md"] {
             aged(&dir.path().join(name));
         }
@@ -1130,8 +1056,6 @@ pub(in crate::folder) mod tests {
         assert_eq!(racy.unwrap(), aged.unwrap());
     }
 
-    /// Asserts that what a reusing observation would take as the folder's
-    /// status and conflict count now is what computing them again gives.
     fn reuses_what_it_would_compute(folder: &Folder) {
         let (reused_local, reused_conflicts) = folder.health_status(true);
         assert_eq!(status_computed(), 0, "the status was not reused");
@@ -1141,8 +1065,6 @@ pub(in crate::folder) mod tests {
         assert_eq!(reused_conflicts.unwrap(), conflicts.unwrap());
     }
 
-    /// The record a reusing observation leaves, and the one an observation
-    /// that computes the status again leaves from the same previous record.
     fn observed_both_ways(
         folder: &Folder,
         complete: bool,
@@ -1156,7 +1078,6 @@ pub(in crate::folder) mod tests {
         folder.health_observe(complete, true, None, error, false);
         let computed = folder.observed_health().unwrap();
         assert_eq!(status_computed(), 1);
-        // Each observation that finds the folder clean stamps its own time.
         let stamped = |mut snapshot: Snapshot| {
             snapshot.last_success_at = snapshot.last_success_at.map(|_| String::new());
             snapshot
@@ -1186,8 +1107,6 @@ pub(in crate::folder) mod tests {
         );
         reuses_what_it_would_compute(&folder);
 
-        // The witness: a full pass after the file changed computes it again.
-        // The server is gone, so the edit stays to be sent.
         drop(server);
         let path = dir.path().join("a.md");
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1214,7 +1133,6 @@ pub(in crate::folder) mod tests {
             None
         );
 
-        // As a catch-up would take in b.md becoming a conflicted copy of a.md.
         {
             let conn = folder.core.conn().unwrap();
             let original = state::bound_at(&conn, "a.md").unwrap().unwrap().item_id;
@@ -1269,9 +1187,6 @@ pub(in crate::folder) mod tests {
         assert!(reused.last_success_at.is_some(), "{reused:?}");
     }
 
-    /// What a reusing observation computes when `change` lands before the
-    /// status reads the store and the disk, and `undo` puts it back after the
-    /// status has read `path` and before the observation ends.
     #[cfg(debug_assertions)]
     fn computed_across(
         folder: &Folder,
@@ -1322,7 +1237,6 @@ pub(in crate::folder) mod tests {
             || std::fs::write(&path, &edited).unwrap(),
             || std::fs::write(&path, &original).unwrap(),
         );
-        // The witness: the status read the edit.
         assert_eq!(computed.snapshot.pending_uploads, 1, "{computed:?}");
 
         status_computed();
@@ -1339,8 +1253,6 @@ pub(in crate::folder) mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_store_row_changed_and_put_back_while_the_status_read_it_is_not_reused() {
-        // Through another connection, as another process writes, and through
-        // the copy's own, as another thread of this one does.
         for own in [false, true] {
             let (_dir, folder, _server, mut passes) = super::super::tests::watched_notes(&["a.md"]);
             passes.run(&folder, true).unwrap();
@@ -1372,7 +1284,6 @@ pub(in crate::folder) mod tests {
                 || set("another"),
                 || set(&hash),
             );
-            // The witness: the status read the changed row.
             assert_eq!(computed.snapshot.pending_uploads, 1, "{own}: {computed:?}");
 
             status_computed();
@@ -1459,7 +1370,6 @@ pub(in crate::folder) mod tests {
         assert_eq!(state.sequence, 50);
         state.acknowledge(&newer, &receipt(50, false)).unwrap();
         assert_eq!(state.pending.as_ref().unwrap().sequence, 2);
-        // A fresh observation, even if unchanged, allocates above the floor.
         state
             .reserve(
                 "opaque",
@@ -1722,8 +1632,6 @@ pub(in crate::folder) mod tests {
 
     #[test]
     fn a_copy_still_filling_is_no_problem_and_no_success() {
-        // The witnesses: the same folder, the same pass, with each error that
-        // is real, reports the problem.
         let (_dir, folder) = fixture(None);
         folder.health_observe(true, true, Some(&PullReport::default()), None, false);
         let succeeded = State::load(&folder.core.conn().unwrap())
@@ -1746,7 +1654,6 @@ pub(in crate::folder) mod tests {
         let succeeded = State::load(&folder.core.conn().unwrap())
             .unwrap()
             .last_success_at;
-        // A pass that answers `hydration_incomplete` adds nothing.
         folder.health_observe(
             false,
             true,
@@ -1755,7 +1662,6 @@ pub(in crate::folder) mod tests {
             false,
         );
         assert_eq!(codes(&folder), []);
-        // Nor does a status that does, before the folder's row has arrived.
         hydrating(&folder, false);
         assert!(matches!(
             folder.status(),
@@ -1805,7 +1711,6 @@ pub(in crate::folder) mod tests {
             .unwrap()
             .execute("DELETE FROM items WHERE id = 'folder'", [])
             .unwrap();
-        // Whole and without the row, the status fails for a reason that is real.
         assert!(!matches!(
             folder.status(),
             Err(CoreError::HydrationIncomplete)
@@ -2011,7 +1916,6 @@ pub(in crate::folder) mod tests {
                 if !request.starts_with(b"GET / ") {
                     break (stream, request);
                 }
-                // The report confirms the instance first.
                 let root = format!(
                     r#"{{"name":"marfa","version":"dev","instance_id":"{}","contract":{},"features":[]}}"#,
                     crate::scripted::INSTANCE,
@@ -2072,7 +1976,6 @@ pub(in crate::folder) mod tests {
                 .count();
             assert_eq!(server.seen("/").len(), 1, "replaced {replaced}");
             if !replaced {
-                // The witness: the report goes to the copy's own instance.
                 assert_eq!(reported, 1);
                 continue;
             }
@@ -2097,7 +2000,6 @@ pub(in crate::folder) mod tests {
         std::thread::scope(|scope| {
             let reporter = scope.spawn(|| folder.health_follow(&ended));
             waiting.recv_timeout(Duration::from_secs(1)).unwrap();
-            // Content can still read and commit while the report waits on its peer.
             assert!(folder.core.queue().unwrap().is_empty());
             store::meta_set(&folder.core.conn().unwrap(), "content-witness", "committed").unwrap();
             ended.store(true, Ordering::SeqCst);
@@ -2317,7 +2219,6 @@ pub(in crate::folder) mod tests {
                 count: 1
             }]
         );
-        // Make the next complete inventory empty, without discarding an unseen file.
         std::fs::remove_file(child.join("Note.md")).unwrap();
         folder.health_observe(true, true, Some(&PullReport::default()), None, false);
         let recovered = State::load(&folder.core.conn().unwrap()).unwrap();
@@ -2387,7 +2288,6 @@ pub(in crate::folder) mod tests {
         state.acknowledge(&sent, &receipt(50, false)).unwrap();
         assert_eq!(state.pending, Some(newer));
         state.save(&folder.core.conn().unwrap()).unwrap();
-        // Disk changes after the rejected request and durable floor write.
         std::fs::write(dir.path().join("Fresh.md"), "current bytes\n").unwrap();
         let recovered = State::load(&folder.core.conn().unwrap()).unwrap();
         assert_eq!(recovered.sequence, 50);

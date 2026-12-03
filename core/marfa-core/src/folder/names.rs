@@ -1,5 +1,3 @@
-//! How a folder names its files.
-
 use std::collections::HashMap;
 
 use marfa_rules::names::folded;
@@ -7,11 +5,8 @@ use marfa_rules::names::folded;
 /// The longest name, in bytes of UTF-8, that APFS and ext4 take.
 const NAME_LIMIT: usize = 255;
 
-/// Text after a name's last dot longer than this is part of the name, so a
-/// cut keeps some of the name.
 const EXTENSION_LIMIT: usize = 32;
 
-/// A name as its stem and its extension, dot included, or no extension.
 pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(at) if at > 0 && name.len() - at <= EXTENSION_LIMIT => name.split_at(at),
@@ -19,8 +14,6 @@ pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-/// `stem` cut at a character boundary where it and `tail` would make a name
-/// longer than a file system takes, then `tail`.
 pub(crate) fn fitted(stem: &str, tail: &str) -> String {
     let room = NAME_LIMIT.saturating_sub(tail.len());
     if stem.len() <= room {
@@ -33,9 +26,6 @@ pub(crate) fn fitted(stem: &str, tail: &str) -> String {
     format!("{}{tail}", stem[..end].trim_end())
 }
 
-/// The stem a file named from `title` takes before it is fitted: separators
-/// and controls replaced, surrounding whitespace and leading dots trimmed,
-/// and `untitled` where nothing is left.
 pub(crate) fn title_stem(title: &str) -> String {
     let cleaned: String = title
         .chars()
@@ -53,7 +43,6 @@ pub(crate) fn title_stem(title: &str) -> String {
     }
 }
 
-/// `stem` without the ` (2)` a taken name is numbered with, and that number.
 pub(crate) fn unnumbered(stem: &str) -> (&str, Option<&str>) {
     if let Some(open) = stem.rfind(" (")
         && let Some(digits) = stem[open + 2..].strip_suffix(')')
@@ -65,8 +54,6 @@ pub(crate) fn unnumbered(stem: &str) -> (&str, Option<&str>) {
     (stem, None)
 }
 
-/// Whether a file's `name` is the one its nonblank `title` makes, as a folder
-/// compares names, numbered or not. A blank title makes no name.
 pub(crate) fn in_step(name: &str, title: &str) -> bool {
     if title.trim().is_empty() {
         return false;
@@ -82,13 +69,10 @@ pub(crate) fn in_step(name: &str, title: &str) -> bool {
         .is_some_and(|number| name == folded(&fitted(&made, &format!(" ({number}){extension}"))))
 }
 
-/// The name a file called `name` takes for `title`, keeping its extension.
 pub(crate) fn renamed_for(name: &str, title: &str) -> String {
     fitted(&title_stem(title), split_extension(name).1)
 }
 
-/// For each of `keys`, the one of them that holds its name: the one `bound`
-/// names, else the first.
 pub(crate) fn holders(keys: &[String], bound: impl Fn(&str) -> bool) -> Vec<usize> {
     let mut holder: HashMap<String, usize> = HashMap::new();
     for (at, key) in keys.iter().enumerate() {

@@ -1,5 +1,3 @@
-//! One watch over every folder a machine's registry lists.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,42 +14,26 @@ use crate::error::CoreError;
 use crate::priority::{inheriting, lowered};
 use crate::{Core, store};
 
-/// How often the registry is read again for folders added and removed.
 const REREAD: Duration = Duration::from_secs(2);
 
-/// What keeps a folder from being opened is on this machine, and costs little
-/// to look at again.
 const RETRY_UNOPENED: Duration = Duration::from_secs(5);
 
-/// What ends a folder's watch is mostly the server's answer, which a try every
-/// few seconds would only ask again.
 const RETRY_ENDED: Duration = Duration::from_secs(60);
 
-/// How often a folder let go to a command is tried again, so it is taken back
-/// soon after the command ends.
 pub const RETRY_HANDED: Duration = Duration::from_secs(1);
-/// The longest wait between two looks at a folder whose directory cannot be
-/// found. A volume that is away comes back at any time, but a directory
-/// deleted long ago is looked at for as long as the registry lists it.
 const RETRY_MISSING_MOST: Duration = Duration::from_secs(300);
 
-/// How long a folder tried again is watched before it is said to be watched,
-/// so one that fails the same way at every try is said to fail once.
 const RECOVERED: Duration = Duration::from_secs(10);
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// The code of a folder let go to a command that asked for it.
 pub const HANDED_OVER: &str = "handed_over";
 
-/// The code of a folder whose sync the person paused.
 pub const PAUSED: &str = "paused";
 
-/// The reason the record of folder watches gives a listed folder whose
-/// directory cannot be found. It is no error code: nothing failed.
+/// A listed folder whose directory cannot be found; not an error code.
 pub const MISSING: &str = "missing";
 
-/// Why a listed folder is not watched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unwatched {
     /// The error code, such as `first_sync_waiting`, `reading_handle`,
@@ -105,7 +87,6 @@ impl Unwatched {
         })
     }
 
-    /// A command asks for the folder.
     pub fn handed_over() -> Unwatched {
         Unwatched {
             code: HANDED_OVER.into(),
@@ -115,7 +96,6 @@ impl Unwatched {
         }
     }
 
-    /// The person paused the folder's sync.
     pub fn paused() -> Unwatched {
         Unwatched {
             code: PAUSED.into(),
@@ -205,14 +185,10 @@ pub trait EveryFolder: Sync {
     fn ended(&self, dir: &Path, reason: &Unwatched);
 }
 
-/// Keeps every folder `registry` lists in step until `stop` is raised, each
-/// with a watch of its own on a thread of its own. The registry is read again
-/// every few seconds: a folder it comes to list is watched, and the watch of
-/// one it no longer lists ends. A folder that cannot be watched is told once
-/// and tried again, and the others go on. What each folder's watch is doing
-/// is kept in `record`, and its watches are marked ended once this returns.
-/// On Apple platforms the calling thread and the threads it starts run at
-/// utility quality of service until this returns.
+/// Keeps every folder `registry` lists in step until `stop` is raised, one
+/// watch thread each, and records each watch in `record`. On Apple platforms
+/// the calling thread and the threads it starts run at utility quality of
+/// service until this returns.
 pub fn watch_every<W: EveryFolder>(
     registry: &Registry,
     stop: &AtomicBool,
@@ -228,8 +204,6 @@ pub fn watch_every<W: EveryFolder>(
     )
 }
 
-/// Whether a folder `registry` lists follows `origin`: its copy came from that
-/// server, or from none yet, so it takes the one a kept credential names.
 pub fn follows(registry: &Registry, origin: &str) -> bool {
     let Ok(Some(listed)) = registry.read() else {
         return false;
@@ -239,11 +213,8 @@ pub fn follows(registry: &Registry, origin: &str) -> bool {
     })
 }
 
-/// What the store of the folder at `dir` says it follows, read without
-/// claiming the folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Followed {
-    /// The server the copy was hydrated from.
     pub origin: Option<String>,
     /// The folder's `system.folder` ID.
     pub folder: Option<String>,
@@ -279,18 +250,13 @@ fn read(registry: &Registry) -> Listing {
     }
 }
 
-/// What a folder's own store says of it, read without claiming the folder, so
-/// it answers beside a process that holds it.
 struct Recorded {
     origin: Option<String>,
     first_sync_waiting: bool,
-    /// The person paused the folder's sync.
     paused: bool,
-    /// A command waits for the folder, so the watch must not take it.
     asked: bool,
 }
 
-/// A folder's root and its state folder, checked as a watch opens them.
 fn state_of(dir: &Path) -> crate::Result<(PathBuf, Directory)> {
     let root = super::reached(dir)?;
     let root_dir = Directory::open(&root).map_err(|error| {
@@ -313,7 +279,6 @@ fn state_of(dir: &Path) -> crate::Result<(PathBuf, Directory)> {
     Ok((root, state_dir))
 }
 
-/// Only the server a folder's copy came from.
 fn stored_origin(dir: &Path) -> crate::Result<Option<String>> {
     let (root, state_dir) = state_of(dir)?;
     match Core::read_directory(&state_dir, &root.join(STATE_DIR).join("core.sqlite")) {
@@ -326,9 +291,6 @@ fn stored_origin(dir: &Path) -> crate::Result<Option<String>> {
     }
 }
 
-/// Whether a store refused to read is one the folder's writer opens: it
-/// upgrades it in place (`folder-setup/older-store-upgraded`) or replaces it
-/// (`folder-setup/refused-store-replaced`).
 fn opened_by_writer(error: &CoreError) -> bool {
     matches!(
         error,
@@ -343,8 +305,6 @@ fn opened_by_writer(error: &CoreError) -> bool {
     )
 }
 
-/// Whether the person paused a folder whose store, refused to read with
-/// `error`, only its writer opens.
 pub(super) fn paused_unopened(dir: &Path, error: &CoreError) -> bool {
     opened_by_writer(error) && recorded(dir).is_ok_and(|held| held.paused)
 }
@@ -377,9 +337,7 @@ fn recorded(dir: &Path) -> crate::Result<Recorded> {
 
 #[derive(Clone)]
 enum Listing {
-    /// Each folder's directory and its `system.folder` id.
     Listed(Vec<(PathBuf, String)>),
-    /// There is no registry file, with what to say of it.
     Absent(String),
     Unread(String),
 }
@@ -391,8 +349,6 @@ struct Timing {
     unopened: Duration,
     ended: Duration,
     handed: Duration,
-    /// How long a folder let go may be held by a process with no request
-    /// standing before it is said to be held by another process.
     held: Duration,
     recovered: Duration,
     missing_most: Duration,
@@ -410,7 +366,6 @@ impl Default for Timing {
             recovered: RECOVERED,
             missing_most: RETRY_MISSING_MOST,
         };
-        // A debug build retries a folder at the milliseconds the fixture names.
         #[cfg(debug_assertions)]
         if let Some(retry) = crate::fault::named("watch-retry").and_then(|ms| ms.parse().ok()) {
             let retry = Duration::from_millis(retry);
@@ -424,7 +379,6 @@ impl Default for Timing {
     }
 }
 
-/// A folder as the supervisor runs it, apart from how it is opened.
 trait Watched: Observed {
     fn watch<E>(
         &self,
@@ -446,8 +400,6 @@ impl Watched for Folder {
 trait Supervised: Sync {
     type Folder: Watched;
     type Error: Send;
-    /// Whether the folder's directory cannot be found: the file system
-    /// answers that it is not there, rather than failing to answer.
     fn missing(&self, dir: &Path) -> bool;
     fn open(&self, dir: &Path) -> Result<Self::Folder, Unwatched>;
     fn tell(&self, event: Every<'_, Self::Folder>) -> Result<(), Self::Error>;
@@ -467,15 +419,12 @@ impl<W: EveryFolder> Supervised for Machine<'_, W> {
 
     fn open(&self, dir: &Path) -> Result<Folder, Unwatched> {
         let recorded = recorded(dir).map_err(|error| Unwatched::of(&error))?;
-        // Read without claiming the folder, so a person confirming it is
-        // never refused because the watch holds it for a moment.
         if recorded.first_sync_waiting {
             return Err(Unwatched::of(&CoreError::FirstSyncWaiting));
         }
         if recorded.paused {
             return Err(Unwatched::paused());
         }
-        // Taken now, it would only be let go again at once.
         if recorded.asked {
             return Err(Unwatched::handed_over());
         }
@@ -491,12 +440,8 @@ impl<W: EveryFolder> Supervised for Machine<'_, W> {
     }
 }
 
-/// How the start of a folder's watch is told.
 struct Start {
-    /// Held back until the watch lasts or tells something else, for a folder
-    /// tried again after it was said not to be watched.
     quiet: bool,
-    /// Said as [`Every::TakenBack`], for a folder let go to a command.
     taken_back: bool,
     said: Said,
 }
@@ -509,11 +454,8 @@ enum Said {
 }
 
 enum Outcome<E> {
-    /// Its stop was raised.
     Stopped,
-    /// A command asked for it, and the folder was let go.
     HandedOver,
-    /// Its directory cannot be found.
     Missing,
     Unopened(Unwatched),
     Ended(Unwatched),
@@ -533,15 +475,10 @@ enum Run<'scope, E> {
 
 struct Entry<'scope, E> {
     run: Run<'scope, E>,
-    /// The reason last said, until the folder is said to be watched again.
     told: Option<Unwatched>,
-    /// Its watch was stopped because the registry no longer lists it.
     leaving: bool,
-    /// Let go to a command, and taken back once that command lets it go.
     parked: bool,
-    /// When a command was last seen asking for or working the folder.
     asked_at: Option<Instant>,
-    /// The wait before the next look, while its directory cannot be found.
     missing: Option<Duration>,
 }
 
@@ -580,9 +517,6 @@ fn supervise<S: Supervised>(
             if let Err(error) = reap(&mut entries, every, stop, record, timing) {
                 break Err(error);
             }
-            // A folder let go is tried again only on a fresh reading, so one
-            // the command took off the registry leaves rather than being
-            // said to be no folder.
             if parked_due(&entries) {
                 next_read = crate::clock::now();
             }
@@ -610,8 +544,6 @@ fn supervise<S: Supervised>(
             crate::fault::hold(|| "folders-watch-polled");
             crate::clock::wait(stop, timing.poll, timing.poll);
         };
-        // Every watch is stopped before any is waited for, so they wind down
-        // together.
         for entry in entries.values() {
             if let Run::Watching { stop, .. } = &entry.run {
                 stop.store(true, Ordering::SeqCst);
@@ -634,12 +566,8 @@ fn parked_due<E>(entries: &BTreeMap<PathBuf, Entry<'_, E>>) -> bool {
         .any(|entry| entry.parked && matches!(entry.run, Run::Waiting { until } if until <= now))
 }
 
-/// The folders whose directories cannot be found, told together: a machine's
-/// registry can list many folders deleted long ago.
 struct Missing {
-    /// The set as last seen, and since when it has been so.
     seen: (Vec<PathBuf>, Instant),
-    /// Those told, less any found since.
     told: Vec<PathBuf>,
 }
 
@@ -651,9 +579,6 @@ impl Missing {
         }
     }
 
-    /// Tells the set once it has stayed the same for a reread, where it holds
-    /// a folder not told yet. The folders are tried at once at the start, so
-    /// the set settles before it is told.
     fn tell<S: Supervised>(
         &mut self,
         entries: &BTreeMap<PathBuf, Entry<'_, S::Error>>,
@@ -680,7 +605,6 @@ impl Missing {
     }
 }
 
-/// Takes in the watches that ended, and decides what comes of each.
 fn reap<S: Supervised>(
     entries: &mut BTreeMap<PathBuf, Entry<'_, S::Error>>,
     every: &S,
@@ -730,8 +654,6 @@ fn reap<S: Supervised>(
         if asked {
             entry.asked_at = Some(now);
         }
-        // Held with no command asking for longer than a command waits, it is
-        // another process's, and said to be.
         let handed = asked
             || matches!(&ended, Outcome::Unopened(reason) if entry.parked
                 && reason.code == CoreError::ReadingHandle.code()
@@ -744,12 +666,9 @@ fn reap<S: Supervised>(
                 until: now + timing.handed,
             };
             match ended {
-                // Said again only where it was taken back in between.
                 Outcome::HandedOver if first || said => {
                     every.tell(Every::HandedOver { dir: &dir })?;
                 }
-                // Never watched since this process began: why is said as for
-                // any folder that cannot be opened.
                 Outcome::Unopened(reason) if first && entry.told.as_ref() != Some(&reason) => {
                     every.tell(Every::Unwatched {
                         dir: &dir,
@@ -776,14 +695,11 @@ fn reap<S: Supervised>(
                 ),
             };
             record.unwatched(&dir, Some(&reason.code));
-            // Told with the others that cannot be found, by the supervisor.
             entry.told = Some(reason);
             continue;
         }
         entry.missing = None;
         let (reason, wait) = match ended {
-            // Raised for a folder the registry lists again since: it starts
-            // again at once.
             Outcome::Stopped if own.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst) => {
                 record.unwatched(&dir, None);
                 continue;
@@ -817,7 +733,6 @@ fn reap<S: Supervised>(
     Ok(())
 }
 
-/// Brings the folders watched into line with what the registry lists.
 fn reconcile<S: Supervised>(
     listing: Listing,
     entries: &mut BTreeMap<PathBuf, Entry<'_, S::Error>>,
@@ -828,7 +743,6 @@ fn reconcile<S: Supervised>(
 ) -> Result<(), S::Error> {
     let listed = match listing {
         Listing::Listed(listed) => listed,
-        // With nothing watched, no registry is no folders.
         Listing::Absent(_) if entries.is_empty() => Vec::new(),
         Listing::Absent(reason) | Listing::Unread(reason) => {
             if unread.as_deref() != Some(reason.as_str()) {
@@ -886,8 +800,6 @@ fn reconcile<S: Supervised>(
     Ok(())
 }
 
-/// Starts the folders due a try, and says a held-back start once its watch
-/// has lasted.
 fn start_due<'scope, 'env, S: Supervised>(
     scope: &'scope Scope<'scope, 'env>,
     entries: &mut BTreeMap<PathBuf, Entry<'scope, S::Error>>,
@@ -917,8 +829,6 @@ fn start_due<'scope, 'env, S: Supervised>(
             }
             Run::Watching { start, handle, .. } => {
                 let mut start = lock(start);
-                // A watch that has ended has not lasted, however long it ran
-                // before the supervisor looked.
                 if let Said::Held(at) = start.said
                     && !handle.is_finished()
                     && now.duration_since(at) >= timing.recovered
@@ -934,7 +844,6 @@ fn start_due<'scope, 'env, S: Supervised>(
     Ok(())
 }
 
-/// One folder's watch, on its own thread.
 fn run<S: Supervised>(
     every: &S,
     record: &WatchRecord,
@@ -1000,25 +909,16 @@ mod tests {
     use super::super::health::Snapshot;
     use super::*;
 
-    /// How a fake folder's watch goes once it is open.
     #[derive(Clone)]
     enum Goes {
-        /// Until its stop.
         Lasts,
-        /// Ends with this, after telling it is watched.
         Ends(Unwatched),
-        /// As `Ends`, a moment after telling it is watched.
         EndsSlowly(Unwatched),
-        /// Tells a pass, then lasts.
         Passes,
         Panics,
-        /// Tells it is watched in synced storage, then lasts.
         Synced,
-        /// Tells it is watched in synced storage, then ends with this.
         EndsSynced(Unwatched),
-        /// Lets the folder go to a command, after telling it is watched.
         HandsOver,
-        /// Lets the folder go to a command that asked as it opened.
         HandsOverAtOnce,
     }
 
@@ -1095,23 +995,18 @@ mod tests {
         }
     }
 
-    /// Each folder's opens in turn, the last repeating, and what was told.
     #[derive(Default)]
     struct Machine {
         opens: Mutex<HashMap<PathBuf, VecDeque<Result<Goes, Unwatched>>>>,
         opened: Mutex<Vec<PathBuf>>,
-        /// The quality of service class each open ran at.
         #[cfg(target_vendor = "apple")]
         classes: Mutex<Vec<u32>>,
         open_gate: Option<(PathBuf, usize, Arc<OpenGate>)>,
         told: Mutex<Vec<String>>,
         ended: Mutex<Vec<String>>,
         refuse_telling: AtomicBool,
-        /// Opens of these wait until it is lowered, as a directory on a
-        /// network volume that does not answer.
         hung: Mutex<Vec<PathBuf>>,
         hanging: AtomicBool,
-        /// Directories that cannot be found, and each look at one.
         missing: Mutex<Vec<PathBuf>>,
         looked: Mutex<Vec<PathBuf>>,
     }
@@ -1130,7 +1025,6 @@ mod tests {
             if let Some((dir, _, gate)) = &self.open_gate
                 && matches!(&listing, Listing::Listed(dirs) if !dirs.iter().any(|(listed, _)| listed == dir))
             {
-                // This pass reconciles the removal before it can reap the held open.
                 gate.release();
             }
             listing
@@ -1235,10 +1129,6 @@ mod tests {
         }
     }
 
-    /// As [`quick`], but no held-back start is told by time alone. A watch
-    /// that ends at once can be stalled on a loaded machine for longer than a
-    /// short hold after it told it watches, and is then rightly told to have
-    /// lasted; a test that counts what ends at once says nothing then.
     fn never_recovered() -> Timing {
         Timing {
             recovered: Duration::from_secs(3600),
@@ -1246,9 +1136,6 @@ mod tests {
         }
     }
 
-    /// As [`quick`], but a folder let go stays the command's for every try. On
-    /// a loaded machine two tries can be further apart than a short hold, and
-    /// the folder is then rightly said to be another process's.
     fn held_throughout() -> Timing {
         Timing {
             held: Duration::from_secs(3600),
@@ -1256,8 +1143,6 @@ mod tests {
         }
     }
 
-    /// Runs the supervisor over the listing `listed` gives until `until`
-    /// holds or a bound passes, then stops it and answers what it returned.
     fn supervised(
         machine: &Machine,
         listed: &Mutex<Listing>,
@@ -1332,8 +1217,6 @@ mod tests {
         .unwrap();
         let classes = lock(&machine.classes).clone();
         assert_eq!(classes.len(), 2);
-        // The witness: this thread is not at utility until the supervisor
-        // lowers it, so each folder's thread took its class from the supervisor.
         assert_ne!(
             crate::priority::current_class(),
             libc::qos_class_t::QOS_CLASS_UTILITY as u32
@@ -1350,7 +1233,6 @@ mod tests {
         let mut dirs = vec!["/real".to_string()];
         for n in 0..50 {
             let dir = format!("/gone{n}");
-            // What opening one would say, were it opened.
             machine.opens(&dir, vec![Err(reason("io"))]);
             lock(&machine.missing).push(PathBuf::from(&dir));
             dirs.push(dir);
@@ -1358,10 +1240,6 @@ mod tests {
         let listing = listed(&dirs.iter().map(String::as_str).collect::<Vec<_>>());
         let temp = tempfile::tempdir().unwrap();
         let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
-        // The set is told once it has stayed the same for a reread. Fifty
-        // first looks on a loaded machine are taken in over up to about 100
-        // milliseconds, so a reread of 10 would rightly tell part of the set
-        // first.
         let settled = Timing {
             reread: Duration::from_millis(500),
             ..quick()
@@ -1390,8 +1268,6 @@ mod tests {
             0,
             "a directory not there was opened"
         );
-        // Tried every 20 milliseconds for a second, it would be looked at
-        // about 50 times; backing off to 160, about 9.
         let looks = lock(&machine.looked)
             .iter()
             .filter(|looked| *looked == Path::new("/gone0"))
@@ -1401,8 +1277,6 @@ mod tests {
         assert!(entry.contains("\"dir\": \"/gone0\""), "{entry}");
         assert!(entry.contains("\"reason\": \"missing\""), "{entry}");
 
-        // The witness: one that is back is watched, and the rest are told
-        // together still.
         lock(&machine.missing).retain(|missing| missing != Path::new("/gone0"));
         machine.opens("/gone0", vec![Ok(Goes::Lasts)]);
         let machine_back = machine;
@@ -1424,7 +1298,6 @@ mod tests {
         })
         .unwrap();
         let told = machine.told();
-        // Its own events name the folder they came from, after its start.
         let started = told.iter().position(|told| told == "watching /a").unwrap();
         let reached = told.iter().position(|told| told == "/a reach").unwrap();
         assert!(started < reached, "{told:?}");
@@ -1465,7 +1338,6 @@ mod tests {
             "a reason was told at every try, or a changed one not at all"
         );
         assert_eq!(count(&machine, "watching /a"), 1);
-        // The witness that it was tried at every turn, though told once.
         assert_eq!(machine.opened("/held"), 5);
     }
 
@@ -1492,14 +1364,12 @@ mod tests {
             .into_iter()
             .filter(|told| told.contains("/synced") && told.starts_with("storage"))
             .collect();
-        // A start held back from `watching` still says where it is.
         assert_eq!(
             synced,
             vec!["storage /synced CloudService"; 3],
             "{:?}",
             machine.told()
         );
-        // The witness: the folder elsewhere started, and said nothing of storage.
         assert!(
             !machine
                 .told()
@@ -1524,7 +1394,6 @@ mod tests {
         let listing = listed(&["/a"]);
         let temp = tempfile::tempdir().unwrap();
         let record = WatchRecord::at(temp.path().join("record.json"), 1, Duration::from_secs(5));
-        // The try that lasts says it watches by its pass, not by time.
         supervised_timed(&machine, &listing, &record, never_recovered(), |machine| {
             count(machine, "/a reach") == 1
         })
@@ -1556,8 +1425,6 @@ mod tests {
         );
         let listing = listed(&["/a"]);
         let stop_first = AtomicBool::new(false);
-        // The pass shows the folder was watched; its watch is then ended by
-        // the registry and listed again.
         supervised(&machine, &listing, |machine| {
             if count(machine, "/a reach") == 1 && !stop_first.swap(true, Ordering::SeqCst) {
                 *lock(&listing) = listing_of(&[]);
@@ -1673,7 +1540,6 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
             machine.refuse_telling.store(true, Ordering::SeqCst);
-            // Telling that the folder left meets the closed output.
             *lock(&listing) = listing_of(&["/a"]);
             running.join().unwrap()
         });
@@ -1747,13 +1613,11 @@ mod tests {
             let done = count(machine, "watching /b") == 1 && count(machine, "left /a") == 1;
             if done {
                 *lock(&at_release) = machine.told();
-                // Let the hung open go, so the stop can wait for it.
                 machine.hanging.store(false, Ordering::SeqCst);
             }
             done
         });
         result.unwrap();
-        // The witness that it was hung throughout: it had not started.
         let told = lock(&at_release).clone();
         assert!(!told.is_empty());
         assert!(told.iter().all(|told| !told.contains("/hung")), "{told:?}");
@@ -1799,7 +1663,6 @@ mod tests {
         let process = &kept["processes"][0];
         assert_eq!(process["pid"], 7);
         assert!(process["ended_at"].is_string(), "{kept}");
-        // The witness that the folders were watched before the stop.
         assert_eq!(count(&machine, "watching /a"), 1);
         for dir in ["/a", "/c"] {
             assert_eq!(folder_of(&kept, dir).unwrap()["watching"], false, "{kept}");
@@ -1868,7 +1731,6 @@ mod tests {
             Vec::<Option<(bool, Option<String>)>>::new(),
             "its watch was started again, but it had not recovered"
         );
-        // The witness: a folder that lasts is shown as watched.
         assert!(lasting.load(Ordering::SeqCst));
     }
 
@@ -1888,8 +1750,6 @@ mod tests {
             if matches!(state, Some((_, Some(_)))) {
                 failed.store(true, Ordering::SeqCst);
             }
-            // The witness for the test above: with the hold allowed to pass,
-            // the same folder is shown as watched, and its reason is gone.
             failed.load(Ordering::SeqCst)
                 && state == Some((true, None))
                 && count(machine, "watching /a") == 2
@@ -1929,7 +1789,6 @@ mod tests {
             "/asked",
             vec![
                 Ok(Goes::HandsOver),
-                // The command holds it, then another asks as it ends.
                 Err(reason("reading_handle")),
                 Err(reason("reading_handle")),
                 Err(Unwatched::handed_over()),
@@ -1958,7 +1817,6 @@ mod tests {
             vec!["watching /asked", "handed /asked", "taken back /asked"],
             "a folder held by the command it was let go to was said not to be watched, or let go twice"
         );
-        // The witness that it was tried at every turn, though told once.
         assert_eq!(machine.opened("/asked"), 7);
         assert_eq!(count(&machine, "watching /a"), 1);
         assert_eq!(count(&machine, "/a reach"), 1);
@@ -1975,7 +1833,6 @@ mod tests {
             "/asked",
             vec![
                 Ok(Goes::HandsOver),
-                // The command works it, then another process takes it.
                 Err(Unwatched::handed_over()),
                 Err(Unwatched::handed_over()),
                 Err(reason("reading_handle")),
@@ -2046,7 +1903,6 @@ mod tests {
         let listing = listed(&["/a", "/asked"]);
         supervised(&machine, &listing, |machine| {
             if gate.ready.load(Ordering::SeqCst) {
-                // The command removes the folder before its held open returns.
                 *lock(&listing) = listing_of(&["/a"]);
             }
             count(machine, "left /asked") == 1 && count(machine, "watching /a") == 1
@@ -2100,7 +1956,6 @@ mod tests {
         );
     }
 
-    /// A listed folder whose store records `origin`, or none.
     fn stored(registry: &Registry, root: &Path, name: &str, origin: Option<&str>) {
         let dir = root.join(name);
         std::fs::create_dir_all(dir.join(STATE_DIR)).unwrap();
@@ -2117,13 +1972,10 @@ mod tests {
     fn a_kept_credential_reaches_a_listed_folder_of_its_server_or_of_none_yet() {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let registry = Registry::at(temp.path().join("folders.json"));
-        // Nothing listed: no folder follows any server.
         assert!(!follows(&registry, "https://one.test"));
         stored(&registry, temp.path(), "one", Some("https://one.test"));
         assert!(follows(&registry, "https://one.test"));
-        // The witness: a credential for another server reaches none of them.
         assert!(!follows(&registry, "https://two.test"));
-        // A folder with no recorded origin takes whichever server is kept.
         stored(&registry, temp.path(), "fresh", None);
         assert!(follows(&registry, "https://two.test"));
     }

@@ -1,5 +1,3 @@
-//! Local YAML edits use grammar-owned byte ranges, never token guesses. The
-//! existing semantic reader validates the complete result before it can land.
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -29,8 +27,6 @@ pub(super) fn parse(source: &str) -> Result<tree_sitter::Tree> {
     Ok(tree)
 }
 
-/// Whether YAML holds text its values leave out, a comment or a document
-/// after the first, or cannot be parsed well enough to say.
 pub(super) fn holds_unread_text(source: &str) -> bool {
     let Ok(tree) = parse(source) else {
         return true;
@@ -76,8 +72,6 @@ pub(super) fn value_node(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
-/// Resolve keys in their complete document context: aliases can name keys, and
-/// YAML's ordered mapping preserves the correspondence to grammar entries.
 pub(super) fn keys(
     node: Node<'_>,
     yaml: &yaml_rust2::Yaml,
@@ -365,8 +359,6 @@ impl Editor<'_> {
                 }
                 let rendered = apply(&self.source[span], edits)?;
                 let tail = if flow {
-                    // Commas belong to the collection. All other bytes in the
-                    // gap travel with the child, including inline comments.
                     let tail = child.end_byte()
                         ..nodes
                             .get(i + 1)
@@ -522,8 +514,6 @@ impl Editor<'_> {
     }
 }
 
-/// Match equal children globally before pairing changed children. Each source
-/// child is used once, so reorderings and duplicate values keep their spelling.
 fn aligned(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
     let mut result = vec![None; old.len()];
     let mut used = vec![false; new.len()];
@@ -549,9 +539,6 @@ fn aligned(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
     result
 }
 
-/// Visit the planned source order, including mapping keys. An alias can retain
-/// its spelling exactly when the preceding surviving anchor has its desired
-/// value. This also handles reused names and sequence children that move.
 fn aliases(
     wrapper: Node<'_>,
     source: &str,

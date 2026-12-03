@@ -1,11 +1,3 @@
-//! A folder takes out of its queue the answered writes it has recorded what
-//! it needs from, so what each drain reads stays the size of what is still to
-//! be answered or kept, not of every write the folder has sent
-//! (`folder-sync/clears-recorded-answers`). It takes out too the refused edge
-//! creates it has proved it no longer needs
-//! (`folder-sync/clears-satisfied-edge-refusal`,
-//! `folder-sync/clears-repeated-edge-refusal`).
-
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -16,10 +8,6 @@ use crate::{Result, store};
 use marfa_rules::catalog::End;
 
 impl Folder {
-    /// Clears the answered writes, as a drain begins, where the queue holds
-    /// one the clearing could take. An answered write leaving the queue
-    /// changes nothing a pull reads, so a quiet folder stays quiet. Answers
-    /// how many writes left the queue.
     pub(super) fn clear_answered_if_due(&self) -> Result<usize> {
         let due = {
             let conn = self.core.conn()?;
@@ -33,12 +21,6 @@ impl Folder {
         if due { self.clear_answered() } else { Ok(0) }
     }
 
-    /// Clears the answered writes as `store::forget_answered` does, but for
-    /// each whose answer the folder has yet to record, and the refused edge
-    /// creates that are settled. Clears nothing until the server's origin is
-    /// the copy's, as a drain changes nothing before it is
-    /// (`device/origin-unconfirmed-keeps-copy`). Answers how many writes left
-    /// the queue.
     pub(super) fn clear_answered(&self) -> Result<usize> {
         self.core.lock.refuse_unless_writer()?;
         if !self
@@ -64,14 +46,6 @@ impl Folder {
         Ok(cleared)
     }
 
-    /// The writes whose answer the folder has yet to record, by id: each a
-    /// file's record still waits on, and each a link rewrite has yet to
-    /// settle. `None` where a file's record cannot be read, which may name
-    /// any write. What else reads an answer is kept by other rules: a
-    /// give-way reads refused placements, which `settled_edge_refusals` leaves,
-    /// and blocked writes; the body rule has read every answer it follows
-    /// before this, in the same transaction, and a waiting link edge depends
-    /// on the body write it was read from.
     fn unrecorded(&self, conn: &Connection) -> Result<Option<HashSet<String>>> {
         let Ok(mut kept) = store::awaited_by_files(conn) else {
             return Ok(None);
@@ -81,12 +55,6 @@ impl Folder {
     }
 }
 
-/// The refused edge creates the folder no longer needs, by id: each whose edge
-/// the server has given the copy and whose refusal no file shows, and each a
-/// later create of the same edge carries. Going, one changes nothing but the
-/// queue, since a file's flag and its reason are in the file's record. A
-/// placement is left to the folder's own settling, which reads its refusal,
-/// and `kept` names what the folder has yet to record.
 fn settled_edge_refusals(conn: &Connection, kept: &HashSet<String>) -> Result<Vec<String>> {
     let mut settled = Vec::new();
     for refused in store::refused_edge_creates(conn)? {
@@ -102,7 +70,6 @@ fn settled_edge_refusals(conn: &Connection, kept: &HashSet<String>) -> Result<Ve
     Ok(settled)
 }
 
-/// Whether a file at either end of the edge still shows a refusal of it.
 fn shown_by_a_file(conn: &Connection, edge: &EdgeDraft) -> Result<bool> {
     let ends = [
         (&edge.from_id, End::From, &edge.to_id),

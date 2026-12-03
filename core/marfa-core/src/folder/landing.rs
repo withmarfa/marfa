@@ -10,9 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug)]
 pub(crate) enum Unlanded {
     Failed(io::Error),
-    /// The target is no longer what the caller decided to write over.
     Changed,
-    /// A program holds the target open for writing, so it stays as it is.
     Busy,
 }
 
@@ -39,13 +37,10 @@ impl From<Unlanded> for io::Error {
 const BUSY: &str =
     "a program has it open for writing, so Marfa leaves it until that program closes it";
 
-/// The error a write or a removal answers where a program holds its target
-/// open for writing.
 pub(crate) fn busy() -> io::Error {
     io::Error::new(io::ErrorKind::ResourceBusy, BUSY)
 }
 
-/// Whether `error` is [`busy`]'s.
 pub(crate) fn is_busy(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::ResourceBusy
 }
@@ -56,7 +51,6 @@ impl From<io::Error> for Unlanded {
     }
 }
 
-/// Writes `bytes` over `target` as [`land`] does.
 #[cfg(test)]
 pub(crate) fn write(
     target: &Path,
@@ -66,19 +60,6 @@ pub(crate) fn write(
     land(target, |file, _| file.write_all(bytes), still)
 }
 
-/// Fills a new file beside `target`, in a directory that must exist, syncs it
-/// and puts it in the target's place, so a write that fails at any point
-/// leaves the old file whole. `fill` may also set the new file's permissions
-/// and attributes through its descriptor, before it lands.
-///
-/// `still` is asked, after the new file is written, whether the target's
-/// bytes as read then, or `None` where there was none, are what the caller
-/// decided to write over; where they are not, nothing lands. The file read
-/// is held open, and the new file lands only where the file it displaces is
-/// that one, unchanged: a person's save made after the read goes back to the
-/// path, or beside it, and the new file does not land. An absent target must
-/// stay absent through the rename. Answers the metadata of the file written,
-/// taken before it lands.
 pub(crate) fn land_at(
     dir: &Directory,
     guard: Guard<'_>,
@@ -89,8 +70,6 @@ pub(crate) fn land_at(
     land_flushed(dir, Some(guard), target, fill, still, Flush::Full)
 }
 
-/// Writes a file only Marfa writes, under a lock it holds, over whatever is
-/// at `target`, as [`land_at`] does with no check of what it replaces.
 pub(crate) fn land_owned_at(
     dir: &Directory,
     target: &Path,
@@ -99,13 +78,6 @@ pub(crate) fn land_owned_at(
     land_flushed(dir, None, target, fill, |_| true, Flush::Full)
 }
 
-/// [`land_at`], flushing the file and its directory as an ordering point
-/// only, so a crash cannot keep the rename without the bytes, nor anything
-/// written after it without them. It does not make the file durable: the
-/// caller must end the run with [`Unflushed::flush`] on the same `unflushed`
-/// before it reports the file written, and only where the file shares a
-/// volume with whatever records it. Where the platform has no cheaper
-/// ordering flush than a full one, this is [`land_at`].
 pub(crate) fn land_ordered_at(
     dir: &Directory,
     guard: Guard<'_>,
@@ -139,9 +111,6 @@ enum Flush<'a> {
     Ordered(&'a Unflushed),
 }
 
-/// The files one folder landed with an ordering flush only, which no full
-/// flush has followed yet. Each folder keeps its own, because a full flush
-/// reaches only the volume of the directory it is given.
 #[derive(Default)]
 pub(crate) struct Unflushed {
     waiting: AtomicU64,
@@ -154,10 +123,6 @@ impl Unflushed {
         self.waiting.fetch_add(count, Ordering::SeqCst);
     }
 
-    /// Makes every file landed with [`land_ordered_at`] against this count
-    /// durable, with one full flush of `dir`'s volume where any is waiting.
-    /// Takes the lock while it flushes, so a run that finds nothing waiting
-    /// is not ahead of a flush another run has begun for its files.
     pub(crate) fn flush(&self, dir: &Directory) -> io::Result<()> {
         let _one = self
             .flushing
@@ -174,8 +139,6 @@ impl Unflushed {
 
 #[cfg(unix)]
 fn order_dir(dir: &Directory) -> io::Result<()> {
-    // Any failure of the cheaper flush falls back to a full one, so the
-    // rename is ordered before what the caller records next.
     order(dir.file()).or_else(|_| {
         count(Counted::Full);
         dir.sync()
@@ -188,9 +151,6 @@ fn order_dir(dir: &Directory) -> io::Result<()> {
     dir.sync()
 }
 
-/// Flushes `file` so that what it holds reaches the media before anything
-/// written after this call. Where the file system has no such flush, a full
-/// one.
 fn order(file: &File) -> io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -216,7 +176,6 @@ fn order(file: &File) -> io::Result<()> {
                 count(Counted::Barrier);
                 return Ok(());
             }
-            // Network volumes and ExFAT do not know it.
             Err(error)
                 if matches!(
                     error.raw_os_error(),
@@ -231,7 +190,6 @@ fn order(file: &File) -> io::Result<()> {
 
 #[cfg(test)]
 thread_local! {
-    /// An error number the ordering flush fails with, where a test asks.
     #[allow(dead_code)]
     pub(crate) static FORCE_BARRIER_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
     pub(crate) static COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
@@ -284,9 +242,7 @@ fn land_flushed(
     }
     let (mut file, beside) = beside(dir)?;
     let landed = (|| {
-        // A file written anew keeps the permission the one it replaces had,
-        // and one its owner made read-only is refused, as a write in place
-        // would be, though a rename could replace it.
+        // Refused as a write in place would be, though a rename could replace it.
         if let Some(read) = &read {
             if read.metadata.permissions().readonly() {
                 return Err(Unlanded::Failed(io::Error::from(
@@ -313,9 +269,7 @@ fn land_flushed(
             }
             Flush::Ordered(_) => order(&file)?,
         }
-        // The rename keeps the identity, size, modification time and
-        // executable bits the scan compares. A later path lookup might
-        // describe a person's save instead.
+        // Before the rename: a later path lookup might describe a person's save.
         let written = file.metadata()?;
         save_meanwhile(dir, target);
         if !still(read.as_ref().map(|read| read.bytes.as_slice())) {
@@ -342,20 +296,15 @@ fn land_flushed(
     })();
     drop(file);
     if landed.is_err() {
-        // Gone already where a guarded replace moved it to a reserved name.
         let _ = dir.unlink(&beside);
         return landed;
     }
-    // The rename is only durable once its directory is; a failure here
-    // leaves the new file in place all the same.
     match flush {
         Flush::Full => {
             count(Counted::Full);
             let _ = dir.sync();
         }
         Flush::Ordered(unflushed) => {
-            // Counted pending even where the ordering flush fails: the run's
-            // full flush then covers the rename.
             unflushed.add(1);
             let _ = order_dir(dir);
         }
@@ -363,62 +312,36 @@ fn land_flushed(
     landed
 }
 
-/// Where a guarded write or removal keeps a file it moves out of its path:
-/// `aside`, a directory on the target's volume and never inside the folder's
-/// state, which the folder clears, and the ledger that records the move.
-/// Where `beside` is false, a save that cannot go back to its path stays
-/// under its reserved name in `aside`, rather than at a numbered name beside
-/// the path.
 #[derive(Clone, Copy)]
 pub(crate) struct Guard<'a> {
     pub(crate) aside: &'a Directory,
     pub(crate) ledger: &'a dyn Ledger,
     pub(crate) beside: bool,
-    /// What tells whether a program holds a file open for writing.
     pub(crate) writers: &'a Census,
 }
 
-/// Records each move of a person's file out of its path before the rename,
-/// so a run that stops after it is settled from the disk at the next pass,
-/// and hears of a file kept beside its path.
 pub(crate) trait Ledger {
     fn record(&self, displacement: &Displacement) -> io::Result<()>;
     fn clear(&self, displacement: &Displacement);
-    /// A person's file kept at `name`: beside its path, in the target's
-    /// directory, or under its reserved name in the aside directory.
     fn kept(&self, name: &Path, aside: bool, reason: String);
-    /// Records the file read, out of its path and kept under its reserved
-    /// name in the aside directory, for each pass to settle.
     fn retain(&self, retained: &Retained) -> io::Result<()>;
-    /// Records the private name before a discard can strand the file.
     fn discarding(&self, retained: &Retained, private: &Path, mark: Mark<'_>) -> io::Result<()>;
 }
 
-/// The state of a discard's private name.
 pub(crate) enum Mark<'a> {
-    /// Before the move: the file may be under either name.
     Moving,
-    /// The file stays under the private name, for this reason.
     Left(&'a str),
-    /// The private name holds nothing.
     Free,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Displaced {
-    /// A replace by an exchange of the two names, which leaves the path
-    /// empty at no moment.
     Exchange,
-    /// A replace where the volume cannot exchange names: the file read moves
-    /// aside first, so the path is empty until the new file lands.
     Aside,
     Withdraw,
 }
 
-/// A file by its device and inode, and by its length and modification time
-/// or by the hash of its bytes, so an inode used again later is not taken
-/// for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Object {
     pub(crate) device: u64,
@@ -435,18 +358,13 @@ pub(crate) struct Object {
 pub(crate) struct Displacement {
     pub(crate) id: String,
     pub(crate) kind: Displaced,
-    /// The target's name in its directory.
     pub(crate) target: String,
-    /// The reserved name, in the aside directory, the file read goes to.
     pub(crate) kept: String,
-    /// The reserved name the new file waits at, and that file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ours: Option<(String, Object)>,
     pub(crate) read: Object,
 }
 
-/// A file as the caller last read it, held open, so its inode cannot be
-/// another file's while it is held.
 struct Held {
     file: File,
     metadata: Metadata,
@@ -481,8 +399,6 @@ impl Held {
         }
     }
 
-    /// Whether its bytes, read again through the held descriptor, are still
-    /// those it was read with.
     fn unchanged(&self) -> io::Result<bool> {
         self.proved().unchanged()
     }
@@ -495,8 +411,6 @@ impl Held {
     }
 }
 
-/// A file open, with what tells whether it still holds the bytes it was
-/// proved to hold.
 #[derive(Clone, Copy)]
 struct Proved<'a> {
     file: &'a File,
@@ -524,8 +438,6 @@ impl Proved<'_> {
     }
 }
 
-/// Whether `reader` holds exactly `bytes`, read a chunk at a time, so a
-/// large file is never held twice.
 fn same_bytes(mut reader: impl Read, bytes: &[u8]) -> io::Result<bool> {
     let mut chunk = vec![0; 1 << 16];
     let mut at = 0;
@@ -562,8 +474,6 @@ fn modified(time: std::time::SystemTime) -> Option<(u64, u32)> {
         .map(|since| (since.as_secs(), since.subsec_nanos()))
 }
 
-/// When the file's status last changed, which every write moves and no
-/// program can set.
 fn changed_at(metadata: &Metadata) -> Option<(u64, u32)> {
     #[cfg(unix)]
     {
@@ -595,8 +505,6 @@ fn written_object(written: &Metadata) -> Object {
     }
 }
 
-/// What a run knows a file at a name by: the files it holds, or after a
-/// crash, only what it recorded.
 #[derive(Clone, Copy)]
 enum Known<'a> {
     Held {
@@ -609,11 +517,8 @@ enum Known<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Found {
     Absent,
-    /// The new file this run wrote.
     Ours,
-    /// The file read, its bytes unchanged.
     Read,
-    /// Anything else: a person's file, a link, a directory.
     Other,
 }
 
@@ -621,7 +526,6 @@ fn found(dir: &Directory, name: &Path, known: Known<'_>) -> io::Result<Found> {
     let at = match dir.entry_identity(name) {
         Ok(at) => at,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Absent),
-        // Not a regular file.
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => return Ok(Found::Other),
         Err(error) => return Err(error),
     };
@@ -629,8 +533,6 @@ fn found(dir: &Directory, name: &Path, known: Known<'_>) -> io::Result<Found> {
         Known::Held { ours, .. } => ours,
         Known::Recorded(displacement) => displacement.ours.as_ref().map(|(_, ours)| ours),
     };
-    // Matched by length and time too, so a write into the new file in place
-    // makes it a person's.
     if let Some(ours) = ours
         && (ours.device, ours.inode) == at
     {
@@ -661,15 +563,12 @@ fn found(dir: &Directory, name: &Path, known: Known<'_>) -> io::Result<Found> {
     Ok(Found::Other)
 }
 
-/// A name no sweep removes and no walk takes, in a directory on the target's
-/// volume.
 pub(crate) fn reserved(id: &str) -> PathBuf {
     PathBuf::from(format!("{RESERVED}{id}.tmp"))
 }
 
 const RESERVED: &str = ".marfa-kept-";
 
-/// Whether `path` names a file a guarded write or removal moved aside.
 pub(crate) fn is_reserved(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -691,50 +590,29 @@ fn discard(aside: &Directory, name: &Path) -> io::Result<()> {
     }
 }
 
-/// A file read and moved out of its path, kept under its reserved name in
-/// the aside directory while a program may still write to it through a
-/// descriptor it held before the move.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Retained {
     pub(crate) id: String,
     pub(crate) kind: Displaced,
-    /// The target's name in its directory.
     pub(crate) target: String,
-    /// Its reserved name in the aside directory.
     pub(crate) kept: String,
-    /// The new file that took the target's path, where one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ours: Option<Object>,
-    /// The file as it was set aside: its identity, length, modification time
-    /// and the hash of the bytes proved.
     pub(crate) read: Object,
-    /// When its status last changed as it was set aside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) changed: Option<(u64, u32)>,
-    /// When it was set aside, in seconds since the Unix epoch.
     pub(crate) since: u64,
-    /// What the last look found holding it open for writing, where one was
-    /// made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) writers: Option<Writers>,
 }
 
-/// How long a file set aside and never changed is kept where it cannot be
-/// told whether a program still holds it open for writing.
 pub(crate) const RETAINED_FOR: u64 = 7 * 24 * 60 * 60;
 
 enum LetGo {
-    /// Discarded, or kept for each pass to settle.
     Gone,
-    /// Its bytes are no longer those proved: a program wrote to it.
     Changed,
 }
 
-/// The one place that decides what becomes of the file read, once it is out
-/// of its path at `name` in the aside directory and proved to be that file:
-/// discarded only where no program holds it open for writing and it is
-/// still unchanged, and otherwise recorded and kept for each pass to settle.
-/// `ours` is the new file at its path, where one took it.
 fn let_go(
     guard: Guard<'_>,
     displacement: &Displacement,
@@ -742,9 +620,8 @@ fn let_go(
     ours: Option<&Object>,
     proved: Proved<'_>,
 ) -> io::Result<LetGo> {
-    // Taken before the bytes are checked, so a write after the check shows
-    // in what is recorded, and asked before, so no writer can close after
-    // the answer and leave its last bytes unchecked.
+    // Taken before the bytes are checked so a later write shows, and writers asked
+    // before so none can close after the answer with its last bytes unchecked.
     let metadata = proved.file.metadata()?;
     let writers = guard
         .writers
@@ -788,34 +665,20 @@ fn let_go(
     Ok(LetGo::Gone)
 }
 
-/// What became of a file kept by [`let_go`] when a pass settled it.
 #[derive(Debug)]
 pub(crate) enum Settled {
-    /// Its reserved name no longer holds it, so there is nothing to settle.
     Gone,
-    /// Unchanged, and no program can still write to it.
     Discarded,
-    /// Changed, and back at its path in place of the new file, which goes.
-    /// Answers the metadata of the file now at the path, and the bytes of
-    /// the new file it replaced.
     PutBack {
         metadata: Metadata,
         replaced: Vec<u8>,
     },
-    /// Changed after its removal, and back at its empty path.
     Restored,
-    /// Changed, and kept beside its path under the name answered, or under
-    /// its reserved name where it cannot go there, and reported.
     Beside(PathBuf),
-    /// Unchanged, and kept, with what this look found.
     Kept(Retained),
-    /// Under the private name a discard moved it to, recorded there.
     Left,
 }
 
-/// Settles `retained`, whose reserved name `file` was opened from, with
-/// `writers`, what was found holding it open for writing at `now`, in
-/// seconds since the Unix epoch.
 pub(crate) fn settle_retained(
     dir: &Directory,
     guard: Guard<'_>,
@@ -840,8 +703,7 @@ pub(crate) fn settle_retained(
         file,
         bytes: Proof::Hash(retained.read.hash.as_deref().unwrap_or_default()),
     };
-    // A tag, a mode or new times change the status and leave the bytes. The
-    // status taken before the hash is recorded, so a write after it shows.
+    // The status is taken before the hash is recorded, so a write after it shows.
     if stated || proved.unchanged()? {
         let kept = Retained {
             read: Object {
@@ -861,8 +723,6 @@ pub(crate) fn settle_retained(
         if !due {
             return Ok(Settled::Kept(kept));
         }
-        // A write that keeps the length on a volume with coarse times shows
-        // only in the bytes.
         if !stated || proved.unchanged()? {
             let mark =
                 |private: &Path, mark: Mark<'_>| guard.ledger.discarding(retained, private, mark);
@@ -870,7 +730,6 @@ pub(crate) fn settle_retained(
                 Discard::Removed => return Ok(Settled::Discarded),
                 Discard::Absent => return Ok(Settled::Gone),
                 Discard::Left => return Ok(Settled::Left),
-                // Back under its reserved name, and put back as any change is.
                 Discard::Changed => {}
             }
         }
@@ -888,7 +747,6 @@ pub(crate) fn settle_retained(
                     match found(guard.aside, name, known)? {
                         Found::Ours => guard.aside.unlink(name)?,
                         Found::Absent => {}
-                        // Saved at the path again as it went back.
                         Found::Read | Found::Other => {
                             keep_beside(dir, guard, target, name)?;
                         }
@@ -917,18 +775,13 @@ pub(crate) fn settle_retained(
     keep_beside(dir, guard, target, name).map(Settled::Beside)
 }
 
-/// What [`discard_checked`] did with a kept file.
 pub(crate) enum Discard {
     Removed,
-    /// Nothing was at its name.
     Absent,
-    /// It was no longer the file proved, and is back at its name.
     Changed,
-    /// It stays under the private name, marked there.
     Left,
 }
 
-/// The private name protects saves to the old name during the final check.
 pub(crate) fn discard_checked(
     dir: &Directory,
     name: &Path,
@@ -1017,8 +870,6 @@ fn exchange_at(from_dir: &Directory, from: &Path, to_dir: &Directory, to: &Path)
     from_dir.exchange(from, to_dir, to)
 }
 
-/// A run stopping at `point`: the process, where a device fixture names the
-/// target, or the thread, where a unit test asks.
 pub(crate) fn stop_if_asked(target: &Path, point: &str) {
     crash_if_named(target, point);
     if failing_here(point) {
@@ -1026,8 +877,6 @@ pub(crate) fn stop_if_asked(target: &Path, point: &str) {
     }
 }
 
-/// Whether a unit test, or a fixture in its own process, has made `point`
-/// fail.
 fn failing_here(point: &str) -> bool {
     #[cfg(debug_assertions)]
     return crate::fault::fails(|| point);
@@ -1038,9 +887,6 @@ fn failing_here(point: &str) -> bool {
     }
 }
 
-/// Replaces the file `read` came from at `target` with the new file at
-/// `temporary`, where the file moved out is that one, unchanged. Anything
-/// else moved out goes back to its path, or beside it.
 fn replace(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1075,7 +921,6 @@ fn replace(
             return without_exchange(dir, guard, target, (&ours, read), &mut displacement);
         }
         Err(error) => {
-            // Nothing moved: the new file still waits at its reserved name.
             guard.aside.unlink(&waiting)?;
             guard.ledger.clear(&displacement);
             return Err(if error.kind() == io::ErrorKind::NotFound {
@@ -1111,10 +956,6 @@ fn replace(
     landed
 }
 
-/// [`replace`] where the file system cannot swap two names: the file read
-/// moves aside, replacing nothing, and is checked, and only then does the
-/// new file move in, replacing nothing. A file made at the path in between
-/// stays, and the new file does not land.
 fn without_exchange(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1199,9 +1040,6 @@ fn without_exchange(
     landed
 }
 
-/// Puts the file read, proved unchanged, back at `target` where nothing
-/// took the path; where something did, that is newer, and the file read is
-/// let go, or kept beside it where it changed.
 fn restore(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1221,9 +1059,6 @@ fn restore(
     }
 }
 
-/// What a write answers once a file it moved out of its path changed and
-/// went back to its path or beside it: written only where the new file is
-/// still at the path.
 fn landed_after(dir: &Directory, target: &Path, known: Known<'_>) -> Result<(), Unlanded> {
     match found(dir, target, known)? {
         Found::Ours => Ok(()),
@@ -1231,10 +1066,6 @@ fn landed_after(dir: &Directory, target: &Path, known: Known<'_>) -> Result<(), 
     }
 }
 
-/// Puts a file this run did not mean to move, at `name` in the aside
-/// directory, back at `target`: in place of the new file where that is at
-/// the path, at the path where nothing is, and otherwise beside it. Answers
-/// the name beside it, where it went there.
 fn put_back(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1251,8 +1082,6 @@ fn put_back(
                 Ok(()) => match found(guard.aside, name, known)? {
                     Found::Ours => guard.aside.unlink(name).map(|()| None),
                     Found::Absent => Ok(None),
-                    // Saved at the path again as it went back: that save is
-                    // kept too.
                     Found::Read | Found::Other => beside(),
                 },
                 Err(error) if error.kind() == io::ErrorKind::Unsupported => beside(),
@@ -1275,8 +1104,6 @@ fn put_back(
     }
 }
 
-/// Moves `name`, in the aside directory, to the first free numbered name
-/// beside `target`, replacing nothing, and reports it. Answers that name.
 pub(crate) fn keep_beside(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1325,11 +1152,6 @@ pub(crate) fn keep_beside(
     }
 }
 
-/// Settles a displacement a run recorded and did not clear, from what the
-/// disk holds now: the new file goes; the file read goes back where the new
-/// file never took its path, is kept where the path was emptied after it
-/// did, and is otherwise discarded; anything else goes back to its path or
-/// beside it. The record is cleared once settled.
 pub(crate) fn settle(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1372,7 +1194,6 @@ pub(crate) fn settle(
     Ok(())
 }
 
-/// Settles the file read, found unchanged at `name` after a run stopped.
 fn settle_read(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1383,13 +1204,9 @@ fn settle_read(
     let target = Path::new(&displacement.target);
     let known = Known::Recorded(displacement);
     match (displacement.kind, found(dir, target, known)?) {
-                // Where the volume cannot exchange names, the path is empty
-                // in the gap, while the new file still waits.
                 (Displaced::Aside, Found::Absent) if waits(guard, displacement)? => {
                     restore(dir, guard, target, name, displacement, proved)?
                 }
-                // Once the new file has taken the path, an empty path is the
-                // person's delete.
                 (Displaced::Aside | Displaced::Exchange, Found::Absent) => guard.ledger.kept(
                     name,
                     true,
@@ -1412,8 +1229,6 @@ fn settle_read(
     Ok(())
 }
 
-/// Whether the new file of `displacement` still waits under its reserved
-/// name, so it never took the path.
 fn waits(guard: Guard<'_>, displacement: &Displacement) -> io::Result<bool> {
     let Some((waiting, _)) = &displacement.ours else {
         return Ok(false);
@@ -1425,9 +1240,7 @@ fn waits(guard: Guard<'_>, displacement: &Displacement) -> io::Result<bool> {
     )? == Found::Ours)
 }
 
-/// Move only into an absent directory entry, including refusing a dangling
-/// symlink. Unsupported kernels or filesystems must not fall back to replacing
-/// a destination after a separate existence check.
+/// Never falls back to an existence check then a replacing rename where no-replace is unsupported.
 pub(crate) fn rename_new_at(
     from_dir: &Directory,
     from: &Path,
@@ -1443,9 +1256,6 @@ pub(crate) fn rename_new_at(
     from_dir.rename(from, to_dir, to, true)
 }
 
-/// Removes `target` where `still` says its bytes are what the caller decided
-/// to remove, and it is still that file as it goes. Answers whether it did;
-/// a target already gone answers `false`.
 pub(crate) fn remove_at(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1476,23 +1286,12 @@ pub(crate) fn remove_checked_at(
 
 #[derive(Debug)]
 pub(crate) enum Withdrawal {
-    /// Nothing was at the target.
     Absent,
-    /// `still` declined it, or it changed as it went, and it is back at its
-    /// path, or beside it under the name given.
     Kept(Option<PathBuf>),
-    /// Out of its path, and `then` done.
     Removed,
-    /// `then` failed, and the file is back at its path, or, where another
-    /// took that, gone for it.
     Undone(io::Error),
 }
 
-/// Moves `target` aside, replacing nothing, where `still` says its bytes are
-/// what the caller decided to remove; then, where what moved is that file
-/// unchanged, runs `then` and discards it. Anything else that moved goes
-/// back to its path, or beside it. A volume that cannot rename without
-/// replacing leaves the file in place, as `Unsupported`.
 pub(crate) fn withdraw_at(
     dir: &Directory,
     guard: Guard<'_>,
@@ -1585,7 +1384,6 @@ pub(crate) fn crash_if_named(target: &Path, fault: &str) {
     }
 }
 
-/// Whether `MARFA_TEST_FAULT` names `fault` with the target's file name.
 pub(crate) fn named_for(target: &Path, fault: &str) -> bool {
     crate::fault::named(fault).is_some_and(|name| {
         target
@@ -1594,7 +1392,6 @@ pub(crate) fn named_for(target: &Path, fault: &str) -> bool {
     })
 }
 
-/// A competing file arriving after the last check, where a debug fixture asks.
 pub(crate) fn appear_at(dir: &Directory, target: &Path, fault: &str) -> io::Result<()> {
     #[cfg(unix)]
     if fault == "create-before-rename"
@@ -1618,7 +1415,6 @@ pub(crate) fn appear_at(dir: &Directory, target: &Path, fault: &str) -> io::Resu
     Ok(())
 }
 
-/// A Finder tag, say, which a file written anew would otherwise lose.
 #[cfg(target_os = "macos")]
 fn keep_attributes(from: &File, to: &File) {
     use xattr::FileExt;
@@ -1635,8 +1431,6 @@ fn keep_attributes(from: &File, to: &File) {
 #[cfg(not(target_os = "macos"))]
 fn keep_attributes(_from: &File, _to: &File) {}
 
-/// A file a write left beside its target, named for a process no longer
-/// running: what a crash before the rename leaves.
 pub(crate) fn left_behind(path: &Path) -> bool {
     let Some(pid) = path
         .file_name()
@@ -1668,7 +1462,6 @@ fn running(_pid: i32) -> bool {
     true
 }
 
-/// A person's save made between the folder's decision and its last look.
 pub(crate) fn save_meanwhile(dir: &Directory, target: &Path) {
     if crate::fault::named("save-before-last-look").is_some()
         && target
@@ -1682,9 +1475,6 @@ pub(crate) fn save_meanwhile(dir: &Directory, target: &Path) {
     }
 }
 
-/// A person's save, made as an editor makes one, by renaming a new file over
-/// the target, after the folder's last look at it, where a fixture names the
-/// target or a unit test asks.
 fn save_after_last_look(dir: &Directory, target: &Path) {
     save_over(
         dir,
@@ -1694,13 +1484,10 @@ fn save_after_last_look(dir: &Directory, target: &Path) {
     );
 }
 
-/// Another save made the same way, as a file moved out by mistake goes back.
 fn save_during_put_back(dir: &Directory, target: &Path) {
     save_over(dir, target, "save-during-put-back", b"saved again\n");
 }
 
-/// A program's write into a kept file, after the look that found it
-/// unchanged and before it is discarded.
 pub(crate) fn write_before_discard(dir: &Directory, name: &Path) {
     if asked_for(dir, name, "write-before-discard") {
         let _ = dir
@@ -1709,7 +1496,6 @@ pub(crate) fn write_before_discard(dir: &Directory, name: &Path) {
     }
 }
 
-/// A person's write into the file in place, after the folder's last look.
 fn write_after_last_look(dir: &Directory, target: &Path) {
     if asked_for(dir, target, "write-after-last-look") {
         let _ = dir
@@ -1718,8 +1504,6 @@ fn write_after_last_look(dir: &Directory, target: &Path) {
     }
 }
 
-/// Whether a unit test or a fixture asks for `fault` at `target`, an existing
-/// file; with no file name, at every document a pass writes or removes.
 fn asked_for(dir: &Directory, target: &Path, fault: &str) -> bool {
     let asked = failing_here(fault)
         || crate::fault::named(fault).is_some_and(|name| {
@@ -1741,7 +1525,6 @@ fn save_over(dir: &Directory, target: &Path, fault: &str, line: &[u8]) {
         return;
     }
     let mut bytes = dir.read(target).unwrap_or_default();
-    // A settings file stays one that reads.
     if target
         .extension()
         .is_some_and(|extension| extension == "yaml")
@@ -1761,8 +1544,6 @@ fn save_over(dir: &Directory, target: &Path, fault: &str, line: &[u8]) {
         .and_then(|()| dir.rename(&staged, dir, target, false));
 }
 
-/// Named so the built-in lists never take it (`*.tmp`), and in the target's
-/// own directory, so the rename never crosses a volume.
 fn aside_name() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     PathBuf::from(format!(
@@ -1781,21 +1562,18 @@ fn beside(dir: &Directory) -> io::Result<(File, PathBuf)> {
             Mode::from_raw_mode(0o666),
         ) {
             Ok(file) => return Ok((file, path)),
-            // Left by a crashed process that had this id.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
     }
 }
 
-/// A ledger held in memory, for a test.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct Memory {
     pub(crate) rows: std::cell::RefCell<Vec<Displacement>>,
     pub(crate) kept: std::cell::RefCell<Vec<(PathBuf, String)>>,
     pub(crate) retained: std::cell::RefCell<Vec<Retained>>,
-    /// Refuses every record, as a store on a full disk does.
     pub(crate) full: std::cell::Cell<bool>,
 }
 
@@ -1838,8 +1616,6 @@ impl Ledger for Memory {
 
 #[cfg(test)]
 impl Memory {
-    /// Settles every file retained, as a pass does: each opened, then one
-    /// fresh look at the programs writing them. Answers what became of each.
     pub(crate) fn settle(&self, dir: &Directory, guard: Guard<'_>, now: u64) -> Vec<Settled> {
         let rows = self.retained.take();
         let files: Vec<_> = rows
@@ -1979,7 +1755,6 @@ mod tests {
             "a barrier on each file and directory"
         );
         assert_eq!(counted(|| unflushed.flush(&handle).unwrap()), (0, 1));
-        // Nothing is waiting now, so another run's end flushes nothing.
         assert_eq!(counted(|| unflushed.flush(&handle).unwrap()), (0, 0));
         assert_eq!(std::fs::read(root.join("b.md")).unwrap(), b"text");
     }
@@ -2009,10 +1784,7 @@ mod tests {
             Directory::open(&one_root).unwrap(),
             Directory::open(&other_root).unwrap(),
         );
-        // The first folder ends its run: its own file is flushed.
         assert_eq!(counted(|| mine.flush(&one_dir).unwrap()), (0, 1));
-        // With one count for the process, that flush would have taken the
-        // other folder's as well, and this one would flush nothing.
         assert_eq!(counted(|| theirs.flush(&other_dir).unwrap()), (0, 1));
     }
 
@@ -2033,7 +1805,6 @@ mod tests {
     fn a_directory_whose_barrier_fails_is_synced_in_full() {
         let dir = tempfile::tempdir().unwrap();
         let handle = Directory::open(&dir.path().canonicalize().unwrap()).unwrap();
-        // The witness: where the barrier works, no full sync is made.
         assert_eq!(counted(|| order_dir(&handle).unwrap()), (1, 0));
         FORCE_BARRIER_ERROR.with(|force| force.set(Some(libc::EIO)));
         let after_failure = counted(|| order_dir(&handle).unwrap());
@@ -2132,7 +1903,6 @@ mod tests {
             "a write that failed after it began left the file cut short, and the next scan sends what is left as an edit"
         );
         assert!(leftovers(dir.path()).is_empty());
-        // The witness: the same write that does not fail lands.
         write(&target, b"new text", |_| true).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new text");
         assert!(leftovers(dir.path()).is_empty());
@@ -2147,7 +1917,6 @@ mod tests {
         let changed = land(
             &target,
             |file, _| {
-                // The person saves while the new file is written.
                 std::fs::write(&target, b"the person's save")?;
                 file.write_all(b"from the server")
             },
@@ -2182,7 +1951,6 @@ mod tests {
         ended.wait().unwrap();
         let left = dir.path().join(format!(".marfa-{gone}-0.tmp"));
         assert!(left_behind(&left));
-        // The witness: this process's own is not, nor a name it never writes.
         let own = dir
             .path()
             .join(format!(".marfa-{}-0.tmp", std::process::id()));
@@ -2218,7 +1986,6 @@ mod tests {
         assert!(!target.exists());
         assert!(!remove(&target, |_| true).unwrap());
     }
-    /// A save as an editor makes it: a new file renamed over the old.
     fn save_atomically(target: &Path, bytes: &[u8]) {
         let staged = target.with_file_name("editor-save.swp");
         std::fs::write(&staged, bytes).unwrap();
@@ -2243,7 +2010,6 @@ mod tests {
         assert!(matches!(landed, Err(Unlanded::Changed)), "{landed:?}");
         assert_eq!(std::fs::read(&target).unwrap(), b"the person's save");
         assert!(leftovers(&root).is_empty(), "{:?}", leftovers(&root));
-        // The witness: with no save, the same write lands.
         std::fs::write(&target, b"as last written").unwrap();
         land(
             &target,
@@ -2270,14 +2036,12 @@ mod tests {
         assert!(!removed);
         assert_eq!(std::fs::read(&target).unwrap(), b"the person's save");
         assert!(leftovers(&root).is_empty(), "{:?}", leftovers(&root));
-        // The witness: with no save, the same removal removes it.
         std::fs::write(&target, b"as last written").unwrap();
         assert!(remove(&target, |found| found == b"as last written").unwrap());
         assert!(!target.exists());
         assert!(leftovers(&root).is_empty());
     }
 
-    /// Names no sweep removes: a file under one was moved out of its path.
     fn reserved_left(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .unwrap()
@@ -2286,7 +2050,6 @@ mod tests {
             .collect()
     }
 
-    /// The file as a save after the last look leaves it.
     #[cfg(debug_assertions)]
     const SAVED: &[u8] = b"as last writtensaved after the last look\n";
 
@@ -2344,7 +2107,6 @@ mod tests {
             std::fs::read(self.root.join(name)).unwrap()
         }
 
-        /// Settles what the ledger still holds, as the next pass does.
         #[cfg(debug_assertions)]
         fn settle(&self) {
             let rows = self.ledger.rows.borrow().clone();
@@ -2356,7 +2118,6 @@ mod tests {
         }
 
         fn clean(&self) {
-            // The next pass lets go of what no program holds open.
             self.ledger.settle(&self.dir, self.guard(), now());
             assert!(
                 leftovers(&self.root).is_empty(),
@@ -2448,7 +2209,6 @@ mod tests {
         assert_eq!(place.read("note.md"), b"from the server");
         place.clean();
 
-        // A save after the last look goes back, and the new file does not land.
         std::fs::write(place.root.join("note.md"), b"as last written").unwrap();
         {
             let _save = crate::fault::fail_on_this_thread("save-after-last-look");
@@ -2458,7 +2218,6 @@ mod tests {
         assert_eq!(place.read("note.md"), SAVED);
         place.clean();
 
-        // A file made at the path while it is empty stays there.
         std::fs::write(place.root.join("note.md"), b"as last written").unwrap();
         {
             let _gap = crate::fault::fail_on_this_thread("create-in-the-gap");
@@ -2505,7 +2264,6 @@ mod tests {
         assert_eq!(place.read("note.md"), b"as last written");
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
-        // The witness: with either one, the write lands.
         {
             let _exchange = crate::fault::fail_on_this_thread("rename-exchange-unsupported");
             place.write(b"as last written").unwrap();
@@ -2530,7 +2288,6 @@ mod tests {
         assert!(reserved_left(&place.root).is_empty());
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
-        // The witness: where the volume can, the same removal removes it.
         assert!(place.remove(b"as last written").unwrap());
         assert!(!place.root.join("note.md").exists());
         place.clean();
@@ -2548,7 +2305,6 @@ mod tests {
         };
         assert!(stopped.is_err());
         assert_eq!(place.read("note.md"), b"from the server");
-        // The person deletes the file the write left at the path.
         std::fs::remove_file(place.root.join("note.md")).unwrap();
         place.settle();
         assert!(
@@ -2561,7 +2317,6 @@ mod tests {
         assert_eq!(place.ledger.kept.borrow()[0].0, Path::new(&left[0]));
     }
 
-    /// A reader that notes the largest buffer it is asked to fill.
     struct Widest<'a> {
         bytes: &'a [u8],
         widest: usize,
@@ -2663,7 +2418,6 @@ mod tests {
         }
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
-        // The witness: unlocked, both land.
         place.write(b"as last written").unwrap();
         assert!(place.remove(b"from the server").unwrap());
         place.clean();
@@ -2679,7 +2433,6 @@ mod tests {
         assert_eq!(place.read("note.md"), b"as last written");
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
-        // The witness: with room for the record, both land.
         place.ledger.full.set(false);
         place.write(b"as last written").unwrap();
         assert!(place.remove(b"from the server").unwrap());
@@ -2791,7 +2544,6 @@ mod tests {
             b"first half\nsecond half\n"
         );
         drop(writer);
-        // Witness: once the program closes it, the write lands.
         write(&target, b"from the server", |_| true).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"from the server");
         assert!(leftovers(dir.path()).is_empty());

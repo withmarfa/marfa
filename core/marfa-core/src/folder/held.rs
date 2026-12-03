@@ -71,13 +71,11 @@ impl Folder {
         Ok(files)
     }
 
-    /// Settles each held file of `paths` as the person decides
-    /// (`folder-files/missing-file-held-settled`). A file now at its path,
-    /// or a path that is not held, is left as it is and said.
+    /// Settles each held file of `paths` as the person decides. A file now at
+    /// its path, or a path that is not held, is left as it is and said.
     pub fn settle_held(&self, paths: &[String], settle: Settle) -> Result<Settled> {
         self.refuse_if_gone()?;
         self.refuse_while_paused()?;
-        // Several items can be held at one path, and each is settled.
         let mut held: HashMap<String, Vec<String>> = HashMap::new();
         for file in self.held_files()? {
             held.entry(file.path).or_default().push(file.item);
@@ -96,7 +94,6 @@ impl Folder {
             let at = self.file_at(&self.root.join(path));
             let bound = state::bound_at(&*self.core.conn()?, path)?;
             for item_id in items {
-                // A file at a path another item's binding holds is that item's.
                 let taken = bound
                     .as_ref()
                     .is_some_and(|bound| &bound.item_id != item_id);
@@ -177,7 +174,6 @@ impl Folder {
                 continue;
             }
             settled.kept.push(path.clone());
-            // The hold ends in the step that records what replaces it.
             if writes {
                 let conn = self.core.conn()?;
                 let tx = conn.unchecked_transaction()?;
@@ -205,7 +201,6 @@ impl Folder {
                     item: Some(item_id.clone()),
                 });
             }
-            // The file has left for good, so its placement ends first.
             self.end_placement(item_id, path)?;
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
@@ -228,7 +223,6 @@ impl Folder {
                 settled.written_back.push(path.clone());
                 continue;
             }
-            // Left bound, the missing file would be read as a delete.
             if state::bound_at(&conn, path)?.is_some_and(|bound| {
                 &bound.item_id == item_id && bound.content_hash == super::removal::PUT_BACK
             }) {

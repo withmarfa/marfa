@@ -11,7 +11,6 @@ pub struct EdgeTypes {
 }
 
 impl EdgeTypes {
-    /// The edge types the copy holds, which hydration and catch-up keep.
     pub fn load(conn: &Connection) -> Result<EdgeTypes, CoreError> {
         Ok(EdgeTypes {
             types: crate::catalog::edge_types(conn)?,
@@ -34,8 +33,6 @@ impl EdgeTypes {
         self.types.iter().find(|held| held.id == id)
     }
 
-    /// The type a frontmatter line of this name is an edge of, and the end of
-    /// it the file names itself as.
     pub fn named(&self, name: &str) -> Option<(&EdgeType, End)> {
         self.types.iter().find_map(|held| {
             if held.id == name {
@@ -52,8 +49,6 @@ impl EdgeTypes {
         self.named(name).is_some()
     }
 
-    /// The types written at their target: a copy holds such an edge from
-    /// the target's side only when it holds the type whole.
     pub fn written_from_to(&self) -> Vec<String> {
         let mut found: Vec<String> = self
             .types
@@ -103,7 +98,6 @@ pub(crate) fn typed(value: &Value) -> Result<Vec<Typed>, String> {
     Ok(found)
 }
 
-/// `[[name]]` left unquoted: a list holding one list holding one string.
 fn is_bare_link(value: &Value) -> bool {
     matches!(value, Value::Array(outer) if outer.len() == 1
         && matches!(&outer[0], Value::Array(inner) if inner.len() == 1 && inner[0].is_string()))

@@ -123,19 +123,14 @@ pub const STATE_DIR: &str = ".marfa";
 /// The window in which the other half of a rename can arrive.
 pub const RENAME_GRACE: Duration = Duration::from_secs(5);
 
-/// How long a quick pass leaves a file whose binding a sweep kept before it
-/// looks in the other folders for it again. Looking walks them.
 const KEPT_LOOK: Duration = Duration::from_secs(60);
 
 pub const SETTINGS_FILE: &str = "folder.yaml";
 
-/// The size past which a document is warned of, against what the server said
-/// it takes, or else its default.
 fn near(limit: Option<usize>) -> usize {
     limit.unwrap_or(REQUEST_LIMIT).saturating_mul(9) / 10
 }
 
-/// Each held as `encoding`, by the same binding an `unreadable` file is.
 const NOT_UTF8: &str = "it is not UTF-8 text; saved as UTF-8, it is sent";
 const HOLDS_NUL: &str = "it holds a NUL byte, as UTF-16 text does, so it is not read as text; saved as UTF-8 with no NUL, it is sent";
 
@@ -153,9 +148,6 @@ fn text_of(bytes: &[u8]) -> std::result::Result<&str, &'static str> {
     Ok(text)
 }
 
-/// The item id a file names for the claim, with `read` its document where
-/// its text is readable. A document whose text is not still names its id by
-/// its id line, which is ASCII.
 fn id_named(path: &Path, bytes: &[u8], read: Option<&document::Document>) -> Option<String> {
     if !carries_frontmatter(path) {
         return None;
@@ -170,14 +162,10 @@ fn id_named(path: &Path, bytes: &[u8], read: Option<&document::Document>) -> Opt
     }
 }
 
-/// Whether a file naming the item's id is its file: a file item's file is
-/// its bytes, never a document naming it, and no hidden row is a file's
-/// item.
 fn named_by_its_file(item: &Item, catalog: &Catalog) -> bool {
     bytes_of(item, catalog).is_none() && !marfa_rules::folder::is_hidden(&item.r#type)
 }
 
-/// Each file's identity, where no other of `paths` shares it.
 fn captured_identities(paths: &[PathBuf], walked: &Walked) -> HashMap<PathBuf, identity::Identity> {
     identity::resolve(paths.iter().map(|path| {
         (
@@ -191,16 +179,12 @@ fn captured_identities(paths: &[PathBuf], walked: &Walked) -> HashMap<PathBuf, i
     }))
 }
 
-/// Measured as the JSON string the text is sent in; a file item's bytes go up
-/// outside the request.
 fn near_limit(key: &str, text: &str, limit: Option<usize>) -> Option<Flagged> {
     if !is_document(Path::new(key)) || text.len().saturating_mul(6) < near(limit) {
         return None;
     }
     let size = serde_json::to_string(text).map_or(text.len(), |sent| sent.len());
     let most = limit.unwrap_or(REQUEST_LIMIT);
-    // Where no limit is named a device sends the file, whatever its size
-    // (`queue-and-verdicts/request-limit-unknown`).
     let past = if limit.is_some() {
         "a file past that stays here and is not sent"
     } else {
@@ -222,48 +206,23 @@ pub struct Folder {
     root_dir: Directory,
     state_dir: Directory,
     store_mark: (u64, u64),
-    /// Files this folder's pulls landed with an ordering flush only.
     unflushed: landing::Unflushed,
-    /// What tells whether a program holds a file open for writing.
     writers: writers::Census,
-    /// Whether the last settling kept a file a program held open for
-    /// writing, which a watch at rest looks at again soon.
     writer_wait: AtomicBool,
     folder: String,
     core: Core,
     key: std::sync::Mutex<Option<placement::KeyRead>>,
-    /// Placement writes whose give-way read failed in a watch, by queue id,
-    /// and when.
     unread_give_ways: std::sync::Mutex<HashMap<String, std::time::Instant>>,
-    /// When a sweep last looked in the other folders for a missing file whose
-    /// binding it keeps, which a quick pass looks again after `KEPT_LOOK`.
     kept_looked: std::sync::Mutex<Option<std::time::Instant>>,
-    /// Items whose refused placement is no longer withheld, which a narrow
-    /// pull sends: nothing in the copy says that the key's grant came back.
     released: std::sync::Mutex<std::collections::BTreeSet<String>>,
     permissions: std::sync::OnceLock<bool>,
-    /// Renames to follow a title that the file system refused, by item: the
-    /// path the file kept and the one refused, not tried again while both
-    /// stand, so a volume that refuses them is not asked at every pass.
     refused_renames: std::sync::Mutex<HashMap<String, (String, String)>>,
-    /// Where the disk kept a watch's pull from writing, gathered while that
-    /// pull runs.
     barred: std::sync::Mutex<Option<Barred>>,
-    /// The status a watch's health observation last computed, with what it
-    /// was computed from.
     health_status: std::sync::Mutex<Option<health::Computed>>,
-    /// What the scans of this open last read of each file, by path.
     last_reads: std::sync::Mutex<HashMap<String, health::LastRead>>,
-    /// What a watch's last quick pass found in the folder, which the next
-    /// looks at the paths events named instead of walking again.
     inventory: std::sync::Mutex<Option<scoped::Inventory>>,
-    /// Set by `allow_additions` for the next scan alone and never stored, so
-    /// a scan that does not run leaves nothing for a later one to take.
     every_addition: std::sync::atomic::AtomicBool,
-    /// How many directories a watch of this open could not register, as the
-    /// watch last found them. Zero where no watch runs.
     unwatched: std::sync::atomic::AtomicUsize,
-    /// Why the store this open found was refused, where the open replaced it.
     replaced: Option<String>,
 }
 
@@ -323,8 +282,6 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
-    /// The walk a quick pass handed its sweep to: what the quick pass sent
-    /// is added, and the walk reports the rest.
     pub(super) fn absorb_quick(&mut self, quick: ScanReport) {
         self.created += quick.created;
         self.updated += quick.updated;
@@ -333,8 +290,6 @@ impl ScanReport {
         self.flagged = merged_flagged(&self.flagged, &quick.flagged);
     }
 
-    /// A rescan of the same sync: what it made is added, and what it holds
-    /// back is what it reports.
     pub(super) fn absorb_rescan(&mut self, later: ScanReport) {
         self.created += later.created;
         self.updated += later.updated;
@@ -427,21 +382,17 @@ impl Flagged {
         }
     }
 
-    /// Whether this file is held for its size against what the server takes.
     fn over_limit(&self) -> bool {
         self.flag == "refused" && self.reason.starts_with(OVER_LIMIT_SAID)
     }
 }
 
 impl Folder {
-    /// The directory need not exist.
-    /// Installs `renew` before binding makes its first server request.
-    /// A refused or failed add takes back the directories and files it made,
-    /// but for anything it put in a `.marfa` that already held a store, and
-    /// leaves everything that was there before it. A refusal after the
-    /// settings file is written leaves the one found there rewritten.
-    /// Where another process holds the folder, asks it to let the folder go
-    /// and waits up to `HANDOVER_WAIT`, as `open_asking` does.
+    /// Adds the folder at `dir`, which need not exist. A refused or failed add
+    /// takes back what it made and leaves what was there before, except that a
+    /// refusal after the settings file is written leaves the one found there
+    /// rewritten. Where another process holds the folder, asks it to let go and
+    /// waits up to `HANDOVER_WAIT`.
     pub fn add(
         root: impl AsRef<Path>,
         folder: &str,
@@ -458,7 +409,6 @@ impl Folder {
         added
     }
 
-    /// Records in `made` what it makes, before it can fail.
     fn admit(
         root: PathBuf,
         folder: &str,
@@ -481,8 +431,6 @@ impl Folder {
         let lock_there = state_dir
             .entry_kind(Path::new(crate::lock::DIRECTORY_LOCK))
             .is_ok();
-        // An add over a folder a watch holds asks for it, as a command that
-        // works a folder does.
         let lock = Arc::new(handover::claim_asking(
             &state_dir,
             &root,
@@ -550,16 +498,12 @@ impl Folder {
             replaced: None,
         };
         let row = added.row_on_server()?;
-        // The catalog the hydration would read, so a default type the
-        // query does not hold is refused before anything is bound.
         {
             let catalog = added.core.http()?.catalog()?;
             let conn = added.core.conn()?;
             crate::store::replace_catalog(&conn, &catalog)?;
             Settings::of_wire(&row.item)?.check_types(&crate::catalog::load(&conn)?)?;
         }
-        // A key that cannot place its files would lay the folder out on this
-        // machine alone; a credential that is not a key is not asked.
         if let Some(key) = added.core.http()?.current_key()?
             && !placement::places(&key)
         {
@@ -572,10 +516,6 @@ impl Folder {
             });
         }
         settings_file::bind(&added.core, folder)?;
-        // Only a store made now has never synced: one added again over its
-        // own state keeps what it was asked. Either way the first scan reads
-        // its embeds again, since a pull records the documents it writes as
-        // read, and their embeds may predate the rule.
         if fresh {
             added.wait_for_confirmation()?;
         }
@@ -584,7 +524,6 @@ impl Folder {
         {
             return Err(CoreError::Store(reason));
         }
-        // Unlisted, its moves would read as deletes to the others.
         if let Some(registry) = Registry::located() {
             let store = elsewhere::store_id(&added.core)?;
             registry.add(&added.root, &added.root_dir, folder, Some(&store))?;
@@ -609,7 +548,6 @@ impl Folder {
 
     fn open_waiting(root: &Path, server: Option<Server>, wait: Option<Duration>) -> Result<Folder> {
         let opened = Folder::open_without_listing(reached(root)?, server, wait)?;
-        // A lost registry is the scan's to notice before listing again.
         if let Some(registry) = Registry::located()
             && !elsewhere::lost(&opened.core, &registry)
         {
@@ -621,9 +559,6 @@ impl Folder {
         Ok(opened)
     }
 
-    /// Opens `root` as given, without resolving it again or listing the
-    /// folder found there. With a `wait`, asks the process holding it to let
-    /// it go and waits that long.
     fn open_without_listing(
         root: PathBuf,
         server: Option<Server>,
@@ -642,8 +577,6 @@ impl Folder {
             None => Core::claim_directory(&state_dir)?,
             Some(wait) => {
                 let lock = handover::claim_asking(&state_dir, &root, wait, false)?;
-                // The holder may have removed the folder, or put another
-                // store in its place, while this waited.
                 if state_dir.entry_identity(Path::new("core.sqlite")).ok() != Some(store) {
                     return Err(not_a_folder(&root));
                 }
@@ -688,10 +621,7 @@ impl Folder {
         })
     }
 
-    /// Why the store this open found was refused, where the open replaced
-    /// it: another build of the core made it, and it held no write still to
-    /// be sent and no answer the folder had yet to record
-    /// (`folder-setup/refused-store-replaced`).
+    /// Why the store this open found was refused, where the open replaced it.
     pub fn replaced_store(&self) -> Option<&str> {
         self.replaced.as_deref()
     }
@@ -713,7 +643,6 @@ impl Folder {
         Ok(report)
     }
 
-    /// The folder at `root` with a store opened to read only.
     fn reading(root: &Path) -> Result<Folder> {
         let root = reached(root)?;
         let state = root.join(STATE_DIR);
@@ -760,8 +689,6 @@ impl Folder {
         }
     }
 
-    /// Answers what to report, and whether the registry was lost, which leaves
-    /// this pass unable to tell a move.
     fn register(&self) -> (Option<String>, bool) {
         let Some(registry) = Registry::located() else {
             return (None, false);
@@ -789,8 +716,6 @@ impl Folder {
     /// answer as the copy's own instance. Answers the writes that waited
     /// unsent there, and the files that hold changes the server never received.
     pub fn remove(self) -> Result<UnsentChanges> {
-        // A first sync still waiting has sent nothing, so its queue holds
-        // only what the scan read from files that stay.
         let waiting = if self.awaiting_confirmation()? {
             Vec::new()
         } else {
@@ -834,8 +759,6 @@ impl Folder {
         Ok(unsent)
     }
 
-    /// Whether the copy's origin answers as another instance: asked of its
-    /// root, and where the root cannot be asked, as the copy last recorded.
     fn another_instance_answers(&self) -> Result<bool> {
         let (recorded, origin) = {
             let conn = self.core.conn()?;
@@ -853,7 +776,6 @@ impl Folder {
         };
         Ok(
             match crate::catch_up::refuse_another_instance(&self.core, &http) {
-                // Its own instance answered, which clears the record.
                 Ok(_) => false,
                 Err(CoreError::CopyExpired { reason, .. })
                     if reason == crate::http::INSTANCE_CHANGED =>
@@ -869,10 +791,6 @@ impl Folder {
         &self.folder
     }
 
-    /// Gives the copy's freed pages back to the disk where most of the file
-    /// is free (`Core::reclaim_space`), unless any of `stops` is raised. What
-    /// a watch tells of it; `None` where it did nothing or waits for a later
-    /// round.
     pub(super) fn reclaim_space(
         &self,
         stops: &[&std::sync::atomic::AtomicBool],
@@ -928,8 +846,6 @@ impl Folder {
                 settings.check_types(&crate::catalog::load(&*self.core.conn()?)?)?;
                 Ok(settings)
             }
-            // A copy that has not hydrated may not have the row yet, which
-            // says nothing of what the key can read.
             None if !crate::store::hydrated(&*self.core.conn()?)? => {
                 Err(CoreError::HydrationIncomplete)
             }
@@ -961,8 +877,6 @@ impl Folder {
         let (row, _) = match read {
             crate::http::ByIdRead::Row(read) => read,
             crate::http::ByIdRead::Absent(gone) => {
-                // The server answers a folder the key cannot read as no folder at
-                // all, so the key's own map says which of the two this is.
                 let message = match http.current_key()? {
                     Some(key) if !placement::reads(&key, FOLDER_TYPE) => {
                         return Err(cannot_read(gone));
@@ -971,7 +885,6 @@ impl Folder {
                         "the server holds no folder {}; `folders create` makes one",
                         self.folder
                     ),
-                    // A credential that is not a key cannot read its own map.
                     None => format!(
                         "the server holds no folder {} that this credential may read: it needs `{FOLDER_TYPE}:read`, or `folders create` makes one",
                         self.folder
@@ -1022,7 +935,6 @@ impl Folder {
         self.resume_until(&crate::NEVER_STOPPED)
     }
 
-    /// `resume`, ended with `Canceled` soon after `stop` is raised.
     fn resume_until(&self, stop: &AtomicBool) -> Result<Option<crate::model::HydrateReport>> {
         if crate::store::hydrated(&*self.core.conn()?)? && !self.slice_moved()? {
             return Ok(None);
@@ -1030,15 +942,12 @@ impl Folder {
         self.hydrate_until(stop).map(Some)
     }
 
-    /// Unreadable settings cannot request a watch refill.
     pub(super) fn refill_due(&self) -> Result<bool> {
         Ok(self.settings().is_ok()
             && crate::store::hydrated(&*self.core.conn()?)?
             && self.slice_moved()?)
     }
 
-    /// Settings the copy cannot read count as moved, so the hydration that
-    /// follows says why.
     fn slice_moved(&self) -> Result<bool> {
         let Ok(settings) = self.settings() else {
             return Ok(true);
@@ -1069,7 +978,6 @@ impl Folder {
 
     pub fn catch_up(&self) -> Result<CaughtUp> {
         match self.core.catch_up() {
-            // Settings changed elsewhere can ask for another slice.
             Ok(report) if self.slice_moved()? => Ok(CaughtUp {
                 caught_up: Some(report),
                 hydrated: Some(self.hydrate()?),
@@ -1093,8 +1001,6 @@ impl Folder {
         walked
     }
 
-    /// Whether a scan that can read every directory reaches a bound file at
-    /// `path`, to read it, follow its move or journal it gone.
     fn reaches(&self, lists: &Lists, path: &str) -> bool {
         lists.takes(path) && !in_nested_folder(&self.root_dir, path)
     }
@@ -1103,7 +1009,6 @@ impl Folder {
         self.not_writing_at(lists, path).is_none()
     }
 
-    /// Why the folder does not write at `path`, where it does not.
     fn not_writing_at(&self, lists: &Lists, path: &str) -> Option<&'static str> {
         // The disk is read once: a link that went between two reads would
         // let a path past the lists.
@@ -1120,8 +1025,6 @@ impl Folder {
         barred
     }
 
-    /// Why what is on the disk keeps the folder from writing at `path`,
-    /// whatever its lists take.
     fn barred_on_disk(&self, path: &str) -> Option<&'static str> {
         if !plainly_inside(&self.root_dir, path) {
             Some(LEADS_OUT)
@@ -1134,8 +1037,6 @@ impl Folder {
         }
     }
 
-    /// Runs `pull` and answers with each path the disk kept it from writing
-    /// at, and why.
     fn pull_noting<T>(&self, pull: impl FnOnce() -> T) -> (T, Barred) {
         let set = |noting: Option<Barred>| {
             std::mem::replace(
@@ -1151,9 +1052,6 @@ impl Folder {
         (pulled, set(None).unwrap_or_default())
     }
 
-    /// Whether the disk still keeps the folder from writing at each path, for
-    /// the same reason. No scan tells when one of these goes, since a scan
-    /// neither enters another folder nor follows a link.
     fn still_barred(&self, barred: &Barred) -> bool {
         barred
             .iter()
@@ -1163,7 +1061,6 @@ impl Folder {
 
 const LEADS_OUT: &str = "the path leads out of the folder";
 
-/// Paths the disk kept a pull from writing at, and why.
 pub(super) type Barred = BTreeMap<String, &'static str>;
 
 fn swap_root(root: &Path, fault: &str) {
@@ -1205,8 +1102,6 @@ fn read_file(file: &std::fs::File) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// The directory every command but an add and a removal works: a listed
-/// folder at its listed path, refused where a link now stands in that path.
 fn reached(dir: &Path) -> Result<PathBuf> {
     match registry::reach(dir)? {
         registry::Reached::Listed(entry) => match registry::linked_listing(&entry.dir) {
@@ -1217,8 +1112,6 @@ fn reached(dir: &Path) -> Result<PathBuf> {
     }
 }
 
-/// A root that became a link since it was named is refused by the open with
-/// the system's own error; the walk names the link instead.
 fn not_a_folder(root: &Path) -> CoreError {
     registry::named(root).err().unwrap_or_else(|| {
         CoreError::Invalid(format!(
@@ -1228,15 +1121,11 @@ fn not_a_folder(root: &Path) -> CoreError {
     })
 }
 
-/// One process works a folder at a time: every working path starts from a
-/// `Folder` this makes, so a second opener is refused before it reads or
-/// writes a file, a binding or the server.
 fn working(core: Core) -> Result<Core> {
     core.lock.refuse_unless_writer()?;
     Ok(core)
 }
 
-/// The volume `directory` is on.
 #[cfg(unix)]
 fn device(directory: &Directory) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
@@ -1253,7 +1142,6 @@ fn device(_: &Directory) -> Option<u64> {
     None
 }
 
-// Directories, by inode, that a test has the folder see on another volume.
 #[cfg(all(test, unix))]
 thread_local! {
     static FOREIGN_VOLUME: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1280,8 +1168,6 @@ fn in_nested_folder(root: &Directory, relative: &str) -> bool {
     false
 }
 
-/// A path's directory and name, with where a guarded write or removal there
-/// keeps a file it moves out of the path, and the rows that record it.
 struct Guarded<'a> {
     directory: Directory,
     name: std::ffi::OsString,
@@ -1301,27 +1187,19 @@ impl Guarded<'_> {
     }
 }
 
-/// Whether `dir`, a row's directory, is in the folder's state, which the
-/// folder clears, so nothing is kept beside a file there.
 fn in_state(dir: &str) -> bool {
     Path::new(dir).starts_with(STATE_DIR)
 }
 
-/// Records displacements in the folder's state, and the files kept for the
-/// folder's next report.
 struct Rows<'a> {
     conn: &'a rusqlite::Connection,
     dir: String,
     dir_at: (u64, u64),
     aside: String,
     aside_at: (u64, u64),
-    /// Where a settled row's directory moved within the folder: the binding
-    /// at its recorded path takes the file now at its path there.
     follow: Option<Follow<'a>>,
 }
 
-/// A binding's path, recorded before its directory moved, and the directory
-/// and name its file now has.
 struct Follow<'a> {
     from: String,
     dir: &'a Directory,
@@ -1329,8 +1207,6 @@ struct Follow<'a> {
 }
 
 impl Rows<'_> {
-    /// Clears `displacement`'s row and moves its binding to the file now at
-    /// its path, in one transaction, so a stop between them leaves neither.
     fn clear_following(
         &self,
         displacement: &landing::Displacement,
@@ -1346,10 +1222,6 @@ impl Rows<'_> {
     }
 }
 
-/// `bound`, whose file is now at `follow`'s path: a write cut off before
-/// its bytes were recorded as landed settles against that file, and what
-/// stays bound takes that file's identity, so a scan follows it there as it
-/// follows any moved file.
 fn follow_binding(
     conn: &rusqlite::Connection,
     bound: state::Bound,
@@ -1412,7 +1284,6 @@ impl landing::Ledger for Rows<'_> {
     }
 
     fn clear(&self, displacement: &landing::Displacement) {
-        // A row left is settled again at the next pass, and finds nothing.
         let _ = match &self.follow {
             Some(follow) => self.clear_following(displacement, follow),
             None => state::clear_displaced(self.conn, &displacement.id),
@@ -1452,7 +1323,6 @@ impl landing::Ledger for Rows<'_> {
     }
 
     fn kept(&self, name: &Path, aside: bool, reason: String) {
-        // The file is kept whether or not the report can name it.
         let _ = state::put_kept(
             self.conn,
             &joined(
@@ -1464,7 +1334,6 @@ impl landing::Ledger for Rows<'_> {
     }
 }
 
-/// Whether `path`, relative to the root, has the file name `name`.
 fn named_as(path: &str, name: &str) -> bool {
     Path::new(path).file_name() == Some(std::ffi::OsStr::new(name))
 }
@@ -1477,9 +1346,6 @@ fn joined(dir: &str, name: &str) -> String {
     }
 }
 
-/// Settles `row` in `dir` and `aside`, each with where it now is. Where
-/// `dir` is not where the row recorded it, the binding at the row's path
-/// follows the file to `dir`.
 fn settle_row(
     conn: &rusqlite::Connection,
     row: &state::Displaced,
@@ -1495,7 +1361,6 @@ fn settle_row(
         dir_at: row.dir_at,
         aside: aside_place.to_string(),
         aside_at: row.aside_at,
-        // An absolute `dir` is another folder's, with no binding here to follow.
         follow: (dir_place != row.dir && !Path::new(&row.dir).is_absolute()).then(|| Follow {
             from: joined(&row.dir, &row.displacement.target),
             dir,
@@ -1519,15 +1384,10 @@ fn settle_row(
     Ok(())
 }
 
-/// Whether `found`, a directory's device and inode, is the directory
-/// `recorded` names. A volume mounted again has another device number, so
-/// where the root's is not the one recorded, the inode alone decides.
 fn same_directory(found: (u64, u64), recorded: (u64, u64), root_device: Option<u64>) -> bool {
     found.1 == recorded.1 && (found.0 == recorded.0 || root_device != Some(recorded.0))
 }
 
-/// `row`'s displacement with the files it names on `dir`'s device, where the
-/// volume was mounted again since the row was recorded.
 fn remounted(
     row: &state::Displaced,
     dir: &Directory,
@@ -1552,10 +1412,6 @@ fn remounted(
 }
 
 impl Folder {
-    /// Writes a file into the folder, through `inside`, which every write
-    /// and every rename into the folder passes: refused where the folder's
-    /// directory is gone, so a pull never makes it anew. A file it replaces
-    /// is recorded in `conn` while it is out of its path.
     fn land(
         &self,
         conn: &rusqlite::Connection,
@@ -1577,10 +1433,6 @@ impl Folder {
         )
     }
 
-    /// `land`, for a pull's bulk of files: each only ordered before what is
-    /// written after it, and made durable by [`Folder::flush_landed`], which
-    /// the pull ends with. Ordering is enough only where the file and the
-    /// store that records it share a volume; elsewhere it lands in full.
     fn land_ordered(
         &self,
         conn: &rusqlite::Connection,
@@ -1608,9 +1460,6 @@ impl Folder {
         }
     }
 
-    /// Where `path` is, with what a guarded write or removal there keeps a
-    /// file it moves out of the path by: a file in the folder's state is
-    /// kept in the root, which the state's clearing never reaches.
     fn guarded<'a>(
         &'a self,
         conn: &'a rusqlite::Connection,
@@ -1646,7 +1495,6 @@ impl Folder {
         })
     }
 
-    /// A replacement at the recorded path counts as a missing directory.
     fn displaced_dir(&self, place: &str, at: (u64, u64)) -> std::io::Result<Directory> {
         let directory = self.place_dir(place)?;
         if !same_directory(
@@ -1662,7 +1510,6 @@ impl Folder {
         Ok(directory)
     }
 
-    /// Opens the recorded path without checking the directory's identity.
     fn place_dir(&self, place: &str) -> std::io::Result<Directory> {
         let place = Path::new(place);
         Ok(if place.is_absolute() {
@@ -1680,17 +1527,12 @@ impl Folder {
         })
     }
 
-    /// Whether `row`'s directory, or the one its reserved names are in, is
-    /// not where the row recorded it: moved, gone or replaced.
     fn displaced_away(&self, row: &state::Displaced) -> bool {
         self.displaced_dir(&row.dir, row.dir_at)
             .and_then(|_| self.displaced_dir(&row.aside, row.aside_at))
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }
 
-    /// The bound paths of rows whose directory is not where it was, whose
-    /// write a crash cut off is settled only once the row settles, against
-    /// the file wherever its directory went.
     fn displaced_paths(&self) -> Result<HashSet<String>> {
         Ok(state::displaced(&*self.core.conn()?)?
             .into_iter()
@@ -1700,24 +1542,17 @@ impl Folder {
             .collect())
     }
 
-    /// Settles the bindings a crash left before a write's bytes landed,
-    /// except where the write's row waits for its directory.
     fn settle_landings(&self) -> Result<()> {
         let waiting = self.displaced_paths()?;
         state::settle_landings(&*self.core.conn()?, &self.root_dir, &waiting)
     }
 
-    /// Settles every file a write or a removal moved out of its path and a
-    /// run that stopped did not settle, before anything sweeps or binds. A
-    /// row whose directory is not where it was stays, for a walk to find.
     fn settle_displaced(&self) -> Result<()> {
         let conn = self.core.conn()?;
         let root_device = device(&self.root_dir);
         for row in state::displaced(&conn)? {
             let row = match row {
                 Ok(row) => row,
-                // What it moved stays under its reserved name, which every
-                // scan reports.
                 Err(id) => {
                     state::clear_displaced(&conn, &id)?;
                     continue;
@@ -1746,10 +1581,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Settles each row whose reserved name the walk met in a directory
-    /// that moved within the folder, there: of the files the walk met under
-    /// that name, the one in the row's own directory. Answers whether any
-    /// settled.
     fn settle_found(&self, kept: &[(WalkRoute, String)]) -> Result<bool> {
         let conn = self.core.conn()?;
         let root_device = device(&self.root_dir);
@@ -1786,9 +1617,6 @@ impl Folder {
         Ok(settled)
     }
 
-    /// Each file a row holds under its reserved name in a directory that is
-    /// not where it was, and that the walk did not meet: one the walk met is
-    /// reported where it met it.
     fn unsettled(&self, walked: &[(WalkRoute, String)]) -> Result<Vec<(String, Flagged)>> {
         let conn = self.core.conn()?;
         Ok(state::displaced(&conn)?
@@ -1817,10 +1645,6 @@ impl Folder {
             .collect())
     }
 
-    /// Ends each row whose directory a complete walk of the whole folder
-    /// did not find, nor its reserved name. Its file joins the files kept
-    /// since the last report in the same step, so a pass that ends before it
-    /// reports still leaves the report to the next one.
     fn clear_unfound(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let unfound = self.unsettled(walked)?;
         if unfound.is_empty() {
@@ -1836,9 +1660,6 @@ impl Folder {
         Ok(())
     }
 
-    /// What a pass reports kept: what was kept since the last report,
-    /// including each row's file a pass ended unfound, and each file the walk
-    /// met under a reserved name, each path once.
     fn kept_report(&self, walked: &[(WalkRoute, String)]) -> Result<Vec<Flagged>> {
         let mut report = self.take_kept()?;
         for flagged in self.walked_kept(walked) {
@@ -1849,7 +1670,6 @@ impl Folder {
         Ok(report)
     }
 
-    /// Each file the walk met under a reserved name.
     fn walked_kept<'a>(
         &self,
         walked: &'a [(WalkRoute, String)],
@@ -1863,7 +1683,6 @@ impl Folder {
         })
     }
 
-    /// Why each file kept for a pass to settle is kept, by its path.
     fn retained_reasons(&self) -> HashMap<String, String> {
         let Ok(rows) = self.core.conn().and_then(|conn| state::retained(&conn)) else {
             return HashMap::new();
@@ -1882,7 +1701,6 @@ impl Folder {
             .collect()
     }
 
-    /// The files kept since the last report, each once.
     fn take_kept(&self) -> Result<Vec<Flagged>> {
         Ok(state::take_kept(&*self.core.conn()?)?
             .into_iter()
@@ -1895,10 +1713,6 @@ impl Folder {
             .collect())
     }
 
-    /// Whether `directory`, the folder's root, which the closing flush
-    /// reaches, and the folder's store, which records the landing, are all
-    /// on one volume. A mount can sit anywhere between them. Answers no where
-    /// any cannot be read.
     fn on_one_volume(&self, directory: &Directory) -> bool {
         match (
             device(directory),
@@ -1910,8 +1724,6 @@ impl Folder {
         }
     }
 
-    /// Makes the files `land_ordered` wrote durable, before a run reports
-    /// them written.
     pub(super) fn flush_landed(&self) -> std::io::Result<()> {
         self.unflushed.flush(&self.root_dir)
     }
@@ -1951,14 +1763,10 @@ impl Folder {
             .is_ok_and(|(directory, name)| directory.entry_kind(Path::new(&name)).is_ok())
     }
 
-    /// Whether a regular file is at `path`, as the walk takes one: a directory
-    /// or a symbolic link there is no file.
     fn is_file(&self, path: impl AsRef<Path>) -> bool {
         self.file_at(path.as_ref()).unwrap_or(false)
     }
 
-    /// Whether a regular file is at `path`, as the walk takes one, or why the
-    /// disk cannot say.
     fn file_at(&self, path: &Path) -> std::io::Result<bool> {
         let kind = self
             .location(path, false)
@@ -2006,10 +1814,6 @@ impl Folder {
 }
 
 impl Folder {
-    /// `Some` with why where the folder's directory is not where this handle
-    /// found it: moved, renamed, on a volume no longer mounted, or another
-    /// directory put in its place. Every file would then read as deleted, so
-    /// a pass reads and writes nothing until it is back.
     fn root_gone(&self) -> Option<String> {
         let unavailable = |path: &Path, error: std::io::Error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -2027,7 +1831,6 @@ impl Folder {
         let same = |left: &Directory, right: &Directory| -> std::io::Result<bool> {
             let matches = left.same(right)?;
             if !matches {
-                // A missing birth identity cannot establish replacement.
                 require_birth(identity::born(&left.metadata()?))?;
                 require_birth(identity::born(&right.metadata()?))?;
             }
@@ -2069,7 +1872,6 @@ impl Folder {
         ))
     }
 
-    /// For a command that has nothing to report a gone directory in.
     fn refuse_if_gone(&self) -> Result<()> {
         match self.root_gone() {
             Some(gone) => Err(CoreError::Invalid(gone)),
@@ -2078,14 +1880,11 @@ impl Folder {
     }
 }
 
-/// Held whole, since their other ends may lie outside the slice.
 fn whole_edge_types(settings: &Settings, edge_types: &EdgeTypes, catalog: &Catalog) -> Vec<String> {
     let mut whole = edge_types.written_from_to();
-    // `beneath` walks `parent-of` from rows the slice may not hold.
     if settings.query.beneath.is_some() {
         whole.push(crate::filter::PARENT_OF.into());
     }
-    // A query of files alone holds no document to embed one.
     let documents = settings.names_every_type()
         || settings
             .types()
@@ -2099,7 +1898,6 @@ fn whole_edge_types(settings: &Settings, edge_types: &EdgeTypes, catalog: &Catal
     whole
 }
 
-/// What a scan last read of a file that nothing since has touched.
 struct Unchanged {
     hash: String,
     identity: Option<String>,
@@ -2110,22 +1908,13 @@ struct Walked {
     files: Vec<PathBuf>,
     opened: HashMap<PathBuf, Captured>,
     unread: HashMap<PathBuf, identity::Identity>,
-    /// Files a status trusts to stand as a scan last read them, which a quick
-    /// pass that heard no event for them leaves unlooked at.
     unchanged: HashMap<PathBuf, Unchanged>,
     directories: Vec<Flagged>,
-    /// Why part of a directory went unlisted, unlike a listed file left unread.
     unlisted: Option<String>,
     secrets: Vec<String>,
-    /// Files a crashed write left beside their target.
     left: Vec<(WalkRoute, PathBuf)>,
-    /// Files a write or a removal moved out of their path and left at a
-    /// reserved name, which nothing removes, by path.
     kept: Vec<(WalkRoute, String)>,
-    /// The volume of the directory the walk began at.
     volume: Option<u64>,
-    /// Whether the walk entered a directory on another volume, where a
-    /// change made elsewhere fires no event the root's watch hears.
     crossed: bool,
 }
 
@@ -2154,10 +1943,7 @@ impl Walked {
         self.unlisted.get_or_insert(why);
     }
 
-    /// Flags `dir` for a file in it the walk listed but could not open.
     fn unread_file(&mut self, root: &Path, dir: &Path, error: &std::io::Error) -> String {
-        // Gone while the walk read it: moved or renamed, its files are
-        // somewhere this walk did not look.
         let (flag, reason) = if error.kind() == std::io::ErrorKind::NotFound {
             (
                 "gone",
@@ -2199,8 +1985,6 @@ fn is_loop(_: &std::io::Error) -> bool {
     false
 }
 
-/// Reopening a walked parent must prove every component is the same directory.
-/// Keeping identities instead of descriptors bounds the walk's open files.
 #[derive(Clone)]
 struct WalkRoute {
     root: Directory,
@@ -2251,11 +2035,9 @@ struct Captured {
     route: WalkRoute,
     name: std::ffi::OsString,
     metadata: RefCell<std::fs::Metadata>,
-    /// The clock either side of the stat that took `metadata`.
     looked: Cell<(SystemTime, SystemTime)>,
 }
 
-/// A file's metadata and the clock either side of the stat that took it.
 fn stat_timed(
     file: &std::fs::File,
 ) -> std::io::Result<(std::fs::Metadata, (SystemTime, SystemTime))> {
@@ -2321,8 +2103,6 @@ fn walk(root: &Path, dir: &Path, directory: &Directory, lists: &Lists, walked: &
     walk_at(root, dir, directory, &route, lists, walked);
 }
 
-/// A directory it cannot read is reported and passed over, so one does not
-/// stop the scan of every other.
 fn walk_at(
     root: &Path,
     dir: &Path,
@@ -2396,8 +2176,6 @@ fn walk_at(
     }
 }
 
-/// What the walk makes of a regular file: a file a crashed write left, a file
-/// the folder takes, opened and its metadata captured, or a secret.
 fn take_file(
     (root, dir, directory, route): (&Path, &Path, &Directory, &WalkRoute),
     (name, path, relative): (&std::ffi::OsString, PathBuf, String),
@@ -2431,8 +2209,6 @@ fn take_file(
                 if let Ok(Some((device, inode, born))) = directory.observed_identity(entry)
                     && let Some(identity) = identity::Identity::from_parts(device, inode, born)
                 {
-                    // An identity can prove a move even where unread bytes
-                    // leave the rest of this inventory incomplete.
                     walked.unread.insert(path.clone(), identity);
                 }
                 walked.unread_file(root, dir, &error);
@@ -2473,25 +2249,19 @@ fn one_per_name(
     kept
 }
 
-/// The files a pass found but does not read, by what each carries: such a
-/// file keeps its item.
 #[derive(Default)]
 struct Carriers {
     by_mark: HashMap<String, String>,
     by_id: HashMap<String, Vec<String>>,
-    /// Each such file's identity and id line, by path.
     at: HashMap<String, (Option<String>, Option<String>)>,
 }
 
-/// The file that carries a binding, and the identity to record for it where
-/// only its path named it.
 struct Carrying<'a> {
     key: &'a str,
     identity: Option<&'a str>,
 }
 
 impl Carriers {
-    /// The file that cannot be read and why, since it may carry any item.
     fn of<'a>(
         walked: &Walked,
         files: impl IntoIterator<Item = (&'a Path, &'a str, bool)>,
@@ -2528,10 +2298,6 @@ impl Carriers {
         Ok(carriers)
     }
 
-    /// By identity, then the item's id line, then a file still at the path
-    /// last `recorded` as carrying it that names no other item, since a save
-    /// that replaces a file gives it a new identity. A backup of the bound
-    /// file carries nothing (`backup_of`).
     fn carrying(&self, bound: &state::Bound, recorded: Option<&str>) -> Option<Carrying<'_>> {
         let carries = |key: &&String| !backup_of(&bound.path, key);
         let found = bound
@@ -2563,9 +2329,6 @@ impl Carriers {
     }
 }
 
-/// Whether `key` is the file bound at `bound` with a suffix added, in its
-/// directory: the backup `sed -i.bak` and many editors leave beside a file
-/// they save by renaming the original away.
 fn backup_of(bound: &str, key: &str) -> bool {
     key.strip_prefix(bound)
         .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
@@ -2576,27 +2339,18 @@ struct Scanned {
     path: PathBuf,
     text: String,
     hash: String,
-    /// Device, inode and birth time, where the filesystem gave a usable
-    /// three.
     mark: Option<String>,
-    /// Whether the file has another name on the disk, which may be another
-    /// folder's file.
     linked: bool,
     born: Option<u128>,
     id: Option<String>,
-    /// The version its `marfa_version` line names, where that is one the
-    /// server could have minted.
     line: Option<i64>,
     unreadable: Option<String>,
     deferred: bool,
     source: Option<Vec<u8>>,
-    /// `None` on a volume that keeps no permission.
     executable: Option<bool>,
-    /// An old buffer taken over the file a pull moved, at this file's path.
     folded: bool,
 }
 
-/// The title a rename gives an item, and what the item held under it.
 struct Retitle {
     r#type: String,
     field: String,
@@ -2606,7 +2360,6 @@ struct Retitle {
 }
 
 impl Retitle {
-    /// Why the copy would refuse `title` as the item's, where it would.
     fn refusal(&self, title: &str, catalog: &Catalog) -> Option<CoreError> {
         let mut properties = Map::new();
         properties.insert(self.field.clone(), Value::String(title.into()));
@@ -2644,8 +2397,6 @@ impl Scanned {
         })
     }
 
-    /// The identity a binding records: none for a hard link, whose identity
-    /// another folder's file may share.
     fn recorded_mark(&self) -> Option<String> {
         self.mark.clone().filter(|_| !self.linked)
     }
@@ -2663,7 +2414,6 @@ impl Scanned {
     }
 }
 
-/// A document's front matter and body, read as the scan reads them.
 fn document_of(path: &Path, text: &str) -> document::Document {
     if carries_frontmatter(path) {
         document::read(text)
@@ -2672,12 +2422,9 @@ fn document_of(path: &Path, text: &str) -> document::Document {
     }
 }
 
-/// Keyed by the file's place in the scan.
 type Waiting = HashMap<usize, String>;
 
 impl Folder {
-    /// Whether the copy holds the item, and as bytes rather than as a document.
-    /// The item decides, not the name of the file it is at.
     fn file_item(&self, item_id: &str, catalog: &Catalog) -> Result<bool> {
         Ok(self
             .core
@@ -2701,7 +2448,6 @@ impl Folder {
             .then_some(file_type)
     }
 
-    /// A document's links and lines, to read once every file is bound.
     fn edge_work(&self, file: &Scanned, item_id: &str, bound: Option<&state::Bound>) -> EdgeWork {
         let document = file.document();
         EdgeWork {
@@ -2732,8 +2478,6 @@ impl Folder {
         let embeds = bound.map(|bound| bound.embeds.clone()).unwrap_or_default();
         let lines = bound.map(|bound| bound.lines.clone()).unwrap_or_default();
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
-        // Counted, as a save that queues is, so an answer to an earlier save
-        // reads as earlier than the bytes held here.
         writes.save += i64::from(bound.is_none_or(|bound| bound.content_hash != file.hash));
         let kept = Kept {
             edit_line: bound.and_then(|bound| bound.edit_line),
@@ -2747,8 +2491,6 @@ impl Folder {
         self.bind_scanned(file, item_id, (links, embeds), lines, kept)
     }
 
-    /// Whether a file at `path` takes the name `title` makes, where it was
-    /// in step with the title it showed before, `was`, or that was blank.
     fn follows_title(&self, path: &str, was: Option<&str>, title: &str) -> bool {
         let name = name_of(path);
         !title.trim().is_empty()
@@ -2759,18 +2501,14 @@ impl Folder {
 
 const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
 
-/// How a person is told a file is held for its size.
 const OVER_LIMIT_SAID: &str = "This file is ";
 
-/// The words of a hold the copy made for a file's size, as the error reads.
 fn over_limit_words(held: &str) -> Option<&str> {
     held.strip_prefix(LOCAL_ADMISSION_REFUSAL)?
         .strip_prefix("validation (over_request_limit): ")?
         .strip_prefix(crate::model::OVER_REQUEST_LIMIT_WRITE)
 }
 
-/// What a file's record holds for a write the drain refused unsent for its
-/// size, so the scan judges it as it judges a hold it made itself.
 fn over_limit_held(reason: &str, refusal: Option<&crate::model::Refusal>) -> Option<String> {
     refusal?.request_limit?;
     Some(format!(
@@ -2785,22 +2523,14 @@ fn local_refusal_prefix() -> &'static str {
         .unwrap_or(LOCAL_ADMISSION_REFUSAL)
 }
 
-/// A local refusal as a refused write records it, as the server's reads.
 fn local_refusal_reason(error: &CoreError) -> String {
     format!("{}{error}", local_refusal_prefix())
 }
 
-/// Whether the copy refused the write, a judgement it can make again; the
-/// server's refusal stands until the file changes.
 fn copy_refused(refused: &state::Refused) -> bool {
     refused.reason.starts_with(local_refusal_prefix())
 }
 
-/// What the copy refuses a write for before queueing it: a field the type
-/// does not take, a type it does not hold, a tag or property name the
-/// server would refuse, and an edge, or a move of an item to another type,
-/// that the edge rules refuse. A folder holds the file it refuses as it
-/// holds one the server refuses, and the scan goes on.
 fn local_admission_refusal(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation {code, ..}
         if matches!(code.as_str(), "invalid_properties" | "validation_error"
@@ -2820,7 +2550,6 @@ fn local_properties_refusal(bound: &state::Bound) -> bool {
         .is_some_and(|reason| reason.starts_with(LOCAL_ADMISSION_REFUSAL))
 }
 
-/// The writes the file's record waits on the answer of, by id.
 fn waited_on(bound: &state::Bound) -> Vec<String> {
     bound
         .writes
@@ -2830,22 +2559,17 @@ fn waited_on(bound: &state::Bound) -> Vec<String> {
         .collect()
 }
 
-/// Whether a move was answered that another machine deleted its edge first.
 fn gone_before_its_move(row: &crate::model::QueuedWrite) -> bool {
     row.kind == WriteKind::UpdateEdge
         && row.verdict == Some(crate::model::Verdict::Refused)
         && row.reason.as_deref() == Some("edge_not_found")
 }
 
-/// Kept with the end it named before, so a refusal can point the record back
-/// there.
 struct MovedLine {
     from: String,
     to: state::Line,
 }
 
-/// Read from the row, since the copy may no longer hold the edge once the
-/// server has answered.
 fn moved_line(
     conn: &rusqlite::Connection,
     row: &crate::model::QueuedWrite,
@@ -2917,14 +2641,11 @@ pub struct Drained {
     pub report: crate::DrainReport,
     pub rebased: usize,
     pub gave_way: usize,
-    /// The writes giving way withdrew, which a verdict an earlier drain of
-    /// the same sync told leaves with.
     #[serde(skip)]
     pub(crate) withdrawn: HashSet<String>,
 }
 
 impl Drained {
-    /// Takes in a later drain of the same sync, so the two read as one.
     pub(crate) fn absorb(&mut self, later: Drained) {
         self.report.absorb(later.report);
         self.rebased += later.rebased;
@@ -2943,9 +2664,6 @@ impl Folder {
         self.drain_in(false)
     }
 
-    /// Whether the queue holds a write no drain has answered, as a pull's
-    /// placement or edit leaves one. Taken as yes where the queue cannot be
-    /// read.
     pub(super) fn has_unanswered_writes(&self) -> bool {
         self.core
             .conn()
@@ -2953,16 +2671,10 @@ impl Folder {
             .unwrap_or(true)
     }
 
-    /// `drain`, for a watch where `watched`, which waits out
-    /// `placement::GIVE_WAY_REREAD` before it reads again for a give-way.
     pub(super) fn drain_in(&self, watched: bool) -> Result<Drained> {
         self.drain_keeping(watched).map_err(|cut| cut.error)
     }
 
-    /// `drain_in`, keeping what a drain that ends in an error settled before
-    /// it. The refusals among them are remembered and their files held, as
-    /// for a drain that ends well; nothing is read from the server for them,
-    /// since the error may say the copy can no longer be read from.
     pub(super) fn drain_keeping(
         &self,
         watched: bool,
@@ -2975,8 +2687,6 @@ impl Folder {
             .and_then(|_| self.drain_rebasing(&one, &mut report, &mut rebased))
             .err();
         if let Some(drain_error) = ended {
-            // A refusal that could not be remembered is told in place of the
-            // drain's own error, since a caller that went on would lose it.
             let error = self
                 .remember_refusals(&report)
                 .and_then(|()| self.hold_refused())
@@ -2993,7 +2703,6 @@ impl Folder {
             });
         }
         let settled = (|| {
-            // Queued even where the drain stopped, so the copy holds the edge the line asks for.
             self.make_edges_gone_before_their_move()?;
             let gave_way = self.settle_placements(&mut report, watched)?;
             self.keep_wait(&report)?;
@@ -3015,8 +2724,6 @@ impl Folder {
         }
     }
 
-    /// Drains, and again for as long as the edits the server could not
-    /// apply are rebased, taking each drain's report into `report`.
     fn drain_rebasing(
         &self,
         one: &std::sync::MutexGuard<'_, ()>,
@@ -3042,8 +2749,6 @@ impl Folder {
         }
     }
 
-    /// Read from the queue rather than this drain's report, so a refusal a plain
-    /// device drain was answered holds its file too.
     fn hold_refused(&self) -> Result<()> {
         let conn = self.core.conn()?;
         for mut bound in state::bound_awaiting(&conn)? {
@@ -3095,27 +2800,21 @@ impl Folder {
                     _ => continue,
                 };
                 let change = default_edges::as_default(change, &bound, at);
-                // Left for the next drain that is not stopped to make the edge it asks for.
                 if moved.is_some() && gone_before_its_move(row) {
                     continue;
                 }
-                // A delete of an edge already gone did what it was asked.
                 let gone = row.kind == WriteKind::DeleteEdge
                     && verdict.reason.as_deref() == Some("edge_not_found");
                 let over_limit = verdict
                     .reason
                     .as_deref()
                     .and_then(|reason| over_limit_held(reason, verdict.refusal.as_ref()));
-                // A file's edit carries the whole file, as a title's alone
-                // does not, so an answer to its last save says what became of
-                // the bytes it holds now.
                 let ends_size_hold = over_limit.is_none()
                     && verdict.verdict != Some(crate::model::Verdict::Conflicted)
                     && matches!(change, state::Change::Edit)
                     && save == bound.writes.save
                     && bound.writes.queued[at].line.is_some();
                 match verdict.verdict {
-                    // Held as a hold the scan made, so it is judged again.
                     Some(crate::model::Verdict::Refused) if over_limit.is_some() => {
                         bound.held = over_limit;
                     }
@@ -3128,7 +2827,6 @@ impl Folder {
                             .and_then(|answer| {
                                 answer["error"]["message"].as_str().map(str::to_string)
                             });
-                        // A refused move left the edge where it was, so the record names it there again.
                         if let Some(moved) = &moved {
                             for line in &mut bound.lines {
                                 if *line == moved.to {
@@ -3158,10 +2856,7 @@ impl Folder {
                             refused.save >= save || !change.supersedes(&refused.change)
                         });
                     }
-                    // Answered, its own value set aside in a copy beside the row.
                     Some(crate::model::Verdict::Conflicted) => {}
-                    // Kept with its line spent, since it may have landed;
-                    // released, it is answered here again.
                     Some(crate::model::Verdict::Dead) => continue,
                     _ => continue,
                 }
@@ -3173,7 +2868,6 @@ impl Folder {
                 {
                     bound.held = None;
                 }
-                // A refused edit spends no line.
                 let spent = bound.writes.queued.remove(at).line;
                 if verdict.verdict != Some(crate::model::Verdict::Refused)
                     && let Some(line) = spent
@@ -3190,8 +2884,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Makes the edge a line names where its move was answered that another
-    /// machine deleted the edge first: the line still asks for it.
     fn make_edges_gone_before_their_move(&self) -> Result<usize> {
         let mut made = 0;
         let bounds = state::bound_awaiting(&*self.core.conn()?)?;
@@ -3225,8 +2917,6 @@ impl Folder {
                         (moved.to.other.clone(), bound.item_id.clone())
                     }
                 };
-                // Kept against a restore, the edge would stand in the way of
-                // the one the line asks for (`device/read-back-missing-kept`).
                 if let Some(edge_id) = row.edge_id.as_deref() {
                     let mut conn = self.core.conn()?;
                     let tx = conn.transaction()?;
@@ -3242,7 +2932,6 @@ impl Folder {
                 });
                 changed = true;
                 match made_again {
-                    // Held as the server's refusal of the move would hold it.
                     Err(error) if local_admission_refusal(&error) => {
                         let save = bound.writes.queued.remove(at).save;
                         let refused = state::Refused {
@@ -3269,8 +2958,6 @@ impl Folder {
         Ok(made)
     }
 
-    /// Only the first `ancestor_unavailable` edit of each item: the next was
-    /// made against it, so it goes on its answer, a pass later.
     fn rebase_thinned(&self) -> Result<usize> {
         let queue = crate::store::read_writes(
             &*self.core.conn()?,
@@ -3308,8 +2995,6 @@ impl Folder {
             .get_or_init(|| executable::kept(&self.state_dir))
     }
 
-    /// The pass includes pinned members that the credential's source filter
-    /// hides from listings.
     fn members(&self, settings: &Settings) -> Result<HashSet<String>> {
         Ok(self
             .core
@@ -3336,8 +3021,6 @@ impl Folder {
         crate::fault::hold(|| "folder-render");
         let rendered = self.render_with(item, path, line, catalog, edge_types, lines)?;
         let (names, typed, recorded) = lines;
-        // A file this directory never had is written in the form its
-        // placement holds, through the same rewrite as a file it had.
         if typed.is_none()
             && carries_frontmatter(Path::new(path))
             && let Ok(text) = &rendered.text
@@ -3388,8 +3071,6 @@ impl Folder {
                 lines: Vec::new(),
             });
         }
-        // An embed is the body's reference, as a link is, and attaches a
-        // file the query does not hold.
         let mut embeds: Vec<String> = Vec::new();
         for id in self
             .shown_in(item, path, &body, catalog)?
@@ -3412,8 +3093,6 @@ impl Folder {
         }
         let (names, typed, recorded) = lines;
         let mut front = fields::lines_of(item, typed.map(|document| &document.front))?;
-        // A file that already says when the item happened goes on saying it,
-        // and a blank line stays blank where there is no time to show.
         match typed.and_then(|document| document.front.get(fields::OCCURRED_AT_FIELD)) {
             Some(Value::Null) if !front.contains_key(fields::OCCURRED_AT_FIELD) => {
                 front.insert(fields::OCCURRED_AT_FIELD.into(), Value::Null);
@@ -3464,13 +3143,9 @@ impl Folder {
     }
 }
 
-/// What a render writes lines by: the copy's names, the file's own lines,
-/// and the edges its record says it carried.
 type LinesBy<'a> = (&'a Names, Option<&'a document::Document>, &'a [state::Line]);
 
 struct Rendered {
-    // Byte preservation can fail for one document. Read authority and store
-    // errors from constructing its fields still fail the whole operation.
     text: Result<String>,
     links: Vec<String>,
     embeds: Vec<String>,
@@ -3483,13 +3158,8 @@ struct Kept {
     own: Option<fields::OwnBase>,
     held: Option<String>,
     writes: state::Writes,
-    /// A title line edited away from the title the file's name was made
-    /// from: the field, and what the agreed presentation goes on showing.
     named: Option<(String, Option<Value>)>,
-    /// Bound as a file item, whose binding holds no presentation, as a pull's
-    /// does: its bytes are no text.
     bytes: bool,
-    /// The blob a file item's file was sent as, or last agreed at.
     blob: Option<String>,
 }
 
@@ -3532,7 +3202,6 @@ fn within_settle(
     }
 }
 
-/// What a quick pass compares with what its last read recorded.
 fn stat_metadata(metadata: &std::fs::Metadata) -> Option<String> {
     let modified = metadata
         .modified()
@@ -3561,18 +3230,15 @@ fn bytes_type(path: &Path, catalog: &Catalog) -> Option<String> {
 
 pub const LINK_EDGE: &str = "references";
 
-/// Only a version the server could have minted.
 fn line_of(front: &Map<String, Value>) -> Option<i64> {
     version_named(front.get(VERSION_FIELD)?)
 }
 
 fn version_named(line: &Value) -> Option<i64> {
-    // An editor typing the line as text writes it quoted.
     let number = match line {
         Value::String(text) => text.trim().parse::<f64>().ok()?,
         other => other.as_f64()?,
     };
-    // `1.0` is the version 1; `1.5` names none.
     (number.fract() == 0.0 && number >= 1.0 && number <= i64::MAX as f64).then_some(number as i64)
 }
 
@@ -3584,7 +3250,6 @@ pub struct CaughtUp {
     pub hydrated: Option<crate::model::HydrateReport>,
 }
 
-/// Directory opens enforce the same component rule again when they operate.
 fn plainly_inside(root: &Directory, relative: &str) -> bool {
     let mut directory = root.clone();
     let mut names = relative.split('/').peekable();
@@ -3615,8 +3280,6 @@ fn plainly_inside(root: &Directory, relative: &str) -> bool {
     true
 }
 
-/// The title a renamed document's line says where the person changed it
-/// from the one the file last showed, and it is not the name's.
 fn typed_title(
     bound: &state::Bound,
     document: &document::Document,
@@ -3665,8 +3328,6 @@ mod upgraded_tests;
 mod tests {
     use super::*;
 
-    /// A move queued before its edge was damaged still names the edge's type,
-    /// which is all the folder pass needs of the edge.
     #[test]
     fn a_move_of_an_edge_whose_stored_properties_cannot_be_read_still_names_its_type() {
         use crate::model::{Draft, EdgeDraft, EdgeEdit};
@@ -3724,7 +3385,6 @@ mod tests {
             writes: Default::default(),
         };
         let conn = core.conn().unwrap();
-        // The witness: the readable edge names its type.
         let line = moved_line(&conn, &moved, &bound).unwrap().unwrap();
         assert_eq!(line.to.edge_type, "parent-of");
 
@@ -3902,8 +3562,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(settled, b"original".to_vec());
-        // A run stalled for the whole window between the two calls reads the
-        // file, rightly, so the write is tried again.
         while {
             std::fs::write(&path, b"still writing").unwrap();
             captured.read_settled(Some(settle)).unwrap().is_some()
@@ -3951,16 +3609,13 @@ mod tests {
         assert!(at(millis(0), millis(0)));
         assert!(at(millis(249), millis(10_000)));
         assert!(!at(millis(250), millis(250)));
-        // During the stat: the clock read before it is older than the stamp.
         let during = |after: SystemTime| within_settle(changed, changed - millis(5), after, settle);
         assert!(during(changed + millis(5)));
         assert!(during(changed));
-        // Beyond the stat: another clock's stamp does not hold the file.
         assert!(!during(changed - millis(1)));
     }
 
     thread_local! {
-        /// How many times this thread's scans built a document from a file.
         pub(super) static DOCUMENTS_READ: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
     }
@@ -3970,45 +3625,36 @@ mod tests {
     }
 
     thread_local! {
-        /// How many files this thread's walks opened and took the metadata of.
         pub(super) static FILES_CAPTURED: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
-        /// How many files this thread's scans read the bytes of.
         pub(super) static FILES_READ: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
     }
 
     thread_local! {
-        /// How many times this thread rendered an item's file.
         pub(super) static RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    /// How many files this thread rendered since the last call.
     pub(super) fn rendered() -> usize {
         RENDERED_ITEMS.with(|rendered| rendered.borrow_mut().clear());
         RENDERED.with(|rendered| rendered.replace(0))
     }
 
     thread_local! {
-        /// The items whose file this thread rendered.
         pub(super) static RENDERED_ITEMS: RefCell<std::collections::BTreeSet<String>> =
             const { RefCell::new(std::collections::BTreeSet::new()) };
     }
 
-    /// The items whose file this thread rendered since the last call.
     pub(super) fn rendered_items() -> std::collections::BTreeSet<String> {
         RENDERED.with(|rendered| rendered.set(0));
         RENDERED_ITEMS.with(|rendered| std::mem::take(&mut *rendered.borrow_mut()))
     }
 
     thread_local! {
-        /// How many times this thread walked another folder's directory.
         pub(super) static PEERS_WALKED: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
     }
 
-    /// How many times this thread walked another folder's directory since
-    /// the last call.
     pub(super) fn peers_walked() -> usize {
         PEERS_WALKED.with(|walked| walked.replace(0))
     }
@@ -4025,7 +3671,6 @@ mod tests {
         }
     }
 
-    /// This thread's fixtures skip disk syncs until dropped: not for a test of what a stop keeps.
     pub(super) fn unsynced_fixtures() -> Unsynced {
         UNSYNCED.set(true);
         Unsynced(())
@@ -4039,13 +3684,10 @@ mod tests {
         folder
     }
 
-    /// A folder over a fresh directory, with a copy that holds its settings.
     pub(super) fn scanned_folder() -> (ScannedDir, Folder) {
         scanned_folder_with(serde_json::json!({ "query": {} }), None)
     }
 
-    /// A scanned folder's directory, with the registry of its own the test
-    /// lists its folders in, so no two tests share one.
     pub(super) struct ScannedDir {
         dir: tempfile::TempDir,
         _registry: registry::tests::OwnRegistry,
@@ -4059,8 +3701,6 @@ mod tests {
         }
     }
 
-    /// The same, with these settings and, where given, these types in the
-    /// copy's catalog.
     pub(super) fn scanned_folder_with(
         settings: Value,
         types: Option<Value>,
@@ -4076,8 +3716,6 @@ mod tests {
         )
     }
 
-    /// A folder over a fresh directory, listed in the registry this thread
-    /// already has, whose copy holds the folder item `id` with `settings`.
     pub(super) fn folder_with(
         id: &str,
         settings: Value,
@@ -4088,8 +3726,6 @@ mod tests {
         (dir, folder)
     }
 
-    /// A folder over `dir`, whatever files it already holds, with a fresh
-    /// copy that holds the folder item `id` with `settings`.
     fn folder_over(dir: &Path, id: &str, settings: Value, types: Option<Value>) -> Folder {
         let state = dir.join(STATE_DIR);
         std::fs::create_dir_all(&state).unwrap();
@@ -4119,8 +3755,6 @@ mod tests {
         opened_for_fixture(Folder::open(dir, None).unwrap())
     }
 
-    /// Holds `settings` in the copy's folder row, and the slice they ask in
-    /// its meta, as a hydration under them leaves it.
     pub(super) fn settled_under(folder: &Folder, settings: Value) {
         let conn = folder.core.conn().unwrap();
         crate::store::upsert_item(
@@ -4188,9 +3822,6 @@ mod tests {
         .unwrap();
     }
 
-    /// `folder-setup/copy-query-change-hydrates`: what the copy holds follows the
-    /// query's states and filter, and not a `beneath` the copy cannot narrow
-    /// by or the same states named in another order.
     #[test]
     fn the_copy_moves_with_the_query_it_holds() {
         let (_dir, folder) = scanned_folder();
@@ -4202,7 +3833,6 @@ mod tests {
             }
             settings
         };
-        // The witness: settings the copy was built under have not moved it.
         settled_under(&folder, base.clone());
         assert!(!folder.slice_moved().unwrap());
         for (asked, moves) in [
@@ -4215,8 +3845,6 @@ mod tests {
                 with(serde_json::json!({ "state": ["archived", "active"] })),
                 false,
             ),
-            // The copy holds only the subtree, so a store narrowed before
-            // the copy took `beneath` hydrates again.
             (
                 with(serde_json::json!({ "beneath": "01a00000-0000-7000-8000-0000000000aa" })),
                 true,
@@ -4244,8 +3872,6 @@ mod tests {
     #[test]
     fn a_scanned_file_item_is_bound_with_no_text_copy_of_its_bytes() {
         let (dir, folder) = scanned_folder();
-        // Lone continuation bytes, none of them UTF-8, so a lossy decode
-        // would triple them.
         let binary: Vec<u8> = (0..1 << 20).map(|at| 0x80 | (at % 64) as u8).collect();
         std::fs::write(dir.path().join("archive.bin"), &binary).unwrap();
         std::fs::write(dir.path().join("table.csv"), "a,b\n1,2\n".repeat(1 << 16)).unwrap();
@@ -4254,7 +3880,6 @@ mod tests {
         assert_eq!(report.created, 3, "{report:?}");
         let conn = folder.core.conn().unwrap();
         let bound = |path: &str| state::bound_at(&conn, path).unwrap().unwrap();
-        // The witness: a document's binding holds its presentation.
         assert!(bound("note.md").presentation.is_some());
         for path in ["archive.bin", "table.csv"] {
             let bound = bound(path);
@@ -4276,12 +3901,10 @@ mod tests {
 
     #[test]
     fn a_file_item_renamed_to_a_document_name_stays_a_file_item_and_is_not_decoded() {
-        // Lone continuation bytes, none of them UTF-8.
         let binary: Vec<u8> = (0..1 << 16).map(|at| 0x80 | (at % 64) as u8).collect();
         for name in ["archive.md", "archive.markdown", "archive.txt"] {
             let (dir, folder) = scanned_folder();
             std::fs::write(dir.path().join("archive.bin"), &binary).unwrap();
-            // The witness: a note's rename does build its document.
             std::fs::write(dir.path().join("note.md"), "a note\n").unwrap();
             assert_eq!(folder.scan().unwrap().created, 2);
             let item = |path: &str| {
@@ -4329,7 +3952,6 @@ mod tests {
 
     #[test]
     fn a_file_item_at_a_document_name_is_sent_as_bytes_whatever_they_hold() {
-        // Valid UTF-8, each a block that does not parse as frontmatter.
         for (label, edited) in [
             ("unclosed list", "---\ntitle: [unclosed\n---\nbody\n"),
             ("duplicate key", "---\ntitle: a\ntitle: b\n---\nbody\n"),
@@ -4337,7 +3959,6 @@ mod tests {
         ] {
             let (dir, folder) = scanned_folder();
             std::fs::write(dir.path().join("archive.bin"), [0x80; 4096]).unwrap();
-            // The witness: a note with the same bytes is held.
             std::fs::write(dir.path().join("note.md"), "a note\n").unwrap();
             assert_eq!(folder.scan().unwrap().created, 2);
             std::fs::write(dir.path().join("note.md"), edited).unwrap();
@@ -4383,10 +4004,8 @@ mod tests {
             let conn = folder.core.conn().unwrap();
             state::bound_at(&conn, "note.md").unwrap().unwrap().item_id
         };
-        // Latin-1, as an older editor saves it, moved to another name.
         let mut latin1 = format!("---\nmarfa_id: {item_id}\n---\ncaf").into_bytes();
         latin1.extend([0xe9, b'\n']);
-        // Much more of it is not text than the id line is.
         latin1.extend((0..1 << 16).map(|at| 0x80 | (at % 64) as u8));
         std::fs::remove_file(dir.path().join("note.md")).unwrap();
         std::fs::write(dir.path().join("cafe.md"), &latin1).unwrap();
@@ -4444,9 +4063,7 @@ mod tests {
 
     #[test]
     fn a_file_item_at_a_document_name_gets_no_size_warning() {
-        // 200 KB of control characters, each sent as six: past the limit.
         let valid = "\u{1}".repeat(200_000);
-        // Lone continuation bytes, each three as replacement characters.
         let invalid: Vec<u8> = vec![0x80; 400_000];
         for (name, bytes) in [("big.md", valid.as_bytes()), ("big.txt", &invalid)] {
             let (dir, folder) = scanned_folder_with(
@@ -4463,7 +4080,6 @@ mod tests {
                 ])),
             );
             std::fs::write(dir.path().join("big.bin"), bytes).unwrap();
-            // The witness: a note this size is warned of.
             std::fs::write(dir.path().join("note.md"), &valid).unwrap();
             let report = folder.scan().unwrap();
             assert_eq!(report.created, 2, "{report:?}");
@@ -4474,7 +4090,6 @@ mod tests {
             let report = folder.scan().unwrap();
             assert_eq!(report.renamed, 1, "{name}: {report:?}");
             assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
-            // Edited at the document name, it still goes up as bytes.
             std::fs::write(dir.path().join(name), [bytes, b"."].concat()).unwrap();
             let report = folder.scan().unwrap();
             assert_eq!(report.updated, 1, "{name}: {report:?}");
@@ -4499,9 +4114,6 @@ mod tests {
             };
             let bound = held(&folder);
 
-            // An editor empties the file before it writes. The witnesses: a
-            // note emptied is sent empty, and a new file in the same scan is
-            // sent.
             std::fs::write(dir.path().join(name), b"").unwrap();
             std::fs::write(dir.path().join("note.md"), "").unwrap();
             std::fs::write(dir.path().join("witness.bin"), [7, 7, 1]).unwrap();
@@ -4520,7 +4132,6 @@ mod tests {
             assert_eq!(waiting.content_hash, bound.content_hash, "{name}");
             assert!(waiting.held.is_none(), "{name}: {:?}", waiting.held);
 
-            // Written whole, it goes up as the item's new bytes.
             let edited = [bytes.as_slice(), b"."].concat();
             std::fs::write(dir.path().join(name), &edited).unwrap();
             let report = folder.scan().unwrap();
@@ -4529,8 +4140,6 @@ mod tests {
         }
     }
 
-    /// A file item at `notes.md` that has been moved to `moved.md`, and a new
-    /// note written at `notes.md` in its place, before the next scan.
     fn note_where_a_file_item_was(note: &str) -> (ScannedDir, Folder, String) {
         let (dir, folder) = scanned_folder();
         std::fs::write(dir.path().join("archive.bin"), [0x83; 4096]).unwrap();
@@ -4576,7 +4185,6 @@ mod tests {
             text.contains("title: Fresh") && text.contains("the body\n"),
             "the note's file lost its frontmatter or its body: {text}"
         );
-        // The note's embed is followed, as any note's is.
         assert!(
             bound("y.png").is_some(),
             "an embed in the new note was not followed"
@@ -4585,7 +4193,6 @@ mod tests {
 
     #[test]
     fn a_note_that_takes_a_file_items_name_is_not_sent_as_its_bytes() {
-        // A watch pass settles first; a plain scan does not.
         for watching in [true, false] {
             let (dir, folder) = scanned_folder();
             let bytes = vec![0x84; 4096];
@@ -4599,9 +4206,6 @@ mod tests {
             let note_item = bound("note.md").unwrap().item_id;
             assert_ne!(file_item.item_id, note_item);
 
-            // The note's file, with its id line, written whole at another
-            // path and put over the file item's file: a new inode at
-            // `notes.md`. The note's old file is gone.
             let note = format!("---\nmarfa_id: {note_item}\n---\na note\n").into_bytes();
             std::fs::write(dir.path().join("note.tmp"), &note).unwrap();
             std::fs::rename(dir.path().join("note.tmp"), dir.path().join("notes.md")).unwrap();
@@ -4613,7 +4217,6 @@ mod tests {
                     .scan_watching(true, Duration::from_secs(3600))
                     .unwrap();
                 missing += report.missing;
-                // A note is sent as soon as it is read, however new its file.
                 assert!(report.settling.is_empty(), "{report:?}");
                 assert_eq!(bound("notes.md").unwrap().item_id, note_item, "{report:?}");
             }
@@ -4642,8 +4245,6 @@ mod tests {
         }
     }
 
-    /// Settings whose default type takes a note of 200 KB, so a note past the
-    /// size warning is created and warned of.
     fn large_text_folder() -> (ScannedDir, Folder) {
         scanned_folder_with(
             serde_json::json!({ "query": {}, "defaults": { "type": "user.large_text" } }),
@@ -4662,9 +4263,7 @@ mod tests {
 
     #[test]
     fn status_reads_a_file_item_at_a_document_name_as_its_item() {
-        // Lone continuation bytes, none of them UTF-8.
         let binary: Vec<u8> = (0..4096).map(|at| 0x80 | (at % 64) as u8).collect();
-        // 200 KB of control characters, each sent as six: past the warning.
         let large = "\u{1}".repeat(200_000);
         let mut latin1 = b"caf".to_vec();
         latin1.extend([0xe9, b'\n']);
@@ -4677,13 +4276,10 @@ mod tests {
             let (archive, big) = (format!("archive.{ext}"), format!("large.{ext}"));
             std::fs::rename(path("archive.bin"), path(&archive)).unwrap();
             std::fs::rename(path("large.bin"), path(&big)).unwrap();
-            // The witnesses: a new document that is not UTF-8 is held, and a
-            // new note this size is warned of.
             let cafe = format!("cafe.{ext}");
             std::fs::write(path(&cafe), &latin1).unwrap();
             std::fs::write(path("note.md"), &large).unwrap();
 
-            // Before the scan that follows the renames, and after it.
             for when in ["renamed", "scanned"] {
                 let status = folder.status().unwrap();
                 let of = |name: &str| {
@@ -4735,8 +4331,6 @@ mod tests {
             };
             let before = bound(&folder);
 
-            // Still being written, in place. The witness: a file that is no
-            // document, changed beside it, waits too.
             let edited = [bytes.as_slice(), b"."].concat();
             std::fs::write(dir.path().join(name), &edited).unwrap();
             std::fs::write(dir.path().join("witness.bin"), [7, 7, 6]).unwrap();
@@ -4749,7 +4343,6 @@ mod tests {
             assert_eq!(waiting.item_id, before.item_id, "{name}");
             assert_eq!(waiting.content_hash, before.content_hash, "{name}");
 
-            // Settled, the next quick pass reads it.
             let report = folder.scan_watching(false, Duration::ZERO).unwrap();
             assert_eq!(report.updated, 1, "{name}: {report:?}");
             assert_eq!(bound(&folder).content_hash, state::hash(&edited), "{name}");
@@ -4790,7 +4383,6 @@ mod tests {
             let report = folder.scan().unwrap();
             assert_eq!(report.created, 1, "{name}: {report:?}");
             std::fs::rename(path("archive.mp3"), path(name)).unwrap();
-            // The witness: a note's embed in the same scan is followed.
             std::fs::write(path("note.md"), "a note\n![[y.png]]\n").unwrap();
             std::fs::write(path("y.png"), [7, 7, 8]).unwrap();
             let report = folder.scan().unwrap();
@@ -4814,8 +4406,6 @@ mod tests {
 
     #[test]
     fn a_file_item_moved_from_a_document_name_is_followed_whatever_the_query_says() {
-        // The witness first: from a name that is no document, the move is
-        // followed though the query holds no type for `archive.bin`.
         for via in [None, Some("notes.md"), Some("notes.markdown")] {
             let (dir, folder) = scanned_folder_with(
                 serde_json::json!({ "query": { "types": ["core.note", "core.file.audio"] } }),
@@ -4913,7 +4503,6 @@ mod tests {
             Err(WatchError::Core(CoreError::FirstSyncWaiting))
         ));
 
-        // The witness: confirmed, the same calls are not refused for waiting.
         assert!(folder.confirm_first_sync().unwrap());
         assert!(!folder.confirm_first_sync().unwrap());
         assert!(!matches!(folder.pull(), Err(CoreError::FirstSyncWaiting)));
@@ -4934,7 +4523,6 @@ mod tests {
             |error: std::result::Result<(), CoreError>| matches!(error, Err(CoreError::SyncPaused));
         let stop = AtomicBool::new(false);
 
-        // The witness: before the pause none of these is refused for it.
         assert!(!folder.is_paused().unwrap());
         assert!(!paused(folder.pull().map(drop)));
 
@@ -4965,7 +4553,6 @@ mod tests {
         assert!(Folder::paused_at(dir.path()));
         drop(folder);
 
-        // Kept in the directory's own store, so a new open still finds it.
         let folder = Folder::open(dir.path(), None).unwrap();
         assert!(folder.is_paused().unwrap());
         assert!(Folder::paused_at(dir.path()));
@@ -5006,7 +4593,6 @@ mod tests {
             })
         };
 
-        // The witness: a folder that watches everything reports none.
         folder.health_observe(false, true, None, None, false);
         assert_eq!(unwatched(&folder), None);
 
@@ -5022,7 +4608,6 @@ mod tests {
         folder.health_observe(false, true, None, None, false);
         assert_eq!(unwatched(&folder), None);
 
-        // A watch that ends leaves the stored report saying none.
         folder
             .unwatched
             .store(3, std::sync::atomic::Ordering::SeqCst);
@@ -5036,14 +4621,10 @@ mod tests {
         assert_eq!(unwatched(&folder), None);
     }
 
-    /// A folder holding one bound note per name, scanned until the notes are
-    /// at rest: the first scan binds each and writes its id line, the second
-    /// takes in what the first wrote and records each file's size and time.
     fn settled_notes(names: &[&str]) -> (ScannedDir, Folder) {
         settled_notes_in(serde_json::json!({ "query": {} }), names)
     }
 
-    /// `settled_notes` over a folder with these settings.
     fn settled_notes_in(settings: Value, names: &[&str]) -> (ScannedDir, Folder) {
         let (dir, folder) = scanned_folder_with(settings, None);
         for name in names {
@@ -5056,9 +4637,6 @@ mod tests {
         (dir, folder)
     }
 
-    /// Changes `body` to `edit` in the note at `path`, in place, so its size,
-    /// time and identity are what the last read recorded. Only a pass that
-    /// reads the file sees it.
     fn edit_unseen(path: &Path, edit: &str) {
         let before = std::fs::metadata(path).unwrap().modified().unwrap();
         let text = std::fs::read_to_string(path).unwrap();
@@ -5082,9 +4660,6 @@ mod tests {
             .to_string()
     }
 
-    // The settle time for `scan_watching`, which only a file that is not a
-    // document waits on. No server answers in these tests, so a bound note
-    // whose write is unanswered counts as `waiting`, not `unchanged`.
     pub(super) const QUICK: Duration = Duration::from_secs(3600);
 
     #[test]
@@ -5096,13 +4671,10 @@ mod tests {
         assert_eq!(report.updated + report.created + report.renamed, 0);
         assert!(body_of(&folder, "a.md").starts_with("body"));
 
-        // The witness: a full pass over the same state reads the file and
-        // takes the edit.
         let report = folder.scan_watching(true, QUICK).unwrap();
         assert_eq!(report.updated, 1, "{report:?}");
         assert!(body_of(&folder, "a.md").starts_with("bad1"));
 
-        // So does a plain scan.
         edit_unseen(&dir.path().join("b.md"), "bad2");
         let report = folder.scan().unwrap();
         assert_eq!(report.updated, 1, "{report:?}");
@@ -5113,11 +4685,9 @@ mod tests {
     fn a_quick_pass_reads_a_file_whose_size_or_time_changed() {
         let (dir, folder) = settled_notes(&["a.md", "b.md", "c.md", "d.md"]);
         let path = |name: &str| dir.path().join(name);
-        // a: another size.
         let mut text = std::fs::read_to_string(path("a.md")).unwrap();
         text.push_str("more\n");
         std::fs::write(path("a.md"), text).unwrap();
-        // b: the same size and new bytes, with another time.
         edit_unseen(&path("b.md"), "bad1");
         let earlier =
             std::fs::metadata(path("b.md")).unwrap().modified().unwrap() - Duration::from_secs(5);
@@ -5127,7 +4697,6 @@ mod tests {
             .unwrap()
             .set_modified(earlier)
             .unwrap();
-        // c: unseen, as in the witness.
         edit_unseen(&path("c.md"), "bad2");
         let report = folder.scan_watching(false, QUICK).unwrap();
         assert_eq!(report.updated, 2, "{report:?}");
@@ -5142,7 +4711,6 @@ mod tests {
     fn a_quick_pass_finds_a_copy_of_a_bound_file_and_rereads_the_original() {
         let (dir, folder) = settled_notes(&["a.md", "b.md"]);
         let path = |name: &str| dir.path().join(name);
-        // The copy names the item the original is bound to.
         let item_id = state::bound_at(&folder.core.conn().unwrap(), "a.md")
             .unwrap()
             .unwrap()
@@ -5152,12 +4720,10 @@ mod tests {
             format!("---\nmarfa_id: {item_id}\ntitle: a.md\n---\nbody\n"),
         )
         .unwrap();
-        // Neither original changed in size or time, so only a read sees these.
         edit_unseen(&path("a.md"), "bad1");
         edit_unseen(&path("b.md"), "bad2");
         let report = folder.scan_watching(false, QUICK).unwrap();
         assert!(body_of(&folder, "b.md").starts_with("body"), "{report:?}");
-        // The original was read: its edit was taken, and the copy was too.
         assert!(body_of(&folder, "a.md").starts_with("bad1"), "{report:?}");
         assert!(
             state::bound_at(&folder.core.conn().unwrap(), "copy.md")
@@ -5176,14 +4742,10 @@ mod tests {
         );
     }
 
-    /// A note a pull moved from `a.md` to `moved.md`, and an editor's save of
-    /// its old buffer, with another body, at `a.md` in a new file.
     fn moved_note_with_a_stale_save() -> (ScannedDir, Folder, String) {
         moved_note_with_a_save("a.md", "a.md")
     }
 
-    /// A note at `from` a pull moved to `moved.md`, and a save of its old
-    /// buffer, with another body, at `save` in a new file.
     fn moved_note_with_a_save(from: &str, save: &str) -> (ScannedDir, Folder, String) {
         let (dir, folder) = settled_notes(&[from]);
         let item_id = bound_item(&folder, from).unwrap();
@@ -5192,13 +4754,10 @@ mod tests {
         (dir, folder, item_id)
     }
 
-    /// A note naming `item_id` at a version older than its move, with
-    /// `title` and `body`.
     fn old_buffer(item_id: &str, title: &str, body: &str) -> String {
         format!("---\nmarfa_id: {item_id}\nmarfa_version: 3\ntitle: {title}\n---\n{body}\n")
     }
 
-    /// As a pull's move of the file bound at `from` to `to` leaves the folder.
     fn moved_by_a_pull(dir: &ScannedDir, folder: &Folder, item_id: &str, from: &str, to: &str) {
         std::fs::rename(dir.path().join(from), dir.path().join(to)).unwrap();
         let conn = folder.core.conn().unwrap();
@@ -5223,8 +4782,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Whether `dir` holds `one` and `other` as two files, as a volume that
-    /// keeps their case or Unicode form apart does.
     fn keeps_apart(dir: &Path, one: &str, other: &str) -> bool {
         let probe = dir.join(one);
         std::fs::write(&probe, b"").unwrap();
@@ -5233,7 +4790,6 @@ mod tests {
         apart
     }
 
-    /// The two bindings an interrupted move leaves, with an optional landing.
     fn cut_off_move(landing: bool) -> (ScannedDir, Folder, String) {
         let (dir, folder) = settled_notes(&["a.md"]);
         let item_id = landed(&folder, "a.md");
@@ -5286,7 +4842,6 @@ mod tests {
         let report = folder.scan().unwrap();
         assert_eq!((report.created, report.updated), (0, 1), "{report:?}");
         assert!(report.flagged.is_empty(), "{report:?}");
-        // The save took the moved file's place; no file is left at the old path.
         assert_eq!(read(dir.path(), "a.md"), None);
         assert_eq!(read(dir.path(), "moved.md"), Some(save));
         let conn = folder.core.conn().unwrap();
@@ -5296,7 +4851,6 @@ mod tests {
             .map(|bound| (bound.path, bound.item_id))
             .collect();
         assert_eq!(bound, [("moved.md".to_string(), item_id.clone())]);
-        // An old buffer taken is no edit of the moved file: the record stays.
         assert!(state::moved_from(&conn).unwrap().contains_key(&item_id));
         assert!(state::stale_waits(&conn).unwrap().is_empty());
         drop(conn);
@@ -5323,14 +4877,12 @@ mod tests {
         assert_eq!(read(dir.path(), "a.md"), Some(save.clone()));
         assert_eq!(read(dir.path(), "moved.md"), Some(moved));
         let conn = folder.core.conn().unwrap();
-        // Held in this pass alone: no record keeps it, and no item is made.
         assert!(state::stale_waits(&conn).unwrap().is_empty());
         assert!(state::bound_at(&conn, "a.md").unwrap().is_none());
         assert!(state::moved_from(&conn).unwrap().contains_key(&item_id));
         drop(conn);
         assert!(body_of(&folder, "moved.md").starts_with("body"));
 
-        // The witness: the scan that writes files takes the same save.
         let report = folder.scan().unwrap();
         assert!(report.flagged.is_empty(), "{report:?}");
         assert_eq!(read(dir.path(), "a.md"), None);
@@ -5364,16 +4916,12 @@ mod tests {
             assert_eq!(waits["a.md"].hash, state::hash(save.as_bytes()));
             assert!(state::bound_at(&conn, "a.md").unwrap().is_none());
             drop(conn);
-            // The moved file's own edit is not the save's to lose.
             assert!(
                 read(dir.path(), "moved.md").unwrap().contains("edit"),
                 "{keeping}"
             );
-            // Either mode sends it: keeping files withholds only file writes.
             let kept = body_of(&folder, "moved.md");
             assert!(kept.starts_with("edit"), "{keeping}: {kept}");
-            // Held until the save changes, though the edit has ended the
-            // record of the move.
             assert!(
                 !state::moved_from(&folder.core.conn().unwrap())
                     .unwrap()
@@ -5426,8 +4974,6 @@ mod tests {
         std::fs::rename(dir.path().join("w.md"), dir.path().join("W.md")).unwrap();
         folder.scan().unwrap();
         assert_eq!(bound_paths(&folder), [("W.md".into(), item_id.clone())]);
-        // A record of a move from the old name, so only the hold keeps the
-        // new file from being taken for an old buffer.
         state::set_moved_from(
             &folder.core.conn().unwrap(),
             &item_id,
@@ -5489,8 +5035,6 @@ mod tests {
         assert!(body_of(&folder, "moved.md").starts_with("stal"));
     }
 
-    /// As if the copy had synced and the server had taken the folder's
-    /// create of the file's item, so a pull reaches it, and the item's id.
     pub(super) fn landed(folder: &Folder, path: &str) -> String {
         use crate::store::{self, meta_set};
         let conn = folder.core.conn().unwrap();
@@ -5510,8 +5054,6 @@ mod tests {
         item_id
     }
 
-    /// `settled_notes`, each note's create answered as a server would, so a
-    /// watch's pass over them finds nothing to do.
     fn answered_notes(names: &[&str]) -> (ScannedDir, Folder) {
         answered_notes_in(serde_json::json!({ "query": {} }), names)
     }
@@ -5530,17 +5072,12 @@ mod tests {
         (dir, folder)
     }
 
-    /// `answered_notes`, with a server that answers nothing it is not
-    /// scripted to, and passes of a watch run over it until one renders
-    /// nothing: the first renders each note, and the next takes in what the
-    /// first wrote.
     pub(super) fn watched_notes(
         names: &[&str],
     ) -> (ScannedDir, Folder, crate::scripted::Scripted, watch::Passes) {
         watched_notes_in(serde_json::json!({ "query": {} }), names)
     }
 
-    /// `watched_notes` over a folder with these settings.
     pub(super) fn watched_notes_in(
         settings: Value,
         names: &[&str],
@@ -5566,7 +5103,6 @@ mod tests {
         (dir, folder, server, passes)
     }
 
-    /// Runs quick passes until one renders nothing, which the third must.
     pub(super) fn settle(folder: &Folder, passes: &mut watch::Passes) {
         for _ in 0..3 {
             passes.run(folder, false).unwrap();
@@ -5593,8 +5129,6 @@ mod tests {
         files
     }
 
-    /// Changes the note's body in the copy, as a catch-up applying the
-    /// server's change does.
     fn changed_on_the_server(folder: &Folder, path: &str, body: &str) {
         let conn = folder.core.conn().unwrap();
         let item_id = state::bound_at(&conn, path).unwrap().unwrap().item_id;
@@ -5616,8 +5150,6 @@ mod tests {
             assert_eq!(rendered(), 0, "a quiet pass, full: {full}");
             assert_eq!(files_of(dir.path()), files);
 
-            // The witness: the same pass over a copy the server changed
-            // renders the files and writes the change.
             changed_on_the_server(&folder, "a.md", body);
             passes.run(&folder, full).unwrap();
             assert!(rendered() > 0, "full: {full}");
@@ -5646,11 +5178,9 @@ mod tests {
     }
 
     thread_local! {
-        /// How many items this thread's pulls read from the copy.
         pub(super) static READ_ITEMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    /// How many items this thread's pulls read since the last call.
     fn read_items() -> usize {
         READ_ITEMS.with(|read| read.replace(0))
     }
@@ -5666,7 +5196,6 @@ mod tests {
         let linking = id_at(&folder, "n00.md");
         let mut selection = selective::Selection::default();
         settle_selecting(&folder, &mut selection);
-        // The witness: a pull of every item reads the whole copy.
         read_items();
         folder.pull().unwrap();
         assert!(read_items() >= paths.len());
@@ -5702,9 +5231,6 @@ mod tests {
                     renamed_on_the_server(&folder, "n01.md", "bee", "bee.md");
                 }
                 "copy changed" => {
-                    // Another item answering to the name the link uses reaches
-                    // the linking file through the names alone, which the
-                    // failed attempts brought up to date.
                     let id = id_at(&folder, "n09.md");
                     folder.core.conn().unwrap().execute(
                         "UPDATE items SET properties = json_set(properties, '$.title', 'bee'), version = version + 1 WHERE id = ?1",
@@ -5746,7 +5272,6 @@ mod tests {
         }
     }
 
-    /// The ends the folder holds a pin of, sorted.
     fn held_ends(folder: &Folder) -> Vec<String> {
         let mut ends: Vec<String> = state::edge_ends(&folder.core.conn().unwrap())
             .unwrap()
@@ -5765,7 +5290,6 @@ mod tests {
             serde_json::json!({ "query": { "types": ["core.note"] } }),
             &["a.md", "b.md"],
         );
-        // Tasks outside the folder's query, each the end of one note's line.
         {
             let conn = folder.core.conn().unwrap();
             for (id, edge, note) in [(X, "about-x", "a.md"), (Y, "about-y", "b.md")] {
@@ -5798,7 +5322,6 @@ mod tests {
         );
 
         changed_on_the_server(&folder, "a.md", "from the server");
-        // A pass the server's follow wakes.
         passes.run(&folder, false).unwrap();
         assert_eq!(held_ends(&folder), [X, Y], "the pass that took the change");
         read_items();
@@ -5851,8 +5374,6 @@ mod tests {
                 "UPDATE items SET properties = json_set(properties, '$.title', ?2), version = version + 1 WHERE id = ?1",
                 [&c, title],
             ).unwrap();
-            // The read set passes the limit, so the full pull runs in its
-            // place, with the names the narrow pull brought up to date.
             selective::ATTACHED_LIMIT.with(|limit| limit.set(0));
             rendered_items();
             folder.pull_selecting(&mut selection).unwrap();
@@ -5883,8 +5404,6 @@ mod tests {
         let mut selection = selective::Selection::default();
         settle_selecting(&folder, &mut selection);
 
-        // The server refused the placement, which the copy took back, and the
-        // key's grant has not changed since.
         folder.withhold(&id, "n00.md").unwrap();
         folder
             .core
@@ -5922,7 +5441,6 @@ mod tests {
             serde_json::json!({ "query": { "types": ["core.note"] } }),
             &["a.md"],
         );
-        // A task the copy does not hold, which a pin reads from the server.
         server.on(
             "/items/bulk-get",
             vec![crate::scripted::certified(crate::scripted::json(
@@ -5972,8 +5490,6 @@ mod tests {
             serde_json::json!({ "query": { "types": ["core.note"] } }),
             &["a.md", "b.md", "c.md"],
         );
-        // A task titled as a note's file is, which a pin reads from the
-        // server.
         server.on(
             "/items/bulk-get",
             vec![crate::scripted::certified(crate::scripted::json(
@@ -6040,8 +5556,6 @@ mod tests {
         );
         renamed_on_the_server(&folder, "b.md", "bee", "bee.md");
         settle_selecting(&folder, &mut selection);
-        // The link names the item by its new title (`folder-documents/body-link-retitled`),
-        // so it still carries the edge.
         let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
         assert!(text.contains("[[bee]]"), "{text}");
         assert!(!text.contains("references:"), "{text}");
@@ -6307,8 +5821,6 @@ mod tests {
             .item_id
     }
 
-    /// A `references` edge from the item at `from` to the item at `to`, as a
-    /// catch-up takes one in.
     fn referenced_on_the_server(folder: &Folder, id: &str, from: &str, to: &str) {
         let edge = crate::store::testing::wire_edge(
             id,
@@ -6319,8 +5831,6 @@ mod tests {
         crate::store::put_server_edge(&folder.core.conn().unwrap(), &edge).unwrap();
     }
 
-    /// Retitles the item at `path` and moves its file to `to`, as a catch-up
-    /// taking in the server's change to both does.
     fn renamed_on_the_server(folder: &Folder, path: &str, title: &str, to: &str) {
         let id = id_at(folder, path);
         let place = folder
@@ -6344,7 +5854,6 @@ mod tests {
         crate::store::put_server_edge(&conn, &edge).unwrap();
     }
 
-    /// A note titled `title` the server places at `path`.
     fn titled_remotely(folder: &Folder, id: &str, title: &str, path: &str) {
         let conn = folder.core.conn().unwrap();
         crate::store::upsert_item(
@@ -6365,9 +5874,6 @@ mod tests {
         crate::store::put_server_edge(&conn, &edge).unwrap();
     }
 
-    /// Runs quick passes until one renders nothing, answering the items the
-    /// others rendered. A file's move can come after another file showing
-    /// its item rendered, which the next pass renders again.
     fn quieted(folder: &Folder, passes: &mut watch::Passes) -> std::collections::BTreeSet<String> {
         rendered_items();
         let mut items = std::collections::BTreeSet::new();
@@ -6382,11 +5888,6 @@ mod tests {
         panic!("five passes over a folder after one change each rendered files");
     }
 
-    /// Makes a series of changes to a watched folder's copy, each
-    /// followed by quick passes until one renders nothing, and after each
-    /// pulls once as a one-off pull does, rendering every file. Answers the
-    /// first change after which that pull wrote a file, where the watch's
-    /// choice of the files to render left out one a change reached.
     fn first_missed(neighbors_left_out: bool) -> Option<&'static str> {
         let (dir, folder, _server, mut passes) = watched_notes(&["a.md", "b.md", "c.md", "d.md"]);
         selective::LEAVE_OUT_NEIGHBORS.with(|left_out| left_out.set(neighbors_left_out));
@@ -6433,8 +5934,6 @@ mod tests {
         assert_eq!(first_missed(false), None);
     }
 
-    /// The witness: a choice that leaves out the files showing a changed
-    /// item is caught.
     #[test]
     fn a_watch_pull_that_leaves_out_a_file_a_change_reaches_is_caught() {
         assert_eq!(first_missed(true), Some("b renamed"));
@@ -6454,7 +5953,6 @@ mod tests {
         assert!(text.contains("[[b.md]]"), "{text}");
         settle(&folder, &mut passes);
 
-        // The witness: the first pull of a watch renders every file.
         let mut fresh = watch::Passes::default();
         fresh.run(&folder, false).unwrap();
         assert_eq!(
@@ -6484,7 +5982,6 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
         assert!(!text.ends_with("missed"), "{text}");
 
-        // Within the hour, a full pass of the quiet folder renders nothing.
         passes.run(&folder, true).unwrap();
         assert_eq!(rendered(), 0);
         assert_eq!(passes.missed, Vec::<String>::new());
@@ -6500,7 +5997,6 @@ mod tests {
         assert_eq!(passes.missed, ["a.md"]);
     }
 
-    /// An item the server places at `path`, which the folder has no file of.
     fn placed_remotely(folder: &Folder, path: &str) -> String {
         let id = "01a00000-0000-7000-8000-0000000000f9";
         let conn = folder.core.conn().unwrap();
@@ -6519,7 +6015,6 @@ mod tests {
         id.to_string()
     }
 
-    /// Makes `dir` another folder, which this folder does not write into.
     fn nested_folder(dir: &Path) -> PathBuf {
         let state = dir.join(STATE_DIR);
         std::fs::create_dir_all(&state).unwrap();
@@ -6528,7 +6023,6 @@ mod tests {
         store
     }
 
-    /// Runs a quick and two full passes, as a watch would after a change.
     fn quick_then_full(folder: &Folder, passes: &mut watch::Passes) {
         for full in [false, true, true] {
             passes.run(folder, full).unwrap();
@@ -6543,7 +6037,6 @@ mod tests {
         quick_then_full(&folder, &mut passes);
         let file = dir.path().join("nested/remote.md");
         assert!(!file.exists());
-        // A pull that leaves an item outside the folder is still reused.
         settle(&folder, &mut passes);
         passes.run(&folder, true).unwrap();
         assert_eq!(rendered(), 0, "a quiet full pass rendered a file");
@@ -6663,7 +6156,6 @@ mod tests {
         );
         assert!(server.seen(&door).is_empty());
 
-        // The witness: once the trash is answered, the same edit is sent.
         drop(held);
         folder.send_settings_edit().unwrap();
         assert_eq!(server.seen(&door).len(), 1);
@@ -6696,7 +6188,6 @@ mod tests {
                 .unwrap()
                 .contains(gone)
         );
-        // The server holds no such item, so each pull asks for it again.
         let end = "/items/bulk-get";
         for full in [false, true, false] {
             let asked = server.seen(end).len();
@@ -6704,8 +6195,6 @@ mod tests {
             assert_eq!(server.seen(end).len(), asked + 1, "full: {full}");
         }
 
-        // The witness: once no line names the end, the passes settle and stop
-        // asking for it.
         folder
             .core
             .conn()
@@ -6719,7 +6208,6 @@ mod tests {
         assert_eq!(server.seen(end).len(), asked);
     }
 
-    /// Moves every journaled delete at `path` past the grace.
     pub(super) fn past_the_grace(folder: &Folder, path: &str) {
         let long_ago = crate::store::iso_at(
             crate::clock::system_time() - RENAME_GRACE - Duration::from_secs(1),
@@ -6758,7 +6246,6 @@ mod tests {
         past_the_grace(&a, "photo.bin");
         peers_walked();
 
-        // The witness: deciding walks the other folder, even in a quick pass.
         let decided = a.scan_watching(false, QUICK).unwrap();
         assert_eq!(peers_walked(), 1);
         assert_eq!(decided.moved_away, 0, "{decided:?}");
@@ -6844,8 +6331,6 @@ mod tests {
         assert_eq!(folder.scan().unwrap().created, 3);
         let [restored, held_id, graced] = names.map(|name| landed(&folder, name));
 
-        // The witness: a missing file no other folder holds is written back
-        // with its item's change.
         std::fs::remove_file(dir.path().join("restored.txt")).unwrap();
         assert_eq!(folder.scan().unwrap().missing, 1);
         changed_elsewhere(&folder, &restored, "changed elsewhere");
@@ -6881,8 +6366,6 @@ mod tests {
             changed_elsewhere(&folder, id, "changed elsewhere");
         }
 
-        // Past the grace or inside it, a file that may have moved to a folder
-        // the registry no longer names stays unwritten.
         let pulled = folder.pull().unwrap();
         for name in ["held.txt", "graced.txt"] {
             assert!(
@@ -6894,10 +6377,6 @@ mod tests {
         assert_eq!(pulled.elsewhere, 0, "{pulled:?}");
     }
 
-    /// A sweep of one deleted note, held after it has found nothing changed,
-    /// while `change` is made to the note's item as another device's change
-    /// heard by a follow would make it. Answers the sweep's report, with the
-    /// folder and the note's directory and item.
     #[cfg(debug_assertions)]
     fn sweep_while_changed(
         folder_id: &str,
@@ -6907,17 +6386,13 @@ mod tests {
         std::fs::write(dir.path().join("note.md"), "the person's words\n").unwrap();
         assert_eq!(folder.scan().unwrap().created, 1);
         let id = landed(&folder, "note.md");
-        // The file the pull writes is what the folder has agreed it shows.
         folder.pull().unwrap();
         std::fs::remove_file(dir.path().join("note.md")).unwrap();
         assert_eq!(folder.scan().unwrap().missing, 1);
         past_the_grace(&folder, "note.md");
 
-        // A follow applies another device's change once the sweep has
-        // found nothing changed and before it queues the delete.
         let point = &format!("folder-sweep-decided:{id}");
         crate::fault::arm(point);
-        // The sweep stays on this thread, which holds this test's registry.
         let swept = std::thread::scope(|scope| {
             let following = scope.spawn(|| {
                 let waited = std::time::Instant::now();
@@ -6950,17 +6425,10 @@ mod tests {
             .collect()
     }
 
-    /// A note's file as a pull wrote it, then the folder taken off this
-    /// machine and added again over the same directory, as `folders remove`
-    /// and `folders add` leave it: the file is byte for byte its item's
-    /// render, and the new copy never wrote it.
     fn added_over_its_render() -> (ScannedDir, Folder, String) {
         added_over_its_render_behind(0)
     }
 
-    /// As `added_over_its_render`, with the item `behind` versions past the
-    /// file's line when the new copy first holds it, through changes in
-    /// nothing the file shows.
     fn added_over_its_render_behind(behind: i64) -> (ScannedDir, Folder, String) {
         added_over_its_render_as(Over {
             behind,
@@ -6968,14 +6436,10 @@ mod tests {
         })
     }
 
-    /// How `added_over_its_render_as` sets the file up.
     struct Over {
-        /// The new copy's folder settings.
         settings: Value,
         behind: i64,
-        /// The item archived before the earlier copy wrote its file.
         archived: bool,
-        /// A change made to the file while no copy watched it.
         edit: Edit,
     }
 
@@ -7017,7 +6481,6 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&rendered)
         );
-        // The row as the new copy's hydration brings it back.
         let (columns, row) = {
             let conn = folder.core.conn().unwrap();
             let mut read = conn.prepare("SELECT * FROM items WHERE id = ?1").unwrap();
@@ -7067,7 +6530,6 @@ mod tests {
         landed(&folder, "a.md");
         ahead(&folder);
         let pulled = folder.pull().unwrap();
-        // The witness that the file is the render: the pull leaves it as it is.
         assert_eq!(pulled.written + pulled.rewritten, 0, "{pulled:?}");
         assert_eq!(std::fs::read(dir.path().join("a.md")).unwrap(), rendered);
         (dir, folder, id)
@@ -7117,8 +6579,6 @@ mod tests {
     #[test]
     fn a_sweep_trashes_the_item_of_a_file_found_as_its_render_with_no_line_of_its_own() {
         let (dir, folder, _) = added_over_its_render();
-        // As a build that recorded neither the bytes nor the own-field lines
-        // of such a file left its binding.
         folder
             .core
             .conn()
@@ -7198,7 +6658,6 @@ mod tests {
         assert_eq!(paused().len(), 2);
         assert!(dir.path().join("a.md").exists() && dir.path().join("b.md").exists());
 
-        // The witness: where the volume takes them, the same confirm does.
         let confirmed = folder.confirm().unwrap();
         assert_eq!(confirmed.removed, 2, "{confirmed:?}");
         assert!(confirmed.refused.is_empty(), "{confirmed:?}");
@@ -7238,8 +6697,6 @@ mod tests {
     fn a_pull_removes_a_file_found_as_its_render_before_its_item_moved_on_once_the_item_is_binned()
     {
         let (dir, folder, id) = added_over_its_render();
-        // As a build that recorded neither the bytes nor the own-field lines
-        // of such a file left its binding.
         folder
             .core
             .conn()
@@ -7250,7 +6707,6 @@ mod tests {
             )
             .unwrap();
         let before = std::fs::read(dir.path().join("a.md")).unwrap();
-        // Another device changes the item in nothing the file shows.
         folder
             .core
             .conn()
@@ -7279,9 +6735,6 @@ mod tests {
     fn a_pull_removes_a_file_found_as_its_render_whose_item_was_binned_before_it_recorded_it() {
         for behind in [0, 1] {
             let (dir, folder, id) = added_over_its_render_behind(behind);
-            // As a build that recorded neither the bytes nor the own-field
-            // lines of such a file left its binding, or as a pass whose scan
-            // took the file in before the bin reached the copy.
             folder
                 .core
                 .conn()
@@ -7317,7 +6770,6 @@ mod tests {
             )
             .unwrap();
         binned_elsewhere(&folder, &id);
-        // The person's edit, saved after the scan read the file.
         let path = dir.path().join("a.md");
         let edited = format!("{}\nMore.\n", std::fs::read_to_string(&path).unwrap());
         std::fs::write(&path, &edited).unwrap();
@@ -7336,8 +6788,6 @@ mod tests {
             let (dir, folder) = answered_notes(&["a.md"]);
             let id = id_at(&folder, "a.md");
             assert_eq!(folder.pull().unwrap().rewritten, 1);
-            // A change in what the item holds would be the person's edit:
-            // this one changes only how the file says it.
             let path = dir.path().join("a.md");
             let reformatted = std::fs::read_to_string(&path)
                 .unwrap()
@@ -7397,8 +6847,6 @@ mod tests {
         assert_eq!((scanned.lost, scanned.missing), (0, 0), "{scanned:?}");
     }
 
-    /// The binding as a build that recorded neither the bytes nor the
-    /// own-field lines of a found file left it.
     fn unrecorded(folder: &Folder) {
         folder
             .core
@@ -7414,7 +6862,6 @@ mod tests {
     #[test]
     fn a_pull_keeps_a_found_file_the_person_commented_or_left_an_empty_property_in_once_binned() {
         let edits: [(&str, Edit, (usize, usize)); 4] = [
-            // The witness: the same file unchanged is removed.
             ("unchanged", |text| text, (1, 0)),
             (
                 "a comment",
@@ -7466,8 +6913,6 @@ mod tests {
 
     #[test]
     fn a_pull_removes_a_found_file_whose_item_leaves_by_its_state() {
-        // Archived out of a query for active items, and binned from a file
-        // that shows it archived.
         let cases: [(&str, Value, bool, &str); 2] = [
             (
                 "archived",
@@ -7513,8 +6958,6 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// A new file `new.md` made in a folder of active notes, whose line says
-    /// `state`, created and answered, with the pulls that follow.
     pub(super) fn new_file_in_active_folder(state_line: &str) -> (ScannedDir, Folder, String) {
         let (dir, folder) = scanned_folder_with(
             serde_json::json!({ "query": { "state": ["active"] } }),
@@ -7552,8 +6995,6 @@ mod tests {
     #[test]
     fn a_new_file_whose_state_the_query_does_not_hold_stays_unmatched() {
         for line in ["state: archived\n", ""] {
-            // Without a state line the folder of archived items holds no
-            // new file's item, which starts active.
             let (dir, folder, id) = if line.is_empty() {
                 let (dir, folder) = scanned_folder_with(
                     serde_json::json!({ "query": { "state": ["archived"] } }),
@@ -7584,8 +7025,6 @@ mod tests {
 
     #[test]
     fn a_new_file_stays_through_the_server_echoing_its_create_as_active() {
-        // The server answers the create before the state change that follows
-        // it, so the copy shows the item active while that change waits.
         let (dir, folder, id) = new_file_in_active_folder("state: archived\n");
         set_item_state(&folder, &id, "active");
         folder
@@ -7602,7 +7041,6 @@ mod tests {
         let pulled = folder.pull().unwrap();
         assert_eq!((pulled.rewritten, pulled.removed), (0, 0), "{pulled:?}");
         assert_eq!(std::fs::read(dir.path().join("new.md")).unwrap(), before);
-        // The change lands.
         folder
             .core
             .conn()
@@ -7619,12 +7057,10 @@ mod tests {
     fn a_new_file_that_the_query_holds_once_is_removed_when_it_leaves() {
         let (dir, folder, id) = new_file_in_active_folder("state: archived\n");
         assert_eq!(folder.pull().unwrap().unmatched, 1);
-        // The server moves it into the query, and a pull sees it there.
         set_item_state(&folder, &id, "active");
         let pulled = folder.pull().unwrap();
         assert_eq!(pulled.unmatched, 0, "{pulled:?}");
         assert!(dir.path().join("new.md").exists());
-        // Out again, it is an existing member leaving.
         set_item_state(&folder, &id, "archived");
         let pulled = folder.pull().unwrap();
         assert_eq!((pulled.removed, pulled.unmatched), (1, 0), "{pulled:?}");
@@ -7725,7 +7161,6 @@ mod tests {
         let (dir, folder, id) = new_file_in_active_folder("state: archived\n");
         set_item_state(&folder, &id, "archived");
         assert_eq!(folder.pull().unwrap().unmatched, 1);
-        // The answered create and state change have settled.
         let conn = folder.core.conn().unwrap();
         let mut row = state::bound_at(&conn, "new.md").unwrap().unwrap();
         row.writes.queued.clear();
@@ -7794,7 +7229,6 @@ mod tests {
         );
     }
 
-    /// A trash heard during catch-up leaves the item's version unchanged.
     #[cfg(debug_assertions)]
     pub(super) fn trashed_elsewhere(folder: &Folder, item_id: &str) {
         folder
@@ -7831,7 +7265,6 @@ mod tests {
             .state
     }
 
-    /// Change the item between the scan's read and its queue admission.
     #[cfg(debug_assertions)]
     fn unarchive_while_changed(
         folder_id: &str,
@@ -8071,7 +7504,6 @@ mod tests {
     #[test]
     fn a_sweep_queues_no_delete_of_an_item_whose_tag_changes_while_it_decides() {
         let (_, _registry) = registry::tests::own_registry();
-        // The tag a follow adds moves no version, and the file shows it.
         let (dir, folder, id, swept) = sweep_while_changed(
             "01a00000-0000-7000-8000-0000000000c4",
             |folder, id| {
@@ -8106,7 +7538,6 @@ mod tests {
     #[test]
     fn a_sweep_queues_no_delete_of_an_item_whose_edge_changes_while_it_decides() {
         let (_, _registry) = registry::tests::own_registry();
-        // The edge a follow adds moves no version, and the file shows it.
         let (dir, folder, _, swept) =
             sweep_while_changed("01a00000-0000-7000-8000-0000000000c6", |folder, id| {
                 let other = folder
@@ -8151,8 +7582,6 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_sweep_keeps_the_item_of_a_file_put_back_before_its_turn() {
-        // The second case puts back the file the sweep is holding on; the
-        // first, the one it has yet to reach.
         for (n, (held, restored)) in [("a.md", "b.md"), ("a.md", "a.md")].into_iter().enumerate() {
             let (_, _registry) = registry::tests::own_registry();
             let (dir, folder) = folder_with(
@@ -8173,8 +7602,6 @@ mod tests {
             for name in ["a.md", "b.md"] {
                 past_the_grace(&folder, name);
             }
-            // Sweeps go by path, so a.md is decided and held on first, with
-            // both decisions already made.
             let point = &format!(
                 "folder-sweep-decided:{}",
                 if held == "a.md" { &a } else { &b }
@@ -8211,7 +7638,6 @@ mod tests {
                 .filter(|write| write.kind == crate::model::WriteKind::DeleteItem)
                 .filter_map(|write| write.item_id)
                 .collect();
-            // The witness is the file still missing, whose item goes.
             assert_eq!(
                 &deleted,
                 std::slice::from_ref(gone_id),
@@ -8228,7 +7654,6 @@ mod tests {
             assert!(bound(restored), "{restored}: its binding was dropped");
             assert!(!bound(if restored == "a.md" { "b.md" } else { "a.md" }));
             drop(conn);
-            // The next scan takes the file as in place and clears the journal.
             let again = folder.scan().unwrap();
             assert!(again.trashed.is_empty(), "{restored}: {again:?}");
             assert_eq!(
@@ -8260,7 +7685,6 @@ mod tests {
         assert_eq!(folder.scan().unwrap().created, 2);
         let [a, b] = ["a.md", "b.md"].map(|name| landed(&folder, name));
         folder.pull().unwrap();
-        // As the pull wrote them, so each carries its item's ID.
         let written = ["a.md", "b.md"].map(|name| std::fs::read(dir.path().join(name)).unwrap());
         for name in ["a.md", "b.md"] {
             std::fs::remove_file(dir.path().join(name)).unwrap();
@@ -8269,8 +7693,6 @@ mod tests {
         for name in ["a.md", "b.md"] {
             past_the_grace(&folder, name);
         }
-        // Both files come back while the sweep holds on the first, so it
-        // leaves a.md at its second check and b.md at its first.
         let point = &format!("folder-sweep-decided:{a}");
         crate::fault::arm(point);
         let swept = std::thread::scope(|scope| {
@@ -8294,13 +7716,10 @@ mod tests {
         })
         .unwrap();
         assert!(swept.trashed.is_empty(), "{swept:?}");
-        // Before the next scan the person moves a.md aside and b.md onto its
-        // name.
         std::fs::rename(dir.path().join("a.md"), dir.path().join("c.md")).unwrap();
         std::fs::rename(dir.path().join("b.md"), dir.path().join("a.md")).unwrap();
         let again = folder.scan().unwrap();
         assert!(again.trashed.is_empty(), "{again:?}");
-        // Any later sweep too, with the file of each in place.
         folder.scan().unwrap();
         for id in [&a, &b] {
             assert_ne!(
@@ -8321,8 +7740,6 @@ mod tests {
         );
     }
 
-    /// What a person can leave at the path of a missing file that is not a
-    /// file the walk takes.
     fn not_a_file_at(dir: &Path, name: &str, kind: usize) {
         let at = dir.join(name);
         let outside = dir.join(STATE_DIR).join("elsewhere");
@@ -8421,8 +7838,6 @@ mod tests {
         }
     }
 
-    /// A folder whose first scan has run over one note, so the addition
-    /// threshold applies to what comes next.
     fn folder_past_its_first_scan(id: &str, threshold: Value) -> (tempfile::TempDir, Folder) {
         let (dir, folder) = folder_with(
             id,
@@ -8473,7 +7888,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // Nothing is held again by the scan after.
         assert_eq!(folder.scan().unwrap().paused_additions, 0);
     }
 
@@ -8816,8 +8230,6 @@ mod tests {
         );
     }
 
-    /// Moves what the folder sent back by `minutes`, as that long passing
-    /// would.
     fn minutes_pass(folder: &Folder, minutes: i64) {
         let conn = folder.core.conn().unwrap();
         let aged: Vec<(i64, usize)> = state::additions_sent(&conn)
@@ -8841,7 +8253,6 @@ mod tests {
         drop_notes(dir.path(), &["d.md", "e.md"]);
         let held = folder.scan().unwrap();
         assert_eq!((held.created, held.paused_additions), (0, 2), "{held:?}");
-        // A pass that holds them again writes nothing to the record.
         let digest = state::record_digest(&folder.core.conn().unwrap()).unwrap();
         folder.scan().unwrap();
         assert_eq!(
@@ -8864,7 +8275,6 @@ mod tests {
         minutes_pass(&folder, 2);
         drop_notes(dir.path(), &["d.md", "e.md"]);
         assert_eq!(folder.scan().unwrap().paused_additions, 2);
-        // Long after the window has emptied, the two are still held.
         minutes_pass(&folder, 20);
         let later = folder.scan().unwrap();
         assert_eq!((later.created, later.paused_additions), (0, 2), "{later:?}");
@@ -8886,7 +8296,6 @@ mod tests {
         drop_notes(dir.path(), &["d.md", "e.md"]);
         assert_eq!(folder.scan().unwrap().paused_additions, 2);
         minutes_pass(&folder, 20);
-        // One file alone is far under the threshold, and is held all the same.
         drop_notes(dir.path(), &["f.md"]);
         let joined = folder.scan().unwrap();
         assert_eq!(
@@ -8950,7 +8359,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // The witness: a file now is judged on its own and sent.
         drop_notes(dir.path(), &["g.md"]);
         assert_eq!(folder.scan().unwrap().created, 1);
     }
@@ -8964,7 +8372,6 @@ mod tests {
         );
         drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
         assert_eq!(folder.scan().unwrap().created, 3);
-        // An edit's scan, which takes in nothing, and a few minutes.
         std::fs::write(dir.path().join("first.md"), "first, edited\n").unwrap();
         folder.scan().unwrap();
         minutes_pass(&folder, 3);
@@ -9011,7 +8418,6 @@ mod tests {
     #[test]
     fn a_window_keeps_only_the_last_ten_minutes_and_a_record_that_is_small() {
         let mut sent = vec![(100, 5), (105, 7), (109, 1)];
-        // A minute counts until its last second is ten minutes old.
         assert_eq!(state::within_window(&mut sent, 111 * 60_000 - 1), 13);
         assert_eq!(state::within_window(&mut sent, 111 * 60_000), 8);
         assert_eq!(sent, [(105, 7), (109, 1)]);
@@ -9029,7 +8435,6 @@ mod tests {
             serde_json::json!({ "query": {}, "addition_threshold": { "files": 2 } }),
             None,
         );
-        // Past its first sync, with nothing in it.
         state::gate_additions(&folder.core.conn().unwrap()).unwrap();
         drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
         let held = folder.scan().unwrap();
@@ -9047,7 +8452,6 @@ mod tests {
         drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
         let first = folder.scan().unwrap();
         assert_eq!((first.created, first.paused_additions), (3, 0), "{first:?}");
-        // The witness: the next drop of the same size is held.
         drop_notes(dir.path(), &["d.md", "e.md", "f.md"]);
         assert_eq!(folder.scan().unwrap().paused_additions, 3);
     }
@@ -9106,7 +8510,6 @@ mod tests {
         );
         let sent = folder.scan().unwrap();
         assert_eq!((sent.created, sent.paused_additions), (3, 0), "{sent:?}");
-        // It is for one scan.
         drop_notes(dir.path(), &["d.md", "e.md", "f.md"]);
         assert_eq!(folder.scan().unwrap().paused_additions, 3);
     }
@@ -9141,7 +8544,6 @@ mod tests {
         drop_notes(dir.path(), &["d.md", "e.md", "f.md"]);
         let confirmed = folder.confirm().unwrap();
         assert_eq!(confirmed.added, 3, "{confirmed:?}");
-        // The three held went; the three that came after are held now.
         assert_eq!(
             state::paused_additions(&folder.core.conn().unwrap()).unwrap(),
             ["d.md", "e.md", "f.md"]
@@ -9152,7 +8554,6 @@ mod tests {
     #[test]
     fn a_sweep_queues_the_delete_of_an_item_nothing_changed_while_it_decides() {
         let (_, _registry) = registry::tests::own_registry();
-        // The witness: the same hold with nothing changed in it sends the delete.
         let (_, folder, id, swept) =
             sweep_while_changed("01a00000-0000-7000-8000-0000000000c5", |_, _| {});
         assert_eq!(deletes_queued(&folder), [Some(1)], "{swept:?}");
@@ -9172,7 +8573,6 @@ mod tests {
         }
         assert_eq!(folder.scan().unwrap().created, 2);
         let [unchanged, changed] = ["kept.bin", "changed.bin"].map(|name| landed(&folder, name));
-        // As a pull leaves a file item it wrote: its bytes on the disk alone.
         folder
             .core
             .conn()
@@ -9193,7 +8593,6 @@ mod tests {
             std::fs::remove_file(dir.path().join(name)).unwrap();
         }
         assert_eq!(folder.scan().unwrap().missing, 2);
-        // The witness: bytes changed elsewhere bring the file back.
         folder
             .core
             .conn()
@@ -9229,8 +8628,6 @@ mod tests {
 
     #[test]
     fn a_sweep_trashes_every_linked_file_deleted_together_in_either_order() {
-        // The sweep goes by path: the first case trashes the target before
-        // the host that links to it is decided, the second the other way.
         for (n, (target, host)) in [("a.md", "b.md"), ("b.md", "a.md")].into_iter().enumerate() {
             let (_, _registry) = registry::tests::own_registry();
             let (dir, folder) = folder_with(
@@ -9243,7 +8640,6 @@ mod tests {
             }
             assert_eq!(folder.scan().unwrap().created, 2);
             let [to_id, host_id] = [target, host].map(|name| landed(&folder, name));
-            // An edge the server holds, which the host's file shows as a line.
             folder
                 .core
                 .create_edge(&crate::model::EdgeDraft {
@@ -9301,7 +8697,6 @@ mod tests {
         }
     }
 
-    /// As if another device had changed the item's body to `body`.
     pub(super) fn changed_elsewhere(folder: &Folder, item_id: &str, body: &str) {
         folder
             .core
@@ -9316,7 +8711,6 @@ mod tests {
             .unwrap();
     }
 
-    /// The files in the folder, its own state left out, with what each holds.
     fn files_in(dir: &Path) -> Vec<(String, String)> {
         let mut files: Vec<_> = walkdir(dir)
             .into_iter()
@@ -9360,7 +8754,6 @@ mod tests {
 
     #[test]
     fn a_pull_writes_back_no_file_moved_since_the_scan() {
-        // Where the file goes, and the edit the person made in it as it went.
         for (to, edit) in [
             ("moved.md", None),
             ("sub/moved.md", None),
@@ -9398,7 +8791,6 @@ mod tests {
             assert_eq!(files[0].0, to);
             assert!(files[0].1.contains(&format!("marfa_id: {item_id}")));
             assert_eq!(bound_paths(&folder), [(to.to_string(), item_id.clone())]);
-            // The item followed the move: its title is the new name.
             let item = folder.core.get(&item_id).unwrap().unwrap();
             assert_eq!(item.properties["title"], "moved", "{to}");
             if let Some(edit) = edit {
@@ -9429,8 +8821,6 @@ mod tests {
             }
             counted.push(landing::COUNTS.with(std::cell::Cell::get));
         }
-        // The first pull also writes the settings file, in full; the second
-        // lands three files and ends with the one flush for them all.
         assert_eq!(counted[1].1, 1, "{counted:?}: a full flush a file");
         if cfg!(any(target_os = "macos", target_os = "ios")) {
             assert_eq!(
@@ -9439,7 +8829,6 @@ mod tests {
                 "{counted:?}: two ordering flushes a file"
             );
         }
-        // The witness: a pull that lands nothing flushes nothing.
         landing::COUNTS.with(|counts| counts.set((0, 0)));
         folder.pull().unwrap();
         assert_eq!(landing::COUNTS.with(std::cell::Cell::get), (0, 0));
@@ -9464,7 +8853,6 @@ mod tests {
             );
             landing::COUNTS.with(std::cell::Cell::get)
         };
-        // The witness: with nothing ordered, the failed pull flushes nothing.
         assert_eq!(fails(&folder), (0, 0));
         folder
             .land_ordered(
@@ -9504,7 +8892,6 @@ mod tests {
         FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
         assert_eq!(same, (2, 0), "the witness: one volume is ordered only");
         assert_eq!(elsewhere, (0, 2), "another volume is made durable in full");
-        // Only the ordered landing waits for the closing flush.
         landing::COUNTS.with(|counts| counts.set((0, 0)));
         folder.flush_landed().unwrap();
         assert_eq!(landing::COUNTS.with(std::cell::Cell::get), (0, 1));
@@ -9512,14 +8899,10 @@ mod tests {
 
     #[test]
     fn a_pull_writes_back_no_file_deleted_since_the_scan_and_the_delete_stands() {
-        // A note the pull has written into, and one deleted before the
-        // folder wrote its own lines into it.
         for written in [true, false] {
             let (dir, folder) = settled_notes(&["a.md"]);
             let item_id = landed(&folder, "a.md");
             if written {
-                // Shown before the delete, so the item has moved on in
-                // nothing the file shows once it is gone.
                 changed_elsewhere(&folder, &item_id, "from b");
                 folder.pull().unwrap();
                 folder.scan().unwrap();
@@ -9557,7 +8940,6 @@ mod tests {
         assert!(!dir.path().join("a.md").exists(), "{pulled:?}");
         assert_eq!(pulled.unwritten, 1, "{pulled:?}");
 
-        // The scan journals it, and the pull after revives it inside the grace.
         assert_eq!(folder.scan().unwrap().missing, 1);
         let revived = folder.pull().unwrap();
         assert_eq!(revived.revived, 1, "{revived:?}");
@@ -9576,7 +8958,6 @@ mod tests {
 
     #[test]
     fn a_file_the_pull_wrote_and_then_gone_since_the_scan_is_unwritten_not_unchanged() {
-        // Kept in place, the witness; deleted; moved.
         for gone in [None, Some(None), Some(Some("moved.md"))] {
             let (dir, folder) = settled_notes(&["a.md"]);
             let item_id = landed(&folder, "a.md");
@@ -9584,7 +8965,6 @@ mod tests {
             changed_elsewhere(&folder, &item_id, "from b");
             folder.pull().unwrap();
             assert_eq!(folder.scan().unwrap().missing, 1);
-            // Revived, the file is all the pull's: no line in it was typed.
             assert_eq!(folder.pull().unwrap().revived, 1, "{gone:?}");
             folder.scan().unwrap();
             let revived = read(dir.path(), "a.md").unwrap();
@@ -9629,7 +9009,6 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         let _sealed = crate::test_folders::locked(&path, 0o000);
         if std::fs::read(&path).is_ok() {
-            // Run as a user every file is readable to.
             return;
         }
 
@@ -9644,15 +9023,12 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // The witness: readable again, the same pull writes the change.
         folder.pull().unwrap();
         assert!(read(dir.path(), "a.md").unwrap().contains("from b"));
     }
 
     #[test]
     fn a_pull_writes_into_a_present_file_changed_elsewhere() {
-        // The witness for the tests above: the same pull with the file in
-        // place writes the change.
         let (dir, folder) = settled_notes(&["a.md"]);
         let item_id = landed(&folder, "a.md");
         changed_elsewhere(&folder, &item_id, "from b");
@@ -9664,8 +9040,6 @@ mod tests {
     const BINNED_SHELF: &str = "01a00000-0000-7000-8000-0000000000b1";
     const SHELF: &str = "01a00000-0000-7000-8000-0000000000b2";
 
-    /// A folder whose copy holds the built-in catalog, a collection, `SHELF`,
-    /// and one in the bin, `BINNED_SHELF`.
     fn folder_beside_shelves(settings: Value) -> (ScannedDir, Folder) {
         let (dir, folder) = scanned_folder_with(settings, Some(serde_json::json!([])));
         {
@@ -9738,7 +9112,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{path} is not bound"));
             assert!(folder.core.get(&bound.item_id).unwrap().is_some());
         }
-        // The witness: the default the copy takes is queued for each file.
         assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2);
         let shelved = folder
             .core
@@ -9821,7 +9194,6 @@ mod tests {
         }));
         std::fs::write(dir.path().join("a.md"), "a note\n").unwrap();
         std::fs::write(dir.path().join("archive.bin"), [0x80_u8, 0x81, 0x82]).unwrap();
-        // A file that writes its own line is no blank, so it is refused nothing.
         std::fs::write(
             dir.path().join("own.md"),
             format!("---\nin-collection: \"[[{SHELF}]]\"\n---\nown\n"),
@@ -9859,15 +9231,12 @@ mod tests {
                 );
                 assert_eq!(status.reason.as_deref(), Some(refused[0].reason.as_str()));
             }
-            // The witness: the file that wrote its own line holds nothing.
             assert!(default_refusals(&folder, "own.md").is_empty());
             assert_eq!(status_of_file(&folder, "own.md").flag, None);
-            // Still binned, so the scan only judges it again.
             folder.scan().unwrap();
         }
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
 
-        // Restored, the edge is made with no change to either file.
         put_shelf(&folder, "active");
         folder.scan().unwrap();
         assert_eq!(edges_to(&folder, BINNED_SHELF), 2);
@@ -9920,20 +9289,17 @@ mod tests {
             status_of_file(&folder, "a.md").flag,
             Some("default_edge_refused")
         );
-        // Its bytes are the file's own: a pull is not kept from them.
         let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
             .unwrap()
             .unwrap();
         assert!(!bound.holds_refusal());
 
-        // Nothing changed: the same refusal is not sent again.
         for _ in 0..3 {
             folder.scan().unwrap();
         }
         assert_eq!(edges_to(&folder, SHELF), 1);
         assert_eq!(default_refusals(&folder, "a.md").len(), 1);
 
-        // Edited, it is sent once more, and held again if refused again.
         std::fs::write(dir.path().join("a.md"), "a note, edited\n").unwrap();
         folder.scan().unwrap();
         assert_eq!(edges_to(&folder, SHELF), 2);
@@ -9960,7 +9326,6 @@ mod tests {
             assert_eq!(default_refusals(&folder, name).len(), 1, "{name}");
         }
 
-        // The person writes the line themselves.
         std::fs::write(
             dir.path().join("line.md"),
             format!("---\nin-collection: \"[[{SHELF}]]\"\n---\na note\n"),
@@ -9970,7 +9335,6 @@ mod tests {
         assert!(default_refusals(&folder, "line.md").is_empty());
         assert_eq!(default_refusals(&folder, "settings.md").len(), 1);
 
-        // The defaults stop naming it.
         crate::store::upsert_item(
             &folder.core.conn().unwrap(),
             &crate::store::testing::wire_item(
@@ -9987,7 +9351,6 @@ mod tests {
         folder.scan().unwrap();
         assert!(default_refusals(&folder, "settings.md").is_empty());
         assert_eq!(status_of_file(&folder, "settings.md").flag, None);
-        // The witness for both: nothing was made for the binned shelf.
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
     }
 
@@ -10010,8 +9373,6 @@ mod tests {
         for path in ["a.md", "archive.bin"] {
             assert_eq!(default_refusals(&folder, path).len(), 1, "{path}");
             let item = item_of(&folder, path);
-            // The witness: an edge of that type to another item is not the
-            // edge the default asks for.
             crate::store::put_server_edge(
                 &folder.core.conn().unwrap(),
                 &crate::store::testing::wire_edge(
@@ -10026,7 +9387,6 @@ mod tests {
                 .settle_default_edges(&folder.settings().unwrap())
                 .unwrap();
             assert_eq!(default_refusals(&folder, path).len(), 1, "{path}");
-            // The person makes the edge in an app, and the pull brings it.
             crate::store::put_server_edge(
                 &folder.core.conn().unwrap(),
                 &crate::store::testing::wire_edge(
@@ -10038,8 +9398,6 @@ mod tests {
             )
             .unwrap();
         }
-        // The witness is the restore test above: without the edge, this
-        // restore queues one edge for each file.
         put_shelf(&folder, "active");
         folder.scan().unwrap();
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
@@ -10083,7 +9441,6 @@ mod tests {
             .unwrap();
         assert!(default_refusals(&folder, "binned.md").is_empty());
         assert!(default_refusals(&folder, "gone.md").is_empty());
-        // The witness: the item that is still there keeps its refusal.
         assert_eq!(default_refusals(&folder, "kept.md").len(), 1);
     }
 
@@ -10100,7 +9457,6 @@ mod tests {
             status_of_file(&folder, "a.md").flag,
             Some("default_edge_refused")
         );
-        // The create has gone; an edit of the item has reached the limit.
         folder
             .core
             .conn()
@@ -10136,7 +9492,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(default_refusals(&folder, "a.md").len(), 1);
-        // Left outside the query, with nothing waiting and the bytes as written.
         crate::store::upsert_item(
             &folder.core.conn().unwrap(),
             &crate::store::testing::wire_item(
@@ -10166,7 +9521,6 @@ mod tests {
         state::bind(&folder.core.conn().unwrap(), &bound).unwrap();
         state::set_unmatched(&folder.core.conn().unwrap(), &[bound.item_id.clone()]).unwrap();
 
-        // The witness: a refused edit of the person's own keeps it.
         let mut own = bound.clone();
         own.writes.refused.push(state::Refused {
             change: state::Change::Edit,
@@ -10228,11 +9582,9 @@ mod tests {
         assert_eq!(report.created, 1, "{report:?}");
         assert_eq!(queued_kinds(&folder, WriteKind::UpdateItem), updates);
         assert_eq!(folder.core.get(NOTE).unwrap().unwrap().r#type, "core.note");
-        // Held, the file is asked again at the next scan, and refused again.
         let again = folder.scan().unwrap();
         assert_eq!(refused_at(&again, "n.md").len(), 1, "{again:?}");
 
-        // The witness: a retype no standing edge refuses is queued.
         std::fs::write(dir.path().join("n.md"), file("core.task")).unwrap();
         let taken = folder.scan().unwrap();
         assert!(refused_at(&taken, "n.md").is_empty(), "{taken:?}");
@@ -10250,7 +9602,6 @@ mod tests {
             &marfa_rules::catalog::Catalog::empty(),
         )
         .unwrap();
-        // `about` is read before `in-collection`, and a note is no container.
         std::fs::write(
             dir.path().join("a.md"),
             format!("---\nabout: \"[[{OTHER}]]\"\nin-collection: \"[[{OTHER}]]\"\n---\nbody\n"),
@@ -10305,8 +9656,6 @@ mod tests {
             "{bound:?}"
         );
 
-        // Unchanged, the file's line is judged again, refused again, and
-        // queues nothing.
         let edges = queued_kinds(&folder, WriteKind::CreateEdge);
         let again = folder.scan().unwrap();
         assert_eq!(refused_at(&again, "a.md").len(), 1, "{again:?}");
@@ -10316,7 +9665,6 @@ mod tests {
             .unwrap();
         assert_eq!(bound.writes.refused.len(), 1, "{bound:?}");
 
-        // The line taken out, the file is held by it no longer.
         std::fs::write(
             dir.path().join("a.md"),
             format!("---\nabout: \"[[{OTHER}]]\"\n---\nbody\n"),
@@ -10361,8 +9709,6 @@ mod tests {
         assert_eq!(refused_at(&report, "a.md").len(), 1, "{report:?}");
         let edges = queued_kinds(&folder, WriteKind::CreateEdge);
 
-        // Another machine makes the other item a collection; the file is
-        // left as it was.
         held_as("core.collection", 2);
         let again = folder.scan().unwrap();
         assert!(refused_at(&again, "a.md").is_empty(), "{again:?}");
@@ -10424,7 +9770,6 @@ mod tests {
         let updates = queued_kinds(&folder, WriteKind::UpdateItem);
         let deletes = queued_kinds(&folder, WriteKind::DeleteEdge);
 
-        // The type changed and the line kept, the retype is refused.
         std::fs::write(dir.path().join("n.md"), file("core.collection", true)).unwrap();
         let kept = folder.scan().unwrap();
         let refused = refused_at(&kept, "n.md");
@@ -10437,8 +9782,6 @@ mod tests {
         assert_eq!(queued_kinds(&folder, WriteKind::DeleteEdge), deletes);
         assert_eq!(folder.core.get(NOTE).unwrap().unwrap().r#type, "core.note");
 
-        // The line taken out in the same save, one scan queues its removal
-        // and then the retype.
         std::fs::write(dir.path().join("n.md"), file("core.collection", false)).unwrap();
         let taken = folder.scan().unwrap();
         assert!(refused_at(&taken, "n.md").is_empty(), "{taken:?}");
@@ -10474,7 +9817,6 @@ mod tests {
                 "{row:?} is not the file's: {bound:?}"
             );
         }
-        // Nothing is left to send at the next scan.
         let settled = folder.scan().unwrap();
         assert!(
             settled.flagged.iter().all(|f| f.path != "n.md"),
@@ -10530,8 +9872,6 @@ mod tests {
         assert!(refused_at(&first, "n.md").is_empty(), "{first:?}");
         let updates = queued_kinds(&folder, WriteKind::UpdateItem);
 
-        // The edge the file never showed still refuses the retype; the line
-        // taken out is removed all the same, and the file's.
         std::fs::write(dir.path().join("n.md"), file("core.collection", "")).unwrap();
         let report = folder.scan().unwrap();
         assert_eq!(refused_at(&report, "n.md").len(), 1, "{report:?}");
@@ -10566,7 +9906,6 @@ mod tests {
             "{bound:?}"
         );
 
-        // Held, it is asked again, refused again, and removes nothing twice.
         let again = folder.scan().unwrap();
         assert_eq!(refused_at(&again, "n.md").len(), 1, "{again:?}");
         assert_eq!(queued_kinds(&folder, WriteKind::DeleteEdge), 1);
@@ -10615,8 +9954,6 @@ mod tests {
                 row.kind == WriteKind::UpdateEdge && row.edge_id.as_deref() == Some("threaded")
             })
             .expect("the move is queued");
-        // Another machine deleted the edge before the move reached it, and
-        // the item the line names went to the bin since.
         folder
             .core
             .conn()
@@ -10659,15 +9996,8 @@ mod tests {
         assert!(refused.reason.contains("item_not_found"), "{refused:?}");
     }
 
-    /// An image's id, where it is placed, the bytes its item holds and the
-    /// bytes at that path on the disk, if any.
     type Image<'a> = (&'a str, &'a str, &'a [u8], Option<&'a [u8]>);
 
-    /// A folder whose query holds notes alone, added again over its own files
-    /// with nothing of its own state left: the copy holds what the server
-    /// does, a note placed at `Note.md` that embeds every image where
-    /// `embedded`, and each image placed at its path and, where `attached`,
-    /// attached to the note.
     fn added_again_over_embeds(
         n: usize,
         images: &[Image<'_>],
@@ -10772,8 +10102,6 @@ mod tests {
             "01a00000-0000-7000-8000-0000000026a1",
             "01a00000-0000-7000-8000-0000000026a2",
         ];
-        // The witness: an image attached to no note the folder holds is not
-        // the folder's, so its file is sent as new.
         let (_dir, folder) = added_again_over_embeds(
             0,
             &[(one, "Pictures/photo.png", photo, Some(photo))],
@@ -10787,7 +10115,6 @@ mod tests {
             Some(one)
         );
 
-        // The same bytes at two paths: each file is the item placed at its own.
         let (_dir, folder) = added_again_over_embeds(
             1,
             &[
@@ -10837,8 +10164,6 @@ mod tests {
             "01a00000-0000-7000-8000-0000000026c1",
             "01a00000-0000-7000-8000-0000000026c2",
         ];
-        // Bytes changed while the folder was off this machine: a new item,
-        // and the item's own bytes are written beside it, so nothing is lost.
         let (_dir, folder) = added_again_over_embeds(
             3,
             &[(kept, "Pictures/photo.png", held, Some(changed))],
@@ -10852,7 +10177,6 @@ mod tests {
             Some(kept)
         );
 
-        // The bytes of an item placed elsewhere, whose own file is not here.
         let (dir, folder) = added_again_over_embeds(
             4,
             &[(elsewhere, "Elsewhere/photo.png", held, None)],
@@ -10880,8 +10204,6 @@ mod tests {
     fn a_folder_added_again_takes_back_no_image_only_another_file_embeds() {
         let photo = b"\x89PNG\r\n\x1a\nphoto".as_slice();
         let id = "01a00000-0000-7000-8000-0000000026d1";
-        // Attached to the note, which embeds it nowhere; another Markdown
-        // file embeds it, and the image is not attached to that one.
         let (dir, folder) = added_again_over_embeds(
             5,
             &[(id, "Pictures/photo.png", photo, Some(photo))],
@@ -10898,15 +10220,9 @@ mod tests {
             bound_item(&folder, "Pictures/photo.png").as_deref(),
             Some(id)
         );
-        // The new note, and the image as a new item.
         assert_eq!(created(&folder), 2);
     }
 
-    /// `added_again_over_embeds` for one embedded and attached image whose
-    /// item the copy does not hold, beside a new note, scanned against a
-    /// server that answers the image's reads with `answers`, or against none
-    /// that answers at all, renewing a refused credential with what `renew`
-    /// makes of the folder's directory.
     fn scanned_over_an_unread_attachment(
         n: usize,
         answers: Option<Vec<crate::scripted::Answer>>,
@@ -10927,11 +10243,6 @@ mod tests {
         (scanned, folder, dir, server)
     }
 
-    /// The folder `added_again_over_embeds` makes for one embedded and
-    /// attached image whose item the copy does not hold, opened against a
-    /// server that answers the image's reads with `answers`, or against none
-    /// that answers at all, and the image's id. `prepare` sets up the
-    /// directory before it is opened.
     fn over_an_unread_attachment(
         n: usize,
         answers: Option<Vec<crate::scripted::Answer>>,
@@ -10973,8 +10284,6 @@ mod tests {
         prepare(dir.path());
         let server = answers.map(|answers| {
             let server = crate::scripted::Scripted::start();
-            // The bulk door leaves out an id it holds nothing of, where a read
-            // by id answers 404.
             server.on(
                 "/items/bulk-get",
                 answers
@@ -10988,7 +10297,6 @@ mod tests {
                     .map(crate::scripted::certified)
                     .collect(),
             );
-            // The bin, which a read that finds nothing asks next.
             server.on(
                 "/items",
                 vec![crate::scripted::certified(crate::scripted::json(
@@ -10998,7 +10306,6 @@ mod tests {
             );
             server
         });
-        // Offline: a port nothing listens on.
         let url = server.as_ref().map_or_else(
             || {
                 let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -11024,15 +10331,12 @@ mod tests {
     fn a_scan_holds_a_file_an_unreadable_attachment_may_be_and_sends_the_rest() {
         use crate::scripted::refusal;
 
-        // The witness: an image the server says is gone is not the file's
-        // item, so the file is sent as new beside the new note.
         let (scanned, folder, _dir, _server) =
             scanned_over_an_unread_attachment(6, Some(vec![refusal(404, "item_not_found")]), None);
         let report = scanned.unwrap();
         assert_eq!(created(&folder), 2, "{report:?}");
         assert!(report.flagged.is_empty(), "{report:?}");
 
-        // A renewal that cannot reach its keychain, as on a locked device.
         let locked: fn(&std::path::Path) -> crate::http::Renew =
             |_| Box::new(|_| Err(CoreError::Network("the keychain is locked".into())));
         let mut failed = Vec::new();
@@ -11060,7 +10364,6 @@ mod tests {
                 .iter()
                 .map(|flagged| (flagged.path.as_str(), flagged.flag))
                 .collect();
-            // The new note alone is sent.
             if created(&folder) != 1
                 || bound_item(&folder, "New.md").is_none()
                 || bound_item(&folder, "Pictures/photo.png").is_some()
@@ -11072,8 +10375,6 @@ mod tests {
         }
         assert!(failed.is_empty(), "{failed:#?}");
 
-        // A refused credential is no one file's: the scan ends, as a pull's
-        // fetch of bytes does, with the copy the refusal ended.
         let (scanned, _folder, _dir, _server) =
             scanned_over_an_unread_attachment(8, Some(vec![refusal(401, "unauthorized")]), None);
         assert!(
@@ -11084,9 +10385,6 @@ mod tests {
             "{scanned:?}"
         );
 
-        // A copy that changed while the image was read ends the scan with
-        // the error a watch runs the pass again on: here the pins move while
-        // the credential is renewed.
         let moved: fn(&std::path::Path) -> crate::http::Renew = |dir| {
             let store = dir.join(STATE_DIR).join("core.sqlite");
             Box::new(move |_| {
@@ -11109,9 +10407,6 @@ mod tests {
         );
     }
 
-    /// `over_an_unread_attachment` with a second note in the copy, pulled:
-    /// the note that embeds and has the image attached is `Note.md`, and the
-    /// other is `Other.md`, neither written yet.
     fn pulled_over_an_unread_attachment(
         n: usize,
         answers: Vec<crate::scripted::Answer>,
@@ -11146,8 +10441,6 @@ mod tests {
         (pulled, folder, dir, server.unwrap(), id)
     }
 
-    /// What the pull flagged of the attachments it could not read, each as
-    /// the document's path, the attachment and the reason.
     fn unread_attachments(report: &PullReport) -> Vec<(&str, Option<&str>, &str)> {
         report
             .embeds
@@ -11167,8 +10460,6 @@ mod tests {
     fn a_pull_holds_the_attachment_whose_read_is_refused_and_writes_the_rest() {
         use crate::scripted::refusal;
 
-        // The witness: an attachment the server says is gone is neither
-        // written nor reported, and the rest is written.
         let (pulled, dir_folder, dir, _server, _) =
             pulled_over_an_unread_attachment(10, vec![refusal(404, "item_not_found")], None);
         let report = pulled.unwrap();
@@ -11205,8 +10496,6 @@ mod tests {
                 failed.push(format!("{case}: {report:?}"));
                 continue;
             }
-            // Not marked done: no pin is recorded, so the next pull asks
-            // again and reports it again.
             let recorded = state::edge_ends(&folder.core.conn().unwrap()).unwrap();
             if recorded.iter().any(|(end, _)| end == id) {
                 failed.push(format!("{case}: the attachment was recorded as held"));
@@ -11224,8 +10513,6 @@ mod tests {
         }
         assert!(failed.is_empty(), "{failed:#?}");
 
-        // A refused credential is no one attachment's: the pull ends, with
-        // the copy the refusal ended.
         let (pulled, _folder, _dir, _server, _) =
             pulled_over_an_unread_attachment(12, vec![refusal(401, "unauthorized")], None);
         assert!(
@@ -11237,9 +10524,6 @@ mod tests {
         );
     }
 
-    /// The edge writes the folder's copy has queued, placements aside: a
-    /// create as its source, type and target, and a delete as the id of the
-    /// edge it takes out.
     fn queued_edge_writes(folder: &Folder) -> Vec<(&'static str, String, String, String)> {
         let conn = folder.core.conn().unwrap();
         let mut found = Vec::new();
@@ -11279,8 +10563,6 @@ mod tests {
             .unwrap();
             folder.scan().unwrap();
             let (a, file) = (landed(&folder, "a.md"), landed(&folder, "photo.png"));
-            // As the earlier rule left it: the embed made the file's
-            // `attached-to` edge alone, and the record names it as a line.
             {
                 let conn = folder.core.conn().unwrap();
                 conn.execute("DELETE FROM queue", []).unwrap();
@@ -11316,7 +10598,6 @@ mod tests {
             wanted.sort();
             assert_eq!(queued_edge_writes(&folder), wanted, "inside: {inside}");
 
-            // Once: a later pass over the same files reads no edge again.
             folder
                 .core
                 .conn()
@@ -11448,9 +10729,6 @@ mod tests {
         .unwrap();
         folder.scan().unwrap();
         let (a, file) = (landed(&folder, "a.md"), landed(&folder, "photo.png"));
-        // As the earlier rule left it: the link made the reference and
-        // recorded it, and the embed made the attachment and recorded it as
-        // a line.
         {
             let conn = folder.core.conn().unwrap();
             conn.execute("DELETE FROM queue", []).unwrap();
@@ -11497,7 +10775,6 @@ mod tests {
             None,
         );
         std::fs::write(dir.path().join("photo.png"), [7, 7, 5]).unwrap();
-        // Another document's embed brings the file into the folder.
         std::fs::write(
             dir.path().join("b.md"),
             "---\ntitle: B\n---\n![](photo.png)\n",

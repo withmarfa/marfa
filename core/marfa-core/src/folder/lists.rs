@@ -8,7 +8,6 @@ use unicode_normalization::UnicodeNormalization;
 use crate::Result;
 use crate::error::CoreError;
 
-/// The folder's own state, and another folder's inside it.
 const STATE: &[&str] = &[".marfa"];
 
 const JUNK: &[&str] = &[
@@ -22,8 +21,6 @@ const JUNK: &[&str] = &[
     "desktop.ini",
 ];
 
-/// What an editor keeps beside an open file, and what a download or a copy
-/// writes before its bytes are whole.
 const SWAP: &[&str] = &[
     "*.swp",
     "*~",
@@ -41,9 +38,6 @@ const SWAP: &[&str] = &[
     "*.download",
 ];
 
-/// Files that exist to hold a secret in a form anyone holding the file can
-/// use: sent, it reaches every machine and key that reads the folder, and
-/// cannot be called back.
 const SECRETS: &[&str] = &[
     ".env",
     ".env.*",
@@ -65,7 +59,6 @@ const SECRETS: &[&str] = &[
     "credentials.db",
 ];
 
-/// Directory extensions macOS shows and opens as one document or program.
 const PACKAGES: &[&str] = &[
     "app",
     "bundle",
@@ -81,12 +74,9 @@ pub struct Lists {
     machine: &'static Patterns,
     secrets: &'static Patterns,
     include: Patterns,
-    /// The include lines that name a dot-led name, which alone reach one.
     dotted: Patterns,
-    /// Those dot-led names, so the walk enters only a directory one names.
     dotted_names: Vec<DotName>,
     ignore: Patterns,
-    /// The lines these lists were built from, to tell a rule that changed.
     lines: (Vec<String>, Vec<String>),
 }
 
@@ -95,10 +85,8 @@ struct Patterns {
     folded: Lines,
 }
 
-/// One list's gitignore lines, compiled together.
 struct Lines {
     set: RegexSet,
-    /// Each pattern in `set`, in order.
     lines: Vec<Line>,
 }
 
@@ -107,7 +95,6 @@ impl Lines {
         self.lines.is_empty()
     }
 
-    /// The last line that matches `path`, as gitignore reads a list.
     fn matched(&self, path: &str, is_dir: bool) -> Option<&Line> {
         self.set
             .matches(path)
@@ -143,7 +130,6 @@ impl Lists {
             .cloned()
             .collect();
         let mut dotted_names = Vec::new();
-        // A `!` line names no directory to enter.
         for name in include
             .iter()
             .filter(|line| !line.trim_start().starts_with('!'))
@@ -152,8 +138,6 @@ impl Lists {
             let (original, folded) = pattern::name_regexes(&name).map_err(CoreError::Invalid)?;
             dotted_names.push(DotName { original, folded });
         }
-        // Compiled once: every pass builds the folder's lists, and these
-        // lines never change.
         static BUILT_IN: OnceLock<(Patterns, Patterns)> = OnceLock::new();
         let (machine, secrets) = BUILT_IN.get_or_init(|| {
             (
@@ -173,13 +157,10 @@ impl Lists {
         })
     }
 
-    /// Whether `other` was built from the same `include` and `ignore` lines.
     pub(super) fn same_rules(&self, other: &Lists) -> bool {
         self.lines == other.lines
     }
 
-    /// As wide as the built-in lists, entering the dot-led directories
-    /// `include` names: a look into another folder never narrower than it.
     pub(super) fn wider(include: &[String]) -> Result<Lists> {
         let mut lines = vec!["*".to_string()];
         lines.extend(
@@ -191,8 +172,6 @@ impl Lists {
         Lists::new(&lines, &[])
     }
 
-    /// Whether the folder takes the file at `relative`, a path inside it
-    /// with `/` between its names.
     pub fn takes(&self, relative: &str) -> bool {
         let path: String = relative.nfc().collect();
         let folded = marfa_rules::names::folded(&path);
@@ -205,8 +184,6 @@ impl Lists {
         if !self.include.original.is_empty() && !hit(&self.include, &path, &folded, false) {
             return false;
         }
-        // Every dot-led directory on the way is one the walk enters, or a
-        // pull would write where no scan looks.
         let (name, directories) = path
             .rsplit_once('/')
             .map_or((path.as_str(), ""), |(dirs, name)| (name, dirs));
@@ -230,8 +207,6 @@ impl Lists {
         )
     }
 
-    /// A secret's name is refused file by file, so a package named like one is
-    /// still reported.
     pub(super) fn enters(&self, relative: &str) -> bool {
         let path: String = relative.nfc().collect();
         let folded = marfa_rules::names::folded(&path);
@@ -243,8 +218,6 @@ impl Lists {
     }
 }
 
-/// Whether `name` is one a computer leaves in a directory by itself, such
-/// as `.DS_Store`, which no folder takes whatever its lists say.
 pub(super) fn machine_name(name: &str) -> bool {
     static MACHINE: OnceLock<Patterns> = OnceLock::new();
     let machine = MACHINE.get_or_init(|| {
@@ -258,8 +231,6 @@ pub(super) fn machine_name(name: &str) -> bool {
 fn hit(list: &Patterns, path: &str, folded: &str, mut is_dir: bool) -> bool {
     let (mut path, mut folded) = (path, folded);
     loop {
-        // Resolve line order across both forms before walking to a parent:
-        // a direct match, including a negation, takes precedence over one there.
         let matched = [
             list.original.matched(path, is_dir),
             list.folded.matched(folded, is_dir),
@@ -603,26 +574,21 @@ mod tests {
 
     #[test]
     fn case_is_ignored_as_names_compare_and_no_further() {
-        // A case pair the name comparison does not fold: it has no locale rule.
         assert!(lists(&[], &["I"]).takes("\u{131}"));
-        // What it does fold, through the folded form.
         assert!(!lists(&[], &["k"]).takes("\u{212a}"));
         assert!(!lists(&[], &["S"]).takes("\u{17f}"));
         assert!(!lists(&[], &["[s]x"]).takes("\u{17f}x"));
         assert!(!lists(&[], &["*\u{3c3}.md"]).takes("\u{3bb}\u{3cc}\u{3b3}\u{3bf}\u{3c2}.md"));
         assert!(!lists(&[], &["stra\u{df}e.md"]).takes("STRASSE.md"));
         assert!(!lists(&[], &["CAF\u{c9}.md"]).takes("caf\u{e9}.md"));
-        // ASCII case in classes and literals alike.
         assert!(!lists(&[], &["[a-c]*.MD"]).takes("B.md"));
         assert!(!lists(&[], &["[!a-c]*.md"]).takes("D.md"));
         assert!(lists(&[], &["[!a-c]*.md"]).takes("C.md"));
-        // A negated class outside ASCII, either case on either side.
         assert!(lists(&[], &["[!\u{c9}]*.md"]).takes("\u{e9}.md"));
         assert!(lists(&[], &["[!\u{c9}]*.md"]).takes("\u{c9}.md"));
         assert!(lists(&[], &["[!\u{e9}]*.md"]).takes("\u{c9}.md"));
         assert!(lists(&[], &["[!\u{c0}-\u{de}]x"]).takes("\u{e0}x"));
         assert!(!lists(&[], &["[!\u{c9}]*.md"]).takes("\u{e8}.md"));
-        // Letters whose other case is more than one step away.
         assert!(lists(&[], &["[!\u{df}]x"]).takes("\u{1e9e}x"));
         for name in ["\u{1c4}x", "\u{1c5}x", "\u{1c6}x"] {
             assert!(lists(&[], &["[!\u{1c5}]x"]).takes(name), "{name:?}");
@@ -666,7 +632,6 @@ mod tests {
         assert!(lists(&[], &["??.md", "!i\u{307}.md"]).takes("İ.md"));
         assert!(!lists(&[], &["!i\u{307}.md", "??.md"]).takes("İ.md"));
 
-        // More than ten lines distinguish numeric from unpadded string order.
         let mut ignore = vec![""; 12];
         ignore[2] = "??.md";
         ignore[10] = "!i\u{307}.md";
@@ -693,7 +658,6 @@ mod tests {
             !is_package(&marked),
             "an unmarked directory read as a package"
         );
-        // The Finder's bundle bit, in the Finder info's flags.
         let mut info = [0u8; 32];
         info[8] = 0x20;
         let set = std::process::Command::new("xattr")

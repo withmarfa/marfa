@@ -1,5 +1,3 @@
-//! A person's pause of one directory's sync, kept in its own store.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -8,16 +6,12 @@ use super::Folder;
 use crate::error::CoreError;
 use crate::{Result, store};
 
-/// How often a paused directory's pause is read again.
 const PAUSE_LOOK: Duration = Duration::from_secs(1);
 
-/// How often the stop is looked at between reads of the pause.
 const POLL: Duration = Duration::from_millis(100);
 
-/// Present while the directory's sync is paused, holding when it was.
 pub(super) const META_PAUSED: &str = "folder_paused";
 
-/// Whether the store of a directory is one whose sync is paused.
 pub(crate) fn paused(conn: &rusqlite::Connection) -> Result<bool> {
     Ok(store::meta_get(conn, META_PAUSED)?.is_some())
 }
@@ -68,13 +62,11 @@ impl Folder {
         Ok(true)
     }
 
-    /// Tells the server once; a failure is not the command's.
     fn report_pause(&self) {
         self.health_observe(false, true, None, None, false);
         self.health_send();
     }
 
-    /// Refuses a command that reads the server's side or writes either side.
     pub(super) fn refuse_while_paused(&self) -> Result<()> {
         if self.is_paused()? {
             return Err(CoreError::SyncPaused);
@@ -121,7 +113,6 @@ mod tests {
         let root = dir.path().to_path_buf();
         assert!(Folder::open(&root, None).unwrap().pause_sync().unwrap());
 
-        // Still paused: the wait goes on until the stop, and says it was stopped.
         let stop = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let waiting = scope.spawn(|| resumed(&root, &stop, QUICK));
@@ -134,7 +125,6 @@ mod tests {
             assert!(!waiting.join().unwrap(), "a stop is not a resume");
         });
 
-        // Resumed under the wait, which holds no folder, so the resume is not refused.
         let stop = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let waiting = scope.spawn(|| resumed(&root, &stop, QUICK));
@@ -144,7 +134,6 @@ mod tests {
             assert!(waiting.join().unwrap());
         });
 
-        // A directory that goes while it is paused ends the wait too.
         assert!(Folder::open(&root, None).unwrap().pause_sync().unwrap());
         std::fs::remove_dir_all(root.join(STATE_DIR)).unwrap();
         assert!(resumed(&root, &AtomicBool::new(false), QUICK));

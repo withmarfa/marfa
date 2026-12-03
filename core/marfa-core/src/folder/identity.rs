@@ -4,10 +4,7 @@ use std::path::Path;
 
 use crate::error::CoreError;
 
-/// Private fields, so `from_parts` is the only way to make an `Identity` and
-/// the zero rule cannot be bypassed.
 mod rule {
-    /// The birth time is what tells a reused inode from the file that had it.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct Identity {
         device: u64,
@@ -43,8 +40,6 @@ pub fn of(metadata: &Metadata) -> Option<Identity> {
     Identity::from_parts(device_of(metadata), inode_of(metadata), born(metadata)?)
 }
 
-/// A file's identity, withheld where the file has another name: a hard link
-/// is also the file at that name, in this folder or another.
 pub fn unshared(metadata: &Metadata) -> Option<Identity> {
     if hard_linked(metadata) {
         return None;
@@ -52,7 +47,6 @@ pub fn unshared(metadata: &Metadata) -> Option<Identity> {
     of(metadata)
 }
 
-/// Whether the file has another name on the disk.
 #[cfg(unix)]
 pub fn hard_linked(metadata: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -64,8 +58,6 @@ pub fn hard_linked(_metadata: &Metadata) -> bool {
     false
 }
 
-/// A file's birth time in nanoseconds since the epoch, where the filesystem
-/// keeps one.
 pub fn born(metadata: &Metadata) -> Option<u128> {
     Some(
         metadata
@@ -100,8 +92,6 @@ fn inode_of(_metadata: &Metadata) -> u64 {
     0
 }
 
-/// The identity of every file in a set, with an identity two files share
-/// withheld from both.
 pub fn resolve<'a>(
     files: impl IntoIterator<Item = (&'a std::path::PathBuf, Option<Identity>)>,
 ) -> HashMap<std::path::PathBuf, Identity> {
@@ -120,8 +110,6 @@ pub fn resolve<'a>(
     resolved
 }
 
-/// A file's path inside the folder, with `/` between its components on any
-/// machine.
 pub fn relative(folder: &Path, path: &Path) -> Result<String, CoreError> {
     let relative = path.strip_prefix(folder).map_err(|_| {
         CoreError::Invalid(format!(

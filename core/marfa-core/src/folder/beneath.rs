@@ -1,6 +1,3 @@
-//! A folder whose query narrows beneath the path of one of its own files,
-//! until that file has an item whose id can take the path's place.
-
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -27,43 +24,29 @@ pub struct BeneathReport {
     pub waiting: Option<String>,
 }
 
-/// How a scan judges new files while the query narrows beneath a path.
 pub(super) enum PendingBeneath {
-    /// The query names no path.
     No,
-    /// The file has no item yet; only the file at this on-disk path is known
-    /// to lie beneath it.
     Unbound(Option<String>),
-    /// The file has an item the query does not name yet: the settings that do.
     Bound(Box<Settings>),
 }
 
-/// The file a path in the query names, as one descriptor found it.
 struct Named {
-    /// Its path on disk, which may differ from the query's in case or form.
     on_disk: String,
-    /// The binding that holds this very file.
     bound: Option<state::Bound>,
-    /// Why the file could not be read to prove which binding holds it.
     unread: Option<String>,
 }
 
-/// Version conflicts met in a row before a pass leaves the rest to the next.
 const ATTEMPTS: usize = 3;
 
-/// The path and why it still names no item, as the last pass that tried found.
 const META_BENEATH_WAITING: &str = "folder_beneath_waiting";
 
 impl Folder {
-    /// The path the query narrows beneath while its file has no item.
     pub fn beneath_waiting(&self) -> Option<String> {
         self.settings()
             .ok()
             .and_then(|settings| settings.pending_beneath().map(str::to_string))
     }
 
-    /// Why the path the query narrows beneath still names no item, as the
-    /// last pass that tried to name it found.
     pub fn beneath_waiting_reason(&self) -> Result<Option<String>> {
         let Some(path) = self.beneath_waiting() else {
             return Ok(None);
@@ -77,11 +60,6 @@ impl Folder {
         Ok(names::same(&said, &path).then_some(why))
     }
 
-    /// The file `path` names, opened once, and the binding that holds that
-    /// file: the one whose item its id line names, or, where it has none,
-    /// the one with its identity or its bytes. A binding at the path that
-    /// holds another file, which a scan has not met yet, is not its. `None`
-    /// where no file has the name.
     fn file_beneath(&self, path: &str) -> Result<Option<Named>> {
         let Some(on_disk) = self.file_named(path) else {
             return Ok(None);
@@ -146,9 +124,6 @@ impl Folder {
         })
     }
 
-    /// The settings the folder holds items by, as a scan judges a new file:
-    /// beneath a path whose file has an item the query does not name yet,
-    /// the query naming that item; beneath one with no item, nothing.
     pub(super) fn holds_by<'a>(&self, settings: &'a Settings) -> Result<Cow<'a, Settings>> {
         let Some(path) = settings.pending_beneath() else {
             return Ok(Cow::Borrowed(settings));
@@ -160,9 +135,6 @@ impl Folder {
         })
     }
 
-    /// The on-disk path of the file `path` names by `names::same`. Of several
-    /// that match, the first in the scan's order is the one the folder keeps
-    /// (`one_per_name`); a link or a folder is never the file.
     pub(super) fn file_named(&self, path: &str) -> Option<String> {
         let parts: Vec<&str> = path.split('/').collect();
         if names::same(parts.first()?, STATE_DIR) {
@@ -171,8 +143,6 @@ impl Folder {
         named_in(&self.root_dir, &parts, "")
     }
 
-    /// Why no pass could send `named`, the file a path names, where none
-    /// could.
     fn unsendable(&self, settings: &Settings, named: Option<&Named>) -> Result<Option<String>> {
         let Some(named) = named else {
             return Ok(Some(format!(
@@ -195,7 +165,6 @@ impl Folder {
         Ok(None)
     }
 
-    /// Why `settings` narrow beneath a file no pass could send, where they do.
     pub(super) fn beneath_refusal(&self, settings: &Settings) -> Result<Option<String>> {
         let Some(path) = settings.pending_beneath() else {
             return Ok(None);
@@ -211,8 +180,6 @@ impl Folder {
         }))
     }
 
-    /// Refuses, before anything is sent or written, a query that narrows
-    /// beneath a file no pass could send.
     pub(super) fn check_beneath_file(&self) -> Result<()> {
         match self.beneath_refusal(&self.settings()?)? {
             Some(refusal) => Err(CoreError::Invalid(refusal)),
@@ -220,10 +187,6 @@ impl Folder {
         }
     }
 
-    /// Writes the id of the item the file became in the place of the path in
-    /// `query.beneath`, once the server holds it. `None` where the query names
-    /// no path; what stops it is reported, kept for the folder's status, and
-    /// the next pass tries again.
     pub(super) fn resolve_beneath(&self) -> Result<Option<BeneathReport>> {
         let report = self.name_file_beneath()?;
         let waiting = report
@@ -232,8 +195,6 @@ impl Folder {
             .map(|waiting| serde_json::to_string(&waiting))
             .transpose()?;
         let conn = self.core.conn()?;
-        // Only a change is written, so a pass that finds the same reason
-        // leaves the store as it was.
         if store::meta_get(&conn, META_BENEATH_WAITING)? != waiting {
             match &waiting {
                 Some(kept) => store::meta_set(&conn, META_BENEATH_WAITING, kept)?,
@@ -294,9 +255,6 @@ impl Folder {
         waiting(format!("the file has no item: {why}"))
     }
 
-    /// Replaces the path in the query with `item` on the version the server
-    /// holds. After a version conflict the folder is read again: an id already
-    /// named there is accepted, and a path still named is replaced.
     fn name_beneath(&self, path: &str, item: &str) -> Result<Option<BeneathReport>> {
         let report = |resolved: Option<String>, waiting: Option<String>| {
             Ok(Some(BeneathReport {
@@ -310,7 +268,6 @@ impl Folder {
             let now = Settings::of_wire(&row.item)?;
             match now.pending_beneath() {
                 None => {
-                    // Named meanwhile, by another machine or by hand.
                     let named = now.query.beneath.clone();
                     self.core.hold_answered(&self.folder, self.core.http()?);
                     return report(named, None);
@@ -367,8 +324,6 @@ impl Folder {
     }
 }
 
-/// Whether `file` is the one `bound` holds: by the item its id line names,
-/// or, where it has none, by its identity or its bytes.
 fn holds(bound: &state::Bound, mut file: &std::fs::File) -> std::io::Result<bool> {
     if let Some(id) = super::elsewhere::id_of_reader(file)? {
         return Ok(id == bound.item_id);
@@ -432,8 +387,6 @@ mod tests {
                 .and_then(|named| named.bound)
                 .map(|bound| bound.item_id)
         };
-        // The witness: the binding holds the file the scan read, edited in
-        // place since.
         let item = bound(&folder).expect("the scanned file is bound");
         let edited = std::fs::read_to_string(root.join("Projects/Plan.md")).unwrap() + "more\n";
         std::fs::write(root.join("Projects/Plan.md"), &edited).unwrap();

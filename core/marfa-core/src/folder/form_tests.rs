@@ -1,6 +1,3 @@
-//! A directory that never had a file writes it in the form its placement
-//! holds, so two directories of one folder hold the same bytes.
-
 use serde_json::{Map, Value, json};
 
 use super::tests::{folder_with, scanned_folder};
@@ -14,12 +11,9 @@ const DECISION: &str = "---\ntitle: A decision\noccurred_at: 2026-10-11\nstarts_
 
 const SESSION: &str = "---\ntitle: A session\ndescription: \"A session with empty times.\"\nstarts_at:\nends_at:\ntags:\n  - a\n  - b\ntier: library\n---\n## Brief\n\nDo the thing.\n";
 
-/// A first directory that read `files` and had what it sent taken, and a
-/// second directory of the same folder.
 struct Two {
     first: tests::ScannedDir,
     a: Folder,
-    /// The edge creates the first directory sent.
     creates: Vec<crate::model::QueuedWrite>,
     second: tempfile::TempDir,
     b: Folder,
@@ -54,8 +48,6 @@ fn two(files: &[(&str, &str)]) -> Two {
 }
 
 impl Two {
-    /// Brings every item the first directory holds and its edges into the
-    /// second copy, with `edge` changing each placement, and pulls.
     fn pulled(&self, edge: impl Fn(&mut Map<String, Value>)) -> PullReport {
         let bound = state::every_bound(&self.a.core.conn().unwrap()).unwrap();
         let mut items = Vec::new();
@@ -89,7 +81,6 @@ impl Two {
         self.b.pull().unwrap()
     }
 
-    /// The item whose file sits at `name` in `folder`.
     fn item_at(folder: &Folder, name: &str) -> String {
         state::bound_at(&folder.core.conn().unwrap(), name)
             .unwrap()
@@ -113,7 +104,6 @@ impl Two {
     }
 }
 
-/// The file's text without its item's id, which differs between two runs.
 fn unidentified(text: &str) -> String {
     text.lines()
         .filter(|line| !line.starts_with("marfa_id:"))
@@ -132,7 +122,6 @@ fn a_second_directory_writes_each_file_as_the_first_wrote_it() {
         ("A decision.md", DECISION),
         ("A session.md", SESSION),
     ];
-    // The witness: without a form the second directory writes its own way.
     let without = two(&files);
     without.pulled(no_form);
     assert_ne!(
@@ -260,8 +249,6 @@ fn a_form_changed_alone_rewrites_no_file() {
     assert_eq!((pulled.written, pulled.rewritten), (0, 0), "{pulled:?}");
     assert_eq!(pair.second_file("A decision.md"), before);
 
-    // The witness: a change to the item does rewrite the file, as a rewrite
-    // of a file it had writes it.
     let mut changed = pair.b.core.get(&item).unwrap().unwrap();
     changed
         .properties
@@ -330,7 +317,6 @@ fn a_placement_the_server_takes_no_form_on_carries_none() {
             .find(|edge| edge["id"] == placement::PLACEMENT_EDGE)
             .unwrap();
         let schema = placement["property_schema"].as_object_mut().unwrap();
-        // The witness: the shipped placement takes a form.
         assert!(schema.remove(form::FORM_PROPERTY).is_some());
         store::replace_catalog(&folder.core.conn().unwrap(), &catalog).unwrap();
     }
@@ -381,8 +367,6 @@ fn a_form_changed_by_an_edit_waits_for_the_server_to_take_that_edit() {
     pair.a.scan().unwrap();
     assert_eq!(carrying("update_edge", "added_key").len(), 0);
 
-    // Once the server takes the edit, the next pass sends the form, though
-    // the file is as that pass left it.
     store::record_verdict(
         &pair.a.core.conn().unwrap(),
         &edit[0].id,
@@ -429,7 +413,6 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
         pair.second_file("A decision.md")
     );
 
-    // The witness: the person's file, its placement holding no form, fills it.
     let mut edge = pair.placement("A decision.md").as_wire();
     edge.version += 1;
     no_form(&mut edge.properties);
@@ -440,8 +423,6 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
     pair.a.scan().unwrap();
     assert_eq!(forms_sent(&pair.a), before + 1);
 
-    // A later run of the second directory, as the next push is, knows its
-    // files need no form without rendering them.
     let Two { b, second, .. } = pair;
     drop(b);
     let again = Folder::open(second.path(), None).unwrap();
@@ -454,7 +435,6 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
 #[test]
 fn a_form_read_from_a_placement_is_held_to_the_limits_one_is_sent_within() {
     let block = |indent: u64| json!({"keys": [{"key": "tags", "style": "block", "items": "plain", "indent": indent}]});
-    // The witness: a form a device sends reads back.
     assert!(form::Form::read(&block(2)).is_some());
     assert!(
         form::Form::read(&block(4_000_000_000_000_000_000)).is_none(),

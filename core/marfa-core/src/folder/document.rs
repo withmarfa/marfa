@@ -1,6 +1,3 @@
-//! A file's bytes as frontmatter and a body, and back: one module, because a
-//! file read in and written straight back out must be the same file.
-
 use serde_json::{Map, Value};
 use yaml_rust2::parser::{MarkedEventReceiver, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
@@ -14,7 +11,6 @@ use marfa_rules::number::same_value;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     pub front: Map<String, Value>,
-    /// What follows the frontmatter, or the whole text where there is none.
     pub body: String,
     pub links: Vec<String>,
     pub unreadable: Option<String>,
@@ -35,8 +31,6 @@ impl Document {
         }
     }
 
-    /// Whether the frontmatter holds text its values leave out, a comment or
-    /// a second YAML document, or cannot be read well enough to say.
     pub(super) fn holds_unread_text(&self) -> bool {
         self.unreadable.is_some()
             || self
@@ -45,7 +39,6 @@ impl Document {
                 .is_some_and(|source| super::preserve::holds_unread_text(&source.yaml))
     }
 
-    /// The frontmatter's YAML as the file holds it, where it has any.
     pub(super) fn frontmatter_text(&self) -> Option<&str> {
         self.source.as_ref().map(|source| source.yaml.as_str())
     }
@@ -56,7 +49,6 @@ impl Presentation {
         &self.front
     }
 
-    /// The same, showing `value` under `field`, or nothing there for `None`.
     pub(super) fn with(mut self, field: &str, value: Option<Value>) -> Presentation {
         match value {
             Some(value) => self.front.insert(field.to_string(), value),
@@ -69,7 +61,6 @@ impl Presentation {
         &self.body
     }
 
-    /// The same, with `body` as its body.
     pub(super) fn with_body(mut self, body: &str) -> Presentation {
         self.body = body.to_string();
         self
@@ -108,7 +99,6 @@ struct Source {
 const FENCE: &str = "---";
 
 enum Front<'a> {
-    /// No fence pair, or one holding a list or a line of text: Markdown.
     Body,
     Fields(Map<String, Value>, &'a str, Source),
     Unreadable(String),
@@ -140,8 +130,6 @@ fn frontmatter(text: &str) -> Front<'_> {
             break (&rest[..offset], &rest[offset + line.len()..]);
         }
         offset += line.len();
-        // Opened and never closed: a horizontal rule, or a file someone is
-        // still typing.
         if offset >= rest.len() {
             return Front::Body;
         }
@@ -158,7 +146,6 @@ fn frontmatter(text: &str) -> Front<'_> {
     }
     let mut fields = Map::new();
     match documents.first() {
-        // An empty fence pair is frontmatter with nothing in it.
         None | Some(Yaml::Null) => {}
         Some(Yaml::Hash(hash)) => {
             for (key, value) in hash {
@@ -190,8 +177,6 @@ fn frontmatter(text: &str) -> Front<'_> {
     )
 }
 
-/// A UTF-8 byte-order mark, which some editors open every file with: a file
-/// is read past it and written without it.
 pub(super) const MARK: char = '\u{feff}';
 
 pub fn read(text: &str) -> Document {
@@ -212,18 +197,12 @@ pub fn read(text: &str) -> Document {
     }
 }
 
-/// The longest value a `marfa_id` line can hold, in bytes, quotes included. An
-/// id is 36 bytes; a value past this is not one, and is not decoded.
 const ID_LIMIT: usize = 256;
 
-/// The `marfa_id` line of frontmatter that does not parse, read as text.
 pub fn id_line(text: &str) -> Option<String> {
     id_line_of(text.as_bytes())
 }
 
-/// `id_line` over bytes that may not be text. It judges the frontmatter one
-/// line at a time and stops at its closing fence, so a large file that is not
-/// a document is not copied: a line is decoded only if it names an id.
 pub fn id_line_of(bytes: &[u8]) -> Option<String> {
     let bytes = bytes
         .strip_prefix(MARK.encode_utf8(&mut [0; 4]).as_bytes())
@@ -235,8 +214,6 @@ pub fn id_line_of(bytes: &[u8]) -> Option<String> {
         return None;
     }
     for line in lines {
-        // A fence is text: a decoded line with a replacement character in it
-        // is not one.
         if std::str::from_utf8(line).is_ok_and(|line| line.trim_end() == FENCE) {
             return None;
         }
@@ -247,7 +224,6 @@ pub fn id_line_of(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// The id a `marfa_id:` line names, given what follows its colon.
 pub(super) fn id_value(value: &[u8]) -> Option<String> {
     let id = value.trim_ascii();
     if id.len() > ID_LIMIT {
@@ -317,7 +293,6 @@ pub fn canonical(front: &Map<String, Value>, body: &str) -> Result<String, CoreE
         .map_err(|error| {
             CoreError::Invalid(format!("this item's fields will not render: {error}"))
         })?;
-    // The emitter's own document start is the opening fence.
     let rendered = rendered.trim_start_matches("---\n");
     Ok(format!("{FENCE}\n{rendered}\n{FENCE}\n{body}"))
 }
@@ -360,13 +335,9 @@ fn load(text: &str) -> Result<Vec<Yaml>, ScanError> {
     }
     let mut marked = NegativeZero(YamlLoader::default());
     Parser::new_from_str(text).load(&mut marked, true)?;
-    // The first pass found no error, and the rewrite adds none: keys that
-    // collide after it collided before it.
     Ok(marked.0.documents().to_vec())
 }
 
-/// Feeds a [`YamlLoader`] the events of a document, writing a plain scalar of
-/// `-` and zeros, which the loader would read as an integer, as the real `-0`.
 struct NegativeZero(YamlLoader);
 
 impl MarkedEventReceiver for NegativeZero {
@@ -393,24 +364,17 @@ impl MarkedEventReceiver for NegativeZero {
     }
 }
 
-/// Why a YAML value is not an item's property.
 enum Unholdable {
-    /// An alias, a bad value, or a key that is not text.
     Value,
-    /// A whole number whose digits the server would not serve back, with what
-    /// a write is told of it.
     Number(String),
 }
 
-/// Whether `text`, a YAML number the loader could not hold in 64 bits, is a
-/// whole number: digits only, with an optional sign.
 fn whole_number(text: &str) -> Option<&str> {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| text.strip_prefix('+').unwrap_or(text))
 }
 
-/// A YAML value as an item's property, at `path` for a refusal to name it.
 fn from_yaml(value: &Yaml, path: &mut Vec<String>) -> Result<Value, Unholdable> {
     Ok(match value {
         Yaml::Real(text) => {
@@ -459,7 +423,6 @@ fn from_yaml(value: &Yaml, path: &mut Vec<String>) -> Result<Value, Unholdable> 
             Value::Object(map)
         }
         Yaml::Null => Value::Null,
-        // The loader resolves every alias, so neither arrives from a document.
         Yaml::Alias(_) | Yaml::BadValue => return Err(Unholdable::Value),
     })
 }
@@ -511,7 +474,6 @@ mod tests {
                 .map(|id| id.trim().trim_matches(['"', '\'']).to_string())
                 .filter(|id| !id.is_empty())
         };
-        // A line of any length is judged like any other.
         let padded_fence = format!("---\ntitle: x\n---{}\nmarfa_id: 02b\n", " ".repeat(1 << 17));
         let long_id = format!("---\nmarfa_id: {}\n---\n", "a".repeat(ID_LIMIT));
         let padded_id = format!("---\nmarfa_id: {}01a\n---\n", " ".repeat(1 << 17));
@@ -548,15 +510,12 @@ mod tests {
             bytes.extend(b"\n---\n");
             id_line_of(&bytes)
         };
-        // The witness: a value at the limit is read, quoted or not.
         let longest = "a".repeat(ID_LIMIT);
         assert_eq!(line(longest.as_bytes()), Some(longest.clone()));
         assert_eq!(
             line(format!("\"{}\"", &longest[2..]).as_bytes()),
             Some(longest[2..].into())
         );
-        // One past it is no id, as is a value of bytes that are not text, and
-        // a later id line is not read in its place.
         assert_eq!(line("a".repeat(ID_LIMIT + 1).as_bytes()), None);
         assert_eq!(line(&vec![0x80; 1 << 20]), None);
         let mut twice = b"---\nmarfa_id: ".to_vec();
@@ -572,14 +531,11 @@ mod tests {
         latin1.extend(b"---\n");
         latin1.extend([0x80; 4096]);
         assert_eq!(id_line_of(&latin1).as_deref(), Some("01a"));
-        // Past the closing fence, a line naming an id is body.
         let mut body = b"---\ntitle: x\n---\n".to_vec();
         body.extend([0xff, b'\n']);
         body.extend(b"marfa_id: 02b\n");
         assert_eq!(id_line_of(&body), None);
-        // Bytes that open with no fence are not read past their first line.
         assert_eq!(id_line_of(&[0x80; 4096]), None);
-        // A long line of bytes that are not text is no fence and no id.
         let mut long = b"---\n".to_vec();
         long.extend(vec![0x80; 1 << 17]);
         long.extend(b"\nmarfa_id: 01a\n---\n");
@@ -1158,7 +1114,6 @@ mod tests {
             "{:?}",
             nested.unreadable
         );
-        // The witnesses: the same field written as zero, or as text, is taken.
         for spelling in [
             "0", "+0", "00", "\"-0\"", "'-0'", "!!str -0", "-0.5", "-1", "-0x0",
         ] {

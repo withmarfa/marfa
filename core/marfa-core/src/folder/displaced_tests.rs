@@ -1,6 +1,3 @@
-//! Files a write or a removal moved out of their path: kept, reported and
-//! settled by the next pass.
-
 use std::os::unix::fs::MetadataExt;
 
 use super::landing::{Displaced as Kind, Displacement, Object};
@@ -34,7 +31,6 @@ fn a_file_under_a_reserved_name_is_reported_and_never_swept() {
     std::fs::create_dir(root.join("Projects")).unwrap();
     let kept = root.join("Projects/.marfa-kept-0123abcd.tmp");
     std::fs::write(&kept, "a person's words").unwrap();
-    // The witness: a file a crashed write left, beside it, is swept.
     let mut ended = std::process::Command::new("true").spawn().unwrap();
     let gone = ended.id();
     ended.wait().unwrap();
@@ -69,8 +65,6 @@ fn a_displacement_a_stopped_run_left_is_settled_by_the_next_scan() {
     std::fs::write(&read, "as last written").unwrap();
     std::fs::write(&saved, "the person's save").unwrap();
     let read_object = object_of(&read);
-    // A removal stopped after it moved the file read aside, and another
-    // stopped after it moved a person's save aside.
     let rows = [("1", "Old.md", &read), ("2", "Roadmap.md", &saved)];
     {
         let conn = folder.core.conn().unwrap();
@@ -203,7 +197,6 @@ fn a_save_kept_beside_its_path_after_a_stopped_run_is_reported_once() {
         "{:?}",
         report.flagged
     );
-    // Reported once: the next pass names it no more.
     assert!(kept_flags(&folder.scan().unwrap()).is_empty());
 }
 
@@ -220,19 +213,14 @@ fn reserved_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The file as a save after the last look leaves it.
 #[cfg(debug_assertions)]
 const SAVED: &[u8] = b"as last writtensaved after the last look\n";
 
-/// Writes over `Projects/Roadmap.md`, with a person's save renamed over it
-/// after the last look, and stops after the exchange: the save is under a
-/// reserved name in `Projects`, and its row waits in the folder's state.
 #[cfg(debug_assertions)]
 fn stopped_after_the_exchange(folder: &Folder, root: &Path) {
     std::fs::create_dir(root.join("Projects")).unwrap();
     let target = root.join("Projects/Roadmap.md");
     std::fs::write(&target, "as last written").unwrap();
-    // Its own connection, so the stop poisons none the folder holds.
     let conn = rusqlite::Connection::open(root.join(STATE_DIR).join("core.sqlite")).unwrap();
     let stopped = {
         let _save = crate::fault::fail_on_this_thread("save-after-last-look");
@@ -258,7 +246,6 @@ fn a_save_whose_directory_moved_after_a_stopped_write_is_put_back_where_it_went(
     let root = dir.path().canonicalize().unwrap();
     stopped_after_the_exchange(&folder, &root);
     std::fs::rename(root.join("Projects"), root.join("Plans")).unwrap();
-    // Another directory takes the old one's name, and is left alone.
     std::fs::create_dir(root.join("Projects")).unwrap();
     std::fs::write(root.join("Projects/Roadmap.md"), "a new file").unwrap();
 
@@ -278,7 +265,6 @@ fn a_save_whose_directory_moved_after_a_stopped_write_is_put_back_where_it_went(
     );
 }
 
-/// The status files flagged `kept`, by path.
 #[cfg(debug_assertions)]
 fn kept_in_status(folder: &Folder) -> Vec<String> {
     folder
@@ -310,7 +296,6 @@ fn a_save_whose_directory_left_the_folder_is_reported_once_and_let_go() {
     let status = kept_in_status(&folder);
     assert_eq!(status.len(), 1, "{status:?}");
     assert!(status[0].starts_with("Projects/.marfa-kept-"), "{status:?}");
-    // A quick pass ends nothing, and leaves the report to the full one.
     let quick = folder.scan_holding_missing().unwrap();
     assert!(kept_flags(&quick).is_empty(), "{:?}", quick.flagged);
     assert_eq!(rows(&folder), 1);
@@ -338,7 +323,6 @@ fn a_save_whose_directory_left_the_folder_is_reported_once_and_let_go() {
             pulled.flagged
         );
     }
-    // The file itself stays where the directory went.
     assert_eq!(
         reserved_in(&elsewhere.path().join("Projects")).len(),
         1,
@@ -410,7 +394,6 @@ fn a_save_whose_directory_moved_is_reported_only_where_the_walk_meets_it() {
     stopped_after_the_exchange(&folder, &root);
     std::fs::rename(root.join("Projects"), root.join("Plans")).unwrap();
 
-    // A pass that writes no file settles nothing, and reports the file once.
     for _ in 0..2 {
         let report = folder.scan_keeping_files().unwrap();
         let kept = kept_flags(&report);
@@ -422,7 +405,6 @@ fn a_save_whose_directory_moved_is_reported_only_where_the_walk_meets_it() {
     assert_eq!(status.len(), 1, "{status:?}");
     assert!(status[0].starts_with("Plans/.marfa-kept-"), "{status:?}");
 
-    // The witness: a pass that writes files settles it there.
     let report = folder.scan().unwrap();
     assert_eq!(std::fs::read(root.join("Plans/Roadmap.md")).unwrap(), SAVED);
     assert!(kept_flags(&report).is_empty(), "{:?}", report.flagged);
@@ -470,8 +452,6 @@ fn a_row_settles_where_the_volume_was_mounted_again() {
     let (dir, folder) = scanned_folder();
     let root = dir.path().canonicalize().unwrap();
     stopped_after_the_exchange(&folder, &root);
-    // As if recorded before the volume was mounted again, under another
-    // device number than it has now.
     {
         let conn = folder.core.conn().unwrap();
         let mut row = state::displaced(&conn).unwrap().remove(0).unwrap();
@@ -496,9 +476,6 @@ fn a_row_settles_where_the_volume_was_mounted_again() {
     assert_eq!(rows(&folder), 0);
 }
 
-/// A note at `Projects/Kept.md` bound to its item, changed elsewhere, and a
-/// pull that writes it stopped after the exchange, unless `stop` is false.
-/// Answers the folder, opened again, and the item's id.
 #[cfg(debug_assertions)]
 fn pulled_into_projects(dir: &Path, folder: Folder, stop: bool) -> (Folder, String) {
     std::fs::create_dir(dir.join("Projects")).unwrap();
@@ -606,8 +583,6 @@ fn a_file_deleted_after_a_stopped_write_with_no_exchange_is_not_brought_back() {
                 report.flagged
             );
         } else {
-            // The witness: where the new file never landed, the old one goes
-            // back.
             assert_eq!(std::fs::read(&target).unwrap(), b"as last written");
             assert!(kept.is_empty(), "{kept:?}");
         }
@@ -662,7 +637,6 @@ fn a_second_save_of_the_settings_file_is_kept_in_the_root_and_reported() {
         report.flagged
     );
     assert_eq!(report.created, 0);
-    // Reported again by the walk while it stays, and never sent.
     let report = folder.scan().unwrap();
     assert_eq!(kept_flags(&report), [kept[0].as_str()]);
     assert_eq!(report.created, 0);

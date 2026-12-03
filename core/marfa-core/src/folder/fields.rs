@@ -20,8 +20,6 @@ pub const TAGS_FIELD: &str = "tags";
 pub const STATE_FIELD: &str = "state";
 pub const OCCURRED_AT_FIELD: &str = "occurred_at";
 
-/// Whether a frontmatter line of this name is anything but a property: a
-/// line naming the item, its version, one of its own fields, or an edge.
 pub fn reserved(name: &str, edge_types: &EdgeTypes) -> bool {
     matches!(
         name,
@@ -41,8 +39,6 @@ pub struct Own {
     pub tier: Option<Tier>,
     pub tags: Vec<String>,
     pub state: ItemState,
-    /// The item's own time as the server stores it; empty in a record kept
-    /// without it, which no line equals.
     #[serde(default)]
     pub occurred_at: String,
 }
@@ -61,18 +57,14 @@ impl Own {
     }
 }
 
-/// What the folder last wrote or read of a file's own fields, at its version line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OwnBase {
     pub line: i64,
     pub agreed: Own,
-    /// Values another machine moved away from at this line, which an old buffer
-    /// may still show and a person's change cannot be told from.
     #[serde(default)]
     pub moved: Moved,
 }
 
-/// Tags and states an old buffer at one version line may still show.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Moved {
     pub tags_added: BTreeSet<String>,
@@ -81,8 +73,6 @@ pub struct Moved {
 }
 
 impl OwnBase {
-    /// A pull's write of `own` at `line`: what moved since the last agreement
-    /// at that line is another machine's, since this folder agrees its own on reading.
     pub fn written(was: Option<&OwnBase>, line: i64, own: Own) -> OwnBase {
         let mut moved = Moved::default();
         if let Some(was) = was.filter(|was| was.line == line) {
@@ -113,14 +103,12 @@ impl OwnBase {
     }
 }
 
-/// A file's own-field lines, each `None` where the file has no such line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Lines {
     pub r#type: Option<String>,
     pub tier: Option<Tier>,
     pub tags: Option<Vec<String>>,
     pub state: Option<ItemState>,
-    /// The time the line names, as the server stores it.
     pub occurred_at: Option<String>,
 }
 
@@ -140,8 +128,6 @@ pub fn names_type(value: &Value) -> Result<bool, CoreError> {
     }
 }
 
-/// Lines naming the item, its version or an edge are neither own fields nor
-/// properties.
 pub fn read(front: &Map<String, Value>, edge_types: &EdgeTypes) -> Result<Read, String> {
     let mut read = Read::default();
     for (name, value) in front {
@@ -174,7 +160,6 @@ pub fn read(front: &Map<String, Value>, edge_types: &EdgeTypes) -> Result<Read, 
                     }
                 });
             }
-            // A template's empty date names no time.
             OCCURRED_AT_FIELD if value.is_null() => {}
             OCCURRED_AT_FIELD => {
                 read.lines.occurred_at = Some(
@@ -197,7 +182,6 @@ pub fn read(front: &Map<String, Value>, edge_types: &EdgeTypes) -> Result<Read, 
     Ok(read)
 }
 
-/// A `tags` line: a list of tags, tags separated by commas, or nothing.
 pub(super) fn tags_of(value: &Value) -> Result<Vec<String>, String> {
     let split: Vec<Value>;
     let named: Vec<&Value> = match value {
@@ -227,13 +211,6 @@ pub(super) fn tags_of(value: &Value) -> Result<Vec<String>, String> {
     Ok(tags)
 }
 
-/// The item's own fields as frontmatter lines: the type and tier always,
-/// the tags where it has any, the state where it is archived and the time
-/// where it is not the moment the item was made.
-///
-/// The type line shows a `type` property that names no type in place of the
-/// item's type, and an empty type line in `file` stays empty, so a file
-/// another app typed is written back as it was.
 pub fn lines_of(
     item: &Item,
     file: Option<&Map<String, Value>>,
@@ -275,9 +252,6 @@ pub fn lines_of(
     Ok(lines)
 }
 
-/// Whether a file carries this item property: one under a name the file
-/// keeps for something else is carried only where it is a `type` that names
-/// no type, which the type line shows.
 pub fn carried(name: &str, value: &Value, edge_types: &EdgeTypes) -> Result<bool, CoreError> {
     Ok(!reserved(name, edge_types) || (name == TYPE_FIELD && !names_type(value)?))
 }
@@ -297,7 +271,6 @@ pub struct Uncarried {
     pub property: String,
 }
 
-/// Every such property among the types a folder holds, sorted.
 pub fn uncarried(
     catalog: &Catalog,
     edge_types: &EdgeTypes,
@@ -320,7 +293,6 @@ pub fn uncarried(
     found
 }
 
-/// The presentation's meaning, independent of spellings the folder accepts.
 pub(super) fn presentation(
     front: &Map<String, Value>,
     edge_types: &EdgeTypes,
@@ -328,7 +300,6 @@ pub(super) fn presentation(
     let mut normalized = front.clone();
     for (name, value) in front {
         let replacement = match name.as_str() {
-            // A value that names no type is a property, which is compared as written.
             TYPE_FIELD if matches!(names_type(value), Ok(true)) => {
                 value.as_str().map(|s| Value::String(s.trim().into()))
             }

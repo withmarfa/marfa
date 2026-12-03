@@ -1,6 +1,3 @@
-//! What a folder add made, so an add that fails takes back exactly that and
-//! keeps whatever was there before it.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,22 +7,12 @@ use crate::lock::{DIRECTORY_LOCK, Handle, WriterLock};
 
 #[derive(Default)]
 pub(super) struct Made {
-    /// First made first.
     pub(super) directories: Vec<MadeDirectory>,
-    /// The state directory and every entry it held before the add, where it
-    /// held no store. Unset, nothing in it is removed.
     state: Option<(Directory, HashSet<PathBuf>)>,
-    /// The store's writer lock, from the moment the add claimed it.
     pub(super) lock: Option<Arc<WriterLock>>,
 }
 
 impl Made {
-    /// Notes what `state` holds before the add puts a store in it. A store
-    /// already there is the folder's, with files only SQLite can account
-    /// for, so a failed add removes nothing from it. Called once the add holds
-    /// the store's writer lock, so no other add can make a store between
-    /// this look and the take-back; `lock_there` says whether the lock's
-    /// own file existed before the add claimed it.
     pub(super) fn holding(&mut self, state: &Directory, lock_there: bool) {
         let store = state.entry_kind(Path::new("core.sqlite"));
         if !matches!(&store, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
@@ -39,13 +26,6 @@ impl Made {
         }
     }
 
-    /// Removes what the add made once its store is closed: under the
-    /// store's writer lock, each entry the state directory did not hold
-    /// before, the lock's own file last; then each directory the add made,
-    /// last made first, where it still stands empty. The lock is held from
-    /// the add's claim to here, so a store another add made in the same
-    /// directory is never taken for this one's. What cannot be removed
-    /// stays, since the caller reports the add's own failure.
     pub(super) fn take_back(self) {
         let Made {
             directories,
@@ -66,8 +46,6 @@ impl Made {
     }
 }
 
-/// Every entry below `directory`, by its path inside it, read without
-/// following a link.
 fn inventory(directory: &Directory) -> std::io::Result<HashSet<PathBuf>> {
     let mut held = HashSet::new();
     let mut pending = vec![(directory.clone(), PathBuf::new())];
@@ -83,8 +61,6 @@ fn inventory(directory: &Directory) -> std::io::Result<HashSet<PathBuf>> {
     Ok(held)
 }
 
-/// Removes every entry below `directory`, which sits at `at` in the state
-/// directory, that `held` does not name, but the writer lock's file.
 fn remove_new(directory: &Directory, at: &Path, held: &HashSet<PathBuf>) -> std::io::Result<()> {
     for name in directory.entries()? {
         let name = Path::new(&name);
@@ -117,8 +93,6 @@ mod tests {
         let state = Directory::open(&path).unwrap();
         let mut made = Made::default();
         made.holding(&state, false);
-        // Another add makes its store here after this one looked, and holds
-        // it while this one fails.
         let holder = crate::Core::open_directory(&state, &path.join("core.sqlite"), None).unwrap();
         made.lock = Some(Arc::new(crate::Core::claim_directory(&state).unwrap()));
         assert_eq!(made.lock.as_ref().unwrap().handle(), Handle::Reader);
@@ -127,8 +101,6 @@ mod tests {
         assert!(path.join(DIRECTORY_LOCK).is_file());
         drop(holder);
 
-        // The witness: holding the lock itself, a failed add removes what
-        // the directory did not hold before.
         let made = Made {
             state: Some((state.clone(), HashSet::new())),
             lock: Some(Arc::new(crate::Core::claim_directory(&state).unwrap())),
@@ -145,8 +117,6 @@ mod tests {
         let path = temp.path().join(super::super::STATE_DIR);
         std::fs::create_dir(&path).unwrap();
         let state = Directory::open(&path).unwrap();
-        // Another add makes its store here and lets it go before this one
-        // claims the lock; this one is then refused.
         drop(crate::Core::open_directory(&state, &path.join("core.sqlite"), None).unwrap());
         let mut made = Made::default();
         let lock_there = state.entry_kind(Path::new(DIRECTORY_LOCK)).is_ok();
