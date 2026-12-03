@@ -1,5 +1,3 @@
-//! `rows_fts`, the searchable text of each row: kept by every row write and rebuilt when the columns change.
-
 use marfa_rules::schema::{MAX_SEARCHABLE_COLUMNS, searchable_columns};
 use marfa_rules::search::{MARK_CLOSE, MARK_OPEN};
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
@@ -14,16 +12,13 @@ pub(crate) const HITS_FROM: &str = "rows_fts CROSS JOIN row_search m ON m.seq = 
      CROSS JOIN table_summaries s ON s.seq = m.table_seq AND s.searched_by IS NOT NULL \
      CROSS JOIN items i ON i.seq = s.item_seq AND i.state <> 'trashed'";
 
-/// Every entry of an item `i`, whatever its state or its table's rebuild, for a reach to narrow.
 pub(crate) const CORPUS_FROM: &str = "rows_fts CROSS JOIN row_search m ON m.seq = rows_fts.rowid \
      CROSS JOIN table_summaries s ON s.seq = m.table_seq \
      CROSS JOIN items i ON i.seq = s.item_seq";
 
-/// The count and length of the entries of `CORPUS_FROM`, for a reach to narrow.
 pub(crate) const CORPUS_TOTALS: &str = "SELECT coalesce(sum(s.indexed), 0), \
      coalesce(sum(s.indexed_tokens), 0) FROM table_summaries s JOIN items i ON i.seq = s.item_seq";
 
-/// Whether a purged item's entries are still indexed, which no reach covers.
 pub(crate) fn purge_pending(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT EXISTS (SELECT 1 FROM table_rows_purging)")?
@@ -165,7 +160,6 @@ pub(super) struct Indexing {
     pub table: String,
     pub row_count: i64,
     pub searched_by: Option<String>,
-    /// The columns a rebuild under way brings the entries to.
     pub rebuilding: Option<String>,
 }
 
@@ -209,7 +203,6 @@ fn settled_as(tx: &Transaction<'_>, table: i64, signature: Option<&str>) -> Resu
     Ok(())
 }
 
-/// Indexes up to `limit` rows of `table` after `after` by `searched`, answering the last taken.
 fn index_rows(
     tx: &Transaction<'_>,
     table: i64,
@@ -239,7 +232,6 @@ pub(super) fn reindex_whole(tx: &Transaction<'_>, table: i64, searched: &Searche
     settled_as(tx, table, Some(&searched.signature()))
 }
 
-/// Leaves the table's entries to `table-row-cleanup`, and its rows out of search until then.
 pub(super) fn reindex_later(tx: &Transaction<'_>, table: i64, searched: &Searched) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO table_rows_reindexing (table_seq, target, after_id) VALUES (?1, ?2, NULL) \
@@ -249,7 +241,6 @@ pub(super) fn reindex_later(tx: &Transaction<'_>, table: i64, searched: &Searche
     settled_as(tx, table, None)
 }
 
-/// Rebuilds the entries of up to `limit` rows of one table; `None` once no table waits.
 pub(super) fn reindex_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<i64>> {
     let Some((table, target, after)) = tx
         .prepare_cached(

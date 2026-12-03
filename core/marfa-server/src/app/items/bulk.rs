@@ -18,7 +18,6 @@ use crate::db::{Pulse, io_refusal};
 use crate::settings::registry::MAX_BULK_REQUEST_BYTES;
 
 impl App {
-    /// The largest body the bulk write operations take, and so the largest row a restore takes.
     pub fn bulk_cap(&self) -> usize {
         usize::try_from(self.settings.live().get(MAX_BULK_REQUEST_BYTES)).unwrap_or(usize::MAX)
     }

@@ -44,7 +44,7 @@ fn sign_in_for(app: &App, link: &str, path: &str) -> String {
     format!("{}&{link}", sign_in_then(app, path))
 }
 
-/// Signs in and comes back to the consent screen `link` opened. `link` is a verified one.
+/// `link` is a verified one.
 pub fn sign_in_to_consent(app: &App, link: &str) -> String {
     sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"))
 }
@@ -578,7 +578,6 @@ pub enum Decided {
     Expired,
     SignIn(String),
     Answered(String),
-    /// The page was built on access the app no longer holds as it did; this is the page now.
     Changed(Box<Offer>),
 }
 

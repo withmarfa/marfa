@@ -1,5 +1,3 @@
-//! Registrations belong to keys; state and agreements belong to sources.
-
 pub mod read_only;
 mod request;
 mod store;
@@ -46,7 +44,6 @@ pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(store::kept_for(tx, source)? || super::inbound::kept_for(tx, source)?)
 }
 
-/// Whether any registration, whoever's key made it, names `source`.
 pub(crate) fn registered_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     store::names_source(tx, source)
 }
@@ -112,7 +109,6 @@ where
         .await
 }
 
-/// Whether the registration was created or already stood.
 pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(bool, Value)> {
     app.write(caller, "connector.register", move |unit| {
         unit.caller.require_registering_key()?;
@@ -179,7 +175,6 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
     .await
 }
 
-/// Why a connector needs a look.
 pub enum Reason {
     Failed(Option<String>),
     Problems(usize),
@@ -192,8 +187,6 @@ pub struct Concern {
     pub reasons: Vec<Reason>,
 }
 
-/// Every connector whose last run failed, that reports problems, or that has said nothing for
-/// more than a day, read in one snapshot at `at`.
 pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
     let now = Stamp::read(at)?.ms();
     let mut found = Vec::new();
@@ -251,7 +244,6 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<()> {
     .await
 }
 
-/// Deletes the registration in the caller's write, and answers how many runs went with it.
 pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
     let registration = find(unit.tx(), id)?;
     unit.caller
@@ -262,8 +254,6 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
     Ok(runs)
 }
 
-/// Deletes the registrations of `source` that a key a connector host minted made, as
-/// `DELETE /connectors/{id}` deletes one. A registration an older key made stays.
 pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
     let mut removed = Vec::new();
     for registration in store::hosted_of_source(unit.tx(), source)? {
@@ -279,12 +269,10 @@ pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Resu
     Ok(removed)
 }
 
-/// The id of the registration `key_id` made.
 pub(crate) fn registration_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<String>> {
     Ok(store::by_key(tx, key_id)?.map(|registration| registration.id))
 }
 
-/// Whether `source` keeps a state document, and how many agreements it keeps.
 pub(crate) fn kept_of_source(tx: &Transaction<'_>, source: &str) -> Result<(bool, i64)> {
     Ok((
         store::document(tx, source)?.is_some(),
@@ -301,10 +289,8 @@ fn summary(registration: &Registration) -> Value {
     })
 }
 
-/// What deleting a registration removes and what outlives it, read in one snapshot.
 pub struct Deletion {
     pub connector: Value,
-    /// What the registration holds as its source's current one; nothing where another holds it.
     pub held: Option<super::inbound::Held>,
     pub runs: i64,
     pub state_kept: bool,
@@ -313,14 +299,11 @@ pub struct Deletion {
 }
 
 impl Deletion {
-    /// The registration without its heartbeat or hold, whether it is current, and what that
-    /// removes. Runs and handled deliveries are left out: a running connector adds them.
     pub fn digest(&self) -> &str {
         &self.digest
     }
 }
 
-/// The registration as deleting it would find it, refused as `DELETE /connectors/{id}` refuses.
 pub(crate) fn deletion(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Deletion> {
     let registration = find(tx, id)?;
     caller.require_connector_key_or_manager(&registration.key_id)?;
@@ -526,8 +509,6 @@ pub async fn clear_state(app: &App, caller: &Caller, id: String) -> Result<()> {
     .await
 }
 
-/// Clears the source's state and agreements in the caller's write, and answers how many
-/// agreements went.
 pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
     let tx = unit.tx();
     let registration = find(tx, id)?;
@@ -547,7 +528,6 @@ pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
     Ok(agreements)
 }
 
-/// What clearing a connector's state removes, read in one snapshot.
 pub struct Clearing {
     pub connector: Value,
     pub state: bool,
@@ -558,14 +538,11 @@ pub struct Clearing {
 }
 
 impl Clearing {
-    /// The state, its problems and every agreement, as stored, without the times they were written.
     pub fn digest(&self) -> &str {
         &self.digest
     }
 }
 
-/// The source's state as clearing it would find it, refused as `DELETE /connectors/{id}/state`
-/// refuses.
 pub(crate) fn clearing(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Clearing> {
     let registration = find(tx, id)?;
     caller.require_connector_key_or_manager(&registration.key_id)?;
@@ -642,7 +619,6 @@ fn agreement_json(agreement: &store::Agreement) -> Value {
     })
 }
 
-/// Whether the caller holds an agreement on the stored row, through its type map or its mapping.
 fn readable(tx: &Transaction<'_>, caller: &Caller, item_id: &str) -> Result<bool> {
     Ok(items::type_and_source_of(tx, item_id)?
         .is_some_and(|(type_id, source)| caller.may_hold_agreement(&type_id, &source)))
@@ -755,7 +731,6 @@ pub async fn list_agreements(
     .await
 }
 
-/// What an archive carries of connectors: each source's state document and every agreement.
 #[derive(Default)]
 pub struct Archived {
     pub states: Vec<(String, serde_json::Map<String, serde_json::Value>)>,
@@ -769,7 +744,6 @@ pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archiv
     })
 }
 
-/// Stores an archived state document where the instance holds none for the source.
 pub fn restore_state(
     tx: &rusqlite::Transaction<'_>,
     source: &str,
@@ -784,7 +758,6 @@ pub fn restore_state(
     Ok(true)
 }
 
-/// Stores an archived agreement where the instance holds the item and no agreement for it.
 pub fn restore_agreement(
     tx: &rusqlite::Transaction<'_>,
     source: &str,

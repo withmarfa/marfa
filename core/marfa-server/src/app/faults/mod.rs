@@ -1,6 +1,3 @@
-//! Faults a test harness sets on a running server, each named for where it acts.
-//! A build without test hooks carries none: every point answers as if nothing were armed.
-
 macro_rules! point_list {
     ($each:ident) => {
         $each! {
@@ -89,44 +86,34 @@ macro_rules! point_list {
     };
 }
 
-/// `judged>reached` lets a public-address check connect to a local fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
     pub judged: Vec<std::net::IpAddr>,
     pub reached: Vec<std::net::IpAddr>,
 }
 
-/// Where the release check asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReleaseFeed {
     Public,
-    /// A build with test hooks asks nobody until a fault names an address.
     Nowhere,
     /// The address a fault names, which may be on this machine unless it is on a host of GitHub's.
     At(String),
 }
 
-/// What a release's proof of origin is checked against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReleaseProof {
-    /// Sigstore's keys and signatures.
     Sigstore,
-    /// A stand-in that states who signed, for releases a test makes. No release build has it.
     #[cfg(feature = "test-hooks")]
     StandIn,
 }
 
-/// Where a connector's sign-in sends the owner's browser and asks for a token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInProvider {
     Public,
-    /// A build with test hooks asks no provider for a token until a fault names one.
     Nowhere,
-    /// The origin a fault names, which may be on this machine.
     At(String),
 }
 
-/// What a blob fault makes the disk store read of a blob it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lie {
     Lost,
@@ -141,10 +128,8 @@ pub enum Volume {
     Backups,
 }
 
-/// Lanes whose cap a `limit:<lane>=<n>` fault lowers.
 pub const DEVICE_OWNER_INSTANCE_LANE: &str = "device-owner-instance";
 pub const ARCHIVE_LINE_LANE: &str = "archive-line";
-/// Stored values an `unreadable:<stored>=<id>` fault makes the server read as damaged.
 pub const TYPE_DEFINITION: &str = "type-definition";
 
 #[cfg(feature = "test-hooks")]

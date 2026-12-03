@@ -64,7 +64,6 @@ pub struct Put {
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     pub tags: Option<Vec<String>>,
-    /// The tags the writer read, which a bulk entry's item must still hold.
     pub read_tags: Option<Vec<String>>,
     pub edges: Option<Inline>,
 }
@@ -169,7 +168,6 @@ pub enum Change {
     Transition {
         id: String,
         state: String,
-        /// The state the writer read the item in, when it names one.
         from: Option<String>,
         version: Option<i64>,
     },
@@ -204,7 +202,6 @@ pub enum Change {
         entry: Box<Entry>,
         note: Note,
     },
-    /// A type move's rewrite of a folder's or view's settings, laid over it as it stands.
     Retarget {
         id: String,
         settings: Map<String, Value>,
@@ -268,16 +265,12 @@ impl Change {
 
 type Outcome = (Map<String, Value>, Option<Value>, Option<Item>);
 
-/// What a write to one item came to.
 enum Landing {
-    /// The item stands as stored: nothing was written.
     Unchanged(Option<Value>),
-    /// Only the edges the write named changed.
     Edges(Item, Option<Value>),
     Written(Item, Option<Value>),
 }
 
-/// A write settled against the item, before anything is stored.
 struct Prepared {
     resulting: String,
     settled: Settled,
@@ -304,8 +297,6 @@ fn done_ok() -> Done {
     }
 }
 
-/// Purges an item from the bin as the owner. The ids are every row this purge removed, the
-/// asked one first, or none when the item had changed and was kept.
 pub async fn purge_owned(
     app: &App,
     caller: &Caller,
@@ -328,17 +319,12 @@ pub async fn purge_owned(
     .await
 }
 
-/// What purging the rows the owner chose came to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Chosen {
-    /// Every row of the walk was taken: this many.
     Purged(usize),
-    /// A chosen row is gone, out of the bin or out of reach, the walk outgrew the cap, or `agree`
-    /// refused the walk.
     Changed,
 }
 
-/// Purges one walk from the chosen rows in the caller's write, once `agree` accepts its digest.
 pub fn purge_chosen(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -357,7 +343,6 @@ pub fn purge_chosen(
     })
 }
 
-/// Purges the oldest `limit` items of `types` alone, in every state; answers how many it took.
 pub(crate) fn purge_of_types(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -423,8 +408,7 @@ pub(crate) use enrichment::{
     standing,
 };
 
-/// A change the server makes to an item it keeps for itself. No door that
-/// takes a caller's item may lead here.
+/// No door that takes a caller's item may lead here.
 pub(crate) fn apply_server_own(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -440,7 +424,6 @@ pub(crate) fn apply_server_own(
     job.run(change)
 }
 
-/// What a bulk-action job does to one matched item.
 #[derive(Clone, Debug)]
 pub enum RowAct {
     Transition(String),
@@ -458,7 +441,6 @@ pub enum RowAct {
     },
 }
 
-/// The other rows it moved, the blobs a purge took, and the bytes it wrote or purged.
 #[derive(Debug, Default)]
 pub struct RowDone {
     pub carried: Vec<String>,
@@ -502,8 +484,6 @@ pub fn apply_row(
     Ok(done)
 }
 
-/// Where strict mode names the type, a property no type declares refuses the item. A restore
-/// names the archived item it refuses in `item_id`.
 pub(super) fn refuse_undeclared(
     caller: &Caller,
     catalog: &Catalog,
@@ -549,8 +529,6 @@ fn file_bytes(properties: &Map<String, Value>) -> Option<Hash> {
         .and_then(|text| Hash::parse(text).ok())
 }
 
-/// A file item holds as `size_bytes` the stored length of the blob its `blob_ref` lends, and no
-/// size otherwise; `lent_size` answers what a hash lends to this write.
 pub(super) fn stamp_file_size(
     catalog: &Catalog,
     type_id: &str,
@@ -852,9 +830,7 @@ impl Writing {
 
 struct Settled {
     properties: Map<String, Value>,
-    /// What the version a stale write was made against named.
     base: Option<BTreeSet<String>>,
-    /// The body the version a stale write was made against held.
     base_body: Option<String>,
     fields: ItemFields,
     resolution: Option<Value>,
@@ -995,8 +971,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done)
     }
 
-    /// Whose reach this write is judged by. The server's own write answers to
-    /// the door that decided it, not to what the person asking may touch.
+    /// The server's own write answers to the door that decided it, not to what the person asking may touch.
     fn caller(&self) -> &Caller {
         if self.server_own {
             &Caller::Server
@@ -1019,7 +994,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         EdgeWriting::of(self.unit, &self.catalog, self.claim)
     }
 
-    /// A part written to a host in the bin follows it there.
     fn with_inline(&self, item: Item, inline: Option<&Inline>) -> Result<Item> {
         let Some(inline) = inline else {
             return Ok(item);
@@ -1032,7 +1006,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.unit.caller.writer()
     }
 
-    /// The caller's own source, one it claims, or an unheld import source of `type_id`.
     fn source_of(&self, type_id: &str, named: Option<&str>) -> Result<String> {
         let Some(name) = named else {
             return Ok(self.caller().own_source().to_string());
@@ -1057,7 +1030,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Err(source_forbidden(name, true))
     }
 
-    /// Refuses what only a credential owning or claiming `source` may do to its natural keys.
     fn may_own(&self, source: &str, disclosed: bool) -> Result<()> {
         self.gate().note(Need::Source {
             name: source.to_string(),
@@ -1735,7 +1707,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok((item, settled.resolution))
     }
 
-    /// Whether the write would store the item as it is, judged on what it would store.
     fn stands_as_stored(&self, row: &Item, writing: &Writing, prepared: &Prepared) -> Result<bool> {
         let Prepared {
             resulting, settled, ..
@@ -2016,7 +1987,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         refusal
     }
 
-    /// A write with no property and no move need not satisfy a type that gained a field. Bytes a write replaces take the reading of the old bytes with them.
+    /// A write with no property and no move need not satisfy a type that gained a field.
     fn judged(
         &self,
         row: &Item,
@@ -2060,7 +2031,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.catalog.rules.matches(FILE_TYPE, type_id)
     }
 
-    /// Every item-writing path comes through here, bulk actions and folders included.
     fn referenced(
         &self,
         row: Option<Referencing<'_>>,
@@ -2554,7 +2524,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.answer(200, &item, "")
     }
 
-    /// The row moved, and the other rows its move took along.
     fn transitioned(
         &self,
         id: &str,
@@ -2659,7 +2628,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done_ok())
     }
 
-    /// Every row the purge took, the asked one first, and the blobs each named.
     fn purged(&self, id: String, version: Option<i64>) -> Result<RowDone> {
         let plan = plan::plan(
             &self.gate(),
@@ -2674,7 +2642,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done)
     }
 
-    /// Takes every row of the walk, all in this write.
     fn purged_walk(&self, walk: &[Purging]) -> Result<RowDone> {
         let mut done = RowDone::default();
         for purging in walk {
@@ -2790,7 +2757,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         }
     }
 
-    /// A type move takes an item in any state, and leaves it in that state.
     fn retyped(
         &self,
         selected: &Selected,
@@ -2824,8 +2790,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(RowDone::default())
     }
 
-    /// Answers with the summary alone, so nothing of the item's content leaves through this door.
-    /// A purge also returns the ids it removed, the asked one first.
+    /// Summary alone, so nothing of the item's content leaves through this door.
     fn owner(&self, act: OwnerAct, id: String, version: i64) -> Result<(Done, Vec<String>)> {
         match act {
             OwnerAct::Purge => self.caller().require(Permission::ItemsPurge)?,

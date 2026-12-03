@@ -22,9 +22,7 @@ use crate::settings::registry::{
     MCP_FETCH_ENABLED, MCP_FETCH_MAX_BYTES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED,
 };
 
-/// How many files the instance fetches for tools at once.
 pub const AT_ONCE: usize = 4;
-/// How many fetches one credential's tool calls make in a rate-limit window.
 pub const PER_WINDOW: u64 = 30;
 
 const CHUNK: usize = 64 * 1024;
@@ -32,7 +30,6 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MOST_ADDRESSES: usize = 16;
 const MAX_FILE_NAME: usize = 200;
 
-/// Why a file was not fetched, as an agent is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     BadUrl,
@@ -91,7 +88,6 @@ impl Reason {
     }
 }
 
-/// A fetch that ended without a file: the host or the limits said no, or the store refused it.
 pub enum Failed {
     Not(Reason),
     Refused(Refusal),
@@ -150,7 +146,6 @@ fn resolved(app: &App, handle: &Handle, url: &Url) -> Result<Vec<SocketAddr>, Re
     }
 }
 
-/// The name the host gives the file, with no directory in it.
 fn file_name_in(disposition: &str) -> Option<String> {
     let at = disposition.to_ascii_lowercase().find("filename=")?;
     let rest = disposition.get(at + "filename=".len()..)?.trim_start();
@@ -184,7 +179,6 @@ struct Limits {
     time: Duration,
 }
 
-/// Runs on a blocking thread: the body is read there, and handed to the store a chunk at a time.
 fn stream(
     app: &Arc<App>,
     handle: &Handle,

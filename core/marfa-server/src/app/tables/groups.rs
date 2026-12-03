@@ -1,5 +1,3 @@
-//! Totals by group over a table's rows.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +33,6 @@ fn held(value: ValueRef<'_>) -> Held<'_> {
     }
 }
 
-/// Numbers each row's key through [`Keys`] for as long as the read lasts.
 struct Serving<'a, 'c> {
     tx: &'a Transaction<'c>,
     past_limit: Arc<AtomicBool>,
@@ -75,7 +72,6 @@ impl<'a, 'c> Serving<'a, 'c> {
         Ok(Serving { tx, past_limit })
     }
 
-    /// Every group a query counts, or the refusal of the group past the limit.
     fn counted(&self, sql: &Sql, adding: &[sql::Adding]) -> Result<Vec<Counted>> {
         let found = match store::every_row(self.tx, sql) {
             Err(_) if self.past_limit.load(Ordering::Relaxed) => {
@@ -138,7 +134,6 @@ fn answered_groups(
     printed(&grouped(read.tx, seq, &table.columns, &withholding, body)?)
 }
 
-/// The groups `body` asks for over the rows of table `seq`, as the groups door answers them.
 pub(super) fn grouped(
     tx: &Transaction<'_>,
     seq: Option<i64>,

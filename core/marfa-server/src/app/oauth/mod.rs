@@ -1,5 +1,3 @@
-//! Sign-in by OAuth; `scope`, `redirect`, `client` and `pkce` decide on untrusted text.
-
 pub mod authorize;
 mod bearer;
 pub mod client;

@@ -1,5 +1,3 @@
-//! The `trash-purge` job: an item whose time in the bin is up goes for good.
-
 use std::sync::Arc;
 
 use rusqlite::{Transaction, params};
@@ -19,15 +17,10 @@ use super::rows;
 use super::write::purge;
 use crate::settings::registry::TRASH_RETENTION_DAYS;
 
-/// Rows one write takes. A run ends with the first write that removes any,
-/// and a run that leaves more runs again at once.
 const BATCH: i64 = 200;
 
-/// How many of the rows a run could not take its log line names.
 const NAMED: usize = 5;
 
-/// Where a run has reached in the bin, by `trashed_at` and `id`. What it could
-/// not take stays behind it, so the next batch starts past it.
 type Position = (String, String);
 
 fn binned_after(
@@ -48,8 +41,7 @@ fn binned_after(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Does the work of one row of a batch so that its failure takes back that row
-/// alone. A row that cannot be read or moved stays, and the rest go on.
+/// One row's failure takes back that row alone; a row that cannot be read or moved stays.
 pub(super) fn alone(
     tx: &Transaction<'_>,
     work: impl FnOnce() -> Result<()>,
@@ -73,7 +65,6 @@ fn is_actual_error(stopped: &Refusal) -> bool {
     stopped.code.status() >= 500 && stopped.database_code() != Some("SQLITE_CONSTRAINT")
 }
 
-/// The rows a run could not take, as its one log line says them.
 #[derive(Debug, Default)]
 struct Stopped {
     count: usize,
@@ -116,7 +107,6 @@ struct Batch {
     failed: usize,
     first_error: Option<Refusal>,
     stopped: Stopped,
-    /// Where the next batch starts, while there can be one.
     next: Option<Position>,
 }
 
@@ -199,7 +189,6 @@ const UNREAD: Unread<'static> = Unread {
     scope: "state = 'trashed'",
 };
 
-/// Once nothing is due, what the bin still holds past the cutoff is what could not be judged.
 async fn report_kept(app: &Arc<App>, run: &Run) -> Result<()> {
     let (live, job) = (app.clone(), run.job);
     let kept = app
@@ -239,7 +228,6 @@ pub async fn trash_purge(app: Arc<App>, run: Run) -> Result<Report> {
     ended
 }
 
-/// Takes batches until one removes rows or the run must end.
 async fn purge_due(app: &Arc<App>, run: &Run, stopped: &mut Stopped) -> Result<Report> {
     let (mut refused, mut failed, mut first_error) = (0, 0, None);
     let mut after = Position::default();

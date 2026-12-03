@@ -205,7 +205,6 @@ fn browser_session(owner: &Caller) -> Result<Session> {
 pub enum NotOpen {
     Code(Lookup),
     SignInAgain,
-    /// The browser's session ended while the request waited.
     SignedOut,
 }
 
@@ -325,7 +324,6 @@ pub async fn screen(
 pub enum Blocked {
     Closed(NotOpen),
     ClientGone,
-    /// This browser session has not confirmed the code matches the device's.
     Unchecked,
 }
 
@@ -335,7 +333,6 @@ pub enum Answer {
     Denied,
     Closed(NotOpen),
     Unchecked,
-    /// The page was built on access the app no longer holds as it did; this is the page now.
     Changed(Box<Offer>),
 }
 

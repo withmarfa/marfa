@@ -1,5 +1,3 @@
-//! Slots for host-name lookups, so one kind of caller, or one maker, cannot use up another's.
-
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -7,7 +5,6 @@ use tokio::sync::watch;
 
 use super::fair::{AtDeadline, Held, Joined, Pool};
 
-/// How long a lookup may take, and how long a caller waits before its maker's full share counts.
 pub const BOUND: Duration = Duration::from_secs(3);
 
 /// Half of the sender's 64 attempts: a lookup is only the first part of an attempt.
@@ -24,30 +21,21 @@ const SIGN_IN_ADDRESS_TOTAL: usize = 2;
 const CLOUD_TOTAL: usize = 1;
 const CONNECTOR_SIGN_IN_TOTAL: usize = 2;
 
-/// Who asks for a lookup; each kind has slots of its own.
 #[derive(Clone, Copy, Debug)]
 pub enum Asker<'a> {
-    /// A webhook delivery, by the maker of its subscription.
     Delivery(&'a str),
-    /// A webhook registration or change, by the maker.
     Registration(&'a str),
     ClientDocument,
-    /// A client's document the owner's own sign-in asks for.
     OwnerClientDocument,
     McpFetch,
-    /// The release check and an update's downloads.
     Release,
-    /// The check that a new sign-in address answers as this instance.
     SignInAddress,
-    /// A link to Marfa Cloud.
     Cloud,
-    /// The token request that finishes a connector's sign-in.
     ConnectorSignIn,
 }
 
 pub(super) struct Lane {
     pool: Arc<Pool>,
-    /// A patient lane gives up waiting only when the maker's own share is full.
     pub(super) patient: bool,
 }
 
@@ -59,7 +47,6 @@ impl Lane {
         }
     }
 
-    /// `None` when the wait ran out. A patient lane checks every `wait` and stays while its maker has room.
     pub(super) async fn take(&self, maker: Option<&str>, wait: Duration) -> Option<Held> {
         let mut place = match self.pool.join(maker.unwrap_or_default()) {
             Joined::Held(held) => return Some(held),
@@ -88,12 +75,10 @@ impl Lane {
     }
 }
 
-/// Changes each time a delivery lookup slot is given back.
 pub fn deliveries_released() -> watch::Receiver<u64> {
     DELIVERY.pool.released()
 }
 
-/// Whether the maker's lookups under way hold fewer delivery slots than its share.
 pub fn delivery_share_is_free(maker: &str) -> bool {
     DELIVERY.share_is_free(maker)
 }

@@ -24,27 +24,21 @@ use crate::app::items::{Reader, reading_under};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::db::io_refusal;
 
-/// A quiet stream is pinged this often, and a reader that takes nothing for this long is closed.
 pub const PING: Duration = Duration::from_secs(30);
 const PAGE_ROWS: usize = 200;
 const PAGE_BYTES: usize = 1 << 20;
 /// Measure stalls per piece, not per page or frame.
 const PIECE_BYTES: usize = 64 * 1024;
-/// How long a closing frame and the end of the response may take before the connection is closed.
 const CLOSING_SEND: Duration = Duration::from_secs(3);
-/// How long a connection told to close may take to confirm it.
 const CLOSE_ACK: Duration = Duration::from_secs(1);
-/// The credential is read again at least this soon before a key's `expires_at`.
 const MIN_EXPIRY_WAIT: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Default)]
 pub struct Viewers(Arc<AtomicU64>);
 
-/// Counted from admission to the end of the stream, however the stream ends.
 pub struct Viewer(Arc<AtomicU64>);
 
 impl Viewers {
-    /// A `cap` of 0 admits every viewer.
     pub fn admit(&self, cap: u64) -> Option<Viewer> {
         let mut open = self.0.load(Ordering::Acquire);
         loop {
@@ -72,22 +66,17 @@ impl Drop for Viewer {
     }
 }
 
-/// The reader's connection.
 pub struct Hangup {
-    /// Closes it.
     pub close: Box<dyn Fn() + Send + Sync>,
-    /// Resolves once it is closed.
     pub closed: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
 pub struct Opening {
     pub filter: Filter,
     pub resume: Option<i64>,
-    /// Set on a copy stream: the reach it resumes under, none where it begins.
     pub reach: Option<String>,
 }
 
-/// Each page must satisfy the reach announced by the copy stream.
 struct Copying {
     judge: Reach,
     reach: Option<String>,
@@ -101,7 +90,6 @@ impl Copying {
     }
 }
 
-/// `hangup` closes the connection when its reader stalls.
 pub fn open(
     app: Arc<App>,
     caller: crate::app::access::Caller,
@@ -147,43 +135,33 @@ struct Run {
     hangup: Option<Hangup>,
     stopping: watch::Receiver<bool>,
     commits: watch::Receiver<u64>,
-    /// The id the stream began after: the cursor the client sent, or the head when it sent none.
     started: i64,
-    /// The last id read, sent or not.
     position: i64,
-    /// The last id whose whole frame was handed over.
     sent: Option<i64>,
     /// Part of a frame was handed over and the rest was not, so nothing may follow it.
     torn: bool,
     last_output: Instant,
-    /// When the credential was last read.
     checked: Instant,
     expiry: Option<Instant>,
     viewer: Viewer,
 }
 
-/// A full channel holds back the next page's read.
 async fn hand_over(frames: &mpsc::Sender<Bytes>, piece: Bytes, patience: Duration) -> bool {
     matches!(timeout(patience, frames.send(piece)).await, Ok(Ok(())))
 }
 
-/// How a handed-over piece ends.
 enum Tail {
-    /// At the end of a frame, which is the event `id` unless it is a marker or a ping.
     Whole(Option<i64>),
-    /// Inside a frame.
     Cut,
 }
 
 enum Ending {
-    /// The reader left, or stopped reading.
     Gone,
     Closing(String),
 }
 
 #[derive(Default)]
 struct Page {
-    /// Each frame with the id of its event.
     frames: Vec<(i64, String)>,
     position: i64,
     more: bool,
@@ -353,7 +331,6 @@ impl Run {
         }
     }
 
-    /// The marker that names where the stream stands, and for a copy stream the instance and reach it holds.
     async fn announce(&mut self, name: &str, cursor: i64) -> std::result::Result<(), Ending> {
         let mut fields: Vec<(&str, Value)> = vec![("cursor", cursor.to_string().into())];
         if let Some(copy) = &self.copy {
@@ -399,7 +376,6 @@ impl Run {
         }
     }
 
-    /// Reads the head, and settles a cursor the log cannot resume from.
     async fn opening(&mut self) -> std::result::Result<i64, Ending> {
         if self
             .app
@@ -438,7 +414,6 @@ impl Run {
         Ok(bounds.head)
     }
 
-    /// Reads and sends pages until the log holds nothing more after the position.
     async fn drain(&mut self) -> std::result::Result<(), Ending> {
         loop {
             self.check_stop()?;
@@ -449,7 +424,7 @@ impl Run {
         }
     }
 
-    /// One page: the credential is read again in the same snapshot as the log, and what the page holds is sent.
+    /// The credential is read again in the same snapshot as the log.
     async fn page(&mut self, replay: Option<Arc<Faults>>) -> std::result::Result<Page, Ending> {
         if self.app.faults.fail(FAIL_STREAM_CREDENTIAL, None) {
             return Err(self.failure(&io_refusal()));
@@ -493,7 +468,6 @@ impl Run {
         });
     }
 
-    /// Reads the credential again while a page is handed over.
     async fn recheck(&mut self) -> std::result::Result<(), Ending> {
         if self.app.faults.fail(FAIL_STREAM_CREDENTIAL, None) {
             return Err(self.read_refused(&io_refusal()));
@@ -507,7 +481,6 @@ impl Run {
         self.reread().await
     }
 
-    /// Reads the credential, and for a copy stream its reach, in a snapshot of its own.
     async fn reread(&mut self) -> std::result::Result<(), Ending> {
         let demand = self.copy.as_ref().and_then(Copying::demand);
         let read = reading_under(&self.app, &self.caller, demand, |read| {
@@ -631,7 +604,6 @@ impl Run {
         ))
     }
 
-    /// `oldest` is the oldest id the log holds.
     fn too_old(&self, oldest: i64) -> Ending {
         ending(marker(
             "catchup_too_old",
@@ -850,7 +822,6 @@ mod tests {
         assert!(viewers.admit(1).is_some());
     }
 
-    /// A copy stream's state with its channel full, so the next piece waits for a reader.
     async fn copy_run() -> (tempfile::TempDir, Run, mpsc::Receiver<Bytes>) {
         use crate::app::access::Caller;
         use crate::settings::{Environment, Settings};

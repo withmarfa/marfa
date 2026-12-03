@@ -1,6 +1,3 @@
-//! The swap, run for real on folders of its own against a local stand-in for GitHub's downloads,
-//! and the start of an update on the writer.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -86,7 +83,6 @@ fn program(name: &str, version: &str, can_open: &str) -> String {
     program_checking(name, version, can_open, CHECKS)
 }
 
-/// `check` is what `marfa server run --dir <dir> --check` does.
 fn program_checking(name: &str, version: &str, can_open: &str, check: &str) -> String {
     format!(
         "#!/bin/sh\ncase \"$1\" in\n--version) echo \"{name} {version}\";;\n--can-open) {can_open};;\nserver) {check};;\nesac\n"
@@ -98,7 +94,6 @@ const CHECKS: &str = "[ \"$2 $3 $5\" = 'run --dir --check' ] && [ -d \"$4\" ] ||
 
 const OPENS: &str = "echo '{\"schema\":1,\"standing\":\"current\"}'";
 
-/// A stand-in's proof as the release run on `version` would state it, naming these bytes.
 fn proof(version: &str, sums: &[u8], archive: (&str, &[u8])) -> Vec<u8> {
     let run = format!(
         "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v{version}"
@@ -138,7 +133,6 @@ fn proof_path(sums: &[u8]) -> String {
     )
 }
 
-/// An archive with each entry as given, whatever its name or kind.
 fn raw_archive(entries: &[(&str, tar::EntryType, &str, &str)]) -> Vec<u8> {
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
     for (name, kind, link, text) in entries {
@@ -218,8 +212,6 @@ impl Case {
         Folder::beside(&self.root.join("data/marfa.db"))
     }
 
-    /// The release's files served, with the checksums line `sum` gives (the archive's own when
-    /// `None`) and `bytes` as the size the release claims.
     fn release(&self, files: &[(&str, String)], sum: Option<&str>, bytes: Option<u64>) -> Job {
         self.release_of(archive(files), sum, bytes)
     }
@@ -253,7 +245,6 @@ impl Case {
         }
     }
 
-    /// Serves `sums` as the release's checksum file, with a proof that names it.
     fn checksums(&self, sums: Vec<u8>, name: &str, packed: &[u8]) {
         self.stand
             .serve(&proof_path(&sums), proof("0.0.75", &sums, (name, packed)));
@@ -597,7 +588,6 @@ fn new_program(name: &str) -> String {
     program(name, "0.0.75", OPENS)
 }
 
-/// Cloudflare's `--version` line, as the connector of release `version` prints it.
 fn connector(version: &str) -> String {
     format!("#!/bin/sh\necho 'cloudflared version {version} (built 2026-11-17-15:04 UTC)'\n")
 }
@@ -1027,7 +1017,6 @@ fn starting(
     })
 }
 
-/// Begins the update and records its audit entry in the write, as `start_if` does.
 async fn start_on(
     owner: &Arc<Starting>,
 ) -> crate::app::refusal::Result<std::result::Result<(), ()>> {

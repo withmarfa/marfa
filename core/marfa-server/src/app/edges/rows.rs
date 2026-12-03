@@ -1,5 +1,3 @@
-//! Nothing outside `edges` reaches this module, so every write to the table goes through `write`.
-
 use std::collections::HashMap;
 
 use marfa_rules::edges::{Graph, Link, OnDelete};
@@ -89,7 +87,6 @@ pub(super) fn insert(tx: &Transaction<'_>, edge: &NewEdge<'_>) -> Result<Edge> {
     stored(tx, edge.id)
 }
 
-/// An edge as an archive holds it: its version and dates are kept.
 pub(super) fn insert_restored(
     tx: &Transaction<'_>,
     edge: &NewEdge<'_>,
@@ -152,7 +149,6 @@ pub(super) fn count_of_type(tx: &Transaction<'_>, edge_type: &str) -> Result<i64
         .query_row([edge_type], |row| row.get(0))?)
 }
 
-/// Whether an edge's type id starts `{prefix}.` and `wanted` accepts it, one index probe a type tried.
 pub(super) fn holds_type_under(
     tx: &Transaction<'_>,
     prefix: &str,
@@ -204,7 +200,6 @@ pub(super) fn kinds_at(
 const UNTIDY: &str = "instr('/' || p || '/', '//') > 0 OR instr('/' || p || '/', '/./') > 0";
 
 pub(super) struct Tally {
-    /// The directory's name, or `None` for the files that sit directly under the prefix.
     pub name: Option<String>,
     pub direct: i64,
     pub deeper: i64,
@@ -212,17 +207,13 @@ pub(super) struct Tally {
 
 pub(super) struct Placed {
     pub tallies: Vec<Tally>,
-    /// Every placed file whose path holds no empty or `.` name, under the prefix or not.
     pub tidy: i64,
-    /// Stored paths with empty or `.` components.
     pub untidy: Vec<String>,
-    /// Placements the caller may read whose stored path no write would accept.
     pub unreadable: i64,
 }
 
 const ACCEPTED: &str = "marfa_accepted_folder_path";
 
-/// Lets SQL judge a stored path as the write of an `in-folder` edge does.
 fn serve_accepted(tx: &Transaction<'_>) -> Result<()> {
     tx.create_scalar_function(
         ACCEPTED,
@@ -311,8 +302,6 @@ pub(super) struct Page<'a> {
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
     pub edge_types: &'a [String],
-    /// Every edge type the catalog holds, when `edge_types` was chosen from them: an edge whose
-    /// type the catalog no longer holds is still judged by `keeps`.
     pub catalog_types: &'a [String],
     pub updated_after: Option<&'a str>,
     pub updated_before: Option<&'a str>,
@@ -372,8 +361,6 @@ pub(super) fn page(
     Ok(kept)
 }
 
-/// The listed types and every stored type outside the catalog that `keeps`, so the page keeps
-/// its index.
 fn with_orphans(
     tx: &Transaction<'_>,
     listed: &[String],
@@ -419,7 +406,6 @@ fn order_of(page: &Page<'_>) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// What every edge of the page holds to, whatever reads it.
 fn bounds(sql: &mut Sql, page: &Page<'_>) {
     if let Some(from) = page.from {
         sql.push(" AND e.from_id = ");
@@ -469,7 +455,6 @@ fn readable(
     }
 }
 
-/// How many edges of each of `edge_types` a walk of the listing to its end answers.
 pub(super) fn tally(
     tx: &Transaction<'_>,
     edge_types: &[String],
@@ -521,7 +506,6 @@ const ITEMS_PER_EDGE: i64 = 4;
 /// Bounds what deciding adds to a count that walks the items.
 const MOST_EDGES_WALKED: i64 = 10_000;
 
-/// Whether a count of `edge_types` is cheaper from their edges; neither side is counted further than needed.
 fn fewer_edges(tx: &Transaction<'_>, edge_types: &[String], reach: &Reach) -> Result<bool> {
     let count = |sql: Sql| -> Result<i64> {
         Ok(tx
@@ -562,7 +546,6 @@ fn page_sql(page: &Page<'_>, from: Option<&Reach>) -> Sql {
     sql
 }
 
-/// Each walked edge comes back with whether the caller reads it; only a read one is decoded.
 fn window_sql(page: &Page<'_>, from: Option<&Reach>, window: i64) -> Sql {
     let mut sql = Sql::new(
         "SELECT e.seq, e.id, e.from_id, e.to_id, e.edge_type, \
@@ -611,7 +594,6 @@ fn walk_window(
     Ok((kept, walked))
 }
 
-/// Every statement `page` may run for this page, as a test reads their cost.
 #[cfg(test)]
 fn page_statements(page: &Page<'_>, from: Option<&Reach>) -> Vec<Sql> {
     let mut statements = vec![page_sql(page, from)];
@@ -711,7 +693,6 @@ impl Graph for Store<'_, '_> {
     }
 }
 
-/// An edge's end, as an export judges the edge.
 #[derive(Clone, Debug)]
 pub struct End {
     pub seq: i64,
@@ -719,7 +700,6 @@ pub struct End {
     pub state: String,
 }
 
-/// A page of edges after `after`, in `seq` order, each with its two ends.
 pub(super) fn with_ends(
     tx: &Transaction<'_>,
     after: i64,
@@ -787,7 +767,6 @@ mod tests {
         id
     }
 
-    /// The edges a narrow caller reads are the oldest, under many it does not.
     struct Held {
         db: Connection,
         own: Vec<String>,
@@ -849,7 +828,6 @@ mod tests {
         }
     }
 
-    /// The page and the steps every statement it may run took.
     fn read(held: &Held, page: &Page<'_>, from: Option<&Reach>) -> (Vec<String>, i32) {
         let tx = held.db.unchecked_transaction().unwrap();
         let found = super::page(&tx, page, from, |_| true).unwrap();
@@ -922,7 +900,6 @@ mod tests {
         }
     }
 
-    /// The counts, and the steps the counting statement took.
     fn counted(held: &Held, kinds: &[String], from: &Reach) -> (HashMap<String, i64>, i32) {
         let tx = held.db.unchecked_transaction().unwrap();
         let counts = tally(&tx, kinds, Some(from)).unwrap();
@@ -934,7 +911,6 @@ mod tests {
         (counts, steps)
     }
 
-    /// What a walk of the listing answers, by edge type.
     fn walked(held: &Held, kinds: &[String], from: &Reach) -> HashMap<String, i64> {
         let tx = held.db.unchecked_transaction().unwrap();
         let every = first_page(2 * BULK, kinds);
@@ -1120,7 +1096,6 @@ mod tests {
             .unwrap()
     }
 
-    /// One ordered scan of the whole table, judged row by row in Rust.
     fn scanned(
         all: &[Row],
         page: &Page<'_>,

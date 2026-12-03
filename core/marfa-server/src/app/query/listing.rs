@@ -22,7 +22,6 @@ pub struct Listing {
     pub limit: i64,
     pub cursor: Option<String>,
     pub include: Many,
-    /// Whether a connector key also lists its own items on the types its mapping lands a kind on.
     pub mapped: bool,
 }
 

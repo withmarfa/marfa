@@ -40,16 +40,12 @@ pub(crate) struct Reader<'a, 'c> {
     pub caller: Caller,
     pub catalog: Arc<Catalog>,
     pub read_only: ReadOnly,
-    /// What every listing signs its cursor with.
     pub cursors: Secret,
-    /// The addresses this read stamps on every item it answers.
     pub links: crate::app::item_links::Links,
     faults: &'a Faults,
-    /// The read answers a request that presented a reach, which it found current.
     certified: bool,
 }
 
-/// Reads in one snapshot, holding the request's reach, if it presented one, to that snapshot.
 pub(crate) async fn reading<T, F>(app: &App, caller: &Caller, job: F) -> Result<T>
 where
     T: Send + 'static,
@@ -60,7 +56,6 @@ where
     read_in(app, caller, demand, held, false, job).await
 }
 
-/// Reads in one snapshot behind other work, for the server's own long reads.
 pub(crate) async fn reading_background<T, F>(app: &App, caller: &Caller, job: F) -> Result<T>
 where
     T: Send + 'static,
@@ -69,7 +64,6 @@ where
     read_in(app, caller, None, false, true, job).await
 }
 
-/// Reads in one snapshot, holding the reach a copy stream announced to that snapshot.
 pub(crate) async fn reading_under<T, F>(
     app: &App,
     caller: &Caller,
@@ -132,7 +126,6 @@ where
 }
 
 impl<'a, 'c> Reader<'a, 'c> {
-    /// Whether the item belongs to the inventory the credential's source filter leaves it.
     fn lists(&self, row: &Item) -> Result<bool> {
         Ok(self
             .caller
@@ -144,7 +137,6 @@ impl<'a, 'c> Reader<'a, 'c> {
         self.row_in(id, None, &Door::Read)
     }
 
-    /// The item when its state is one `states` names, or not in the bin where it names none.
     fn row_in(&self, id: &str, states: Option<&States>, door: &Door) -> Result<Item> {
         self.caller.require_reach()?;
         let row = rows::by_id(self.tx, id)?
@@ -168,7 +160,6 @@ impl<'a, 'c> Reader<'a, 'c> {
         self.faults.hold_blocking(HOLD_READ_HYDRATION);
     }
 
-    /// The same snapshot, read as `caller` reads it.
     pub(crate) fn as_caller(&self, caller: Caller) -> Reader<'a, 'c> {
         Reader {
             tx: self.tx,
@@ -246,7 +237,6 @@ impl<'a, 'c> Reader<'a, 'c> {
     }
 }
 
-/// One item's history continues on another's, as both order by version alone.
 const VERSIONS: &str = "versions";
 
 fn version_at(cursors: &Secret, cursor: &str) -> Result<i64> {
@@ -404,7 +394,6 @@ pub struct Many {
     pub edges: bool,
     pub hidden: bool,
     pub writer: bool,
-    /// Read by `bulk_get` alone: what became of a file item's bytes.
     pub reading: bool,
 }
 
@@ -537,12 +526,10 @@ pub(crate) fn listed(read: &Reader<'_, '_>, seqs: &[i64], include: &Many) -> Res
         .collect())
 }
 
-/// The types and sources the caller could list through `GET /items`, hidden types left out.
 fn listable(read: &Reader<'_, '_>) -> Result<query::Reach> {
     Ok(query::Reach::of_own(read)?.narrowed(|type_id| !super::is_hidden(type_id)))
 }
 
-/// The title an answer names an item by: the text in its type's title field, if any.
 fn title_text<'a>(
     rules: &marfa_rules::catalog::Catalog,
     type_id: &str,
@@ -624,7 +611,6 @@ pub async fn holders(app: &App, caller: &Caller, hashes: Vec<Hash>) -> Result<St
     .await
 }
 
-/// An item's name and a short preview, as the caller may see them.
 #[derive(Clone, Debug)]
 pub struct Caption {
     pub name: String,
@@ -662,7 +648,6 @@ pub async fn captions(
     .await
 }
 
-/// The tags on active items the caller may read, most used first, then by name.
 pub(crate) fn readable_tags(read: &Reader<'_, '_>) -> Result<Vec<(String, i64)>> {
     let rules = &read.catalog.rules;
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
@@ -847,7 +832,6 @@ impl<'a, 'c> Reader<'a, 'c> {
 }
 
 impl Reader<'_, '_> {
-    /// A page of the items of `types` in every state, oldest first; the caller judged access.
     pub(crate) fn of_types_page(
         &self,
         types: &[String],
@@ -877,7 +861,6 @@ impl Reader<'_, '_> {
     }
 }
 
-/// The ID and version of the oldest `limit` items of `types`, in every state.
 pub fn versions_of_types(
     tx: &Transaction<'_>,
     types: &[String],
@@ -886,7 +869,6 @@ pub fn versions_of_types(
     rows::versions_of_types(tx, types, limit)
 }
 
-/// Each type an item holds under the `app.<vendor>` namespace `vendor`, registered or not.
 pub fn types_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec<String>> {
     Ok(rows::types_under(tx, vendor)?
         .into_iter()
@@ -894,14 +876,12 @@ pub fn types_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec<Stri
         .collect())
 }
 
-/// Whether any item holds a type under the `app.<vendor>` namespace `vendor`, registered or not.
 pub fn holds_type_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<bool> {
     rows::holds_type_under(tx, vendor, |type_id| {
         crate::app::vendors::vendor_of(type_id) == Some(vendor)
     })
 }
 
-/// How many items of each of `types` stand in each state.
 pub fn counts_of_types(
     tx: &Transaction<'_>,
     types: &[String],
@@ -967,7 +947,6 @@ pub async fn bin_selection(
     .await
 }
 
-/// How many items the bin lists to the caller.
 pub async fn bin_total(app: &App, caller: &Caller) -> Result<i64> {
     reading(app, caller, move |read| {
         let levers = read.caller.levers()?;
@@ -983,14 +962,12 @@ pub async fn bin_total(app: &App, caller: &Caller) -> Result<i64> {
     .await
 }
 
-/// The rows an owner chose to purge: by id, or one page of the bin.
 #[derive(Clone, Debug)]
 pub enum Choosing {
     Ids(Vec<String>),
     Page { cursor: Option<String>, limit: i64 },
 }
 
-/// An item a purge takes, as the caller may see it.
 #[derive(Clone, Debug)]
 pub struct Going {
     pub id: String,
@@ -999,7 +976,6 @@ pub struct Going {
     pub version: i64,
 }
 
-/// What the items the caller may see hold, which goes with them.
 #[derive(Clone, Debug, Default)]
 pub struct GoesWith {
     pub versions: i64,
@@ -1009,7 +985,6 @@ pub struct GoesWith {
     pub connector_agreements: i64,
 }
 
-/// The walk [`write::purge_chosen`](super::write::purge_chosen) takes; `digest` covers hidden rows.
 #[derive(Clone, Debug)]
 pub struct PurgePreview {
     pub ids: Vec<String>,

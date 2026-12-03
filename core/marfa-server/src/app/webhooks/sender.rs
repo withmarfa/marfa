@@ -1,5 +1,3 @@
-//! Wakes on other writers' commits, clock changes, delivery deadlines and its own retries.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,18 +20,14 @@ use crate::db::Write;
 use crate::log;
 use crate::telemetry::{Fault, Finished};
 
-/// Attempts in flight at once; each subscription still takes one turn at a time.
 const AT_ONCE: usize = 64;
-/// Attempts in flight at once for the subscriptions of one maker.
 const MAKER_SHARE: usize = 8;
-/// Slots kept free of attempts past a maker's share, for a maker whose delivery falls due later.
 const HEADROOM: usize = MAKER_SHARE;
 const METHOD: &str = "WEBHOOKS";
 const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 /// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
-/// The first wait after a failed read or write, which doubles up to `HELD_BACK`.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
@@ -93,7 +87,6 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-/// A delivery under attempt and the maker whose share it takes.
 struct Attempt {
     id: String,
     maker: String,
@@ -108,19 +101,14 @@ struct Sender {
     held_back: HashMap<String, Instant>,
     deferred: Deferred,
     released: watch::Receiver<u64>,
-    /// The count of lookup slots given back that every waiting delivery has been checked against.
     seen_released: u64,
     reported: Option<(Gap, Option<i64>)>,
-    /// Retries set since the last good round; a failure while one is pending adds none.
     failures: u32,
-    /// When to try again if nothing else wakes the sender first.
     retry: Option<Instant>,
 }
 
-/// What a round of scheduling passes came to.
 #[derive(Default)]
 struct Scheduled {
-    /// The commits its own writes added to the count.
     commits: u64,
     failed: bool,
 }
@@ -184,7 +172,6 @@ impl Sender {
         self.finish().await;
     }
 
-    /// Queues what the log holds past the sender's place, a page a write.
     async fn schedule(&mut self) -> Scheduled {
         let mut scheduled = Scheduled::default();
         let mut synced = false;
@@ -276,8 +263,7 @@ impl Sender {
         scheduled
     }
 
-    /// A failure owes a retry. One still pending stands, because a failure before it is due
-    /// comes from a round something else started early; one that has passed doubles the wait.
+    /// A retry still pending stands, since a failure before it is due comes from a round something else started early.
     fn pace(&mut self, failed: bool) {
         if !failed {
             self.failures = 0;
@@ -294,8 +280,6 @@ impl Sender {
         self.retry = Some(now + wait);
     }
 
-    /// Starts what has fallen due, and answers when the next delivery not under way falls due,
-    /// unless what is due could not be read.
     async fn fill(&mut self) -> Result<Option<i64>> {
         let now = Instant::now();
         self.held_back.retain(|_, until| *until > now);
@@ -411,7 +395,6 @@ impl Sender {
         [held, due, limit, retry].into_iter().flatten().min()
     }
 
-    /// Lets the attempts under way record what they met, unless the stop's wait runs out first.
     async fn finish(mut self) {
         let mut cut = self.app.webhooks.cut.subscribe();
         loop {
@@ -434,7 +417,6 @@ async fn stopped(raised: &mut watch::Receiver<bool>) {
     let _ = raised.wait_for(|raised| *raised).await;
 }
 
-/// Answers once more than `past` commits are counted, and `false` if no more ever will be.
 async fn counted_past(commits: &mut watch::Receiver<u64>, past: u64) -> bool {
     commits.wait_for(|count| *count > past).await.is_ok()
 }
@@ -452,7 +434,6 @@ async fn sleep(rest: Option<Duration>) {
     }
 }
 
-/// A gap is reported as an unhandled fault is: its log line, attention and error tracking.
 fn report(app: &Arc<App>, gap: Gap) {
     let request_id = uuid::Uuid::now_v7().to_string();
     log::unhandled(&request_id, METHOD, PATH, None, gap.describe());
@@ -486,12 +467,10 @@ mod tests {
     use super::*;
     use crate::app::refusal::Refusal;
 
-    /// How long a wake that is not held back may take.
     const PROMPT: Duration = Duration::from_secs(2);
     /// Long enough for a first retry and several after it, and for a spin to show.
     const WINDOW: Duration = Duration::from_millis(1_500);
 
-    /// A logged event no webhook is sent, so a pass has only the sender's place to move.
     const LOG_AN_EVENT: &str = "INSERT INTO event_log (event_type, item_id, type, source, at, \
          payload, fanout) VALUES ('item.created', 'i', 'core.note', 'test', \
          '2026-01-01T00:00:00.000Z', '{}', 0)";
@@ -503,7 +482,6 @@ mod tests {
          CREATE TRIGGER commit_fails AFTER UPDATE ON webhook_position
              BEGIN INSERT INTO commit_child VALUES (1); END;";
 
-    /// Fails the write that would move the sender to the first event, and no later one.
     const FAIL_THE_FIRST_MOVE: &str = "CREATE TRIGGER move_fails BEFORE UPDATE ON \
          webhook_position WHEN new.event_id = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END";
 
@@ -514,7 +492,6 @@ mod tests {
             .unwrap();
     }
 
-    /// The commit count, once nothing the start left running still moves it.
     async fn quiet(app: &App) -> u64 {
         let commits = app.db.commits();
         loop {
@@ -536,7 +513,6 @@ mod tests {
         .expect("the sender was woken");
     }
 
-    /// Holds the writer until `release` is sent, then gives it up without a commit.
     async fn held_writer(app: &Arc<App>) -> std::sync::mpsc::Sender<()> {
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let (started, holding) = tokio::sync::oneshot::channel();
@@ -554,7 +530,6 @@ mod tests {
         release
     }
 
-    /// Queues another writer's event behind the sender's own write, then lets both run.
     async fn log_behind_the_senders_pass(app: &Arc<App>, mut sender: Sender) {
         run_sql(app, LOG_AN_EVENT).await;
         quiet(app).await;

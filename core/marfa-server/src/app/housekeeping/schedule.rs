@@ -45,9 +45,7 @@ pub fn rows(tx: &Transaction<'_>) -> Result<Vec<Row>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// What the scheduler's decisions read: when each idle job is next due or asked to run soon, and
-/// which jobs run. A running job's `next_run_at` and wake are left out, since a write inside the
-/// run moves them and its finish settles them.
+/// A running job's `next_run_at` and wake are left out, since a write inside the run moves them and its finish settles them.
 pub fn signature(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
     conn.prepare_cached(
         "SELECT coalesce(group_concat(name || ' ' || \
@@ -59,7 +57,6 @@ pub fn signature(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
     .query_row([], |row| row.get(0))
 }
 
-/// The milliseconds until the earliest idle job is due, `None` when none will be.
 pub fn next_due(rows: &[Row], wanted: &[Wanted], now_ms: i64) -> Option<i64> {
     wanted
         .iter()
@@ -84,7 +81,6 @@ pub struct Wanted {
     pub interval_ms: i64,
     pub first_run_ms: i64,
     pub wakes_on_files: bool,
-    /// How long a request to run soon waits.
     pub wake_ms: i64,
 }
 
@@ -99,12 +95,10 @@ pub enum Step {
         name: &'static str,
         next_ms: i64,
     },
-    /// Sets whether a change to a file's record asks the job to run soon, as the job declares.
     Declare {
         name: &'static str,
         wakes_on_files: bool,
     },
-    /// Answers a request to run soon: the job runs no later than `next_ms`.
     Wake {
         name: &'static str,
         next_ms: i64,
@@ -259,7 +253,6 @@ pub fn bring_forward(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
-/// Brings forward a job whose last run was held.
 pub fn bring_forward_held(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE housekeeping_jobs SET next_run_at = MIN(next_run_at, ?2) \

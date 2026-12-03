@@ -1,5 +1,3 @@
-//! Sort keys for table columns requested by readers.
-
 use rusqlite::types::Value as Bound;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
@@ -9,13 +7,10 @@ use crate::app::items::sort_keys;
 pub(crate) use crate::app::items::sort_keys::Standing;
 use crate::app::refusal::{Refusal, Result};
 
-/// Small tables avoid the write cost of keeping sort keys.
 pub(super) const MIN_ROWS: i64 = sort_keys::MIN_ITEMS;
 
-/// Each pair adds a key per row and work on every write to its table.
 pub(super) const MAX_PAIRS: i64 = sort_keys::MAX_PAIRS;
 
-/// The declared order already has an index, and item references have no sort value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Keyed(Vec<Sorted>);
 
@@ -167,7 +162,6 @@ pub(super) fn keepings_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<Ve
     )
 }
 
-/// Stops keeping every pair of a purged item's tables, whose keys go with its rows.
 pub(super) fn forget_tables_of(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     for kept in ["table_sort_indexes", "table_sort_indexes_dropping"] {
         tx.prepare_cached(&format!(

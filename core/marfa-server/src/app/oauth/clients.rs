@@ -39,10 +39,8 @@ impl Default for Documents {
     }
 }
 
-/// Who a client's metadata document is fetched for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Asking {
-    /// An authorization request that carries the owner's live browser session.
     Owner,
     Anyone,
 }
@@ -67,7 +65,6 @@ fn busy() -> Problem {
     )
 }
 
-/// Why no client was found, and whether a client document limit kept the document from being fetched.
 #[derive(Debug)]
 pub struct Unresolved {
     pub problem: Problem,
@@ -305,7 +302,6 @@ pub(super) fn ceiling_lacks(client: &Client, approved: &ScopeSet) -> ScopeSet {
         .collect()
 }
 
-/// Whether the `cors_origins` setting or a standing consent names `origin`.
 pub async fn page_approved(app: &App, origin: &str) -> Result<bool> {
     let origin = origin.to_string();
     if configured_origins(app).contains(&origin) {

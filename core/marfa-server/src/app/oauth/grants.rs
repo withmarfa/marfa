@@ -59,7 +59,6 @@ pub(crate) fn sign_in_name(tx: &Connection, consent: &Consent) -> Result<String>
     named(tx, consent, client.as_ref())
 }
 
-/// For a caller that read the grant's client already.
 pub(crate) fn named(tx: &Connection, consent: &Consent, client: Option<&Client>) -> Result<String> {
     let own = grant::own_name(tx, &consent.grant_id)?;
     let registered = client.and_then(|client| client.registration.client_name.as_deref());
@@ -231,7 +230,6 @@ pub async fn narrow(
     .await
 }
 
-/// What ending an app takes with it beside its access.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ending {
     pub revoke_keys: bool,

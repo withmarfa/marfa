@@ -25,10 +25,8 @@ use crate::db::Write;
 pub use store::{CANCELED, COMPLETED, FAILED};
 pub use worker::start;
 
-/// Finished jobs are read for a week, then removed.
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
-/// A job lists at most this many of the items it changed and refused.
 pub const LISTED: i64 = 100;
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
 
@@ -90,7 +88,6 @@ impl Action {
         }
     }
 
-    /// The properties the job writes into each item, which hold the blobs they name.
     pub fn patch(&self) -> Option<&Map<String, Value>> {
         match self {
             Action::UpdateProperties { patch } => Some(patch),
@@ -104,7 +101,6 @@ impl Action {
     }
 }
 
-/// What a job was queued to do, kept unchanged from the request that queued it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Queued {
     #[serde(flatten)]
@@ -112,7 +108,6 @@ pub struct Queued {
     pub fanout: bool,
 }
 
-/// A bulk action as its request asks for it.
 #[derive(Debug)]
 pub struct Asked {
     pub action: Action,
@@ -123,7 +118,6 @@ pub struct Asked {
     pub fanout: bool,
 }
 
-/// The worker's state, shared with the doors that wake it and the stop that waits for it.
 #[derive(Debug)]
 pub struct Jobs {
     wake: Notify,
@@ -148,7 +142,6 @@ impl Jobs {
         self.wake.notify_one();
     }
 
-    /// The worker finishes the job it holds and takes no other.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
         self.wake.notify_one();
@@ -182,7 +175,6 @@ fn not_found() -> Refusal {
     Refusal::new(Code::BulkJobNotFound, "No bulk-action job has this ID.")
 }
 
-/// The job as its doors answer it.
 fn answer(job: &store::Job) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(job.id));
@@ -207,7 +199,6 @@ fn answer(job: &store::Job) -> Value {
     Value::Object(out)
 }
 
-/// What a job did so far, from its counters and the rows it noted.
 fn gathered(tx: &rusqlite::Transaction<'_>, job: &store::Job) -> Result<Map<String, Value>> {
     let mut result = Map::new();
     result.insert("action".into(), json!(job.queued.action.name()));
@@ -266,7 +257,6 @@ fn selection_moved() -> Refusal {
     )
 }
 
-/// Queues a job, or answers a dry run, for `POST /items/bulk-actions`.
 pub async fn queue(
     app: &App,
     caller: &Caller,
@@ -343,7 +333,6 @@ pub async fn queue(
     Ok((202, answered))
 }
 
-/// Writes a job and the items it will take, in the caller's transaction.
 pub(crate) fn enqueue(unit: &Unit<'_, '_>, queued: &Queued, items: &[Selected]) -> Result<String> {
     let holder = unit.caller.job_holder()?;
     let id = Uuid::now_v7().to_string();
@@ -394,7 +383,6 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
     Ok(answered)
 }
 
-/// The `bulk-action-gc` housekeeping job.
 pub async fn gc(app: Arc<App>, run: Run) -> Result<Report> {
     let (removed, done) = super::housekeeping::drain(&run, GC_BATCH, || {
         let before = super::housekeeping::ago(&app, KEPT_DAYS, DAY_MS);

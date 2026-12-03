@@ -16,7 +16,6 @@ const PROMPT: &str = "prompt";
 const LOGIN_AFTER: &str = "login_after";
 const LOGIN_FROM: &str = "login_from";
 
-/// The words of a `prompt` parameter: split on ASCII whitespace, empty words dropped.
 #[derive(Clone, Debug, Default)]
 pub struct Prompt(Vec<String>);
 
@@ -78,7 +77,6 @@ pub(super) fn max_age(text: &str) -> Option<i64> {
     text.parse::<i64>().ok()?.checked_mul(MS_PER_SECOND)
 }
 
-/// A sign-in dated after now is not recent.
 pub(super) fn signed_in_too_long_ago(
     app: &App,
     max_age_text: Option<&str>,
@@ -111,7 +109,6 @@ pub(super) fn before_asked(tx: &Connection, client_id: &str, session: &Session) 
         .is_some_and(|after| session.created_at.ms() < after.ms()))
 }
 
-/// The later of a code's own `max_age` bound and the time the app's consent asks for.
 pub(super) fn later(one: Option<Stamp>, other: Option<Stamp>) -> Option<Stamp> {
     match (one, other) {
         (Some(one), Some(other)) => Some(if one.ms() >= other.ms() { one } else { other }),
@@ -119,13 +116,11 @@ pub(super) fn later(one: Option<Stamp>, other: Option<Stamp>) -> Option<Stamp> {
     }
 }
 
-/// A session dated after now is not recent.
 pub(super) fn began_since(session: &Session, after: Option<Stamp>, now: Stamp) -> bool {
     after.is_none_or(|after| (after.ms()..=now.ms()).contains(&session.created_at.ms()))
 }
 
-/// The ID covers a sign-in within the same millisecond as the request; the time covers
-/// a link opened in a browser that signed in earlier.
+/// The ID covers a sign-in within the same millisecond; the time covers a link opened in a browser that signed in earlier.
 pub(super) fn signed_in_since(app: &App, query: &str, session: Option<&Session>) -> bool {
     let now = app.clock.now_ms() / MS_PER_SECOND;
     let Ok(link) = signed_link::verify(query, now, &app.settings.start.auth_secret) else {

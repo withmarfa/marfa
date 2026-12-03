@@ -14,7 +14,6 @@ pub struct Reach {
     open: Vec<String>,
     held: Vec<String>,
     sources: Vec<String>,
-    /// Types a plugin's connector key reads only under its own source, through its mapping.
     own: Vec<String>,
     own_source: String,
     whole: bool,
@@ -37,7 +36,6 @@ impl Reach {
         Reach::within(read.tx, &read.caller, &read.catalog)
     }
 
-    /// As `of`, adding a connector key's mapped types for its own items alone.
     pub fn of_own(read: &Reader<'_, '_>) -> Result<Reach> {
         read.caller.require_reach()?;
         Reach::within_own(read.tx, &read.caller, &read.catalog)
@@ -90,7 +88,6 @@ impl Reach {
         Ok(reach)
     }
 
-    /// Every type within reach, whatever source it is held to.
     pub fn types(&self) -> impl Iterator<Item = &str> {
         self.open
             .iter()
@@ -103,7 +100,6 @@ impl Reach {
         self.open.is_empty() && self.held.is_empty() && self.own.is_empty()
     }
 
-    /// Whether every item in the database is within reach.
     pub fn is_whole(&self) -> bool {
         self.whole
     }
@@ -126,7 +122,6 @@ impl Reach {
         }
     }
 
-    /// The one type this reach reads whole, when it reads no other.
     pub fn only_type(&self) -> Option<&str> {
         match (
             self.open.as_slice(),
@@ -147,7 +142,6 @@ impl Reach {
         self.open.is_empty() && self.held.is_empty() && !self.own.is_empty()
     }
 
-    /// The items a walk from this reach visits, which an index alone answers.
     pub fn walked(&self, sql: &mut Sql, alias: &str) {
         if self.own_alone() {
             self.clause(sql, alias, false);
@@ -189,7 +183,6 @@ impl Reach {
         sql.push(")");
     }
 
-    /// Source checks once `types` is already constrained. A mixed reach still names each list.
     pub(crate) fn source_clause(&self, sql: &mut Sql, alias: &str) {
         if self.own_alone() {
             sql.push(&format!(" AND +{alias}.source = "));
@@ -218,7 +211,6 @@ impl Reach {
         self.json_clause(sql, alias, true);
     }
 
-    /// Column checks for this reach. Each type or source list is one JSON array.
     pub(crate) fn json_clause(&self, sql: &mut Sql, alias: &str, unindexed: bool) {
         let mark = if unindexed { "+" } else { "" };
         let type_in = |sql: &mut Sql, types: &[String]| {
@@ -305,7 +297,6 @@ fn present(tx: &Transaction<'_>) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The types of held items `caller` may read, or `None` where it may read every one.
 pub fn readable_types(tx: &Transaction<'_>, caller: &Caller) -> Result<Option<Vec<String>>> {
     let present = present(tx)?;
     let readable: Vec<String> = present

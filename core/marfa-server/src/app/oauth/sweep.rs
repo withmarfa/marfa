@@ -79,7 +79,6 @@ const CLIENT_UNREAD: [Unread<'static>; 2] = [
         scope: "1",
     },
 ];
-/// Swept only in passing by the writes that make them, so this stage reports them.
 const SWEPT_IN_PASSING: [Unread<'static>; 2] = [passkeys::UNREAD_ANSWERED, confirm::UNREAD];
 
 /// Once a stage is done, what it kept past the cutoff is only what it could not judge.
@@ -158,7 +157,6 @@ fn consents_in(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// So a run with nothing to do takes no write.
 async fn any_consent(app: &Arc<App>, query: fn() -> String, retention: Retention) -> Result<bool> {
     let live = app.clone();
     app.db
@@ -204,7 +202,6 @@ async fn idle_clients(app: &Arc<App>) -> Result<i64> {
     .await
 }
 
-/// Anything a client holds spares it.
 pub async fn remove_idle_clients(app: &Arc<App>, run: &Run) -> Result<(i64, bool)> {
     let (taken, done) = drain(run, BATCH, || idle_clients(app)).await?;
     if done {
@@ -275,7 +272,6 @@ async fn withdrawn_grants(app: &Arc<App>) -> Result<i64> {
     .await
 }
 
-/// So a client they alone kept can go.
 pub async fn purge_withdrawn_grants(app: &Arc<App>, run: &Run) -> Result<(i64, bool)> {
     let (taken, done) = drain(run, BATCH, || withdrawn_grants(app)).await?;
     if done {

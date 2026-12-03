@@ -1,5 +1,3 @@
-//! Pages are cut like `items::bulk`'s; every edge goes through [`write::write`].
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

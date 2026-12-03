@@ -1,16 +1,13 @@
-//! The `enrichment_files` table: which file items wait to be read, and what became of each.
-
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::app::refusal::Result;
 
-/// The limit that stopped a file, with its value then. Only raising that limit brings the file back.
+/// Only raising the limit that stopped a file brings it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cap {
     Blob(u64),
     Inflated(u64),
     Memory(u64),
-    /// A bound of the readers, which no setting raises.
     Fixed,
 }
 
@@ -26,14 +23,12 @@ impl Cap {
     }
 }
 
-/// Why a file was left, which decides what brings it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     Unsupported,
     Encrypted,
     OverLimit(Cap),
     Ocr,
-    /// The store holds no copy of the file's bytes, so there is nothing to read.
     Missing,
 }
 
@@ -49,7 +44,6 @@ impl Why {
     }
 }
 
-/// The settings each kind of skip depends on, as they stand now.
 #[derive(Clone, Debug)]
 pub struct Signatures {
     pub native: String,
@@ -80,13 +74,10 @@ impl Signatures {
     }
 }
 
-/// The mark that tells an attempt still being made from one that failed.
 const BEING_READ: &str = "(state = 'waiting' AND signature = 'reading')";
 
-/// Takes the mark off, leaving a skipped file's signature alone.
 const UNMARKED: &str = "signature = CASE state WHEN 'waiting' THEN '' ELSE signature END";
 
-/// A file the next run reads: waiting or offered again, with an attempt left.
 const OFFERED: &str = "(state = 'waiting' OR refill = 1) AND attempts < ?6";
 
 const BACK: &str = "state = 'skipped' AND ((reason = 'unsupported' AND signature <> ?1) \
@@ -94,7 +85,6 @@ const BACK: &str = "state = 'skipped' AND ((reason = 'unsupported' AND signature
          WHEN 'inflated' THEN ?3 WHEN 'memory' THEN ?4 ELSE -1 END) \
      OR (reason = 'ocr' AND signature <> ?5))";
 
-/// Whether a run has anything to do: a file waiting or offered again, or a skip the settings now reverse.
 pub fn due(tx: &Transaction<'_>, max_attempts: i64, signatures: &Signatures) -> Result<bool> {
     Ok(tx
         .prepare_cached(&format!(
@@ -107,7 +97,6 @@ pub fn due(tx: &Transaction<'_>, max_attempts: i64, signatures: &Signatures) -> 
         )?)
 }
 
-/// Offers again the files a change of settings may let be read.
 pub fn requeue(tx: &Transaction<'_>, signatures: &Signatures) -> Result<()> {
     tx.prepare_cached(&format!(
         "UPDATE enrichment_files SET state = 'waiting', attempts = 0, reason = NULL, \
@@ -117,13 +106,11 @@ pub fn requeue(tx: &Transaction<'_>, signatures: &Signatures) -> Result<()> {
     Ok(())
 }
 
-/// What one file's record says, judged by the settings as they stand.
 pub struct Record {
     pub state: String,
     pub reason: Option<String>,
     pub limit: Option<String>,
     pub being_read: bool,
-    /// A run would read it, or bring back its skip.
     pub due: bool,
     pub filled: bool,
 }
@@ -167,7 +154,6 @@ pub fn release(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The files to read next, longest waiting first, leaving the bin's alone.
 pub fn next(tx: &Transaction<'_>, max_attempts: i64, limit: i64) -> Result<Vec<(i64, String)>> {
     let mut statement = tx.prepare_cached(
         "SELECT f.item_seq, f.hash FROM enrichment_files f \
@@ -214,7 +200,6 @@ pub fn read(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> 
     done(tx, seq, hash, "max(attempts, 1)", at)
 }
 
-/// The item needed no reading.
 pub fn filled(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
     done(tx, seq, hash, "0", at)
 }
@@ -261,7 +246,6 @@ pub fn skip(
     Ok(())
 }
 
-/// Moves a file to the back of the line without counting an attempt.
 pub fn defer(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
     tx.prepare_cached(&format!(
         "UPDATE enrichment_files SET updated_at = ?3, {UNMARKED} \
@@ -271,7 +255,6 @@ pub fn defer(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()>
     Ok(())
 }
 
-/// Moves a file behind every file moved at or before `at`, without counting an attempt.
 pub fn behind(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE enrichment_files \

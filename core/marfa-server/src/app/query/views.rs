@@ -142,7 +142,6 @@ pub(super) fn order_of(id: &str, settings: &Map<String, Json>, catalog: &Catalog
     Ok(Order::view(keys, tie_descending))
 }
 
-/// The view's version and settings, where the caller may read it and it is active.
 pub(super) fn held(read: &Reader<'_, '_>, id: &str) -> Result<(i64, Map<String, Json>)> {
     let row = items::row(read.tx, id)?
         .filter(|row| {

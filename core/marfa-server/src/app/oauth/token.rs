@@ -165,7 +165,6 @@ struct Issue<'i> {
     chain_id: &'i str,
     authenticated_at: Stamp,
     scopes: &'i ScopeSet,
-    /// The scopes a refresh token keeps when the access token is issued for fewer.
     keeps: &'i ScopeSet,
     audience: Option<&'i str>,
     refresh: bool,

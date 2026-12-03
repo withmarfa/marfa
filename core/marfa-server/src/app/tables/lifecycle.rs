@@ -1,5 +1,3 @@
-//! Row retention, order keys and the row index across item purges and schema changes.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -43,7 +41,6 @@ struct Tally {
     recorded: i64,
     keyed: i64,
     keys_removed: i64,
-    /// The most keys one write of the run kept or removed.
     largest_key_page: i64,
     pages: i64,
 }
@@ -504,7 +501,6 @@ fn lost(
     Ok(())
 }
 
-/// Names held data as `<table>` or `<table>.<column>`.
 pub fn held_in_use(
     tx: &Transaction<'_>,
     before: &Registry,
@@ -565,7 +561,6 @@ pub fn unkept_columns(
     Ok(found)
 }
 
-/// A table column that admits a type, with the type whose table it is.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Constraining {
     pub label: String,

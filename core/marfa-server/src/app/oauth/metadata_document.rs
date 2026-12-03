@@ -124,7 +124,6 @@ pub struct Fetcher {
 }
 
 impl Fetcher {
-    /// Built inside the runtime; [`Fetcher::fetch`] runs on a blocking thread of it.
     pub fn new(faults: Arc<Faults>, asker: Asker<'static>) -> Fetcher {
         Fetcher {
             faults,
@@ -245,7 +244,6 @@ fn failed_transport(error: ureq::Error) -> Failure {
     }
 }
 
-/// `application/json` or the `+json` of any `application/` type, parameters allowed.
 fn is_json_media_type(value: &str) -> bool {
     let essence = value
         .split(';')
@@ -260,7 +258,6 @@ fn is_json_media_type(value: &str) -> bool {
             .is_some_and(|name| !name.is_empty())
 }
 
-/// Every error here is `invalid_client` to whoever asked; the description is only for the log.
 pub fn parse_document(client_id: &str, body: &[u8]) -> Result<Registration, RegistrationError> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| RegistrationError::metadata("The document is not valid JSON."))?;
@@ -374,7 +371,6 @@ mod tests {
         )
     }
 
-    /// Presents `chain`, whose first certificate, `pem`, is the server's own.
     fn serve(
         chain: Vec<CertificateDer<'static>>,
         pem: String,
@@ -514,7 +510,6 @@ mod tests {
         assert_eq!(public.accepted.load(Ordering::SeqCst), 1);
     }
 
-    /// Entries that are judged public and connect to a port nothing listens on.
     fn unreachable_answers(count: usize) -> String {
         vec!["8.8.8.8>::1"; count].join(",")
     }
@@ -568,7 +563,6 @@ mod tests {
         assert_eq!(live.accepted.load(Ordering::SeqCst), 0);
     }
 
-    /// A fetcher whose default roots trust nothing here, with a trust fault for `host`.
     fn trusting(host: &str, pem: &str) -> Fetcher {
         let faults = scripted("8.8.8.8>127.0.0.1");
         faults
@@ -1110,7 +1104,6 @@ mod tests {
 
     #[test]
     fn a_document_that_can_use_none_registers_public_whatever_it_prefers() {
-        // ChatGPT's published document, under this test's URL.
         let published = json!({
             "client_id": ID,
             "client_uri": "https://chatgpt.com/",

@@ -1,5 +1,3 @@
-//! Removes deliveries past their retention, one bounded write at a time.
-
 use std::sync::Arc;
 
 use serde_json::json;

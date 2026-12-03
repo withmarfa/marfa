@@ -1,5 +1,3 @@
-//! The directories of a folder's placed files, counted for one request.
-
 use serde_json::{Value, json};
 
 use super::FOLDER_TYPE;

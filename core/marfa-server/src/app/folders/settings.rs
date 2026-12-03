@@ -1,5 +1,3 @@
-//! The settings a folder's `system.folder` item holds, judged before anything is written.
-
 use marfa_rules::folder as rules;
 use marfa_rules::validation;
 use serde_json::{Map, Value, json};
@@ -37,12 +35,10 @@ const MAX_DEFAULT_EDGE_TARGETS: usize = 100;
 /// them waits here and not on the writer.
 static COMPILING: Semaphore = Semaphore::const_new(2);
 
-/// The request's `include` and `ignore` lists, read and compiled. Only
-/// `compile_patterns` makes one, and a folder write needs one.
+/// Only `compile_patterns` makes one.
 #[derive(Debug)]
 pub struct Patterns(());
 
-/// Undeclared keys, by path from the request body.
 pub fn undeclared(body: &Map<String, Value>, allowed: &[&str]) -> Vec<String> {
     let mut paths = Vec::new();
     undeclared_in(body, allowed, "", &mut paths);
@@ -249,12 +245,10 @@ pub async fn compile_patterns(settings: &Map<String, Value>) -> Result<Patterns>
         .map_err(|violation| at(&violation.path, violation.message))
 }
 
-/// Judges the settings a request names, but for the patterns `compile_patterns` judged.
 pub fn check(settings: &Map<String, Value>, catalog: &Catalog, _: &Patterns) -> Result<()> {
     check_settings(settings, catalog)
 }
 
-/// Judges whole settings the server rewrote, whose pattern lists were judged when they were stored.
 pub fn check_stored(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()> {
     check_settings(settings, catalog)?;
     judge(settings, catalog)
@@ -318,7 +312,6 @@ fn threshold(settings: &Map<String, Value>, name: &str) -> rules::Threshold {
     }
 }
 
-/// Cross-setting checks require the complete settings after merging a patch.
 pub fn judge(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()> {
     judged(settings, catalog, true)
 }

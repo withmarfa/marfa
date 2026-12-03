@@ -37,12 +37,10 @@ impl Secret {
         Ok(tag)
     }
 
-    /// The whole tag in hex, for a value that is compared and never opened.
     pub fn certify(&self, scope: &str, payload: &str) -> Result<String> {
         Ok(hex::encode(self.whole_tag(scope, payload.as_bytes())?))
     }
 
-    /// The tag of a key a cursor stands in for, as short as the cursor's own.
     pub fn key_tag(&self, scope: &str, text: &str) -> Result<String> {
         Ok(hex::encode(self.tag(scope, text.as_bytes())?))
     }
@@ -61,7 +59,6 @@ impl Secret {
         Ok(format!("{LEAD}{}", BASE64_URL_SAFE_NO_PAD.encode(bytes)))
     }
 
-    /// A place in a listing ordered by one text key, then by id.
     pub fn issue_at(&self, scope: &str, key: &str, id: &str) -> Result<String> {
         let position = Position {
             keys: vec![Value::Text(key.to_string())],
@@ -149,7 +146,6 @@ impl Position {
     }
 }
 
-/// A payload as a kind byte and its value, a UUID held as its 16 bytes.
 mod compact {
     use serde_json::{Map, Number, Value};
     use uuid::Uuid;

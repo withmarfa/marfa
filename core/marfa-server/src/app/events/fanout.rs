@@ -1,11 +1,8 @@
-//! The webhook sender's reads of the log, which it walks once, in id order.
-
 use rusqlite::{Row, Transaction, params};
 
 use super::frame::Head;
 use crate::app::refusal::Result;
 
-/// The payload is read only when asked for, so an event that fans out to nobody costs its columns.
 pub struct Logged<'a, 'r> {
     pub id: i64,
     pub event_type: String,
@@ -30,7 +27,6 @@ impl Logged<'_, '_> {
     }
 }
 
-/// The newest id, or 0 for a log that holds nothing.
 pub fn newest(tx: &Transaction<'_>) -> Result<i64> {
     Ok(
         tx.query_row("SELECT COALESCE(MAX(id), 0) FROM event_log", [], |row| {
@@ -39,7 +35,6 @@ pub fn newest(tx: &Transaction<'_>) -> Result<i64> {
     )
 }
 
-/// How many entries the log holds with an id in `after + 1 ..= through`.
 pub fn held_between(tx: &Transaction<'_>, after: i64, through: i64) -> Result<i64> {
     Ok(tx.query_row(
         "SELECT COUNT(*) FROM event_log WHERE id > ?1 AND id <= ?2",
@@ -48,7 +43,6 @@ pub fn held_between(tx: &Transaction<'_>, after: i64, through: i64) -> Result<i6
     )?)
 }
 
-/// Calls `each` for up to `limit` entries after `after`, oldest first, until it answers `false`.
 pub fn walk(
     tx: &Transaction<'_>,
     after: i64,

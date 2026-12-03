@@ -57,7 +57,6 @@ fn of_type(type_id: &str) -> Ask {
     }
 }
 
-/// Every item of exactly `type_id`, in any state, that the caller's source filter shows.
 pub(crate) fn of_exact_type(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -73,7 +72,6 @@ pub(crate) fn of_exact_type(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// How many items of exactly `type_id` the caller's source filter shows.
 pub(crate) fn count_of_exact_type(
     tx: &Transaction<'_>,
     caller: &Caller,

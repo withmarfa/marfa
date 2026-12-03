@@ -226,7 +226,6 @@ fn levers(value: &Value) -> Result<Option<Levers>> {
     }
 }
 
-/// A field left out is `None`; `null` for an end or levers is `Some(None)`.
 #[derive(Debug)]
 pub struct Mint {
     pub label: String,

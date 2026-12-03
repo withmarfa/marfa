@@ -1,13 +1,9 @@
-//! Reads of the event log, which a stream pages through in id order.
-
 use rusqlite::{Row, Transaction, params};
 
 use super::frame::Head;
 use crate::app::refusal::Result;
 
-/// Where the log stands in one snapshot.
 pub(super) struct Bounds {
-    /// The newest id, or 0 for a log that holds nothing.
     pub head: i64,
     pub oldest: Option<i64>,
 }
@@ -26,7 +22,6 @@ pub(super) fn bounds(tx: &Transaction<'_>) -> Result<Bounds> {
     )?)
 }
 
-/// One row of the log. The payload is read only when asked for, so a row a stream withholds costs no more than its columns.
 pub(super) struct Entry<'a, 'r> {
     pub id: i64,
     pub event_type: String,
@@ -55,7 +50,6 @@ pub(super) enum Next {
     Stop,
 }
 
-/// Calls `each` for up to `limit` rows after `after`, oldest first, until it answers `Stop`.
 pub(super) fn scan(
     tx: &Transaction<'_>,
     after: i64,

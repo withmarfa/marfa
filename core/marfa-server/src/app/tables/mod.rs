@@ -1,5 +1,4 @@
 //! Row writes share one transaction per batch.
-
 pub mod archive;
 mod events;
 mod groups;
@@ -48,7 +47,6 @@ pub use marfa_rules::rows::{MAX_OPERATIONS, MAX_ROW_BYTES, Op};
 
 pub(crate) use store::Hosted;
 
-/// Each table the item hosts, whose rows a purge marks for clean-up.
 pub(crate) fn hosted(tx: &Transaction<'_>, seq: i64) -> Result<Vec<Hosted>> {
     store::hosted(tx, seq)
 }
@@ -78,12 +76,10 @@ fn refuse_wide(index: usize, values: &Map<String, Value>) -> Result<()> {
     rows::refuse_wide(index, values).map_err(refused)
 }
 
-/// The `values` of a batch read as written in `text`, where the batch sits at `root`.
 pub fn refuse_inexact_text(text: &str, root: &[&str]) -> Result<()> {
     rows::refuse_inexact_text(text, root).map_err(refused)
 }
 
-/// `most` operations at most: the row door and the MCP tool differ in it.
 pub fn operations(sent: Option<&Value>, most: usize) -> Result<Vec<Op>> {
     rows::operations(sent, most).map_err(refused)
 }
@@ -128,16 +124,12 @@ pub(crate) struct Table {
     pub kept: Kept,
 }
 
-/// What the server keeps beside a table's rows to sort and search them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Kept {
     pub order: Option<Sorted>,
     pub searched: Searched,
-    /// The columns whose keys it keeps once a large table is sorted by one.
     pub keyed: Keyed,
-    /// The columns of type `item`.
     pub items: BTreeSet<String>,
-    /// Every declared column.
     pub declared: BTreeSet<String>,
 }
 
@@ -277,7 +269,6 @@ pub(crate) enum Changed {
     Deleted,
 }
 
-/// Which values of a row a caller may see.
 pub(crate) struct Sight {
     every: bool,
     seen: HashMap<String, bool>,
@@ -303,7 +294,6 @@ impl Sight {
         Ok(sees)
     }
 
-    /// The columns of a row the caller may not see, `items` being the table's columns of type `item`.
     pub(crate) fn withheld(
         &mut self,
         tx: &Transaction<'_>,
@@ -328,7 +318,6 @@ impl Sight {
     }
 }
 
-/// The columns of type `item` holding text with no recorded reference.
 pub(super) fn unrecorded<'a>(
     items: &'a [&'a str],
     values: &'a Map<String, Value>,
@@ -348,17 +337,13 @@ struct Batch<'a, 'c> {
     catalog: &'a Catalog,
     host: &'a Host,
     table: &'a Table,
-    /// The table's key, `None` until the table first holds a row.
     table_seq: Option<i64>,
-    /// The columns the server keeps the table's rows' keys by.
     sorts: Vec<Sorted>,
     batch_id: String,
     undoes: Option<String>,
-    /// The batch's seq in the log, `None` until it first changes a row.
     batch_seq: Option<i64>,
     /// Capture each row only before its first change in the batch.
     logged: HashSet<String>,
-    /// The type of each item a value names, or `None` where no item holds the id.
     referenced: HashMap<String, Option<String>>,
     sight: Sight,
     changed: Vec<(String, Changed)>,
@@ -426,8 +411,7 @@ impl Batch<'_, '_> {
         })
     }
 
-    /// An item column names an item the writing key reads, of an admitted type, and outside the
-    /// bin unless the row already holds that id in the column.
+    /// An item column names an item the key reads, of an admitted type, outside the bin unless the row already holds it.
     fn refuse_references(
         &mut self,
         index: usize,
@@ -498,7 +482,6 @@ impl Batch<'_, '_> {
         }
     }
 
-    /// The type of each item a changed row names, also through a column the batch left alone.
     fn name_referenced(&mut self) -> Result<()> {
         let tx = self.unit.tx();
         for (_, change) in &self.changed {

@@ -19,9 +19,7 @@ const USE_EVERY_MS: i64 = 60_000;
 pub struct Granted {
     pub client_id: String,
     pub owner_id: String,
-    /// The `system.connection` item the grant is shown as.
     pub grant_id: String,
-    /// When the owner signed in for the token; none for work a grant started.
     pub authenticated_at: Option<Stamp>,
 }
 
@@ -70,7 +68,6 @@ fn caller_of(tx: &Connection, token: AccessToken, now: Stamp) -> Result<Option<(
     )))
 }
 
-/// What a standing grant reaches, for work its tokens started and that outlives any one of them.
 pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Caller>> {
     let Some(consent) = store::consent_by_grant(tx, grant_id)?.filter(Consent::stands) else {
         return Ok(None);

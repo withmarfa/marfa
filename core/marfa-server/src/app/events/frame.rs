@@ -1,5 +1,3 @@
-//! What a stream sends of a logged event, judged for the credential it holds.
-
 use marfa_rules::catalog::Catalog as Rules;
 use serde_json::{Map, Value};
 
@@ -8,13 +6,10 @@ use crate::app::connectors::ReadOnly;
 use crate::app::item_links::Links;
 use crate::app::refusal::{Refusal, Result};
 
-/// What the request asked for, which the stream keeps for its life.
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
-    /// Declared types and patterns; none selects every type.
     pub types: Vec<String>,
     pub edges: bool,
-    /// A copy stream sends the frames of items the source filter leaves out, marked `listed: false`.
     pub copy: bool,
 }
 
@@ -27,7 +22,6 @@ pub enum Kind {
     CloudLink,
 }
 
-/// The columns of a logged event, which decide whether its payload is read.
 #[derive(Clone, Copy)]
 pub struct Head<'a> {
     pub id: i64,
@@ -42,7 +36,6 @@ pub(super) enum Verdict {
     Unreadable,
 }
 
-/// The payload as the credential may read it, after `event_type`.
 pub enum Judged {
     Shown(Map<String, Value>),
     Withheld,
@@ -56,7 +49,6 @@ pub struct Judge<'a> {
     pub read_only: &'a ReadOnly,
     pub links: &'a Links,
     pub filter: &'a Filter,
-    /// Whether a connector key reads its mapped types for its own items.
     pub own: bool,
 }
 

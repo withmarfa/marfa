@@ -1,5 +1,3 @@
-//! Every write goes through [`write::write`]; only `rows` holds the SQL of the edges table.
-
 pub mod bulk;
 mod placed;
 mod read;
@@ -83,7 +81,6 @@ pub struct NamingHost {
     pub properties: String,
 }
 
-/// Finds the oldest host through a `with-hosts` or `excerpt-of` edge whose type `readable` admits.
 pub fn naming_host(
     tx: &Transaction<'_>,
     catalog: &Catalog,
@@ -110,7 +107,6 @@ pub fn naming_host(
     Ok(None)
 }
 
-/// The type and source of the from item of the edge `id`.
 pub fn from_type_and_source(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, String)>> {
     match rows::by_id(tx, id)? {
         Some(edge) => super::items::type_and_source_of(tx, &edge.from_id),
@@ -126,14 +122,12 @@ pub fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {
     rows::to_types(tx, edge_type)
 }
 
-/// Whether any edge is of an edge type under the `app.<vendor>` namespace `vendor`, registered or not.
 pub fn holds_type_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<bool> {
     rows::holds_type_under(tx, vendor, |type_id| {
         crate::app::vendors::vendor_of(type_id) == Some(vendor)
     })
 }
 
-/// An edge, its two ends, and the digests it names that lend.
 pub struct Ended {
     pub edge: Edge,
     pub from: End,
@@ -141,7 +135,6 @@ pub struct Ended {
     pub lending: Vec<String>,
 }
 
-/// A page of edges after `after`, in `seq` order, each with its two ends.
 pub fn with_ends(tx: &Transaction<'_>, after: i64, limit: i64) -> Result<Vec<Ended>> {
     rows::with_ends(tx, after, limit)?
         .into_iter()

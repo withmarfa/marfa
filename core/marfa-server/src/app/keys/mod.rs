@@ -32,9 +32,6 @@ const UNREVOKED: &str = "k.revoked_at IS NULL";
 pub(crate) const REVOKED: &str = "key.revoke";
 pub(crate) const UPDATED: &str = "key.update";
 
-/// Who minted a key: the owner, an app (an owner's key minted through it too), a connector
-/// host (its own key and each connector key it minted), or no one Marfa can name, for a key
-/// minted before Marfa kept its maker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Maker {
     Owner,
@@ -85,11 +82,9 @@ pub struct Key {
     pub oauth_client_id: Option<String>,
     pub made_by: Maker,
     pub grants: Grants,
-    /// The type map as stored, once `grants` holds what the key reaches now.
     pub stored_types: Option<super::access::Map>,
     pub levers: OwnLevers,
     pub standing: Standing,
-    /// Read with the key where it is a plugin's connector key, from the mapping as it stands.
     pub mapped: Option<super::access::Mapped>,
     /// Set by a door that reads by the type map alone, so the key read again keeps no mapping.
     pub by_type_map: bool,
@@ -99,7 +94,6 @@ pub struct Key {
 }
 
 impl Key {
-    /// The label where it can be shown, otherwise the ID.
     pub fn shown_name(&self) -> &str {
         super::auth::names::usable(Some(&self.label)).unwrap_or(&self.id)
     }
@@ -216,14 +210,12 @@ pub fn live_by_id(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Option<Key
     Ok(unrevoked_where(tx, "id", id)?.filter(|key| key.lives_at(at)))
 }
 
-/// The `expires_at` of an unrevoked key that is past it at `at`.
 pub fn expired_at(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Option<String>> {
     Ok(unrevoked_where(tx, "id", id)?
         .filter(|key| !key.lives_at(at))
         .and_then(|key| key.expires_at))
 }
 
-/// Rows of `(id, text, expires_at)` whose key lives at `at`. A stored expiry that does not read refuses.
 fn live_rows(
     tx: &Transaction<'_>,
     sql: &str,
@@ -248,7 +240,6 @@ fn live_rows(
         .collect())
 }
 
-/// The live keys whose type map names `type_id` outright, as `(id, label)`. An app's keys are its grant's.
 pub fn naming_type(tx: &Transaction<'_>, type_id: &str, at: &str) -> Result<Vec<(String, String)>> {
     live_rows(
         tx,
@@ -263,7 +254,6 @@ pub fn naming_type(tx: &Transaction<'_>, type_id: &str, at: &str) -> Result<Vec<
     )
 }
 
-/// The label of the oldest live key whose own source is `source`.
 pub fn live_label_of_source(
     tx: &Transaction<'_>,
     source: &str,
@@ -283,7 +273,6 @@ pub fn live_label_of_source(
     .map(|(_, label)| label))
 }
 
-/// Every source a live key holds as its own or claims, each once, in order.
 pub fn live_sources(tx: &Transaction<'_>, at: &str) -> Result<Vec<String>> {
     let held: BTreeSet<String> = live_rows(
         tx,
@@ -311,7 +300,6 @@ pub fn live_count(tx: &Transaction<'_>, at: &str) -> Result<i64> {
     Ok(i64::try_from(live.len()).unwrap_or(i64::MAX))
 }
 
-/// The sources an unrevoked key reaches, read without its times, for a key whose row does not read.
 pub fn reach_of_unrevoked(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT source FROM api_keys WHERE id = ?1 AND revoked_at IS NULL \
@@ -322,12 +310,10 @@ pub fn reach_of_unrevoked(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether the key is neither revoked nor expired at `at`.
 pub fn stands(tx: &Transaction<'_>, id: &str, at: &str) -> Result<bool> {
     Ok(live_by_id(tx, id, at)?.is_some())
 }
 
-/// A key's label for as long as its row is kept, revoked or not.
 pub fn label(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row("SELECT label FROM api_keys WHERE id = ?1", [id], |row| {
@@ -336,7 +322,6 @@ pub fn label(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// A key not revoked, whether or not its life has ended.
 pub fn unrevoked_by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Key>> {
     unrevoked_where(tx, "id", id)
 }
@@ -492,7 +477,6 @@ fn take_source(unit: &Unit<'_, '_>, source: &str) -> Result<()> {
     Ok(())
 }
 
-/// `grants` as a key `maker` made would store them, read as its maker's rule reads them.
 fn stored_as(maker: &Maker, grants: &Grants) -> Grants {
     let mut stored = grants.clone();
     stored.maps[Axis::Type as usize] = named_by(maker, grants.map(Axis::Type));
@@ -506,14 +490,12 @@ fn require_ahead(expires_at: Option<&str>, at: &str) -> Result<()> {
     }
 }
 
-/// A new key's secret and the digest the server keeps of it.
 pub(crate) fn new_secret(app: &App) -> Result<(String, String)> {
     let plain = secret::new_secret()?;
     let hash = secret::hash(&app.settings.start.key_salt, &plain)?;
     Ok((plain, hash))
 }
 
-/// A key the server gives rather than one a caller asks for, holding nothing it inherits.
 pub(crate) fn given(
     label: String,
     source: String,
@@ -541,7 +523,6 @@ pub(crate) fn given(
     }
 }
 
-/// Stores a key [`given`] made, taking its source as a mint takes one.
 pub(crate) fn store_given(unit: &Unit<'_, '_>, key: &Key, hash: &str) -> Result<()> {
     take_source(unit, &key.source)?;
     insert(unit.tx(), key, hash)?;
@@ -553,7 +534,6 @@ pub(crate) fn store_given(unit: &Unit<'_, '_>, key: &Key, hash: &str) -> Result<
     )
 }
 
-/// The live keys a connector host's link minted, its own key and the connector keys it minted.
 pub(crate) fn live_of_host(tx: &Transaction<'_>, host: &str, at: &str) -> Result<Vec<String>> {
     let now = Stamp::read(at)?;
     let held = tx
@@ -571,7 +551,6 @@ pub(crate) fn live_of_host(tx: &Transaction<'_>, host: &str, at: &str) -> Result
         .collect())
 }
 
-/// The oldest live key holding `source` as its own or as a claim.
 pub(crate) fn oldest_holding(
     tx: &Transaction<'_>,
     source: &str,
@@ -592,7 +571,6 @@ pub(crate) fn oldest_holding(
     .map(|(id, _)| id))
 }
 
-/// Refuses a source an installed plugin's connector holds, as a key's own or a claim.
 fn require_not_plugins<'a>(
     tx: &Transaction<'_>,
     sources: impl IntoIterator<Item = &'a String>,
@@ -730,8 +708,7 @@ pub(crate) fn end_for_owner(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
     end(unit, id)
 }
 
-/// Includes keys those keys minted. Whoever ended the app decides this, whatever keys they reach.
-/// A key whose expiry does not read ends too, since it might still be live.
+/// Whoever ended the app decides this, and a key whose expiry does not read ends too, since it might still be live.
 pub(crate) fn end_all_of_app(unit: &Unit<'_, '_>, client_id: &str) -> Result<usize> {
     let now = Stamp::read(&unit.at)?;
     let held = unit
@@ -753,7 +730,6 @@ pub(crate) fn end_all_of_app(unit: &Unit<'_, '_>, client_id: &str) -> Result<usi
     Ok(ended)
 }
 
-/// Every key, revoked or not, whose `oauth_client_id` names the app.
 pub(crate) fn ids_of_app(tx: &Transaction<'_>, client_id: &str) -> Result<Vec<String>> {
     let ids = tx
         .prepare_cached("SELECT id FROM api_keys WHERE oauth_client_id = ?1 ORDER BY id")?
@@ -762,7 +738,6 @@ pub(crate) fn ids_of_app(tx: &Transaction<'_>, client_id: &str) -> Result<Vec<St
     Ok(ids)
 }
 
-/// The keys [`end_all_of_app`] would end, a key whose expiry does not read among them.
 pub(crate) fn all_of_app(tx: &Transaction<'_>, client_id: &str, at: &str) -> Result<Vec<Key>> {
     let now = Stamp::read(at)?;
     let held = tx
@@ -777,7 +752,6 @@ pub(crate) fn all_of_app(tx: &Transaction<'_>, client_id: &str, at: &str) -> Res
         .collect())
 }
 
-/// Ends and counts the app's live keys `beyond` judges too wide. A key's own keys carry its app too.
 pub(crate) fn end_beyond_of_app(
     unit: &Unit<'_, '_>,
     client_id: &str,
@@ -859,7 +833,6 @@ pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Key>> {
         .await
 }
 
-/// Only a key credential has a current-key answer.
 pub async fn current(app: &App, caller: &Caller) -> Result<Option<Map<String, Value>>> {
     reading(app, caller, |read| {
         Ok(match &read.caller {
@@ -870,10 +843,8 @@ pub async fn current(app: &App, caller: &Caller) -> Result<Option<Map<String, Va
     .await
 }
 
-/// What a presented key secret is.
 pub enum Presented {
     Live(Box<Key>),
-    /// A stored key past its `expires_at`, which it carries.
     Expired(String),
     Unknown,
 }
@@ -907,7 +878,6 @@ pub async fn authenticate(app: &Arc<App>, token: &str) -> Result<Presented> {
     })
 }
 
-/// Whether a token is a live connector host's own key, read without counting a use.
 pub async fn is_host_key(app: &Arc<App>, token: &str) -> Result<bool> {
     if !secret::looks_like_a_key(token) {
         return Ok(false);

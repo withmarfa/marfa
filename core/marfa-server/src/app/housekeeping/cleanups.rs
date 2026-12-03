@@ -205,7 +205,6 @@ struct Tally {
 }
 
 impl Tally {
-    /// Whether the run goes on to the next stage. A stage that failed leaves the rest to run.
     fn take(
         &mut self,
         stage: &'static str,

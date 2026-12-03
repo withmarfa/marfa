@@ -1,5 +1,3 @@
-//! Credential-owned subscriptions and outbound deliveries.
-
 mod deferred;
 mod request;
 mod roster;
@@ -64,12 +62,10 @@ const CREDENTIAL_UNREAD: &str =
 const CANCEL_BACKLOG: &str =
     "Adding this delivery would exceed the subscription's pending delivery or payload byte limit.";
 
-/// Subscriptions one key, or one app's grant, may hold at once.
 pub const MAX_PER_MAKER: i64 = 100;
 const SECRET_BYTES: usize = 32;
 const CURSOR_SCOPE: &str = "webhook-deliveries";
 
-/// Whether a subscription's events and type filter select an event; a filter holds only item events.
 fn selects(subscription: &Subscription, rules: &Rules, event_type: &str, type_id: &str) -> bool {
     subscription.events.iter().any(|name| name == event_type)
         && (event_type.starts_with("edge.")
@@ -85,7 +81,6 @@ pub fn scheduled_through(tx: &Transaction<'_>) -> Result<Option<i64>> {
     store::position(tx)
 }
 
-/// A subscription whose type filter is exactly a type, as a type move or delete names it.
 #[derive(Clone, Debug)]
 pub struct Naming {
     pub id: String,
@@ -120,7 +115,6 @@ pub fn held_naming(
         .collect())
 }
 
-/// Deletes `subscriptions` in the caller's write, as their maker deleting them would.
 pub fn forget(unit: &Unit<'_, '_>, subscriptions: &[Subscription]) -> Result<()> {
     for subscription in subscriptions {
         store::delete(unit.tx(), subscription)?;
@@ -129,7 +123,6 @@ pub fn forget(unit: &Unit<'_, '_>, subscriptions: &[Subscription]) -> Result<()>
     Ok(())
 }
 
-/// A type move's rewrite of a subscription's filter, once no item of the type it named remains.
 pub fn retarget(unit: &Unit<'_, '_>, rules: &Rules, id: &str, to: &str) -> Result<()> {
     let tx = unit.tx();
     let Some(mut next) = store::by_id(tx, id, None)? else {
@@ -151,12 +144,10 @@ pub fn retarget(unit: &Unit<'_, '_>, rules: &Rules, id: &str, to: &str) -> Resul
     )
 }
 
-/// The subscriptions [`forget_grant`] would remove.
 pub fn of_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<Vec<Subscription>> {
     store::list(tx, Some(&Maker::Grant(grant_id.to_string())))
 }
 
-/// An app's subscriptions belong to its grant, and go with it.
 pub fn forget_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<()> {
     store::delete_for_grant(tx, grant_id)?;
     Ok(())
@@ -232,7 +223,6 @@ pub async fn check_address(app: &App, maker: &Maker, address: &request::Address)
     }
 }
 
-/// The text that tells one maker's lookups from another's.
 pub(super) fn slot_key(maker: &Maker) -> String {
     match maker {
         Maker::Key(id) => format!("key:{id}"),
@@ -315,7 +305,6 @@ pub async fn create(app: &App, caller: &Caller, request: Create) -> Result<Value
     Ok(Value::Object(answer(&subscription, true)))
 }
 
-/// Registers a subscription in `unit`'s write, for the maker it is run by.
 pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> {
     let maker = unit.caller.webhook_maker()?;
     let tx = unit.tx();
@@ -351,7 +340,6 @@ pub fn insert_new(unit: &Unit<'_, '_>, request: Create) -> Result<Subscription> 
     Ok(subscription)
 }
 
-/// Creation or deletion of the caller's subscriptions invalidates its creation previews.
 pub fn turns_of(tx: &Transaction<'_>, caller: &Caller) -> Result<i64> {
     store::turns(tx, &caller.webhook_maker()?)
 }
@@ -398,7 +386,6 @@ pub async fn update(app: &App, caller: &Caller, id: String, request: Update) -> 
     Ok(Value::Object(answer(&subscription, false)))
 }
 
-/// Changes a subscription in `unit`'s write, for the maker it is run by.
 pub fn apply_update(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<catalog::Catalog>,

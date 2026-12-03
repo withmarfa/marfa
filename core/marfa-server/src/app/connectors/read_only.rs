@@ -16,7 +16,6 @@ const UNREAD_KEY: &str = "A connector's key has a stored value that does not rea
 
 static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Logs once per key, however often the registry is read again.
 fn report_unread(key_id: &str) {
     let first = REPORTED
         .lock()
@@ -42,14 +41,12 @@ struct Holding {
     declared: HashSet<String>,
 }
 
-/// One registration, by the type map its key stores.
 struct Registration {
     end: End,
     map: Map,
     declared: HashSet<String>,
 }
 
-/// The registrations, and those that reach each source, as the database stood at `generation`.
 pub struct Registry {
     generation: i64,
     holdings: HashMap<String, Vec<Holding>>,
@@ -147,7 +144,6 @@ fn generation(tx: &Transaction<'_>) -> Result<i64> {
     Ok(held.unwrap_or(0))
 }
 
-/// The registrations as they stand, answered for a moment `now`.
 #[derive(Clone)]
 pub struct ReadOnly {
     registry: Arc<Registry>,
@@ -182,7 +178,6 @@ impl ReadOnly {
         !held
     }
 
-    /// Refuses only a source a key reaches whose stored row does not read.
     pub fn of(&self, source: &str, type_id: &str) -> Result<bool> {
         let Some(held) = self.registry.holdings.get(source) else {
             return Ok(false);

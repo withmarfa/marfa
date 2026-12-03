@@ -1,5 +1,3 @@
-//! Folder settings and per-copy sync reports.
-
 mod directories;
 mod inventory;
 mod report;

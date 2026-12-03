@@ -1,5 +1,3 @@
-//! Follows a started link and the unlinks Marfa Cloud has not been told of; idle with neither.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,16 +23,12 @@ use crate::settings::sealed::Secret;
 
 const MOVE_FIRST_WAIT_MS: i64 = 5_000;
 const TELL_FIRST_WAIT_MS: i64 = 5_000;
-/// The longest wait between tries to tell Marfa Cloud of an unlink, which go on until it is told.
 const TELL_MOST_WAIT_MS: i64 = 60 * 60 * 1000;
-/// How often a linked link is checked, so an unlink on Marfa Cloud is noticed.
 const CHECK_EVERY_MS: i64 = 15 * 60 * 1000;
 const CHECK_FIRST_WAIT_MS: i64 = 5_000;
 const UNLINKED_BY_SERVICE: &str = "unlinked_by_service";
-/// How many put-backs fail before the next refused one ends a link Marfa Cloud ended without it.
 const PUT_BACK_TRIES: u32 = 3;
 
-/// When a task is next due, and the wait after a failure that doubles each time.
 #[derive(Clone, Copy, Debug, Default)]
 struct Due {
     at_ms: i64,
@@ -72,7 +66,6 @@ impl Due {
     }
 }
 
-/// After a write of the server's own fails, such as one that met another, it is tried again soon.
 fn retried(due: Due, now_ms: i64, task: &'static str, refusal: &Refusal) -> Due {
     tracing::warn!(
         code = refusal.code.wire(),
@@ -82,20 +75,15 @@ fn retried(due: Due, now_ms: i64, task: &'static str, refusal: &Refusal) -> Due 
     due.failed(now_ms, MIN_INTERVAL_MS)
 }
 
-/// A linking link as it is followed: when it is next asked about, and whether that is a poll.
 #[derive(Clone)]
 struct Asking {
     link_id: String,
     due: Due,
-    /// Marfa Cloud refused the credential, so a newer one is polled for.
     poll_next: bool,
-    /// An answer whose write failed, written again before Marfa Cloud is asked again.
     unwritten: Option<(Answered, Due)>,
-    /// When the expiry is next written, once a write of it has failed.
     expiry: Option<Due>,
 }
 
-/// What Marfa Cloud answered about a linking link that the link must keep.
 #[derive(Clone)]
 enum Answered {
     Interval(i64),
@@ -110,7 +98,6 @@ struct Plan {
     link: Option<Asking>,
     moving: Option<(String, Due)>,
     checking: Option<(String, Due)>,
-    /// The put-backs that failed as a link Marfa Cloud ended was ended.
     put_back_failed: Option<(String, u32)>,
     unlinks: HashMap<String, Due>,
 }
@@ -151,7 +138,6 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
-/// Does what is due, and says how long until something else is. Each task fails on its own.
 async fn step(app: &Arc<App>, plan: &mut Plan) -> Option<Duration> {
     let now_ms = app.clock.elapsed_ms();
     let read = match resync(app).await {
@@ -376,12 +362,10 @@ async fn settle_unwritten(app: &Arc<App>, link_id: &str, asking: &mut Asking) {
     };
 }
 
-/// A refusal that says only that another write came first.
 fn transient(refusal: &Refusal) -> bool {
     matches!(refusal.code, Code::Conflict | Code::WriteContention)
 }
 
-/// Marfa Cloud's own answer that it does not know a link credential.
 pub(super) fn unauthorized(answer: &Answer) -> bool {
     answer.status == 401
         && answer.body.pointer("/error/code").and_then(Value::as_str) == Some("unauthorized")
@@ -389,7 +373,6 @@ pub(super) fn unauthorized(answer: &Answer) -> bool {
 
 enum Checked {
     Linked,
-    /// Marfa Cloud no longer knows the credential, so the link was ended there.
     Ended,
     Failed,
 }
@@ -408,18 +391,13 @@ async fn check(app: &Arc<App>, link: &Link, stranding: bool) -> Result<Checked> 
     }
 }
 
-/// How an end by Marfa Cloud treats the sign-in address.
 #[derive(Clone, Copy)]
 enum Ending {
-    /// It is not at the link's address.
     Leaves,
-    /// It is at the link's address, and the same write puts it back.
     PutsBack,
-    /// Putting it back failed with this code once too often, so it stays.
     Stranded(Code),
 }
 
-/// After repeated put-back failures, the link can end with the sign-in address still on Cloud.
 pub(super) async fn end_by_service(app: &Arc<App>, link: &Link, stranding: bool) -> Result<()> {
     let reading = app.clone();
     let sign_in = app.db.read(move |tx| sign_in_in(&reading, tx)).await?;
@@ -590,14 +568,10 @@ struct Approved {
 }
 
 enum Polled {
-    /// Still waiting for approval; the next poll is no sooner than this.
     Waiting(i64),
     Approved(Approved),
-    /// Denied, expired or refused, with Marfa Cloud's message for a refusal.
     Ended(&'static str, Option<String>),
-    /// Marfa Cloud no longer knows the link and secret.
     Unknown,
-    /// Too many requests: no sooner than this.
     Later(i64),
     Failed,
 }
@@ -688,7 +662,6 @@ async fn set_move(app: &Arc<App>, link_id: &str, to: Move) -> Result<bool> {
     .await
 }
 
-/// Keeps the latest approved answer, whose credential replaces any before it.
 async fn keep_approved(app: &Arc<App>, link_id: &str, approved: Approved) -> Result<bool> {
     let sealer = app.settings.sealer();
     let tunnel_token = seal(sealer, TUNNEL_TOKEN, approved.tunnel_token)?;
@@ -767,7 +740,6 @@ async fn fail(
     .await
 }
 
-/// Whether `link` is still the link `link_id`, linked and with its move confirmed, at `now_ms`.
 fn moves_still(link: &Link, link_id: &str, now_ms: i64) -> bool {
     link.link_id == link_id
         && link.state == State::Linked
@@ -969,7 +941,6 @@ async fn forget(app: &Arc<App>, link_id: &str) -> Result<()> {
     .await
 }
 
-/// Keeps an unlink with a new credential, or with none, to poll for one.
 async fn requeue(app: &Arc<App>, unlink: &Unlink, credential: Option<String>) -> Result<()> {
     let unlink = Unlink {
         link_credential: credential,

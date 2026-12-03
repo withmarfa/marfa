@@ -1,5 +1,3 @@
-//! The private Unix socket that serves the tunnel while the link is active.
-
 use std::future::Future;
 use std::io;
 use std::path::PathBuf;
@@ -14,12 +12,10 @@ use tokio::task::JoinHandle;
 
 use crate::app::App;
 
-/// How long a closed listener's requests in flight have before they are cut.
 const GRACE: Duration = Duration::from_secs(2);
 
 pub type Stop = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub type Serving = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
-/// Serves the app on a listener until the stop ends.
 pub type Serve = Box<dyn Fn(UnixListener, Stop) -> Serving + Send + Sync>;
 
 struct Open {
@@ -125,7 +121,6 @@ async fn bind_at(
 }
 
 impl Tunnel {
-    /// Gives the listener what serves it; a server with no public listener gives nothing.
     pub fn install(&self, serve: Serve) {
         let _ = self.serve.set(serve);
     }
@@ -189,7 +184,6 @@ impl Tunnel {
         }
     }
 
-    /// Waits for the listener to end once the server stops.
     pub async fn settle(&self) {
         let mut held = self.open.lock().await;
         if let Some(mut open) = held.take() {

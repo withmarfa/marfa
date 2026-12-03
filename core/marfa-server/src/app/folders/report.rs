@@ -1,5 +1,3 @@
-//! A folder copy's report of its own sync, judged before the store is asked anything.
-
 use serde_json::{Map, Value, json};
 
 use crate::app::clock::Stamp;
@@ -89,7 +87,6 @@ fn store_id(body: &Map<String, Value>) -> Result<String> {
         })
 }
 
-/// A real UTC instant, written to the millisecond with a `Z`.
 fn success_time(body: &Map<String, Value>) -> Result<Option<String>> {
     let value = body
         .get("last_success_at")

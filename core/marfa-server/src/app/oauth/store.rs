@@ -172,7 +172,6 @@ pub fn put_client(
     keep_unoffered_within_bound(tx, id)
 }
 
-/// Registering takes no credential, so this bounds the whole instance.
 pub const MOST_UNOFFERED_CLIENTS: i64 = 1_000;
 
 /// Removes the oldest unoffered clients past the bound; `kept`, just stored, is never one.
@@ -236,7 +235,6 @@ pub struct Consent {
     pub updated_at: Stamp,
     pub last_used_at: Option<Stamp>,
     pub withdrawn_at: Option<Stamp>,
-    /// A browser session begun before this is too old to authorize the app.
     pub login_after: Option<Stamp>,
 }
 
@@ -378,7 +376,6 @@ pub fn insert_consent(tx: &Connection, consent: &Consent) -> Result<()> {
     Ok(())
 }
 
-/// A grant stood again after a withdrawal has not been used yet.
 pub fn renew_consent(
     tx: &Connection,
     client_id: &str,
@@ -439,7 +436,6 @@ pub fn approved_destinations(
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Drops whatever `registration` no longer offers; adds nothing.
 pub fn narrow_destinations(
     tx: &Connection,
     client_id: &str,
@@ -633,12 +629,10 @@ pub struct DeviceCode {
     pub status: DeviceStatus,
     pub owner_id: Option<String>,
     pub authenticated_at: Option<Stamp>,
-    /// From `max_age`: the approving browser's session must have begun at or after it.
     pub signed_in_after: Option<Stamp>,
     pub interval_seconds: i64,
     pub last_polled_at: Option<Stamp>,
     pub expires_at: Stamp,
-    /// The browser session that confirmed the code matches the device's.
     pub checked_by: Option<String>,
 }
 
@@ -690,7 +684,6 @@ pub fn insert_device_code(tx: &Connection, code: &DeviceCode) -> Result<()> {
     Ok(())
 }
 
-/// Requesting a code takes no credential, so this bounds the whole instance.
 pub const MOST_UNENTERED_DEVICE_CODES: i64 = 1_000;
 
 pub fn note_device_code_checked(
@@ -734,7 +727,6 @@ pub fn device_code_by_user_code(tx: &Connection, digest: &str) -> Result<Option<
         .optional()?)
 }
 
-/// Clears its polls so the first one after the decision never waits.
 pub fn decide_device_code(
     tx: &Connection,
     digest: &str,
@@ -788,7 +780,6 @@ pub struct AccessToken {
     pub client_id: String,
     pub owner_id: String,
     pub chain_id: String,
-    /// When the owner signed in, for every token of the chain.
     pub authenticated_at: Stamp,
     pub scopes: ScopeSet,
     pub audience: Option<String>,
@@ -959,7 +950,6 @@ pub fn usable_tokens(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// An approved device code nobody has polled ends as spent.
 pub fn end_outstanding_codes(tx: &Connection, client_id: &str, owner_id: &str) -> Result<()> {
     tx.execute(
         "DELETE FROM oauth_codes WHERE client_id = ?1 AND owner_id = ?2",
@@ -973,7 +963,6 @@ pub fn end_outstanding_codes(tx: &Connection, client_id: &str, owner_id: &str) -
     Ok(())
 }
 
-/// A pending device code names no owner, so every one of the client's goes.
 pub fn end_grant_credentials(
     tx: &Connection,
     client_id: &str,

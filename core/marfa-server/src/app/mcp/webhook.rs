@@ -1,5 +1,3 @@
-//! A confirmation binds a webhook's making or change to where it would post and what it would send.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -14,7 +12,6 @@ use crate::app::webhooks::{self, Create, Subscription, Update};
 
 pub const TOOL: &str = "marfa_manage_webhook";
 
-/// A making, or a change to where a webhook posts or what it sends.
 pub enum Request {
     Make(Create),
     Change { id: String, update: Update },
@@ -44,7 +41,6 @@ impl Request {
     }
 }
 
-/// What the webhook would be after the request: what a preview shows and a token covers.
 pub struct Plan {
     pub id: Option<String>,
     pub url: String,
@@ -107,7 +103,6 @@ impl Plan {
         })
     }
 
-    /// The same events in any order are one plan.
     fn digest(&self) -> String {
         let mut events = self.events.clone();
         events.sort_unstable();
@@ -118,13 +113,11 @@ impl Plan {
         ))
     }
 
-    /// `covered` is what the token stops at: the webhook to change, or the count of the credential's makings and deletions.
     fn subject(&self, covered: &str) -> String {
         confirm::subject_digest(&[covered.to_string()], &self.digest())
     }
 }
 
-/// The digest a confirmation binds a webhook by, as it stands.
 pub fn held_digest(held: &Subscription) -> String {
     Plan {
         id: Some(held.id.clone()),
@@ -137,7 +130,6 @@ pub fn held_digest(held: &Subscription) -> String {
     .digest()
 }
 
-/// The plan and the ids it covers, on the state `tx` sees.
 fn planned(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
@@ -186,7 +178,6 @@ pub async fn preview(app: &App, caller: &Caller, request: Request) -> Result<Pre
 pub enum Confirmed {
     Made(Subscription),
     Changed(Subscription),
-    /// The token is not this credential's for the webhook as it is now, or was spent.
     Stale,
 }
 

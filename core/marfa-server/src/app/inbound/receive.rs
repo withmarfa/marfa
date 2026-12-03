@@ -26,7 +26,6 @@ struct Held {
     by_source: HashMap<String, u64>,
 }
 
-/// The bytes of the requests arriving now, across every endpoint and by source.
 #[derive(Clone, Debug, Default)]
 pub struct InFlight(Arc<Mutex<Held>>);
 
@@ -40,7 +39,6 @@ impl InFlight {
     }
 }
 
-/// What stopped a request from holding more bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Full {
     Instance,
@@ -56,7 +54,6 @@ impl Full {
     }
 }
 
-/// What one request holds of the bytes in flight, given back when it is dropped.
 #[derive(Debug)]
 pub struct Reservation {
     held: Arc<Mutex<Held>>,
@@ -70,7 +67,6 @@ impl Reservation {
         self.take_up_to(more, more, limit).map(drop)
     }
 
-    /// Takes `want` bytes, or the most that fits when that is at least `need`, and returns how many it took.
     pub fn take_up_to(
         &mut self,
         need: u64,
@@ -117,7 +113,6 @@ fn not_found() -> Refusal {
     Refusal::new(Code::NotFound, "Not found")
 }
 
-/// An endpoint that answers, and the registration that held it when a body began to arrive.
 #[derive(Debug, Clone)]
 pub struct Place {
     token_hash: String,
@@ -125,11 +120,8 @@ pub struct Place {
     pub source: String,
 }
 
-/// What a request has told the server before its body is read.
 pub struct Arrival {
-    /// The body's length, when the sender declared one.
     pub declared: Option<u64>,
-    /// The charge of its headers and query.
     pub head: i64,
 }
 
@@ -225,21 +217,18 @@ fn lapsed(expires_at: Option<&str>, at: &str) -> Result<bool> {
     }
 }
 
-/// What a sender sent: the query as written, every header, and the body.
 pub struct Sent {
     pub query: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
-/// The id of the stored delivery.
 pub struct Landed(pub String);
 
 fn width(text: &str) -> i64 {
     i64::try_from(text.len()).unwrap_or(i64::MAX)
 }
 
-/// What a request's headers and query hold against its registration's limits, without its body.
 pub fn head_charge<'a>(query: &str, headers: impl Iterator<Item = (&'a str, usize)>) -> i64 {
     headers
         .map(|(name, value)| width(name).saturating_add(i64::try_from(value).unwrap_or(i64::MAX)))

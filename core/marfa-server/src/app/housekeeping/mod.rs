@@ -27,7 +27,6 @@ use crate::settings::registry::Setting;
 pub use cleanups::{drain, report_kept};
 use jobs::JOBS;
 
-/// The jobs whose interval the server fixes, which a test-hooks server may shorten.
 pub fn job_names() -> Vec<&'static str> {
     JOBS.iter()
         .filter(|job| matches!(job.interval, Interval::Fixed(_)))
@@ -35,7 +34,6 @@ pub fn job_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// The name of every job, for the test that ties the baseline to them.
 #[cfg(test)]
 pub fn every_job_name() -> Vec<&'static str> {
     JOBS.iter().map(|job| job.name).collect()
@@ -51,7 +49,6 @@ type Body = fn(Arc<App>, Run) -> Pin<Box<dyn Future<Output = Result<Report>> + S
 
 #[derive(Clone, Copy)]
 enum Interval {
-    /// A setting the owner changes, in seconds.
     Stored(Setting<u64>),
     Fixed(u64),
 }
@@ -71,13 +68,10 @@ pub struct Job {
     first_run_ms: u64,
     deadline: Duration,
     switch: Option<fn(&App) -> bool>,
-    /// Whether a run reaches the database, which `fail:housekeeping:<job>` needs.
     statements: bool,
     /// Whether a run deletes by age, so that a clock far ahead of the trusted time holds it.
     deletes: bool,
-    /// Whether a change to a file's record asks this job to run soon.
     wakes_on_files: bool,
-    /// Whether the job runs with no record while writes fail; only for one that reads only.
     unclaimed: bool,
     keeps_result: bool,
     run: Body,
@@ -177,7 +171,6 @@ impl Job {
 pub struct Report {
     pub result: Value,
     pub again: bool,
-    /// Set when the run could not do its work: it is recorded as failed and keeps its result.
     pub failure: Option<String>,
 }
 
@@ -199,7 +192,6 @@ pub struct Run {
 }
 
 impl Run {
-    /// Notes rows a stage kept because the time it judges them by does not read.
     pub fn kept_unread(&self, count: i64) {
         self.kept_unread.fetch_add(count, Ordering::Relaxed);
     }
@@ -233,7 +225,6 @@ pub struct Housekeeping {
     unclaimed: Arc<Unclaimed>,
 }
 
-/// Whether an unclaimed run is under way, and when the next may start, in memory only.
 #[derive(Debug, Default)]
 struct Unclaimed(Mutex<HashMap<&'static str, UnclaimedState>>);
 
@@ -243,7 +234,6 @@ struct UnclaimedState {
     next_ms: i64,
 }
 
-/// The one unclaimed run of a job; dropping it frees the job for a run at `next_ms` or later.
 struct UnclaimedRun {
     held: Arc<Unclaimed>,
     name: &'static str,
@@ -269,7 +259,6 @@ impl Unclaimed {
 }
 
 impl Unclaimed {
-    /// Keeps the job's next unclaimed run from starting before `next_ms`, whatever it was.
     fn not_before(&self, name: &'static str, next_ms: i64) {
         let mut states = self.states();
         let state = states.entry(name).or_default();
@@ -330,13 +319,11 @@ impl Housekeeping {
     }
 }
 
-/// Brings a job's next run forward to `at`, in the write that gives it work.
 pub fn bring_forward(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Result<()> {
     schedule::bring_forward(tx, name, at)
 }
 
-/// Lets the scheduler look again now, for a change in what it reads that no write to the job table
-/// shows: a published setting.
+/// Looks again now for a change no write to the job table shows: a published setting.
 pub fn wake(app: &App) {
     app.housekeeping.wake.notify_one();
 }
@@ -364,7 +351,6 @@ pub fn cutoff(
     Ok(ago(app, i64::try_from(kept).unwrap_or(i64::MAX), unit_ms))
 }
 
-/// `None` once no stored time can be that early, or while the clock holds clean-up.
 pub fn ago(app: &App, amount: i64, unit_ms: i64) -> Option<String> {
     app.clock
         .judging()?
@@ -372,8 +358,7 @@ pub fn ago(app: &App, amount: i64, unit_ms: i64) -> Option<String> {
         .map(Stamp::text)
 }
 
-/// Clears what the last process left unfinished and enters the jobs this build
-/// runs. It moves no `next_run_at` later.
+/// It moves no `next_run_at` later.
 pub async fn prepare(app: &Arc<App>) -> Result<()> {
     let wanted = scheduler::wanted(app);
     let clock = app.clock.clone();
@@ -437,7 +422,6 @@ pub struct Ended {
     pub outcome: &'static str,
     pub result: Option<Value>,
     pub error: Option<String>,
-    /// Rows the run kept because the time it judges them by does not read.
     pub kept_unread: i64,
 }
 
@@ -493,7 +477,6 @@ pub async fn run_now(app: &Arc<App>, caller: &Caller, name: &str) -> Result<Ende
     .map_err(|_| Refusal::internal("a housekeeping run's task ended early"))?
 }
 
-/// Jobs this instance runs whose last run failed.
 fn failed_in(app: &App, rows: Vec<schedule::Row>) -> Vec<schedule::Row> {
     rows.into_iter()
         .filter(|row| row.last_outcome.as_deref() == Some("failed"))
@@ -504,14 +487,11 @@ fn failed_in(app: &App, rows: Vec<schedule::Row>) -> Vec<schedule::Row> {
         .collect()
 }
 
-/// How the last run of a job ended.
 pub struct LastRun {
-    /// Why it failed; `None` when it did not fail.
     pub failure: Option<String>,
     pub result: Option<Value>,
 }
 
-/// The last run of `name`, if it has run.
 pub fn last_run(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<LastRun>> {
     Ok(schedule::rows(tx)?
         .into_iter()
@@ -532,7 +512,6 @@ pub fn last_result(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<
         .and_then(|row| row.last_result))
 }
 
-/// Every job whose last run failed, read in one snapshot.
 pub async fn failed(app: &App) -> Result<Vec<(String, Option<String>)>> {
     let rows = app.db.read(schedule::rows).await?;
     Ok(failed_in(app, rows)
@@ -573,7 +552,6 @@ pub async fn attention(app: &App) -> Value {
     })
 }
 
-/// Why the jobs that delete are held, or `null` while they are not.
 pub fn held(standing: Standing) -> Value {
     match standing {
         Standing::Ahead {
@@ -592,13 +570,11 @@ pub fn held(standing: Standing) -> Value {
 
 pub const CLOCK_CONFIRMED: &str = "instance.clock.confirmed";
 
-/// What a confirmation of the clock did, or why a gate stopped it.
 pub enum ClockConfirmed<T> {
     Done(Stamp),
     Stopped(T),
 }
 
-/// The jobs a clock far ahead holds, which run once the clock is confirmed.
 pub fn held_jobs(app: &App) -> Vec<&'static str> {
     JOBS.iter()
         .filter(|job| job.deletes && job.runs_here(app))
@@ -606,7 +582,6 @@ pub fn held_jobs(app: &App) -> Vec<&'static str> {
         .collect()
 }
 
-/// Takes the server's clock as right and lets the jobs a clock ahead held run now.
 pub async fn confirm_clock(app: &App, caller: &Caller) -> Result<Stamp> {
     match confirm_clock_if(app, caller, |_, _| Ok(None::<()>)).await? {
         ClockConfirmed::Done(at) => Ok(at),

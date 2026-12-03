@@ -10,7 +10,6 @@ pub struct Key {
     pub expression: Sql,
     pub descending: bool,
     pub nullable: bool,
-    /// The search's own rank, which its select list names `rank` and orders by without computing it twice.
     pub relevance: bool,
 }
 
@@ -142,8 +141,6 @@ impl Order {
         }
     }
 
-    /// Whether a page walks an index of this order's own. Any other order is
-    /// served by the type index, which holds each type's rows newest first.
     pub fn walked(&self) -> bool {
         matches!(
             self.keys.first().map(|key| key.expression.text.as_str()),
@@ -151,8 +148,6 @@ impl Order {
         )
     }
 
-    /// Where a page of `ask` reads from. A sort no index holds reads every
-    /// row, which the table gives in one pass and an index only row by row.
     pub fn table(&self, ask: &Ask) -> &'static str {
         let sorted_whole = self.keys.first().is_some_and(|key| key.nullable);
         if sorted_whole && !ask.leaves_few() && ask.beneath.is_none() {
@@ -162,7 +157,6 @@ impl Order {
         }
     }
 
-    /// Whether the search's rank is the only key, so that no column of the item is read to order.
     pub fn ranks_alone(&self) -> bool {
         self.keys.iter().all(|key| key.relevance)
     }
@@ -188,7 +182,6 @@ impl Order {
         self.order_by_named(sql, "i.id");
     }
 
-    /// Orders the aliases emitted by [`Order::columns`], a nullable key's nulls last.
     pub fn order_by_named(&self, sql: &mut Sql, id: &str) {
         sql.push(" ORDER BY ");
         for (at, key) in self.keys.iter().enumerate() {
@@ -211,7 +204,6 @@ impl Order {
         self.after_id(sql, position, "i.id");
     }
 
-    /// As [`Order::after`], with the id read from the column `id`.
     pub fn after_id(&self, sql: &mut Sql, position: &Position, id: &str) {
         if let [key] = self.keys.as_slice()
             && !key.nullable
@@ -269,7 +261,6 @@ impl Order {
         sql.push(")");
     }
 
-    /// The condition for the rows that tie with `position` on every key and on its id.
     pub fn level_with(&self, sql: &mut Sql, position: &Position, id: &str) {
         for (at, value) in position.keys.iter().enumerate().take(self.keys.len()) {
             sql.push(&format!("{} IS ", alias(at)));

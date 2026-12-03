@@ -1,5 +1,3 @@
-//! The `release-check` housekeeping job.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +22,6 @@ pub fn enabled(app: &App) -> bool {
     app.settings.live().get(UPDATE_CHECK_ENABLED)
 }
 
-/// What the job keeps between runs, as flat values.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {

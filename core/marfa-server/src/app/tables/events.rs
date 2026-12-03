@@ -13,7 +13,6 @@ use crate::app::unit::Unit;
 
 pub const ROWS_CHANGED: &str = "rows.changed";
 
-/// Past this many bytes of values an event carries row ids alone.
 pub(super) const VALUES_CAP: usize = 65_536;
 /// Kept in the log beside a row's values; a frame never carries it.
 const ITEM_TYPES: &str = "item_types";
@@ -26,9 +25,7 @@ pub(super) struct Announced<'a> {
     pub at: &'a str,
     pub changed: &'a [(String, Changed)],
     pub referenced: &'a HashMap<String, Option<String>>,
-    /// The table's columns of type `item`.
     pub items: &'a [&'a str],
-    /// Whether the batch's values passed the cap before they were all held.
     pub ids_only: bool,
 }
 
@@ -53,7 +50,6 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
                 let mut named: Map<String, Value> = refs
                     .iter()
                     .filter_map(|(column, target)| {
-                        // An item no longer held reads as no type.
                         let type_id = announced
                             .referenced
                             .get(target.as_str()?)
@@ -106,7 +102,6 @@ pub(super) fn announce(unit: &Unit<'_, '_>, announced: &Announced<'_>) -> Result
     })
 }
 
-/// The event as `caller` may read it, or `None` where it does not read as a rows event.
 pub fn judged(caller: &Caller, mut body: Map<String, Value>) -> Option<Map<String, Value>> {
     body.get("item")?.get("type")?.as_str()?;
     body.get("table")?.as_str()?;

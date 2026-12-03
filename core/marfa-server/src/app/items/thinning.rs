@@ -50,7 +50,6 @@ fn parsed(text: &str) -> Option<Stamp> {
     read
 }
 
-/// The ISO week of an instant's UTC date, as `YYYY-Www` by the week's own year.
 fn iso_week(ms: i64) -> String {
     time::date_of(ms).map_or_else(String::new, |date| {
         let week = date.iso_week_date();
@@ -140,7 +139,7 @@ fn instance_policy(tx: &Transaction<'_>, app: &App) -> Result<Policy> {
     })
 }
 
-/// A type no longer registered has only the instance's policy; one that cannot be read has none, and its items are left whole.
+/// A type no longer registered has only the instance's policy; one that cannot be read has none.
 fn policy_of(defaults: Policy, catalog: &Catalog, type_id: &str) -> Option<Policy> {
     if catalog.is_unreadable(type_id) {
         return None;
@@ -261,14 +260,12 @@ fn remove(unit: &Unit<'_, '_>, app: &App, seq: i64) -> Result<usize> {
     Ok(doomed.len())
 }
 
-/// Snapshots thinning leaves because their time does not read, whatever their item holds.
 const UNREAD: Unread<'static> = Unread {
     table: "item_versions",
     time: "created_at",
     scope: "1",
 };
 
-/// Once every item is thinned, what is left unjudged is the snapshots whose time does not read.
 async fn report_kept(app: &Arc<App>, run: &Run) -> Result<()> {
     let (live, job) = (app.clone(), run.job);
     let kept = app

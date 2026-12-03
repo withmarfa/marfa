@@ -1,5 +1,3 @@
-//! An undo is a batch that puts back the rows another batch changed, as the log holds them.
-
 use std::collections::BTreeSet;
 
 use marfa_rules::number;
@@ -23,7 +21,6 @@ pub(crate) fn not_found_batch() -> Refusal {
 }
 
 enum Step {
-    /// With the mark to hand the row back to, where the undone batch still marks it.
     Unchanged(Option<i64>),
     Remove,
     PutBack(Before),
@@ -40,8 +37,7 @@ fn as_before(held: Option<&Held>, before: Option<&Before>) -> bool {
 }
 
 impl Batch<'_, '_> {
-    /// Gives each item column's text that names an item the reference the log did not keep, as
-    /// the cleanup job would, so the put-back never leaves a value for it to find.
+    /// Gives each item column's text that names an item the reference the log did not keep, so the put-back leaves no value for the cleanup job to find.
     fn record_named(
         &self,
         values: &Map<String, Value>,

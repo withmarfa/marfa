@@ -1,5 +1,3 @@
-//! Runs and supervises the tunnel connector that carries a linked instance's traffic through Marfa Cloud.
-
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::OwnedFd;
@@ -31,7 +29,6 @@ const PROGRAM: &str = "cloudflared";
 pub(super) const TOKEN_FILE: &str = "tunnel-token";
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MOST_WAIT: Duration = Duration::from_secs(60);
-/// Caps the wait requested by Marfa Cloud before the next token request.
 const MOST_TOKEN_WAIT: Duration = Duration::from_secs(60 * 60);
 const START_FAILURE_LIMIT: u32 = 3;
 const POLL_UNTIL_READY: Duration = Duration::from_secs(1);
@@ -39,12 +36,10 @@ const POLL_WHILE_READY: Duration = Duration::from_secs(5);
 const POLL_TIMEOUT: Duration = Duration::from_secs(1);
 const DRAIN_FOR: Duration = Duration::from_millis(500);
 const MOST_LINE: usize = 2_000;
-/// What the connector prints when the edge refuses its token or has no tunnel for it.
 const REFUSALS: [&str; 2] = [
     "Unauthorized: Invalid tunnel secret",
     "Failed to get tunnel",
 ];
-/// The only variables of the server's own environment the connector gets.
 const KEPT_ENVIRONMENT: [&str; 5] = ["HOME", "TMPDIR", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,11 +72,9 @@ struct Shown {
 
 pub struct Connector {
     shown: Mutex<Shown>,
-    /// The link the connector is to run for, if any.
     wanted: watch::Sender<Option<String>>,
     stopped: watch::Sender<bool>,
     running: watch::Sender<bool>,
-    /// Whether a connector is being run or supervised for a link.
     serving: watch::Sender<bool>,
 }
 
@@ -109,7 +102,6 @@ impl Connector {
         body
     }
 
-    /// Says which link the connector is to run for; none stops it.
     pub fn want(&self, link_id: Option<String>) {
         self.wanted.send_if_modified(|wanted| {
             let changed = *wanted != link_id;
@@ -122,7 +114,6 @@ impl Connector {
         self.stopped.send_replace(true);
     }
 
-    /// Waits until no connector is run or supervised.
     pub async fn quiet(&self) {
         let mut serving = self.serving.subscribe();
         let _ = serving.wait_for(|serving| !*serving).await;
@@ -229,18 +220,13 @@ impl Backoff {
 }
 
 enum Ended {
-    /// The link is no longer wanted, or the server stops.
     Unwanted,
-    /// The connector could not be run.
     Missing,
-    /// The link has no tunnel token that opens, or the connector could not be given one.
     Token,
     Retry,
     SocketUnavailable,
     Configuring(Option<Duration>),
-    Exited {
-        connected: bool,
-    },
+    Exited { connected: bool },
     Refused,
 }
 
@@ -433,15 +419,12 @@ async fn tunnel_token(app: &Arc<App>, link_id: &str) -> Result<Secret, Ended> {
 }
 
 enum Renewed {
-    /// Marfa Cloud gave another token, which is kept.
     Changed,
     Same,
-    /// Marfa Cloud does not know the link, which is ended here.
     Gone,
     Wait(Duration),
 }
 
-/// What Marfa Cloud's answer to the request for the link's tunnel token says.
 #[derive(Debug, PartialEq, Eq)]
 enum Asked {
     Fresh(String),
@@ -536,7 +519,6 @@ async fn keep(app: &Arc<App>, link_id: &str, fresh: String) -> Renewed {
     }
 }
 
-/// Runs the connector once, and leaves it ended and its token file removed.
 async fn attempt(
     app: &Arc<App>,
     watching: &mut Watching,
@@ -649,7 +631,6 @@ async fn run(
     }
 }
 
-/// The connector's output, read a line at a time, with the token kept out of what is logged.
 struct Output<'a> {
     stdout: Option<Lines<BufReader<ChildStdout>>>,
     stderr: Option<Lines<BufReader<ChildStderr>>>,
@@ -709,7 +690,6 @@ impl<'a> Output<'a> {
     }
 }
 
-/// The next line of `lines`, never after it ends or fails: that stream is closed and the other goes on.
 async fn next_line<R: tokio::io::AsyncRead + Unpin>(
     lines: &mut Option<Lines<BufReader<R>>>,
 ) -> Option<String> {
@@ -725,7 +705,6 @@ async fn next_line<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-/// A line as it is logged: no control characters, no longer than it need be, and no token.
 fn tidy(text: &str, token: &str) -> String {
     let mut line: String = text
         .chars()
@@ -834,13 +813,11 @@ fn supervisor(mode: &str, lock: &fs::File) -> io::Result<(Command, UnixStream)> 
     Ok((command, pipe))
 }
 
-/// A loopback port that was free.
 async fn free_port() -> Option<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.ok()?;
     listener.local_addr().ok().map(|address| address.port())
 }
 
-/// Asks the connector's `/ready`, which reports each change in both directions; any answer but 200, or none, is no.
 async fn ready(port: u16) -> bool {
     let asked = async {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
@@ -863,7 +840,6 @@ fn is_ok(start: &[u8]) -> bool {
     start.starts_with(b"HTTP/1.") && start.get(8..12) == Some(b" 200")
 }
 
-/// The file to run, which is only ever one the owner or the installation put in place.
 fn locate(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured {
         return Some(path.to_path_buf());
@@ -871,12 +847,10 @@ fn locate(configured: Option<&Path>) -> Option<PathBuf> {
     beside(&std::env::current_exe().ok()?)
 }
 
-/// The connector in the folder of `executable` itself, after every link to it is followed.
 fn beside(executable: &Path) -> Option<PathBuf> {
     Some(fs::canonicalize(executable).ok()?.parent()?.join(PROGRAM))
 }
 
-/// Where the token's file is: in a folder of its own beside the database, which only the server's account reaches.
 fn token_folder(database: &DatabasePath) -> PathBuf {
     match database.file() {
         Some(file) => file

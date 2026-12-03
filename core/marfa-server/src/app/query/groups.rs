@@ -14,16 +14,13 @@ use crate::app::catalog::Catalog;
 use crate::app::items::{self, Reader, reading};
 use crate::app::refusal::{Refusal, Result};
 
-/// The most items a view's groups are counted over.
 pub const MAX_ITEMS: i64 = 100_000;
-/// The most groups one answer holds.
 pub const MAX_GROUPS: usize = 1_000;
 
 fn bound(path: &str, message: &str) -> Refusal {
     Refusal::invalid_at(path, message).with_detail("field", path)
 }
 
-/// A property's value as JSON text, `'null'` where it holds no scalar.
 fn property_key(name: &str) -> Sql {
     let path = Value::Text(format!("$.{}", Json::String(name.to_string())));
     let text = "CASE json_type(i.properties, ?) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' \
@@ -53,7 +50,6 @@ fn title_key(catalog: &Catalog) -> Sql {
     sql
 }
 
-/// `then` where the filter term selects the item, compiled by the filter's own rules.
 fn when(sql: &mut Sql, term: &str, then: &str, reach: &Reach, catalog: &Catalog) -> Result<()> {
     let parsed =
         filter::parse(term).map_err(|_| Refusal::internal("a group term did not parse"))?;
@@ -64,7 +60,6 @@ fn when(sql: &mut Sql, term: &str, then: &str, reach: &Reach, catalog: &Catalog)
     Ok(())
 }
 
-/// The key each item is counted under, as JSON text, and the join it reads through.
 fn key_of(grouping: &Grouping<'_>, reach: &Reach, catalog: &Catalog) -> Result<(Sql, Sql)> {
     let none = Sql::default();
     let Some(by) = grouping.by else {

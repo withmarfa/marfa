@@ -20,28 +20,23 @@ use crate::settings::registry::ALLOW_PRIVATE_ADDRESSES;
 
 /// Entries waiting to be sent; one past this is dropped.
 const QUEUE: usize = 16;
-/// The waits before each attempt after the first.
 const WAITS: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(15),
     Duration::from_secs(40),
 ];
 
-/// How many times in a row one attempt signs again for a replaced secret before it counts as
-/// tried.
+/// How many times in a row one attempt signs again for a replaced secret before it counts as tried.
 const CHANGES: usize = 4;
 
-/// How long a send waits for the list to follow the last commit; a list that cannot be read
-/// in that time is used as it last stood.
+/// A list that cannot be read in that time is used as it last stood.
 const CATCH_UP: Duration = Duration::from_secs(2);
 
-/// Called once the entry is handed to a subscription's send, and dropped uncalled when it is not.
 pub type Handed = Box<dyn FnOnce() + Send>;
 
 #[derive(Debug)]
 pub struct Roster {
     listeners: ArcSwap<Vec<Listener>>,
-    /// The commit count the list was read after.
     read_after: watch::Sender<u64>,
     queue: OnceLock<mpsc::Sender<(Value, Handed)>>,
 }
@@ -56,7 +51,6 @@ impl Default for Roster {
     }
 }
 
-/// Follows the committed subscriptions, and sends what `tell` queues.
 pub fn start(app: &Arc<App>) {
     let (queue, waiting) = mpsc::channel(QUEUE);
     if app.webhooks.roster.queue.set(queue).is_err() {
@@ -66,7 +60,6 @@ pub fn start(app: &Arc<App>) {
     tokio::spawn(send_queued(app.clone(), waiting));
 }
 
-/// Queues a new entry, its `attention` as an `attention.raised` event carries it.
 pub fn tell(app: &App, attention: Value, handed: Handed) {
     let Some(queue) = app.webhooks.roster.queue.get() else {
         tracing::warn!("An attention entry was not sent from memory: the sender has not started");
@@ -147,7 +140,6 @@ async fn send_queued(app: Arc<App>, mut waiting: mpsc::Receiver<(Value, Handed)>
     }
 }
 
-/// Waits for the list to follow what has been committed by now.
 async fn caught_up(app: &App) {
     let committed = *app.db.commits().borrow();
     let mut read_after = app.webhooks.roster.read_after.subscribe();
@@ -159,11 +151,9 @@ enum Tried {
     Delivered,
     Again,
     Given,
-    /// The secret was replaced after the request was signed, and nothing was sent.
     Changed,
 }
 
-/// One delivery, under one id, over a few attempts.
 async fn deliver(app: Arc<App>, listener: Listener, attention: Value) -> bool {
     deliver_after(&app, &listener, &attention, &WAITS).await
 }
@@ -196,8 +186,7 @@ async fn deliver_after(
     false
 }
 
-/// The listener as the list now holds it, where it stands as it did when the attempt began: the
-/// same maker and address and its key not past its expiry. Its secret may have been replaced.
+/// The same maker and address and its key not past its expiry as when the attempt began; its secret may have been replaced.
 fn standing(app: &App, listener: &Listener) -> Option<Listener> {
     let now_ms = app.clock.now_ms();
     if listener.expires_at.is_some_and(|end| end.ms() <= now_ms) {
@@ -288,7 +277,6 @@ mod tests {
     use crate::app::access::Maker;
     use crate::db::Write;
 
-    /// Counts how often a told entry was handed to a send, and how often it was dropped unsent.
     #[derive(Clone, Default)]
     struct Counts {
         handed: Arc<AtomicUsize>,
@@ -404,7 +392,6 @@ mod tests {
         app.settings.apply_stored(&rows);
     }
 
-    /// Answers each request read with the next status after `wait`, keeping what it read.
     async fn answering(
         listener: tokio::net::TcpListener,
         statuses: Vec<u16>,
@@ -490,7 +477,6 @@ mod tests {
         while requests.lock().unwrap().len() < 3 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        // The fourth attempt's lookup is held while the secret is replaced.
         app.faults
             .set("resolve:localhost", Some("stall:1000"))
             .unwrap();

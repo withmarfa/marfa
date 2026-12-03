@@ -12,7 +12,6 @@ use crate::db::rank;
 
 const INDEXED_STATES: [&str; 3] = ["active", "archived", "revoked"];
 
-/// One write holds the writer for one page of a reindex.
 pub const REINDEX_PAGE: usize = 1_000;
 
 struct Indexings<'a> {

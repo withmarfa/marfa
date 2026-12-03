@@ -1,5 +1,3 @@
-//! A confirmation binds a key revoke to the key as the preview showed it.
-
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -15,9 +13,7 @@ pub const TOOL: &str = "marfa_revoke_key";
 
 pub enum Confirmed {
     Revoked,
-    /// The token had been spent on this same key, which that call revoked.
     AlreadyRevoked,
-    /// The token is not this credential's for the key as it is now.
     Stale,
 }
 
@@ -32,7 +28,6 @@ fn subject_of(id: &str, key: &Key) -> String {
     confirm::subject_digest(&[id.to_string()], &digest_of(key))
 }
 
-/// The key as the caller may revoke it.
 pub async fn preview(app: &App, caller: &Caller, id: &str) -> Result<Key> {
     keys::list(app, caller)
         .await?

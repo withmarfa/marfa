@@ -1,5 +1,3 @@
-//! Redirect URIs: what a client may register, what a request may name, and their origins.
-
 use std::net::IpAddr;
 
 use url::{Host, Url};
@@ -75,7 +73,6 @@ fn ip_of(url: &Url) -> Option<IpAddr> {
     }
 }
 
-/// Wider than the port rule's test: takes `localhost` too, with any trailing dots.
 fn on_the_loopback(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(name)) => {
@@ -206,7 +203,6 @@ impl Destination {
         &self.0
     }
 
-    /// The loopback or a private-use scheme: a program on the person's device, never a site.
     pub fn reaches_no_website(&self) -> bool {
         only_native_receives(&self.0)
     }
@@ -221,7 +217,6 @@ impl Destination {
     }
 }
 
-/// The host the parser read, or the scheme where it has no host. A loopback URI names none.
 pub fn shown_destination(uri: &str) -> Option<String> {
     let url = Url::parse(uri).ok()?;
     if on_the_loopback(&url) {
@@ -230,13 +225,11 @@ pub fn shown_destination(uri: &str) -> Option<String> {
     Some(url.host_str().unwrap_or(url.scheme()).to_string())
 }
 
-/// Scheme, lowercase host and port, with the scheme's default port left out. Only `https` has one.
 pub fn origin(uri: &str) -> Option<String> {
     let url = Url::parse(uri).ok()?;
     (url.scheme() == "https").then(|| url.origin().ascii_serialization())
 }
 
-/// A native app's redirect URI is where a program listens, not a page.
 pub fn web_origins(kind: AppKind, uris: &[String]) -> Vec<String> {
     if kind == AppKind::Native {
         return Vec::new();

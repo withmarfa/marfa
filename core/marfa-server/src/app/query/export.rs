@@ -3,13 +3,11 @@ use super::reach::Reach;
 use crate::app::items::Reader;
 use crate::app::refusal::Result;
 
-/// A row an export selects, and the bytes its properties and extensions take in the store.
 pub(crate) struct Chosen {
     pub seq: i64,
     pub stored: usize,
 }
 
-/// The rows an export of `ask` selects after `after`, in `seq` order, as the caller reads them.
 pub(crate) fn selected(
     read: &Reader<'_, '_>,
     ask: &Ask,
