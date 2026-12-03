@@ -5,7 +5,6 @@ use crate::app::refusal::Result;
 use crate::app::{keys, oauth, sources};
 
 impl Caller {
-    /// Whether an item write may name `source`: one it holds, or an import source nothing holds.
     pub fn may_name_source(&self, tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
         Ok(self.holds_source(source)
             || (sources::names_import(source)
@@ -51,8 +50,6 @@ fn live_key(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Option<Caller>> 
         .transpose()
 }
 
-/// The types of `types` that no live key or standing app grant may create an item of under a
-/// source in `from`, by the levers as `tx` holds them.
 pub fn types_without_writer(
     tx: &Transaction<'_>,
     types: &[String],

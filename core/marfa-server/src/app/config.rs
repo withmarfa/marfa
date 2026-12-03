@@ -78,8 +78,7 @@ pub struct Request {
     settings: Vec<(&'static Entry, Ask<String>)>,
     name: Option<Ask<String>>,
     enforcement: Option<Ask<Levers>>,
-    /// The enforcement the caller read, if the write is to be held to it.
-    read_enforcement: Option<String>,
+    read_revision: Option<String>,
     put_back: Option<PutBack>,
 }
 
@@ -187,7 +186,7 @@ impl Request {
             settings: Vec::new(),
             name: None,
             enforcement: None,
-            read_enforcement: None,
+            read_revision: None,
             put_back: None,
         };
         let null_in_put = |path: &str| {
@@ -212,7 +211,7 @@ impl Request {
                     }
                 }
                 ENFORCEMENT_REVISION => match value.as_str().filter(|text| !text.is_empty()) {
-                    Some(revision) => request.read_enforcement = Some(revision.to_string()),
+                    Some(revision) => request.read_revision = Some(revision.to_string()),
                     None => errors.push((
                         field.to_string(),
                         "must be the enforcement_revision that /config answered".into(),
@@ -515,7 +514,6 @@ impl Plan {
         })
     }
 
-    /// A write that leaves the enforcement as stored can undo nothing, so it passes whatever it read.
     fn refuse_stale_enforcement(&self, read: Option<&str>) -> Result<()> {
         let Some(read) = read else {
             return Ok(());
@@ -651,7 +649,6 @@ fn levers_of(rows: &Rows) -> Option<Levers> {
     Levers::from_row(rows.get(ENFORCEMENT_ROW)?)
 }
 
-/// A digest of the stored enforcement, so equal enforcement always has an equal revision.
 fn enforcement_revision(rows: &Rows) -> String {
     types::digest(&json!(rows.get(ENFORCEMENT_ROW)))
 }
@@ -885,7 +882,7 @@ where
                     unit.caller
                         .require_step_up(Permission::ConfigManage, &unit.at)?;
                 }
-                plan.refuse_stale_enforcement(request.read_enforcement.as_deref())?;
+                plan.refuse_stale_enforcement(request.read_revision.as_deref())?;
                 plan.judge(&writing)?;
                 let moved = plan.addresses_at(&writing, tx)?;
                 if asked && moved.sign_in_moves {

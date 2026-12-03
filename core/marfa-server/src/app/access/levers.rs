@@ -37,7 +37,6 @@ impl Levers {
         Value::Object(self.0.clone())
     }
 
-    /// The types the source allow-list names and the sources it takes them from.
     pub fn source_allowlist(&self) -> Option<(Vec<String>, Vec<String>)> {
         self.0.get("source_allowlist").map(|block| {
             let scope = Scope::of(block);

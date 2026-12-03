@@ -240,7 +240,7 @@ fn live_rows(
         .collect())
 }
 
-/// Ids alone, so a caller reads each key on its own and one that does not read stops no other.
+// Ids alone: reading the rows together would let one that does not read fail them all.
 pub fn unrevoked_ids(tx: &Transaction<'_>) -> Result<Vec<String>> {
     Ok(tx
         .prepare(&format!(
