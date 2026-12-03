@@ -84,7 +84,8 @@ pub(crate) fn keep_receipt(
             Some((id, version, at)) => (Subject::Edge, id, Some(version), at, false),
             None => return Ok(()),
         },
-        WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version) {
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
+        {
             (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true),
             _ => return Ok(()),
         },

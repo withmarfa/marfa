@@ -796,7 +796,13 @@ impl Core {
 
     /// As `delete_item`, but the server moves only this item: nothing a cascade or a part would take goes with it.
     pub fn trash_named_item(&self, id: &str) -> Result<QueuedWrite> {
-        self.transition_locally(id, WriteKind::TrashNamedItem, ItemState::Trashed, None, "{}")
+        self.transition_locally(
+            id,
+            WriteKind::TrashNamedItem,
+            ItemState::Trashed,
+            None,
+            "{}",
+        )
     }
 
     pub(crate) fn seen(&self, id: &str) -> Result<Option<Seen>> {

@@ -2216,7 +2216,8 @@ mod dispatch {
     #[test]
     fn trash_named_sends_each_item_with_the_version_after_its_at() {
         use clap::Parser;
-        let cli = crate::Cli::try_parse_from(["marfa", "items", "trash-named", "i@3", "j"]).unwrap();
+        let cli =
+            crate::Cli::try_parse_from(["marfa", "items", "trash-named", "i@3", "j"]).unwrap();
         let crate::Command::Items { command } = cli.command else {
             panic!("not an items command");
         };

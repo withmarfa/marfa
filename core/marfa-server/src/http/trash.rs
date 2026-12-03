@@ -222,21 +222,13 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<i64>)>> 
             return Err(unread());
         };
         let entry = only_declared(entry.clone(), &NAMED_FIELDS)?;
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(unread)?;
+        let id = entry.get("id").and_then(Value::as_str).ok_or_else(unread)?;
         check_item_id(id)?;
         let version = match entry.get("version") {
             None => None,
-            Some(value) => Some(
-                value
-                    .as_i64()
-                    .filter(|version| *version > 0)
-                    .ok_or_else(|| {
-                        invalid_field("items", "version must be a positive whole number.")
-                    })?,
-            ),
+            Some(value) => Some(value.as_i64().filter(|version| *version > 0).ok_or_else(
+                || invalid_field("items", "version must be a positive whole number."),
+            )?),
         };
         match named.iter().find(|(held, _)| held == id) {
             None => named.push((id.to_string(), version)),

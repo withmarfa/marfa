@@ -450,9 +450,7 @@ pub fn note_left(
     for (item, _) in under(conn, LEFT_AT)? {
         let leaving = crate::store::waiting_writes_for_item(conn, &item)?
             .iter()
-            .any(|write| {
-                unsent(write) && (write.kind.deletes_item() || moves(write, folder))
-            });
+            .any(|write| unsent(write) && (write.kind.deletes_item() || moves(write, folder)));
         if !leaving {
             crate::store::meta_delete(conn, &format!("{LEFT_AT}{item}"))?;
         }

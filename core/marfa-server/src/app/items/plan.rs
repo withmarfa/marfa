@@ -503,11 +503,7 @@ fn binned_alone(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
     })?;
     Ok(Plan {
         digest: digest_of(named.iter()),
-        moving: named
-            .iter()
-            .cloned()
-            .map(|row| moving(row, None))
-            .collect(),
+        moving: named.iter().cloned().map(|row| moving(row, None)).collect(),
         named,
         purging: Vec::new(),
         beneath: HashMap::new(),
